@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { FallbackAnalyzer, RunFallbackSwitch, fallbackSwitchKey } from './index.js';
 import { LocalUnreachableError } from './ollama.js';
+import { AnalyzerTruncatedError } from './errors.js';
 import type { Analyzer, StageCall } from './index.js';
 
 function analyzerOf(tag: string, calls: string[], failFirst = false): Analyzer {
@@ -90,6 +91,40 @@ describe('FallbackAnalyzer — the switch is shared across a run via RunFallback
     expect(onFallback0).toHaveBeenCalledTimes(1);
     expect(onFallback1).toHaveBeenCalledTimes(1);
     expect(onFallback1.mock.calls[0][0].reason).toBe(onFallback0.mock.calls[0][0].reason);
+  });
+
+  it('#5626 — grants one announcement per switch across two selections sharing the run switch', async () => {
+    const calls: string[] = [];
+    const sw = new RunFallbackSwitch();
+    const phase0 = new FallbackAnalyzer(analyzerOf('p0', calls, true), analyzerOf('t0', calls), undefined, undefined, { switch: sw, key: 'local' });
+    const phase1 = new FallbackAnalyzer(analyzerOf('p1', calls), analyzerOf('t1', calls), undefined, undefined, { switch: sw, key: 'local' });
+    const lines: string[] = [];
+    const onFallback = ({ reason }: { reason: string }) => {
+      if (sw.claimAnnouncement('local')) lines.push(reason);
+    };
+    await phase0.runStage1Chapter('m', 1, 'p', { onFallback });
+    await phase1.runStage2Chapter('m', 1, 'p', { onFallback });
+    expect(lines).toHaveLength(1);
+    expect(sw.claimAnnouncement('another switch')).toBe(true);
+  });
+
+  it('#5626 — marks a truncation thrown by the target, and not one thrown by the primary', async () => {
+    const truncating = (): Analyzer => ({
+      ...analyzerOf('x', []),
+      runStage2Chapter: async () => {
+        throw new AnalyzerTruncatedError('ollama', 'length', 1);
+      },
+    });
+    const down: Analyzer = {
+      ...analyzerOf('x', []),
+      runStage2Chapter: async () => {
+        throw new LocalUnreachableError('blip');
+      },
+    };
+    const onTarget = new FallbackAnalyzer(down, truncating());
+    await expect(onTarget.runStage2Chapter('m', 1, 'p', {})).rejects.toMatchObject({ servedByFallback: true });
+    const onPrimary = new FallbackAnalyzer(truncating(), analyzerOf('t', []));
+    await expect(onPrimary.runStage2Chapter('m', 1, 'p', {})).rejects.not.toHaveProperty('servedByFallback', true);
   });
 
   it('leaves a selection of a different primary alone', async () => {

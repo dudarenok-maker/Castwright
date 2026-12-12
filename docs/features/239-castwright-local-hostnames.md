@@ -68,7 +68,7 @@ No e2e coverage — this is dev/LAN tooling, not shipped product behavior reacha
     loads with no further pairing step. Confirm the link is absent under `dev:lan` (QR-only,
     unchanged).
 12. With two LAN devices and the host on `start:lan` with the `:443` forwarder bound, run
-    on-box register row E123 (`docs/testing/onbox-acceptance-register.md`). Expected: a device
+    on-box register row E123 (discharged 2026-12-11 and removed from the register) (`docs/testing/onbox-acceptance-register.md`). Expected: a device
     that exhausts its pairing attempts through `https://castwright.local` is refused while a
     second device can still pair.
 

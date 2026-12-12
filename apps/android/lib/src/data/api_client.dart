@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../domain/sync_manifest.dart';
 import 'chapter_downloader.dart' show RangeFetch, RangeResponse;
-import 'listen_stats_service.dart' show ListenStatsApi, StatDay;
+import 'listen_stats_service.dart' show ListenStatsApi, ListenStatsRejected, StatDay;
 import 'pairing_service.dart' show Connection;
 import 'resume_sync_service.dart' show ListenProgressApi, RemoteProgress;
 import 'sync_engine.dart' show ManifestApi;
@@ -257,6 +257,16 @@ class ApiClient {
     }
   }
 
+  /// The server's `{ "error": "…" }` text for a failed listen-stats PUT, for
+  /// diagnostics only; the fixed message when the body is missing or not that.
+  static String _errorText(String body) {
+    try {
+      final e = (jsonDecode(body) as Map)['error'];
+      if (e is String && e.isNotEmpty) return e;
+    } catch (_) {}
+    return 'listen-stats PUT failed';
+  }
+
   /// PUT absolute listening-time accruals (fs-16). Body: `{ sessionId, days }`.
   /// CA-pinned, same transport as [putListenProgress].
   Future<void> putListenStats(
@@ -275,9 +285,9 @@ class ApiClient {
         'days': [for (final d in days) {'date': d.date, 'seconds': d.seconds}],
       }));
       final res = await req.close();
-      await res.drain<void>();
+      final body = await utf8.decodeStream(res);
       if (res.statusCode >= 400) {
-        throw ApiException(res.statusCode, 'listen-stats PUT failed');
+        throw ApiException(res.statusCode, _errorText(body));
       }
     } finally {
       client.close(force: true);
@@ -356,8 +366,14 @@ class _ApiListenStatsApi implements ListenStatsApi {
     String bookId, {
     required String sessionId,
     required List<StatDay> days,
-  }) =>
-      _client.putListenStats(bookId, sessionId: sessionId, days: days);
+  }) async {
+    try {
+      await _client.putListenStats(bookId, sessionId: sessionId, days: days);
+    } on ApiException catch (e) {
+      if (e.statusCode == 400) throw ListenStatsRejected(e.message);
+      rethrow;
+    }
+  }
 }
 
 /// Wraps [ApiClient] as the resume sync's [ListenProgressApi].

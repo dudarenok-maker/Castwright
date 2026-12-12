@@ -1,0 +1,40 @@
+== fresh-render CH03 08:13:00 03-chapter-one-the-knock
+   29405 03-chapter-one-the-knock.embeddings.json
+   192 03-chapter-one-the-knock.lufs.json
+   3040615 03-chapter-one-the-knock.m4a
+   5768 03-chapter-one-the-knock.peaks.json
+   47 03-chapter-one-the-knock.render-integrity-attempted.json
+   3207 03-chapter-one-the-knock.render-integrity.json
+   26773 03-chapter-one-the-knock.segments.json
+   108522 04-chapter-two-the-pour.embeddings.json
+   192 04-chapter-two-the-pour.lufs.json
+   10895816 04-chapter-two-the-pour.m4a
+   5744 04-chapter-two-the-pour.peaks.json
+   47 04-chapter-two-the-pour.render-integrity-attempted.json
+   143980 04-chapter-two-the-pour.segments.json
+   11574 render-integrity.centroids.json
+  md5 f7a639ffa17e1a2ac4073cd5ef989000  bytes 3040615
+  ffprobe duration 219.542667
+  file-decode 'ffmpeg -v error -i <f> -f null -' lines=0 first=''
+  pipe-decode pcm_bytes=10539008 sec=219.563
+  segments.json durationSec 219.48 n 42 zeroLen 0 monotonic true first 1.5-4.06 last 206.44-219.48 takeId puk3hhqrxk7h7fa2
+== fresh-render CH04 08:13:03 04-chapter-two-the-pour
+   29405 03-chapter-one-the-knock.embeddings.json
+   192 03-chapter-one-the-knock.lufs.json
+   3040615 03-chapter-one-the-knock.m4a
+   5768 03-chapter-one-the-knock.peaks.json
+   47 03-chapter-one-the-knock.render-integrity-attempted.json
+   3207 03-chapter-one-the-knock.render-integrity.json
+   26773 03-chapter-one-the-knock.segments.json
+   108522 04-chapter-two-the-pour.embeddings.json
+   192 04-chapter-two-the-pour.lufs.json
+   10895816 04-chapter-two-the-pour.m4a
+   5744 04-chapter-two-the-pour.peaks.json
+   47 04-chapter-two-the-pour.render-integrity-attempted.json
+   143980 04-chapter-two-the-pour.segments.json
+   11574 render-integrity.centroids.json
+  md5 457650827df1b3bc57df635db81153d4  bytes 10895816
+  ffprobe duration 784.042667
+  file-decode 'ffmpeg -v error -i <f> -f null -' lines=0 first=''
+  pipe-decode pcm_bytes=37632000 sec=784.000
+  segments.json durationSec 783.9308333333333 n 228 zeroLen 0 monotonic true first 1.5-3.82 last 782.9708333333333-783.9308333333333 takeId 6a3vjighjyplbm66

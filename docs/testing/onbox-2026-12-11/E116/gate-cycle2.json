@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "epoch": "e6a1ad85-5768-4574-8b40-f7124e2f8974",
+  "entries": [
+    {
+      "bookId": "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination",
+      "repairedAt": "2026-12-10T21:23:16.551Z"
+    },
+    {
+      "bookId": "derek-landy__skulduggery-pleasant__throwaway-twin",
+      "repairedAt": "2026-12-10T21:33:00.876Z"
+    }
+  ],
+  "manuscripts": [
+    {
+      "manuscriptId": "mns_YngiMqGtgA",
+      "bookId": "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination",
+      "repairedAt": "2026-12-10T21:23:16.551Z"
+    },
+    {
+      "manuscriptId": "mns_TwinAaaa01",
+      "bookId": "derek-landy__skulduggery-pleasant__throwaway-twin",
+      "repairedAt": "2026-12-10T21:33:00.876Z"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+df19d32449b78dae */c/Claude/Projects/castwright-workspace-dupbook/books/Derek Landy/Skulduggery Pleasant/Playing with Fire/.audiobook/cast.json
+43412e3f741fd917 */c/Claude/Projects/castwright-workspace-dupbook/books/Derek Landy/Skulduggery Pleasant/The Lost Art of World Domination copy/.audiobook/cast.json
+120daceeb2e5ef97 */c/Claude/Projects/castwright-workspace-dupbook/books/Derek Landy/Skulduggery Pleasant/The Lost Art of World Domination/.audiobook/cast.json
+901d0207fc90a4f0 */c/Claude/Projects/castwright-workspace-dupbook/books/Derek Landy/Skulduggery Pleasant/Throwaway Twin copy/.audiobook/cast.json
+3185487afb490418 */c/Claude/Projects/castwright-workspace-dupbook/books/Derek Landy/Skulduggery Pleasant/Throwaway Twin/.audiobook/cast.json

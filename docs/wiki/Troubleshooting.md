@@ -108,9 +108,9 @@ The block is deterministic — retrying the same model on the same text fails id
 
 ### Analyzer reply cut short
 
-**What you saw:** The analyzer model cut its reply short — a chapter section was too large for one attribution call, even after automatic re-splitting.
+**What you saw:** The analyzer model cut its reply short — a chapter section was too large for one analyzer call, even after automatic re-splitting.
 
-**What to do:** Retry the chapter. If it recurs, lower STAGE2_CHUNK_CHAR_BUDGET in server/.env (or Advanced Settings) or switch to a stronger analyzer model.
+**What to do:** Retry the chapter. If it recurs, lower STAGE1_CHUNK_CHAR_BUDGET (for a cast-detection failure) or STAGE2_CHUNK_CHAR_BUDGET (for an attribution failure) in server/.env (or Advanced Settings), or switch to a stronger analyzer model.
 
 ### Analyzer daily quota exhausted
 

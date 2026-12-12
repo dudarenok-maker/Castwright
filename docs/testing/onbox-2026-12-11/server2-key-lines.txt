@@ -1,0 +1,60 @@
+2026-12-11 09:12:20.722 [gemini] output truncated reason=MAX_TOKENS bytes=188 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:12:20.722 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=18027 firstAnswerMs=18112 thoughtPartsBeforeAnswer=0
+  status: 429,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 429,\\n    \\"message\\": \\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https:/
+2026-12-11 09:13:02.067 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 09:13:02.068 [gemini] 429 — retrying in 45429ms (attempt 2/3)
+2026-12-11 09:14:12.964 [gemini] output truncated reason=MAX_TOKENS bytes=187 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:14:12.964 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9921 firstAnswerMs=10026 thoughtPartsBeforeAnswer=0
+2026-12-11 09:15:19.880 [gemini] output truncated reason=MAX_TOKENS bytes=187 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:15:19.881 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16562 firstAnswerMs=16670 thoughtPartsBeforeAnswer=0
+2026-12-11 09:15:39.954 [gemini] output truncated reason=MAX_TOKENS bytes=187 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:15:39.954 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=18661 firstAnswerMs=18745 thoughtPartsBeforeAnswer=0
+2026-12-11 09:15:39.956 [analysis] mns=mns_2ejdGtipQj phase=0 ❌ Chapter 1/1 cast FAILED — Chapter One: Gemma 4 31B truncated the response (MAX_TOKENS) — a chapter section is too large for one attribution call. Lower STAGE2_C
+2026-12-11 09:15:59.541 [cover] google search failed: google search returned HTTP 429.
+2026-12-11 09:17:05.804 [gemini] output truncated reason=MAX_TOKENS bytes=0 model=gemma-4-31b-it
+2026-12-11 09:17:05.804 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=13095 firstAnswerMs=none thoughtPartsBeforeAnswer=51
+2026-12-11 09:17:50.021 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=16758 firstAnswerMs=24283 thoughtPartsBeforeAnswer=2
+2026-12-11 09:18:58.380 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=12114 firstAnswerMs=55022 thoughtPartsBeforeAnswer=24
+2026-12-11 09:19:18.444 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=10562 firstAnswerMs=19340 thoughtPartsBeforeAnswer=2
+2026-12-11 09:19:19.986 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1217 firstAnswerMs=1217 thoughtPartsBeforeAnswer=0
+2026-12-11 09:20:22.010 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=2085 firstAnswerMs=21754 thoughtPartsBeforeAnswer=17
+2026-12-11 09:22:08.695 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1909 firstAnswerMs=98007 thoughtPartsBeforeAnswer=83
+2026-12-11 09:22:50.944 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1577 firstAnswerMs=40882 thoughtPartsBeforeAnswer=27
+2026-12-11 09:23:17.572 [cover] google search failed: google search returned HTTP 429.
+2026-12-11 09:23:48.700 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=33544 firstAnswerMs=none thoughtPartsBeforeAnswer=11
+2026-12-11 09:23:48.701 [gemini] transient 503 unavailable — retrying in 1874ms (attempt 2/3)
+2026-12-11 09:24:48.080 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=32222 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+2026-12-11 09:24:48.080 [gemini] transient 503 unavailable — retrying in 5723ms (attempt 3/3)
+2026-12-11 09:24:53.818 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 1/9 cast FAILED — Chapter 1: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually tempor
+2026-12-11 09:28:01.786 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=30693 firstAnswerMs=135594 thoughtPartsBeforeAnswer=173
+2026-12-11 09:29:50.149 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=30736 firstAnswerMs=164704 thoughtPartsBeforeAnswer=221
+2026-12-11 09:29:52.639 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=26695 firstAnswerMs=none thoughtPartsBeforeAnswer=127
+2026-12-11 09:29:52.639 [gemini] transient 503 unavailable — retrying in 1588ms (attempt 2/3)
+2026-12-11 09:29:54.233 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 2/9 cast FAILED — Chapter 2: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually tempor
+2026-12-11 09:30:17.643 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=27479 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+2026-12-11 09:30:17.644 [gemini] transient 503 unavailable — retrying in 1499ms (attempt 2/3)
+2026-12-11 09:31:35.231 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 09:31:35.231 [gemini] stream idle 45000ms — retrying in 1391ms (attempt 2/3)
+2026-12-11 09:31:36.633 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 4/9 cast FAILED — Chapter 4: The analyzer could not be reached or stopped responding — the local Ollama daemon is down, or the analyzer service returned
+2026-12-11 09:34:40.751 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=15858 firstAnswerMs=81418 thoughtPartsBeforeAnswer=99
+2026-12-11 09:35:05.144 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=41863 firstAnswerMs=131299 thoughtPartsBeforeAnswer=137
+2026-12-11 09:35:25.513 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=43717 firstAnswerMs=none thoughtPartsBeforeAnswer=3
+2026-12-11 09:35:25.513 [gemini] transient 503 unavailable — retrying in 1662ms (attempt 2/3)
+2026-12-11 09:36:26.287 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 09:36:26.288 [gemini] stream idle 45000ms — retrying in 6683ms (attempt 3/3)
+2026-12-11 09:36:32.999 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 5/9 cast FAILED — Chapter 5: The analyzer could not be reached or stopped responding — the local Ollama daemon is down, or the analyzer service returned
+2026-12-11 09:38:00.753 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=18832 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+2026-12-11 09:38:00.753 [gemini] transient 503 unavailable — retrying in 1669ms (attempt 2/3)
+2026-12-11 09:38:02.436 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 3/9 cast FAILED — Chapter 3: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually tempor
+2026-12-11 09:39:26.706 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 09:39:26.706 [gemini] stream idle 45000ms — retrying in 1126ms (attempt 2/3)
+2026-12-11 09:39:48.230 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=4605 firstAnswerMs=none thoughtPartsBeforeAnswer=4
+2026-12-11 09:39:48.230 [gemini] transient 503 unavailable — retrying in 4783ms (attempt 3/3)
+2026-12-11 09:39:53.016 [analysis] mns=mns_z58H-54uC- phase=0 ❌ Chapter 7/9 cast FAILED — Chapter 7: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually tempor
+2026-12-11 09:44:12.155 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=20901 firstAnswerMs=173896 thoughtPartsBeforeAnswer=232
+2026-12-11 09:46:26.535 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=13904 firstAnswerMs=101769 thoughtPartsBeforeAnswer=133
+2026-12-11 09:47:55.296 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=27807 firstAnswerMs=75379 thoughtPartsBeforeAnswer=72
+2026-12-11 09:48:02.349 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=4520 firstAnswerMs=none thoughtPartsBeforeAnswer=5
+2026-12-11 09:48:02.349 [gemini] transient 503 unavailable — retrying in 1493ms (attempt 2/3)
+2026-12-11 09:48:40.014 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=28116 firstAnswerMs=none thoughtPartsBeforeAnswer=1044

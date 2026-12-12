@@ -1,0 +1,120 @@
+:ok
+
+data: {"type":"progress","characterId":"hart","name":"Hart","done":0,"total":3}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"hart"}
+
+data: {"type":"character_designed","characterId":"hart","voiceId":"qwen-0cdcb8401a114e6992265"}
+
+data: {"type":"progress","characterId":"widow-casper","name":"Widow Casper","done":1,"total":3}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"variant_designed","characterId":"widow-casper","emotion":"angry","voiceId":"qwen-f1e9c2132e3148b39d886__angry"}
+
+data: {"type":"progress","characterId":"widow-casper","name":"Widow Casper","done":2,"total":3}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+:ka
+
+data: {"type":"heartbeat","characterId":"widow-casper"}
+
+data: {"type":"variant_designed","characterId":"widow-casper","emotion":"sad","voiceId":"qwen-f1e9c2132e3148b39d886__sad"}
+
+data: {"type":"idle","done":3,"total":3,"skipped":0,"clonedSkips":[],"failures":[]}
+

@@ -1,0 +1,10 @@
+:ok
+
+data: {"type":"character_skipped","characterId":"widow-casper"}
+
+data: {"type":"character_skipped","characterId":"brann-weir"}
+
+data: {"type":"character_skipped","characterId":"ivo"}
+
+data: {"type":"idle","done":0,"total":3,"skipped":3,"clonedSkips":[],"failures":[]}
+

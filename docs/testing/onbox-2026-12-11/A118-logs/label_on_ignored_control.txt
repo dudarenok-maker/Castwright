@@ -1,0 +1,1 @@
+{"mode":"schema","dropped":[],"label":"schema (not enforced)","outcome":"ignored","outcomeTestedAt":"2026-12-11T08:41:58.676Z"}

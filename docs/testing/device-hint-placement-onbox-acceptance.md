@@ -1,6 +1,6 @@
 # On-box acceptance — X-Device-Hint derive placement (#3058, PR #3061)
 
-Register row: **A106** (Group A — the GPU box) in
+Register row: **A106** (discharged 2026-12-11 and removed from the register) (Group A — the GPU box) in
 [`onbox-acceptance-register.md`](onbox-acceptance-register.md).
 
 **Hardware prerequisite:** the 2-card boot (8 GB RTX 4070 + 16 GB RTX 5070 Ti
@@ -328,6 +328,8 @@ register row applies. An unhinted cold control derive (`POST /xtts/clone-voice`,
 predicted. Box `peak`/`GPU_RESERVE_MB` at the time: sidecar profile reserved ≈ 3.5 GB
 (`requiredMb` 3584), Coqui resident set 2,150–2,511 MiB post-load.
 
+Result (2026-12-11 sitting, 2-card boot, Claude Sonnet 5.5): **PASS, both halves observed** — matched direct `POST /xtts/clone-voice` calls carrying the server's headers, same sidecar state (`cuda:1` filler 9,267 MB, nothing else resident). Unhinted control: `device_hint=None`, Coqui on `cuda:0` (10:29:39). Hinted `cuda:1`: `preferred_headroom=5213 winner_headroom=6595 kept_preferred=cuda:1` (5213 >= 0.75 x 6595 = 4946), Coqui on `cuda:1` (10:30:24), so the hint alone moved Coqui to the card with less free memory. The render-driven run was confounded (Qwen 0.6B loaded on `cuda:0` first and dropped its headroom to `cuda:1`'s), so it shows only that the server sends `device_hint=cuda:1`. Evidence: `onbox-2026-12-11/gpu-server.md` (Round 2) and `onbox-2026-12-11/gpu-server-logs/`.
+
 ---
 
 ## Criterion 3 — an unsatisfiable hint still lands the derive (partly diagnostic — no log line distinguishes the fallback)
@@ -422,7 +424,7 @@ The last one is the user-visible half and it is silent in the UI — a
 substitution still produces a green render. Listen to the chapter, or inspect
 the rendered cast assignment, rather than trusting the render's own status.
 
-Result:
+Result: **PASS (2026-12-11 sitting, 2-card boot, Claude Sonnet 5.5)** — `cuda:1` filled to 11,700 MB, so the hint could not be satisfied (`preferred_headroom=2737 winner_headroom=6559`). Render of chapter 4: `device_hint=cuda:1` reached the sidecar, the derive fell back to `cuda:0`, Coqui loaded 10:12:37 and the voice was cloned and cached 10:13:00 (23 s, no ~60 s stall), `.pt` written, same `master.wav` (no substitution). A later `cloned-voice-broken` failure for a different character ("Ivo") was a fixture fault in the workspace copy, not part of this criterion. Evidence: `onbox-2026-12-11/gpu-server.md` (Round 2) and `onbox-2026-12-11/gpu-server-logs/`.
 
 ---
 
@@ -437,7 +439,7 @@ Result:
 A per-request preference must not overrule a `risk: 'high'` registry knob the
 operator set on purpose.
 
-Result:
+Result: **PASS (2026-12-11 sitting, 2-card boot, Claude Sonnet 5.5)** — `COQUI_DEVICE=cuda:0` in the sidecar launch env, in the band where the unpinned hinted run lands on `cuda:1` (`cuda:1` filler 9,267 MB). Matched direct `POST /xtts/clone-voice` carrying the server's headers (`device_hint=cuda:1`): no `preferred_headroom` line (the pinned path skips it), Coqui loaded on `cuda:0` (10:31:58). The server render (pin set through the server's env) did the same: hint `cuda:1` received, Coqui on `cuda:0`. Caveat: the matched run was a direct sidecar call, not a pure server render. Evidence: `onbox-2026-12-11/gpu-server.md` (Round 2) and `onbox-2026-12-11/gpu-server-logs/`.
 
 ---
 
@@ -466,13 +468,13 @@ names a device that no longer exists.
 **Pass:** the derive still succeeds on the remaining card, with no stall and no
 voice substitution.
 
-Result:
+Result: **PASS (2026-12-11 sitting, 2-card boot, Claude Sonnet 5.5)** — the server stayed up with its warmed 2-device list while the sidecar was restarted with `CUDA_VISIBLE_DEVICES=0` (health listed one GPU). Render of chapter 4: `device_hint=cuda:1` arrived at the 1-card sidecar, Coqui loaded on `cuda:0` 10:21:04 and the voice was cloned and cached 10:21:28 (25 s, no stall, no error). Setup note: a sidecar-only `CUDA_VISIBLE_DEVICES` cannot be set while the server's supervisor is live, because it respawns the sidecar with the server's environment. The run killed the child until the supervisor gave up (5 of 5 attempts, about 2 min) and launched `server/tts-sidecar/start.ps1` by hand with the changed env. Evidence: `onbox-2026-12-11/gpu-server.md` (Round 2) and `onbox-2026-12-11/gpu-server-logs/`.
 
 ---
 
 ## Recording the outcome
 
 Fill each `Result:` line above with what was observed, by whom, and when — an
-outcome, not a tick. Then update row **A106** in the register (and the live
+outcome, not a tick. Then update row **A106** (since discharged and removed from the register) in the register (and the live
 view) per CLAUDE.md before-shipping step 3. "Tests pass, so it's presumably
 fine" never discharges a row.

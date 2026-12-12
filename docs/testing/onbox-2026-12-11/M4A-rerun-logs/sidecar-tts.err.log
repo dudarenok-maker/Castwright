@@ -1,0 +1,334 @@
+2026-12-12 07:57:06.094 [sidecar] parent watch armed: server pid=6136 (start_ms=1797022615444, grace 15s)
+INFO:     Started server process [43044]
+INFO:     Waiting for application startup.
+2026-12-12 07:57:06.538 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-m4a-rerun\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-12 07:57:08.302 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-12 07:57:12.795 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-12 07:57:12.795 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-12 07:57:12.795 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-12 07:57:12.798 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 15360MB reserved, process-recycle at 16725MB reserved).
+2026-12-12 07:57:12.804 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-12 07:57:46.683 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-12 07:57:46.683 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-12 07:57:46.683 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-12 07:57:46.683 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-12 07:57:46.683 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9160 (Press CTRL+C to quit)
+2026-12-12 07:58:00.757 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-12 07:58:00.857 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-12 07:58:01.721 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-12 07:58:01.721 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|##########| 4/4 [00:00<?, ?it/s]
+2026-12-12 07:58:02.926 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-12 07:58:02.926 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-12 07:58:13.076 [sidecar] sidecar memory: rss=6158MB committed=12129MB (peak 12129MB) vram_reserved=3800/17066MB (peak 3800MB)
+2026-12-12 07:58:13.980 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-12 07:58:13.980 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-12 07:58:15.833 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 07:58:29.987 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=22.9 gen_ms=15980 audio_ms=2560 rtf=6.24
+2026-12-12 07:58:30.221 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 07:59:13.093 [sidecar] sidecar memory: rss=8528MB committed=17002MB (peak 17002MB) vram_reserved=6101/17066MB (peak 6101MB)
+2026-12-12 07:59:13.830 [sidecar] sidecar memory crossed 8192MB (rss=8528MB) — forced gc+empty_cache reclaimed 2MB (now 8526MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 07:59:44.813 [sidecar] qwen batch synth: model=1.7b items=31 voices=4 text_len=1530 load_ms=66.9 gen_ms=74740 audio_ms=106160 rtf=0.70
+2026-12-12 07:59:44.938 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:00:13.815 [sidecar] sidecar memory: rss=16901MB committed=23809MB (peak 23809MB) vram_reserved=4568/17066MB (peak 6101MB)
+2026-12-12 08:00:14.152 [sidecar] sidecar memory crossed 8192MB (rss=16901MB) — forced gc+empty_cache reclaimed -0MB (now 16901MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:01:01.720 [sidecar] qwen batch synth: model=1.7b items=9 voices=1 text_len=1401 load_ms=1.1 gen_ms=76863 audio_ms=84000 rtf=0.92
+2026-12-12 08:01:01.798 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:01:14.190 [sidecar] sidecar memory: rss=17226MB committed=24318MB (peak 24318MB) vram_reserved=4729/17066MB (peak 4729MB)
+2026-12-12 08:01:14.552 [sidecar] sidecar memory crossed 8192MB (rss=17226MB) — forced gc+empty_cache reclaimed 0MB (now 17226MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:02:14.592 [sidecar] sidecar memory: rss=17227MB committed=23623MB (peak 24318MB) vram_reserved=4039/17066MB (peak 4729MB)
+2026-12-12 08:02:14.903 [sidecar] sidecar memory crossed 8192MB (rss=17227MB) — forced gc+empty_cache reclaimed -0MB (now 17227MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:02:43.541 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=429 cache=hit load_ms=0.2 gen_ms=101760 audio_ms=23760 rtf=4.28
+2026-12-12 08:02:44.367 [sidecar] Applied quirks (see `speechbrain.utils.quirks`): [disable_jit_profiling, allow_tf32]
+2026-12-12 08:02:44.367 [sidecar] Excluded quirks specified by the `SB_DISABLE_QUIRKS` environment (comma-separated list): []
+2026-12-12 08:02:44.454 [sidecar] Disarmed 7 speechbrain lazy-proxy module(s) after ECAPA import (#1944): speechbrain.k2_integration, speechbrain.lobes.models.flair, speechbrain.lobes.models.huggingface_transformers, speechbrain.lobes.models.spacy, speechbrain.nnet.loss.transducer_loss, speechbrain.pretrained, speechbrain.wordemb
+2026-12-12 08:02:44.454 [sidecar] Fetch hyperparams.yaml: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-12 08:02:45.766 [sidecar] Fetch embedding_model.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-12 08:02:46.260 [sidecar] Fetch mean_var_norm_emb.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-12 08:02:46.776 [sidecar] Fetch classifier.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-12 08:02:47.270 [sidecar] Fetch label_encoder.txt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-12 08:02:47.814 [sidecar] Loading pretrained files for: embedding_model, mean_var_norm_emb, classifier, label_encoder
+2026-12-12 08:03:02.105 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:03:13.307 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=31 cache=hit load_ms=0.1 gen_ms=11212 audio_ms=2080 rtf=5.39
+2026-12-12 08:03:13.339 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:03:14.947 [sidecar] sidecar memory: rss=17552MB committed=23947MB (peak 23947MB) vram_reserved=4064/17066MB (peak 4064MB)
+2026-12-12 08:03:15.265 [sidecar] sidecar memory crossed 8192MB (rss=17552MB) — forced gc+empty_cache reclaimed 0MB (now 17552MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:03:24.509 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=22 cache=hit load_ms=0.2 gen_ms=11196 audio_ms=2320 rtf=4.83
+2026-12-12 08:03:24.539 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:03:42.983 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=47 cache=hit load_ms=0.2 gen_ms=18453 audio_ms=4000 rtf=4.61
+2026-12-12 08:03:43.308 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:04:15.278 [sidecar] sidecar memory: rss=17587MB committed=25697MB (peak 25697MB) vram_reserved=5635/17066MB (peak 5635MB)
+2026-12-12 08:04:16.240 [sidecar] sidecar memory crossed 8192MB (rss=17587MB) — forced gc+empty_cache reclaimed -95MB (now 17682MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:04:34.367 [sidecar] qwen batch synth: model=1.7b items=32 voices=8 text_len=1046 load_ms=133.4 gen_ms=51243 audio_ms=79040 rtf=0.65
+2026-12-12 08:04:34.403 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:04:39.475 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=15 cache=hit load_ms=0.1 gen_ms=5085 audio_ms=1520 rtf=3.35
+2026-12-12 08:04:39.605 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:05:16.241 [sidecar] sidecar memory: rss=17768MB committed=25817MB (peak 25817MB) vram_reserved=5664/17066MB (peak 5664MB)
+2026-12-12 08:05:16.521 [sidecar] sidecar memory crossed 8192MB (rss=17768MB) — forced gc+empty_cache reclaimed 0MB (now 17768MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:05:51.557 [sidecar] qwen batch synth: model=1.7b items=21 voices=2 text_len=2777 load_ms=28.7 gen_ms=72049 audio_ms=168080 rtf=0.43
+2026-12-12 08:05:51.607 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:06:00.153 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=29 cache=hit load_ms=0.2 gen_ms=8562 audio_ms=2960 rtf=2.89
+2026-12-12 08:06:00.283 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:06:16.520 [sidecar] sidecar memory: rss=18484MB committed=26851MB (peak 26851MB) vram_reserved=5895/17066MB (peak 5895MB)
+2026-12-12 08:06:17.008 [sidecar] sidecar memory crossed 8192MB (rss=18484MB) — forced gc+empty_cache reclaimed -7MB (now 18491MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:06:48.787 [sidecar] qwen batch synth: model=1.7b items=32 voices=6 text_len=1554 load_ms=1.8 gen_ms=48627 audio_ms=106400 rtf=0.46
+2026-12-12 08:06:48.835 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:06:54.997 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=13 cache=hit load_ms=0.2 gen_ms=6175 audio_ms=1440 rtf=4.29
+2026-12-12 08:06:55.131 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:07:17.036 [sidecar] sidecar memory: rss=18488MB committed=26343MB (peak 26851MB) vram_reserved=5404/17066MB (peak 5895MB)
+2026-12-12 08:07:17.475 [sidecar] sidecar memory crossed 8192MB (rss=18488MB) — forced gc+empty_cache reclaimed 0MB (now 18488MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:07:26.857 [sidecar] qwen batch synth: model=1.7b items=32 voices=8 text_len=299 load_ms=1.6 gen_ms=31855 audio_ms=34880 rtf=0.91
+2026-12-12 08:07:26.881 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:07:40.542 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=45 cache=hit load_ms=0.1 gen_ms=13671 audio_ms=3440 rtf=3.97
+2026-12-12 08:07:40.705 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:08:17.519 [sidecar] sidecar memory: rss=18497MB committed=26426MB (peak 26426MB) vram_reserved=5459/17066MB (peak 5459MB)
+2026-12-12 08:08:18.051 [sidecar] sidecar memory crossed 8192MB (rss=18497MB) — forced gc+empty_cache reclaimed 0MB (now 18497MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:08:21.448 [sidecar] qwen batch synth: model=1.7b items=32 voices=7 text_len=738 load_ms=2.6 gen_ms=40897 audio_ms=57040 rtf=0.72
+2026-12-12 08:08:21.512 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:08:30.388 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=31 cache=hit load_ms=0.2 gen_ms=8889 audio_ms=2160 rtf=4.12
+2026-12-12 08:08:30.540 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:09:18.350 [sidecar] sidecar memory: rss=18559MB committed=27123MB (peak 27123MB) vram_reserved=6145/17066MB (peak 6145MB)
+2026-12-12 08:09:18.779 [sidecar] sidecar memory crossed 8192MB (rss=18559MB) — forced gc+empty_cache reclaimed 0MB (now 18559MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:09:34.566 [sidecar] qwen batch synth: model=1.7b items=32 voices=7 text_len=2641 load_ms=2.6 gen_ms=64172 audio_ms=166960 rtf=0.38
+2026-12-12 08:09:34.622 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:09:46.622 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=47 cache=hit load_ms=0.1 gen_ms=12017 audio_ms=3680 rtf=3.27
+2026-12-12 08:09:46.770 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:10:18.833 [sidecar] sidecar memory: rss=18781MB committed=26614MB (peak 27123MB) vram_reserved=5358/17066MB (peak 6145MB)
+2026-12-12 08:10:19.460 [sidecar] sidecar memory crossed 8192MB (rss=18781MB) — forced gc+empty_cache reclaimed 0MB (now 18781MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:10:20.138 [sidecar] qwen batch synth: model=1.7b items=32 voices=7 text_len=494 load_ms=2.6 gen_ms=33508 audio_ms=46240 rtf=0.72
+2026-12-12 08:10:20.162 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:10:26.788 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=15 cache=hit load_ms=0.1 gen_ms=6636 audio_ms=1520 rtf=4.37
+2026-12-12 08:10:26.845 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:11:19.531 [sidecar] sidecar memory: rss=18831MB committed=26268MB (peak 26614MB) vram_reserved=4949/17066MB (peak 5358MB)
+2026-12-12 08:11:20.018 [sidecar] sidecar memory crossed 8192MB (rss=18831MB) — forced gc+empty_cache reclaimed 0MB (now 18831MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:11:29.686 [sidecar] qwen batch synth: model=1.7b items=10 voices=1 text_len=1960 load_ms=0.7 gen_ms=62894 audio_ms=112160 rtf=0.56
+2026-12-12 08:11:29.731 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:11:39.655 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=29 cache=hit load_ms=0.3 gen_ms=9934 audio_ms=3120 rtf=3.18
+2026-12-12 08:11:39.662 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-12 08:11:39.700 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-12 08:11:39.746 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:11:40.730 [sidecar] Using model: xtts
+2026-12-12 08:11:45.799 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=13 cache=miss load_ms=1.7 gen_ms=6058 audio_ms=1600 rtf=3.79
+2026-12-12 08:11:45.813 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:11:55.471 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-12 08:11:56.186 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-12 08:11:56.186 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-12 08:11:56.192 [sidecar] Text split into sentences.
+2026-12-12 08:11:56.192 [sidecar] Input: ['“Fire wants feeding,”']
+2026-12-12 08:11:58.998 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=45 cache=hit load_ms=0.1 gen_ms=13194 audio_ms=3520 rtf=3.75
+2026-12-12 08:11:59.119 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:11:59.465 [sidecar] Processing time: 3.279
+2026-12-12 08:11:59.465 [sidecar] Real-time factor: 1.632
+2026-12-12 08:11:59.478 [sidecar] Text split into sentences.
+2026-12-12 08:11:59.478 [sidecar] Input: ['“Cools wrong if you rush it,”']
+2026-12-12 08:12:01.333 [sidecar] Processing time: 1.855
+2026-12-12 08:12:01.333 [sidecar] Real-time factor: 0.998
+2026-12-12 08:12:01.344 [sidecar] Text split into sentences.
+2026-12-12 08:12:01.344 [sidecar] Input: ['“Burned charcoal thirty years,”']
+2026-12-12 08:12:04.143 [sidecar] Processing time: 2.801
+2026-12-12 08:12:04.143 [sidecar] Real-time factor: 1.009
+2026-12-12 08:12:04.180 [sidecar] Text split into sentences.
+2026-12-12 08:12:04.180 [sidecar] Input: ['“Everything’s a loaf.”']
+2026-12-12 08:12:05.889 [sidecar] Processing time: 1.712
+2026-12-12 08:12:05.889 [sidecar] Real-time factor: 0.921
+2026-12-12 08:12:06.283 [sidecar] Coqui model unloaded.
+2026-12-12 08:12:20.071 [sidecar] sidecar memory: rss=21530MB committed=29944MB (peak 31711MB) vram_reserved=4083/17066MB (peak 5948MB)
+2026-12-12 08:12:20.433 [sidecar] sidecar memory crossed 8192MB (rss=21530MB) — forced gc+empty_cache reclaimed 0MB (now 21530MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:12:29.051 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=122 cache=miss load_ms=1.9 gen_ms=29939 audio_ms=6880 rtf=4.35
+2026-12-12 08:12:29.181 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:12:45.663 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=45 cache=hit load_ms=0.2 gen_ms=16490 audio_ms=4160 rtf=3.96
+2026-12-12 08:12:45.766 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:13:17.227 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=122 cache=hit load_ms=0.2 gen_ms=31469 audio_ms=8640 rtf=3.64
+2026-12-12 08:13:17.378 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:13:20.492 [sidecar] sidecar memory: rss=21554MB committed=29889MB (peak 29948MB) vram_reserved=4081/17066MB (peak 4083MB)
+2026-12-12 08:13:20.841 [sidecar] sidecar memory crossed 8192MB (rss=21554MB) — forced gc+empty_cache reclaimed -0MB (now 21554MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:13:28.891 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=45 cache=hit load_ms=0.2 gen_ms=11519 audio_ms=2880 rtf=4.00
+2026-12-12 08:13:28.907 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:14:02.620 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=168 cache=hit load_ms=0.2 gen_ms=33723 audio_ms=9200 rtf=3.67
+2026-12-12 08:14:02.645 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:14:17.350 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=44 cache=miss load_ms=3.8 gen_ms=14717 audio_ms=3040 rtf=4.84
+2026-12-12 08:14:17.367 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:14:20.838 [sidecar] sidecar memory: rss=21549MB committed=29885MB (peak 29889MB) vram_reserved=4071/17066MB (peak 4081MB)
+2026-12-12 08:14:21.215 [sidecar] sidecar memory crossed 8192MB (rss=21549MB) — forced gc+empty_cache reclaimed 0MB (now 21549MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:14:48.030 [sidecar] qwen synth (1.7b): voice=qwen-c52cec715f5642f7af0c8 text_len=122 cache=hit load_ms=0.2 gen_ms=30672 audio_ms=7920 rtf=3.87
+2026-12-12 08:14:48.307 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:15:11.639 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=93 cache=hit load_ms=0.1 gen_ms=23339 audio_ms=6960 rtf=3.35
+2026-12-12 08:15:11.772 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:15:21.236 [sidecar] sidecar memory: rss=21544MB committed=29881MB (peak 29902MB) vram_reserved=4068/17066MB (peak 4071MB)
+2026-12-12 08:15:21.560 [sidecar] sidecar memory crossed 8192MB (rss=21544MB) — forced gc+empty_cache reclaimed 0MB (now 21544MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:15:27.536 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=53 cache=hit load_ms=0.1 gen_ms=15770 audio_ms=4720 rtf=3.34
+2026-12-12 08:15:27.668 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:15:48.745 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=93 cache=hit load_ms=0.1 gen_ms=21087 audio_ms=6240 rtf=3.38
+2026-12-12 08:15:48.870 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:16:06.376 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=53 cache=hit load_ms=0.2 gen_ms=17514 audio_ms=4240 rtf=4.13
+2026-12-12 08:16:06.493 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:16:21.615 [sidecar] sidecar memory: rss=21638MB committed=29988MB (peak 29988MB) vram_reserved=4066/17066MB (peak 4068MB)
+2026-12-12 08:16:21.976 [sidecar] sidecar memory crossed 8192MB (rss=21638MB) — forced gc+empty_cache reclaimed 0MB (now 21638MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:16:32.142 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=93 cache=hit load_ms=0.1 gen_ms=25657 audio_ms=7280 rtf=3.52
+2026-12-12 08:16:32.396 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:16:51.318 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=65 cache=miss load_ms=2.6 gen_ms=18929 audio_ms=4720 rtf=4.01
+2026-12-12 08:16:51.429 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:16:59.551 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=25 cache=hit load_ms=0.1 gen_ms=8129 audio_ms=2080 rtf=3.91
+2026-12-12 08:16:59.564 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:17:21.983 [sidecar] sidecar memory: rss=21606MB committed=29958MB (peak 30014MB) vram_reserved=4075/17066MB (peak 4075MB)
+2026-12-12 08:17:22.322 [sidecar] sidecar memory crossed 8192MB (rss=21606MB) — forced gc+empty_cache reclaimed 0MB (now 21606MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:17:22.952 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=91 cache=hit load_ms=0.1 gen_ms=23395 audio_ms=7120 rtf=3.29
+2026-12-12 08:17:22.971 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:17:29.409 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=23 cache=hit load_ms=0.4 gen_ms=6449 audio_ms=1840 rtf=3.51
+2026-12-12 08:17:29.430 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:17:48.485 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=65 cache=hit load_ms=0.3 gen_ms=19064 audio_ms=5440 rtf=3.50
+2026-12-12 08:17:48.502 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:18:03.690 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=73 cache=hit load_ms=0.1 gen_ms=15198 audio_ms=4880 rtf=3.11
+2026-12-12 08:18:03.707 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:18:12.748 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=25 cache=hit load_ms=0.2 gen_ms=9049 audio_ms=2480 rtf=3.65
+2026-12-12 08:18:12.759 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:18:22.322 [sidecar] sidecar memory: rss=21599MB committed=29926MB (peak 29958MB) vram_reserved=4068/17066MB (peak 4075MB)
+2026-12-12 08:18:22.650 [sidecar] sidecar memory crossed 8192MB (rss=21599MB) — forced gc+empty_cache reclaimed -0MB (now 21599MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:18:25.567 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=46 cache=hit load_ms=0.1 gen_ms=12815 audio_ms=3600 rtf=3.56
+2026-12-12 08:18:25.586 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:18:45.027 [sidecar] qwen synth (1.7b): voice=qwen-f1e9c2132e3148b39d886 text_len=91 cache=hit load_ms=0.2 gen_ms=19452 audio_ms=5600 rtf=3.47
+2026-12-12 08:18:45.044 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:19:00.872 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=54 cache=hit load_ms=0.3 gen_ms=15836 audio_ms=5040 rtf=3.14
+2026-12-12 08:19:00.903 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:19:18.105 [sidecar] qwen synth (1.7b): voice=qwen-646185bc06f9437db88bc text_len=58 cache=miss load_ms=16.7 gen_ms=17210 audio_ms=4320 rtf=3.98
+2026-12-12 08:19:18.203 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:19:22.676 [sidecar] sidecar memory: rss=21594MB committed=29916MB (peak 29926MB) vram_reserved=4071/17066MB (peak 4071MB)
+2026-12-12 08:19:23.049 [sidecar] sidecar memory crossed 8192MB (rss=21594MB) — forced gc+empty_cache reclaimed 0MB (now 21594MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:19:27.886 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=31 cache=hit load_ms=0.2 gen_ms=9694 audio_ms=2000 rtf=4.85
+2026-12-12 08:19:27.902 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:19:35.171 [sidecar] qwen synth (1.7b): voice=qwen-646185bc06f9437db88bc text_len=25 cache=hit load_ms=0.1 gen_ms=7278 audio_ms=1840 rtf=3.96
+2026-12-12 08:19:35.186 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:19:40.485 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=10 cache=hit load_ms=0.2 gen_ms=5307 audio_ms=1040 rtf=5.10
+2026-12-12 08:19:40.500 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:04.618 [sidecar] qwen synth (1.7b): voice=qwen-646185bc06f9437db88bc text_len=84 cache=hit load_ms=0.2 gen_ms=24126 audio_ms=6240 rtf=3.87
+2026-12-12 08:20:04.638 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:16.452 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=38 cache=hit load_ms=0.3 gen_ms=11826 audio_ms=2960 rtf=4.00
+2026-12-12 08:20:16.469 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:23.075 [sidecar] sidecar memory: rss=21609MB committed=29941MB (peak 29941MB) vram_reserved=4071/17066MB (peak 4071MB)
+2026-12-12 08:20:23.419 [sidecar] sidecar memory crossed 8192MB (rss=21609MB) — forced gc+empty_cache reclaimed 0MB (now 21609MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:20:28.768 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=36 cache=miss load_ms=2.8 gen_ms=12306 audio_ms=3280 rtf=3.75
+2026-12-12 08:20:28.781 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:36.584 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=30 cache=hit load_ms=0.1 gen_ms=7813 audio_ms=2240 rtf=3.49
+2026-12-12 08:20:36.601 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:41.276 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=16 cache=hit load_ms=0.2 gen_ms=4684 audio_ms=1440 rtf=3.25
+2026-12-12 08:20:41.569 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:20:57.963 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=80 cache=hit load_ms=0.1 gen_ms=16681 audio_ms=5200 rtf=3.21
+2026-12-12 08:20:57.976 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:21:14.454 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=53 cache=hit load_ms=0.1 gen_ms=16484 audio_ms=4800 rtf=3.43
+2026-12-12 08:21:14.555 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:21:23.460 [sidecar] sidecar memory: rss=21610MB committed=29968MB (peak 29968MB) vram_reserved=4092/17066MB (peak 4092MB)
+2026-12-12 08:21:23.760 [sidecar] sidecar memory crossed 8192MB (rss=21610MB) — forced gc+empty_cache reclaimed -0MB (now 21610MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:21:25.474 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=36 cache=hit load_ms=0.1 gen_ms=10925 audio_ms=3280 rtf=3.33
+2026-12-12 08:21:25.567 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:21:31.341 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=16 cache=hit load_ms=0.1 gen_ms=5779 audio_ms=1520 rtf=3.80
+2026-12-12 08:21:31.352 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:21:48.784 [sidecar] qwen synth (1.7b): voice=qwen-5fc748d516a24bf7b54a1 text_len=53 cache=hit load_ms=0.1 gen_ms=17438 audio_ms=5840 rtf=2.99
+2026-12-12 08:21:48.929 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:22:02.774 [sidecar] qwen synth (1.7b): voice=qwen-1333d776ef3b4e72acaa1 text_len=59 cache=miss load_ms=3.2 gen_ms=13851 audio_ms=3840 rtf=3.61
+2026-12-12 08:22:02.868 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:22:17.186 [sidecar] qwen synth (1.7b): voice=qwen-1333d776ef3b4e72acaa1 text_len=59 cache=hit load_ms=0.1 gen_ms=14327 audio_ms=3840 rtf=3.73
+2026-12-12 08:22:17.201 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:22:21.174 [sidecar] qwen synth (1.7b): voice=qwen-4334e74258ae41239764d text_len=10 cache=hit load_ms=0.1 gen_ms=3981 audio_ms=1120 rtf=3.55
+2026-12-12 08:22:21.206 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:22:23.827 [sidecar] sidecar memory: rss=21668MB committed=30040MB (peak 30040MB) vram_reserved=4096/17066MB (peak 4096MB)
+2026-12-12 08:22:24.180 [sidecar] sidecar memory crossed 8192MB (rss=21668MB) — forced gc+empty_cache reclaimed 0MB (now 21668MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:22:36.893 [sidecar] qwen synth (1.7b): voice=qwen-1333d776ef3b4e72acaa1 text_len=59 cache=hit load_ms=0.1 gen_ms=15695 audio_ms=4160 rtf=3.77
+2026-12-12 08:22:36.984 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:22:49.099 [sidecar] qwen synth (1.7b): voice=qwen-1333d776ef3b4e72acaa1 text_len=59 cache=hit load_ms=0.1 gen_ms=12124 audio_ms=3440 rtf=3.52
+2026-12-12 08:22:49.204 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:23:24.214 [sidecar] sidecar memory: rss=21677MB committed=30064MB (peak 30064MB) vram_reserved=4106/17066MB (peak 4106MB)
+2026-12-12 08:23:24.571 [sidecar] sidecar memory crossed 8192MB (rss=21677MB) — forced gc+empty_cache reclaimed 0MB (now 21677MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:23:25.230 [sidecar] qwen synth (1.7b): voice=qwen-42ea409af5594a2f8d564 text_len=150 cache=miss load_ms=5.2 gen_ms=36030 audio_ms=10320 rtf=3.49
+2026-12-12 08:23:25.517 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:23:50.709 [sidecar] qwen synth (1.7b): voice=qwen-42ea409af5594a2f8d564 text_len=81 cache=hit load_ms=0.1 gen_ms=25201 audio_ms=7920 rtf=3.18
+2026-12-12 08:23:50.840 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:24:21.989 [sidecar] qwen synth (1.7b): voice=qwen-42ea409af5594a2f8d564 text_len=150 cache=hit load_ms=0.1 gen_ms=31160 audio_ms=11600 rtf=2.69
+2026-12-12 08:24:22.165 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-12 08:24:24.582 [sidecar] sidecar memory: rss=21722MB committed=30111MB (peak 30111MB) vram_reserved=4113/17066MB (peak 4113MB)
+2026-12-12 08:24:24.949 [sidecar] sidecar memory crossed 8192MB (rss=21722MB) — forced gc+empty_cache reclaimed -0MB (now 21722MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:24:42.112 [sidecar] qwen synth (1.7b): voice=qwen-42ea409af5594a2f8d564 text_len=81 cache=hit load_ms=0.1 gen_ms=19955 audio_ms=6880 rtf=2.90
+2026-12-12 08:25:24.996 [sidecar] sidecar memory: rss=21735MB committed=30111MB (peak 30111MB) vram_reserved=4094/17066MB (peak 4113MB)
+2026-12-12 08:25:25.301 [sidecar] sidecar memory crossed 8192MB (rss=21735MB) — forced gc+empty_cache reclaimed 0MB (now 21735MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-12 08:26:25.329 [sidecar] sidecar memory: rss=21735MB committed=30060MB (peak 30111MB) vram_reserved=4043/17066MB (peak 4094MB)
+2026-12-12 08:26:25.644 [sidecar] sidecar memory crossed 8192MB (rss=21735MB) — forced gc+empty_cache reclaimed 0MB (now 21735MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).

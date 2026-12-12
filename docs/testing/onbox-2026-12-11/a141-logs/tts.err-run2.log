@@ -1,0 +1,1602 @@
+2026-12-11 09:08:49.119 [sidecar] parent watch armed: server pid=45236 (start_ms=1796940519688, grace 15s)
+INFO:     Started server process [30468]
+INFO:     Waiting for application startup.
+2026-12-11 09:08:49.447 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:08:49.603 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:08:53.562 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:08:53.562 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:08:53.563 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:08:53.563 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:08:53.565 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:09:18.011 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:09:18.011 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:09:18.011 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:09:18.011 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:09:18.011 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:09:53.635 [sidecar] sidecar memory: rss=1166MB committed=2862MB (peak 2862MB)
+2026-12-11 09:10:53.668 [sidecar] sidecar memory: rss=1166MB committed=2862MB (peak 2862MB)
+2026-12-11 09:11:53.701 [sidecar] sidecar memory: rss=1169MB committed=2864MB (peak 2864MB)
+2026-12-11 09:12:53.692 [sidecar] sidecar memory: rss=1169MB committed=2864MB (peak 2864MB)
+2026-12-11 09:13:53.702 [sidecar] sidecar memory: rss=1170MB committed=2864MB (peak 2864MB)
+2026-12-11 09:15:11.963 [sidecar] parent watch armed: server pid=41936 (start_ms=1796940898423, grace 15s)
+INFO:     Started server process [40400]
+INFO:     Waiting for application startup.
+2026-12-11 09:15:12.427 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:15:12.596 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:15:17.990 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:15:17.990 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:15:17.990 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:15:17.991 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:15:17.996 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:15:52.641 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:15:52.642 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:15:52.642 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:15:52.642 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:15:52.642 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:16:18.042 [sidecar] sidecar memory: rss=1165MB committed=2859MB (peak 2859MB)
+2026-12-11 09:17:18.076 [sidecar] sidecar memory: rss=1166MB committed=2860MB (peak 2861MB)
+2026-12-11 09:18:18.097 [sidecar] sidecar memory: rss=1166MB committed=2861MB (peak 2861MB)
+2026-12-11 09:19:05.860 [sidecar] parent watch armed: server pid=41936 (start_ms=1796940898423, grace 15s)
+INFO:     Started server process [10696]
+INFO:     Waiting for application startup.
+2026-12-11 09:19:06.355 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:19:06.542 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:19:11.348 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:19:11.348 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:19:11.348 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:19:11.349 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:19:11.353 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:19:43.504 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:19:43.504 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:19:43.505 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:19:43.505 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:19:43.505 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:20:11.401 [sidecar] sidecar memory: rss=1166MB committed=2861MB (peak 2861MB)
+2026-12-11 09:20:50.720 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-11 09:20:53.279 [sidecar] Kokoro CUDA self-test: CUDAExecutionProvider was requested but did not land in the real session. (Castwright#2709)
+2026-12-11 09:20:53.279 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-11 09:20:56.963 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=3683 audio_ms=2027 rtf=1.82
+2026-12-11 09:20:56.982 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:20:59.164 [sidecar] kokoro synth: voice=af_alloy text_len=122 gen_ms=2185 audio_ms=6613 rtf=0.33
+2026-12-11 09:20:59.663 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=486 audio_ms=1152 rtf=0.42
+2026-12-11 09:21:00.754 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1086 audio_ms=2987 rtf=0.36
+2026-12-11 09:21:02.510 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1750 audio_ms=4181 rtf=0.42
+2026-12-11 09:21:03.376 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=838 audio_ms=2048 rtf=0.41
+2026-12-11 09:21:04.034 [sidecar] kokoro synth: voice=af_aoede text_len=25 gen_ms=653 audio_ms=1280 rtf=0.51
+2026-12-11 09:21:05.802 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=1764 audio_ms=5248 rtf=0.34
+2026-12-11 09:21:06.653 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=846 audio_ms=2219 rtf=0.38
+2026-12-11 09:21:07.882 [sidecar] kokoro synth: voice=af_alloy text_len=61 gen_ms=1223 audio_ms=3477 rtf=0.35
+2026-12-11 09:21:09.038 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1149 audio_ms=3285 rtf=0.35
+2026-12-11 09:21:10.374 [sidecar] kokoro synth: voice=af_alloy text_len=66 gen_ms=1332 audio_ms=3904 rtf=0.34
+2026-12-11 09:21:10.381 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:11.415 [sidecar] sidecar memory: rss=1737MB committed=3527MB (peak 3527MB)
+2026-12-11 09:21:12.186 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1807 audio_ms=4715 rtf=0.38
+2026-12-11 09:21:13.188 [sidecar] kokoro synth: voice=af_aoede text_len=37 gen_ms=943 audio_ms=2133 rtf=0.44
+2026-12-11 09:21:13.967 [sidecar] kokoro synth: voice=af_jessica text_len=27 gen_ms=775 audio_ms=1813 rtf=0.43
+2026-12-11 09:21:13.972 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:14.742 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=771 audio_ms=2069 rtf=0.37
+2026-12-11 09:21:14.750 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:16.504 [sidecar] kokoro synth: voice=af_jessica text_len=98 gen_ms=1757 audio_ms=4885 rtf=0.36
+2026-12-11 09:21:18.443 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1933 audio_ms=5376 rtf=0.36
+2026-12-11 09:21:18.449 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:20.289 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=1842 audio_ms=5419 rtf=0.34
+2026-12-11 09:21:21.678 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1383 audio_ms=3819 rtf=0.36
+2026-12-11 09:21:21.685 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:24.199 [sidecar] kokoro synth: voice=af_alloy text_len=113 gen_ms=2517 audio_ms=6528 rtf=0.39
+2026-12-11 09:21:25.719 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1515 audio_ms=4032 rtf=0.38
+2026-12-11 09:21:25.726 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:21:28.035 [sidecar] kokoro synth: voice=af_alloy text_len=111 gen_ms=2311 audio_ms=6208 rtf=0.37
+2026-12-11 09:21:28.041 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:29.492 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1452 audio_ms=3669 rtf=0.40
+2026-12-11 09:21:30.439 [sidecar] kokoro synth: voice=am_adam text_len=44 gen_ms=943 audio_ms=2027 rtf=0.47
+2026-12-11 09:21:31.134 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=690 audio_ms=1664 rtf=0.41
+2026-12-11 09:21:31.946 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=808 audio_ms=1984 rtf=0.41
+2026-12-11 09:21:33.196 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=737 audio_ms=1685 rtf=0.44
+2026-12-11 09:21:33.201 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:36.137 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=2938 audio_ms=8320 rtf=0.35
+2026-12-11 09:21:36.144 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:38.616 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2473 audio_ms=7019 rtf=0.35
+2026-12-11 09:21:38.645 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:21:41.073 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2429 audio_ms=6784 rtf=0.36
+2026-12-11 09:21:42.153 [sidecar] kokoro synth: voice=af_alloy text_len=29 gen_ms=1073 audio_ms=2603 rtf=0.41
+2026-12-11 09:21:43.132 [sidecar] kokoro synth: voice=af_alloy text_len=28 gen_ms=855 audio_ms=2325 rtf=0.37
+2026-12-11 09:21:45.175 [sidecar] kokoro synth: voice=af_alloy text_len=103 gen_ms=2037 audio_ms=5867 rtf=0.35
+2026-12-11 09:21:48.043 [sidecar] kokoro synth: voice=af_alloy text_len=155 gen_ms=2862 audio_ms=8085 rtf=0.35
+2026-12-11 09:21:48.946 [sidecar] kokoro synth: voice=af_aoede text_len=38 gen_ms=897 audio_ms=1941 rtf=0.46
+2026-12-11 09:21:48.952 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:21:56.319 [sidecar] kokoro synth: voice=af_alloy text_len=429 gen_ms=7368 audio_ms=18603 rtf=0.40
+2026-12-11 09:21:56.329 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:21:57.522 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1195 audio_ms=3072 rtf=0.39
+2026-12-11 09:21:57.529 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:22:01.888 [sidecar] kokoro synth: voice=af_alloy text_len=226 gen_ms=4361 audio_ms=12480 rtf=0.35
+2026-12-11 09:22:02.843 [sidecar] kokoro synth: voice=af_aoede text_len=17 gen_ms=649 audio_ms=1045 rtf=0.62
+2026-12-11 09:22:05.985 [sidecar] kokoro synth: voice=af_alloy text_len=167 gen_ms=3111 audio_ms=8661 rtf=0.36
+2026-12-11 09:22:05.993 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:22:10.117 [sidecar] kokoro synth: voice=af_alloy text_len=224 gen_ms=4127 audio_ms=11627 rtf=0.35
+2026-12-11 09:22:10.527 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:22:10.528 [sidecar] transcribe failed (sample_rate=24000 bytes=317440)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:22:10.565 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:22:10.565 [sidecar] transcribe failed (sample_rate=24000 bytes=55296)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:22:10.578 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:22:10.579 [sidecar] transcribe failed (sample_rate=24000 bytes=143360)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:22:11.430 [sidecar] sidecar memory: rss=2038MB committed=3824MB (peak 3824MB)
+2026-12-11 09:23:11.448 [sidecar] sidecar memory: rss=2039MB committed=3824MB (peak 3824MB)
+2026-12-11 09:23:50.636 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=1493 audio_ms=2048 rtf=0.73
+2026-12-11 09:23:50.650 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:23:55.139 [sidecar] kokoro synth: voice=af_alloy text_len=112 gen_ms=4491 audio_ms=6997 rtf=0.64
+2026-12-11 09:23:55.147 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:23:58.399 [sidecar] kokoro synth: voice=af_alloy text_len=79 gen_ms=3253 audio_ms=4672 rtf=0.70
+2026-12-11 09:23:58.406 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:24:04.060 [sidecar] kokoro synth: voice=af_alloy text_len=160 gen_ms=5656 audio_ms=8853 rtf=0.64
+2026-12-11 09:24:04.186 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:24:05.602 [sidecar] kokoro synth: voice=af_alloy text_len=31 gen_ms=1419 audio_ms=2283 rtf=0.62
+2026-12-11 09:24:09.599 [sidecar] kokoro synth: voice=af_alloy text_len=98 gen_ms=3993 audio_ms=5483 rtf=0.73
+2026-12-11 09:24:11.423 [sidecar] sidecar memory: rss=2040MB committed=3825MB (peak 3825MB)
+2026-12-11 09:24:12.126 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=2519 audio_ms=3520 rtf=0.72
+2026-12-11 09:24:13.320 [sidecar] kokoro synth: voice=am_adam text_len=23 gen_ms=981 audio_ms=1131 rtf=0.87
+2026-12-11 09:24:13.340 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:24:16.459 [sidecar] kokoro synth: voice=af_alloy text_len=84 gen_ms=3124 audio_ms=4544 rtf=0.69
+2026-12-11 09:24:21.370 [sidecar] kokoro synth: voice=af_alloy text_len=119 gen_ms=4881 audio_ms=6997 rtf=0.70
+2026-12-11 09:24:24.221 [sidecar] kokoro synth: voice=am_adam text_len=73 gen_ms=2837 audio_ms=3520 rtf=0.81
+2026-12-11 09:24:24.958 [sidecar] kokoro synth: voice=af_jessica text_len=13 gen_ms=732 audio_ms=981 rtf=0.75
+2026-12-11 09:24:26.515 [sidecar] kokoro synth: voice=af_alloy text_len=32 gen_ms=1553 audio_ms=2304 rtf=0.67
+2026-12-11 09:24:26.522 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:24:29.681 [sidecar] kokoro synth: voice=af_jessica text_len=68 gen_ms=3160 audio_ms=3541 rtf=0.89
+2026-12-11 09:24:29.687 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:24:31.827 [sidecar] kokoro synth: voice=am_adam text_len=46 gen_ms=2141 audio_ms=2432 rtf=0.88
+2026-12-11 09:24:35.264 [sidecar] kokoro synth: voice=af_alloy text_len=68 gen_ms=3331 audio_ms=4587 rtf=0.73
+2026-12-11 09:24:37.325 [sidecar] kokoro synth: voice=af_alloy text_len=42 gen_ms=1828 audio_ms=3008 rtf=0.61
+2026-12-11 09:24:40.249 [sidecar] kokoro synth: voice=am_adam text_len=54 gen_ms=2920 audio_ms=2795 rtf=1.04
+2026-12-11 09:24:41.325 [sidecar] kokoro synth: voice=af_aoede text_len=18 gen_ms=1071 audio_ms=1067 rtf=1.00
+2026-12-11 09:24:42.573 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=1238 audio_ms=1493 rtf=0.83
+2026-12-11 09:24:44.353 [sidecar] kokoro synth: voice=am_adam text_len=31 gen_ms=1699 audio_ms=1387 rtf=1.23
+2026-12-11 09:24:47.391 [sidecar] kokoro synth: voice=af_alloy text_len=51 gen_ms=2934 audio_ms=3584 rtf=0.82
+2026-12-11 09:24:47.397 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:24:51.785 [sidecar] kokoro synth: voice=af_alloy text_len=105 gen_ms=4388 audio_ms=5952 rtf=0.74
+2026-12-11 09:24:56.813 [sidecar] kokoro synth: voice=af_alloy text_len=112 gen_ms=4600 audio_ms=6805 rtf=0.68
+2026-12-11 09:24:56.821 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:01.387 [sidecar] kokoro synth: voice=af_alloy text_len=117 gen_ms=4567 audio_ms=6891 rtf=0.66
+2026-12-11 09:25:06.898 [sidecar] kokoro synth: voice=af_alloy text_len=121 gen_ms=4648 audio_ms=6613 rtf=0.70
+2026-12-11 09:25:08.758 [sidecar] kokoro synth: voice=af_sarah text_len=27 gen_ms=1842 audio_ms=1365 rtf=1.35
+2026-12-11 09:25:09.278 [sidecar] kokoro synth: voice=af_alloy text_len=9 gen_ms=514 audio_ms=1109 rtf=0.46
+2026-12-11 09:25:10.392 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1110 audio_ms=2517 rtf=0.44
+2026-12-11 09:25:11.043 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=647 audio_ms=1621 rtf=0.40
+2026-12-11 09:25:11.421 [sidecar] sidecar memory: rss=2043MB committed=3826MB (peak 3826MB)
+2026-12-11 09:25:11.872 [sidecar] kokoro synth: voice=af_sarah text_len=15 gen_ms=823 audio_ms=939 rtf=0.88
+2026-12-11 09:25:13.935 [sidecar] kokoro synth: voice=af_alloy text_len=77 gen_ms=1856 audio_ms=4693 rtf=0.40
+2026-12-11 09:25:13.943 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:25:17.439 [sidecar] kokoro synth: voice=af_alloy text_len=174 gen_ms=3497 audio_ms=9429 rtf=0.37
+2026-12-11 09:25:17.983 [sidecar] kokoro synth: voice=af_alloy text_len=13 gen_ms=536 audio_ms=1301 rtf=0.41
+2026-12-11 09:25:17.988 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:19.423 [sidecar] kokoro synth: voice=af_alloy text_len=55 gen_ms=1437 audio_ms=3605 rtf=0.40
+2026-12-11 09:25:21.426 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=1999 audio_ms=5440 rtf=0.37
+2026-12-11 09:25:25.812 [sidecar] kokoro synth: voice=af_alloy text_len=202 gen_ms=4181 audio_ms=10965 rtf=0.38
+2026-12-11 09:25:26.942 [sidecar] kokoro synth: voice=af_alloy text_len=34 gen_ms=1123 audio_ms=2560 rtf=0.44
+2026-12-11 09:25:27.829 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=882 audio_ms=2197 rtf=0.40
+2026-12-11 09:25:29.282 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1450 audio_ms=3819 rtf=0.38
+2026-12-11 09:25:29.291 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:30.162 [sidecar] kokoro synth: voice=am_michael text_len=27 gen_ms=875 audio_ms=1621 rtf=0.54
+2026-12-11 09:25:30.847 [sidecar] kokoro synth: voice=am_adam text_len=18 gen_ms=681 audio_ms=1024 rtf=0.67
+2026-12-11 09:25:30.853 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:32.439 [sidecar] kokoro synth: voice=am_michael text_len=60 gen_ms=1588 audio_ms=3371 rtf=0.47
+2026-12-11 09:25:32.514 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:33.595 [sidecar] kokoro synth: voice=am_adam text_len=38 gen_ms=1083 audio_ms=2069 rtf=0.52
+2026-12-11 09:25:35.159 [sidecar] kokoro synth: voice=am_michael text_len=62 gen_ms=1560 audio_ms=3648 rtf=0.43
+2026-12-11 09:25:36.271 [sidecar] kokoro synth: voice=am_adam text_len=38 gen_ms=1107 audio_ms=1749 rtf=0.63
+2026-12-11 09:25:38.200 [sidecar] kokoro synth: voice=am_michael text_len=74 gen_ms=1925 audio_ms=4288 rtf=0.45
+2026-12-11 09:25:39.115 [sidecar] kokoro synth: voice=am_adam text_len=35 gen_ms=910 audio_ms=1557 rtf=0.58
+2026-12-11 09:25:39.792 [sidecar] kokoro synth: voice=am_michael text_len=14 gen_ms=672 audio_ms=1344 rtf=0.50
+2026-12-11 09:25:40.316 [sidecar] kokoro synth: voice=af_alloy text_len=12 gen_ms=521 audio_ms=1195 rtf=0.44
+2026-12-11 09:25:40.323 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:41.788 [sidecar] kokoro synth: voice=af_alloy text_len=51 gen_ms=1467 audio_ms=3605 rtf=0.41
+2026-12-11 09:25:43.310 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1510 audio_ms=3051 rtf=0.49
+2026-12-11 09:25:43.317 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:45.734 [sidecar] kokoro synth: voice=af_alloy text_len=98 gen_ms=2419 audio_ms=5675 rtf=0.43
+2026-12-11 09:25:48.014 [sidecar] kokoro synth: voice=af_alloy text_len=102 gen_ms=2275 audio_ms=5867 rtf=0.39
+2026-12-11 09:25:48.023 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:25:51.334 [sidecar] kokoro synth: voice=af_alloy text_len=156 gen_ms=3313 audio_ms=8512 rtf=0.39
+2026-12-11 09:25:53.230 [sidecar] kokoro synth: voice=am_adam text_len=78 gen_ms=1888 audio_ms=3819 rtf=0.49
+2026-12-11 09:25:54.426 [sidecar] kokoro synth: voice=af_alloy text_len=41 gen_ms=1191 audio_ms=2816 rtf=0.42
+2026-12-11 09:25:54.879 [sidecar] kokoro synth: voice=am_adam text_len=9 gen_ms=447 audio_ms=640 rtf=0.70
+2026-12-11 09:25:55.613 [sidecar] kokoro synth: voice=af_sarah text_len=19 gen_ms=729 audio_ms=1131 rtf=0.64
+2026-12-11 09:25:56.337 [sidecar] kokoro synth: voice=af_alloy text_len=18 gen_ms=719 audio_ms=1856 rtf=0.39
+2026-12-11 09:25:57.606 [sidecar] kokoro synth: voice=af_sarah text_len=49 gen_ms=1264 audio_ms=2411 rtf=0.52
+2026-12-11 09:25:58.326 [sidecar] kokoro synth: voice=af_alloy text_len=15 gen_ms=715 audio_ms=1643 rtf=0.44
+2026-12-11 09:26:01.070 [sidecar] kokoro synth: voice=af_alloy text_len=135 gen_ms=2740 audio_ms=7573 rtf=0.36
+2026-12-11 09:26:04.936 [sidecar] kokoro synth: voice=af_alloy text_len=183 gen_ms=3860 audio_ms=9664 rtf=0.40
+2026-12-11 09:26:04.943 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:26:08.700 [sidecar] kokoro synth: voice=af_alloy text_len=188 gen_ms=3758 audio_ms=10475 rtf=0.36
+2026-12-11 09:26:09.403 [sidecar] kokoro synth: voice=am_adam text_len=17 gen_ms=695 audio_ms=1045 rtf=0.67
+2026-12-11 09:26:10.078 [sidecar] kokoro synth: voice=am_adam text_len=22 gen_ms=671 audio_ms=1280 rtf=0.52
+2026-12-11 09:26:10.083 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:11.417 [sidecar] sidecar memory: rss=2043MB committed=3826MB (peak 3826MB)
+2026-12-11 09:26:12.372 [sidecar] kokoro synth: voice=am_adam text_len=99 gen_ms=2289 audio_ms=5376 rtf=0.43
+2026-12-11 09:26:13.001 [sidecar] kokoro synth: voice=am_adam text_len=10 gen_ms=508 audio_ms=832 rtf=0.61
+2026-12-11 09:26:13.006 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:14.486 [sidecar] kokoro synth: voice=af_alloy text_len=58 gen_ms=1481 audio_ms=3840 rtf=0.39
+2026-12-11 09:26:15.442 [sidecar] kokoro synth: voice=am_adam text_len=32 gen_ms=951 audio_ms=1835 rtf=0.52
+2026-12-11 09:26:16.057 [sidecar] kokoro synth: voice=am_adam text_len=9 gen_ms=609 audio_ms=981 rtf=0.62
+2026-12-11 09:26:16.753 [sidecar] kokoro synth: voice=am_adam text_len=21 gen_ms=693 audio_ms=1216 rtf=0.57
+2026-12-11 09:26:17.585 [sidecar] kokoro synth: voice=af_alloy text_len=18 gen_ms=827 audio_ms=1856 rtf=0.45
+2026-12-11 09:26:18.515 [sidecar] kokoro synth: voice=af_alloy text_len=35 gen_ms=925 audio_ms=2368 rtf=0.39
+2026-12-11 09:26:19.256 [sidecar] kokoro synth: voice=af_alloy text_len=12 gen_ms=736 audio_ms=1685 rtf=0.44
+2026-12-11 09:26:19.903 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=643 audio_ms=1536 rtf=0.42
+2026-12-11 09:26:20.876 [sidecar] kokoro synth: voice=am_adam text_len=35 gen_ms=967 audio_ms=1835 rtf=0.53
+2026-12-11 09:26:20.882 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:22.574 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1693 audio_ms=4267 rtf=0.40
+2026-12-11 09:26:22.584 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:26:26.013 [sidecar] kokoro synth: voice=af_alloy text_len=173 gen_ms=3431 audio_ms=9088 rtf=0.38
+2026-12-11 09:26:26.019 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:27.001 [sidecar] kokoro synth: voice=af_alloy text_len=41 gen_ms=983 audio_ms=2560 rtf=0.38
+2026-12-11 09:26:27.006 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:27.710 [sidecar] kokoro synth: voice=af_alloy text_len=20 gen_ms=705 audio_ms=1685 rtf=0.42
+2026-12-11 09:26:27.717 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:29.117 [sidecar] kokoro synth: voice=af_alloy text_len=54 gen_ms=1401 audio_ms=3627 rtf=0.39
+2026-12-11 09:26:29.511 [sidecar] kokoro synth: voice=af_jessica text_len=7 gen_ms=387 audio_ms=704 rtf=0.55
+2026-12-11 09:26:30.589 [sidecar] kokoro synth: voice=af_alloy text_len=35 gen_ms=1072 audio_ms=2880 rtf=0.37
+2026-12-11 09:26:31.103 [sidecar] kokoro synth: voice=af_jessica text_len=18 gen_ms=510 audio_ms=1067 rtf=0.48
+2026-12-11 09:26:31.757 [sidecar] kokoro synth: voice=af_nicole text_len=14 gen_ms=650 audio_ms=1280 rtf=0.51
+2026-12-11 09:26:34.109 [sidecar] kokoro synth: voice=af_alloy text_len=106 gen_ms=2210 audio_ms=5867 rtf=0.38
+2026-12-11 09:26:34.908 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=793 audio_ms=1899 rtf=0.42
+2026-12-11 09:26:34.914 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:37.269 [sidecar] kokoro synth: voice=af_alloy text_len=101 gen_ms=2356 audio_ms=5931 rtf=0.40
+2026-12-11 09:26:38.497 [sidecar] kokoro synth: voice=af_alloy text_len=42 gen_ms=1223 audio_ms=3008 rtf=0.41
+2026-12-11 09:26:38.933 [sidecar] kokoro synth: voice=am_adam text_len=10 gen_ms=431 audio_ms=661 rtf=0.65
+2026-12-11 09:26:39.524 [sidecar] kokoro synth: voice=af_alloy text_len=9 gen_ms=586 audio_ms=1344 rtf=0.44
+2026-12-11 09:26:40.197 [sidecar] kokoro synth: voice=af_sarah text_len=13 gen_ms=668 audio_ms=917 rtf=0.73
+2026-12-11 09:26:40.998 [sidecar] kokoro synth: voice=af_alloy text_len=18 gen_ms=797 audio_ms=1856 rtf=0.43
+2026-12-11 09:26:41.678 [sidecar] kokoro synth: voice=am_michael text_len=10 gen_ms=673 audio_ms=917 rtf=0.73
+2026-12-11 09:26:42.712 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=818 audio_ms=1387 rtf=0.59
+2026-12-11 09:26:43.422 [sidecar] kokoro synth: voice=am_adam text_len=18 gen_ms=704 audio_ms=981 rtf=0.72
+2026-12-11 09:26:44.959 [sidecar] kokoro synth: voice=af_alloy text_len=55 gen_ms=1534 audio_ms=3904 rtf=0.39
+2026-12-11 09:26:45.651 [sidecar] kokoro synth: voice=af_nicole text_len=22 gen_ms=687 audio_ms=1259 rtf=0.55
+2026-12-11 09:26:46.289 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=634 audio_ms=1344 rtf=0.47
+2026-12-11 09:26:46.295 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:47.059 [sidecar] kokoro synth: voice=af_alloy text_len=15 gen_ms=765 audio_ms=1621 rtf=0.47
+2026-12-11 09:26:47.903 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=839 audio_ms=2048 rtf=0.41
+2026-12-11 09:26:48.280 [sidecar] kokoro synth: voice=af_alloy text_len=6 gen_ms=372 audio_ms=904 rtf=0.41
+2026-12-11 09:26:48.974 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=687 audio_ms=1621 rtf=0.42
+2026-12-11 09:26:49.941 [sidecar] kokoro synth: voice=af_nicole text_len=34 gen_ms=963 audio_ms=1920 rtf=0.50
+2026-12-11 09:26:50.425 [sidecar] kokoro synth: voice=af_nicole text_len=7 gen_ms=479 audio_ms=960 rtf=0.50
+2026-12-11 09:26:50.430 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:26:51.412 [sidecar] kokoro synth: voice=af_alloy text_len=37 gen_ms=984 audio_ms=2560 rtf=0.38
+2026-12-11 09:26:52.660 [sidecar] kokoro synth: voice=af_alloy text_len=27 gen_ms=1039 audio_ms=2219 rtf=0.47
+2026-12-11 09:26:53.307 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=642 audio_ms=1643 rtf=0.39
+2026-12-11 09:26:54.313 [sidecar] kokoro synth: voice=af_alloy text_len=37 gen_ms=1003 audio_ms=2581 rtf=0.39
+2026-12-11 09:26:55.527 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1210 audio_ms=3115 rtf=0.39
+2026-12-11 09:26:56.009 [sidecar] kokoro synth: voice=af_alloy text_len=5 gen_ms=475 audio_ms=1003 rtf=0.47
+2026-12-11 09:26:56.709 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=696 audio_ms=1707 rtf=0.41
+2026-12-11 09:26:57.499 [sidecar] kokoro synth: voice=af_nicole text_len=25 gen_ms=785 audio_ms=1344 rtf=0.58
+2026-12-11 09:26:57.931 [sidecar] kokoro synth: voice=af_alloy text_len=9 gen_ms=429 audio_ms=1067 rtf=0.40
+2026-12-11 09:26:58.701 [sidecar] kokoro synth: voice=af_nicole text_len=26 gen_ms=766 audio_ms=1472 rtf=0.52
+2026-12-11 09:26:59.206 [sidecar] kokoro synth: voice=af_nicole text_len=7 gen_ms=501 audio_ms=1312 rtf=0.38
+2026-12-11 09:26:59.897 [sidecar] kokoro synth: voice=af_alloy text_len=14 gen_ms=686 audio_ms=1664 rtf=0.41
+2026-12-11 09:27:00.598 [sidecar] kokoro synth: voice=af_alloy text_len=13 gen_ms=696 audio_ms=1707 rtf=0.41
+2026-12-11 09:27:00.605 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:03.284 [sidecar] kokoro synth: voice=af_alloy text_len=116 gen_ms=2681 audio_ms=6613 rtf=0.41
+2026-12-11 09:27:03.291 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:06.356 [sidecar] kokoro synth: voice=af_alloy text_len=136 gen_ms=3067 audio_ms=7723 rtf=0.40
+2026-12-11 09:27:07.136 [sidecar] kokoro synth: voice=af_alloy text_len=12 gen_ms=775 audio_ms=1493 rtf=0.52
+2026-12-11 09:27:07.645 [sidecar] kokoro synth: voice=af_alloy text_len=8 gen_ms=504 audio_ms=1003 rtf=0.50
+2026-12-11 09:27:08.318 [sidecar] kokoro synth: voice=af_alloy text_len=19 gen_ms=670 audio_ms=1600 rtf=0.42
+2026-12-11 09:27:09.044 [sidecar] kokoro synth: voice=af_nicole text_len=13 gen_ms=723 audio_ms=1237 rtf=0.58
+2026-12-11 09:27:09.801 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=752 audio_ms=1344 rtf=0.56
+2026-12-11 09:27:10.989 [sidecar] kokoro synth: voice=af_nicole text_len=29 gen_ms=1183 audio_ms=2005 rtf=0.59
+2026-12-11 09:27:10.994 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:27:11.423 [sidecar] sidecar memory: rss=2043MB committed=3826MB (peak 3826MB)
+2026-12-11 09:27:14.633 [sidecar] kokoro synth: voice=af_alloy text_len=158 gen_ms=3640 audio_ms=8128 rtf=0.45
+2026-12-11 09:27:14.640 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:16.044 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1406 audio_ms=3264 rtf=0.43
+2026-12-11 09:27:16.050 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:17.216 [sidecar] kokoro synth: voice=af_alloy text_len=42 gen_ms=1168 audio_ms=2837 rtf=0.41
+2026-12-11 09:27:17.956 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=733 audio_ms=1664 rtf=0.44
+2026-12-11 09:27:18.770 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=810 audio_ms=1856 rtf=0.44
+2026-12-11 09:27:18.777 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:20.201 [sidecar] kokoro synth: voice=af_nicole text_len=43 gen_ms=1425 audio_ms=3200 rtf=0.45
+2026-12-11 09:27:20.793 [sidecar] kokoro synth: voice=af_alloy text_len=15 gen_ms=587 audio_ms=1408 rtf=0.42
+2026-12-11 09:27:22.955 [sidecar] kokoro synth: voice=af_alloy text_len=86 gen_ms=2155 audio_ms=4821 rtf=0.45
+2026-12-11 09:27:22.963 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:27.093 [sidecar] kokoro synth: voice=af_alloy text_len=185 gen_ms=4133 audio_ms=9920 rtf=0.42
+2026-12-11 09:27:27.821 [sidecar] kokoro synth: voice=am_michael text_len=21 gen_ms=721 audio_ms=1515 rtf=0.48
+2026-12-11 09:27:28.792 [sidecar] kokoro synth: voice=af_alloy text_len=32 gen_ms=967 audio_ms=2603 rtf=0.37
+2026-12-11 09:27:29.728 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=932 audio_ms=1877 rtf=0.50
+2026-12-11 09:27:30.769 [sidecar] kokoro synth: voice=af_alloy text_len=19 gen_ms=1037 audio_ms=1579 rtf=0.66
+2026-12-11 09:27:32.623 [sidecar] kokoro synth: voice=af_alloy text_len=12 gen_ms=1848 audio_ms=1685 rtf=1.10
+2026-12-11 09:27:37.400 [sidecar] kokoro synth: voice=af_alloy text_len=121 gen_ms=4339 audio_ms=6784 rtf=0.64
+2026-12-11 09:27:43.461 [sidecar] kokoro synth: voice=af_alloy text_len=149 gen_ms=6051 audio_ms=8640 rtf=0.70
+2026-12-11 09:27:45.182 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=1692 audio_ms=1963 rtf=0.86
+2026-12-11 09:27:48.328 [sidecar] kokoro synth: voice=af_alloy text_len=67 gen_ms=3142 audio_ms=4437 rtf=0.71
+2026-12-11 09:27:50.667 [sidecar] kokoro synth: voice=af_alloy text_len=48 gen_ms=2334 audio_ms=3413 rtf=0.68
+2026-12-11 09:27:50.696 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:27:59.139 [sidecar] kokoro synth: voice=af_alloy text_len=237 gen_ms=8450 audio_ms=13547 rtf=0.62
+2026-12-11 09:27:59.149 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:02.019 [sidecar] kokoro synth: voice=af_alloy text_len=78 gen_ms=2872 audio_ms=4501 rtf=0.64
+2026-12-11 09:28:07.088 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=4030 audio_ms=5547 rtf=0.73
+2026-12-11 09:28:08.430 [sidecar] kokoro synth: voice=af_alloy text_len=24 gen_ms=1337 audio_ms=1941 rtf=0.69
+2026-12-11 09:28:10.480 [sidecar] kokoro synth: voice=af_alloy text_len=73 gen_ms=2038 audio_ms=4843 rtf=0.42
+2026-12-11 09:28:11.195 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=711 audio_ms=1600 rtf=0.44
+2026-12-11 09:28:11.419 [sidecar] sidecar memory: rss=2044MB committed=3826MB (peak 3826MB)
+2026-12-11 09:28:12.166 [sidecar] kokoro synth: voice=af_alloy text_len=17 gen_ms=967 audio_ms=1493 rtf=0.65
+2026-12-11 09:28:14.936 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=2694 audio_ms=7509 rtf=0.36
+2026-12-11 09:28:15.814 [sidecar] kokoro synth: voice=af_nicole text_len=31 gen_ms=873 audio_ms=2048 rtf=0.43
+2026-12-11 09:28:16.934 [sidecar] kokoro synth: voice=af_alloy text_len=41 gen_ms=1115 audio_ms=2987 rtf=0.37
+2026-12-11 09:28:16.939 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:17.708 [sidecar] kokoro synth: voice=af_aoede text_len=33 gen_ms=771 audio_ms=1643 rtf=0.47
+2026-12-11 09:28:18.218 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=505 audio_ms=1259 rtf=0.40
+2026-12-11 09:28:18.922 [sidecar] kokoro synth: voice=af_nicole text_len=18 gen_ms=700 audio_ms=1557 rtf=0.45
+2026-12-11 09:28:19.340 [sidecar] kokoro synth: voice=af_aoede text_len=5 gen_ms=414 audio_ms=576 rtf=0.72
+2026-12-11 09:28:20.011 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=665 audio_ms=1259 rtf=0.53
+2026-12-11 09:28:20.747 [sidecar] kokoro synth: voice=af_aoede text_len=18 gen_ms=732 audio_ms=1131 rtf=0.65
+2026-12-11 09:28:20.753 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:28:25.404 [sidecar] kokoro synth: voice=af_alloy text_len=251 gen_ms=4653 audio_ms=12565 rtf=0.37
+2026-12-11 09:28:26.999 [sidecar] kokoro synth: voice=af_alloy text_len=60 gen_ms=1587 audio_ms=4075 rtf=0.39
+2026-12-11 09:28:28.116 [sidecar] kokoro synth: voice=am_michael text_len=29 gen_ms=1112 audio_ms=1877 rtf=0.59
+2026-12-11 09:28:29.408 [sidecar] kokoro synth: voice=af_alloy text_len=42 gen_ms=1288 audio_ms=3072 rtf=0.42
+2026-12-11 09:28:29.414 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:31.938 [sidecar] kokoro synth: voice=am_michael text_len=65 gen_ms=2525 audio_ms=4245 rtf=0.59
+2026-12-11 09:28:33.186 [sidecar] kokoro synth: voice=am_michael text_len=21 gen_ms=653 audio_ms=1365 rtf=0.48
+2026-12-11 09:28:34.160 [sidecar] kokoro synth: voice=af_alloy text_len=35 gen_ms=970 audio_ms=2389 rtf=0.41
+2026-12-11 09:28:35.050 [sidecar] kokoro synth: voice=am_michael text_len=31 gen_ms=886 audio_ms=1963 rtf=0.45
+2026-12-11 09:28:35.654 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=600 audio_ms=1280 rtf=0.47
+2026-12-11 09:28:36.352 [sidecar] kokoro synth: voice=am_michael text_len=22 gen_ms=694 audio_ms=1493 rtf=0.46
+2026-12-11 09:28:37.607 [sidecar] kokoro synth: voice=af_alloy text_len=46 gen_ms=1251 audio_ms=3243 rtf=0.39
+2026-12-11 09:28:39.795 [sidecar] kokoro synth: voice=af_alloy text_len=88 gen_ms=2181 audio_ms=5163 rtf=0.42
+2026-12-11 09:28:40.589 [sidecar] kokoro synth: voice=af_sarah text_len=16 gen_ms=787 audio_ms=1067 rtf=0.74
+2026-12-11 09:28:41.787 [sidecar] kokoro synth: voice=af_alloy text_len=37 gen_ms=1194 audio_ms=2816 rtf=0.42
+2026-12-11 09:28:42.613 [sidecar] kokoro synth: voice=af_sarah text_len=13 gen_ms=656 audio_ms=811 rtf=0.81
+2026-12-11 09:28:42.944 [sidecar] kokoro synth: voice=am_adam text_len=6 gen_ms=326 audio_ms=491 rtf=0.66
+2026-12-11 09:28:42.949 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:44.282 [sidecar] kokoro synth: voice=am_adam text_len=61 gen_ms=1334 audio_ms=3029 rtf=0.44
+2026-12-11 09:28:46.022 [sidecar] kokoro synth: voice=af_alloy text_len=80 gen_ms=1736 audio_ms=4843 rtf=0.36
+2026-12-11 09:28:46.897 [sidecar] kokoro synth: voice=am_adam text_len=33 gen_ms=869 audio_ms=1728 rtf=0.50
+2026-12-11 09:28:47.606 [sidecar] kokoro synth: voice=af_alloy text_len=19 gen_ms=706 audio_ms=1621 rtf=0.44
+2026-12-11 09:28:47.611 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:48.528 [sidecar] kokoro synth: voice=af_alloy text_len=34 gen_ms=918 audio_ms=2325 rtf=0.39
+2026-12-11 09:28:49.468 [sidecar] kokoro synth: voice=af_alloy text_len=36 gen_ms=934 audio_ms=2411 rtf=0.39
+2026-12-11 09:28:49.475 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:51.142 [sidecar] kokoro synth: voice=af_alloy text_len=70 gen_ms=1668 audio_ms=4224 rtf=0.39
+2026-12-11 09:28:52.794 [sidecar] kokoro synth: voice=af_alloy text_len=51 gen_ms=1648 audio_ms=3627 rtf=0.45
+2026-12-11 09:28:53.646 [sidecar] kokoro synth: voice=af_aoede text_len=39 gen_ms=847 audio_ms=1813 rtf=0.47
+2026-12-11 09:28:54.201 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=551 audio_ms=1237 rtf=0.45
+2026-12-11 09:28:54.710 [sidecar] kokoro synth: voice=af_aoede text_len=11 gen_ms=505 audio_ms=747 rtf=0.68
+2026-12-11 09:28:54.716 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:28:56.116 [sidecar] kokoro synth: voice=af_aoede text_len=64 gen_ms=1402 audio_ms=3093 rtf=0.45
+2026-12-11 09:28:57.017 [sidecar] kokoro synth: voice=af_alloy text_len=35 gen_ms=896 audio_ms=2155 rtf=0.42
+2026-12-11 09:28:57.538 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=518 audio_ms=1024 rtf=0.51
+2026-12-11 09:28:58.174 [sidecar] kokoro synth: voice=af_alloy text_len=14 gen_ms=632 audio_ms=1557 rtf=0.41
+2026-12-11 09:29:00.362 [sidecar] kokoro synth: voice=af_alloy text_len=96 gen_ms=2184 audio_ms=5781 rtf=0.38
+2026-12-11 09:29:00.368 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:29:04.407 [sidecar] kokoro synth: voice=af_alloy text_len=117 gen_ms=4041 audio_ms=6293 rtf=0.64
+2026-12-11 09:29:07.010 [sidecar] kokoro synth: voice=af_alloy text_len=84 gen_ms=2595 audio_ms=4779 rtf=0.54
+2026-12-11 09:29:07.755 [sidecar] kokoro synth: voice=af_aoede text_len=12 gen_ms=738 audio_ms=789 rtf=0.94
+2026-12-11 09:29:09.125 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=1364 audio_ms=2027 rtf=0.67
+2026-12-11 09:29:10.391 [sidecar] kokoro synth: voice=af_aoede text_len=22 gen_ms=1262 audio_ms=1237 rtf=1.02
+2026-12-11 09:29:11.311 [sidecar] kokoro synth: voice=af_alloy text_len=9 gen_ms=914 audio_ms=1131 rtf=0.81
+2026-12-11 09:29:11.421 [sidecar] sidecar memory: rss=2047MB committed=3828MB (peak 3828MB)
+2026-12-11 09:29:12.679 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=1364 audio_ms=1621 rtf=0.84
+2026-12-11 09:29:14.609 [sidecar] kokoro synth: voice=af_alloy text_len=30 gen_ms=1515 audio_ms=2304 rtf=0.66
+2026-12-11 09:29:14.614 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:16.969 [sidecar] kokoro synth: voice=af_sarah text_len=113 gen_ms=2356 audio_ms=5696 rtf=0.41
+2026-12-11 09:29:17.981 [sidecar] kokoro synth: voice=af_alloy text_len=37 gen_ms=1007 audio_ms=2496 rtf=0.40
+2026-12-11 09:29:18.626 [sidecar] kokoro synth: voice=af_alloy text_len=14 gen_ms=642 audio_ms=1557 rtf=0.41
+2026-12-11 09:29:19.463 [sidecar] kokoro synth: voice=af_alloy text_len=19 gen_ms=829 audio_ms=1877 rtf=0.44
+2026-12-11 09:29:19.469 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:22.789 [sidecar] kokoro synth: voice=af_alloy text_len=171 gen_ms=3323 audio_ms=8960 rtf=0.37
+2026-12-11 09:29:24.232 [sidecar] kokoro synth: voice=af_alloy text_len=54 gen_ms=1430 audio_ms=3499 rtf=0.41
+2026-12-11 09:29:24.245 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:29:27.246 [sidecar] kokoro synth: voice=af_alloy text_len=145 gen_ms=3003 audio_ms=7872 rtf=0.38
+2026-12-11 09:29:28.327 [sidecar] kokoro synth: voice=af_alloy text_len=33 gen_ms=1072 audio_ms=2475 rtf=0.43
+2026-12-11 09:29:30.560 [sidecar] kokoro synth: voice=af_alloy text_len=98 gen_ms=2229 audio_ms=5888 rtf=0.38
+2026-12-11 09:29:30.567 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:31.654 [sidecar] kokoro synth: voice=af_alloy text_len=44 gen_ms=1089 audio_ms=2837 rtf=0.38
+2026-12-11 09:29:32.636 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=845 audio_ms=1856 rtf=0.46
+2026-12-11 09:29:33.246 [sidecar] kokoro synth: voice=af_alloy text_len=8 gen_ms=605 audio_ms=1152 rtf=0.52
+2026-12-11 09:29:34.443 [sidecar] kokoro synth: voice=am_adam text_len=38 gen_ms=1184 audio_ms=2005 rtf=0.59
+2026-12-11 09:29:34.449 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:35.236 [sidecar] kokoro synth: voice=am_adam text_len=30 gen_ms=788 audio_ms=1429 rtf=0.55
+2026-12-11 09:29:35.240 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:37.406 [sidecar] kokoro synth: voice=af_alloy text_len=79 gen_ms=2167 audio_ms=4992 rtf=0.43
+2026-12-11 09:29:39.123 [sidecar] kokoro synth: voice=am_adam text_len=80 gen_ms=1712 audio_ms=4075 rtf=0.42
+2026-12-11 09:29:39.130 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:29:42.140 [sidecar] kokoro synth: voice=af_alloy text_len=143 gen_ms=3012 audio_ms=7723 rtf=0.39
+2026-12-11 09:29:42.206 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:45.483 [sidecar] kokoro synth: voice=af_alloy text_len=166 gen_ms=3280 audio_ms=9045 rtf=0.36
+2026-12-11 09:29:45.489 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:29:46.916 [sidecar] kokoro synth: voice=af_alloy text_len=64 gen_ms=1428 audio_ms=3904 rtf=0.37
+2026-12-11 09:29:49.389 [sidecar] kokoro synth: voice=af_alloy text_len=133 gen_ms=2469 audio_ms=7232 rtf=0.34
+2026-12-11 09:29:50.065 [sidecar] kokoro synth: voice=af_alloy text_len=10 gen_ms=671 audio_ms=1493 rtf=0.45
+2026-12-11 09:29:51.167 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1098 audio_ms=2923 rtf=0.38
+2026-12-11 09:29:51.174 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:29:54.769 [sidecar] kokoro synth: voice=af_alloy text_len=196 gen_ms=3597 audio_ms=10240 rtf=0.35
+2026-12-11 09:29:55.219 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=443 audio_ms=1152 rtf=0.38
+2026-12-11 09:29:55.731 [sidecar] kokoro synth: voice=af_alloy text_len=8 gen_ms=507 audio_ms=1216 rtf=0.42
+2026-12-11 09:29:55.860 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:29:55.860 [sidecar] transcribe failed (sample_rate=24000 bytes=335872)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:29:55.873 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:29:55.874 [sidecar] transcribe failed (sample_rate=24000 bytes=224256)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:29:55.880 [sidecar] Loading Whisper ASR model=basee device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:29:55.880 [sidecar] transcribe failed (sample_rate=24000 bytes=424960)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 86, in download_model
+    raise ValueError(
+ValueError: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'basee' failed to load: Invalid model size 'basee', expected one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
+2026-12-11 09:30:11.420 [sidecar] sidecar memory: rss=2048MB committed=3828MB (peak 3828MB)
+2026-12-11 09:31:11.415 [sidecar] sidecar memory: rss=2048MB committed=3828MB (peak 3828MB)
+2026-12-11 09:32:11.437 [sidecar] sidecar memory: rss=2048MB committed=3828MB (peak 3828MB)
+2026-12-11 09:33:11.463 [sidecar] sidecar memory: rss=2048MB committed=3828MB (peak 3828MB)
+2026-12-11 09:33:28.143 [sidecar] parent watch armed: server pid=41936 (start_ms=1796940898423, grace 15s)
+INFO:     Started server process [5520]
+INFO:     Waiting for application startup.
+2026-12-11 09:33:28.624 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:33:28.839 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:33:34.797 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:33:34.797 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:33:34.797 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:33:34.798 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:33:34.808 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:34:22.533 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:34:22.533 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:34:22.533 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:34:22.533 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:34:22.534 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:34:34.891 [sidecar] sidecar memory: rss=1165MB committed=2861MB (peak 2861MB)
+2026-12-11 09:35:25.106 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-11 09:35:28.219 [sidecar] Kokoro CUDA self-test: CUDAExecutionProvider was requested but did not land in the real session. (Castwright#2709)
+2026-12-11 09:35:28.219 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-11 09:35:29.560 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1341 audio_ms=2027 rtf=0.66
+2026-12-11 09:35:29.573 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:35:32.503 [sidecar] kokoro synth: voice=af_alloy text_len=122 gen_ms=2932 audio_ms=6613 rtf=0.44
+2026-12-11 09:35:33.178 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=660 audio_ms=1152 rtf=0.57
+2026-12-11 09:35:34.725 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1245 audio_ms=2987 rtf=0.42
+2026-12-11 09:35:34.927 [sidecar] sidecar memory: rss=1723MB committed=3520MB (peak 3520MB)
+2026-12-11 09:35:36.308 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1579 audio_ms=4181 rtf=0.38
+2026-12-11 09:35:37.287 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=973 audio_ms=2048 rtf=0.47
+2026-12-11 09:35:37.964 [sidecar] kokoro synth: voice=af_aoede text_len=25 gen_ms=673 audio_ms=1280 rtf=0.53
+2026-12-11 09:35:40.361 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=2392 audio_ms=5248 rtf=0.46
+2026-12-11 09:35:41.539 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1171 audio_ms=2219 rtf=0.53
+2026-12-11 09:35:43.674 [sidecar] kokoro synth: voice=af_alloy text_len=61 gen_ms=1835 audio_ms=3477 rtf=0.53
+2026-12-11 09:35:45.498 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1754 audio_ms=3285 rtf=0.53
+2026-12-11 09:35:47.368 [sidecar] kokoro synth: voice=af_alloy text_len=66 gen_ms=1865 audio_ms=3904 rtf=0.48
+2026-12-11 09:35:47.376 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:35:49.655 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=2281 audio_ms=4715 rtf=0.48
+2026-12-11 09:35:50.933 [sidecar] kokoro synth: voice=af_aoede text_len=37 gen_ms=1272 audio_ms=2133 rtf=0.60
+2026-12-11 09:35:52.031 [sidecar] kokoro synth: voice=af_jessica text_len=27 gen_ms=1093 audio_ms=1813 rtf=0.60
+2026-12-11 09:35:52.037 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:35:52.918 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=883 audio_ms=2069 rtf=0.43
+2026-12-11 09:35:53.001 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:35:55.122 [sidecar] kokoro synth: voice=af_jessica text_len=98 gen_ms=2124 audio_ms=4885 rtf=0.43
+2026-12-11 09:35:57.560 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=2433 audio_ms=5376 rtf=0.45
+2026-12-11 09:35:57.568 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:35:59.791 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=2225 audio_ms=5419 rtf=0.41
+2026-12-11 09:36:01.375 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1579 audio_ms=3819 rtf=0.41
+2026-12-11 09:36:01.610 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:04.482 [sidecar] kokoro synth: voice=af_alloy text_len=113 gen_ms=2874 audio_ms=6528 rtf=0.44
+2026-12-11 09:36:06.447 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1961 audio_ms=4032 rtf=0.49
+2026-12-11 09:36:06.456 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:36:09.245 [sidecar] kokoro synth: voice=af_alloy text_len=111 gen_ms=2791 audio_ms=6208 rtf=0.45
+2026-12-11 09:36:09.251 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:10.829 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1580 audio_ms=3669 rtf=0.43
+2026-12-11 09:36:11.955 [sidecar] kokoro synth: voice=am_adam text_len=44 gen_ms=1121 audio_ms=2027 rtf=0.55
+2026-12-11 09:36:12.852 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=820 audio_ms=1664 rtf=0.49
+2026-12-11 09:36:13.995 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=1001 audio_ms=1984 rtf=0.50
+2026-12-11 09:36:14.772 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=772 audio_ms=1685 rtf=0.46
+2026-12-11 09:36:14.777 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:18.191 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=3416 audio_ms=8320 rtf=0.41
+2026-12-11 09:36:18.200 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:21.245 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=3046 audio_ms=7019 rtf=0.43
+2026-12-11 09:36:21.252 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:36:23.964 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2714 audio_ms=6784 rtf=0.40
+2026-12-11 09:36:24.968 [sidecar] kokoro synth: voice=af_alloy text_len=29 gen_ms=996 audio_ms=2603 rtf=0.38
+2026-12-11 09:36:25.906 [sidecar] kokoro synth: voice=af_alloy text_len=28 gen_ms=933 audio_ms=2325 rtf=0.40
+2026-12-11 09:36:28.797 [sidecar] kokoro synth: voice=af_alloy text_len=103 gen_ms=2886 audio_ms=5867 rtf=0.49
+2026-12-11 09:36:33.450 [sidecar] kokoro synth: voice=af_alloy text_len=155 gen_ms=4643 audio_ms=8085 rtf=0.57
+2026-12-11 09:36:34.971 [sidecar] sidecar memory: rss=1768MB committed=3803MB (peak 3803MB)
+2026-12-11 09:36:35.446 [sidecar] kokoro synth: voice=af_aoede text_len=38 gen_ms=1889 audio_ms=1941 rtf=0.97
+2026-12-11 09:36:35.452 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:36:46.563 [sidecar] kokoro synth: voice=af_alloy text_len=429 gen_ms=11114 audio_ms=18603 rtf=0.60
+2026-12-11 09:36:46.593 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:48.750 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=2159 audio_ms=3072 rtf=0.70
+2026-12-11 09:36:48.756 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:36:56.272 [sidecar] kokoro synth: voice=af_alloy text_len=226 gen_ms=7518 audio_ms=12480 rtf=0.60
+2026-12-11 09:36:57.008 [sidecar] kokoro synth: voice=af_aoede text_len=17 gen_ms=728 audio_ms=1045 rtf=0.70
+2026-12-11 09:37:02.042 [sidecar] kokoro synth: voice=af_alloy text_len=167 gen_ms=5031 audio_ms=8661 rtf=0.58
+2026-12-11 09:37:02.721 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:37:08.767 [sidecar] kokoro synth: voice=af_alloy text_len=224 gen_ms=6050 audio_ms=11627 rtf=0.52
+2026-12-11 09:37:09.176 [sidecar] Loading Whisper ASR model=base device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:37:10.799 [sidecar] Whisper ASR loaded (model=base device=cpu).
+2026-12-11 09:37:10.804 [sidecar] Processing audio with duration 00:06.613
+2026-12-11 09:37:10.830 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:11.722 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:13.888 [sidecar] Processing audio with duration 00:01.152
+2026-12-11 09:37:13.892 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:14.682 [sidecar] Detected language 'en' with probability 0.66
+2026-12-11 09:37:15.597 [sidecar] Processing audio with duration 00:02.987
+2026-12-11 09:37:15.606 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:16.403 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:17.364 [sidecar] Processing audio with duration 00:04.181
+2026-12-11 09:37:17.376 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:18.216 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:19.301 [sidecar] Processing audio with duration 00:02.048
+2026-12-11 09:37:19.307 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:20.208 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:21.167 [sidecar] Processing audio with duration 00:01.280
+2026-12-11 09:37:21.173 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:22.016 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:22.949 [sidecar] Processing audio with duration 00:05.248
+2026-12-11 09:37:22.964 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:23.841 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:25.072 [sidecar] Processing audio with duration 00:02.219
+2026-12-11 09:37:25.078 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:25.883 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:26.839 [sidecar] Processing audio with duration 00:03.477
+2026-12-11 09:37:26.849 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:27.601 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:28.547 [sidecar] Processing audio with duration 00:03.285
+2026-12-11 09:37:28.555 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:29.253 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:37:30.189 [sidecar] Processing audio with duration 00:03.904
+2026-12-11 09:37:30.199 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:30.925 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:31.904 [sidecar] Processing audio with duration 00:04.715
+2026-12-11 09:37:31.916 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:32.646 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:33.621 [sidecar] Processing audio with duration 00:02.133
+2026-12-11 09:37:33.627 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:34.367 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:35.016 [sidecar] sidecar memory: rss=2179MB committed=3995MB (peak 4002MB)
+2026-12-11 09:37:35.270 [sidecar] Processing audio with duration 00:01.813
+2026-12-11 09:37:35.275 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:36.016 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:36.872 [sidecar] Processing audio with duration 00:02.069
+2026-12-11 09:37:36.879 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:37.624 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:38.467 [sidecar] Processing audio with duration 00:04.885
+2026-12-11 09:37:38.480 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:39.173 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:40.354 [sidecar] Processing audio with duration 00:05.376
+2026-12-11 09:37:40.370 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:41.041 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:42.115 [sidecar] Processing audio with duration 00:05.419
+2026-12-11 09:37:42.131 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:42.915 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:43.946 [sidecar] Processing audio with duration 00:03.819
+2026-12-11 09:37:43.955 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:44.693 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:45.654 [sidecar] Processing audio with duration 00:06.528
+2026-12-11 09:37:45.672 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:46.439 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:47.566 [sidecar] Processing audio with duration 00:04.032
+2026-12-11 09:37:47.578 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:48.301 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:49.357 [sidecar] Processing audio with duration 00:06.208
+2026-12-11 09:37:49.373 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:50.160 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:37:51.320 [sidecar] Processing audio with duration 00:03.669
+2026-12-11 09:37:51.331 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:52.097 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:53.091 [sidecar] Processing audio with duration 00:02.027
+2026-12-11 09:37:53.098 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:53.784 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:54.994 [sidecar] Processing audio with duration 00:01.664
+2026-12-11 09:37:55.002 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:56.146 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:37:57.731 [sidecar] Processing audio with duration 00:01.984
+2026-12-11 09:37:57.747 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:37:59.085 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:38:01.892 [sidecar] Processing audio with duration 00:01.685
+2026-12-11 09:38:01.896 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:03.229 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:38:05.125 [sidecar] Processing audio with duration 00:08.320
+2026-12-11 09:38:05.161 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:06.393 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:07.718 [sidecar] Processing audio with duration 00:07.019
+2026-12-11 09:38:07.739 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:08.434 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:09.688 [sidecar] Processing audio with duration 00:06.784
+2026-12-11 09:38:09.708 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:10.423 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:11.746 [sidecar] Processing audio with duration 00:02.603
+2026-12-11 09:38:11.754 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:12.519 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:13.454 [sidecar] Processing audio with duration 00:02.325
+2026-12-11 09:38:13.464 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:14.279 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:38:15.180 [sidecar] Processing audio with duration 00:05.867
+2026-12-11 09:38:15.196 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:15.920 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:38:17.053 [sidecar] Processing audio with duration 00:08.085
+2026-12-11 09:38:17.075 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:17.778 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:19.099 [sidecar] Processing audio with duration 00:01.941
+2026-12-11 09:38:19.106 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:19.817 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:38:20.725 [sidecar] Processing audio with duration 00:18.603
+2026-12-11 09:38:20.778 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:21.523 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:23.837 [sidecar] Processing audio with duration 00:03.072
+2026-12-11 09:38:23.844 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:24.567 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:38:25.484 [sidecar] Processing audio with duration 00:12.480
+2026-12-11 09:38:25.519 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:26.225 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:27.840 [sidecar] Processing audio with duration 00:01.045
+2026-12-11 09:38:27.844 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:28.537 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:38:29.406 [sidecar] Processing audio with duration 00:08.661
+2026-12-11 09:38:29.429 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:30.208 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:32.016 [sidecar] Processing audio with duration 00:11.627
+2026-12-11 09:38:32.062 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:38:32.852 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:38:35.046 [sidecar] sidecar memory: rss=2171MB committed=3986MB (peak 4147MB)
+2026-12-11 09:39:20.000 [sidecar] parent watch armed: server pid=41936 (start_ms=1796940898423, grace 15s)
+INFO:     Started server process [38244]
+INFO:     Waiting for application startup.
+2026-12-11 09:39:20.669 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:39:20.835 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:39:26.084 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:39:26.084 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:39:26.084 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:39:26.085 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:39:26.089 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:40:02.737 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:40:02.737 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:40:02.737 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:40:02.737 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:40:02.737 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:40:11.006 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-11 09:40:14.097 [sidecar] Kokoro CUDA self-test: CUDAExecutionProvider was requested but did not land in the real session. (Castwright#2709)
+2026-12-11 09:40:14.097 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-11 09:40:15.484 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1386 audio_ms=2027 rtf=0.68
+2026-12-11 09:40:15.492 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:40:18.225 [sidecar] kokoro synth: voice=af_alloy text_len=122 gen_ms=2734 audio_ms=6613 rtf=0.41
+2026-12-11 09:40:18.785 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=553 audio_ms=1152 rtf=0.48
+2026-12-11 09:40:20.166 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1377 audio_ms=2987 rtf=0.46
+2026-12-11 09:40:21.863 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1689 audio_ms=4181 rtf=0.40
+2026-12-11 09:40:22.940 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=991 audio_ms=2048 rtf=0.48
+2026-12-11 09:40:23.789 [sidecar] kokoro synth: voice=af_aoede text_len=25 gen_ms=841 audio_ms=1280 rtf=0.66
+2026-12-11 09:40:26.058 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=2263 audio_ms=5248 rtf=0.43
+2026-12-11 09:40:26.380 [sidecar] sidecar memory: rss=1734MB committed=3527MB (peak 3527MB)
+2026-12-11 09:40:27.094 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1030 audio_ms=2219 rtf=0.46
+2026-12-11 09:40:28.615 [sidecar] kokoro synth: voice=af_alloy text_len=61 gen_ms=1517 audio_ms=3477 rtf=0.44
+2026-12-11 09:40:30.220 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1599 audio_ms=3285 rtf=0.49
+2026-12-11 09:40:31.911 [sidecar] kokoro synth: voice=af_alloy text_len=66 gen_ms=1686 audio_ms=3904 rtf=0.43
+2026-12-11 09:40:32.314 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:34.334 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=2020 audio_ms=4715 rtf=0.43
+2026-12-11 09:40:35.366 [sidecar] kokoro synth: voice=af_aoede text_len=37 gen_ms=1024 audio_ms=2133 rtf=0.48
+2026-12-11 09:40:36.166 [sidecar] kokoro synth: voice=af_jessica text_len=27 gen_ms=795 audio_ms=1813 rtf=0.44
+2026-12-11 09:40:36.173 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:37.011 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=840 audio_ms=2069 rtf=0.41
+2026-12-11 09:40:37.021 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:38.978 [sidecar] kokoro synth: voice=af_jessica text_len=98 gen_ms=1962 audio_ms=4885 rtf=0.40
+2026-12-11 09:40:41.205 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=2222 audio_ms=5376 rtf=0.41
+2026-12-11 09:40:41.212 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:43.397 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=2186 audio_ms=5419 rtf=0.40
+2026-12-11 09:40:45.599 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1912 audio_ms=3819 rtf=0.50
+2026-12-11 09:40:45.609 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:48.247 [sidecar] kokoro synth: voice=af_alloy text_len=113 gen_ms=2641 audio_ms=6528 rtf=0.40
+2026-12-11 09:40:50.184 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1931 audio_ms=4032 rtf=0.48
+2026-12-11 09:40:50.200 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:40:52.790 [sidecar] kokoro synth: voice=af_alloy text_len=111 gen_ms=2592 audio_ms=6208 rtf=0.42
+2026-12-11 09:40:53.009 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:40:54.437 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1429 audio_ms=3669 rtf=0.39
+2026-12-11 09:40:55.480 [sidecar] kokoro synth: voice=am_adam text_len=44 gen_ms=1039 audio_ms=2027 rtf=0.51
+2026-12-11 09:40:56.214 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=730 audio_ms=1664 rtf=0.44
+2026-12-11 09:40:57.047 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=828 audio_ms=1984 rtf=0.42
+2026-12-11 09:40:57.766 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=715 audio_ms=1685 rtf=0.42
+2026-12-11 09:40:57.772 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:41:00.735 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=2964 audio_ms=8320 rtf=0.36
+2026-12-11 09:41:00.742 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:41:03.381 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2641 audio_ms=7019 rtf=0.38
+2026-12-11 09:41:03.388 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:41:05.848 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2461 audio_ms=6784 rtf=0.36
+2026-12-11 09:41:06.889 [sidecar] kokoro synth: voice=af_alloy text_len=29 gen_ms=1036 audio_ms=2603 rtf=0.40
+2026-12-11 09:41:07.928 [sidecar] kokoro synth: voice=af_alloy text_len=28 gen_ms=1034 audio_ms=2325 rtf=0.44
+2026-12-11 09:41:10.091 [sidecar] kokoro synth: voice=af_alloy text_len=103 gen_ms=2158 audio_ms=5867 rtf=0.37
+2026-12-11 09:41:13.051 [sidecar] kokoro synth: voice=af_alloy text_len=155 gen_ms=2955 audio_ms=8085 rtf=0.37
+2026-12-11 09:41:14.109 [sidecar] kokoro synth: voice=af_aoede text_len=38 gen_ms=940 audio_ms=1941 rtf=0.48
+2026-12-11 09:41:14.120 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:41:21.224 [sidecar] kokoro synth: voice=af_alloy text_len=429 gen_ms=7112 audio_ms=18603 rtf=0.38
+2026-12-11 09:41:21.246 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:41:22.480 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1236 audio_ms=3072 rtf=0.40
+2026-12-11 09:41:22.487 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:41:26.416 [sidecar] sidecar memory: rss=2022MB committed=3804MB (peak 3804MB)
+2026-12-11 09:41:27.207 [sidecar] kokoro synth: voice=af_alloy text_len=226 gen_ms=4721 audio_ms=12480 rtf=0.38
+2026-12-11 09:41:27.998 [sidecar] kokoro synth: voice=af_aoede text_len=17 gen_ms=775 audio_ms=1045 rtf=0.74
+2026-12-11 09:41:31.232 [sidecar] kokoro synth: voice=af_alloy text_len=167 gen_ms=3230 audio_ms=8661 rtf=0.37
+2026-12-11 09:41:31.558 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:41:35.951 [sidecar] kokoro synth: voice=af_alloy text_len=224 gen_ms=4397 audio_ms=11627 rtf=0.38
+2026-12-11 09:41:36.728 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:41:37.593 [sidecar] transcribe failed (sample_rate=24000 bytes=317440)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 403, in hf_raise_for_status
+    response.raise_for_status()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\models.py", line 1167, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 245, in snapshot_download
+    raise api_call_error
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2661, in model_info
+    hf_raise_for_status(r)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 453, in hf_raise_for_status
+    raise _format(RepositoryNotFoundError, message, response) from e
+huggingface_hub.errors.RepositoryNotFoundError: 401 Client Error. (Request ID: Root=1-6b1b2aa1-198596516174bf2155d41926;1e153653-974a-4129-9ef3-034a64da4c84)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'nobody/not-a-real-whisper-model' failed to load: 401 Client Error. (Request ID: Root=1-6b1b2aa1-198596516174bf2155d41926;1e153653-974a-4129-9ef3-034a64da4c84)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+2026-12-11 09:41:37.733 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:41:38.494 [sidecar] transcribe failed (sample_rate=24000 bytes=55296)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 403, in hf_raise_for_status
+    response.raise_for_status()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\models.py", line 1167, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 245, in snapshot_download
+    raise api_call_error
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2661, in model_info
+    hf_raise_for_status(r)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 453, in hf_raise_for_status
+    raise _format(RepositoryNotFoundError, message, response) from e
+huggingface_hub.errors.RepositoryNotFoundError: 401 Client Error. (Request ID: Root=1-6b1b2aa2-7af3c7c535d7dc7d4b811dd9;0e36470d-df04-4581-a152-83562fe6ea9e)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'nobody/not-a-real-whisper-model' failed to load: 401 Client Error. (Request ID: Root=1-6b1b2aa2-7af3c7c535d7dc7d4b811dd9;0e36470d-df04-4581-a152-83562fe6ea9e)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+2026-12-11 09:41:38.503 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:41:39.281 [sidecar] transcribe failed (sample_rate=24000 bytes=143360)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 403, in hf_raise_for_status
+    response.raise_for_status()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\models.py", line 1167, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 245, in snapshot_download
+    raise api_call_error
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2661, in model_info
+    hf_raise_for_status(r)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 453, in hf_raise_for_status
+    raise _format(RepositoryNotFoundError, message, response) from e
+huggingface_hub.errors.RepositoryNotFoundError: 401 Client Error. (Request ID: Root=1-6b1b2aa3-10387c1677d08044200ef5a8;94893fbb-aeda-42df-b156-1c931f72636a)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9798, in _ensure_loaded
+    raise AsrModelLoadError(
+main.AsrModelLoadError: Whisper model 'nobody/not-a-real-whisper-model' failed to load: 401 Client Error. (Request ID: Root=1-6b1b2aa3-10387c1677d08044200ef5a8;94893fbb-aeda-42df-b156-1c931f72636a)
+
+Repository Not Found for url: https://huggingface.co/api/models/nobody/not-a-real-whisper-model/revision/main.
+Please make sure you specified the correct `repo_id` and `repo_type`.
+If you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication
+Invalid username or password.
+2026-12-11 09:42:35.594 [sidecar] parent watch armed: server pid=47336 (start_ms=1796942539343, grace 15s)
+INFO:     Started server process [42744]
+INFO:     Waiting for application startup.
+2026-12-11 09:42:36.121 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:42:36.403 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:42:41.821 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:42:41.821 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:42:41.822 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:42:41.822 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:42:41.830 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 09:43:18.405 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:43:18.405 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:43:18.405 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:43:18.405 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:43:18.405 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 09:43:41.835 [sidecar] sidecar memory: rss=1166MB committed=2862MB (peak 2862MB)
+2026-12-11 09:44:41.850 [sidecar] sidecar memory: rss=1166MB committed=2863MB (peak 2863MB)
+2026-12-11 09:45:41.897 [sidecar] sidecar memory: rss=1166MB committed=2863MB (peak 2863MB)
+2026-12-11 09:46:31.580 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-11 09:46:34.787 [sidecar] Kokoro CUDA self-test: CUDAExecutionProvider was requested but did not land in the real session. (Castwright#2709)
+2026-12-11 09:46:34.788 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-11 09:46:36.131 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1343 audio_ms=2027 rtf=0.66
+2026-12-11 09:46:36.199 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:46:38.814 [sidecar] kokoro synth: voice=af_alloy text_len=122 gen_ms=2617 audio_ms=6613 rtf=0.40
+2026-12-11 09:46:39.453 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=515 audio_ms=1152 rtf=0.45
+2026-12-11 09:46:40.595 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1131 audio_ms=2987 rtf=0.38
+2026-12-11 09:46:41.895 [sidecar] sidecar memory: rss=1731MB committed=3528MB (peak 3528MB)
+2026-12-11 09:46:42.180 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1576 audio_ms=4181 rtf=0.38
+2026-12-11 09:46:43.232 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=1046 audio_ms=2048 rtf=0.51
+2026-12-11 09:46:43.968 [sidecar] kokoro synth: voice=af_aoede text_len=25 gen_ms=731 audio_ms=1280 rtf=0.57
+2026-12-11 09:46:46.232 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=2256 audio_ms=5248 rtf=0.43
+2026-12-11 09:46:47.118 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=880 audio_ms=2219 rtf=0.40
+2026-12-11 09:46:48.596 [sidecar] kokoro synth: voice=af_alloy text_len=61 gen_ms=1472 audio_ms=3477 rtf=0.42
+2026-12-11 09:46:50.222 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1483 audio_ms=3285 rtf=0.45
+2026-12-11 09:46:51.721 [sidecar] kokoro synth: voice=af_alloy text_len=66 gen_ms=1495 audio_ms=3904 rtf=0.38
+2026-12-11 09:46:51.729 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:46:53.550 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1823 audio_ms=4715 rtf=0.39
+2026-12-11 09:46:54.718 [sidecar] kokoro synth: voice=af_aoede text_len=37 gen_ms=1163 audio_ms=2133 rtf=0.55
+2026-12-11 09:46:55.701 [sidecar] kokoro synth: voice=af_jessica text_len=27 gen_ms=977 audio_ms=1813 rtf=0.54
+2026-12-11 09:46:55.708 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:46:56.816 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=1108 audio_ms=2069 rtf=0.54
+2026-12-11 09:46:56.823 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:46:59.235 [sidecar] kokoro synth: voice=af_jessica text_len=98 gen_ms=2413 audio_ms=4885 rtf=0.49
+2026-12-11 09:47:01.684 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=2171 audio_ms=5376 rtf=0.40
+2026-12-11 09:47:01.691 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:03.728 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=2038 audio_ms=5419 rtf=0.38
+2026-12-11 09:47:05.321 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1588 audio_ms=3819 rtf=0.42
+2026-12-11 09:47:05.329 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:08.402 [sidecar] kokoro synth: voice=af_alloy text_len=113 gen_ms=3075 audio_ms=6528 rtf=0.47
+2026-12-11 09:47:10.766 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=2120 audio_ms=4032 rtf=0.53
+2026-12-11 09:47:10.773 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:47:13.529 [sidecar] kokoro synth: voice=af_alloy text_len=111 gen_ms=2756 audio_ms=6208 rtf=0.44
+2026-12-11 09:47:13.536 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:15.276 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1742 audio_ms=3669 rtf=0.47
+2026-12-11 09:47:16.476 [sidecar] kokoro synth: voice=am_adam text_len=44 gen_ms=1192 audio_ms=2027 rtf=0.59
+2026-12-11 09:47:17.531 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=1050 audio_ms=1664 rtf=0.63
+2026-12-11 09:47:18.425 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=890 audio_ms=1984 rtf=0.45
+2026-12-11 09:47:19.768 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=893 audio_ms=1685 rtf=0.53
+2026-12-11 09:47:19.776 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:23.314 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=3540 audio_ms=8320 rtf=0.43
+2026-12-11 09:47:23.324 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:26.316 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2994 audio_ms=7019 rtf=0.43
+2026-12-11 09:47:26.324 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:47:29.292 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2969 audio_ms=6784 rtf=0.44
+2026-12-11 09:47:30.558 [sidecar] kokoro synth: voice=af_alloy text_len=29 gen_ms=1258 audio_ms=2603 rtf=0.48
+2026-12-11 09:47:31.585 [sidecar] kokoro synth: voice=af_alloy text_len=28 gen_ms=1020 audio_ms=2325 rtf=0.44
+2026-12-11 09:47:34.879 [sidecar] kokoro synth: voice=af_alloy text_len=103 gen_ms=3289 audio_ms=5867 rtf=0.56
+2026-12-11 09:47:38.360 [sidecar] kokoro synth: voice=af_alloy text_len=155 gen_ms=3475 audio_ms=8085 rtf=0.43
+2026-12-11 09:47:39.703 [sidecar] kokoro synth: voice=af_aoede text_len=38 gen_ms=1189 audio_ms=1941 rtf=0.61
+2026-12-11 09:47:40.110 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:47:41.928 [sidecar] sidecar memory: rss=1776MB committed=3809MB (peak 3809MB)
+2026-12-11 09:47:47.496 [sidecar] kokoro synth: voice=af_alloy text_len=429 gen_ms=7390 audio_ms=18603 rtf=0.40
+2026-12-11 09:47:47.507 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:48.849 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1343 audio_ms=3072 rtf=0.44
+2026-12-11 09:47:48.901 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:47:53.833 [sidecar] kokoro synth: voice=af_alloy text_len=226 gen_ms=4934 audio_ms=12480 rtf=0.40
+2026-12-11 09:48:41.958 [sidecar] sidecar memory: rss=2027MB committed=3809MB (peak 3809MB)
+2026-12-11 09:49:41.968 [sidecar] sidecar memory: rss=2027MB committed=3809MB (peak 3809MB)
+2026-12-11 09:50:42.001 [sidecar] sidecar memory: rss=2027MB committed=3809MB (peak 3809MB)
+2026-12-11 09:51:42.039 [sidecar] sidecar memory: rss=2027MB committed=3809MB (peak 3809MB)
+2026-12-11 09:52:42.074 [sidecar] sidecar memory: rss=2027MB committed=3809MB (peak 3809MB)
+2026-12-11 09:53:42.134 [sidecar] sidecar memory: rss=2028MB committed=3809MB (peak 3809MB)
+2026-12-11 09:54:42.192 [sidecar] sidecar memory: rss=2028MB committed=3809MB (peak 3809MB)
+2026-12-11 09:55:42.208 [sidecar] sidecar memory: rss=2028MB committed=3810MB (peak 3810MB)
+2026-12-11 09:56:42.222 [sidecar] sidecar memory: rss=2028MB committed=3810MB (peak 3810MB)
+2026-12-11 09:57:42.262 [sidecar] sidecar memory: rss=2028MB committed=3810MB (peak 3810MB)
+2026-12-11 09:57:54.285 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=1017 audio_ms=2027 rtf=0.50
+2026-12-11 09:57:54.292 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:57:57.004 [sidecar] kokoro synth: voice=af_alloy text_len=122 gen_ms=2714 audio_ms=6613 rtf=0.41
+2026-12-11 09:57:57.490 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=480 audio_ms=1152 rtf=0.42
+2026-12-11 09:57:58.623 [sidecar] kokoro synth: voice=af_alloy text_len=39 gen_ms=1129 audio_ms=2987 rtf=0.38
+2026-12-11 09:58:00.410 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1636 audio_ms=4181 rtf=0.39
+2026-12-11 09:58:01.270 [sidecar] kokoro synth: voice=af_alloy text_len=26 gen_ms=855 audio_ms=2048 rtf=0.42
+2026-12-11 09:58:01.965 [sidecar] kokoro synth: voice=af_aoede text_len=25 gen_ms=690 audio_ms=1280 rtf=0.54
+2026-12-11 09:58:03.957 [sidecar] kokoro synth: voice=af_alloy text_len=91 gen_ms=1988 audio_ms=5248 rtf=0.38
+2026-12-11 09:58:04.844 [sidecar] kokoro synth: voice=af_alloy text_len=23 gen_ms=882 audio_ms=2219 rtf=0.40
+2026-12-11 09:58:06.227 [sidecar] kokoro synth: voice=af_alloy text_len=61 gen_ms=1379 audio_ms=3477 rtf=0.40
+2026-12-11 09:58:07.650 [sidecar] kokoro synth: voice=af_alloy text_len=47 gen_ms=1418 audio_ms=3285 rtf=0.43
+2026-12-11 09:58:09.359 [sidecar] kokoro synth: voice=af_alloy text_len=66 gen_ms=1705 audio_ms=3904 rtf=0.44
+2026-12-11 09:58:09.366 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:11.165 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1801 audio_ms=4715 rtf=0.38
+2026-12-11 09:58:12.237 [sidecar] kokoro synth: voice=af_aoede text_len=37 gen_ms=1047 audio_ms=2133 rtf=0.49
+2026-12-11 09:58:13.041 [sidecar] kokoro synth: voice=af_jessica text_len=27 gen_ms=800 audio_ms=1813 rtf=0.44
+2026-12-11 09:58:13.047 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:13.936 [sidecar] kokoro synth: voice=af_alloy text_len=21 gen_ms=891 audio_ms=2069 rtf=0.43
+2026-12-11 09:58:13.943 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:15.830 [sidecar] kokoro synth: voice=af_jessica text_len=98 gen_ms=1889 audio_ms=4885 rtf=0.39
+2026-12-11 09:58:17.820 [sidecar] kokoro synth: voice=af_alloy text_len=82 gen_ms=1985 audio_ms=5376 rtf=0.37
+2026-12-11 09:58:18.051 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:20.192 [sidecar] kokoro synth: voice=af_alloy text_len=92 gen_ms=2142 audio_ms=5419 rtf=0.40
+2026-12-11 09:58:21.613 [sidecar] kokoro synth: voice=af_alloy text_len=52 gen_ms=1417 audio_ms=3819 rtf=0.37
+2026-12-11 09:58:21.618 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:24.011 [sidecar] kokoro synth: voice=af_alloy text_len=113 gen_ms=2394 audio_ms=6528 rtf=0.37
+2026-12-11 09:58:25.607 [sidecar] kokoro synth: voice=af_alloy text_len=63 gen_ms=1575 audio_ms=4032 rtf=0.39
+2026-12-11 09:58:25.613 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:58:27.856 [sidecar] kokoro synth: voice=af_alloy text_len=111 gen_ms=2245 audio_ms=6208 rtf=0.36
+2026-12-11 09:58:28.002 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:29.522 [sidecar] kokoro synth: voice=af_alloy text_len=62 gen_ms=1522 audio_ms=3669 rtf=0.41
+2026-12-11 09:58:30.661 [sidecar] kokoro synth: voice=am_adam text_len=44 gen_ms=1134 audio_ms=2027 rtf=0.56
+2026-12-11 09:58:31.407 [sidecar] kokoro synth: voice=af_alloy text_len=11 gen_ms=741 audio_ms=1664 rtf=0.45
+2026-12-11 09:58:32.260 [sidecar] kokoro synth: voice=af_alloy text_len=25 gen_ms=848 audio_ms=1984 rtf=0.43
+2026-12-11 09:58:33.032 [sidecar] kokoro synth: voice=af_alloy text_len=16 gen_ms=767 audio_ms=1685 rtf=0.45
+2026-12-11 09:58:33.038 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:36.061 [sidecar] kokoro synth: voice=af_alloy text_len=142 gen_ms=3025 audio_ms=8320 rtf=0.36
+2026-12-11 09:58:36.067 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:38.641 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2576 audio_ms=7019 rtf=0.37
+2026-12-11 09:58:38.780 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:58:41.320 [sidecar] kokoro synth: voice=af_alloy text_len=126 gen_ms=2541 audio_ms=6784 rtf=0.37
+2026-12-11 09:58:42.265 [sidecar] sidecar memory: rss=2034MB committed=3810MB (peak 3810MB)
+2026-12-11 09:58:42.455 [sidecar] kokoro synth: voice=af_alloy text_len=29 gen_ms=1028 audio_ms=2603 rtf=0.40
+2026-12-11 09:58:43.503 [sidecar] kokoro synth: voice=af_alloy text_len=28 gen_ms=965 audio_ms=2325 rtf=0.41
+2026-12-11 09:58:45.640 [sidecar] kokoro synth: voice=af_alloy text_len=103 gen_ms=2132 audio_ms=5867 rtf=0.36
+2026-12-11 09:58:49.073 [sidecar] kokoro synth: voice=af_alloy text_len=155 gen_ms=3428 audio_ms=8085 rtf=0.42
+2026-12-11 09:58:50.307 [sidecar] kokoro synth: voice=af_aoede text_len=38 gen_ms=1072 audio_ms=1941 rtf=0.55
+2026-12-11 09:58:50.315 [sidecar] words count mismatch on 300.0% of the lines (3/1)
+2026-12-11 09:58:57.675 [sidecar] kokoro synth: voice=af_alloy text_len=429 gen_ms=7364 audio_ms=18603 rtf=0.40
+2026-12-11 09:58:57.692 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:58:59.069 [sidecar] kokoro synth: voice=af_alloy text_len=40 gen_ms=1379 audio_ms=3072 rtf=0.45
+2026-12-11 09:58:59.131 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 09:59:04.112 [sidecar] kokoro synth: voice=af_alloy text_len=226 gen_ms=4984 audio_ms=12480 rtf=0.40
+2026-12-11 09:59:04.767 [sidecar] kokoro synth: voice=af_aoede text_len=17 gen_ms=634 audio_ms=1045 rtf=0.61
+2026-12-11 09:59:08.241 [sidecar] kokoro synth: voice=af_alloy text_len=167 gen_ms=3469 audio_ms=8661 rtf=0.40
+2026-12-11 09:59:08.316 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 09:59:13.143 [sidecar] kokoro synth: voice=af_alloy text_len=224 gen_ms=4832 audio_ms=11627 rtf=0.42
+2026-12-11 09:59:13.567 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:59:15.616 [sidecar] transcribe failed (sample_rate=24000 bytes=317440)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 204, in _new_conn
+    sock = connection.create_connection(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 85, in create_connection
+    raise err
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 73, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 788, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 493, in _make_request
+    conn.request(
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 500, in request
+    self.endheaders()
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1333, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1093, in _send_output
+    self.send(msg)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1037, in send
+    self.connect()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 331, in connect
+    self.sock = self._new_conn()
+                ^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 219, in _new_conn
+    raise NewConnectionError(
+urllib3.exceptions.NewConnectionError: HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 696, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 842, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\retry.py", line 543, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.MaxRetryError: HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2660, in model_info
+    r = get_session().get(path, headers=headers, timeout=timeout, params=params)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 96, in send
+    return super().send(request, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 729, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: (MaxRetryError('HTTPConnectionPool(host=\'127.0.0.1\', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host=\'127.0.0.1\', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))'), '(Request ID: 849abc6f-1dba-4ffa-91ea-8b91809ec491)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 248, in snapshot_download
+    raise LocalEntryNotFoundError(
+huggingface_hub.errors.LocalEntryNotFoundError: An error happened while trying to locate the files on the Hub and we cannot find the appropriate snapshot folder for the specified revision on the local disk. Please check your internet connection and try again.
+2026-12-11 09:59:15.803 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:59:17.839 [sidecar] transcribe failed (sample_rate=24000 bytes=317440)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 204, in _new_conn
+    sock = connection.create_connection(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 85, in create_connection
+    raise err
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 73, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 788, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 493, in _make_request
+    conn.request(
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 500, in request
+    self.endheaders()
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1333, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1093, in _send_output
+    self.send(msg)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1037, in send
+    self.connect()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 331, in connect
+    self.sock = self._new_conn()
+                ^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 219, in _new_conn
+    raise NewConnectionError(
+urllib3.exceptions.NewConnectionError: HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 696, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 842, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\retry.py", line 543, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.MaxRetryError: HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2660, in model_info
+    r = get_session().get(path, headers=headers, timeout=timeout, params=params)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 96, in send
+    return super().send(request, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 729, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: (MaxRetryError('HTTPConnectionPool(host=\'127.0.0.1\', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host=\'127.0.0.1\', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))'), '(Request ID: f50d1ca6-03d9-4dae-b332-2187d1d56f49)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 248, in snapshot_download
+    raise LocalEntryNotFoundError(
+huggingface_hub.errors.LocalEntryNotFoundError: An error happened while trying to locate the files on the Hub and we cannot find the appropriate snapshot folder for the specified revision on the local disk. Please check your internet connection and try again.
+2026-12-11 09:59:17.869 [sidecar] Loading Whisper ASR model=nobody/not-a-real-whisper-model device=cpu compute=int8 revision=(unpinned) ...
+2026-12-11 09:59:19.910 [sidecar] transcribe failed (sample_rate=24000 bytes=317440)
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 204, in _new_conn
+    sock = connection.create_connection(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 85, in create_connection
+    raise err
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\connection.py", line 73, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 788, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 493, in _make_request
+    conn.request(
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 500, in request
+    self.endheaders()
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1333, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1093, in _send_output
+    self.send(msg)
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\http\client.py", line 1037, in send
+    self.connect()
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 331, in connect
+    self.sock = self._new_conn()
+                ^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connection.py", line 219, in _new_conn
+    raise NewConnectionError(
+urllib3.exceptions.NewConnectionError: HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 696, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\connectionpool.py", line 842, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\urllib3\util\retry.py", line 543, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.MaxRetryError: HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 165, in snapshot_download
+    repo_info = api.repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2867, in repo_info
+    return method(
+           ^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\hf_api.py", line 2660, in model_info
+    r = get_session().get(path, headers=headers, timeout=timeout, params=params)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_http.py", line 96, in send
+    return super().send(request, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\requests\adapters.py", line 729, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: (MaxRetryError('HTTPConnectionPool(host=\'127.0.0.1\', port=1): Max retries exceeded with url: /api/models/nobody/not-a-real-whisper-model/revision/main (Caused by NewConnectionError("HTTPConnection(host=\'127.0.0.1\', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it"))'), '(Request ID: 83a20fa3-d5fb-42e7-bbb7-bb2869a6df40)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 13764, in transcribe
+    result = await asyncio.to_thread(
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9853, in transcribe
+    self._ensure_loaded(device=device)
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\main.py", line 9788, in _ensure_loaded
+    self._model = WhisperModel(
+                  ^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\transcribe.py", line 681, in __init__
+    model_path = download_model(
+                 ^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\faster_whisper\utils.py", line 116, in download_model
+    return huggingface_hub.snapshot_download(repo_id, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\utils\_validators.py", line 114, in _inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\.venv\Lib\site-packages\huggingface_hub\_snapshot_download.py", line 248, in snapshot_download
+    raise LocalEntryNotFoundError(
+huggingface_hub.errors.LocalEntryNotFoundError: An error happened while trying to locate the files on the Hub and we cannot find the appropriate snapshot folder for the specified revision on the local disk. Please check your internet connection and try again.
+2026-12-11 09:59:25.960 [sidecar] parent watch armed: server pid=47336 (start_ms=1796942539343, grace 15s)
+INFO:     Started server process [42872]
+INFO:     Waiting for application startup.
+2026-12-11 09:59:26.690 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-a141-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:59:26.920 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:59:32.579 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:59:32.579 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:59:32.580 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:59:32.580 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at DISABLED, process-recycle at DISABLED).
+2026-12-11 09:59:32.585 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cpu', 'qwen': 'cpu'} (state=ready).
+2026-12-11 10:00:08.746 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 10:00:08.746 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 10:00:08.747 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 10:00:08.747 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 10:00:08.747 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9070 (Press CTRL+C to quit)
+2026-12-11 10:00:11.312 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-a141-2026-12-11\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-11 10:00:13.696 [sidecar] Kokoro CUDA self-test: CUDAExecutionProvider was requested but did not land in the real session. (Castwright#2709)
+2026-12-11 10:00:13.696 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-11 10:00:14.942 [sidecar] kokoro synth: voice=af_alloy text_len=22 gen_ms=1246 audio_ms=2048 rtf=0.61
+2026-12-11 10:00:14.957 [sidecar] words count mismatch on 200.0% of the lines (2/1)
+2026-12-11 10:00:17.466 [sidecar] kokoro synth: voice=af_alloy text_len=112 gen_ms=2512 audio_ms=6997 rtf=0.36
+2026-12-11 10:00:17.473 [sidecar] words count mismatch on 100.0% of the lines (1/1)
+2026-12-11 10:00:19.205 [sidecar] kokoro synth: voice=af_alloy text_len=79 gen_ms=1733 audio_ms=4672 rtf=0.37

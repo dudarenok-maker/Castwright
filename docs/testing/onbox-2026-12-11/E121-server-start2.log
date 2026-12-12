@@ -1,0 +1,120 @@
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 09:00:29.435 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-e121-2026-12-11\logs\node-reports
+2026-12-11 09:00:29.493 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async autolinkCloneCopies (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\clone-copy-autolink.ts:127:19) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:00:29.600 [server] listening on http://localhost:8130
+2026-12-11 09:00:29.600 [server] workspace root: C:\Claude\Projects\castwright-workspace-e121
+2026-12-11 09:00:29.612 [server] LAN URL: http://192.168.86.55:8130
+2026-12-11 09:00:29.613 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 09:00:29.613 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 09:00:29.635 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-11 09:00:53.021 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:512:17)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2284:25) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:00:53.060 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:512:17)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:525:23)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2284:25) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.252 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2389:30) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.261 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2406:23)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2394:12) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.542 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2389:30) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.549 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2406:23)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2394:12) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.600 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:512:17)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2423:27)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2394:12) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:01:05.622 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:512:17)
+    at async purgeCloneArtifacts (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\purge-clone-artifacts.ts:525:23)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2423:27)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2394:12) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}

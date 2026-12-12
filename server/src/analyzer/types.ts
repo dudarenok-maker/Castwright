@@ -8,10 +8,13 @@ import type {
   Stage3ChapterOutput,
   EscalationOutput,
   NonStoryClassificationOutput,
+  Stage2UnitsOutput,
 } from '../handoff/schemas.js';
 
 import type { RawEvalTiming } from './analyzer-eval-stats.js';
-import type { AnalyzerReasoningOverflowError } from './errors.js';
+import type { AnalyzerReasoningOverflowError, TransportKind } from './errors.js';
+import type { ReasoningLevel } from './reasoning-level.js';
+import type { TransportUsage } from './runner/transport-usage.js';
 
 export interface StageChunkInfo {
   /** Total bytes of model output received so far. */
@@ -27,13 +30,23 @@ export interface StageChunkInfo {
 }
 
 export interface StageCall {
-  onWaiting?: (elapsedMs: number) => void;
+  /** `servedBy` (#5626): set by FallbackAnalyzer — which side of the fallback this call runs on. */
+  onWaiting?: (elapsedMs: number, servedBy?: 'primary' | 'fallback') => void;
   /** Fired per streamed chunk from the model. */
   onChunk?: (info: StageChunkInfo) => void;
   /** Fired once per Ollama chat() call with that call's decode timing. The
       analysis route accumulates these per pass (see withPassEval). Only the
       local Ollama analyzer fires it; Gemini never does. */
   onEvalTiming?: (t: RawEvalTiming) => void;
+  /** #2366 — fired by StageRunner.send once per transport call, before the finish
+      mapping (so a truncated call still reports), with that call's `usage`
+      (undefined when the transport carried none). */
+  onUsage?: (report: {
+    usage: TransportUsage | undefined;
+    kind: TransportKind;
+    model: string;
+    reasoningLevel?: ReasoningLevel;
+  }) => void;
   /** Optional abort signal — when the caller (the analysis route) sees its
       SSE client disconnect, it aborts the controller so the analyzer can
       tear down the in-flight Ollama/Gemini request instead of running on
@@ -48,6 +61,11 @@ export interface StageCall {
       Counts CALLS, not sections: a coverage retry gets its own number, so the
       failing attempt survives alongside the one that replaced it. */
   stage2CallSeq?: number;
+  /** #2366 (plan 298) - set on the shadow-mode control call (fullB) so
+      `TransportAnalyzer.runStage2Chapter` keys its handoff forensics under
+      `stage2ControlHandoffKey` and does not overwrite fullA's. Nothing else
+      about the call changes (decision E1: the `Analyzer` interface is untouched). */
+  stage2Control?: true;
   /** #3084 P30 — the chunk this call's prompt carries, as its chunker measured it (the sub-body, or the
       core sentences through the chunker's own `serialize`). Set by the chunked call sites with a spread at
       call time; read only by FallbackAnalyzer's pre-send guard. Absent → the guard measures the whole prompt. */
@@ -56,7 +74,8 @@ export interface StageCall {
       locally, or `retry-delay` honored after a 429. Only emitted when
       the wait exceeds ~1s so sub-second jitter doesn't spam the UI.
       The route layer converts these to SSE `throttle` events. */
-  onThrottle?: (waitMs: number, reason: 'rpm' | 'tpm' | 'rpd' | 'retry-after') => void;
+  /** `servedBy` (#5626): set by FallbackAnalyzer — which side of the fallback this call runs on. */
+  onThrottle?: (waitMs: number, reason: 'rpm' | 'tpm' | 'rpd' | 'retry-after', servedBy?: 'primary' | 'fallback') => void;
   /** fs-2 — the book's BCP-47 language. When non-English, the analyzer
       prepends a language preamble to the system instruction so attribution
       handles the script's conventions (Cyrillic names, «…»/— dash dialogue,
@@ -99,6 +118,15 @@ export interface Analyzer {
     promptMd: string,
     call: StageCall,
   ): Promise<Stage2ChapterOutput>;
+  /* #2366 (plan 298) — stage 2 in the numbered-units shape: one tuple per
+     server-built unit of the prompt, no sentence text. OPTIONAL: a caller runs
+     the full-text shape against an analyzer without it. */
+  runStage2ChapterUnits?(
+    manuscriptId: string,
+    chapterId: number,
+    promptMd: string,
+    call: StageCall,
+  ): Promise<Stage2UnitsOutput>;
   /* fs-33 — emotion-only backfill. Reads a chapter's already-attributed
      sentences and returns ONLY {sentenceId, emotion} for the sentences it
      assigns a delivery emotion. Never re-attributes (no characterId/text in

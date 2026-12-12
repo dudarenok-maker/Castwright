@@ -1,0 +1,13 @@
+narrator 8434989a52184d08be265 {"qwen": {"name": "qwen-8434989a52184d08be265", "variants": {"excited": {"name": "qwen-8434989a52184d08be265__excited"}, "whisper": {"name": "qwen-8434989a52184d08be265__whisper"}}}} None
+master-oduvan 71bc8eac778240ca9637c {"qwen": {"name": "qwen-71bc8eac778240ca9637c", "variants": {"excited": {"name": "qwen-71bc8eac778240ca9637c__excited"}}}} tuned
+wren dcf959bc701d4e90acd84 {"qwen": {"name": "qwen-dcf959bc701d4e90acd84", "variants": {"angry": {"name": "qwen-dcf959bc701d4e90acd84__angry"}, "sad": {"name": "qwen-dcf959bc701d4e90acd84__sad"}, "whisper": {"name": "qwen-dcf959bc701d4e90acd84__whisper"}}}} generated
+maerin c52cec715f5642f7af0c8 {"qwen": {"name": "qwen-c52cec715f5642f7af0c8", "variants": {"angry": {"name": "qwen-c52cec715f5642f7af0c8__angry"}, "excited": {"name": "qwen-c52cec715f5642f7af0c8__excited"}, "whisper": {"name": "qwen-c52cec715f5642f7af0c8__whisper"}}}} generated
+coalfall-dragon 6f3dcb392e804d8d9c9a6 {"qwen": {"name": "qwen-6f3dcb392e804d8d9c9a6", "variants": {"sad": {"name": "qwen-6f3dcb392e804d8d9c9a6__sad"}}}} generated
+tam-hollis 4334e74258ae41239764d {"qwen": {"name": "qwen-4334e74258ae41239764d", "variants": {"angry": {"name": "qwen-4334e74258ae41239764d__angry"}, "excited": {"name": "qwen-4334e74258ae41239764d__excited"}}}} generated
+widow-casper f1e9c2132e3148b39d886 {"qwen": {"name": "qwen-f1e9c2132e3148b39d886"}} generated
+brann-weir 646185bc06f9437db88bc {"qwen": {"name": "qwen-646185bc06f9437db88bc"}} None
+berrin-weir 5fc748d516a24bf7b54a1 {"qwen": {"name": "qwen-5fc748d516a24bf7b54a1"}} None
+father-lessom 1333d776ef3b4e72acaa1 {"qwen": {"name": "qwen-1333d776ef3b4e72acaa1", "variants": {"whisper": {"name": "qwen-1333d776ef3b4e72acaa1__whisper"}}}} None
+ivo 42ea409af5594a2f8d564 {"coqui": {"libraryUuid": "0abceba4-5eba-4d8f-8bdf-46bee14c931d", "name": "xtts-0abceba4-5eba-4d8f-8bdf-46bee14c931d", "provenance": "cloned"}, "qwen": {"libraryUuid": "0abceba4-5eba-4d8f-8bdf-46bee14c931d", "name": "qwen-0abceba4-5eba-4d8f-8bdf-46bee14c931d", "provenance": "cloned"}} None
+sela 141ff105686148c4ab882 {"qwen": {"name": "qwen-141ff105686148c4ab882", "variants": {"excited": {"name": "qwen-141ff105686148c4ab882__excited"}, "sad": {"name": "qwen-141ff105686148c4ab882__sad"}}}} None
+hart 0cdcb8401a114e6992265 {} None

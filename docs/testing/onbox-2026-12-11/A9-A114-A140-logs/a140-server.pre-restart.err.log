@@ -1,0 +1,12 @@
+2026-12-11 15:01:30.207 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 15:02:37.685 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:02:37.694 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:07:04.980 [splice] ebur128 measurement unavailable for 03-chapter-one-the-knock; sidecar keeps loudnorm's self-reported figures
+2026-12-11 15:07:25.958 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:07:25.958 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:16:56.655 [splice] ebur128 measurement unavailable for 04-chapter-two-the-pour; sidecar keeps loudnorm's self-reported figures
+2026-12-11 15:17:26.084 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 15:17:43.563 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:17:43.563 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:23:22.723 [splice] ebur128 measurement unavailable for 03-chapter-one-the-knock; sidecar keeps loudnorm's self-reported figures
+2026-12-11 15:24:10.669 [chapter-audio] sendFile failed for C:\Claude\Projects\castwright-workspace-a140\books\Castwright\Standalones\The Coalfall Commission\audio\03-chapter-one-the-knock.previous.m4a (after headers sent): Request aborted { status: 500 }

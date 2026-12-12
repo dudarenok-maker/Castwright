@@ -1,0 +1,6 @@
+data: {"type":"splice_start","chapterId":4,"mode":"remix","characterId":"maerin"}
+
+data: {"type":"chapter_assembling","chapterId":4,"progress":0.99}
+
+data: {"type":"splice_complete","chapterId":4,"characterId":"maerin","mode":"remix","durationSec":775.0579583333333,"segmentCount":228,"hasPreviousAudio":true,"reviewOutcome":"recorded"}
+

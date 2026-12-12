@@ -1,0 +1,7 @@
+t=10s lag=1024 samples (42.67 ms) relDiffAligned=0.044
+t=60s lag=1024 samples (42.67 ms) relDiffAligned=0.060
+t=98.5s lag=-4065 samples (-169.38 ms) relDiffAligned=1.032
+t=99.5s lag=2203 samples (91.79 ms) relDiffAligned=1.127
+t=150s lag=1024 samples (42.67 ms) relDiffAligned=0.054
+t=200s lag=1024 samples (42.67 ms) relDiffAligned=0.077
+t=215s lag=1024 samples (42.67 ms) relDiffAligned=0.056

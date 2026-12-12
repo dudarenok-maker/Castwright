@@ -4,7 +4,8 @@
      { kind: 'result', response: AnalyseResponse }
    The frontend's `real.analyseManuscript` reads this with fetch + ReadableStream. */
 
-import { rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
@@ -21,7 +22,7 @@ import {
 } from '../analyzer/analyzer-concurrency.js';
 import { applyNarratorIdentity } from '../analyzer/narrator-identity.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
-import { RunFallbackSwitch, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
+import { RunFallbackSwitch, fallbackSwitchKey, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
 import {
   selectAnalyzerForPhase,
   isPerPhaseModelSelectionActive,
@@ -41,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -121,6 +122,8 @@ import type {
   SentenceOutput,
   Stage1Output,
   Stage1ChapterOutput,
+  Stage2ChapterOutput,
+  Stage2UnitsOutput,
 } from '../handoff/schemas.js';
 import {
   audioDir,
@@ -253,6 +256,22 @@ import {
   isCjkLanguage,
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import {
+  buildStage2Units,
+  renderUnitLines,
+  rehydrateUnitsStage2,
+  classifyEchoes,
+  compareUnitsWithFull,
+  shadowRecordSchema,
+  type ShadowRecord,
+  type Stage2Unit,
+} from '../analyzer/stage2-units.js';
+import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
+import {
+  createStage2ShapeLatch,
+  resolveStage2Shape,
+  type Stage2ShapeLatch,
+} from '../analyzer/stage2-output-shape.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3440,12 +3459,21 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
   return { id: c.id, name: c.name, role: c.role, ...(c.aliases?.length ? { aliases: c.aliases } : {}) };
 }
 
+/* #2366 — what closes the instructions of both builders' units variant, in place
+   of the `chapterId` sentence: that shape carries no chapter id. */
+const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[w,who],…]}\`: one tuple per
+numbered line, in order, where \`w\` echoes that line's first word. Return ONLY a
+JSON object matching the schema. No prose, no code fences.`;
+
+/* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
+   variant of either builder. */
 export function buildStage2ChapterInbox(
   manuscriptId: string,
   title: string,
   stage1: Stage1Output,
   chapter: { id: number; title: string; body: string },
   firstPersonId: string | null,
+  unitLines?: string,
 ): string {
   const firstPersonBlock = firstPersonId
     ? `## First-person narrator
@@ -3462,11 +3490,19 @@ chapterId: ${chapter.id}
 
 # Stage 2 — Sentence attribution (Chapter ${chapter.id})
 
-For every sentence in the single chapter below, return the speaking character
+${
+  unitLines === undefined
+    ? `For every sentence in the single chapter below, return the speaking character
 (or 'narrator' for non-dialogue prose) as a single JSON object.
 
 All \`chapterId\` values in the output MUST be \`${chapter.id}\`. Return ONLY a
-JSON object matching the schema. No prose, no code fences.
+JSON object matching the schema. No prose, no code fences.`
+    : `The single chapter below is split into numbered units, one per line. Return one
+entry for each numbered unit, naming the speaking character (or 'narrator' for
+non-dialogue prose), as a single JSON object.
+
+${STAGE2_UNITS_CLOSING}`
+}
 
 ## Manuscript
 
@@ -3494,7 +3530,7 @@ ${STAGE2_ATTRIBUTION_RULES}
 
 ${firstPersonBlock}## Chapter ${chapter.id} — ${chapter.title}
 
-${chapter.body}
+${unitLines ?? chapter.body}
 `;
 }
 
@@ -3515,6 +3551,7 @@ export function buildStage2ChunkInbox(
   precedingContext: string | null,
   firstPersonId: string | null,
   lastSpeakerId: string | null,
+  unitLines?: string,
 ): string {
   const contextBlock = precedingContext
     ? `## Preceding context (already attributed — do NOT include in your output)
@@ -3551,12 +3588,21 @@ chapterId: ${chapter.id}
 
 # Stage 2 — Sentence attribution (Chapter ${chapter.id}, section)
 
-This is ONE SECTION of a large chapter. For every sentence in the **section to
+${
+  unitLines === undefined
+    ? `This is ONE SECTION of a large chapter. For every sentence in the **section to
 attribute** below, return the speaking character (or 'narrator' for non-dialogue
 prose) as a single JSON object.
 
 All \`chapterId\` values in the output MUST be \`${chapter.id}\`. Return ONLY a
-JSON object matching the schema. No prose, no code fences.
+JSON object matching the schema. No prose, no code fences.`
+    : `This is ONE SECTION of a large chapter. The **section to attribute** below is
+split into numbered units, one per line. Return one entry for each numbered unit,
+naming the speaking character (or 'narrator' for non-dialogue prose), as a single
+JSON object.
+
+${STAGE2_UNITS_CLOSING}`
+}
 
 ## Manuscript
 
@@ -3581,7 +3627,7 @@ ${STAGE2_ATTRIBUTION_RULES_CHUNK}
 
 ${contextBlock}${seedBlock}${firstPersonBlock}## Section to attribute (Chapter ${chapter.id} — ${chapter.title})
 
-${subBody}
+${unitLines ?? subBody}
 `;
 }
 
@@ -3659,6 +3705,179 @@ export function runStructureEngine(args: {
   return { examined, paras, alignment, rosterIds };
 }
 
+type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
+
+const errorClassOf = (err: unknown): string =>
+  err instanceof Error ? err.constructor.name || err.name : typeof err;
+
+/* A record already on disk is an earlier run's of the same chapter, so `wx` and the next
+   numbered name (`....r2.shadow.json`) keep every run's record for pooling. */
+async function writeShadowRecordUnique(manuscriptId: string, key: ReturnType<typeof stage2UnitsHandoffKey>, json: string): Promise<void> {
+  await mkdir(dirname(shadowRecordPath(manuscriptId, key)), { recursive: true });
+  for (let run = 1; ; run++) {
+    const file = shadowRecordPath(manuscriptId, key, run);
+    try {
+      await writeFile(file, json, { encoding: 'utf8', flag: 'wx' });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
+/* #2366 (plan 298, "Shadow mode"). The three calls of one stage-2 call that passed the
+   gate: the units call, fullA (today's call; its result is returned) and fullB (the same
+   prompt again, the control). The units call and fullB forward nothing to the job and
+   never fail the chapter; only fullA's errors propagate. One record per call is written
+   in a `finally`, so a fullA that throws still leaves one. */
+async function runShadowCall(c: {
+  manuscriptId: string;
+  chapterId: number;
+  callSeq: number | undefined;
+  body: string;
+  units: Stage2Unit[];
+  unitLines: string;
+  analyzer: Analyzer;
+  unitsPrompt: string;
+  fullPrompt: string;
+  stageCall: (inputBody: string) => StageCall;
+}): Promise<Stage2ChapterOutput> {
+  const unitsKey = stage2UnitsHandoffKey(c.chapterId, c.callSeq);
+  const usage = { units: [] as UsageReport[], fullA: [] as UsageReport[], fullB: [] as UsageReport[] };
+  const times = {
+    units: { startedAt: null as string | null, endedAt: null as string | null },
+    fullA: { startedAt: null as string | null, endedAt: null as string | null },
+    fullB: { startedAt: null as string | null, endedAt: null as string | null },
+  };
+  const outcome = (): ShadowRecord['fullA'] => ({ ok: false, errorClass: 'not-run', sentenceCount: null });
+  const fullAOutcome = outcome();
+  const fullBOutcome = outcome();
+  let reply: Stage2UnitsOutput | null = null;
+  let rebuilt: ReturnType<typeof rehydrateUnitsStage2> | null = null;
+  let verdict = 'not-run';
+  let detail: string | null = null;
+  let fullA: Stage2ChapterOutput | null = null;
+  let fullB: Stage2ChapterOutput | null = null;
+
+  /* A copy whose chunks reach nobody and whose usage lands in its own list. */
+  const quiet = (inputBody: string, which: 'units' | 'fullB'): StageCall => ({
+    ...c.stageCall(inputBody),
+    onChunk: () => {},
+    onUsage: (report) => usage[which].push(report),
+    ...(which === 'fullB' ? { stage2Control: true as const } : {}),
+  });
+  const timed = async <T,>(which: keyof typeof times, call: () => Promise<T>): Promise<T> => {
+    times[which].startedAt = new Date().toISOString();
+    try {
+      return await call();
+    } finally {
+      times[which].endedAt = new Date().toISOString();
+    }
+  };
+
+  try {
+    try {
+      reply = await timed('units', () =>
+        c.analyzer.runStage2ChapterUnits!(
+          c.manuscriptId,
+          c.chapterId,
+          c.unitsPrompt,
+          quiet(c.unitLines, 'units'),
+        ),
+      );
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply);
+      verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
+      detail = rebuilt.ok ? null : rebuilt.detail;
+    } catch (err) {
+      verdict = errorClassOf(err);
+      detail = err instanceof Error ? err.message : String(err);
+    }
+
+    const base = c.stageCall(c.body);
+    try {
+      fullA = await timed('fullA', () =>
+        c.analyzer.runStage2Chapter(c.manuscriptId, c.chapterId, c.fullPrompt, {
+          ...base,
+          onUsage: (report) => {
+            usage.fullA.push(report);
+            base.onUsage?.(report);
+          },
+        }),
+      );
+      fullAOutcome.ok = true;
+      fullAOutcome.errorClass = null;
+      fullAOutcome.sentenceCount = fullA.sentences.length;
+    } catch (err) {
+      fullAOutcome.errorClass = errorClassOf(err);
+      throw err;
+    }
+
+    try {
+      fullB = await timed('fullB', () =>
+        c.analyzer.runStage2Chapter(c.manuscriptId, c.chapterId, c.fullPrompt, quiet(c.body, 'fullB')),
+      );
+      fullBOutcome.ok = true;
+      fullBOutcome.errorClass = null;
+      fullBOutcome.sentenceCount = fullB.sentences.length;
+    } catch (err) {
+      fullBOutcome.errorClass = errorClassOf(err);
+    }
+    return fullA;
+  } finally {
+    try {
+      const echoClasses =
+        reply && reply.u.length === c.units.length
+          ? classifyEchoes(c.body, c.units, reply.u.map(([w]) => w))
+          : null;
+      const compared = compareUnitsWithFull(
+        c.body,
+        c.units,
+        rebuilt?.ok ? rebuilt : null,
+        reply,
+        echoClasses,
+        fullA?.sentences ?? null,
+        fullB?.sentences ?? null,
+      );
+      const record: ShadowRecord = shadowRecordSchema.parse({
+        unitCount: c.units.length,
+        verdict,
+        detail,
+        fullA: fullAOutcome,
+        fullB: fullBOutcome,
+        runnerRetry: usage.units.length >= 2,
+        unitsVsFullA: compared.unitsVsFullA,
+        fullBVsFullA: compared.fullBVsFullA,
+        evRun: rebuilt?.evRun ?? null,
+        echo: rebuilt?.echo ?? null,
+        shRun: compared.shRun,
+        shRunClasses: compared.shRunClasses,
+        controlShRun: compared.controlShRun,
+        splits: compared.splits,
+        serverStampedEmotions: compared.serverStampedEmotions,
+        mixedUnits: compared.mixedUnits,
+        calls: {
+          units: { ...times.units, usage: usage.units },
+          fullA: { ...times.fullA, usage: usage.fullA },
+          fullB: { ...times.fullB, usage: usage.fullB },
+        },
+      });
+      await writeShadowRecordUnique(c.manuscriptId, unitsKey, JSON.stringify(record, null, 2));
+      const agree = (m: ShadowRecord['unitsVsFullA']) =>
+        m ? `${m.agreeingChars}/${m.comparedChars}` : 'n/a';
+      console.log(
+        `[analysis:stage2-units] ch=${c.chapterId} seq=${c.callSeq ?? 0} shadow verdict=${verdict} units=${c.units.length} ` +
+          `unitsVsFullA=${agree(record.unitsVsFullA)} fullBVsFullA=${agree(record.fullBVsFullA)} ` +
+          `shifted=${record.shRun?.shifted ?? 'n/a'} controlShifted=${record.controlShRun?.shifted ?? 'n/a'}`,
+      );
+    } catch (err) {
+      /* A record that cannot be written must not hide fullA's own result or error. */
+      console.warn(
+        `[analysis:stage2-units] ch=${c.chapterId} seq=${c.callSeq ?? 0} shadow record not written: ${String(err)}`,
+      );
+    }
+  }
+}
+
 /* Shared resilient stage-2 runner used by BOTH the main and subset routes
    (#528). Wraps the chapter in the large-chapter chunker (which itself wraps
    each call in the coverage guard), so an over-budget chapter is split into
@@ -3700,6 +3919,15 @@ export async function attributeChapterStage2(opts: {
      it through). Falls back to a fresh per-call budget when omitted, so
      existing callers keep working (just without the cross-chapter cap). */
   structureBudget?: { remainingWindows: number };
+  /* #2366 — one per analysis run, so each units skip reason is logged once and
+     the prompt-fork check is read once. Omitted: a fresh latch per call. */
+  stage2ShapeLatch?: Stage2ShapeLatch;
+  /* #2366 — fired once before a units call's full-text fallback starts: the
+     reply streamed so far is discarded, so a live sentence count must restart. */
+  onStreamReset?: () => void;
+  /* #2366 — a measurement caller (the attribution eval) pins full text: the
+     units gate is not consulted, whatever the knob says. */
+  outputShapeOverride?: 'full';
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
      key, no env var, no route reads it. Passed to parseChapterStructure. */
   structureOptions?: ParseChapterOptions;
@@ -3757,15 +3985,26 @@ export async function attributeChapterStage2(opts: {
   const firstPersonId = fpConventions
     ? findFirstPersonCharacter(stage1.characters, fpConventions)
     : null;
-  const callForBody = (
+  /* #2366 — one read per call, shared by the units gate and the engine branch
+     below: units output must never reach the narrator default. */
+  const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
+  const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  const callForBody = async (
     subBody: string,
     preceding: string | null,
     lastSpeakerId: string | null,
     callSeq: number | undefined,
-  ) => {
-    const prompt =
+  ): Promise<Stage2ChapterOutput> => {
+    const buildPrompt = (unitLines?: string) =>
       preceding === null && subBody === opts.chapter.body
-        ? buildStage2ChapterInbox(opts.manuscriptId, opts.title, stage1, opts.chapter, firstPersonId)
+        ? buildStage2ChapterInbox(
+            opts.manuscriptId,
+            opts.title,
+            stage1,
+            opts.chapter,
+            firstPersonId,
+            unitLines,
+          )
         : buildStage2ChunkInbox(
             opts.manuscriptId,
             opts.title,
@@ -3775,18 +4014,86 @@ export async function attributeChapterStage2(opts: {
             preceding,
             firstPersonId,
             lastSpeakerId,
+            unitLines,
           );
-    return opts.analyzer.runStage2Chapter(
-      opts.manuscriptId,
-      opts.chapter.id,
-      prompt,
-      /* #2324 — carry this call's sequence so the analyzer keys its handoff
-         forensics per call. Spread rather than mutate: `stageCall` is created
-         once per chapter and shared across every section, so assigning to it
-         would race the concurrent chapter running in the other analyzer slot.
-         An undefined callSeq still adds no stage2CallSeq key. */
-      { ...opts.stageCall, inputBody: subBody, ...(callSeq === undefined ? {} : { stage2CallSeq: callSeq }) },
-    );
+    /* #2324 — carry this call's sequence so the analyzer keys its handoff
+       forensics per call. Spread rather than mutate: `stageCall` is created
+       once per chapter and shared across every section, so assigning to it
+       would race the concurrent chapter running in the other analyzer slot.
+       An undefined callSeq still adds no stage2CallSeq key. */
+    const stageCall = (inputBody: string): StageCall => ({
+      ...opts.stageCall,
+      inputBody,
+      ...(callSeq === undefined ? {} : { stage2CallSeq: callSeq }),
+    });
+    const fullText = () =>
+      opts.analyzer.runStage2Chapter(
+        opts.manuscriptId,
+        opts.chapter.id,
+        buildPrompt(),
+        stageCall(subBody),
+      );
+
+    /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
+    const shape =
+      opts.outputShapeOverride ??
+      (await resolveStage2Shape(
+        configValue<string>('analyzer.stage2.outputShape'),
+        opts.stageCall.language,
+        structureEnabled,
+        shapeLatch,
+      ));
+    if (
+      (shape !== 'units' && shape !== 'shadow') ||
+      !fpConventions ||
+      !opts.analyzer.runStage2ChapterUnits
+    ) {
+      return fullText();
+    }
+    const units = buildStage2Units(subBody, stage1.characters, fpConventions);
+    if (units.length === 0) return fullText();
+
+    if (shape === 'shadow') {
+      const shadowLines = renderUnitLines(subBody, units);
+      return runShadowCall({
+        manuscriptId: opts.manuscriptId,
+        chapterId: opts.chapter.id,
+        callSeq,
+        body: subBody,
+        units,
+        unitLines: shadowLines,
+        analyzer: opts.analyzer,
+        unitsPrompt: buildPrompt(shadowLines),
+        fullPrompt: buildPrompt(),
+        stageCall,
+      });
+    }
+
+    const fallBack = (reason: string) => {
+      /* seq=0 is the unchunked first attempt, which carries no call sequence. */
+      console.log(
+        `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
+      );
+      opts.onStreamReset?.();
+      return fullText();
+    };
+    const unitLines = renderUnitLines(subBody, units);
+    let reply: Stage2UnitsOutput;
+    try {
+      reply = await opts.analyzer.runStage2ChapterUnits(
+        opts.manuscriptId,
+        opts.chapter.id,
+        buildPrompt(unitLines),
+        stageCall(unitLines),
+      );
+    } catch (err) {
+      /* Only an unusable reply falls back. Truncation in particular must reach
+         the chunker's re-split. */
+      if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
+      return fallBack('invalid-output');
+    }
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply);
+    return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
     body: opts.chapter.body,
@@ -3838,7 +4145,7 @@ export async function attributeChapterStage2(opts: {
      per-language quote rules even with the knob off — mirrors `fpConventions`
      above, which already resolves conventions independently of this knob. */
   const conventions = conventionsFor(opts.stageCall.language);
-  if (configValue<boolean>('analyzer.structure.enabled') && conventions) {
+  if (structureEnabled && conventions) {
     const { examined, paras, alignment, rosterIds } = runStructureEngine({
       sentences: result.sentences,
       body: opts.chapter.body,
@@ -3880,7 +4187,18 @@ export async function attributeChapterStage2(opts: {
           analyzer: escalationAnalyzer,
           manuscriptId: opts.manuscriptId,
           chapterId: opts.chapter.id,
-          stageCall: opts.stageCall,
+          /* #5703 — tag HERE, where this window's analyzer is chosen (the knob is read
+             per chapter and is live), so the headline reflects the analyzer that ran. */
+          stageCall:
+            escalationMode === 'cloud'
+              ? {
+                  ...opts.stageCall,
+                  onReasoningOverflow: (err) => {
+                    markServedBy(err, 'escalation');
+                    opts.stageCall.onReasoningOverflow?.(err);
+                  },
+                }
+              : opts.stageCall,
           rosterIds,
           budget,
           maxWindowsPerChapter: configValue<number>('analyzer.structure.maxWindowsPerChapter'),
@@ -3948,7 +4266,10 @@ export async function attributeChapterStage2(opts: {
     failure's copy (F7 — "naming the chapter"); only the FIRST overflow's
     chapter is kept, mirroring `reasoningOverflowError`'s own ??=. `phase` is
     the phase whose model made the overflowing call (#3435), kept the same
-    way, so the terminal failure names that phase's model. Returns
+    way, so the terminal failure names that phase's model. An overflow from the
+    cloud-escalation analyzer (a bare GeminiAnalyzer, outside any
+    FallbackAnalyzer) arrives already tagged 'escalation' by
+    attributeChapterStage2, which chose that analyzer (#5703). Returns
     whether `err` was a reasoning overflow. */
 export function noteReasoningOverflow(
   job: AnalysisJob,
@@ -4380,6 +4701,36 @@ function setPhaseEngine(job: AnalysisJob, phase: 0 | 1, engine: AnalysisEngine):
   const engines = { ...job.phaseEngines, [phase]: engine };
   job.phaseEngines = engines;
   job.engine = combineAnalysisEngines([engines[0], engines[1]]);
+}
+
+/* #5626 — the label for a phase's progress and failure text: whoever serves its calls now. `engine`/`modelId`
+   follow the phase's own onFallback; the run switch covers the gap before that fires, when another phase has
+   already switched away from the same primary and this phase's next call will go straight to the target.
+   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer or, for a cloud escalation, by attributeChapterStage2): a call still in flight
+   on the primary can fail after a sibling call tripped the switch, and it was the primary's failure. */
+function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, who?: unknown): string {
+  const { fallbackEngine, fallbackModel } = selection;
+  /* `who` is a failure (tagged by FallbackAnalyzer) or, for a waiting tick, the side the call runs on. */
+  const servedBy = who === 'primary' || who === 'fallback' ? who : servedByOf(who);
+  if (servedBy === 'primary') return engineLabel(selection.engine, selection.model);
+  if (servedBy === 'fallback' && fallbackEngine && fallbackModel) return engineLabel(fallbackEngine, fallbackModel);
+  if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
+    return engineLabel(fallbackEngine, fallbackModel);
+  }
+  return engineLabel(engine, modelId);
+}
+
+/* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
+   else the phase's current model. */
+function servingModelId(selection: AnalyzerSelection, current: string, servedBy?: 'primary' | 'fallback'): string {
+  if (servedBy === 'primary') return selection.model;
+  if (servedBy === 'fallback' && selection.fallbackModel) return selection.fallbackModel;
+  return current;
+}
+
+/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+  if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
 /* #3435 — which model the terminal failure names: the overflowing call's phase,
@@ -6170,11 +6521,11 @@ async function runMainAnalyzerJobBody(
      re-derives job.engine from both phases (whoever holds a card wins). */
   let activeEngine: AnalysisEngine = selection.engine;
   setPhaseEngine(job, 0, selection.engine);
-  const analyzerLabel = engineLabel(selection.engine, activeModelId);
+  const analyzerLabel = (err?: unknown) => servingLabel(job, selection, activeEngine, activeModelId, err);
   /* #3435 — the Phase-1 label, hoisted so the terminal catch can name the
      Phase-1 model for a failure that happened there. Set where Phase 1's
      selection resolves, below. */
-  let phase1TerminalLabel: string | undefined;
+  let phase1TerminalLabel: ((err?: unknown) => string) | undefined;
   /* `lastStep` mirrors the most recent phase milestone to the server log (so a
      stall's last log line names where it wedged) and feeds the fatal-error log
      below (so a failure names its phase, not just a stack). */
@@ -6251,12 +6602,14 @@ async function runMainAnalyzerJobBody(
     /* #3084 P30 — reassigned together with phase1ModelId on a fallback switch. */
     let phase1Engine: AnalysisEngine = phase1Selection.engine;
     setPhaseEngine(job, 1, phase1Selection.engine);
-    const phase1AnalyzerLabel = engineLabel(phase1Selection.engine, phase1ModelId);
+    const phase1AnalyzerLabel = (err?: unknown) => servingLabel(job, phase1Selection, phase1Engine, phase1ModelId, err);
     phase1TerminalLabel = phase1AnalyzerLabel;
     /* srv-59 Task 9b — ONE escalation-window budget shared across every
        chapter's attributeChapterStage2 call below, so the cap is per-BOOK
        (`analyzer.structure.maxWindowsPerBook`), not silently reset per chapter. */
     const structureBudget = { remainingWindows: configValue<number>('analyzer.structure.maxWindowsPerBook') };
+    /* #2366 — one per run too: each units skip reason is logged once per book. */
+    const stage2ShapeLatch = createStage2ShapeLatch();
     /* srv-59 Task 9b (review follow-up) — build the 'cloud' escalation
        analyzer ONCE per book (mirrors structureBudget above), not per chapter:
        a per-chapter build constructed a throwaway GeminiAnalyzer (and re-warned
@@ -6846,7 +7199,7 @@ async function runMainAnalyzerJobBody(
       if (!castRefillIds) {
         log(
           0,
-          `Detecting cast chapter-by-chapter across ${totalCastChapters} chapter${totalCastChapters === 1 ? '' : 's'} via ${analyzerLabel}…`,
+          `Detecting cast chapter-by-chapter across ${totalCastChapters} chapter${totalCastChapters === 1 ? '' : 's'} via ${analyzerLabel()}…`,
         );
       }
       if (!castRefillIds && resumeCastCount > 0) {
@@ -7044,7 +7397,7 @@ async function runMainAnalyzerJobBody(
         let warnedSilenceAt: number | null = null;
         log(
           0,
-          `Chapter ${i + 1}/${totalCastChapters} cast — ${ch.title} (${ch.body.length.toLocaleString()} chars) via ${analyzerLabel}…`,
+          `Chapter ${i + 1}/${totalCastChapters} cast — ${ch.title} (${ch.body.length.toLocaleString()} chars) via ${analyzerLabel()}…`,
         );
         let result;
         /* Lifted to a named const (Task 3) so the SAME StageCall object is
@@ -7054,7 +7407,7 @@ async function runMainAnalyzerJobBody(
         const castCall: StageCall = {
           signal: abortController.signal,
           language: bookLanguage,
-          onWaiting: () => {
+          onWaiting: (_elapsedMs, servedBy) => {
             /* elapsed is now derived chapter-wide in sendCastLiveTick (the
        chunker calls the model per section, so the per-call elapsed
        would reset mid-chapter). */
@@ -7072,7 +7425,7 @@ async function runMainAnalyzerJobBody(
                 warnedSilenceAt = Date.now();
                 log(
                   0,
-                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
+                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel(servedBy)} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
                 );
               }
             } else {
@@ -7098,12 +7451,12 @@ async function runMainAnalyzerJobBody(
               chapterIndex: i + 1,
             });
           },
-          onThrottle: (waitMs, reason) => {
+          onThrottle: (waitMs, reason, servedBy) => {
             send({
               kind: 'throttle',
               phaseId: 0,
               chapterIndex: i + 1,
-              model: activeModelId,
+              model: servingModelId(selection, activeModelId, servedBy),
               waitMs,
               reason,
             });
@@ -7120,7 +7473,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            console.log(`[analysis] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
+            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -7237,7 +7590,7 @@ async function runMainAnalyzerJobBody(
           /* #4718 — log the classified (redacted, unwrapped) message, not the
              raw one: a Gemini error the SDK wrapped in a second envelope would
              print as doubly-escaped JSON here. */
-          const classified = classifyAnalysisFailure(chErr, analyzerLabel);
+          const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
           log(
             0,
             `❌ Chapter ${i + 1}/${totalCastChapters} cast FAILED — ${ch.title}: ${classified.userMessage}`,
@@ -7628,7 +7981,7 @@ async function runMainAnalyzerJobBody(
     const totalChapters = record.chapterHints.length;
     log(
       1,
-      `Attributing ${totalChapters} chapter${totalChapters === 1 ? '' : 's'} with ${phase1AnalyzerLabel}…`,
+      `Attributing ${totalChapters} chapter${totalChapters === 1 ? '' : 's'} with ${phase1AnalyzerLabel()}…`,
     );
     /* Issue #2354 / #2365 C2 — this log always fires before Phase 0's
        refinement can have run: a full Phase 0 is launched un-awaited just
@@ -8040,7 +8393,7 @@ async function runMainAnalyzerJobBody(
 
       log(
         1,
-        `Chapter ${i + 1}/${totalChapters} — ${ch.title} (${ch.body.length.toLocaleString()} chars, ~${humanSeconds(chapterEstMs)}) via ${phase1AnalyzerLabel}…`,
+        `Chapter ${i + 1}/${totalChapters} — ${ch.title} (${ch.body.length.toLocaleString()} chars, ~${humanSeconds(chapterEstMs)}) via ${phase1AnalyzerLabel()}…`,
       );
       let chapterLastHeartbeatAt = 0;
       /* Plan 88 — Phase 1 attribution runs on `phase1Analyzer`.
@@ -8081,7 +8434,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          console.log(`[analysis] ${manuscriptId}: ${reason}`);
+          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -8140,12 +8493,12 @@ async function runMainAnalyzerJobBody(
             chapterIndex: i + 1,
           });
         },
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 1,
             chapterIndex: i + 1,
-            model: phase1ModelId,
+            model: servingModelId(phase1Selection, phase1ModelId, servedBy),
             waitMs,
             reason,
           });
@@ -8183,7 +8536,14 @@ async function runMainAnalyzerJobBody(
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
         structureBudget,
+        stage2ShapeLatch,
         escalationAnalyzer,
+        // A units reply was discarded: its streamed count must not carry into the
+        // full-text call that replaces it.
+        onStreamReset: () => {
+          const slot = inFlight.get(i);
+          if (slot) slot.inflightSentences = 0;
+        },
         // Section START: record this section's char count and total. Do NOT add
         // it to committedChars yet — committedChars must stay in lockstep with
         // committedSentences (completed sections only), or the rate dilutes and
@@ -8505,7 +8865,8 @@ async function runMainAnalyzerJobBody(
         ) {
           setPendingAttribution(cache, failedId, true);
         }
-        const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel, {
+        const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel(e), {
+          phase: 1,
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
         const attributionRecord = recordFailedChapter(cache, failedId, classified, 'attribution');
@@ -8799,7 +9160,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        console.log(`[analysis] ${manuscriptId}: ${reason}`);
+        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -9458,8 +9819,9 @@ async function runMainAnalyzerJobBody(
       remediation,
       detail,
       fixes,
-    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
+    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -10049,9 +10411,9 @@ async function runSubsetAnalyzerJobBody(
      phase it died in, not a bare stack). The 2026-06-06 ch12 incident
      surfaced only as "sentences.map is not a function" with no
      phase/chapter context. */
-  const analyzerLabel = engineLabel(selection.engine, selection.model);
+  let analyzerLabel = (err?: unknown) => servingLabel(job, selection, selection.engine, selection.model, err);
   /* #3435 — hoisted for the terminal catch, as in the main route. */
-  let phase1TerminalLabel: string | undefined;
+  let phase1TerminalLabel: ((err?: unknown) => string) | undefined;
   let lastStep = 'init';
   /* #4031 (Task 24, N2) — a Phase-0a snapshot's cache patch that faulted (it can carry
      a re-mint: decisions plus the takes' remap, which no later patch repeats). It is
@@ -10102,21 +10464,24 @@ async function runSubsetAnalyzerJobBody(
        (whoever holds a card wins). */
     let subsetModelId = selection.model;
     let subsetEngine: AnalysisEngine = selection.engine;
+    analyzerLabel = (err?: unknown) => servingLabel(job, selection, subsetEngine, subsetModelId, err);
     setPhaseEngine(job, 0, selection.engine);
     /* Plan 118 — Phase 1 (attribution) analyzer for the subset retry; equals
        `selection` when no split is configured. */
     const phase1Analyzer = phase1Selection.analyzer;
-    const phase1AnalyzerLabel = engineLabel(phase1Selection.engine, phase1Selection.model);
-    phase1TerminalLabel = phase1AnalyzerLabel;
     let phase1ModelId = phase1Selection.model;
     /* #3084 P30 — reassigned together with phase1ModelId on a fallback switch. */
     let phase1Engine: AnalysisEngine = phase1Selection.engine;
+    const phase1AnalyzerLabel = (err?: unknown) => servingLabel(job, phase1Selection, phase1Engine, phase1ModelId, err);
+    phase1TerminalLabel = phase1AnalyzerLabel;
     setPhaseEngine(job, 1, phase1Selection.engine);
     if (selection.engine === 'local' || phase1Selection.engine === 'local') job.ollamaServed = true;
     /* srv-59 Task 9b — ONE escalation-window budget shared across every
        chapter's attributeChapterStage2 call in this subset/retry job, mirroring
        the main route's per-book budget above. */
     const structureBudget = { remainingWindows: configValue<number>('analyzer.structure.maxWindowsPerBook') };
+    /* #2366 — one units-gate latch for this subset/retry job, as in the main route. */
+    const stage2ShapeLatch = createStage2ShapeLatch();
     /* srv-59 Task 9b (review follow-up) — build the 'cloud' escalation
        analyzer ONCE for this subset/retry job, mirroring the main route. */
     const escalationAnalyzer =
@@ -10232,7 +10597,7 @@ async function runSubsetAnalyzerJobBody(
        route. */
     log(
       0,
-      `Re-analyzing ${toRun.length} chapter${toRun.length === 1 ? '' : 's'} via ${analyzerLabel}.`,
+      `Re-analyzing ${toRun.length} chapter${toRun.length === 1 ? '' : 's'} via ${analyzerLabel()}.`,
     );
     /* #3506 — with stage1 on disk, a pending chapter with no cast (a merge or
        split reset it) joins this Phase-0a pass even when the run does not target
@@ -10318,12 +10683,12 @@ async function runSubsetAnalyzerJobBody(
         language: bookLanguage,
         onWaiting: () => emitHeartbeat(0, ch.id),
         onChunk: (info) => emitHeartbeat(0, ch.id, info),
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 0,
             chapterIndex: ch.id,
-            model: subsetModelId,
+            model: servingModelId(selection, subsetModelId, servedBy),
             waitMs,
             reason,
           });
@@ -10338,7 +10703,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
         },
       };
       try {
@@ -10464,7 +10829,7 @@ async function runSubsetAnalyzerJobBody(
         if (noteReasoningOverflow(job, structureBudget, chErr, { id: ch.id, title: ch.title }, 0)) throw chErr;
         chapterCast[ch.id] = [];
         cache.chapterCast = chapterCast;
-        const classified = classifyAnalysisFailure(chErr, analyzerLabel);
+        const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
         const castRecord = recordFailedChapter(cache, ch.id, classified, 'cast');
         await patchCacheInFailureCatch(manuscriptId, { fields: cacheFields(cache, SUBSET_PHASE0_FIELDS) }, ch.id);
         /* #4718 — the classified message, as in the main route's catch. */
@@ -10738,7 +11103,7 @@ async function runSubsetAnalyzerJobBody(
           label: PHASES[1].label,
           model: phase1ModelId,
         });
-      log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel}…`);
+      log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel()}…`);
       /* #528 — use the same resilient runner as the main route: coverage guard
          + large-chapter chunking. The subset (Re-analyse) path previously made
          a bare runStage2Chapter call with no guard and no chunking, so a large
@@ -10768,6 +11133,7 @@ async function runSubsetAnalyzerJobBody(
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
           structureBudget,
+          stage2ShapeLatch,
           escalationAnalyzer,
           stageCall: {
             signal: abortController.signal,
@@ -10787,14 +11153,14 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
             },
-            onThrottle: (waitMs, reason) => {
+            onThrottle: (waitMs, reason, servedBy) => {
               send({
                 kind: 'throttle',
                 phaseId: 1,
                 chapterIndex: ch.id,
-                model: phase1ModelId,
+                model: servingModelId(phase1Selection, phase1ModelId, servedBy),
                 waitMs,
                 reason,
               });
@@ -10839,7 +11205,8 @@ async function runSubsetAnalyzerJobBody(
           /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
              it must not choose the model a later terminal failure names. */
           if (!(err instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
-          const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel, {
+          const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel(err), {
+            phase: 1,
             chapter: { id: ch.id, title: ch.title },
           });
           const attributionRecord = recordFailedChapter(cache, ch.id, classified, 'attribution');
@@ -11134,7 +11501,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -11662,8 +12029,9 @@ async function runSubsetAnalyzerJobBody(
       remediation,
       detail,
       fixes,
-    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
+    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,

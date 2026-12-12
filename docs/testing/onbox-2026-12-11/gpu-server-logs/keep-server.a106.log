@@ -1,0 +1,28 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 10:14:44.190 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 10:14:44.445 [variant-sweep] removed 480 emotion-variant file(s) no character uses.
+2026-12-11 10:14:44.616 [server] listening on http://localhost:8140
+2026-12-11 10:14:44.616 [server] workspace root: C:\Claude\Projects\castwright-workspace-gpu-server
+2026-12-11 10:14:44.625 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 10:14:44.625 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 10:14:44.626 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 10:14:45.097 [sidecar] spawned pid=35956 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:16:05.317 
+2026-12-11 10:16:05.318 ────────────────────────────────────────────────────────────────
+2026-12-11 10:16:05.318 [tts:catalog-audit] XTTS v2 manifest check — 58 speakers loaded
+2026-12-11 10:16:05.318 ────────────────────────────────────────────────────────────────
+2026-12-11 10:16:05.318   ✓ All 16 catalog names are present in the model.
+2026-12-11 10:16:05.318 
+2026-12-11 10:16:05.319   i 42 model speaker(s) unused by the catalog — see GET /api/sidecar/catalog-audit.
+2026-12-11 10:16:05.319 ────────────────────────────────────────────────────────────────
+2026-12-11 10:16:05.319 
+2026-12-11 10:17:13.343 [sidecar] supervisor: child exited (code=1 signal=null); respawning in 2000ms (attempt 1/5).
+2026-12-11 10:17:15.367 [sidecar] spawned pid=7372 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:17:40.020 [sidecar] supervisor: child exited (code=1 signal=null); respawning in 5000ms (attempt 2/5).
+2026-12-11 10:17:45.048 [sidecar] spawned pid=41572 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:17:48.352 [sidecar] supervisor: child exited (code=1 signal=null); respawning in 15000ms (attempt 3/5).
+2026-12-11 10:18:03.388 [sidecar] spawned pid=49416 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:18:12.722 [sidecar] supervisor: child exited (code=1 signal=null); respawning in 15000ms (attempt 4/5).
+2026-12-11 10:18:27.740 [sidecar] spawned pid=46984 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:18:37.427 [sidecar] supervisor: child exited (code=1 signal=null); respawning in 15000ms (attempt 5/5).
+2026-12-11 10:18:52.656 [sidecar] spawned pid=43568 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)

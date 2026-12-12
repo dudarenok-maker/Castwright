@@ -6,7 +6,7 @@ owner: null
 
 # Surfacing a Whisper model that cannot load (`qa.asr.model`)
 
-> Status: active (design settled by the owner on 2026-12-04; tasks 1 to 8 committed on `fix/sidecar-2131-asr-model-load-error`, not merged; on-box row A141 owed)
+> Status: active (design settled by the owner on 2026-12-04; tasks 1 to 8 committed on `fix/sidecar-2131-asr-model-load-error`, not merged; on-box row A141 discharged 2026-12-11, removed from the register)
 > Key files: `server/tts-sidecar/main.py`, `server/src/tts/transcribe-client.ts`, `server/src/routes/sidecar-health.ts`, `server/src/routes/diagnostics.ts`, `src/lib/api.ts`, `src/lib/use-tts-lifecycle.ts`, `src/components/AsrStatusBadge.tsx`, `src/components/tts-notice-banner.tsx`, `src/components/layout.tsx`, `src/components/settings/override-row.tsx`, `src/views/advanced.tsx`
 > URL surface: none new (a notice row under the top bar on every stage, and a warning line on one row of `#/advanced`)
 > OpenAPI ops: none. `GET /api/sidecar/health` is not an `openapi.yaml` path (it is only named in four descriptions, `openapi.yaml:4374`, `:4437`, `:6547`, `:9962`); its type is hand-written at `src/lib/api.ts:7329`.

@@ -1,0 +1,10 @@
+.orphaned
+04-chapter-one-b.embeddings.json
+04-chapter-one-b.mp3
+04-chapter-one-b.previous.mp3
+04-chapter-one-b.previous.segments.json
+04-chapter-one-b.render-integrity-attempted.json
+04-chapter-one-b.render-integrity.json
+04-chapter-one-b.segments.json
+render-integrity.centroids.json
+render-integrity.pending-attempts.json

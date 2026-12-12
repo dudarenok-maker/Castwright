@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { EPub } from 'epub2';
 import { ZipFile } from 'yazl';
 import {
   buildEmptyHrefEpub,
@@ -12,7 +13,15 @@ import {
   PARITY_CHAPTER_XHTML,
   PARITY_NAV_LABEL,
 } from '../test-utils/empty-href-epub.js';
-import { parseEpub, UnusableEpubError, decodeEntities, decodeXmlEntities, mergeChapterTitle } from './epub.js';
+import {
+  parseEpub,
+  UnusableEpubError,
+  decodeEntities,
+  decodeXmlEntities,
+  epubChapterHtml,
+  htmlBodyOnly,
+  mergeChapterTitle,
+} from './epub.js';
 
 const { mkdtempSpy } = vi.hoisted(() => ({ mkdtempSpy: vi.fn() }));
 
@@ -579,5 +588,231 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
     expect(out.chapters[0].body).toBe(
       'T\n\nhe fat Reverend Mother stood.\n\nSecond paragraph.',
     );
+  });
+});
+
+/* #5708 — four sibling passes on the import path were quadratic on a malformed
+   chapter: the first-heading regex, the v3 in-word-spacer regex, the final
+   whitespace collapse (all at the chapter's last paragraph, where `</p>` and
+   `</body>` are gone) and the body / script / style regexes, on both readers: the
+   raw-zip one (`htmlBodyOnly`) and epub2's `getChapter`, which `epubChapterHtml`
+   now reimplements.
+   Each run is sized so the quadratic form takes seconds; a linear pass takes
+   milliseconds, so the budget is wide. */
+describe('parseEpub — malformed-markup runs stay linear at every extractor version (#5708)', () => {
+  const BUDGET_MS = 500;
+  const doc = (inner: string) =>
+    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p>${inner}</body></html>`;
+  // A namespace-prefixed OPF: epub2 yields no chapters, so the raw-zip reader parses the book.
+  const PREFIXED_OPF =
+    '<?xml version="1.0"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title><dc:creator>A</dc:creator><dc:identifier id="id">x</dc:identifier><dc:language>en</dc:language></opf:metadata><opf:manifest><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package>';
+
+  // `bare` skips the wrapper: with no real `<body>` / `</body>` every `<body` opener is a candidate.
+  const cases: [string, string, number[], boolean, boolean?][] = [
+    ['`<h1` x26667 in the last paragraph (first heading)', `<p>He said ${'<h1'.repeat(26667)}`, [1, 2, 3], false],
+    ['`<A<div` x13334 in the last paragraph (v3 spacer)', `<p>He said ${'<A<div'.repeat(13334)}`, [3], false],
+    ['80,000 spaces with no newline (whitespace collapse)', `<p>a${' '.repeat(80000)}b</p>`, [1, 2, 3], false],
+    ['`<script` x20000 through the raw-zip reader', `<p>He said ${'<script'.repeat(20000)}`, [1, 2, 3], true],
+    /* 60,000 characters after the `>` give the opener run a tail to rescan: without the
+       `finished` skip in removeScriptAndStyle each opener scans it again. */
+    ['`<script` x20000 then a `>` and a tail through the raw-zip reader', `<p>He said ${'<script'.repeat(20000)}>${'x'.repeat(60000)}`, [1, 2, 3], true],
+    ['`<body` x20000 through the raw-zip reader', `<p>He said ${'<body'.repeat(20000)}`, [1, 2, 3], true, true],
+    // the standard OPF: epub2 reads the book, and `epubChapterHtml` stands in for its `getChapter`
+    ['`<script` x20000 through epub2', `<p>He said ${'<script'.repeat(20000)}`, [1, 2, 3], false],
+    ['`<style` x20000 through epub2', `<p>He said ${'<style'.repeat(20000)}`, [1, 2, 3], false],
+    ['`<body` x20000 through epub2', `<p>He said ${'<body'.repeat(20000)}`, [1, 2, 3], false, true],
+  ];
+  it.each(cases)('%s', async (_name, inner, versions, rawZip, bare) => {
+    const buf = await buildEpub([bare ? inner : doc(inner)], rawZip ? { opfXml: PREFIXED_OPF } : {});
+    for (const v of versions) {
+      const t0 = performance.now();
+      const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
+      const ms = performance.now() - t0;
+      expect(out.chapters.length, `v${v}`).toBe(1);
+      expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
+    }
+  });
+});
+
+/* #5708 — htmlBodyOnly was two regexes until the linear form replaced them. They
+   are kept here, verbatim, as an oracle: the linear form must return exactly
+   what they did. */
+describe('htmlBodyOnly equals the original regexes (#5708)', () => {
+  function oracle(html: string): string {
+    const m = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+    let body = m ? m[1] : html;
+    let prev: string;
+    do {
+      prev = body;
+      body = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    } while (body !== prev);
+    return body;
+  }
+
+  // The one-line mutants of the linear form, each with the input that tells it from the regex.
+  it.each([
+    ['the first `<body` has no closer, so a later one has none either', '<body x><p>a</p><body y>'],
+    ['an opener whose `>` is shared with a later opener', '<body <body>a</body>'],
+    ['an uppercase body closer', '<BODY>a</BODY>b'],
+    ['a closer inside the opener, before its `>`', '<body x="</body>">a</body>b'],
+    ['`<bodyx` is not a body', '<bodyx>a</bodyx><p>b</p>'],
+    ['a reconstructed script tag is removed on the next pass', '<scr<script></script>ipt>x</script>y'],
+    ['an unclosed script leaves a later style to be removed', '<script x><style>a</style>b'],
+    ['a style closer in another case', '<STYLE>a</style>b<Script>c</SCRIPT>d'],
+    ['a script opener with no `>` after it', 'a<script'],
+    ['a closer left behind would split the next element', '<script>a</script><style>b</style>c'],
+    ['`<scripts>` is not a script', '<scripts>a</scripts>'],
+    ['a closer before the opener is not its closer', '</script>a<script>b'],
+  ])('%s', (_name, html) => {
+    expect(htmlBodyOnly(html)).toBe(oracle(html));
+  });
+
+  describe('seeded differential', () => {
+    // mulberry32: deterministic, so a failure names a reproducible case.
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const TOKENS = ['<body>', '<body', '<BODY class="x">', '<bodyx>', '</body>', '</BODY>', '</body', '<script>', '<script', '</script>', '</SCRIPT>', '<style>', '<STYLE type=a>', '</style>', '</style', '>', '<', '/', ' ', 'text', '\n', '<scr<script></script>ipt>', '<sty<style></style>le>', '<script/>', '<script x="a>b">', '<scripts>', '<head>', '</head>', '<p>', '</p>', '<style\n>', '<body\n>'];
+
+    it('matches the regexes on 8000 generated inputs', () => {
+      const r = rng(5708);
+      let changed = 0;
+      for (let k = 0; k < 8000; k++) {
+        let input = '';
+        const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)] : '';
+        for (let j = Math.floor(r() * 24); j > 0; j--) {
+          input += r() < 0.1 ? run.repeat(1 + Math.floor(r() * 8)) : TOKENS[Math.floor(r() * TOKENS.length)];
+        }
+        const want = oracle(input);
+        if (want !== input) changed++;
+        expect(htmlBodyOnly(input), JSON.stringify(input)).toBe(want);
+      }
+      expect(changed).toBeGreaterThan(2000); // the generator must reach real removals
+    });
+  });
+});
+
+/* #5708 — epubChapterHtml reimplements epub2's `getChapter` so that its body,
+   script and style regexes can be linear. The real `getChapter` is the oracle:
+   epub2 3.0.2 is pinned, so what it returns for a text is what a book imported
+   before this change got, and the sentence offsets persisted for it derive from
+   that. A book whose manifest holds the ids and hrefs below keeps the `src` and
+   `href` rewrites in reach of the generated inputs. */
+describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
+  const book = Object.create(EPub.prototype) as EPub;
+  Object.assign(book, {
+    manifest: {
+      c1: { id: 'c1', href: 'OEBPS/c1.xhtml', 'media-type': 'application/xhtml+xml' },
+      img: { id: 'img', href: 'OEBPS/img/a b.png' },
+      css: { id: 'css', href: 'style.css' },
+      anchor: { id: 'anchor', href: 'OEBPS/x.xhtml#frag' },
+      c2: { id: 'c2', href: 'OEBPS/Text/chapter01.xhtml' },
+      orn: { id: 'orn', href: 'OEBPS/Images/chapter%20ornament.png' },
+      map: { id: 'map', href: 'OEBPS/Images/map 1.png' },
+    },
+    rootFile: 'OEBPS/content.opf',
+    imageroot: '/images/',
+    linkroot: '/links/',
+  });
+  function real(raw: string, id = 'c1'): string {
+    const proxy = Object.create(book, { getChapterRaw: { value: (_id: string, cb: (e: null, t: string) => void) => cb(null, raw) } });
+    let out: string | undefined;
+    let failure: Error | undefined;
+    book.getChapter.call(proxy, id, (err: Error | null, text?: string) => {
+      if (err) failure = err;
+      else out = text;
+    });
+    if (failure) throw failure;
+    return out as string;
+  }
+  const outcome = (f: () => string): string => {
+    try {
+      return `ok:${f()}`;
+    } catch (e) {
+      return `throw:${(e as Error).message}`;
+    }
+  };
+
+  // The one-line mutants of the linear forms, each with the input that tells it from the regex.
+  it.each([
+    ['a body opener followed by a lone CR cannot reach its closer; a later opener can', '<body>a\r<body>b</body>c'],
+    ['the greedy body closer is the last one on its line', '<body>a</body>b</body>c</body >d'],
+    ['a body closer on the next line is out of reach of `.`', '<body>a\u2029</body>b'],
+    ['a body closer with no `>` after its name is no closer', '<body>a</body'],
+    ['the last `>` bounds the body closer', '<body>a</body>b</body'],
+    ['an uppercase body', '<BODY>a</BODY>b'],
+    ['an unclosed body, then a script', '<body><script>x</script>y'],
+    ['a script closer past a CR is out of reach', '<script>a\r</script>b<script>c</script>d'],
+    ['a script opener sharing its `>` with a later one', '<script <script>a</script>b'],
+    ['a script whose closer has no `>`', 'a<script>b</script'],
+    ['a style after an unclosed script', '<script><style>a</style>b'],
+    ['script and style in other cases', '<SCRIPT>a</Script>b<STYLE>c</style >d'],
+    ['a reconstructed script is left (one pass)', '<scr<script></script>ipt>x</script>y'],
+    ['an `on…=` handler', '<p onclick="go()">a</p>'],
+    ['a manifest src and href', '<img src="img/a b.png"/><a href="c1.xhtml#f">x</a><a href="x.xhtml#frag">y</a><a href="gone.html">z</a>'],
+    ['an empty href throws as getChapter does', '<a href="">x</a>'],
+  ])('%s', (_name, raw) => {
+    expect(outcome(() => epubChapterHtml(book, 'c1', raw))).toBe(outcome(() => real(raw)));
+  });
+
+  // A Calibre-style layout: the chapter sits in OEBPS/Text and the images in OEBPS/Images, so a
+  // `src` resolves against the CHAPTER's directory (not the OPF's), may be percent-encoded or
+  // decoded against the manifest's spelling, and a `data-src` is not a `src`.
+  it.each([
+    ['a decoded src against an encoded manifest href', '<h1><img src="../Images/chapter ornament.png"/> One</h1>'],
+    ['a `%20` src against a manifest href holding a space', '<img src="../../OEBPS/img/a%20b.png"/>'],
+    ['a decoded src against the same space href', '<img src="../../OEBPS/img/a b.png"/>'],
+    ['a `data-src` is not rewritten, its own `src` is', '<img data-src="../Images/map 1.png" src="../Images/map 1.png"/>'],
+    ['a `data-src` before a `src` that names no manifest entry', '<img data-src="../Images/map 1.png" src="x"/>'],
+    ['a src at the start of the text and after a tab', "src=\"../Images/map 1.png\"\n<img\tsrc='../Images/map 1.png'>"],
+  ])('in a subdirectory: %s', (_name, raw) => {
+    expect(outcome(() => epubChapterHtml(book, 'c2', raw))).toBe(outcome(() => real(raw, 'c2')));
+  });
+
+  it('the subdirectory cases do rewrite (the oracle itself changes them)', () => {
+    expect(real('<img src="../Images/chapter ornament.png"/>', 'c2')).toBe('<img src="/images/OEBPS/Images/chapter%20ornament.png"/>');
+    expect(real('<img src="../../OEBPS/img/a%20b.png"/>', 'c2')).toContain('/images/');
+    expect(real('<img data-src="../Images/map 1.png" src="x"/>', 'c2')).toBe('<img data-src="../Images/map 1.png" src="x"/>');
+  });
+
+  describe('seeded differential', () => {
+    // mulberry32: deterministic, so a failure names a reproducible case.
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const TOKENS = ['<body>', '<body', '<BODY class="x">', '<bodyx>', '</body>', '</BODY>', '</body', '</bodyx >', '<script>', '<script', '<SCRIPT type="a">', '</script>', '</SCRIPT >', '</script', '<style>', '<STYLE a=b>', '</style>', '</style', '<scripts>', '>', '<', '/', ' ', 'text', 'a', '\n', '\r\n', '\r', '\u2028', '\u2029', '\u0000', '\t', '<scr<script></script>ipt>', '<script/>', '<script x="a>b">', '<head>', '</head>', '<p>', '</p>', ' onclick="x"', ' onload=y>', ' on=', '<a href="c1.xhtml">', '<a href="c1.xhtml#f">', '<a href="gone.html">', '<a href="">', '<a href="x.xhtml#frag">', ' href=', ' href=x ', '<img src="img/a b.png">', '<img src="../img/a b.png"/>', ' src=x', ' src="', ' src=\'', '"', "'", '='];
+
+    it('matches getChapter on 8000 generated inputs', () => {
+      const r = rng(5708);
+      let changed = 0;
+      let threw = 0;
+      for (let k = 0; k < 8000; k++) {
+        let input = '';
+        const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)] : '';
+        for (let j = Math.floor(r() * 26); j > 0; j--) {
+          input += r() < 0.12 ? run.repeat(1 + Math.floor(r() * 8)) : TOKENS[Math.floor(r() * TOKENS.length)];
+        }
+        const want = outcome(() => real(input));
+        if (want.startsWith('throw:')) threw++;
+        else if (want !== `ok:${input.trim()}`) changed++;
+        expect(outcome(() => epubChapterHtml(book, 'c1', input)), JSON.stringify(input)).toBe(want);
+      }
+      expect(changed).toBeGreaterThan(3000); // the generator must reach real rewrites
+      expect(threw).toBeGreaterThan(100); // and the empty-href throw
+    });
   });
 });

@@ -81,7 +81,7 @@ as satisfied by real historical data rather than a fresh forced push, and
 records the hard (98%) leg as not attempted, for the reason stated. Qwen was
 unloaded again afterward, restoring GPU 1 to its prior state.
 
-## Row A104 — Analyzer GPU-split warning on real `nvidia-smi` output (#2367, PR #2753)
+## Row A104 (no longer exists under that ID; now row BLK108) — Analyzer GPU-split warning on real `nvidia-smi` output (#2367, PR #2753)
 
 **Prerequisite (do this first, per the row's own text) — resolved definitively
 on this box: `used_memory` returns `[N/A]`, not a number.** Two independent

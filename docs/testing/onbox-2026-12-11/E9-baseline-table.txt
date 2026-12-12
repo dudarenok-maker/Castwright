@@ -1,0 +1,63 @@
+title	language	languageSource	spokenTotal	tagTotal	narratorIdSpoken	share	modelNarrator	demotedNarrator	unknownOriginNarrator	unattributedSpeech	splitSpeech	orphanSpoken	tagNarratorSpan	dashOnlySpoken	castCount	state
+Лидия Ивановна Острецова / Standalones / Юный дрессировщик	ru	declared	279	58	193	88.9%	0	0	193	57	5	0	52	17	7	ok
+Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор	ru	declared	2122	605	229	13.0%	0	0	229	9	337	32	544	1940	34	ok
+Castwright Fixture / Standalones / A16 Row Test - Delo o Koalfolle	ru	declared	29	6	2	7.7%	2	0	0	2	1	0	0	2	4	ok
+QA2937 Throwaway / Standalones / QA2937 Coalfall RU Throwaway	ru	declared	29	6	2	7.7%	2	0	0	2	1	0	0	2	4	ok
+Shannon Messenger / Keeper of the Lost Cities / Unraveled	en	declared	2054	615	84	4.5%	0	0	84	168	2	0	527	0	11	ok
+Shannon Messenger / Keeper of the Lost Cities / Everblaze	en	declared	4266	1538	136	3.3%	0	0	136	155	11	0	1223	0	34	ok
+Shannon Messenger / Keeper of the Lost Cities / Neverseen	en	declared	5822	2584	180	3.2%	0	0	180	179	6	0	1790	0	53	ok
+Shannon Messenger / Keeper of the Lost Cities / Exile	en	declared	3634	1190	94	2.7%	0	0	94	92	13	0	898	0	35	ok
+Castwright / Standalones / 煤落的委托	zh	declared	128	52	3	2.5%	0	0	3	6	0	3	39	0	9	ok
+Shannon Messenger / Keeper of the Lost Cities / Keeper of the Lost Cities	en	declared	3796	1176	89	2.5%	0	0	89	177	4	0	861	0	35	ok
+Derek Landy / Skulduggery Pleasant / Playing with Fire	en	declared	2238	787	43	2.5%	0	0	43	210	275	6	713	0	32	ok
+Castwright / Standalones / コールフォールの依頼	ja	declared	128	53	3	2.4%	0	0	3	2	0	0	5	0	10	ok
+Shannon Messenger / Keeper of the Lost Cities / Stellarlune	en	declared	5586	1773	101	2.2%	0	0	101	1028	13	0	925	0	39	ok
+Shannon Messenger / Keeper of the Lost Cities / Bonus Keefe Story	en	declared	101	31	2	2.2%	0	0	2	8	0	0	29	0	3	ok
+Derek Landy / Skulduggery Pleasant / Scepter of the Ancients	en	declared	2744	827	48	1.9%	0	0	48	205	0	0	723	0	22	ok
+Derek Landy / Skulduggery Pleasant / The Lost Art of World Domination	en	declared	187	45	2	1.2%	0	0	2	20	3	0	43	0	3	ok
+Castwright / Standalones / El Encargo de Coalfall	es	declared	127	53	1	1.1%	0	0	1	4	0	32	11	0	12	ok
+Castwright / Standalones / La Commande de Coalfall	fr	declared	128	54	1	1.0%	0	0	1	2	0	23	18	0	12	ok
+A21 QA / Standalones / A21 Clone Readiness Gate QA v2 (throwaway)	en	declared	8	4	0	0.0%	0	0	0	0	0	0	4	0	1	ok
+Castwright / Standalones / Der Auftrag von Coalfall	de	declared	128	49	0	0.0%	0	0	0	1	5	2	48	0	14	ok
+Castwright / Standalones / The Coalfall Commission	en	declared	128	51	0	0.0%	0	0	0	2	1	56	45	0	12	ok
+Castwright / Standalones / Заказ Коалфолла	ru	declared	115	48	0	0.0%	0	0	0	3	4	0	34	0	14	ok
+A21 QA / Standalones / A21 Clone Readiness Gate QA (throwaway)	en	declared	2	1	0	—	0	0	0	0	0	2	1	0	1	ok
+Shannon Messenger / Keeper of the Lost Cities / Unlocked	en	declared	2057	678	0	—	0	0	0	2057	0	0	4	0	22	ok
+______ __________ / The Night Watch Tetralogy (C1 cloud throwaway) / ______ _____ (C1 cloud throwaway)	ru	declared	2122	605	0	—	0	0	0	2122	0	0	0	1940	0	ok (not analysed)
+Сергей Лукьяненко / Standalones / Ночной дозор (C2 throwaway)	en	declared	220	1	0	—	0	0	0	220	0	0	0	0	37	ok
+Сергей Лукьяненко / Standalones / Ночной дозор (C2C3 run 2)	en	declared	220	1	0	—	0	0	0	220	0	0	0	0	19	ok (not analysed)
+Сергей Лукьяненко / Standalones / Ночной дозор (C2C3 run)	en	declared	220	1	0	—	0	0	0	220	0	0	0	0	37	ok (not analysed)
+Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор (C1 cloud throwaway 2894)	ru	declared	2122	605	0	—	0	0	0	2122	0	0	0	1940	0	ok (not analysed)
+Сергей Лукьяненко / The Night Watch Tetralogy (C1 cloud throwaway 20260906) / Ночной дозор (C1 cloud throwaway 20260906)	ru	declared	2122	605	0	—	0	0	0	2122	0	0	0	1940	0	ok (not analysed)
+  Лидия Ивановна Острецова / Standalones / Юный дрессировщик — worst chapter 3: 11/11 narrator
+  Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор — worst chapter 4: 38/144 narrator
+  Castwright Fixture / Standalones / A16 Row Test - Delo o Koalfolle — worst chapter 2: 2/28 narrator
+  QA2937 Throwaway / Standalones / QA2937 Coalfall RU Throwaway — worst chapter 2: 2/28 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Unraveled — worst chapter 5: 2/2 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Everblaze — worst chapter 24: 12/13 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Neverseen — worst chapter 45: 10/23 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Exile — worst chapter 29: 1/6 narrator
+  Castwright / Standalones / 煤落的委托 — worst chapter 3: 3/98 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Keeper of the Lost Cities — worst chapter 39: 5/28 narrator
+  Derek Landy / Skulduggery Pleasant / Playing with Fire — worst chapter 45: 11/20 narrator
+  Castwright / Standalones / コールフォールの依頼 — worst chapter 2: 2/30 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Stellarlune — worst chapter 50: 7/37 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Bonus Keefe Story — worst chapter 6: 2/23 narrator
+  Derek Landy / Skulduggery Pleasant / Scepter of the Ancients — worst chapter 32: 29/154 narrator
+  Derek Landy / Skulduggery Pleasant / The Lost Art of World Domination — worst chapter 3: 2/187 narrator
+  Castwright / Standalones / El Encargo de Coalfall — worst chapter 3: 1/97 narrator
+  Castwright / Standalones / La Commande de Coalfall — worst chapter 3: 1/98 narrator
+  A21 QA / Standalones / A21 Clone Readiness Gate QA v2 (throwaway) — worst chapter 1: 0/8 narrator
+  Castwright / Standalones / Der Auftrag von Coalfall — worst chapter 2: 0/30 narrator
+  Castwright / Standalones / The Coalfall Commission — worst chapter 3: 0/30 narrator
+  Castwright / Standalones / Заказ Коалфолла — worst chapter 2: 0/27 narrator
+  A21 QA / Standalones / A21 Clone Readiness Gate QA (throwaway) — worst chapter 1: 0/2 narrator
+  Shannon Messenger / Keeper of the Lost Cities / Unlocked — worst chapter 2: 0/1 narrator
+  ______ __________ / The Night Watch Tetralogy (C1 cloud throwaway) / ______ _____ (C1 cloud throwaway) — worst chapter 1: 0/464 narrator
+  Сергей Лукьяненко / Standalones / Ночной дозор (C2 throwaway) — worst chapter 1: 0/57 narrator
+  Сергей Лукьяненко / Standalones / Ночной дозор (C2C3 run 2) — worst chapter 1: 0/57 narrator
+  Сергей Лукьяненко / Standalones / Ночной дозор (C2C3 run) — worst chapter 1: 0/57 narrator
+  Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор (C1 cloud throwaway 2894) — worst chapter 1: 0/464 narrator
+  Сергей Лукьяненко / The Night Watch Tetralogy (C1 cloud throwaway 20260906) / Ночной дозор (C1 cloud throwaway 20260906) — worst chapter 1: 0/464 narrator
+
+JSON report written to C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\onbox\e9\report-before.json

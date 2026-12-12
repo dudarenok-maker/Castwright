@@ -1,0 +1,4 @@
+before durationSec=783.931 n=228 | after durationSec=784.240 n=228 | delta=0.309 s
+after: zero-length segments=0, overlaps=0, distinct startSec=228/228, last=783.21-784.17
+segments whose length changed: 1; unchanged-length segments: 227 (max |len delta| 0.000 s)
+91 tam-hollis 355.08-355.96 (0.88s) -> 355.08-356.20 (1.12s) d=0.24

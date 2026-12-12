@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "epoch": "ecdcb9ca-2df5-4fbf-a76a-2ee5993c830f",
+  "entries": [
+    {
+      "bookId": "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination",
+      "repairedAt": "2026-12-10T21:23:16.551Z"
+    }
+  ],
+  "manuscripts": [
+    {
+      "manuscriptId": "mns_YngiMqGtgA",
+      "bookId": "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination",
+      "repairedAt": "2026-12-10T21:23:16.551Z"
+    }
+  ]
+}

@@ -86,6 +86,26 @@ void main() {
       expect(second.days.first.seconds, 15);
     });
 
+    test('a wall-clock jump mid-play is not credited when elapsed is monotonic', () {
+      // #5597: a 1970 phone clock corrected to 2026 while a book plays.
+      var wall = 300000; // 1970-01-01T00:05Z
+      var mono = 0;
+      var dateStr = '1970-01-01';
+      final acc = StatsAccumulator('b', () => wall, () => dateStr, () => mono);
+      acc.onPlay();
+      wall += 60000;
+      mono += 60000;
+      acc.tick();
+      wall = 1796029200000; // 2026-12-12T09:00Z, the automatic-time correction
+      dateStr = '2026-12-12';
+      acc.tick(); // no real time passed: nothing credited to the new day
+      wall += 60000;
+      mono += 60000;
+      acc.tick();
+      final days = {for (final d in acc.drain().days) d.date: d.seconds};
+      expect(days, {'1970-01-01': 60, '2026-12-12': 60});
+    });
+
     test('zero-second days are filtered from drain', () {
       var t = 1749808800000;
       final acc = StatsAccumulator('b', () => t, () => '2026-06-13');

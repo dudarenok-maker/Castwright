@@ -1,0 +1,18 @@
+[INFO] llama-swap listening on http://127.0.0.1:18390
+[INFO] using nvidia-smi for GPU monitoring
+[INFO] Request 127.0.0.1 "GET /v1/models HTTP/1.1" 200 184 "castwright-analyzer" 525.5µs
+[INFO] Request 127.0.0.1 "GET /v1/models HTTP/1.1" 200 184 "castwright-analyzer" 0s
+[INFO] <qwen36-35b-a3b-q2> Health check passed on http://localhost:18391/health
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82380 "castwright-analyzer" 14.9367047s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82370 "castwright-analyzer" 1.7178394s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 157295 "castwright-analyzer" 8.2921104s
+[INFO] Request 127.0.0.1 "GET /v1/models HTTP/1.1" 200 182 "castwright-analyzer" 0s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82370 "castwright-analyzer" 1.9162752s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 3153 "castwright-analyzer" 185.0511ms
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 69605 "castwright-analyzer" 6.7751812s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82362 "castwright-analyzer" 1.9884183s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82369 "castwright-analyzer" 1.6349983s
+[INFO] Request 127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 82369 "castwright-analyzer" 1.6361555s
+[INFO] Request 127.0.0.1 "GET /v1/models HTTP/1.1" 200 182 "castwright-analyzer" 0s
+[INFO] Request 127.0.0.1 "GET /running HTTP/1.1" 200 426 "curl/8.19.0" 0s
+[INFO] Request 127.0.0.1 "POST /api/models/unload HTTP/1.1" 200 13 "Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.26300; en-AU) PowerShell/7.7.1" 2.3819652s
