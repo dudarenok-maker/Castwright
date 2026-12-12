@@ -2,6 +2,7 @@
 
 **What's new in 1.17.0**
 
+- **Updating Castwright no longer breaks the voice engine's runtime on Windows.** The update used to install the voice engine's packages while it was still running, which Windows refuses; the voice engine now stops for that step and starts again afterwards.
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
 - **An apostrophe written as `&#X27;` now reads as an apostrophe.** Some books spell it with a capital X in the code, and it used to come through as that literal text.
 - **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next. Names that open with an apostrophe, like R’hllor, join too. A first letter followed by a space after the spacer is not covered yet.
