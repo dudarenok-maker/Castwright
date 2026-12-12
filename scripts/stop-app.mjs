@@ -42,19 +42,21 @@ const repoRoot = resolve(__dirname, '..');
 // (#2632 N29).
 //
 // #5772 — when APP_RUN_DIR is unset and this script lives in a versioned
-// install's releases/vX.Y.Z folder (launch.mjs sits at the install root and
-// sets APP_RUN_DIR to <install>/.run), use that install's .run, not the
-// release folder's own (empty) one.
-export function resolveRunDir({ appRunDir, repoRoot: root, exists = existsSync }) {
-  if (appRunDir) return resolve(appRunDir);
+// install's releases/vX.Y.Z folder, the app's pid files are in EITHER the
+// install's .run (started by launch.mjs, which sets APP_RUN_DIR) OR the
+// release's own .run (started by `npm run start:prod` from the release
+// folder, start-app-prod.mjs). Return both, so stop finds whichever wrote them.
+export function resolveRunDirs({ appRunDir, repoRoot: root, exists = existsSync }) {
+  if (appRunDir) return [resolve(appRunDir)];
+  const own = join(root, '.run');
   const releasesDir = dirname(root);
   if (basename(releasesDir) === 'releases') {
     const installRoot = dirname(releasesDir);
-    if (exists(join(installRoot, 'launch.mjs'))) return join(installRoot, '.run');
+    if (exists(join(installRoot, 'launch.mjs'))) return [join(installRoot, '.run'), own];
   }
-  return join(root, '.run');
+  return [own];
 }
-const runDir = resolveRunDir({ appRunDir: process.env.APP_RUN_DIR, repoRoot });
+const runDirs = resolveRunDirs({ appRunDir: process.env.APP_RUN_DIR, repoRoot });
 const serverEnvPath = resolve(repoRoot, 'server', '.env');
 
 const isWindows = process.platform === 'win32';
@@ -190,7 +192,7 @@ function probeAndSweep(port) {
  *  nothing in production passes them. */
 export async function main({
   kill = killTree,
-  runDirPath = runDir,
+  runDirPath = runDirs,
   probe = probeAndSweep,
   log = info,
   exit = process.exit,
@@ -198,8 +200,9 @@ export async function main({
 } = {}) {
   let killedAny = false;
   let failedAny = false;
-  for (const name of ['server', 'tts']) {
-    const pidPath = resolve(runDirPath, `${name}.pid`);
+  const dirs = [].concat(runDirPath);
+  for (const dir of dirs) for (const name of ['server', 'tts']) {
+    const pidPath = resolve(dir, `${name}.pid`);
     if (!existsSync(pidPath)) continue;
     const raw = readFileSync(pidPath, 'utf8').trim();
     rmSync(pidPath, { force: true });
@@ -209,7 +212,7 @@ export async function main({
     // #3264 — taskkill /F never runs the server's own marker release, so drop
     // its owner marker here, while the pid is freshly dead and cannot have been
     // reused yet.
-    if (name === 'server' && (outcome === 'killed' || outcome === 'gone')) pruneOwners(runDirPath);
+    if (name === 'server' && (outcome === 'killed' || outcome === 'gone')) pruneOwners(dir);
     if (outcome === 'killed') {
       log(`[STOP] ${name} pid=${pid}`);
       killedAny = true;
@@ -239,7 +242,7 @@ export async function main({
   const serverPort = resolveConfiguredServerPort(serverEnvPath);
   const basePorts = serverPort ? [serverPort] : [];
   const stillListening = [];
-  const portsToSweep = buildPortsToSweep(basePorts, runDirPath, serverEnvPath);
+  const portsToSweep = [...new Set(dirs.flatMap((dir) => buildPortsToSweep(basePorts, dir, serverEnvPath)))];
   for (const port of portsToSweep) {
     if (await probe(port)) stillListening.push(port);
   }

@@ -22,7 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { killTree, isStopSummarySuppressed, main, resolveRunDir } from '../stop-app.mjs';
+import { killTree, isStopSummarySuppressed, main, resolveRunDirs } from '../stop-app.mjs';
 
 // killTree is async since PR #3404 review pass 2 (it now waits a bounded
 // grace period after the kill attempt — see the file's own module-level
@@ -279,35 +279,59 @@ test('main: a killed pid prints [STOP] and no OK summary', async () => {
 });
 
 // #5772 — stop:prod run from <install>/releases/vX.Y.Z must look in the
-// install's .run (where launch.mjs's APP_RUN_DIR points), not the release's.
-test('resolveRunDir: an explicit APP_RUN_DIR wins', () => {
-  const got = resolveRunDir({
+// install's .run (where launch.mjs's APP_RUN_DIR points) AND the release's own
+// .run (where `npm run start:prod` from that folder writes its pid files).
+test('resolveRunDirs: an explicit APP_RUN_DIR wins exclusively', () => {
+  const got = resolveRunDirs({
     appRunDir: join('x', 'custom-run'),
     repoRoot: join('install', 'releases', 'v1.2.3'),
     exists: () => true,
   });
-  assert.equal(got, resolve('x', 'custom-run'));
+  assert.deepEqual(got, [resolve('x', 'custom-run')]);
 });
 
-test('resolveRunDir: release folder of a versioned install -> <install>/.run', () => {
+test('resolveRunDirs: release folder of a versioned install -> <install>/.run then <release>/.run', () => {
   const install = join('tmp', 'install');
   const repoRoot = join(install, 'releases', 'v1.2.3');
-  const got = resolveRunDir({
+  const got = resolveRunDirs({
     appRunDir: undefined,
     repoRoot,
     exists: (p) => p === join(install, 'launch.mjs'),
   });
-  assert.equal(got, join(install, '.run'));
+  assert.deepEqual(got, [join(install, '.run'), join(repoRoot, '.run')]);
 });
 
-test('resolveRunDir: releases/vX folder without launch.mjs falls back to <repoRoot>/.run', () => {
+test('resolveRunDirs: releases/vX folder without launch.mjs is just <repoRoot>/.run', () => {
   const repoRoot = join('tmp', 'install', 'releases', 'v1.2.3');
-  const got = resolveRunDir({ appRunDir: undefined, repoRoot, exists: () => false });
-  assert.equal(got, join(repoRoot, '.run'));
+  const got = resolveRunDirs({ appRunDir: undefined, repoRoot, exists: () => false });
+  assert.deepEqual(got, [join(repoRoot, '.run')]);
 });
 
-test('resolveRunDir: an ordinary checkout resolves to <repoRoot>/.run', () => {
+test('resolveRunDirs: an ordinary checkout is just <repoRoot>/.run', () => {
   const repoRoot = join('work', 'Audiobook-Generator');
-  const got = resolveRunDir({ appRunDir: undefined, repoRoot, exists: () => true });
-  assert.equal(got, join(repoRoot, '.run'));
+  const got = resolveRunDirs({ appRunDir: undefined, repoRoot, exists: () => true });
+  assert.deepEqual(got, [join(repoRoot, '.run')]);
+});
+
+test('main: stops pid files found in every run dir it is given', async () => {
+  const a = mkdtempSync(join(tmpdir(), 'stop-app-multi-a-'));
+  const b = mkdtempSync(join(tmpdir(), 'stop-app-multi-b-'));
+  writeFileSync(join(a, 'server.pid'), '1111');
+  writeFileSync(join(b, 'tts.pid'), '2222');
+  const out = [];
+  const killed = [];
+  try {
+    await main({
+      kill: async (pid) => (killed.push(pid), 'killed'),
+      runDirPath: [a, b],
+      probe: async () => false,
+      log: (m) => out.push(m),
+      exit: () => {},
+      pruneOwners: () => {},
+    });
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
+  }
+  assert.deepEqual(killed, [1111, 2222]);
 });
