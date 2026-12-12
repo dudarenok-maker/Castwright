@@ -12,7 +12,14 @@ import {
   PARITY_CHAPTER_XHTML,
   PARITY_NAV_LABEL,
 } from '../test-utils/empty-href-epub.js';
-import { parseEpub, UnusableEpubError, decodeEntities, decodeXmlEntities, mergeChapterTitle } from './epub.js';
+import {
+  parseEpub,
+  UnusableEpubError,
+  decodeEntities,
+  decodeXmlEntities,
+  htmlBodyOnly,
+  mergeChapterTitle,
+} from './epub.js';
 
 const { mkdtempSpy } = vi.hoisted(() => ({ mkdtempSpy: vi.fn() }));
 
@@ -579,5 +586,105 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
     expect(out.chapters[0].body).toBe(
       'T\n\nhe fat Reverend Mother stood.\n\nSecond paragraph.',
     );
+  });
+});
+
+/* #5708 — four sibling passes on the import path were quadratic on a malformed
+   chapter: the first-heading regex, the v3 in-word-spacer regex, the final
+   whitespace collapse (all at the chapter's last paragraph, where `</p>` and
+   `</body>` are gone) and the raw-zip reader's body / script / style regexes.
+   Each run is sized so the quadratic form takes seconds; a linear pass takes
+   milliseconds, so the budget is wide. */
+describe('parseEpub — malformed-markup runs stay linear at every extractor version (#5708)', () => {
+  const BUDGET_MS = 500;
+  const doc = (inner: string) =>
+    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p>${inner}</body></html>`;
+  // A namespace-prefixed OPF: epub2 yields no chapters, so the raw-zip reader parses the book.
+  const PREFIXED_OPF =
+    '<?xml version="1.0"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title><dc:creator>A</dc:creator><dc:identifier id="id">x</dc:identifier><dc:language>en</dc:language></opf:metadata><opf:manifest><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package>';
+
+  // `bare` skips the wrapper: with no real `<body>` / `</body>` every `<body` opener is a candidate.
+  const cases: [string, string, number[], boolean, boolean?][] = [
+    ['`<h1` x26667 in the last paragraph (first heading)', `<p>He said ${'<h1'.repeat(26667)}`, [1, 2, 3], false],
+    ['`<A<div` x13334 in the last paragraph (v3 spacer)', `<p>He said ${'<A<div'.repeat(13334)}`, [3], false],
+    ['80,000 spaces with no newline (whitespace collapse)', `<p>a${' '.repeat(80000)}b</p>`, [1, 2, 3], false],
+    ['`<script` x20000 through the raw-zip reader', `<p>He said ${'<script'.repeat(20000)}`, [1, 2, 3], true],
+    ['`<script` x20000 then a `>` through the raw-zip reader', `<p>He said ${'<script'.repeat(20000)}>`, [1, 2, 3], true],
+    ['`<body` x20000 through the raw-zip reader', `<p>He said ${'<body'.repeat(20000)}`, [1, 2, 3], true, true],
+  ];
+  it.each(cases)('%s', async (_name, inner, versions, rawZip, bare) => {
+    const buf = await buildEpub([bare ? inner : doc(inner)], rawZip ? { opfXml: PREFIXED_OPF } : {});
+    for (const v of versions) {
+      const t0 = performance.now();
+      const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
+      const ms = performance.now() - t0;
+      expect(out.chapters.length, `v${v}`).toBe(1);
+      expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
+    }
+  });
+});
+
+/* #5708 — htmlBodyOnly was two regexes until the linear form replaced them. They
+   are kept here, verbatim, as an oracle: the linear form must return exactly
+   what they did. */
+describe('htmlBodyOnly equals the original regexes (#5708)', () => {
+  function oracle(html: string): string {
+    const m = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+    let body = m ? m[1] : html;
+    let prev: string;
+    do {
+      prev = body;
+      body = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    } while (body !== prev);
+    return body;
+  }
+
+  // The one-line mutants of the linear form, each with the input that tells it from the regex.
+  it.each([
+    ['the first `<body` has no closer, so a later one has none either', '<body x><p>a</p><body y>'],
+    ['an opener whose `>` is shared with a later opener', '<body <body>a</body>'],
+    ['an uppercase body closer', '<BODY>a</BODY>b'],
+    ['a closer inside the opener, before its `>`', '<body x="</body>">a</body>b'],
+    ['`<bodyx` is not a body', '<bodyx>a</bodyx><p>b</p>'],
+    ['a reconstructed script tag is removed on the next pass', '<scr<script></script>ipt>x</script>y'],
+    ['an unclosed script leaves a later style to be removed', '<script x><style>a</style>b'],
+    ['a style closer in another case', '<STYLE>a</style>b<Script>c</SCRIPT>d'],
+    ['a script opener with no `>` after it', 'a<script'],
+    ['a closer left behind would split the next element', '<script>a</script><style>b</style>c'],
+    ['`<scripts>` is not a script', '<scripts>a</scripts>'],
+    ['a closer before the opener is not its closer', '</script>a<script>b'],
+  ])('%s', (_name, html) => {
+    expect(htmlBodyOnly(html)).toBe(oracle(html));
+  });
+
+  describe('seeded differential', () => {
+    // mulberry32: deterministic, so a failure names a reproducible case.
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const TOKENS = ['<body>', '<body', '<BODY class="x">', '<bodyx>', '</body>', '</BODY>', '</body', '<script>', '<script', '</script>', '</SCRIPT>', '<style>', '<STYLE type=a>', '</style>', '</style', '>', '<', '/', ' ', 'text', '\n', '<scr<script></script>ipt>', '<sty<style></style>le>', '<script/>', '<script x="a>b">', '<scripts>', '<head>', '</head>', '<p>', '</p>', '<style\n>', '<body\n>'];
+
+    it('matches the regexes on 8000 generated inputs', () => {
+      const r = rng(5708);
+      let changed = 0;
+      for (let k = 0; k < 8000; k++) {
+        let input = '';
+        const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)] : '';
+        for (let j = Math.floor(r() * 24); j > 0; j--) {
+          input += r() < 0.1 ? run.repeat(1 + Math.floor(r() * 8)) : TOKENS[Math.floor(r() * TOKENS.length)];
+        }
+        const want = oracle(input);
+        if (want !== input) changed++;
+        expect(htmlBodyOnly(input), JSON.stringify(input)).toBe(want);
+      }
+      expect(changed).toBeGreaterThan(2000); // the generator must reach real removals
+    });
   });
 });
