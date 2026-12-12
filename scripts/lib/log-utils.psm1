@@ -129,4 +129,61 @@ function Test-PidFileOwnsProcess {
     return 'match'
 }
 
-Export-ModuleMember -Function New-FreshLog, Remove-OldRotatedLogs, Resolve-RunDir, Stop-ProcessTreeByLiveness, Test-PidFileOwnsProcess
+# #5785 — the ports `npm start` must wait on. The server binds PORT (or
+# LAN_HTTPS_PORT when LAN_HTTPS=1) from server/.env and Vite binds VITE_PORT from
+# the root .env.local (server/src/index.ts, vite.config.ts); a port-slot
+# worktree from scripts/wt-new.mjs sets them away from 8080 / 5173. A real
+# environment variable beats the file (both programs let it), so -Environment
+# (default: the process environment) is consulted first. Parsing mirrors dotenv
+# for the simple cases: skip blanks and # comments, trim, strip one pair of
+# surrounding quotes. A missing file / key or a non-numeric value -> the default.
+function Get-EnvPortValue {
+    param(
+        [Parameter(Mandatory)][string]$Key,
+        [string]$Path,
+        [Parameter(Mandatory)][hashtable]$Environment,
+        [Parameter(Mandatory)][int]$Default
+    )
+    $raw = $null
+    if ($Environment.ContainsKey($Key) -and "$($Environment[$Key])".Trim()) {
+        $raw = "$($Environment[$Key])".Trim()
+    } elseif ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        foreach ($line in (Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)) {
+            if ($line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$' -and $Matches[1] -eq $Key) {
+                $raw = $Matches[2]
+                if ($raw.Length -ge 2 -and (($raw[0] -eq '"' -and $raw[-1] -eq '"') -or ($raw[0] -eq "'" -and $raw[-1] -eq "'"))) {
+                    $raw = $raw.Substring(1, $raw.Length - 2).Trim()
+                }
+            }
+        }
+    }
+    $n = 0
+    if ($raw -and [int]::TryParse($raw, [ref]$n) -and $n -gt 0 -and $n -le 65535) { return $n }
+    return $Default
+}
+
+function Resolve-AppPorts {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ServerEnvPath,
+        [Parameter(Mandatory)][string]$RootEnvLocalPath,
+        [bool]$LanHttps = $false,
+        [hashtable]$Environment
+    )
+    if (-not $PSBoundParameters.ContainsKey('Environment')) {
+        $Environment = @{}
+        foreach ($k in 'PORT', 'LAN_HTTPS_PORT', 'VITE_PORT') {
+            $v = [Environment]::GetEnvironmentVariable($k)
+            if ($v) { $Environment[$k] = $v }
+        }
+    }
+    $server = if ($LanHttps) {
+        Get-EnvPortValue -Key 'LAN_HTTPS_PORT' -Path $ServerEnvPath -Environment $Environment -Default 8443
+    } else {
+        Get-EnvPortValue -Key 'PORT' -Path $ServerEnvPath -Environment $Environment -Default 8080
+    }
+    $frontend = Get-EnvPortValue -Key 'VITE_PORT' -Path $RootEnvLocalPath -Environment $Environment -Default 5173
+    return [pscustomobject]@{ Server = $server; Frontend = $frontend }
+}
+
+Export-ModuleMember -Function New-FreshLog, Remove-OldRotatedLogs, Resolve-AppPorts, Resolve-RunDir, Stop-ProcessTreeByLiveness, Test-PidFileOwnsProcess

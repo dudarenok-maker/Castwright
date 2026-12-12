@@ -59,19 +59,24 @@ if (Test-Path $serverEnvPath) {
         $lanHttps = $true
     }
 }
-$serverPort = if ($lanHttps) { 8443 } else { 8080 }
+# #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
+# from server/.env, VITE_PORT from .env.local — a port-slot worktree moves them),
+# falling back to 8080 / 8443 / 5173.
+$appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -RootEnvLocalPath (Join-Path $repoRoot ".env.local") -LanHttps $lanHttps
+$serverPort = $appPorts.Server
+$frontendPort = $appPorts.Frontend
 $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0.0") } else { @("run", "dev:frontend") }
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.
     $env:VITE_HTTPS = "1"
-    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :8443, Vite HTTPS all-interface :5173"
+    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
 }
 
 # --- Service definitions --------------------------------------------------
 $services = @(
     @{
         Name      = "frontend"
-        Port      = 5173
+        Port      = $frontendPort
         FilePath  = "npm.cmd"
         ArgList   = $frontendArgs
         WorkDir   = $repoRoot
@@ -239,7 +244,7 @@ if ($pending.Count -gt 0) {
 # *also* call Start-Process URL here, which surfaced as two Chrome tabs on
 # every start. The script-side launcher is gone; Vite is the single opener.
 $readyProto = if ($lanHttps) { "https" } else { "http" }
-Write-Status "[READY] ${readyProto}://localhost:5173/ (stop with stop-app.bat)"
+Write-Status "[READY] ${readyProto}://localhost:${frontendPort}/ (stop with stop-app.bat)"
 
 # Best-effort cleanup of stale rotated logs from past locked-start cycles.
 # Canonical `<name>.log` / `<name>.err.log` are preserved; only timestamped

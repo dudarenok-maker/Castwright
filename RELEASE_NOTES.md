@@ -22,6 +22,7 @@
 - **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
 - **A book you delete in your file manager no longer leaves its exports in the list.** If you removed a book's folder yourself, or a sync tool did, and then added the same book again, the old exports showed up and could not be downloaded until you restarted Castwright. They now disappear the next time you open the exports list.
 - **More kinds of malformed book no longer make the import crawl.** A book file with a long run of broken markup in a chapter heading, in a decorative first letter's spacer, in a script, style or body tag, or a long stretch of spaces could stall the import for seconds; those now take a few milliseconds, and the text comes out exactly as before. One odd case is still slow: script or style tags rebuilt inside each other, over and over, can cost about a second on a very large chapter.
+- **`npm start` in a worktree now waits on the ports your setup really uses, so it no longer reports a failed start when it came up.**
 
 **Upgrading**
 

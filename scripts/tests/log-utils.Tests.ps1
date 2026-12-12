@@ -293,3 +293,64 @@ Describe 'Test-PidFileOwnsProcess (#4054)' {
         $stopSource | Should -Match "\$owner -eq 'reused'"
     }
 }
+
+Describe 'Resolve-AppPorts' {
+    BeforeEach {
+        $script:portDir = Join-Path ([System.IO.Path]::GetTempPath()) "appports-$([Guid]::NewGuid())"
+        New-Item -ItemType Directory -Path $script:portDir | Out-Null
+        $script:serverEnv = Join-Path $script:portDir "server.env"
+        $script:rootEnv = Join-Path $script:portDir ".env.local"
+    }
+    AfterEach {
+        if (Test-Path $script:portDir) {
+            Remove-Item $script:portDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'falls back to 8080 / 5173 when both files are missing' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -Environment @{}
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'reads PORT from server/.env and VITE_PORT from .env.local' {
+        Set-Content -Path $script:serverEnv -Value "PORT=8140" -Encoding utf8
+        Set-Content -Path $script:rootEnv -Value "VITE_PORT=5233" -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -Environment @{}
+        $r.Server | Should -Be 8140
+        $r.Frontend | Should -Be 5233
+    }
+
+    It 'uses LAN_HTTPS_PORT (default 8443) in LAN mode and ignores PORT' {
+        Set-Content -Path $script:serverEnv -Value "PORT=8140" -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8443
+        Set-Content -Path $script:serverEnv -Value @("PORT=8140", "LAN_HTTPS_PORT=8453") -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8453
+    }
+
+    It 'parses comments, blank lines, spaces around = and quoted values' {
+        Set-Content -Path $script:serverEnv -Value @("# a comment", "", '  PORT = "8140"  ', "OTHER=1") -Encoding utf8
+        Set-Content -Path $script:rootEnv -Value @("# VITE_PORT=1111", "VITE_PORT='5233'") -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -Environment @{}
+        $r.Server | Should -Be 8140
+        $r.Frontend | Should -Be 5233
+    }
+
+    It 'falls back to the default for a non-numeric value' {
+        Set-Content -Path $script:serverEnv -Value "PORT=abc" -Encoding utf8
+        Set-Content -Path $script:rootEnv -Value "VITE_PORT=" -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -Environment @{}
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'lets a real environment variable beat the file' {
+        Set-Content -Path $script:serverEnv -Value "PORT=8140" -Encoding utf8
+        Set-Content -Path $script:rootEnv -Value "VITE_PORT=5233" -Encoding utf8
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -RootEnvLocalPath $script:rootEnv -Environment @{ PORT = '8200'; VITE_PORT = '5300' }
+        $r.Server | Should -Be 8200
+        $r.Frontend | Should -Be 5300
+    }
+}
