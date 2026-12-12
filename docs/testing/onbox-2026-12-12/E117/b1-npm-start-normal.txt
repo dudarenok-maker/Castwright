@@ -1,0 +1,9 @@
+
+> castwright@1.16.0 start
+> node scripts/start-app.mjs
+
+
+Castwright v1.16.0 - Any book, performed by a full cast.
+
+[START] frontend pid=21344 -> logs\frontend.log
+[START] server pid=30148 -> logs\server.log

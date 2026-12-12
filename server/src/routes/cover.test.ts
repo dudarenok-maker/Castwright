@@ -570,4 +570,28 @@ describe('cover router -- a real CoverSourceError reaches the client unchanged (
     expect(res.body.error).toBe('openlibrary search returned HTTP 503.');
     expect(res.body.kind).toBe('http');
   });
+
+  it('GET /cover logs a real sendFile failure at error level but not a client abort (#5669)', async () => {
+    const coverPath = join(bookDir, '.audiobook', 'cover.jpg');
+    writeFileSync(coverPath, SAMPLE_JPEG);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sf = vi.spyOn(express.response, 'sendFile');
+    sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+      cb?.(Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }));
+      if (!this.writableEnded) this.end();
+    } as never);
+    await request(app).get(`/api/books/${bookId}/cover`);
+    expect(errSpy).not.toHaveBeenCalled();
+
+    sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+      cb?.(new Error('disk exploded'));
+    } as never);
+    const res = await request(app).get(`/api/books/${bookId}/cover`);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('Failed to send cover.');
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(String(errSpy.mock.calls[0][0])).toContain('[cover] sendFile failed for');
+    vi.restoreAllMocks();
+    rmSync(coverPath, { force: true });
+  });
 });

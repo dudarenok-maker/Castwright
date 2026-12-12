@@ -1,0 +1,12 @@
+
+> castwright@1.16.0 start:prod
+> node scripts/start-app-prod.mjs
+
+
+Castwright v1.16.0 — Any book, performed by a full cast.
+[BUILD] d6e0dd2f* (docs/docs-onbox-2026-12-12) — built 12/12/2026, 3:17:37 pm
+
+[START] server pid=41368 -> logs/server.log (NODE_ENV=production)
+[OK] server on :8170
+[READY] http://localhost:8170/  (stop with "npm run stop:prod")
+
