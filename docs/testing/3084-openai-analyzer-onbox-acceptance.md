@@ -212,7 +212,7 @@ native context (spec §6, "After measurement").
    - stage-1 and stage-2 section counts (the "section N/M" log lines);
    - the `output truncated` line count;
    - attribution quality (`scripts/measure-attribution.mjs`, as in register
-     row E9).
+     row E9, discharged 2026-12-12 and removed from the register).
 2. **Large context.** Set `analyzer.ollama.numCtx` to the large model's served
    context — no higher than fits the card; record the value and `ollama ps`
    VRAM. Re-run the same three chapters and record the same figures.
@@ -222,13 +222,13 @@ native context (spec §6, "After measurement").
 
 ### Result
 
-Baseline — Result:
+Baseline — Result: 2026-12-12, qwen3.5:4b (native 262144) at num_ctx 32768, 0.7 / 0.3, 5070 Ti 16 GB, chapters 1 / 2 / 7 (Night Watch, 112k / 80k / 89k chars; analysed as a full run with the other six chapters excluded because the book's cache was legacy). Stage-1 sections 5 / 4 / 8; stage-2 sections 13 / 11 / 16; `output truncated` 0 / 0 / 1 (total 1); coverage-check failures 20 / 32 / 5 (57); stage-2 wall-clock 77m / 89m / 18m. measure-attribution (3 chapters): share 32.2%, modelNarrator 315, demotedNarrator 0, unknownOriginNarrator 0, unattributedSpeech 58, orphanSpoken 8, splitSpeech 46, castCount 40. Wall-clock not single-tenant (see evidence). Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Large context — Result:
+Large context — Result: PARTIAL (one chapter, not three). qwen3.5:4b at numCtx 131072 (native 262144), `ollama ps` 6.05 GB / 100% GPU / 131072 (3.82 GB at 32768), ch7 only: stage-1 sections 8 and stage-2 sections 16, both identical to baseline (the 24,000 / 9,000 char ceilings bind at both contexts); `output truncated` 1 (345 KB runaway, ~20 min) vs 1 (64 KB, 2m41s) at baseline; attribution narratorIdSpoken 37 vs 49, unattributedSpeech 1 vs 3, orphanSpoken 0 vs 1. Ch1 / ch2 and a different large model (qwen3.5:9b at 131072, predicted 10.1 GiB by Ollama) not run. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Short-context tags — Result:
+Short-context tags — Result: num_ctx sent 32768 in every call; Ollama served the model's native window. gemma2:2b (native 8192, served 8192): `output truncated` 8 and 8 on two runs of ch2, Ollama "truncating input prompt" to 4099 tokens on every stage-1 section (prompts 8.3k-13.2k tokens), chapter failed with "token repeat limit reached". phi3:3.8b-mini-4k (native 4096, served 4096): `output truncated` 0, input prompts truncated to 2050 tokens (10.0k-16.8k), Phase 0 failed with the same abort. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Run by / date / SHA:
+Run by / date / SHA: Claude Sonnet 5.5 / 2026-12-12 / d6e0dd2f
 
 ## 4. Ollama structured-output modes — register row B105 — removed from the register 2026-11-28 by owner ruling, #4883
 

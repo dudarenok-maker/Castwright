@@ -103,8 +103,8 @@ export function buildEpub(
    1. U+2029 in the body — getChapter's `.`-based body regex cannot cross it, so
       the whole document goes through and the <head><title> text leads the body.
    2. "Even one = better" — its `on…=` handler rewrite turns it into "skip-one".
-   3. A heading whose inner markup is 397 chars raw (inside FIRST_HEADING_RE's
-      400 bound) but 413 once the self-link's href is rewritten under /links/.
+   3. A heading whose inner markup is 397 chars raw (inside the 400-character
+      bound of `findFirstHeading`) but 413 once the self-link's href is rewritten under /links/.
       With the navLabel `Chapter 3` (generic, so the heading is consulted),
       getChapter's text leaves the heading unfound: title `Chapter 3`, heading
       kept in the body. A raw-text path finds it: `Chapter 3 — Chapter 3
