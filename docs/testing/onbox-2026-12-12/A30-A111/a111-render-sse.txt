@@ -1,0 +1,173 @@
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[]}
+
+data: {"type":"progress","chapterId":2,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.005,"currentLine":0,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.025,"currentLine":1,"totalLines":40,"completedSentenceIds":[1],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.025,"currentLine":1,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.05,"currentLine":2,"totalLines":40,"completedSentenceIds":[2],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.05,"currentLine":2,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.075,"currentLine":3,"totalLines":40,"completedSentenceIds":[3],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.075,"currentLine":3,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.1,"currentLine":4,"totalLines":40,"completedSentenceIds":[4],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.1,"currentLine":4,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.125,"currentLine":5,"totalLines":40,"completedSentenceIds":[5],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.125,"currentLine":5,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.15,"currentLine":6,"totalLines":40,"completedSentenceIds":[6],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.15,"currentLine":6,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.175,"currentLine":7,"totalLines":40,"completedSentenceIds":[7],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.175,"currentLine":7,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.2,"currentLine":8,"totalLines":40,"completedSentenceIds":[8],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.2,"currentLine":8,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.225,"currentLine":9,"totalLines":40,"completedSentenceIds":[9],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.225,"currentLine":9,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.25,"currentLine":10,"totalLines":40,"completedSentenceIds":[10],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.25,"currentLine":10,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.275,"currentLine":11,"totalLines":40,"completedSentenceIds":[11],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.275,"currentLine":11,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3,"currentLine":12,"totalLines":40,"completedSentenceIds":[12],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3,"currentLine":12,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.325,"currentLine":13,"totalLines":40,"completedSentenceIds":[13],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.325,"currentLine":13,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.35,"currentLine":14,"totalLines":40,"completedSentenceIds":[14],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.35,"currentLine":14,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.375,"currentLine":15,"totalLines":40,"completedSentenceIds":[15],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.375,"currentLine":15,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.4,"currentLine":16,"totalLines":40,"completedSentenceIds":[16],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.4,"currentLine":16,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.425,"currentLine":17,"totalLines":40,"completedSentenceIds":[17],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.425,"currentLine":17,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.45,"currentLine":18,"totalLines":40,"completedSentenceIds":[18],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.45,"currentLine":18,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.475,"currentLine":19,"totalLines":40,"completedSentenceIds":[19],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.475,"currentLine":19,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.5,"currentLine":20,"totalLines":40,"completedSentenceIds":[20],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.5,"currentLine":20,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.525,"currentLine":21,"totalLines":40,"completedSentenceIds":[21],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.525,"currentLine":21,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.55,"currentLine":22,"totalLines":40,"completedSentenceIds":[22],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.55,"currentLine":22,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.575,"currentLine":23,"totalLines":40,"completedSentenceIds":[23],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.575,"currentLine":23,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.6,"currentLine":24,"totalLines":40,"completedSentenceIds":[24],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.6,"currentLine":24,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.625,"currentLine":25,"totalLines":40,"completedSentenceIds":[25],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.625,"currentLine":25,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.65,"currentLine":26,"totalLines":40,"completedSentenceIds":[26],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.65,"currentLine":26,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.675,"currentLine":27,"totalLines":40,"completedSentenceIds":[27],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.675,"currentLine":27,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.7,"currentLine":28,"totalLines":40,"completedSentenceIds":[28],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.7,"currentLine":28,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.725,"currentLine":29,"totalLines":40,"completedSentenceIds":[29],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.725,"currentLine":29,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.75,"currentLine":30,"totalLines":40,"completedSentenceIds":[30],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.75,"currentLine":30,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.775,"currentLine":31,"totalLines":40,"completedSentenceIds":[31],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.775,"currentLine":31,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.8,"currentLine":32,"totalLines":40,"completedSentenceIds":[32],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.8,"currentLine":32,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.825,"currentLine":33,"totalLines":40,"completedSentenceIds":[33],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.825,"currentLine":33,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.85,"currentLine":34,"totalLines":40,"completedSentenceIds":[34],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.85,"currentLine":34,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.875,"currentLine":35,"totalLines":40,"completedSentenceIds":[35],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.875,"currentLine":35,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.9,"currentLine":36,"totalLines":40,"completedSentenceIds":[36],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.9,"currentLine":36,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.925,"currentLine":37,"totalLines":40,"completedSentenceIds":[37],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.925,"currentLine":37,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.95,"currentLine":38,"totalLines":40,"completedSentenceIds":[38],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.95,"currentLine":38,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.975,"currentLine":39,"totalLines":40,"completedSentenceIds":[39],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.975,"currentLine":39,"totalLines":40,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.99,"currentLine":40,"totalLines":40,"completedSentenceIds":[40],"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"chapter_assembling","chapterId":2,"characterId":null,"progress":0.995,"currentLine":40,"totalLines":40,"totalGroups":41,"durationSec":124.408,"runDone":0,"runTotal":3,"runInProgress":1}
+
+data: {"type":"chapter_complete","chapterId":2,"characterId":null,"progress":1,"currentLine":40,"totalLines":40,"audioModelKey":"kokoro-v1","audioEngines":{"kokoro":1},"durationSec":124.408,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.1,"truePeakDb":-1.3,"durationSec":124.408,"expectedSec":122.28571428571429,"checkedAt":"2026-12-12T04:53:16.858Z"},"reviewOutcome":"none","runDone":1,"runTotal":3,"runInProgress":0}
+
+data: {"type":"idle"}
+
+

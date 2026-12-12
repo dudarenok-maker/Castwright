@@ -1,0 +1,81 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-2026-12-12\dist (dist/index.html present on disk)
+2026-12-12 16:50:22.973 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-12 16:50:23.869 [server] listening on http://localhost:8146
+2026-12-12 16:50:23.870 [server] workspace root: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\ws-b102b
+2026-12-12 16:50:23.879 [server] LAN URL: http://192.168.86.55:8146
+2026-12-12 16:50:23.880 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-12 16:50:23.880 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-12 16:50:23.914 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-12 16:50:53.924 [backup] snapshotted 1 book(s).
+2026-12-12 16:51:26.590 [analysis] request received manuscript="mns_b102short" model="(saved/default)" fresh=true
+2026-12-12 16:51:28.432 [analysis] start manuscript="mns_b102short" engine=local model="gemma2:2b"
+2026-12-12 16:51:28.520 [analysis] mns=mns_b102short phase=0 Discarded cached progress — starting from scratch.
+2026-12-12 16:51:28.576 [analysis] mns=mns_b102short phase=0 Manuscript: 103,751 words, 650,932 characters, 9 chapters
+2026-12-12 16:51:28.577 [analysis] mns=mns_b102short phase=0 Estimated total time: ~65m 6s (refined after stage 1)
+2026-12-12 16:51:28.586 [analysis] mns=mns_b102short phase=0 Detecting cast chapter-by-chapter across 9 chapters via Ollama (gemma2:2b)…
+2026-12-12 16:51:28.586 [analysis] mns=mns_b102short phase=0 Skipping 8 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-12 16:51:28.588 [analysis] mns=mns_b102short phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-12 16:51:28.590 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — Chapter 2 (80,218 chars) via Ollama (gemma2:2b)…
+2026-12-12 16:51:28.605 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 1/4 (23,964 chars) to fit the model context…
+2026-12-12 16:51:28.607 [analysis] mns=mns_b102short phase=1 Attributing 9 chapters with Ollama (gemma2:2b)…
+2026-12-12 16:51:28.607 [analysis] mns=mns_b102short phase=1 Estimated stage time: ~54m 15s (pre-flight estimate, refined after stage 1)
+2026-12-12 16:51:28.609 [analysis:structure] ch=2 scope=book merged=64
+2026-12-12 16:51:28.609 [analysis] mns=mns_b102short phase=1 Skipping 8 excluded chapters (no audio will be generated).
+2026-12-12 16:51:28.610 [analysis] mns=mns_b102short phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-12 16:52:13.965 [analysis] mns=mns_b102short phase=0 Chapter 2/9 — no response from Ollama (gemma2:2b) in 45s, still waiting.
+2026-12-12 16:52:42.807 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 2/4 (23,947 chars) to fit the model context…
+2026-12-12 16:52:52.327 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 3/4 (23,985 chars) to fit the model context…
+2026-12-12 16:52:57.500 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 4/4 (8,322 chars) to fit the model context…
+2026-12-12 16:53:03.823 [analysis] mns=mns_b102short phase=0 Chapter 2: stage-1 missed tagged speaker(s) Борис — retrying detection (attempt 2).
+2026-12-12 16:53:03.843 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 1/4 (23,964 chars) to fit the model context…
+2026-12-12 16:53:09.040 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 2/4 (23,947 chars) to fit the model context…
+2026-12-12 16:53:17.803 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 3/4 (23,985 chars) to fit the model context…
+2026-12-12 16:53:22.314 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 4/4 (8,322 chars) to fit the model context…
+2026-12-12 16:53:26.891 [analysis] mns=mns_b102short phase=0 ⚠ Chapter 2: roster-coverage guard auto-added 1 missing speaker (Борис×1) — stage-1 dropped them despite dialogue tags.
+2026-12-12 16:53:26.906 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast done — 18 characters in 1m 58s
+2026-12-12 16:53:26.920 [analysis] mns=mns_b102short phase=0 Cast detection: peaked at 1 concurrent analyzer call (K=2).
+2026-12-12 16:53:26.969 [analysis] mns=mns_b102short phase=0 Dropped 18 characters with no surviving evidence (Антон, Егор, Ольга, Антон, +14 more) — verifier killed every attributed quote.
+2026-12-12 16:53:27.028 [analysis] mns=mns_b102short phase=0 Detected 0 characters: 
+2026-12-12 16:53:27.029 [analysis] mns=mns_b102short phase=0 9 chapters identified in 1m 58s
+2026-12-12 16:53:27.029 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — held back 1m 58s to preserve 10-chapter roster lag.
+2026-12-12 16:53:27.032 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — Chapter 2 (80,218 chars, ~1m 13s) via Ollama (gemma2:2b)…
+2026-12-12 16:55:21.327 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Duplicated block — 4 consecutive sentences repeat earlier ones at offset 4 (repeat-loop).); re-analysing (attempt 2).
+2026-12-12 16:58:24.629 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Low coverage — attributed 197 words vs ~351 source (ratio 0.56 below 0.6); content was dropped/truncated.); re-analysing (attempt 2).
+2026-12-12 16:58:43.098 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — the same attribution failure reproduced exactly on attempt 2 (Low coverage — attributed 197 words vs ~351 source (ratio 0.56 below 0.6); content was dropped/truncated.); this section fails deterministically, so re-running the same prompt cannot help. Halting the retries; a re-split follows unless the section is indivisible or already at the split-depth limit.
+2026-12-12 16:58:43.099 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — re-attributing a 2,235-char section as 2 smaller ones (split depth 2).
+2026-12-12 16:59:33.758 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Dialogue markers lost — the source has 32 dash-opening speech lines but only 14 were recognised as speech in the attribution (below half); the model likely dropped or reformatted the dialogue marker, not that the cast is being ignored.); re-analysing (attempt 2).
+2026-12-12 16:59:56.936 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — the same attribution failure reproduced exactly on attempt 2 (Dialogue markers lost — the source has 32 dash-opening speech lines but only 15 were recognised as speech in the attribution (below half); the model likely dropped or reformatted the dialogue marker, not that the cast is being ignored.); this section fails deterministically, so re-running the same prompt cannot help. Halting the retries; a re-split follows unless the section is indivisible or already at the split-depth limit.
+2026-12-12 16:59:56.939 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — re-attributing a 4,411-char section as 3 smaller ones (split depth 1).
+2026-12-12 17:00:31.750 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Low coverage — attributed 162 words vs ~295 source (ratio 0.55 below 0.6); content was dropped/truncated.); re-analysing (attempt 2).
+2026-12-12 17:01:14.981 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Dialogue markers lost — the source has 27 dash-opening speech lines but only 0 were recognised as speech in the attribution (below half); the model likely dropped or reformatted the dialogue marker, not that the cast is being ignored.); re-analysing (attempt 2).
+2026-12-12 17:01:36.286 [analysis] mns=mns_b102short phase=1 Chapter 2/9 — attribution coverage check failed (Dialogue markers lost — the source has 27 dash-opening speech lines but only 0 were recognised as speech in the attribution (below half); the model likely dropped or reformatted the dialogue marker, not that the cast is being ignored.); re-analysing (attempt 3).
+2026-12-12 17:19:12.099 [analysis] main run drained manuscript=mns_b102short
+2026-12-12 17:21:16.582 [analysis] request received manuscript="mns_b102short" model="(saved/default)" fresh=true
+2026-12-12 17:21:16.732 [analysis] start manuscript="mns_b102short" engine=local model="phi3:3.8b-mini-4k-instruct-q4_K_M"
+2026-12-12 17:21:16.829 [analysis] mns=mns_b102short phase=0 Discarded cached progress — starting from scratch.
+2026-12-12 17:21:16.865 [analysis] mns=mns_b102short phase=0 Manuscript: 103,751 words, 650,932 characters, 9 chapters
+2026-12-12 17:21:16.866 [analysis] mns=mns_b102short phase=0 Estimated total time: ~65m 6s (refined after stage 1)
+2026-12-12 17:21:16.872 [analysis] mns=mns_b102short phase=0 Detecting cast chapter-by-chapter across 9 chapters via Ollama (phi3:3.8b-mini-4k-instruct-q4_K_M)…
+2026-12-12 17:21:16.872 [analysis] mns=mns_b102short phase=0 Skipping 8 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-12 17:21:16.873 [analysis] mns=mns_b102short phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-12 17:21:16.874 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — Chapter 2 (80,218 chars) via Ollama (phi3:3.8b-mini-4k-instruct-q4_K_M)…
+2026-12-12 17:21:16.892 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 1/4 (23,964 chars) to fit the model context…
+2026-12-12 17:21:16.892 [analysis] mns=mns_b102short phase=1 Attributing 9 chapters with Ollama (phi3:3.8b-mini-4k-instruct-q4_K_M)…
+2026-12-12 17:21:16.893 [analysis] mns=mns_b102short phase=1 Estimated stage time: ~54m 15s (pre-flight estimate, refined after stage 1)
+2026-12-12 17:21:16.894 [analysis:structure] ch=2 scope=book merged=64
+2026-12-12 17:21:16.895 [analysis] mns=mns_b102short phase=1 Skipping 8 excluded chapters (no audio will be generated).
+2026-12-12 17:21:16.895 [analysis] mns=mns_b102short phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-12 17:22:02.364 [analysis] mns=mns_b102short phase=0 Chapter 2/9 — no response from Ollama (phi3:3.8b-mini-4k-instruct-q4_K_M) in 45s, still waiting.
+2026-12-12 17:22:47.755 [analysis] mns=mns_b102short phase=0 Chapter 2/9 — no response from Ollama (phi3:3.8b-mini-4k-instruct-q4_K_M) in 1m 31s, still waiting.
+2026-12-12 17:24:14.608 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 2/4 (23,947 chars) to fit the model context…
+2026-12-12 17:24:19.781 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 3/4 (23,985 chars) to fit the model context…
+2026-12-12 17:24:25.153 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 4/4 (8,322 chars) to fit the model context…
+2026-12-12 17:25:57.937 [analysis] mns=mns_b102short phase=0 Chapter 2: stage-1 missed tagged speaker(s) Борис — retrying detection (attempt 2).
+2026-12-12 17:25:57.950 [analysis] mns=mns_b102short phase=0 Chapter 2/9 cast — large chapter, section 1/4 (23,964 chars) to fit the model context…
+2026-12-12 17:26:27.052 [analysis] mns=mns_b102short phase=0 ❌ Chapter 2/9 cast FAILED — Chapter 2: Ollama http://localhost:11434 stream error: prediction aborted, token repeat limit reached
+2026-12-12 17:26:27.053 [analysis] mns=mns_b102short phase=0 Continuing without chapter 2 in the cast roster (5m 10s spent). Re-run analysis to retry.
+2026-12-12 17:26:27.059 [analysis] mns=mns_b102short phase=0 Cast detection: peaked at 1 concurrent analyzer call (K=2).
+2026-12-12 17:26:27.059 [analysis] mns=mns_b102short phase=0 Phase 0 paused — 1 chapter still needs cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+2026-12-12 17:26:27.059 [analysis] mns=mns_b102short phase=1 Attribution: peaked at 1 concurrent analyzer call (K=2).
+2026-12-12 17:26:27.061 [analysis] main run drained manuscript=mns_b102short

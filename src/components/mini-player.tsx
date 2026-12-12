@@ -985,7 +985,11 @@ export function MiniPlayer({
                 </div>
               )}
             </div>
-            <button onClick={onClose} className="p-2 rounded-full hover:bg-canvas/10">
+            <button
+              onClick={onClose}
+              aria-label="Close player"
+              className="p-2 rounded-full hover:bg-canvas/10"
+            >
               <IconClose className="w-4 h-4" />
             </button>
           </div>

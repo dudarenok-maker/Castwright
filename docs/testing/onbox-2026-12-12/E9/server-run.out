@@ -1,0 +1,174 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-2026-12-12\dist (dist/index.html present on disk)
+2026-12-12 15:21:59.929 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-12 15:22:00.765 [upgrade] first boot at v1.16.0 — recorded, nothing to migrate.
+2026-12-12 15:22:00.780 [server] listening on http://localhost:8143
+2026-12-12 15:22:00.781 [server] workspace root: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\ws-e9
+2026-12-12 15:22:00.788 [server] LAN URL: http://192.168.86.55:8143
+2026-12-12 15:22:00.789 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-12 15:22:00.790 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-12 15:22:00.809 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-12 15:22:17.069 [analysis] request received manuscript="mns_ohrPk9j8F3" model="(saved/default)" fresh=true
+2026-12-12 15:22:17.896 [analysis] start manuscript="mns_ohrPk9j8F3" engine=local model="qwen3.5:4b"
+2026-12-12 15:22:17.949 [analysis] mns=mns_ohrPk9j8F3 phase=0 Discarded cached progress — starting from scratch.
+2026-12-12 15:22:17.984 [analysis] mns=mns_ohrPk9j8F3 phase=0 Manuscript: 32,777 words, 213,365 characters, 15 chapters
+2026-12-12 15:22:17.984 [analysis] mns=mns_ohrPk9j8F3 phase=0 Estimated total time: ~21m 20s (refined after stage 1)
+2026-12-12 15:22:17.993 [analysis] mns=mns_ohrPk9j8F3 phase=0 Detecting cast chapter-by-chapter across 15 chapters via Ollama (qwen3.5:4b)…
+2026-12-12 15:22:17.994 [analysis] mns=mns_ohrPk9j8F3 phase=0 Skipping 3 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-12 15:22:17.994 [analysis] mns=mns_ohrPk9j8F3 phase=0 Running 12 chapter cast-detections with up to 2 in parallel.
+2026-12-12 15:22:17.996 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 3/15 cast — Вступительная статья (2,551 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:22:17.998 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 4/15 cast — СОБАЧЬЯ ШКОЛА (8,188 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:22:17.998 [analysis] mns=mns_ohrPk9j8F3 phase=1 Attributing 15 chapters with Ollama (qwen3.5:4b)…
+2026-12-12 15:22:17.999 [analysis] mns=mns_ohrPk9j8F3 phase=1 Estimated stage time: ~17m 47s (pre-flight estimate, refined after stage 1)
+2026-12-12 15:22:17.999 [analysis:structure] ch=3 scope=book merged=0
+2026-12-12 15:22:18.000 [analysis:structure] ch=4 scope=book merged=0
+2026-12-12 15:22:18.000 [analysis:structure] ch=5 scope=book merged=0
+2026-12-12 15:22:18.000 [analysis:structure] ch=6 scope=book merged=0
+2026-12-12 15:22:18.000 [analysis:structure] ch=7 scope=book merged=0
+2026-12-12 15:22:18.001 [analysis:structure] ch=8 scope=book merged=1
+2026-12-12 15:22:18.001 [analysis:structure] ch=9 scope=book merged=1
+2026-12-12 15:22:18.002 [analysis:structure] ch=10 scope=book merged=0
+2026-12-12 15:22:18.002 [analysis:structure] ch=11 scope=book merged=0
+2026-12-12 15:22:18.002 [analysis:structure] ch=12 scope=book merged=0
+2026-12-12 15:22:18.003 [analysis:structure] ch=13 scope=book merged=0
+2026-12-12 15:22:18.003 [analysis:structure] ch=14 scope=book merged=1
+2026-12-12 15:22:18.003 [analysis] mns=mns_ohrPk9j8F3 phase=1 Skipping 3 excluded chapters (no audio will be generated).
+2026-12-12 15:22:18.004 [analysis] mns=mns_ohrPk9j8F3 phase=1 Running 12 chapters with up to 2 in parallel.
+2026-12-12 15:22:30.822 [backup] snapshotted 1 book(s).
+2026-12-12 15:22:37.173 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 3/15 cast done — 3 characters in 19s
+2026-12-12 15:22:37.178 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 cast — КАК И ГДЕ ПРИОБРЕСТИ СЛУЖЕБНУЮ СОБАКУ (5,386 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:23:22.432 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 — no response from Ollama (qwen3.5:4b) in 45s, still waiting.
+2026-12-12 15:24:07.742 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 — no response from Ollama (qwen3.5:4b) in 1m 31s, still waiting.
+2026-12-12 15:24:53.023 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 — no response from Ollama (qwen3.5:4b) in 2m 16s, still waiting.
+2026-12-12 15:25:38.355 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 — no response from Ollama (qwen3.5:4b) in 3m 1s, still waiting.
+2026-12-12 15:25:43.874 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 4/15 cast — large chapter, section 1/3 (3,929 chars) to fit the model context…
+2026-12-12 15:26:01.557 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 5/15 cast done — 8 characters in 3m 24s
+2026-12-12 15:26:01.559 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 6/15 cast — ВОСПИТАНИЕ ЩЕНКА (10,568 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:26:03.655 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 4/15 cast — large chapter, section 2/3 (3,987 chars) to fit the model context…
+2026-12-12 15:26:07.015 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 6/15 cast done — 1 character in 5s
+2026-12-12 15:26:07.017 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 7/15 cast — КАКУЮ ПОРОДУ ЛУЧШЕ ВЫБРАТЬ (17,155 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:26:19.434 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 4/15 cast — large chapter, section 3/3 (272 chars) to fit the model context…
+2026-12-12 15:26:35.189 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 7/15 cast done — 8 characters in 28s
+2026-12-12 15:26:35.190 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 cast — Аза (39,411 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:26:35.196 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 cast — large chapter, section 1/2 (23,766 chars) to fit the model context…
+2026-12-12 15:26:38.056 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 4/15 cast done — 7 characters in 4m 20s
+2026-12-12 15:26:38.058 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 9/15 cast — Азиаты (19,224 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:26:47.970 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 cast — large chapter, section 2/2 (15,645 chars) to fit the model context…
+2026-12-12 15:27:33.294 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 — no response from Ollama (qwen3.5:4b) in 45s, still waiting.
+2026-12-12 15:28:18.646 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 — no response from Ollama (qwen3.5:4b) in 1m 31s, still waiting.
+2026-12-12 15:29:03.999 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 — no response from Ollama (qwen3.5:4b) in 2m 16s, still waiting.
+2026-12-12 15:29:27.244 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 9/15 cast — large chapter, section 1/3 (9,403 chars) to fit the model context…
+2026-12-12 15:29:53.141 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 8/15 cast done — 17 characters in 3m 18s
+2026-12-12 15:29:53.145 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 10/15 cast — Собаки снимаются в кино (15,008 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:30:14.492 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 9/15 cast — large chapter, section 2/3 (9,451 chars) to fit the model context…
+2026-12-12 15:30:49.259 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 10/15 cast done — 20 characters in 56s
+2026-12-12 15:30:49.264 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 11/15 cast — КУРС ОБЩЕЙ ДРЕССИРОВКИ (21,123 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:31:02.147 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 9/15 cast — large chapter, section 3/3 (370 chars) to fit the model context…
+2026-12-12 15:31:06.106 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 11/15 cast done — 1 character in 17s
+2026-12-12 15:31:06.112 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 12/15 cast — Подзыв (13,775 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:31:09.778 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 9/15 cast done — 15 characters in 4m 32s
+2026-12-12 15:31:09.788 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 13/15 cast — Прием апортировки (38,292 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:31:09.797 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 13/15 cast — large chapter, section 1/2 (23,879 chars) to fit the model context…
+2026-12-12 15:31:14.454 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 12/15 cast done — 2 characters in 8s
+2026-12-12 15:31:14.464 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 14/15 cast — ЗАЩИТНО-КАРАУЛЬНАЯ СЛУЖБА (22,356 chars) via Ollama (qwen3.5:4b)…
+2026-12-12 15:31:59.762 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 14/15 — no response from Ollama (qwen3.5:4b) in 45s, still waiting.
+2026-12-12 15:32:29.088 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 13/15 cast — large chapter, section 2/2 (14,413 chars) to fit the model context…
+2026-12-12 15:33:13.939 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 13/15 — no response from Ollama (qwen3.5:4b) in 45s, still waiting.
+2026-12-12 15:33:18.368 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 14/15 cast done — 35 characters in 2m 4s
+2026-12-12 15:33:45.825 [analysis] mns=mns_ohrPk9j8F3 phase=0 Chapter 13/15 cast done — 34 characters in 2m 36s
+2026-12-12 15:33:45.840 [analysis] mns=mns_ohrPk9j8F3 phase=0 Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-12 15:33:45.856 [analysis] mns=mns_ohrPk9j8F3 phase=0 Dropped 1 fabricated quote on narrator (e.g. "Лидия Ивановна пишет о собаках. Это, наверное, очень разумно…").
+2026-12-12 15:33:45.861 [analysis] mns=mns_ohrPk9j8F3 phase=0 Quote-match tiers: verbatim=189, terminal-punct=1, segments=2.
+2026-12-12 15:33:45.930 [analysis] mns=mns_ohrPk9j8F3 phase=0 Detected 38 characters: Narrator, Радий Погодин, Далила, Михаил Иванович, Валя, Тим, Жена Тима, Жена Михаила Ивановича, Аза, Мария Михайловна, Индус, Гайда, Норка, Чомбе, Чара, Индиго, Нэра, Аргон, Айна, Бирма, Чембар, Дунайка, Акбар, Алаш, Альфа, Дунай, Атос, Николай Сергеевич Макарин, Михаил Соломонович Гуревич, Мишка, Пим, Чарли, Люкс, Джан, Сестра Джана, Финал, Фарс, Аба
+2026-12-12 15:33:45.931 [analysis] mns=mns_ohrPk9j8F3 phase=0 15 chapters identified in 11m 28s
+2026-12-12 15:33:45.931 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 3/15 — held back 11m 28s to preserve 10-chapter roster lag.
+2026-12-12 15:33:45.932 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 4/15 — held back 11m 28s to preserve 10-chapter roster lag.
+2026-12-12 15:33:45.933 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 3/15 — Вступительная статья (2,551 chars, ~41s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:33:45.942 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 4/15 — СОБАЧЬЯ ШКОЛА (8,188 chars, ~2m 12s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:34:45.596 [analysis:structure] ch=3 aligned=100% confirmed=15 corrected=6 flagged=0 unresolved=0 escalated=1 escalationAccepted=0
+2026-12-12 15:34:45.598 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 3/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:34:45.625 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 3/15 done — 25 sentences in 1m 0s
+2026-12-12 15:34:45.625 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 23.4s per 1,000 chars · ~82m 12s remaining over 14 chapters.
+2026-12-12 15:34:45.626 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 5/15 — КАК И ГДЕ ПРИОБРЕСТИ СЛУЖЕБНУЮ СОБАКУ (5,386 chars, ~2m 6s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:35:19.816 [analysis:structure] ch=5 aligned=100% confirmed=56 corrected=0 flagged=0 unresolved=1 escalated=2 escalationAccepted=0
+2026-12-12 15:35:19.819 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 5/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:35:19.845 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 5/15 done — 60 sentences in 34s
+2026-12-12 15:35:19.845 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 11.8s per 1,000 chars · ~40m 30s remaining over 13 chapters.
+2026-12-12 15:35:19.846 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 6/15 — ВОСПИТАНИЕ ЩЕНКА (10,568 chars, ~2m 5s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:36:13.021 [analysis:structure] ch=4 aligned=100% confirmed=65 corrected=3 flagged=0 unresolved=0 escalated=5 escalationAccepted=0
+2026-12-12 15:36:13.024 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 4/15 — narrated-speech check: 2/2 spoken lines attributed to the narrator (100.0%) — attributed population below the 20-line floor, too small to judge; source has 2 dash-opening speech lines.
+2026-12-12 15:36:13.056 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 4/15 done — 78 sentences in 2m 27s
+2026-12-12 15:36:13.056 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 14.9s per 1,000 chars · ~49m 8s remaining over 12 chapters.
+2026-12-12 15:36:13.057 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 7/15 — КАКУЮ ПОРОДУ ЛУЧШЕ ВЫБРАТЬ (17,155 chars, ~4m 16s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:38:11.927 [analysis:structure] ch=6 aligned=100% confirmed=92 corrected=3 flagged=0 unresolved=1 escalated=6 escalationAccepted=0
+2026-12-12 15:38:11.930 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 6/15 — attributed in 2 sections.
+2026-12-12 15:38:11.931 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 6/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:38:11.969 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 6/15 done — 115 sentences in 2m 52s
+2026-12-12 15:38:11.970 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 15.5s per 1,000 chars · ~48m 9s remaining over 11 chapters.
+2026-12-12 15:38:11.972 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 8/15 — Аза (39,411 chars, ~10m 10s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:39:18.252 [analysis:structure] ch=7 aligned=99% confirmed=159 corrected=3 flagged=0 unresolved=3 escalated=6 escalationAccepted=2
+2026-12-12 15:39:18.257 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 7/15 — attributed in 2 sections.
+2026-12-12 15:39:18.258 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 7/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:39:18.295 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 7/15 done — 175 sentences in 3m 5s
+2026-12-12 15:39:18.295 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 13.6s per 1,000 chars · ~38m 33s remaining over 10 chapters.
+2026-12-12 15:39:18.296 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 9/15 — Азиаты (19,224 chars, ~4m 22s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:44:58.043 [analysis:structure] ch=9 aligned=99% confirmed=191 corrected=3 flagged=0 unresolved=9 escalated=10 escalationAccepted=3
+2026-12-12 15:44:58.047 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 9/15 — attributed in 3 sections.
+2026-12-12 15:44:58.047 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 9/15 — narrated-speech check: 2/4 spoken lines attributed to the narrator (50.0%) — attributed population below the 20-line floor, too small to judge; source has 5 dash-opening speech lines.
+2026-12-12 15:44:58.086 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 9/15 done — 214 sentences in 5m 40s
+2026-12-12 15:44:58.087 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 14.9s per 1,000 chars · ~37m 15s remaining over 9 chapters.
+2026-12-12 15:44:58.087 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 10/15 — Собаки снимаются в кино (15,008 chars, ~3m 43s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:46:29.380 [analysis:structure] ch=8 aligned=99% confirmed=408 corrected=57 flagged=0 unresolved=9 escalated=17 escalationAccepted=2
+2026-12-12 15:46:29.388 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 8/15 — attributed in 5 sections.
+2026-12-12 15:46:29.388 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 8/15 — narrated-speech check: 1/1 spoken lines attributed to the narrator (100.0%) — attributed population below the 20-line floor, too small to judge; source has 6 dash-opening speech lines.
+2026-12-12 15:46:29.437 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 8/15 done — 491 sentences in 8m 17s
+2026-12-12 15:46:29.437 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 14.0s per 1,000 chars · ~25m 53s remaining over 8 chapters.
+2026-12-12 15:46:29.439 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 11/15 — КУРС ОБЩЕЙ ДРЕССИРОВКИ (21,123 chars, ~4m 56s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:47:22.051 [analysis:structure] ch=10 aligned=100% confirmed=129 corrected=8 flagged=0 unresolved=1 escalated=6 escalationAccepted=0
+2026-12-12 15:47:22.060 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 10/15 — attributed in 2 sections.
+2026-12-12 15:47:22.061 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 10/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:47:22.110 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 10/15 done — 148 sentences in 2m 24s
+2026-12-12 15:47:22.111 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 13.4s per 1,000 chars · ~21m 28s remaining over 7 chapters.
+2026-12-12 15:47:22.113 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 12/15 — Подзыв (13,775 chars, ~3m 5s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:50:09.030 [analysis:structure] ch=12 aligned=99% confirmed=98 corrected=20 flagged=0 unresolved=1 escalated=6 escalationAccepted=0
+2026-12-12 15:50:09.033 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 12/15 — attributed in 2 sections.
+2026-12-12 15:50:09.034 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 12/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:50:09.123 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 12/15 done — 149 sentences in 2m 47s
+2026-12-12 15:50:09.123 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 13.3s per 1,000 chars · ~18m 12s remaining over 6 chapters.
+2026-12-12 15:50:09.125 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 13/15 — Прием апортировки (38,292 chars, ~8m 30s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:50:10.648 [analysis:structure] ch=11 aligned=100% confirmed=189 corrected=17 flagged=0 unresolved=1 escalated=7 escalationAccepted=1
+2026-12-12 15:50:10.651 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 11/15 — attributed in 3 sections.
+2026-12-12 15:50:10.651 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 11/15 — narrated-speech check: 1/1 spoken lines attributed to the narrator (100.0%) — attributed population below the 20-line floor, too small to judge; source has 1 dash-opening speech lines.
+2026-12-12 15:50:10.714 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 11/15 done — 228 sentences in 3m 41s
+2026-12-12 15:50:10.714 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 12.9s per 1,000 chars · ~13m 7s remaining over 5 chapters.
+2026-12-12 15:50:10.716 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 14/15 — ЗАЩИТНО-КАРАУЛЬНАЯ СЛУЖБА (22,356 chars, ~4m 49s) via Ollama (qwen3.5:4b)…
+2026-12-12 15:56:09.137 [analysis:structure] ch=14 aligned=100% confirmed=165 corrected=19 flagged=0 unresolved=0 escalated=8 escalationAccepted=0
+2026-12-12 15:56:09.141 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 14/15 — attributed in 3 sections.
+2026-12-12 15:56:09.142 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 14/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:56:09.252 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 14/15 done — 220 sentences in 5m 59s
+2026-12-12 15:56:09.253 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 13.3s per 1,000 chars · ~8m 34s remaining over 4 chapters.
+2026-12-12 15:56:12.461 [analysis:structure] ch=13 aligned=99% confirmed=50 corrected=232 flagged=0 unresolved=6 escalated=12 escalationAccepted=0
+2026-12-12 15:56:12.467 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 13/15 — attributed in 5 sections.
+2026-12-12 15:56:12.467 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 13/15 — narrated-speech check: 0/0 spoken lines attributed to the narrator (0.0%) — attributed population below the 20-line floor, too small to judge; source has 0 dash-opening speech lines.
+2026-12-12 15:56:12.577 [analysis] mns=mns_ohrPk9j8F3 phase=1 Chapter 13/15 done — 342 sentences in 6m 3s
+2026-12-12 15:56:12.578 [analysis] mns=mns_ohrPk9j8F3 phase=1 Refined pace — 12.6s per 1,000 chars · ~4s remaining over 3 chapters.
+2026-12-12 15:56:12.578 [analysis] mns=mns_ohrPk9j8F3 phase=1 Attribution: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-12 15:56:12.579 [analysis] mns=mns_ohrPk9j8F3 phase=1 Attributed 2,245 sentences across 15 chapters
+2026-12-12 15:56:12.580 [analysis] mns=mns_ohrPk9j8F3 phase=1 Narrator: 2,174 lines
+2026-12-12 15:56:12.580 [analysis] mns=mns_ohrPk9j8F3 phase=1 Радий Погодин: 46 lines
+2026-12-12 15:56:12.581 [analysis] mns=mns_ohrPk9j8F3 phase=1 Николай Сергеевич Макарин: 4 lines
+2026-12-12 15:56:12.581 [analysis] mns=mns_ohrPk9j8F3 phase=1 Михаил Соломонович Гуревич: 4 lines
+2026-12-12 15:56:12.581 [analysis] mns=mns_ohrPk9j8F3 phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-12-12 15:56:12.961 [analysis] mns=mns_ohrPk9j8F3 phase=1 Folded 4 background characters (3 → Unknown male, 1 → Unknown female) — names rolled into aliases.
+2026-12-12 15:56:12.972 [analysis] mns=mns_ohrPk9j8F3 phase=1 Dropped 28 non-speaking characters from the cast (Валя, Тим, Жена Тима, Жена Михаила Ивановича, +24 more) — no attributed dialogue, narrator covers them.
+2026-12-12 15:56:12.978 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch7 attributed to unknown character "dota" — demoted to narrator.
+2026-12-12 15:56:12.978 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.979 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.979 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.979 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.980 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.980 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.980 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "bandit" — demoted to narrator.
+2026-12-12 15:56:12.981 [analysis] mns=mns_ohrPk9j8F3 phase=1 Sentence in ch8 attributed to unknown character "maria-mikhailovna" — demoted to narrator.
+2026-12-12 15:56:12.982 [analysis] mns=mns_ohrPk9j8F3 phase=1 Demoted 9 of 2245 sentences to narrator (orphan ids: dota=1, maria-mikhailovna=7, bandit=1).
+2026-12-12 15:56:13.354 [analysis] main run drained manuscript=mns_ohrPk9j8F3
