@@ -64,6 +64,7 @@ import { canonicalModelKeyForEngine, engineForModelKey, type TtsEngine, type Tts
 import { buildHintFromCast, type CastCharacter } from '../../tts/synthesise-chapter.js';
 import { currentCastModelKey, currentCastVoiceName, currentCharacterEngine } from './current-voice.js';
 import { hasClonedProvenance } from '../../tts/clone-engines.js';
+import { markLinkedCloneSlots } from '../../tts/mark-linked-clone-slots.js';
 import { buildCastResolver } from '../../store/cast-resolve.js';
 import { loadCastIdHistory } from '../../store/cast-id-history.js';
 
@@ -550,6 +551,11 @@ export async function loadCastContext(bookDir: string): Promise<{
   bookLanguage: string | undefined;
 }> {
   const castChars = await readCastJson(bookDir);
+  /* #5766 — the audition must send the same `cloned` flag the render does, so
+     a `designed` slot linked to a cloned library entry is relabelled in memory
+     (never persisted) before `hasClonedProvenance` and `sameVoiceIdentity`
+     read it. */
+  if (castChars) await markLinkedCloneSlots(castChars);
   /* #2040 Task 17 fix round 1 — pass the whole loaded object (not just
      `.supersededBy`) so `buildCastResolver` also honours `rejected`. */
   const castIdHistory = await loadCastIdHistory(bookDir);

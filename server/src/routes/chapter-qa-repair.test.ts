@@ -2120,6 +2120,59 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-38 Wave 3c clone
     expect(castor?.overrideTtsVoices?.qwen?.libraryUuid).toBe('uuid-qwen');
   });
 
+  /* #5766 — a `designed` slot over a `cloned` + revoked library entry (the
+     #4952 auto-link relabels the ENTRY, never the slot). The route must relabel
+     the slot BEFORE the language pass, so the revoked refusal (a clone rule,
+     enforced by the real `synthesiseChapter`, which is mocked here) is what the
+     render meets, not a `voice_language_mismatch` clear + a swap to another
+     voice. Asserted on the cast handed to `synthesiseChapter` and the frames
+     the route emitted. */
+  it('#5766 relabels a revoked linked copy as cloned instead of clearing it with a language warning', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const { writeEntry } = await import('../workspace/voice-library.js');
+    await writeEntry({
+      voiceUuid: 'lib-linked-revoked',
+      name: 'Revoked copy',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+        revokedAt: '2026-02-01T00:00:00.000Z',
+      },
+    });
+
+    const { bookId: id } = await scaffoldCloneRetargetBook(
+      'Linked Revoked Story',
+      { qwen: { name: 'qwen-lib-linked-revoked', libraryUuid: 'lib-linked-revoked', provenance: 'designed' } } as unknown as Record<
+        string,
+        { name: string; libraryUuid: string; provenance: 'cloned' }
+      >,
+    );
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'qwen3-tts-0.6b' });
+
+    const events = parseSse(res.text);
+    expect(events.find((e) => e.code === 'voice_language_mismatch')).toBeUndefined();
+    expect(synthesiseChapterMock).toHaveBeenCalled();
+    const lastArgs = synthesiseChapterMock.mock.calls[synthesiseChapterMock.mock.calls.length - 1][0] as {
+      cast: Array<{ id: string; overrideTtsVoices?: Record<string, { libraryUuid?: string; provenance?: string }> }>;
+    };
+    const slot = lastArgs.cast.find((c) => c.id === 'castor')?.overrideTtsVoices?.qwen;
+    expect(slot?.libraryUuid).toBe('lib-linked-revoked');
+    expect(slot?.provenance).toBe('cloned');
+  });
+
   /* [#1889] — the clear itself is a SILENT cast mutation; generation.ts and
      chapter-splice.ts both send a `warning` frame so the user learns their
      designed voice was re-detected and dropped, and this route did not. The

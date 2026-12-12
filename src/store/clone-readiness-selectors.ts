@@ -83,6 +83,38 @@ function isLegacyBareQwenSlot(character: Character): boolean {
   );
 }
 
+/** #5766 — a qwen slot labelled something other than `cloned` (a `designed`
+    copy saved from a clone before #4954) that points at a library entry. The
+    server relabels it in memory when its entry is a clone
+    (`markLinkedCloneSlots`); until the library is loaded the client cannot
+    tell, so this is the cheap "worth fetching the library" test. */
+function hasLinkableQwenSlot(character: Character): boolean {
+  const qwenSlot = character.overrideTtsVoices?.qwen;
+  return (
+    typeof qwenSlot?.libraryUuid === 'string' &&
+    qwenSlot.libraryUuid.length > 0 &&
+    qwenSlot.provenance !== undefined &&
+    qwenSlot.provenance !== 'cloned'
+  );
+}
+
+/** #5766 — mirrors the server's `markLinkedCloneSlots`
+    (server/src/tts/mark-linked-clone-slots.ts): a linked copy of a cloned
+    library voice is treated as cloned. Returns the character with its qwen
+    slot relabelled `cloned` when its library entry is a clone (a copy — the
+    store's character is never mutated), else the same object. A missing entry
+    leaves the slot untouched, exactly like the server. */
+function withLinkedCloneSlot(character: Character, entries: readonly VoiceLibraryEntry[]): Character {
+  if (!hasLinkableQwenSlot(character)) return character;
+  const qwenSlot = character.overrideTtsVoices!.qwen!;
+  const entry = entries.find((e) => e.voiceUuid === qwenSlot.libraryUuid);
+  if (entry?.provenance !== 'cloned') return character;
+  return {
+    ...character,
+    overrideTtsVoices: { ...character.overrideTtsVoices, qwen: { ...qwenSlot, provenance: 'cloned' } },
+  };
+}
+
 /** Decision 5 entry condition — trap 5 above. */
 export function characterNeedsCloneCheck(character: Character): boolean {
   return characterHasClonedSlot(character) || isLegacyBareQwenSlot(character);
@@ -231,7 +263,8 @@ export const selectCloneReadinessVerdicts = createSelector(
   ],
   (ttsModelKey, characters, entries): CloneCharacterVerdict[] => {
     const verdicts: CloneCharacterVerdict[] = [];
-    for (const character of characters) {
+    for (const original of characters) {
+      const character = withLinkedCloneSlot(original, entries);
       if (!characterNeedsCloneCheck(character)) continue;
       const engine = resolveEngine(character, ttsModelKey);
       const input = buildInput(character, engine, entries);
@@ -259,5 +292,5 @@ export function selectCloneReadinessGateShouldFire(state: RootState, bookId: str
     it's even worth dispatching `fetchVoiceLibrary` — a plain (no cloned/
     legacy characters at all) cast has nothing this check could ever flag. */
 export function castNeedsCloneCheck(characters: readonly Character[]): boolean {
-  return characters.some(characterNeedsCloneCheck);
+  return characters.some((c) => characterNeedsCloneCheck(c) || hasLinkableQwenSlot(c));
 }

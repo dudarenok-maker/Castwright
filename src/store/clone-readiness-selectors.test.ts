@@ -260,3 +260,49 @@ describe('characterNeedsCloneCheck / castNeedsCloneCheck — Decision 5 entry co
     expect(castNeedsCloneCheck([c])).toBe(false);
   });
 });
+
+/* #5766 — a `designed` qwen slot linked to a `cloned` library entry (a copy
+   saved before #4954) is treated as cloned, mirroring the server's
+   `markLinkedCloneSlots`: the pre-Generate gate must warn about the refusals
+   the render will make (revoked, wrong engine) instead of staying silent. */
+describe('linked copy of a cloned library voice (#5766)', () => {
+  const linked = (over: Partial<Character> = {}) =>
+    char({
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-v1', libraryUuid: 'v1', provenance: 'designed' } },
+      ...over,
+    });
+
+  it('reports revoked for a designed slot over a cloned, revoked entry', () => {
+    const e = entry({
+      engines: { qwen: { status: 'ready', baseModel: 'x' } },
+      master: healthyMaster(),
+      consent: { revokedAt: '2026-02-01T00:00:00.000Z' } as VoiceLibraryEntry['consent'],
+    });
+    expect(selectCloneReadinessVerdicts(state([linked()], [e]), 'b1')).toEqual([
+      expect.objectContaining({ characterId: 'c1', reason: 'revoked' }),
+    ]);
+  });
+
+  it('reports wrong-engine for a linked copy routed to Kokoro', () => {
+    const e = entry({ engines: { qwen: { status: 'ready', baseModel: 'x' } }, master: healthyMaster() });
+    expect(selectCloneReadinessVerdicts(state([linked({ ttsEngine: 'kokoro' })], [e]), 'b1')).toEqual([
+      expect.objectContaining({ reason: 'wrong-engine', castOnEngine: 'qwen' }),
+    ]);
+  });
+
+  it('stays silent for a healthy linked copy on qwen, and for a designed slot over a designed entry', () => {
+    const cloned = entry({ engines: { qwen: { status: 'ready', baseModel: 'x' } }, master: healthyMaster() });
+    expect(selectCloneReadinessVerdicts(state([linked()], [cloned]), 'b1')).toEqual([]);
+    const designed = entry({ provenance: 'designed', consent: { revokedAt: 'x' } as VoiceLibraryEntry['consent'] });
+    expect(selectCloneReadinessVerdicts(state([linked({ ttsEngine: 'kokoro' })], [designed]), 'b1')).toEqual([]);
+  });
+
+  it('does not mutate the store character, and castNeedsCloneCheck asks for the library fetch', () => {
+    const c = linked();
+    const e = entry({ master: healthyMaster(), consent: { revokedAt: 'x' } as VoiceLibraryEntry['consent'] });
+    selectCloneReadinessVerdicts(state([c], [e]), 'b1');
+    expect(c.overrideTtsVoices?.qwen?.provenance).toBe('designed');
+    expect(castNeedsCloneCheck([c])).toBe(true);
+  });
+});
