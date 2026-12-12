@@ -2,8 +2,9 @@
    primary AND retry — through a triple-dimension bucket: RPM (sliding
    60-s window of request timestamps), TPM (sliding 60-s window of
    {timestamp, tokens} entries — input tokens per minute, since Google's
-   TPM doesn't count output), and RPD (daily counter that resets at UTC
-   midnight, Gemini's reset boundary).
+   TPM doesn't count output), and RPD (daily counter that resets at Pacific
+   midnight for Gemini ids (Gemini's reset boundary), UTC midnight for
+   OpenAI-compatible endpoint ids).
 
    The shape exists because retries that bypass the limiter were the
    actual cause of most observed 500/503/429 storms — a 5xx single-retry
@@ -178,23 +179,83 @@ interface TpmEntry {
 interface ModelState {
   rpmWindow: number[]; // sliding 60-s window of acquire timestamps
   tpmWindow: TpmEntry[]; // sliding 60-s window of {ts, tokens}
-  rpdCount: number; // requests so far this UTC day
-  rpdDayKey: string; // 'YYYY-MM-DD' (UTC) — flip resets rpdCount
+  rpdCount: number; // requests so far this day (Pacific for Gemini, UTC for endpoints)
+  rpdDayKey: string; // 'YYYY-MM-DD' (Pacific for Gemini, UTC for endpoints) — flip resets rpdCount
   /** Hard floor on the next acquire's timestamp, set by recordRejection.
       0 means no override; otherwise acquire waits until Date.now() >=
       this value before checking RPM/TPM. Aligns our view with Google's
       `retry-delay` response when our bookkeeping drifts. */
   blockUntil: number;
+  /** Epoch-ms deadline set by recordDailyExhaustion (#5530). 0 means none;
+      while `Date.now()` is below it, every acquire for this model rejects
+      with DailyQuotaExhaustedError instead of waiting. Separate from
+      `blockUntil`, which makes callers sleep. */
+  dailyExhaustedUntil: number;
 }
 
-function utcDayKey(now = Date.now()): string {
-  return new Date(now).toISOString().slice(0, 10); // 'YYYY-MM-DD'
+/* Gemini's per-day quota (RPD) resets at midnight Pacific time
+   (ai.google.dev/gemini-api/docs/rate-limits), not UTC. DST-aware: the
+   offset is derived from Intl, never hard-coded. */
+const PACIFIC_TZ = 'America/Los_Angeles';
+const pacificParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: PACIFIC_TZ,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+/** Pacific wall-clock fields of an instant. */
+function pacificWall(ms: number): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
+  const p: Record<string, number> = {};
+  for (const part of pacificParts.formatToParts(new Date(ms))) {
+    if (part.type !== 'literal') p[part.type] = Number(part.value);
+  }
+  return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second };
 }
 
-export function nextUtcMidnight(now = Date.now()): Date {
+function pacificDayKey(now = Date.now()): string {
+  const w = pacificWall(now);
+  return `${w.y}-${String(w.mo).padStart(2, '0')}-${String(w.d).padStart(2, '0')}`; // 'YYYY-MM-DD'
+}
+
+/** Whether `model`'s daily quota rolls over at Pacific midnight. Only Gemini's
+    does; OpenAI-compatible endpoint caps (e.g. OpenRouter's free-model daily
+    counter) keep the UTC day, as before #5530. */
+function usesPacificDay(model: string): boolean {
+  return inferEngineFromModelId(model) !== 'openai';
+}
+
+function dayKeyFor(model: string, now = Date.now()): string {
+  return usesPacificDay(model) ? pacificDayKey(now) : new Date(now).toISOString().slice(0, 10);
+}
+
+/** The next instant strictly after `now` at which the Pacific calendar day
+    flips (the Gemini daily-quota reset). */
+export function nextPacificMidnight(now = Date.now()): Date {
+  const w = pacificWall(now);
+  const targetDay = Date.UTC(w.y, w.mo - 1, w.d + 1);
+  /* Pacific is UTC-8 (PST) or UTC-7 (PDT); midnight never falls in a DST gap,
+     so exactly one candidate reads 00:00 on the target day. */
+  for (const offsetH of [8, 7]) {
+    const cand = targetDay + offsetH * 3_600_000;
+    const c = pacificWall(cand);
+    if (c.h === 0 && c.mi === 0 && c.s === 0 && Date.UTC(c.y, c.mo - 1, c.d) === targetDay) {
+      return new Date(cand);
+    }
+  }
+  return new Date(targetDay + 8 * 3_600_000); // unreachable: PST fallback
+}
+
+/** The next instant strictly after `now` at which `model`'s daily quota resets:
+    Pacific midnight for Gemini, UTC midnight for endpoint ids. */
+export function nextDailyReset(model: string, now = Date.now()): Date {
+  if (usesPacificDay(model)) return nextPacificMidnight(now);
   const d = new Date(now);
-  d.setUTCHours(24, 0, 0, 0);
-  return d;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
 }
 
 type ThrottleReason = 'rpm' | 'tpm' | 'rpd' | 'retry-after';
@@ -210,10 +271,17 @@ export class GeminiRateLimiter {
   private getState(model: string): ModelState {
     let s = this.state.get(model);
     if (!s) {
-      s = { rpmWindow: [], tpmWindow: [], rpdCount: 0, rpdDayKey: utcDayKey(), blockUntil: 0 };
+      s = {
+        rpmWindow: [],
+        tpmWindow: [],
+        rpdCount: 0,
+        rpdDayKey: dayKeyFor(model),
+        blockUntil: 0,
+        dailyExhaustedUntil: 0,
+      };
       this.state.set(model, s);
     } else {
-      const today = utcDayKey();
+      const today = dayKeyFor(model);
       if (s.rpdDayKey !== today) {
         s.rpdCount = 0;
         s.rpdDayKey = today;
@@ -242,7 +310,8 @@ export class GeminiRateLimiter {
       is granted. Re-acquires for each retry; never bypassed.
 
       Rejects with `DailyQuotaExhaustedError` if today's RPD cap is
-      already hit, or with `AnalysisAbortedError` if `opts.signal` fires
+      already hit, or if `recordDailyExhaustion` marked the model
+      exhausted until a reset time that has not passed yet (#5530), or with `AnalysisAbortedError` if `opts.signal` fires
       mid-wait. */
   async acquire(model: string, estimatedTokens: number, opts: AcquireOpts = {}): Promise<void> {
     if (opts.signal?.aborted) {
@@ -262,8 +331,16 @@ export class GeminiRateLimiter {
       const now = Date.now();
       this.trim(s, now);
 
+      /* Daily quota recorded by a failed call (#5530): fail every later
+         and waiting caller with the recorded reset time rather than
+         sleeping toward it. */
+      if (s.dailyExhaustedUntil > now) {
+        throw new DailyQuotaExhaustedError(model, new Date(s.dailyExhaustedUntil));
+      }
+      if (s.dailyExhaustedUntil !== 0) s.dailyExhaustedUntil = 0;
+
       if (s.rpdCount >= limits.rpd) {
-        throw new DailyQuotaExhaustedError(model, nextUtcMidnight(now));
+        throw new DailyQuotaExhaustedError(model, nextDailyReset(model, now));
       }
 
       /* recordRejection-imposed hard floor: a 429 from Google with a
@@ -349,6 +426,17 @@ export class GeminiRateLimiter {
     if (!retryAfterMs || retryAfterMs <= 0) return;
     const s = this.getState(model);
     s.blockUntil = Math.max(s.blockUntil, Date.now() + retryAfterMs);
+  }
+
+  /** Called when Google reported the DAILY quota exhausted for `model`
+      (#5530). Until `resetAt`, every acquire for this model rejects with
+      DailyQuotaExhaustedError(model, resetAt) instead of sleeping, so
+      queued and later callers fail promptly. Callers already asleep in a
+      per-minute wait notice on their next loop pass (at most ~60 s).
+      Does not touch `blockUntil`. */
+  recordDailyExhaustion(model: string, resetAt: Date): void {
+    const s = this.getState(model);
+    s.dailyExhaustedUntil = Math.max(s.dailyExhaustedUntil, resetAt.getTime());
   }
 
   /** For tests only — reset all per-model state. Not exported on the
