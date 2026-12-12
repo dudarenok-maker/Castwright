@@ -93,6 +93,19 @@ class _Manifest implements ManifestApi {
       );
 }
 
+/// Deleting a directory takes [deleteDelayMs] on the widget zone's fake clock, so
+/// the launch pass reclaims F AFTER the mount refresh has read local state.
+class _SlowFs extends InMemoryFileStore {
+  int deleteDelayMs = 0;
+  @override
+  Future<void> deleteDir(String path) async {
+    if (deleteDelayMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: deleteDelayMs));
+    }
+    return super.deleteDir(path);
+  }
+}
+
 const _audio = ['/d/books/F/F-u1/audio.mp3', '/d/books/F/F-u2/audio.mp3'];
 
 /// Downloads and finishes F, mounts the library screen (the app launch), lets it
@@ -103,8 +116,9 @@ Future<List<bool>> _launch(
   bool playerHoldsF = false,
   bool autoDeleteAfterMount = false,
   bool lateOfflineRefresh = false,
+  bool offlineSlowReclaim = false,
 }) async {
-  final fs = InMemoryFileStore();
+  final fs = _SlowFs();
   final manifest = _Manifest();
   final lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
       root: '/d');
@@ -164,7 +178,8 @@ Future<List<bool>> _launch(
     }
   });
   expect(rt.player.currentBookId, playerHoldsF ? 'F' : null);
-  manifest.offline = lateOfflineRefresh; // the mount refresh finds no server
+  manifest.offline = lateOfflineRefresh || offlineSlowReclaim; // no server
+  if (offlineSlowReclaim) fs.deleteDelayMs = 150;
 
   await tester.pumpWidget(MaterialApp(
     home: LibraryHomeScreen(
@@ -189,12 +204,15 @@ Future<List<bool>> _launch(
   }
 
   // The title, not the book menu: a reclaimed book is no longer "downloaded".
-  if (!lateOfflineRefresh) {
+  if (!lateOfflineRefresh && !offlineSlowReclaim) {
     await waitFor(
         () async => find.text('Finished Book').evaluate().isNotEmpty);
     expect(find.text('Finished Book'), findsWidgets);
   }
-  for (var i = 0; i < (lateOfflineRefresh ? 80 : 10); i++) {
+  // The slow reclaim deletes two book dirs in turn, 150 ms each.
+  for (var i = 0;
+      i < (lateOfflineRefresh || offlineSlowReclaim ? 80 : 10);
+      i++) {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
@@ -250,7 +268,18 @@ void main() {
   testWidgets('launch reclaims a finished book\'s audio when auto-delete is on',
       (tester) async {
     expect(await _launch(tester, autoDelete: true), [false, false]);
-    _expectNotDownloaded(); // the tile is refreshed after the launch pass
+  });
+
+  testWidgets(
+      'offline launch: the tile is refreshed after the slower launch pass reclaims',
+      (tester) async {
+    // The mount refresh reads F as downloaded and its index() fails (no server);
+    // the pass then reclaims F. Only the storageReclaimed refresh drops the tile.
+    expect(await _launch(tester, autoDelete: true, offlineSlowReclaim: true),
+        [false, false]);
+    // Offline the library lists downloaded books only: F is gone, not "Download".
+    expect(find.byKey(const Key('book-menu-F')), findsNothing);
+    expect(find.text('Finished Book'), findsNothing);
   });
 
   testWidgets(
