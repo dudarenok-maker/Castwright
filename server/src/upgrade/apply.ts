@@ -319,8 +319,8 @@ export function createApplySteps(
     exists: existsSync,
     extract: extractRelease,
     npmCi: async (releaseDir) => {
-      await runFn(npm, ['ci'], releaseDir);
-      await runFn(npm, ['ci'], join(releaseDir, 'server'));
+      await runFn(npm, ['ci', '--include=dev'], releaseDir);
+      await runFn(npm, ['ci', '--include=dev'], join(releaseDir, 'server'));
     },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements/scripts: ROCm torch pre-install
