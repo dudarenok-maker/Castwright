@@ -1,7 +1,8 @@
-/* `rehydrateBook` drops a TERMINAL in-memory export row whose manifest file is
-   gone from disk (#5618): a book folder removed outside the app and re-created
-   under the same id must not list the old book's exports. Never an in-flight
-   row, a row still settling, or a row whose manifest write failed. */
+/* `rehydrateBook` drops an in-memory export row whose manifest file is gone
+   from disk (#5618): a book folder removed outside the app and re-created
+   under the same id must not list the old book's exports. Never a row whose
+   job is still running in this process (`jobPromises`, which covers a row
+   still settling) or a row whose manifest write failed. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
@@ -177,6 +178,34 @@ describe('rehydrateBook drops terminal rows whose manifest is gone (#5618)', () 
     expect(after.body).toEqual([]);
   });
 
+  it('drops a dead process\'s in_progress row once its book folder is removed and re-created', async () => {
+    scaffold(TITLE, bookId, { manifestsDir: true, withExport: false });
+    /* Left at `in_progress` by a process that died: no job runs it here (no `jobPromises` entry). */
+    writeFileSync(
+      join(manifestsOf(TITLE), 'exp_orphan.json'),
+      JSON.stringify({
+        id: 'exp_orphan',
+        bookId,
+        format: 'mp3-zip',
+        destination: 'download',
+        status: 'in_progress',
+        filename: 'orphan.zip',
+        sizeBytes: 0,
+        progress: 0.2,
+        downloadUrl: null,
+        syncPath: null,
+        errorReason: null,
+        createdAt: new Date().toISOString(),
+        completedAt: null,
+      }),
+    );
+    expect((await list()).body).toMatchObject([{ id: 'exp_orphan', status: 'in_progress' }]);
+
+    rmSync(dirOf(TITLE), { recursive: true, force: true });
+    scaffold(TITLE, bookId, { manifestsDir: false, withExport: false });
+    expect((await list()).body).toEqual([]);
+  });
+
   it('does the same when the re-created book has an empty export-manifests dir', async () => {
     scaffold(TITLE, bookId, { manifestsDir: true, withExport: true });
     expect((await list()).body).toMatchObject([{ id: EXPORT_ID, bookId }]);
@@ -289,7 +318,7 @@ describe('rehydrateBook drops terminal rows whose manifest is gone (#5618)', () 
         if (status !== 'done') await new Promise((r) => setTimeout(r, 20));
       }
       expect(status).toBe('done');
-      expect(existsSync(join(manifestsOf(TITLE), `.json`))).toBe(false);
+      expect(existsSync(join(manifestsOf(TITLE), `${create.body.id}.json`))).toBe(false);
       expect((await list()).body).toMatchObject([{ id: create.body.id, status: 'done' }]);
     } finally {
       unpark();

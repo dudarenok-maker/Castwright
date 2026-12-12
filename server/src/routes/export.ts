@@ -157,11 +157,14 @@ function manifestPath(bookDir: string, exportId: string): string {
    the same scan — that keeps stale "Done" rows from pointing at files
    the user deleted from the exports folder.
 
-   Eviction (#5618): after the scan, a TERMINAL in-memory row whose manifest
-   file is gone is dropped (a folder removed outside the app and re-created
-   under the same id would otherwise list the old book's exports). Never an
-   in-flight row, a row still settling (`jobPromises`), or one whose manifest
-   write failed (`manifestWriteFailed`). A missing manifests dir means every
+   Eviction (#5618): after the scan, an in-memory row whose manifest file is
+   gone is dropped, whatever its status (a folder removed outside the app and
+   re-created under the same id would otherwise list the old book's exports).
+   Never a row whose job is running in this process (`jobPromises`, which also
+   covers a row still settling) or one whose manifest write failed
+   (`manifestWriteFailed`). A row not in `jobPromises` has no work behind it: a
+   job registers there in the same synchronous step that creates its row, so
+   an `in_progress` row without an entry is one a dead process left. A missing manifests dir means every
    manifest is gone; a `readdir` that throws is no evidence, so it evicts
    nothing. */
 async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
@@ -214,7 +217,6 @@ async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
   for (const [key, job] of jobs) {
     if (
       job.bookId === bookId &&
-      (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') &&
       !jobPromises.has(job.id) &&
       !manifestWriteFailed.has(key) &&
       !existsSync(manifestPath(bookDir, job.id))
