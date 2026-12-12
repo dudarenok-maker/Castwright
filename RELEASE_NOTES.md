@@ -15,6 +15,7 @@
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 - **Analysis now names the model that is really doing the work.** If your main analyzer stops answering and the fallback takes over, the progress lines and any error name the fallback, and a cut-off reply tells you a smaller fallback model may need smaller sections.
 - **Longer chapters in M4A books are now saved correctly.** If your book was set to M4A, a longer chapter could be saved damaged, and re-recording one character's lines then replaced the whole chapter with only those lines. New chapters are written properly, and if a saved chapter can't be read back in full, a re-record or an Audio-QA repair now stops and asks you to generate it again. MP3 and Opus books were not affected.
+- **M4A chapters now line up with their timings.** Every M4A chapter started with a tiny silent lead-in of about 43 milliseconds, so the audio ran slightly behind the timings and a re-record cut its window a little early. New chapters are written so players and Castwright skip that lead-in. MP3 and Opus books were not affected.
 - **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice whose own lines in your book are too few, or too unlike each other, to judge by, so it has something to compare against. It always did; the log just never said so.
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **Pausing or closing the player no longer logs a false error.** Stopping a chapter partway, or cancelling an export download, used to leave an error line in the server log even though nothing had gone wrong. It no longer does.
@@ -27,6 +28,7 @@
 
 - A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The four text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
 - M4A chapters made before this update are not repaired. If your book is set to M4A, generate its longer chapters again.
+- M4A chapters made before this update keep their small timing offset until you generate them again. Nothing is damaged and they play normally.
 
 # Castwright 1.16.0
 
