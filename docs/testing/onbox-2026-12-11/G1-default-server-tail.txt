@@ -1,0 +1,40 @@
+2026-12-11 09:14:12.964 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9921 firstAnswerMs=10026 thoughtPartsBeforeAnswer=0
+2026-12-11 09:14:58.446 [analysis] mns=mns_2ejdGtipQj phase=0 Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+2026-12-11 09:15:19.880 [gemini] output truncated reason=MAX_TOKENS bytes=187 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:15:19.881 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16562 firstAnswerMs=16670 thoughtPartsBeforeAnswer=0
+2026-12-11 09:15:39.954 [gemini] output truncated reason=MAX_TOKENS bytes=187 tokens=60 model=gemma-4-31b-it
+2026-12-11 09:15:39.954 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=18661 firstAnswerMs=18745 thoughtPartsBeforeAnswer=0
+2026-12-11 09:15:39.956 [analysis] mns=mns_2ejdGtipQj phase=0 ❌ Chapter 1/1 cast FAILED — Chapter One: Gemma 4 31B truncated the response (MAX_TOKENS) — a chapter section is too large for one attribution call. Lower STAGE2_CHUNK_CHAR_BUDGET and retry.
+2026-12-11 09:15:39.956 [analysis] mns=mns_2ejdGtipQj phase=0 Continuing without chapter 1 in the cast roster (3m 39s spent). Re-run analysis to retry.
+2026-12-11 09:15:39.963 [analysis] mns=mns_2ejdGtipQj phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-11 09:15:39.963 [analysis] mns=mns_2ejdGtipQj phase=0 Phase 0 paused — 1 chapter still needs cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+2026-12-11 09:15:39.963 [analysis] mns=mns_2ejdGtipQj phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-11 09:15:39.966 [analysis] main run drained manuscript=mns_2ejdGtipQj
+2026-12-11 09:15:57.294 [analysis] request received manuscript="mns_ecvQh6ZYbB" model="gemma-4-31b-it" fresh=true
+2026-12-11 09:15:57.303 [analysis] start manuscript="mns_ecvQh6ZYbB" engine=gemini model="gemma-4-31b-it"
+2026-12-11 09:15:57.322 [analysis] mns=mns_ecvQh6ZYbB phase=0 Discarded cached progress — starting from scratch.
+2026-12-11 09:15:57.331 [analysis] mns=mns_ecvQh6ZYbB phase=0 Manuscript: 5,766 words, 31,010 characters, 1 chapter
+2026-12-11 09:15:57.331 [analysis] mns=mns_ecvQh6ZYbB phase=0 Estimated total time: ~3m 6s (refined after stage 1)
+2026-12-11 09:15:57.337 [analysis] mns=mns_ecvQh6ZYbB phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+2026-12-11 09:15:57.338 [analysis] mns=mns_ecvQh6ZYbB phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-11 09:15:57.338 [analysis] mns=mns_ecvQh6ZYbB phase=0 Chapter 1/1 cast — Chapter One (31,010 chars) via Gemma 4 31B…
+2026-12-11 09:15:57.343 [analysis] mns=mns_ecvQh6ZYbB phase=0 Chapter 1/1 cast — large chapter, section 1/2 (19,913 chars) to fit the model context…
+2026-12-11 09:15:57.343 [analysis] mns=mns_ecvQh6ZYbB phase=1 Attributing 1 chapter with Gemma 4 31B…
+2026-12-11 09:15:57.343 [analysis] mns=mns_ecvQh6ZYbB phase=1 Estimated stage time: ~2m 35s (pre-flight estimate, refined after stage 1)
+2026-12-11 09:15:57.343 [analysis] mns=mns_ecvQh6ZYbB phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-11 09:15:59.541 [cover] google search failed: google search returned HTTP 429.
+2026-12-11 09:15:59.541 [cover] no match for "E110 timing gemma-4-31b-it g1default" by "E110 Measurement" (e110-measurement__standalones__e110-timing-gemma-4-31b-it-g1default)
+2026-12-11 09:17:05.804 [gemini] output truncated reason=MAX_TOKENS bytes=0 model=gemma-4-31b-it
+2026-12-11 09:17:05.804 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=13095 firstAnswerMs=none thoughtPartsBeforeAnswer=51
+2026-12-11 09:17:05.804 [analysis] failed {
+  manuscriptId: 'mns_ecvQh6ZYbB',
+  lastStep: 'phase=1 Running 1 chapter with up to 2 in parallel.',
+  model: 'gemma-4-31b-it',
+  name: 'AnalyzerReasoningOverflowError',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'gemini gemma-4-31b-it used its whole output budget on reasoning and returned no answer — splitting the chunk cannot shrink reasoning.',
+  details: undefined
+}
+2026-12-11 09:17:05.807 [analysis] main run drained manuscript=mns_ecvQh6ZYbB

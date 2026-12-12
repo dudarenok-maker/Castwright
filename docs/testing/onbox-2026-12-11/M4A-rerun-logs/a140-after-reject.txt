@@ -1,0 +1,6 @@
+== A140 Reject 08:22:04
+POST reject -> 200
+CH04 md5 457650827df1b3bc57df635db81153d4 (original 457650827df1b3bc57df635db81153d4)
+no .previous/.take-journal/.next-/.discard- files for CH04
+ffprobe 784.042667 decode-lines=0 Range=206 audio/mp4
+pending 0 timeline4 [["revision:4:ehisale2jbqnu5s6","rejected"]]

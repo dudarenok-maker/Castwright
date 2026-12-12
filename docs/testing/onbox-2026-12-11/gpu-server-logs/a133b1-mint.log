@@ -1,0 +1,5 @@
+09:07:51.039 MINT-START angry
+09:08:52.579 MINT-END
+{"error":"Not enough GPU memory for qwen (6144MB). Coqui XTTS is loaded — If it is busy, wait for it to finish; otherwise press \"Stop Coqui XTTS\" in the \"Voice engines loaded\" row under the top bar."}
+09:07:51.078 MINT-END http=503 secs=61.373274
+

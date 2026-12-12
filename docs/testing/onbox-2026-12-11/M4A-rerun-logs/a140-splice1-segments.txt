@@ -1,0 +1,11 @@
+before durationSec=783.931 n=228 | after durationSec=787.040 n=228 | delta=3.109 s
+after: zero-length segments=0, overlaps=0, distinct startSec=228/228, last=786.01-786.97
+segments whose length changed: 8; unchanged-length segments: 220 (max |len delta| 0.000 s)
+7 tam-hollis 38.20-39.80 (1.60s) -> 38.20-40.04 (1.84s) d=0.24
+14 tam-hollis 64.68-68.04 (3.36s) -> 64.92-68.52 (3.60s) d=0.24
+17 tam-hollis 75.72-79.72 (4.00s) -> 76.20-81.24 (5.04s) d=1.04
+20 tam-hollis 82.04-84.12 (2.08s) -> 83.56-85.56 (2.00s) d=-0.08
+91 tam-hollis 355.08-355.96 (0.88s) -> 356.52-357.56 (1.04s) d=0.16
+215 tam-hollis 719.29-721.53 (2.24s) -> 720.89-723.85 (2.96s) d=0.72
+216 tam-hollis 721.53-722.89 (1.36s) -> 723.85-726.09 (2.24s) d=0.88
+218 tam-hollis 727.85-733.21 (5.36s) -> 731.05-736.25 (5.20s) d=-0.16
