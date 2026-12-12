@@ -1,0 +1,96 @@
+data: {"type":"warning","code":"voice_language_mismatch","message":"1 designed voice(s) were cleared because they were designed for a different language than this book — re-design Мастер Одуван before generating."}
+
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[]}
+
+data: {"type":"progress","chapterId":2,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.005,"currentLine":0,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.02127659574468085,"currentLine":1,"totalLines":47,"completedSentenceIds":[1],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.02127659574468085,"currentLine":1,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.0425531914893617,"currentLine":2,"totalLines":47,"completedSentenceIds":[2],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.0425531914893617,"currentLine":2,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.06382978723404255,"currentLine":3,"totalLines":47,"completedSentenceIds":[3],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.06382978723404255,"currentLine":3,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.0851063829787234,"currentLine":4,"totalLines":47,"completedSentenceIds":[4],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.0851063829787234,"currentLine":4,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.10638297872340426,"currentLine":5,"totalLines":47,"completedSentenceIds":[5],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.10638297872340426,"currentLine":5,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.1276595744680851,"currentLine":6,"totalLines":47,"completedSentenceIds":[6],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.1276595744680851,"currentLine":6,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.14893617021276595,"currentLine":7,"totalLines":47,"completedSentenceIds":[7],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.14893617021276595,"currentLine":7,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.1702127659574468,"currentLine":8,"totalLines":47,"completedSentenceIds":[8],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.1702127659574468,"currentLine":8,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.19148936170212766,"currentLine":9,"totalLines":47,"completedSentenceIds":[9],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.19148936170212766,"currentLine":9,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.2127659574468085,"currentLine":10,"totalLines":47,"completedSentenceIds":[10],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.2127659574468085,"currentLine":10,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.2127659574468085,"currentLine":10,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.23404255319148937,"currentLine":11,"totalLines":47,"completedSentenceIds":[11],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.23404255319148937,"currentLine":11,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.2553191489361702,"currentLine":12,"totalLines":47,"completedSentenceIds":[12],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"ren","progress":0.2553191489361702,"currentLine":12,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"ren","progress":0.2765957446808511,"currentLine":13,"totalLines":47,"completedSentenceIds":[13],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.2765957446808511,"currentLine":13,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.2978723404255319,"currentLine":14,"totalLines":47,"completedSentenceIds":[14],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.2978723404255319,"currentLine":14,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.3191489361702128,"currentLine":15,"totalLines":47,"completedSentenceIds":[15],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.3191489361702128,"currentLine":15,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"merrin","progress":0.3404255319148936,"currentLine":16,"totalLines":47,"completedSentenceIds":[16],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.3404255319148936,"currentLine":16,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.3404255319148936,"currentLine":16,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"oduvan","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"completedSentenceIds":[17],"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":2,"characterId":"narrator","progress":0.3617021276595745,"currentLine":17,"totalLines":47,"runDone":0,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_failed","chapterId":2,"errorReason":"The GPU ran out of video memory (VRAM) mid-render — too many models were resident at once.","errorCode":"vram-spill","remediation":"Unload any models you are not generating with (the analyzer Ollama, or a second voice engine) from the model pills, then retry. On an 8 GB card keep only one heavy voice engine loaded.","runDone":0,"runTotal":2,"runInProgress":0}
+
+data: {"type":"idle"}
+

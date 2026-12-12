@@ -21,7 +21,6 @@ import { fileURLToPath } from 'node:url';
 
 import { getAppVersion } from '../app-version.js';
 import { anyJobInFlight } from '../upgrade/busy-probe.js';
-// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { validateUpgradeZip } from '../upgrade/zip-validate.js';
 import { applyUpgrade, createApplySteps } from '../upgrade/apply.js';

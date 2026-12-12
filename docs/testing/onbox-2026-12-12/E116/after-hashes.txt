@@ -1,0 +1,10 @@
+== The Lost Art of World Domination
+audio files: 7
+cast.json A492D55DF1A3CCF2BED5E2D0F764FC463414799BC455C1DFB4027B1D6D4F2A42
+state.json F8FA9962FF84D28D7041293CDBE8A0A011DD02B1EBF2D0E56FEDE7881024579F
+bookId derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination
+== The Lost Art of World Domination copy
+audio files: 7
+cast.json 906675928B968781C3EA71528D9EF2F575610E6ABE8EBC927AF91F53CC63730A
+state.json 998BA0D37EABC673C4DA27620F248115A0979D12004B8B05984C4D0DF590E8FE
+bookId derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy

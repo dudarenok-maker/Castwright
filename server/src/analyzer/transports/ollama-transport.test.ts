@@ -94,7 +94,7 @@ describe('OllamaTransport (#3084 wave 1)', () => {
     );
     const onEvalTiming = vi.fn();
     const r = await new OllamaTransport({ url: 'http://localhost:11434', model: 'qwen3.5:9b' }).send(req({ call: { onEvalTiming } }));
-    expect(r).toEqual({ text: '{"a":', reasoningSeen: false, finish: 'length', finishReason: 'length', receivedBytes: 5 });
+    expect(r).toEqual({ text: '{"a":', reasoningSeen: false, finish: 'length', finishReason: 'length', receivedBytes: 5, usage: { inputTokens: 1, outputTokens: 5 } });
     expect(splitMock).not.toHaveBeenCalled();
     expect(onEvalTiming).not.toHaveBeenCalled();
     expect(conc.analyzerConcurrency.inFlight).toBe(0);
@@ -106,5 +106,49 @@ describe('OllamaTransport (#3084 wave 1)', () => {
     const r = await new OllamaTransport({ url: 'http://localhost:11434', model: 'qwen3.5:9b' }).send(req());
     expect(r).toMatchObject({ text: '', finish: 'length', receivedBytes: 0 });
     expect(splitMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('OllamaTransport usage (#2366)', () => {
+  const counts = { eval_count: 42, eval_duration: 1, prompt_eval_count: 17, prompt_eval_duration: 1, load_duration: 0 };
+  const run = async (lines: object[]) => {
+    const { OllamaTransport } = await import('./ollama-transport.js');
+    fetchMock.mockResolvedValueOnce(ndjson(lines));
+    return new OllamaTransport({ url: 'http://localhost:11434', model: 'qwen3.5:9b' }).send(req());
+  };
+
+  it('an empty-text length stream reports usage from the done line', async () => {
+    const r = await run([{ message: { content: '' }, done: true, done_reason: 'length', ...counts }]);
+    expect(r.finish).toBe('length');
+    expect(r.usage).toEqual({ inputTokens: 17, outputTokens: 42 });
+    expect(r.usage).not.toHaveProperty('reasoningTokens');
+  });
+
+  it('a length stream with text reports usage', async () => {
+    const r = await run([{ message: { content: '{"a":' }, done: false }, { message: { content: '' }, done: true, done_reason: 'length', ...counts }]);
+    expect(r.usage).toEqual({ inputTokens: 17, outputTokens: 42 });
+    expect(r.usage).not.toHaveProperty('reasoningTokens');
+  });
+
+  it('a clean stop stream reports usage', async () => {
+    const r = await run([{ message: { content: '{"a":1}' }, done: false }, { message: { content: '' }, done: true, done_reason: 'stop', ...counts }]);
+    expect(r.finish).toBe('stop');
+    expect(r.usage).toEqual({ inputTokens: 17, outputTokens: 42 });
+    expect(r.usage).not.toHaveProperty('reasoningTokens');
+  });
+
+  it('a done line without counts returns no usage', async () => {
+    const r = await run(OK_LINES);
+    expect('usage' in r).toBe(false);
+  });
+
+  it('thinking chunks with counts still set reasoningSeen and report no reasoningTokens', async () => {
+    const r = await run([
+      { message: { content: '', thinking: 'hmm' }, done: false },
+      { message: { content: '{"a":1}' }, done: false },
+      { message: { content: '' }, done: true, done_reason: 'stop', ...counts },
+    ]);
+    expect(r.reasoningSeen).toBe(true);
+    expect(r.usage).toEqual({ inputTokens: 17, outputTokens: 42 });
   });
 });

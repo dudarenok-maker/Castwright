@@ -15,6 +15,8 @@ import {
   ScriptReviewOp,
   ScriptReviewOutput,
   escalationSchema,
+  stage2UnitsSchema,
+  stage2UnitsGrammarSchema,
 } from './schemas.js';
 
 /* The Ollama analyzer (server/src/analyzer/ollama.ts) feeds these per-stage
@@ -495,5 +497,58 @@ describe('escalationSchema (srv-59 Task 9) — inner assignment tolerance', () =
 
   it('still rejects an unknown key on the OUTER envelope (.strict preserved there)', () => {
     expect(() => escalationSchema.parse({ assignments: [], bogus: 1 })).toThrow();
+  });
+});
+
+describe('stage-2 units schemas (#2366)', () => {
+  const accepted: Array<[string, unknown]> = [
+    ['a 2-element entry', { u: [['Leave', 'oduvan']] }],
+    ['a 3-element entry', { u: [['Leave', 'oduvan', { e: 'angry', c: 0.6 }]] }],
+    [
+      'a split',
+      { u: [['The', 'narrator', { split: { start: 'twice', who: 'x', e: 'angry', c: 0.5 } }]] },
+    ],
+    ['an empty echo', { u: [['', 'oduvan']] }],
+    ['no entries', { u: [] }],
+  ];
+  const rejected: Array<[string, unknown]> = [
+    ['a 1-element entry', { u: [['Leave']] }],
+    ['a 4-element entry', { u: [['Leave', 'oduvan', {}, 'x']] }],
+    ['a number in position 0', { u: [[1, 'oduvan']] }],
+    ['a number in position 1', { u: [['Leave', 1]] }],
+    ['an extras key text', { u: [['Leave', 'oduvan', { text: 'x' }]] }],
+    ['an extras key chapterId', { u: [['Leave', 'oduvan', { chapterId: 1 }]] }],
+    ['an extras key w', { u: [['Leave', 'oduvan', { w: 'x' }]] }],
+    [
+      'an unknown split key',
+      { u: [['Leave', 'oduvan', { split: { start: 'a', who: 'b', w: 'c' } }]] },
+    ],
+  ];
+
+  it.each(accepted)('both schemas accept %s', (_name, reply) => {
+    expect(stage2UnitsSchema.safeParse(reply).success).toBe(true);
+    expect(stage2UnitsGrammarSchema.safeParse(reply).success).toBe(true);
+  });
+
+  it.each(rejected)('the strict schema rejects %s', (_name, reply) => {
+    expect(stage2UnitsSchema.safeParse(reply).success).toBe(false);
+  });
+
+  it('sends no minLength in the strict draft-07 JSON', () => {
+    const keys = allKeys(z.toJSONSchema(stage2UnitsSchema, JSON_SCHEMA_OPTS));
+    expect(keys.has('minLength')).toBe(false);
+  });
+
+  it('sends a grammar with one items schema, never a tuple', () => {
+    const json = z.toJSONSchema(stage2UnitsGrammarSchema, JSON_SCHEMA_OPTS) as unknown as {
+      properties: { u: { items: { items: unknown; minItems: number; maxItems: number } } };
+    };
+    const entry = json.properties.u.items;
+    expect(Array.isArray(entry.items)).toBe(false);
+    expect(entry.items).toHaveProperty('anyOf');
+    expect(entry).toMatchObject({ minItems: 2, maxItems: 3 });
+    const keys = allKeys(json);
+    expect(keys.has('additionalItems')).toBe(false);
+    expect(keys.has('prefixItems')).toBe(false);
   });
 });
