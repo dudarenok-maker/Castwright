@@ -339,6 +339,84 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     expect(fired()).toBe(false);
   });
 
+  /* #5552 pass 2: a move whose path claim is granted in the microtask gap between the count's settle
+     check and its `before` read enters `trackMove` (epoch +1, inFlight 1) before `before` is taken, so
+     `before` is `{E+1, 1}`. If its rename lands during the count, `after` is `{E+1, 0}`: an attempt that
+     checks only the end would accept it, missing a twin moved from a folder not yet counted into one
+     already counted. The delay between starting the move and the call is not pinned to one microtask
+     count: every delay in the range refuses (some land the claim in the gap, the rest before or after it). */
+  it.each(Array.from({ length: 10 }, (_, i) => i))(
+    'P5b. a move already in flight when a count attempt starts, landing during it (start delay %i microtasks): refused, never accepted',
+    async (delay) => {
+      const t = threeBooks(false, false);
+      seed(t.a1, 'S', 'P', 'p-book', true, true);
+      seed(t.a1, 'X', 'Q', 'q-book', true, true);
+      const [s0, s1] = listed(at(t.a1));
+      const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
+      const a3 = 'Au4';
+      const t2 = seed(a3, 'S', 'T', 'dup-twin', true, true);
+      seed(a3, 'S', 'Q', 'q2-book', true, true);
+      const moved = at(t.a1, s1, 'T');
+
+      /* Hold T2's book-op handle and its state-json lock: the move parks inside `trackMove`. */
+      let releaseOp!: () => void;
+      const opGate = new Promise<void>((resolve) => {
+        releaseOp = resolve;
+      });
+      let handle: Parameters<typeof bookOp.moveBookFolder>[0] | undefined;
+      const holdingOp = bookOp.withBookOp(
+        'dup-twin',
+        async (b) => {
+          handle = b;
+          await opGate;
+        },
+        { hintDir: t2 },
+      );
+      await vi.waitFor(() => expect(handle).toBeDefined());
+      let releaseLock!: () => void;
+      const lockGate = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      const holding = fileLock.withStateJsonLock(paths.stateJsonPath(t2), () => lockGate);
+
+      const moving = bookOp.moveBookFolder(handle!, moved, (f) => ({ ...f, author: t.a1, series: s1, title: 'T' }));
+      moving.catch(() => undefined);
+      for (let i = 0; i < delay; i++) await Promise.resolve();
+
+      /* Mid-count: the lock frees and the rename lands, into a folder already counted. */
+      listHooks.push({
+        path: at(t.a2),
+        nth: 1,
+        seen: 0,
+        fn: async () => {
+          releaseLock();
+          await holding;
+          await moving.catch(() => undefined);
+          releaseOp();
+          await holdingOp;
+        },
+      });
+      /* The walk's read of the second author's first series' book: T1 goes, T2 takes its folder. */
+      onRead(at(t.a1, s0, 'P'), 1, async () => {
+        rmSync(t1, { recursive: true, force: true });
+        await moveBook('dup-twin', moved, [t.a0, 'S', 'T'])();
+      });
+
+      const budget = relist.relistSettleBudget.ms;
+      relist.relistSettleBudget.ms = 60;
+      try {
+        await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+      } finally {
+        relist.relistSettleBudget.ms = budget;
+        releaseLock();
+        await holding;
+        await moving.catch(() => undefined);
+        releaseOp();
+        await holdingOp;
+      }
+    },
+  );
+
   it('P4b. a twin already in the known-duplicate set: any epoch rise refuses', async () => {
     const t = threeBooks(false, false);
     const solo = seed(t.a1, 'S', 'T', 'dup-solo', true, true);

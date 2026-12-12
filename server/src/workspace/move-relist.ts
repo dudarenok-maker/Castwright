@@ -124,7 +124,7 @@ export async function markDuplicateBookIds(track: WalkTrack): Promise<void> {
     const before = bookMoveState();
     const { holders, uncertain } = await countBookIdHolders();
     const after = bookMoveState();
-    if (after.epoch === before.epoch && after.inFlight === 0) {
+    if (before.inFlight === 0 && after.epoch === before.epoch && after.inFlight === 0) {
       track.countUncertain = uncertain;
       for (const [id, n] of holders) if (n > 1 || isKnownDuplicateBookId(id)) track.duplicated.add(id);
       return;
