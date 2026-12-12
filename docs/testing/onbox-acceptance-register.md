@@ -559,6 +559,13 @@ the context: a context shift, an early stop, or an error.
   annotate-emotion over a chapter sized for the primary: the chapter fails with the input-too-large
   copy (or, for an escalation window, the skip warning is logged), and the target's own log shows
   no request for it.
+**Re-run owed** after the output-aware guard for small targets ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625)); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:
+
+1. **Endpoint → Ollama on a 16k target.** `qwen3.5:4b`, `num_ctx` 16384, `analyzer.stage1.chunkCharBudget` 48000. Expect stage-2 chunks to reach the target at ≤ 6192 chars, fewer or no `done_reason: length` at `prompt_eval_count + eval_count == 16384`, and a run that does not end `analyzer-truncated`. A slower run is expected and accepted; a looping model may still truncate: record it, do not fail the guard for that.
+2. **Ollama → llama.cpp** with the endpoint started at `-c 16384`: expect the attribution to complete.
+
+**Proven so far:** the refusal (third bullet): a chunk that cannot be split further fails with the input-too-large copy and the target's log shows no request for it (`A117.md`, 2026-12-11).
+
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
 
 ### A114 · Revisions server ownership (plan [286](../features/286-revisions-client-cutover.md), [Castwright#3400](https://github.com/dudarenok-maker/Castwright/issues/3400)/[#3397](https://github.com/dudarenok-maker/Castwright/issues/3397)) · **GPU box, real sidecar, a real rendered book**
