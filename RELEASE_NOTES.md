@@ -19,6 +19,7 @@
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **A wrong phone clock no longer stops your listening time from syncing.** If your phone once guessed a date far in the past, the days around it never reached your desktop; now only a day that could never be valid (before 2020, or more than 24 hours) is left out. A day the desktop merely refuses for now, such as one its own clock thinks is in the future, stays queued and is sent again on the next sync.
 - **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
+- **More kinds of malformed book no longer make the import crawl.** A book file with a long run of broken markup in a chapter heading, in a decorative first letter's spacer, in a script, style or body tag, or a long stretch of spaces could stall the import for seconds; those now take a few milliseconds, and the text comes out exactly as before. One odd case is still slow: script or style tags rebuilt inside each other, over and over, can cost about a second on a very large chapter.
 
 **Upgrading**
 
