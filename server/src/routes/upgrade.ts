@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 import { getAppVersion } from '../app-version.js';
 import { anyJobInFlight } from '../upgrade/busy-probe.js';
+// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
+import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { validateUpgradeZip } from '../upgrade/zip-validate.js';
 import { applyUpgrade, createApplySteps } from '../upgrade/apply.js';
 import { resolveUpgradePaths, type UpgradePaths } from '../upgrade/paths.js';
@@ -100,9 +102,11 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
   const p = paths();
   const busy = anyJobInFlight();
   const { errorLan, ...state } = readState(p);
-  /* #5773 — nothing else ever leaves 'restarting': once the running version is the
-     candidate the restart succeeded, so record idle. A different version means the
-     old server is still shutting down (or the boot failed): leave it alone. */
+  /* #5773 — a successful restart never wrote anything back, so 'restarting' stuck.
+     Once the running version is the candidate, record idle. A different version means
+     the old server is still shutting down: leave it alone. The restarter's rollback
+     writes 'error' (not 'restarting'), and a same-version apply clears to idle here
+     before the old server exits — idle is the end state either way. */
   if (state.phase === 'restarting' && state.candidateVersion === getAppVersion()) {
     tryWriteState(p, { phase: 'idle' });
     return res.json({ phase: 'idle', busy: busy.busy, busyReason: busy.busy ? busy : undefined });
@@ -127,7 +131,10 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'No zip uploaded (field name must be "zip").' });
     }
     try {
-      const v = await validateUpgradeZip(p.stagedZip, getAppVersion());
+      // Hash the overlay for this venv's profile so the hint matches apply's gate.
+      const v = await validateUpgradeZip(p.stagedZip, getAppVersion(), {
+        profile: readStamp(p.venvDir)?.profile ?? null,
+      });
       if (!v.ok) {
         rmSync(p.stagedZip, { force: true });
         writeState(p, { phase: 'idle' });

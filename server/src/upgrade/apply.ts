@@ -164,10 +164,13 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     }
 
     phase = 'pip-install';
-    if (ctx.reqHash && ctx.reqHash !== steps.readReqHash()) {
+    /* Compare required.reqHash (this box's EFFECTIVE profile overlay), not ctx.reqHash:
+       the zip reader only hashes the nvidia overlay, so on a cpu/amd venv that value
+       never matches the stamp and never sees a cpu.txt / amd-rocm.txt-only change. */
+    if (required.reqHash && required.reqHash !== steps.readReqHash()) {
       log('[upgrade] requirements.txt changed — pip install into shared venv');
       await steps.pipInstall(releaseDir);
-      steps.writeReqHash(ctx.reqHash);
+      steps.writeReqHash(required.reqHash);
       pipRan = true;
     }
   } catch (err) {

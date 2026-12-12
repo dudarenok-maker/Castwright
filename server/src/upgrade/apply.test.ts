@@ -52,7 +52,7 @@ describe('applyUpgrade', () => {
     expect(steps.extract).toHaveBeenCalledOnce();
     expect(steps.npmCi).toHaveBeenCalledOnce();
     expect(steps.pipInstall).toHaveBeenCalledOnce(); // hash-new != hash-old
-    expect(steps.writeReqHash).toHaveBeenCalledWith('hash-new');
+    expect(steps.writeReqHash).toHaveBeenCalledWith('req-hash');
     expect(steps.flipPointer).toHaveBeenCalledWith('/install', '1.6.0');
     expect(steps.spawnRestarter).toHaveBeenCalledWith({
       installRoot: '/install',
@@ -63,8 +63,11 @@ describe('applyUpgrade', () => {
   });
 
   it('skips pip when the requirements hash is unchanged', async () => {
-    const steps = fakeSteps({ readReqHash: vi.fn(() => 'same') });
-    const res = await applyUpgrade(ctx({ reqHash: 'same' }), steps);
+    const steps = fakeSteps({
+      readReqHash: vi.fn(() => 'same'),
+      resolveRequired: vi.fn(() => ({ pythonTag: 'cp312', profile: 'nvidia', reqHash: 'same' })),
+    });
+    const res = await applyUpgrade(ctx(), steps);
     expect(res.ok).toBe(true);
     expect(steps.pipInstall).not.toHaveBeenCalled();
     expect(res.pipRan).toBe(false);
@@ -134,6 +137,35 @@ describe('applyUpgrade', () => {
     expect(res.ok).toBe(true);
     expect(steps.pipInstall).toHaveBeenCalled();
     expect(steps.flipPointer).toHaveBeenCalled();
+  });
+
+  describe.each(['cpu', 'amd'])('%s venv requirements gate (#5773)', (profile) => {
+    const required = (reqHash: string) => ({ pythonTag: 'cp312', profile, reqHash });
+
+    it('skips pip when the stamp matches this profile overlay hash, despite a different nvidia ctx.reqHash', async () => {
+      const steps = fakeSteps({
+        readStamp: vi.fn(() => ({ pythonTag: 'cp312', profile, reqHash: 'own-hash' })),
+        resolveRequired: vi.fn(() => required('own-hash')),
+        readReqHash: vi.fn(() => 'own-hash'), // the real step falls back to the stamp
+      });
+      const res = await applyUpgrade(ctx({ reqHash: 'nvidia-hash' }), steps);
+      expect(res.ok).toBe(true);
+      expect(res.pipRan).toBe(false);
+      expect(steps.pipInstall).not.toHaveBeenCalled();
+    });
+
+    it('pips when only this profile overlay changed, and records that hash (not the nvidia one)', async () => {
+      const steps = fakeSteps({
+        readStamp: vi.fn(() => ({ pythonTag: 'cp312', profile, reqHash: 'own-old' })),
+        resolveRequired: vi.fn(() => required('own-new')),
+        readReqHash: vi.fn(() => 'own-old'),
+      });
+      // ctx.reqHash (nvidia overlay) is unchanged between releases: the old gate skipped pip here.
+      const res = await applyUpgrade(ctx({ reqHash: 'nvidia-hash' }), steps);
+      expect(res.pipRan).toBe(true);
+      expect(steps.pipInstall).toHaveBeenCalledOnce();
+      expect(steps.writeReqHash).toHaveBeenCalledWith('own-new');
+    });
   });
 
   it('treats a missing stamp (old v1.7.0 venv) as needs-reinstall', async () => {
