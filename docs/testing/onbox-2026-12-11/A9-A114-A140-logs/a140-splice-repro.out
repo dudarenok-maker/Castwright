@@ -1,0 +1,8 @@
+data: {"type":"splice_start","chapterId":3,"mode":"rerecord","characterId":"tam-hollis"}
+
+data: {"type":"progress","chapterId":3,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"chapter_assembling","chapterId":3,"progress":0.99}
+
+data: {"type":"splice_complete","chapterId":3,"characterId":"tam-hollis","mode":"rerecord","durationSec":3.44,"segmentCount":42,"hasPreviousAudio":true,"reviewOutcome":"recorded"}
+

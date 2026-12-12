@@ -1,0 +1,7 @@
+== A140 splice1 B take (Tam x9, CH04) 08:21:46 04-chapter-two-the-pour
+  md5 582b2fca9d1159b1cfe468ea986e0cde  bytes 10995856
+  ffprobe duration 787.142667
+  file-decode 'ffmpeg -v error -i <f> -f null -' lines=0 first=''
+  pipe-decode pcm_bytes=37781504 sec=787.115
+  segments.json durationSec 787.0399166666666 n 228 zeroLen 0 monotonic true first 1.5-3.82 last 786.01075-786.97075 takeId ehisale2jbqnu5s6
+[{"id":"revision:4:ehisale2jbqnu5s6","old":"13:04","new":"13:07","playable":true}]

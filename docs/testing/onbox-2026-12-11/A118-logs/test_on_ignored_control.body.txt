@@ -1,0 +1,1 @@
+{"serverUrl":"http://127.0.0.1:18392/v1","testedAt":"2026-12-11T08:41:58.676Z","control":{"ok":true},"structuredOutput":{"schema":{"on":"ignored"}},"reasoning":{"on":"accepted"},"verdictTestedAt":{"reasoning":{"on":"2026-12-11T08:41:58.676Z"},"structuredOutput":{"schema":{"on":"2026-12-11T08:41:58.676Z"}}}}

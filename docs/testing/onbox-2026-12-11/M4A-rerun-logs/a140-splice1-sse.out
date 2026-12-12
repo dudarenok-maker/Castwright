@@ -1,0 +1,27 @@
+# 2026-12-11T21:16:59.435Z POST http://127.0.0.1:8160/api/books/castwright__standalones__the-coalfall-commission/chapters/4/splice {"mode":"rerecord","characterId":"tam-hollis","modelKey":"qwen3-tts-0.6b"} -> HTTP 200
+data: {"type":"splice_start","chapterId":4,"mode":"rerecord","characterId":"tam-hollis"}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"progress","chapterId":4,"characterId":"tam-hollis","progress":0.5}
+
+data: {"type":"chapter_assembling","chapterId":4,"progress":0.99}
+
+data: {"type":"splice_complete","chapterId":4,"characterId":"tam-hollis","mode":"rerecord","durationSec":787.0399166666666,"segmentCount":228,"hasPreviousAudio":true,"reviewOutcome":"recorded"}
+
+
+# end 2026-12-11T21:21:23.543Z (264.2 s)

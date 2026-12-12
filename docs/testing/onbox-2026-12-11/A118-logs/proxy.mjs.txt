@@ -1,0 +1,76 @@
+// Logging pass-through between the Castwright server and the probe llama-swap instance.
+// For every POST /v1/chat/completions it records the request fields that matter, then
+// counts the streamed delta kinds. usage: node proxy.mjs <listenPort> <upstreamPort> <outDir>
+import http from 'node:http';
+import { appendFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+
+const [listen, upstream, out] = process.argv.slice(2);
+mkdirSync(`${out}/streams`, { recursive: true });
+let n = readdirSync(`${out}/streams`).length; // keep ids unique across a proxy restart
+const log = (o) => appendFileSync(`${out}/proxy.jsonl`, JSON.stringify(o) + '\n');
+
+http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    let body = Buffer.concat(chunks);
+    const isChat = req.method === 'POST' && req.url.includes('/chat/completions');
+    const id = isChat ? ++n : 0;
+    const started = Date.now();
+    let sent;
+    if (isChat) {
+      const j = JSON.parse(body.toString('utf8'));
+      sent = {
+        id, at: new Date().toISOString(), model: j.model,
+        reasoning_effort: j.reasoning_effort ?? '(absent)',
+        chat_template_kwargs: j.chat_template_kwargs ?? '(absent)',
+        response_format: j.response_format ? j.response_format.type : '(absent)',
+        schema_name: j.response_format?.json_schema?.name,
+        max_tokens: j.max_tokens, temperature: j.temperature,
+        system_head: String(j.messages?.[0]?.content ?? '').slice(0, 80),
+        user_chars: JSON.stringify(j.messages ?? []).length,
+      };
+      // CONTROL ONLY: while <out>/strip-schema exists, drop response_format before forwarding,
+      // standing in for a server that accepts the field and ignores it.
+      if (existsSync(`${out}/strip-schema`) && j.response_format) {
+        delete j.response_format;
+        body = Buffer.from(JSON.stringify(j), 'utf8');
+        sent.stripped_response_format = true;
+        req.headers['content-length'] = String(body.length); // else upstream waits for the longer original body
+      }
+      log({ kind: 'request', ...sent });
+    }
+    const up = http.request({ host: '127.0.0.1', port: Number(upstream), method: req.method, path: req.url, headers: { ...req.headers, host: `127.0.0.1:${upstream}` } }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      let buf = '', raw = '';
+      const c = { reasoningDeltas: 0, contentDeltas: 0, reasoningChars: 0, contentChars: 0, firstReasoningMs: null, firstContentMs: null, finish: null, usage: null };
+      let text = '';
+      r.on('data', (d) => {
+        res.write(d);
+        if (!isChat) return;
+        const s = d.toString('utf8'); raw += s; buf += s;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+          let e; try { e = JSON.parse(line.slice(5)); } catch { continue; }
+          const delta = e.choices?.[0]?.delta;
+          if (delta?.reasoning_content) { c.reasoningDeltas++; c.reasoningChars += delta.reasoning_content.length; c.firstReasoningMs ??= Date.now() - started; }
+          if (delta?.content) { c.contentDeltas++; c.contentChars += delta.content.length; text += delta.content; c.firstContentMs ??= Date.now() - started; }
+          if (e.choices?.[0]?.finish_reason) c.finish = e.choices[0].finish_reason;
+          if (e.usage) c.usage = e.usage;
+        }
+      });
+      const done = (how) => {
+        if (!isChat) return;
+        writeFileSync(`${out}/streams/${String(id).padStart(3, '0')}.sse`, raw);
+        log({ kind: 'response', id, how, status: r.statusCode, ms: Date.now() - started, ...c, thinkTagInContent: text.includes('<think>') || text.includes('</think>'), contentHead: text.slice(0, 200), errorBody: r.statusCode >= 400 ? raw.slice(0, 500) : undefined });
+      };
+      r.on('end', () => { res.end(); done('end'); });
+      r.on('aborted', () => { res.destroy(); done('aborted'); });
+    });
+    up.on('error', (e) => { log({ kind: 'error', id, error: String(e) }); res.destroy(); });
+    res.on('close', () => { if (!res.writableEnded) up.destroy(); });
+    up.end(body);
+  });
+}).listen(Number(listen), '127.0.0.1', () => console.log(`proxy ${listen} -> ${upstream}`));

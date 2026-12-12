@@ -191,12 +191,11 @@ export function tagMarkdownEmphasis(text: string): string {
    (`version.ts`); below 3 the output is exactly the pre-#5563 one. */
 export function tagHtmlEmphasis(html: string, extractorVersion: number): string {
   if (extractorVersion < 3) {
-    return html.replace(
-      /<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
-      (_m, _tag, body: string) => (body.trim() ? `[emphatic] ${body}` : body),
+    return replaceEmphasis(html, EMPHASIS_FLAVOUR_V1, (_lead, body) =>
+      body.trim() ? `[emphatic] ${body}` : body,
     );
   }
-  return html.replace(HTML_EMPHASIS_RE, (_m, lead: string | undefined, _tag, body: string) => {
+  return replaceEmphasis(html, EMPHASIS_FLAVOUR_V3, (lead: string | undefined, body: string) => {
     const head = lead ?? '';
     if (!body.trim()) return head + body;
     // No word glued to the element's opening: the tag leads the body as before.
@@ -211,7 +210,13 @@ export function tagHtmlEmphasis(html: string, extractorVersion: number): string 
     const punct = EMPHASIS_LEADING_PUNCT_RE.exec(body);
     if (punct) {
       const rest = body.slice(punct[0].length);
-      if (!/[\p{L}\p{N}]/u.test(rest.replace(/<[^>]*>/g, ''))) return head + body;
+      // A `<` after the last `>` cannot open a tag, so only the part up to it is
+      // scanned: a long unterminated `<` run would otherwise cost one full scan
+      // per `<` (#5662).
+      const lastGt = rest.lastIndexOf('>');
+      const visible =
+        lastGt < 0 ? rest : rest.slice(0, lastGt + 1).replace(/<[^>]*>/g, '') + rest.slice(lastGt + 1);
+      if (!/[\p{L}\p{N}]/u.test(visible)) return head + body;
       return `${head}${punct[0]}[emphatic] ${rest}`;
     }
     return `${head}[emphatic] ${body}`;
@@ -220,19 +225,171 @@ export function tagHtmlEmphasis(html: string, extractorVersion: number): string 
 
 /* An apostrophe as the source spells it: literal, or an entity (tagHtmlEmphasis
    runs before entity decoding). */
-const APOS = "(?:['\\u2019]|&(?:rsquo|apos|#0*39|#0*8217|#x0*2019);)";
+export const APOS = "(?:['\\u2019]|&(?:rsquo|apos|#0*39|#0*8217|#x0*2019);)";
 const HTML_EMPHASIS_BODY_JOIN_RE = new RegExp(`^${APOS}?[\\p{L}\\p{M}\\p{N}]`, 'iu');
 
-/* Group 1 = a word (letters, digits, inner apostrophes: `it’s`, `O'Brien`,
-   `10`) plus inline closers such as `</span>`, butted against the element's
-   opening; group 2 = the tag name, group 3 = the body. Block tags (`</p>`,
-   `</div>`, `<br>`, ...) are not in the inline list, so a word never rejoins
-   across a block boundary. The head may not start after a letter or after
-   `letter + apostrophe` (a lookbehind, so a long `a'a'a'...` chain is scanned
-   once from its first letter, not once per letter: no quadratic backtracking). */
-const HTML_EMPHASIS_RE = new RegExp(
-  `((?<![\\p{L}\\p{M}\\p{N}]|[\\p{L}\\p{M}\\p{N}]${APOS})[\\p{L}\\p{M}\\p{N}]+(?:${APOS}[\\p{L}\\p{M}\\p{N}]+)*(?:<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b[^>]*>)*)?<(em|i|strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\2\\s*>`,
-  'giu',
-);
+/* The element matcher, driven by hand (#5662). It finds exactly what this
+   expression did, with the same text in each capture, but never rescans:
+
+     ((?<![L]|[L]APOS)[L]+(?:APOS[L]+)*(?:<\/?(?:span|a|small|abbr|sup|sub|u|font|big)\b[^>]*>)*)?
+       <(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\2\s*>            ([L] = [\p{L}\p{M}\p{N}])
+
+   Group 1 = a word (letters, digits, inner apostrophes: `it’s`, `O'Brien`, `10`)
+   plus inline closers such as `</span>`, butted against the element's opening;
+   group 2 = the tag name, group 3 = the body. Block tags (`</p>`, `</div>`,
+   `<br>`, ...) are not in the inline list, so a word never rejoins across a
+   block boundary. The head may not start after a letter or after `letter +
+   apostrophe` (a lookbehind, so a long `a'a'a'...` chain is scanned once from its
+   first letter, not once per letter). Version < 3 is the same expression without
+   group 1, without `u`, and with `\1`: no word rejoining.
+
+   Why the expression itself was not kept: `[^>]*` ends a tag at the next `>`
+   even across a `<`, so every unterminated `<i<i<i...` (or `<i>x<i>x...` with no
+   closer, or a word-glued `<span ` run) re-scanned to the end of the text from
+   each `<`, 1-7 s at 40k characters. Hand-driven, these facts make it linear:
+   - a tag ends at the next `>`, which a sorted index of every `>` answers in
+     O(log n) however many `<` share it;
+   - an opener whose body has no closer after it fails, and so does every later
+     opener of the same tag (its `>` is no earlier), so that tag is dead from there on;
+   - a run of inline closers ends at the same place whichever of its words is
+     the start, so each end is remembered (`chainMemo`). */
+const WORD_CHAR = '[\\p{L}\\p{M}\\p{N}]';
+const WORD_RE = `(?<!${WORD_CHAR}|${WORD_CHAR}${APOS})${WORD_CHAR}+(?:${APOS}${WORD_CHAR}+)*`;
+const EMPHASIS_OPEN = '<(em|i|strong|b)\\b';
+const INLINE_CLOSER_OPEN = '<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b';
+const EMPHASIS_NAMES = ['em', 'i', 'strong', 'b'];
+
+interface EmphasisFlavour {
+  /** next start worth trying: an opener, or (v3) a word that ends at a `<` */
+  candidate: RegExp;
+  /** an opener exactly at lastIndex */
+  opener: RegExp;
+  /** an inline closer's `<name` exactly at lastIndex (v3 only) */
+  inlineCloser: RegExp;
+  /** per emphasis tag: the first `</tag\s*>` from lastIndex */
+  closers: RegExp[];
+}
+
+function emphasisFlavour(flags: string, withHead: boolean): EmphasisFlavour {
+  return {
+    candidate: new RegExp(
+      withHead ? `${WORD_RE}(?=<)|${EMPHASIS_OPEN}` : EMPHASIS_OPEN,
+      `g${flags}`,
+    ),
+    opener: new RegExp(EMPHASIS_OPEN, `y${flags}`),
+    inlineCloser: new RegExp(INLINE_CLOSER_OPEN, `y${flags}`),
+    closers: EMPHASIS_NAMES.map((name) => new RegExp(`<\\/${name}\\s*>`, `g${flags}`)),
+  };
+}
+const EMPHASIS_FLAVOUR_V1 = emphasisFlavour('i', false);
+const EMPHASIS_FLAVOUR_V3 = emphasisFlavour('iu', true);
+
+/* Which of EMPHASIS_NAMES a matched `(em|i|strong|b)` is (case-insensitively;
+   with `u` the `s` of `strong` also matches U+017F). */
+function emphasisKind(name: string): number {
+  const c = name[0].toLowerCase();
+  return c === 'e' ? 0 : c === 'i' ? 1 : c === 'b' ? 3 : 2;
+}
+
+function replaceEmphasis(
+  html: string,
+  fl: EmphasisFlavour,
+  render: (lead: string | undefined, body: string) => string,
+): string {
+  // Sorted positions of every `>` (built on first use); nextGt(pos) = the first
+  // at or after pos, or -1.
+  let gts: number[] | null = null;
+  const nextGt = (pos: number): number => {
+    if (!gts) {
+      gts = [];
+      for (let i = html.indexOf('>'); i >= 0; i = html.indexOf('>', i + 1)) gts.push(i);
+    }
+    let lo = 0;
+    let hi = gts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (gts[mid] < pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < gts.length ? gts[lo] : -1;
+  };
+  // chainMemo: position of a closer tag's `>` -> where the closer run after it ends.
+  const chainMemo = new Map<number, number>();
+  const chainEnd = (from: number): number => {
+    const path: number[] = [];
+    let cur = from;
+    let end = -1;
+    for (;;) {
+      fl.inlineCloser.lastIndex = cur;
+      if (!fl.inlineCloser.test(html)) {
+        end = cur;
+        break;
+      }
+      const gt = nextGt(cur);
+      if (gt < 0) {
+        end = cur;
+        break;
+      }
+      const known = chainMemo.get(gt);
+      if (known !== undefined) {
+        end = known;
+        break;
+      }
+      path.push(gt);
+      cur = gt + 1;
+    }
+    for (const gt of path) chainMemo.set(gt, end);
+    return end;
+  };
+
+  /* Per tag, the first opener position known to fail; it and every later opener
+     fail. Marks can arrive out of position order (a word's closer run reaches ahead
+     to an opener, then an earlier opener inside that run's attributes is tried);
+     that stays correct because an opener at or past the mark is skipped before it
+     can write, so every write only lowers the mark, and a later opener's `>` is
+     never earlier than an earlier opener's. */
+  const deadFrom = [Infinity, Infinity, Infinity, Infinity];
+  let out = '';
+  let copied = 0;
+  let pos = 0;
+  for (;;) {
+    fl.candidate.lastIndex = pos;
+    const cand = fl.candidate.exec(html);
+    if (!cand) break;
+    const start = cand.index;
+    let openAt = start;
+    let name = cand[1];
+    if (name === undefined) {
+      // A word butted against `<`: valid only if its closer run ends on an opener.
+      openAt = chainEnd(start + cand[0].length);
+      fl.opener.lastIndex = openAt;
+      const opened = fl.opener.exec(html);
+      if (opened) name = opened[1];
+    }
+    const kind = name === undefined ? -1 : emphasisKind(name);
+    if (kind < 0 || openAt >= deadFrom[kind]) {
+      // Step over a whole astral character: V8 moves a unicode-mode `lastIndex`
+      // that points inside a surrogate pair back to the pair's start, so `+ 1`
+      // would find the same candidate for ever.
+      pos = start + (html.codePointAt(start)! > 0xffff ? 2 : 1);
+      continue;
+    }
+    const gt = nextGt(openAt);
+    const closer = fl.closers[kind];
+    closer.lastIndex = gt + 1;
+    const closed = gt < 0 ? null : closer.exec(html);
+    if (!closed) {
+      deadFrom[kind] = openAt;
+      // (same astral step as above)
+      pos = start + (html.codePointAt(start)! > 0xffff ? 2 : 1);
+      continue;
+    }
+    const lead = openAt > start ? html.slice(start, openAt) : undefined;
+    out += html.slice(copied, start) + render(lead, html.slice(gt + 1, closed.index));
+    copied = pos = closed.index + closed[0].length;
+  }
+  return copied === 0 ? html : out + html.slice(copied);
+}
+
 const EMPHASIS_LEADING_PUNCT_RE =
   /^(?:<[^>]*>|\s)*[.,?!;:\u201d\u2019\u00bb\u300d\u300f\u2026)\]]+(?:<[^>]*>|\s)*/;

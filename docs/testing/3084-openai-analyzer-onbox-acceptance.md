@@ -12,7 +12,7 @@
 
 ---
 
-## 1. Gemini thinking-window timing on real chapters — register row E110
+## 1. Gemini thinking-window timing on real chapters — register row E110 (discharged 2026-12-11, removed from the register)
 
 **A measurement that gates nothing.** Wave 2 gives a thinking Gemini model a
 thinking window of 120 000 ms (`GEMINI_THINKING_IDLE_TIMEOUT_MS`): every silent
@@ -79,7 +79,9 @@ For each model in turn — `gemini-3.5-flash-lite`, `gemini-3.6-flash`,
 
 `gemma-4-31b-it` — Result: stage 1: 6 attempts, firstChunkMs largest 38185, firstAnswerMs 81381 (one answer), thoughts 75, five none. Stage 2 INCOMPLETE: 12 attempts, firstChunkMs largest 28148, firstAnswerMs 192639 (one answer), thoughts 266, eleven none, one stream idle. Evidence: onbox-batch-3-results/E110/.
 
-Recommendation (keep / lower to … / raise to …, at most 290000): keep (120000). Run 2026-11-29, claude lane (#4933), 4b2b3de8.
+`gemma-4-31b-it` stage 2 (2026-12-11, 19,911-character chapter, defaults) — Result: the run completed (362 sentences). Stage 1: 1 request, firstChunkMs 8729, firstAnswerMs 80609, 108 thought parts. Stage 2: 18 stream-timing lines; firstChunkMs n=16, largest 44339, median 21169.5; firstAnswerMs n=15, largest 272865, median 139172; largest thoughtPartsBeforeAnswer 1186; three firstAnswerMs=none (a 429 attempt, a 503, one stream idle); one `stream idle 45000ms` retry; no thinking-window analyzer-timeout (Gemma is outside the thinking-model rule). Evidence: onbox-2026-12-11/GEMINI-ROWS.md, E110-server.log.txt.
+
+Recommendation (keep / lower to … / raise to …, at most 290000): keep (120000). Run 2026-11-29, claude lane (#4933), 4b2b3de8. The 2026-12-11 Gemma stage-2 measurement does not change it.
 
 Run by / date / SHA: claude lane (#4705) / 2026-11-26 / see commit `docs(docs): on-box B107 result (#4699)` claude lane / 2026-11-26 / main a3a0ff6e
 
@@ -162,7 +164,11 @@ Gemma split — Result: FAIL — bytes=0 MAX_TOKENS reproduced twice at 64, but 
 
 Gemma split (reasoning off) — Result: FAIL — 19,928 chars at 64: both streams that answered showed thoughtPartsBeforeAnswer=1 (empty thought part, bug #4851); no bytes=0 truncation (two truncations, bytes=188 and 187, each followed by a smaller request; section 1/5 logged after the first); no analyzer-reasoning-overflow — NOT PROVEN (no empty truncation occurred; see #4851); chapter not completed (idle stream, then 503). Evidence: onbox-gemini-rerun-results/E111/.
 
-Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs)
+Gemma split (reasoning off), re-run 2026-12-11 — Result: PASS on the criteria as amended (#4851). `analyzerReasoningByEngine.gemini["gemma-4-31b-it"]="off"`, cap 64, 19,911 chars: every answered stream thoughtPartsBeforeAnswer=0 (4 streams); four MAX_TOKENS truncations (bytes 187-188) all carried answer text, so no bytes=0 occurred and the re-split clause was not exercised; no analyzer-reasoning-overflow; chapter not completed (cast pass failed after 3 attempts, section too large), recorded not judged. Evidence: onbox-2026-12-11/GEMINI-ROWS.md, E111-gemma-off64-lines.txt.
+
+Auto uses no more requests than 8192 (2026-12-11) — Result: STILL OWED — not run: gemini-3.6-flash allows 20 requests a day, the Auto run alone took 19 and that day's E114 runs had used 9.
+
+Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs); Claude Sonnet 5.5 (Gemma split re-run) / 2026-12-11 / main 2f696284
 
 > **2026-11-28 — criterion amended (#4851, owner decision, second round):** an
 > empty `thought: true` part no longer counts as reasoning evidence (fixed on
@@ -206,7 +212,7 @@ native context (spec §6, "After measurement").
    - stage-1 and stage-2 section counts (the "section N/M" log lines);
    - the `output truncated` line count;
    - attribution quality (`scripts/measure-attribution.mjs`, as in register
-     row E9).
+     row E9, discharged 2026-12-12 and removed from the register).
 2. **Large context.** Set `analyzer.ollama.numCtx` to the large model's served
    context — no higher than fits the card; record the value and `ollama ps`
    VRAM. Re-run the same three chapters and record the same figures.
@@ -216,13 +222,13 @@ native context (spec §6, "After measurement").
 
 ### Result
 
-Baseline — Result:
+Baseline — Result: 2026-12-12, qwen3.5:4b (native 262144) at num_ctx 32768, 0.7 / 0.3, 5070 Ti 16 GB, chapters 1 / 2 / 7 (Night Watch, 112k / 80k / 89k chars; analysed as a full run with the other six chapters excluded because the book's cache was legacy). Stage-1 sections 5 / 4 / 8; stage-2 sections 13 / 11 / 16; `output truncated` 0 / 0 / 1 (total 1); coverage-check failures 20 / 32 / 5 (57); stage-2 wall-clock 77m / 89m / 18m. measure-attribution (3 chapters): share 32.2%, modelNarrator 315, demotedNarrator 0, unknownOriginNarrator 0, unattributedSpeech 58, orphanSpoken 8, splitSpeech 46, castCount 40. Wall-clock not single-tenant (see evidence). Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Large context — Result:
+Large context — Result: PARTIAL (one chapter, not three). qwen3.5:4b at numCtx 131072 (native 262144), `ollama ps` 6.05 GB / 100% GPU / 131072 (3.82 GB at 32768), ch7 only: stage-1 sections 8 and stage-2 sections 16, both identical to baseline (the 24,000 / 9,000 char ceilings bind at both contexts); `output truncated` 1 (345 KB runaway, ~20 min) vs 1 (64 KB, 2m41s) at baseline; attribution narratorIdSpoken 37 vs 49, unattributedSpeech 1 vs 3, orphanSpoken 0 vs 1. Ch1 / ch2 and a different large model (qwen3.5:9b at 131072, predicted 10.1 GiB by Ollama) not run. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Short-context tags — Result:
+Short-context tags — Result: num_ctx sent 32768 in every call; Ollama served the model's native window. gemma2:2b (native 8192, served 8192): `output truncated` 8 and 8 on two runs of ch2, Ollama "truncating input prompt" to 4099 tokens on every stage-1 section (prompts 8.3k-13.2k tokens), chapter failed with "token repeat limit reached". phi3:3.8b-mini-4k (native 4096, served 4096): `output truncated` 0, input prompts truncated to 2050 tokens (10.0k-16.8k), Phase 0 failed with the same abort. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
-Run by / date / SHA:
+Run by / date / SHA: Claude Sonnet 5.5 / 2026-12-12 / d6e0dd2f
 
 ## 4. Ollama structured-output modes — register row B105 — removed from the register 2026-11-28 by owner ruling, #4883
 
@@ -312,11 +318,11 @@ Run by / date / SHA:
 
 1. Endpoint (context ≥ 64k) primary, target `local` with `num_ctx` ≤ 16k; stop `llama-server` during phase 0.
    Per target chunk: `prompt_eval_count` ___ `eval_count` ___ `num_ctx` ___ `done_reason` ___ context shift or error ___
-   Result:
+   Result: **FAIL (2026-12-11, Claude Sonnet, 2-card box)** — 7 of 39 target chunks ended `done_reason: length` with `prompt_eval_count + eval_count` == `num_ctx` 16384 and truncated JSON; the run ended `analyzer-truncated` ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B1; label and copy defect [#5626](https://github.com/dudarenok-maker/Castwright/issues/5626)). Evidence: `onbox-2026-12-11/A117.md`.
 2. Ollama primary, llama.cpp target started with `-c 16384`; stop Ollama mid-run.
    Per request: `timings.prompt_n` ___ `timings.predicted_n` ___ context-shift or "exceeds the available context size" lines ___
-   Result:
-3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result:
+   Result: **NARROW (2026-12-11, Claude Sonnet, 2-card box)** — the switch happened with no context-shift or "exceeds the available context size" line, every slot `truncated=0`, max `prompt_n + predicted_n` 14195 (under 16384); but 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so completion is unproven. Evidence: `onbox-2026-12-11/A117.md`.
+3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result: **PASS (2026-12-11, Claude Sonnet, 2-card box)** — refused with the target-too-small sentence at `num_ctx` 16384 and 2048 with zero requests reaching Ollama; still refused at 32768, sent at 65536; the emotion pass does not split and the escalation skip-warning path was not exercised. Evidence: `onbox-2026-12-11/A117.md`.
 
 Run by / date / SHA:
 
@@ -405,7 +411,7 @@ touches the endpoint and proves nothing. Follow the endpoint's server log.
 
 Run by / date / SHA:
 
-## 11. Endpoint reasoning styles on llama-swap — register row A118
+## 11. Endpoint reasoning styles on llama-swap — register row A118 (discharged 2026-12-11 and removed from the register)
 
 **Hardware:** the GPU box with llama-swap serving a Qwen3.6 model. Follow the endpoint's server log.
 
@@ -444,9 +450,9 @@ Before #5048's probe change: Probe at `on`: no verdict in 2 real Tests (both inc
 
 Run by / date / SHA: claude lane (#4942) / 2026-12-04 / 95b175f9
 
-Probe at `on` (bounded probe, after #5048): verdict ___ finish ___ elapsed ___ s label ___ Result:
+Probe at `on` (bounded probe, after #5048): verdict `enforced` finish `stop` elapsed 8.3 s (437 tokens, `cw_probe_marker` first, finite JSON; the whole Test returned 200 in 25.2 s with the cold load, inside the 1,800 s ceiling) label "schema" (read from the catalog API's label text; at `off` the Test returned 200 in 9.1 s, recorded `enforced`, and streamed 0 reasoning deltas against 217 at `on`). The `ignored` side, "schema (not enforced)", was re-confirmed with the proxy stripping `response_format`, a stand-in because real llama-swap enforces the schema. Result: PASS (label read via the API, not a UI screenshot). Evidence: `onbox-2026-12-11/A118.md`.
 
-Run by / date / SHA:
+Run by / date / SHA: Claude on-box run / 2026-12-11 / 2f696284
 
 ## 12. Ollama reasoning levels and Test attribution — register row B107 (discharged 2026-11-26 (#4699), removed from the register)
 
@@ -536,7 +542,13 @@ Result (2026-11-28 re-run, row display only): the row shows `minimal` selected b
 
 Run by / date / SHA: claude lane (#4702) / 2026-11-26 / main 035ff80a; evidence docs/testing/onbox-batch-2-results/E114/
 
-Run by / date / SHA (re-run): claude lane (#4732) / 2026-11-28 / 2d6dcd62 (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun); evidence docs/testing/onbox-gemini-rerun-results/E114/. Step 5: an isolated settings file was used and restored.
+Result (2026-12-11): Test on gemini-3.8-flash, scope all: control ok; model-default, low, medium, high all accepted, no minimal key; schema enforced, json and off accepted; catalog offeredReasoningLevels exactly those four. Result: PASS
+
+Result (2026-12-11): thought tokens on gemini-3.6-flash, one 3,157-character chapter twice (sized for the 20-a-day quota): model-default stage 1 thoughtsTokenCount 3066, stage 2 11129; high stage 1 5393, stage 2 26259. Result: PASS (high is larger on both stages)
+
+Result (2026-12-11): G1, default level, 31,010-character chapter, maxOutputTokens=1200: MAX_TOKENS bytes=0, 51 thought parts, thoughtsTokenCount 1197, analyzer-reasoning-overflow, no re-split (1 of 1). Result: default FAIL against this section (the by-design outcome of #4723; owner decision on wording owed in #4851)
+
+Run by / date / SHA (re-run): claude lane (#4732) / 2026-11-28 / 2d6dcd62 (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun); evidence docs/testing/onbox-gemini-rerun-results/E114/. Step 5: an isolated settings file was used and restored. Run 2026-12-11: Claude Sonnet 5.5 / main 2f696284; evidence docs/testing/onbox-2026-12-11/GEMINI-ROWS.md.
 
 ## 14. Custom payload on real servers — register row A119 (discharged 2026-12-04 (#4926), removed from the register)
 

@@ -1,0 +1,9 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 10:03:29.841 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 10:03:30.152 [server] listening on http://localhost:8140
+2026-12-11 10:03:30.152 [server] workspace root: C:\Claude\Projects\castwright-workspace-gpu-server
+2026-12-11 10:03:30.161 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 10:03:30.162 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 10:03:30.162 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 10:03:30.730 [sidecar] spawned pid=32204 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 10:05:25.558 [tts:catalog-audit] Sidecar at http://localhost:9060 is reachable but the Coqui XTTS model is not loaded — audit deferred. It runs on demand via GET /api/sidecar/catalog-audit once XTTS is loaded.

@@ -42,6 +42,7 @@ import {
   AnalyzerUnreachableError,
   AnalyzerTargetInputTooLargeError,
   causeCodeSuffix,
+  servedByOf,
   type TransportKind,
 } from '../analyzer/errors.js';
 import { redactKnownSecrets } from '../analyzer/redact.js';
@@ -1156,7 +1157,7 @@ function invalidOutputRemediation(
 export function classifyAnalysisFailure(
   err: unknown,
   modelLabel: string,
-  ctx?: { chapter?: { id: number; title?: string } },
+  ctx?: { chapter?: { id: number; title?: string }; phase?: 0 | 1 },
 ): AnalysisFailure {
   /* #2260 FINAL ROUND (B2) — FIRST, ahead of every other branch, because a
      lock-acquisition timeout is the one class here whose own message must never
@@ -1238,9 +1239,14 @@ export function classifyAnalysisFailure(
     );
   }
   if (err instanceof AnalyzerTruncatedError) {
+    /* The cast pass (phase 0) chunks by STAGE1_CHUNK_CHAR_BUDGET; attribution (phase 1, and any caller that
+       names no phase) by STAGE2_CHUNK_CHAR_BUDGET. */
+    const budget = ctx?.phase === 0 ? 'STAGE1_CHUNK_CHAR_BUDGET' : 'STAGE2_CHUNK_CHAR_BUDGET';
     return withCopy(
       'analyzer-truncated',
-      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower STAGE2_CHUNK_CHAR_BUDGET and retry.`,
+      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one ${ctx?.phase === 0 ? 'cast-detection' : 'attribution'} call. Lower ${budget} and retry.${
+        err.servedByFallback ? ` The fallback target served this request; a smaller target model may need a smaller ${budget}.` : ''
+      }`,
       `engine=${err.engine} reason=${err.reason} bytes=${err.receivedBytes}${
         err.outputTokens ? ` tokens=${err.outputTokens}` : ''
       }`,
@@ -1263,15 +1269,17 @@ export function classifyAnalysisFailure(
   if (err instanceof AnalyzerReasoningOverflowError) {
     const chapter = ctx?.chapter;
     const chapterLabel = chapter ? (chapter.title ? `chapter "${chapter.title}"` : `chapter ${chapter.id}`) : 'a chapter';
+    const escalated = servedByOf(err) === 'escalation';
+    const subject = escalated ? `${modelLabel} escalated to Gemini (${err.model}), which` : modelLabel;
     /* #3084 F7 — userMessage is the what-happened headline only: naming the
-       chapter, model and engine. It carries no "raise X" advice and no
+       chapter, model and engine (for a cloud escalation, the phase model with the escalation named, #5703). It carries no "raise X" advice and no
        "then retry" — that imperative lives in remediation instead (below),
        which is per-code, not per-instance, so it cannot itself name the
        chapter; naming happens here. */
     return {
       ...withCopy(
         'analyzer-reasoning-overflow',
-        `${modelLabel} spent its whole output budget reasoning on ${chapterLabel} and returned no answer, so the analysis stopped.`,
+        `${subject} spent its whole output budget reasoning on ${chapterLabel} and returned no answer, so the analysis stopped.`,
         `transport=${err.transport} model=${err.model}${chapter ? ` chapterId=${chapter.id}` : ''}${err.reasoningTokens ? ` reasoningTokens=${err.reasoningTokens}` : ''}`,
         /* #3084 wave 5a (5.5-D1) — per-instance remediation: name the reasoning control that governs
            THIS model, then (5b-D2) the payload key that set its output cap, then the static per-code

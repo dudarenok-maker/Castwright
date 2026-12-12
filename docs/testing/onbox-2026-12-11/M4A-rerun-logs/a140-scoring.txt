@@ -1,0 +1,4 @@
+08:23:25 POST resume-scoring -> {"started":true} 202
+{"attribution":"full","speakerCheckEnabled":true,"chaptersEligible":2,"chaptersScored":2,"chaptersEmbedFailed":0,"chaptersWithVerdicts":2,"charactersOnRoster":11,"charactersChecked":11,"charactersPending":[],"charactersNeedingRerender":["sela","hart"],"charactersNeedingRerenderChapters":{"sela":[],"hart":[]},"inconclusiveCount":2,"uncheckedCharacterIds":[]}
+mismatches 15 [["narrator",3,true],["wren",3,true],["tam-hollis",3,true],["narrator",4,true],["narrator",4,true],["narrator",4,true],["narrator",4,true],["wren",4,true],["maerin",4,true],["tam-hollis",4,true],["widow-casper",4,true],["brann-weir",4,true],["berrin-weir",4,true],["father-lessom",4,true],["ivo",4,true]]
+08:25:27 POST resume-scoring (pass 2, settled) -> {"started":true} 202

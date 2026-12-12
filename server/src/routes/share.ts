@@ -21,6 +21,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
+import { isClientAbort } from './send-file-abort.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -196,7 +197,16 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
       dotfiles: 'allow',
     },
     (err) => {
-      if (err && !res.headersSent) res.status(500).end();
+      if (!err) return;
+      if (isClientAbort(err, req, res)) {
+        console.debug(`[share] client aborted stream of ${m4bPath}`);
+        return;
+      }
+      console.error(
+        `[share] sendFile failed for ${m4bPath}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
+        { status: (err as { status?: number }).status ?? 500 },
+      );
+      if (!res.headersSent) res.status(500).end();
     },
   );
 });

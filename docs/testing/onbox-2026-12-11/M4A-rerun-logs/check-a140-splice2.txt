@@ -1,0 +1,7 @@
+== A140 splice2 B take (Tam seg 91, CH04) 08:22:52 04-chapter-two-the-pour
+  md5 2ca696341556ab314b7c46a382a5018d  bytes 10964693
+  ffprobe duration 784.342667
+  file-decode 'ffmpeg -v error -i <f> -f null -' lines=0 first=''
+  pipe-decode pcm_bytes=37646336 sec=784.299
+  segments.json durationSec 784.24 n 228 zeroLen 0 monotonic true first 1.5-3.82 last 783.2108333333333-784.1708333333333 takeId ym6em74cwa26igor
+[{"id":"revision:4:ym6em74cwa26igor","old":"13:04","new":"13:04","playable":true}]

@@ -51,6 +51,7 @@ import {
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
 import { sanitizeIdSegment } from '../util/safe-path.js';
+import { isClientAbort } from './send-file-abort.js';
 import { pathForClientOrNull } from '../lan-paths.js';
 import {
   AVG_CHAPTER_BYTES,
@@ -113,8 +114,19 @@ const ALLOWED_FORMATS: ReadonlySet<BookExportJob['format']> = new Set([
 
 export const exportRouter = Router();
 
-/* In-memory job table. Cleared by tests via _resetExportJobs(). */
+/* In-memory job table, keyed by jobKey(). Cleared by tests via _resetExportJobs(). */
 const jobs = new Map<string, BookExportJob>();
+
+/* In-memory only: jobKey()s whose manifest write failed, so rehydrateBook keeps
+   the row authoritative instead of evicting it as "manifest gone" (#5618). */
+const manifestWriteFailed = new Set<string>();
+
+/* Export ids are not unique across books: a duplicate-bookId repair leaves both
+   folders holding the same export manifest, so the table is scoped per book
+   (#5511). NUL cannot appear in a bookId. */
+function jobKey(bookId: string, exportId: string): string {
+  return `${bookId}\u0000${exportId}`;
+}
 
 /* Sibling map of AbortControllers keyed by exportId. Populated when a
    POST creates a job, signalled by DELETE, deleted by runExportJob's
@@ -144,15 +156,27 @@ function manifestPath(bookDir: string, exportId: string): string {
    queue rows stay gone, the user re-exports if they care). Manifests
    whose referenced artifact no longer exists on disk are dropped during
    the same scan — that keeps stale "Done" rows from pointing at files
-   the user deleted from the exports folder. */
+   the user deleted from the exports folder.
+
+   Eviction (#5618): after the scan, an in-memory row whose manifest file is
+   gone is dropped, whatever its status (a folder removed outside the app and
+   re-created under the same id would otherwise list the old book's exports).
+   Never a row whose job is running in this process (`jobPromises`, which also
+   covers a row still settling) or one whose manifest write failed
+   (`manifestWriteFailed`). A row not in `jobPromises` has no work behind it: a
+   job registers there in the same synchronous step that creates its row, so
+   an `in_progress` row without an entry is one a dead process left. A missing manifests dir means every
+   manifest is gone; a `readdir` that throws is no evidence, so it evicts
+   nothing. */
 async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
   const dir = bookExportManifestsDir(bookDir);
-  if (!existsSync(dir)) return;
   let entries: string[] = [];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return;
+  if (existsSync(dir)) {
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return;
+    }
   }
   for (const name of entries) {
     if (!name.endsWith('.json')) continue;
@@ -185,9 +209,20 @@ async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
          has stopped. A job still running here is already in the map, which wins
          below. The manifest is not rewritten. */
       if (job.status === 'cancelling') markCancelled(job, cancelReason(job.syncPath));
-      if (!jobs.has(job.id)) jobs.set(job.id, job);
+      const key = jobKey(bookId, job.id);
+      if (!jobs.has(key)) jobs.set(key, job);
     } catch {
       /* Corrupt manifest — skip, don't fail the GET. */
+    }
+  }
+  for (const [key, job] of jobs) {
+    if (
+      job.bookId === bookId &&
+      !jobPromises.has(job.id) &&
+      !manifestWriteFailed.has(key) &&
+      !existsSync(manifestPath(bookDir, job.id))
+    ) {
+      jobs.delete(key);
     }
   }
 }
@@ -251,7 +286,7 @@ async function revokeStaleSameFormat(
       ) {
         continue; // different caption variant — not stale, don't revoke.
       }
-      jobs.delete(prior.id);
+      jobs.delete(jobKey(bookId, prior.id));
       await unlink(path).catch(() => {});
     } catch {
       /* Corrupt manifest — leave alone; the rehydrate scan will see it. */
@@ -474,7 +509,7 @@ async function createExportJob(
     createdAt: new Date().toISOString(),
     completedAt: null,
   };
-  jobs.set(exportId, job);
+  jobs.set(jobKey(job.bookId, exportId), job);
   const controller = new AbortController();
   jobControllers.set(exportId, controller);
 
@@ -502,7 +537,7 @@ async function createExportJob(
       job.status = 'failed';
       job.errorReason = requestFailureMessageFs(e, (e as Error)?.message || 'Export failed unexpectedly.');
       job.completedAt = new Date().toISOString();
-      jobs.set(job.id, { ...job });
+      jobs.set(jobKey(job.bookId, job.id), { ...job });
       jobControllers.delete(job.id);
       /* Finding 5 (independent review): runExportJob's own `finally` already
          wrote SOME manifest for this job before this backstop ever ran. If
@@ -518,8 +553,10 @@ async function createExportJob(
          one. Best-effort, same as runExportJob's own finally. */
       try {
         await writeJsonAtomicOrdered(manifestPath(located.bookDir, job.id), job);
+        manifestWriteFailed.delete(jobKey(job.bookId, job.id));
       } catch {
         /* swallow — matches runExportJob's own finally */
+        manifestWriteFailed.add(jobKey(job.bookId, job.id));
       }
     })
     .finally(() => {
@@ -589,8 +626,8 @@ exportRouter.delete('/:bookId/exports/:exportId', async (req: Request, res: Resp
   try {
     outcome = await withBookOp(req.params.bookId, async (located) => {
   await rehydrateBook(located.bookDir, located.state.bookId);
-  const job = jobs.get(req.params.exportId);
-  if (!job || job.bookId !== located.state.bookId)
+  const job = jobs.get(jobKey(located.state.bookId, req.params.exportId));
+  if (!job)
     return res.status(404).json({ error: 'export_not_found' });
 
   /* Idempotent: a job already cancelling or terminal (done / failed /
@@ -611,16 +648,18 @@ exportRouter.delete('/:bookId/exports/:exportId', async (req: Request, res: Resp
   const next: BookExportJob = { ...job };
   if (controller) next.status = 'cancelling';
   else markCancelled(next, cancelReason(next.syncPath));
-  jobs.set(next.id, next);
+  jobs.set(jobKey(next.bookId, next.id), next);
   controller?.abort();
 
   /* Best-effort manifest write so a server restart sees the cancel. If the
      disk write fails (the staging dir might already be gone), the in-memory
-     state is still authoritative. */
+     state is still authoritative (marked so rehydrate keeps it, #5618). */
   try {
     await writeJsonAtomicOrdered(manifestPath(located.bookDir, next.id), next);
+    manifestWriteFailed.delete(jobKey(next.bookId, next.id));
   } catch {
     /* swallow */
+    manifestWriteFailed.add(jobKey(next.bookId, next.id));
   }
 
   /* Nothing is removed here (#4228). Every format builds into a job-private
@@ -644,8 +683,8 @@ exportRouter.get('/:bookId/exports/:exportId', async (req: Request, res: Respons
   const located = await findBookByBookId(req.params.bookId);
   if (!located) return res.status(404).json({ error: 'book_not_found' });
   await rehydrateBook(located.bookDir, located.state.bookId);
-  const job = jobs.get(req.params.exportId);
-  if (!job || job.bookId !== located.state.bookId)
+  const job = jobs.get(jobKey(located.state.bookId, req.params.exportId));
+  if (!job)
     return res.status(404).json({ error: 'export_not_found' });
   return res.json(exportJobForClient(req, job));
 });
@@ -654,8 +693,8 @@ exportRouter.get('/:bookId/exports/:exportId/download', async (req: Request, res
   const located = await findBookByBookId(req.params.bookId);
   if (!located) return res.status(404).json({ error: 'book_not_found' });
   await rehydrateBook(located.bookDir, located.state.bookId);
-  const job = jobs.get(req.params.exportId);
-  if (!job || job.bookId !== located.state.bookId)
+  const job = jobs.get(jobKey(located.state.bookId, req.params.exportId));
+  if (!job)
     return res.status(404).json({ error: 'export_not_found' });
   if (job.status !== 'done')
     return res.status(409).json({ error: 'export_not_ready', status: job.status });
@@ -697,6 +736,11 @@ exportRouter.get('/:bookId/exports/:exportId/download', async (req: Request, res
     },
     (err) => {
       if (!err) return;
+      /* A browser cancelling the download drops the socket: a normal end. */
+      if (isClientAbort(err, req, res)) {
+        console.debug(`[export] client aborted download of ${path}`);
+        return;
+      }
       const status = (err as { status?: number }).status ?? 500;
       /* Template literal, not `%s` placeholders: logger.ts's timestamp patch
          inserts the timestamp as the first argument, so this string is never
@@ -796,9 +840,10 @@ function markCancelled(job: BookExportJob, reason: string): void {
    map entry to `cancelling`, and `{ ...job }` here would revert it to
    `in_progress`. Patches only the field. Synchronous. */
 function publishSyncPath(job: BookExportJob): void {
-  const cur = jobs.get(job.id);
+  const key = jobKey(job.bookId, job.id);
+  const cur = jobs.get(key);
   if (!cur) return;
-  jobs.set(job.id, { ...cur, syncPath: job.syncPath });
+  jobs.set(key, { ...cur, syncPath: job.syncPath });
 }
 
 /* Flip the in-flight marker on the job record around an un-cancellable
@@ -809,9 +854,10 @@ function publishSyncPath(job: BookExportJob): void {
    (#4228). Synchronous. */
 function publishSyncCopyInFlight(job: BookExportJob, inFlight: boolean): void {
   job.syncCopyInFlight = inFlight;
-  const cur = jobs.get(job.id);
+  const key = jobKey(job.bookId, job.id);
+  const cur = jobs.get(key);
   if (!cur) return;
-  jobs.set(job.id, { ...cur, syncCopyInFlight: inFlight });
+  jobs.set(key, { ...cur, syncCopyInFlight: inFlight });
 }
 
 /* A builder that resolves does not mean the export is still wanted: a build
@@ -931,7 +977,7 @@ async function runExportJob(
       /* After a cancel the map entry reads `cancelling`; a copy of this job's
          own object would turn it back into `in_progress`. */
       if (signal.aborted) return;
-      jobs.set(job.id, { ...job });
+      jobs.set(jobKey(job.bookId, job.id), { ...job });
     };
     if (job.format === 'mp3-folder') {
       /* Build into a job-private staging folder, never the flat `outPath`
@@ -1124,7 +1170,7 @@ async function runExportJob(
        every cancel check happens BEFORE the commit rename, the commit rename
        is never undone, and nothing awaits between the final synchronous
        `signal.throwIfAborted()` and this publish. */
-    jobs.set(job.id, { ...job });
+    jobs.set(jobKey(job.bookId, job.id), { ...job });
     /* Plan 79 — clobber-newest-wins on disk PLUS revoke any older
        manifest for the same (book, format). Together they keep the
        queue de-duped: one row per format, always pointing at the
@@ -1166,15 +1212,39 @@ async function runExportJob(
       );
     }
   } finally {
-    jobs.set(job.id, { ...job });
+    jobs.set(jobKey(job.bookId, job.id), { ...job });
     jobControllers.delete(job.id);
     try {
       await writeJsonAtomicOrdered(manifestPath(bookDir, job.id), job);
+      manifestWriteFailed.delete(jobKey(job.bookId, job.id));
     } catch {
       /* Manifest write is best-effort — failure to persist the manifest
          doesn't invalidate the artifact on disk. Next rehydrate will just
          miss this job; the artifact is still downloadable if the user
-         still has the URL. */
+         still has the URL. The marker keeps the row from being evicted as
+         "manifest gone" (#5618). */
+      manifestWriteFailed.add(jobKey(job.bookId, job.id));
+    }
+  }
+}
+
+/** A deleted book's exports leave the table with it: a bookId is a slug of
+    author/series/title, so a book re-created under the same id would otherwise
+    list the old book's exports (#5511). In-memory only, so no lock; the caller
+    (DELETE) already knows no export job is registered for the book. It acts
+    only at DELETE: a folder removed outside the app (Explorer, a sync client)
+    never reaches it, and a book renamed by Library Edit and then deleted from
+    its unreadable row is evicted under the path-derived id, not the id the
+    rows were keyed by. Both are healed at the next `rehydrateBook` for that
+    book, which drops a row whose manifest is gone, whatever its status
+    (#5618). The
+    repaired-book gate half of the renamed-book case stays open, tracked
+    separately. */
+export function forgetBookExports(bookId: string): void {
+  for (const [key, job] of jobs) {
+    if (job.bookId === bookId) {
+      jobs.delete(key);
+      manifestWriteFailed.delete(key);
     }
   }
 }
@@ -1201,6 +1271,7 @@ async function runExportJob(
     why); it only waits on `jobPromises`. */
 export function _resetExportJobs(): void {
   jobs.clear();
+  manifestWriteFailed.clear();
   jobControllers.clear();
 }
 

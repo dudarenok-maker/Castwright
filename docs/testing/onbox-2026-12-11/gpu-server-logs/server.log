@@ -1,0 +1,55 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 09:42:57.496 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 09:42:58.079 [server] listening on http://localhost:8140
+2026-12-11 09:42:58.080 [server] workspace root: C:\Claude\Projects\castwright-workspace-gpu-server
+2026-12-11 09:42:58.088 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 09:42:58.089 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 09:42:58.090 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 09:42:58.583 [sidecar] spawned pid=25048 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 09:44:18.406 
+2026-12-11 09:44:18.407 ────────────────────────────────────────────────────────────────
+2026-12-11 09:44:18.407 [tts:catalog-audit] XTTS v2 manifest check — 58 speakers loaded
+2026-12-11 09:44:18.407 ────────────────────────────────────────────────────────────────
+2026-12-11 09:44:18.408   ✓ All 16 catalog names are present in the model.
+2026-12-11 09:44:18.408 
+2026-12-11 09:44:18.408   i 42 model speaker(s) unused by the catalog — see GET /api/sidecar/catalog-audit.
+2026-12-11 09:44:18.408 ────────────────────────────────────────────────────────────────
+2026-12-11 09:44:18.408 
+2026-12-11 09:44:21.700 [tts] raw-coqui-okhby9 → Claribel Dervla (engine=coqui, model=coqui-xtts-v2, 36 chars, file=raw-coqui-okhby9-coqui-xtts-v2-1ekrte.mp3)
+2026-12-11 09:44:41.871 [tts] a4-audition → qwen-dcf959bc701d4e90acd84 (engine=qwen, model=qwen3-tts-0.6b, 36 chars, file=a4-audition-qwen3-tts-0.6b-u5ziiy.mp3)
+2026-12-11 09:45:20.932 [tts] raw-coqui-okhby9 → Claribel Dervla (engine=coqui, model=coqui-xtts-v2, 36 chars, file=raw-coqui-okhby9-coqui-xtts-v2-7qohf2.mp3)
+2026-12-11 09:45:41.332 [tts] a4-audition → qwen-dcf959bc701d4e90acd84 (engine=qwen, model=qwen3-tts-0.6b, 49 chars, file=a4-audition-qwen3-tts-0.6b-8nd52a.mp3)
+2026-12-11 09:46:21.063 [tts] raw-coqui-okhby9 → Claribel Dervla (engine=coqui, model=coqui-xtts-v2, 36 chars, file=raw-coqui-okhby9-coqui-xtts-v2-ednwjv.mp3)
+2026-12-11 09:46:55.514 [tts] a4-audition → qwen-dcf959bc701d4e90acd84 (engine=qwen, model=qwen3-tts-0.6b, 49 chars, file=a4-audition-qwen3-tts-0.6b-8nd52a.mp3)
+2026-12-11 09:48:19.364 [tts] raw-coqui-okhby9 → Claribel Dervla (engine=coqui, model=coqui-xtts-v2, 36 chars, file=raw-coqui-okhby9-coqui-xtts-v2-rr82f.mp3)
+2026-12-11 09:48:24.076 [tts] char-castwright__standalones__the-coalfall-commission__narrator → qwen-8434989a52184d08be265 (engine=qwen, model=qwen3-tts-1.7b, 190 chars, file=char-castwright__standalones__the-coalfall-commission__narrator-qwen3-tts-1.7b-a6rjuq.mp3)
+2026-12-11 09:49:19.266 [tts] raw-coqui-okhby9 → Claribel Dervla (engine=coqui, model=coqui-xtts-v2, 36 chars, file=raw-coqui-okhby9-coqui-xtts-v2-pzwnqk.mp3)
+2026-12-11 09:51:03.418 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=true
+2026-12-11 09:51:03.514 [analysis] start manuscript="mns_-8zHQk0f3q" engine=local model="qwen3.5:4b"
+2026-12-11 09:51:03.562 [analysis] mns=mns_-8zHQk0f3q phase=0 Discarded cached progress — starting from scratch.
+2026-12-11 09:51:03.589 [analysis] mns=mns_-8zHQk0f3q phase=0 Manuscript: 2,897 words, 15,565 characters, 4 chapters
+2026-12-11 09:51:03.590 [analysis] mns=mns_-8zHQk0f3q phase=0 Estimated total time: ~1m 33s (refined after stage 1)
+2026-12-11 09:51:03.596 [analysis] mns=mns_-8zHQk0f3q phase=0 Detecting cast chapter-by-chapter across 4 chapters via Ollama (qwen3.5:4b)…
+2026-12-11 09:51:03.597 [analysis] mns=mns_-8zHQk0f3q phase=0 Skipping 2 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-11 09:51:03.598 [analysis] mns=mns_-8zHQk0f3q phase=0 Running 2 chapter cast-detections with up to 2 in parallel.
+2026-12-11 09:51:03.600 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 3/4 cast — Chapter One — The Knock (3,447 chars) via Ollama (qwen3.5:4b)…
+2026-12-11 09:51:03.603 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 4/4 cast — Chapter Two — The Pour (12,062 chars) via Ollama (qwen3.5:4b)…
+2026-12-11 09:51:03.603 [analysis] mns=mns_-8zHQk0f3q phase=1 Attributing 4 chapters with Ollama (qwen3.5:4b)…
+2026-12-11 09:51:03.604 [analysis] mns=mns_-8zHQk0f3q phase=1 Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)
+2026-12-11 09:51:03.604 [analysis] mns=mns_-8zHQk0f3q phase=1 Skipping 2 excluded chapters (no audio will be generated).
+2026-12-11 09:51:03.605 [analysis] mns=mns_-8zHQk0f3q phase=1 Running 2 chapters with up to 2 in parallel.
+2026-12-11 09:51:08.445 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=false
+2026-12-11 09:51:08.452 [analysis] subscribe manuscript="mns_-8zHQk0f3q"
+2026-12-11 09:51:12.646 [analysis-subset] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" chapters=1
+2026-12-11 09:51:12.647 [analysis-subset] refused main_analysis_running manuscript="mns_-8zHQk0f3q"
+2026-12-11 09:51:18.428 [analysis] aborted mns_-8zHQk0f3q (paused or displaced)
+2026-12-11 09:51:18.430 [analysis] main run drained manuscript=mns_-8zHQk0f3q
+2026-12-11 09:51:58.416 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=true
+2026-12-11 09:51:58.428 [analysis] refused design_in_progress manuscript="mns_-8zHQk0f3q"
+2026-12-11 09:51:58.631 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=false
+2026-12-11 09:51:58.647 [analysis] refused design_in_progress manuscript="mns_-8zHQk0f3q"
+2026-12-11 09:51:58.830 [analysis-subset] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" chapters=1
+2026-12-11 09:51:58.833 [analysis-subset] refused design_in_progress manuscript="mns_-8zHQk0f3q"
+2026-12-11 09:53:06.076 [qwen-voice] book=C:\Claude\Projects\castwright-workspace-gpu-server\books\Castwright\Standalones\The Coalfall Commission character=hart voiceId=qwen-staging-0-IvE-kEnuPtORbirkzSZ → cached char-castwright__standalones__the-coalfall-commission__hart-qwen3-tts-0.6b-1e9be5.mp3 (245760 bytes @ 24000Hz)
+2026-12-11 09:54:12.490 [qwen-voice] book=C:\Claude\Projects\castwright-workspace-gpu-server\books\Castwright\Standalones\The Coalfall Commission character=widow-casper voiceId=qwen-staging-_0ORDSpvozIHz3N0zBNM- → cached char-castwright__standalones__the-coalfall-commission__widow-casper__angry-qwen3-tts-0.6b-e78ie9.mp3 (199682 bytes @ 24000Hz)
+2026-12-11 09:55:20.142 [qwen-voice] book=C:\Claude\Projects\castwright-workspace-gpu-server\books\Castwright\Standalones\The Coalfall Commission character=widow-casper voiceId=qwen-staging-YMRV_QHne-kEI2Y-thWW2 → cached char-castwright__standalones__the-coalfall-commission__widow-casper__sad-qwen3-tts-0.6b-hsldno.mp3 (245760 bytes @ 24000Hz)

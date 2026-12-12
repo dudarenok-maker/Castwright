@@ -1,0 +1,18 @@
+data: {"type":"warning","code":"dual_model_off_multi_engine","message":"This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on \"Keep both voice engines loaded\" in Admin → Model Manager → Voice engine avoids engine-swap latency.","engines":["coqui","qwen"]}
+
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[3]}
+
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":41,"totalLines":41,"audioModelKey":"qwen3-tts-0.6b"}
+
+data: {"type":"progress","chapterId":4,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":227,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_preparing_voice","chapterId":4,"characterId":"hart","progress":0.01,"currentLine":0,"totalLines":227,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_preparing_voice","chapterId":4,"characterId":"hart","progress":0.01,"currentLine":0,"totalLines":227,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_preparing_voice","chapterId":4,"characterId":"hart","progress":0.01,"currentLine":0,"totalLines":227,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_failed","chapterId":4,"errorReason":"Cloned voice(s) unavailable — a cloned voice must never be substituted with another: \"Ivo\" (misconfigured). Restore the missing voice(s); reassign the character(s).","errorCode":"cloned-voice-broken","remediation":"Re-upload the voice's sample, restore consent, re-run the clone and check the sidecar log, switch the book to the engine the voice was cloned for, re-attribute the affected sentence(s) in the Manuscript view, or reassign the character — then generate again.","runDone":1,"runTotal":2,"runInProgress":0}
+
+data: {"type":"idle"}
+

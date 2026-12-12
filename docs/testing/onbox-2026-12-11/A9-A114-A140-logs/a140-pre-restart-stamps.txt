@@ -1,0 +1,2 @@
+3 audioRenderedAt 2026-12-11T04:23:22.726Z | seg.synthesizedAt 2026-12-11T04:23:22.726Z | equal True | duration 03:47 audioTakeId eog527wnj7l7xdwm seg.takeId eog527wnj7l7xdwm
+4 audioRenderedAt 2026-12-11T04:16:56.660Z | seg.synthesizedAt 2026-12-11T04:16:56.660Z | equal True | duration 12:49 audioTakeId oaodk5nhp2umfa3o seg.takeId oaodk5nhp2umfa3o

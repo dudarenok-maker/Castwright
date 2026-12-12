@@ -1,0 +1,6 @@
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-companion-2026-12-11\dist (dist/index.html present on disk)
+2026-12-11 13:36:28.657 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-11 13:36:29.530 [server] listening on https://localhost:8443
+2026-12-11 13:36:29.530 [server] workspace root: C:\Claude\Projects\castwright-workspace-companion
+2026-12-11 13:36:29.536 [server] LAN URL: https://192.168.86.55:8443
+2026-12-11 13:36:29.570 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)

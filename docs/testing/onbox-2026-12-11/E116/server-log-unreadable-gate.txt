@@ -1,0 +1,11 @@
+2026-12-11 08:38:31.962 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+2026-12-11 08:38:32.010 [duplicate-bookid] "derek-landy__skulduggery-pleasant__throwaway-beta" was carried by both C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Beta and C:\Claude\Projects\castwright-workspace
+2026-12-11 08:38:32.011 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+2026-12-11 08:38:32.014 [repaired-book-gate] the persisted gate is unreadable; not overwriting it (gate holds for this process)
+2026-12-11 08:38:32.044 [duplicate-bookid] "derek-landy__skulduggery-pleasant__throwaway-gamma" was carried by both C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Gamma and C:\Claude\Projects\castwright-workspa
+2026-12-11 08:38:32.044 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+2026-12-11 08:38:32.045 [repaired-book-gate] the persisted gate is unreadable; not overwriting it (gate holds for this process)
+2026-12-11 08:38:32.049 [duplicate-bookid] gave 2 book(s) a fresh id on startup (see the lines above).

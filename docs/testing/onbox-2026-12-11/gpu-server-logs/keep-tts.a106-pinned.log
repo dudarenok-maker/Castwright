@@ -1,0 +1,855 @@
+2026-12-11 09:05:34.830 [sidecar] parent watch armed: server pid=41016 (start_ms=1796940324790, grace 15s)
+INFO:     Started server process [16508]
+INFO:     Waiting for application startup.
+2026-12-11 09:05:35.162 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:05:35.327 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:05:39.707 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:05:39.707 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:05:39.707 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:05:39.711 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 09:05:39.717 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 09:06:08.101 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:06:08.101 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:06:08.101 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:06:08.101 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:06:08.101 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 09:06:40.831 [sidecar] sidecar memory: rss=1387MB committed=3156MB (peak 9459MB) vram_reserved=0/8585MB (peak 6291MB)
+2026-12-11 09:07:41.466 [sidecar] sidecar memory: rss=1461MB committed=3155MB (peak 3156MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-11 09:08:15.494 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:08:15.533 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:08:16.652 [sidecar] Using model: xtts
+2026-12-11 09:08:33.916 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:08:34.900 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:08:34.900 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:08:34.908 [sidecar] Text split into sentences.
+2026-12-11 09:08:34.908 [sidecar] Input: ['Preview line b1 at 1796940495, nonce for the cache.']
+2026-12-11 09:08:41.514 [sidecar] sidecar memory: rss=2381MB committed=7753MB (peak 8991MB) vram_reserved=3569/8585MB (peak 3569MB)
+2026-12-11 09:08:46.189 [sidecar] Processing time: 11.289
+2026-12-11 09:08:46.189 [sidecar] Real-time factor: 0.818
+2026-12-11 09:09:29.807 [sidecar] Coqui model unloaded.
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 09:09:36.402 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 09:09:36.479 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:09:37.174 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:09:37.174 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:09:38.368 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:09:38.368 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:09:41.719 [sidecar] sidecar memory: rss=3597MB committed=9426MB (peak 9426MB) vram_reserved=23/8585MB (peak 3569MB)
+2026-12-11 09:09:47.021 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:09:47.024 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:09:48.999 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:10:09.815 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:10:10.182 [sidecar] Qwen 1.7B-Base unloaded (evicted for admission).
+2026-12-11 09:10:10.182 [sidecar] admission ladder (coqui): evicted step qwen.base17 on cuda:0
+2026-12-11 09:10:10.191 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:10:10.191 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:10:11.357 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:10:11.357 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:10:18.625 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:10:18.628 [sidecar] Qwen Base loaded.
+2026-12-11 09:10:18.887 [sidecar] Minted anchored variant 'qwen-staging-NCaqNx7uPW0ryygNnstiY' from base 'qwen-dcf959bc701d4e90acd84' (instruct='Delivered with explosive, furious rage, shouting at the top of the voice, harsh ').
+2026-12-11 09:10:18.898 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:10:28.035 [sidecar] qwen mint variant: voice=qwen-staging-NCaqNx7uPW0ryygNnstiY base=qwen-dcf959bc701d4e90acd84 lang=English load_ms=10547 icl_ms=1940 instruct_ms=20851 distil_ms=9068 audition_ms=9148 total_ms=51558
+2026-12-11 09:10:29.207 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:10:29.215 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:10:29.764 [sidecar] Using model: xtts
+2026-12-11 09:10:41.761 [sidecar] sidecar memory: rss=7720MB committed=14203MB (peak 14222MB) vram_reserved=1938/8585MB (peak 5757MB)
+2026-12-11 09:10:48.636 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:10:49.989 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:10:49.989 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:10:49.990 [sidecar] Text split into sentences.
+2026-12-11 09:10:49.991 [sidecar] Input: ['Preview line b1r at 1796940601, nonce for the cache.']
+2026-12-11 09:10:59.129 [sidecar] Processing time: 9.139
+2026-12-11 09:10:59.129 [sidecar] Real-time factor: 0.815
+2026-12-11 09:11:41.784 [sidecar] sidecar memory: rss=5890MB committed=12911MB (peak 14203MB) vram_reserved=3951/8585MB (peak 3951MB)
+2026-12-11 09:11:53.310 [sidecar] Coqui model unloaded.
+2026-12-11 09:11:53.791 [sidecar] Qwen models unloaded — reserved VRAM 1938→46MB (freed 1892MB).
+2026-12-11 09:11:58.917 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-11 09:11:59.585 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+2026-12-11 09:11:59.587 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:11:59.587 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:12:00.776 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:12:00.777 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:12:09.398 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-11 09:12:09.400 [sidecar] Qwen VoiceDesign loaded.
+2026-12-11 09:12:09.400 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:12:09.662 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:12:09.662 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 4003.15it/s]
+2026-12-11 09:12:10.835 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:12:10.835 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:12:18.508 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:12:18.511 [sidecar] Qwen Base loaded.
+2026-12-11 09:12:18.534 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:12:40.295 [sidecar] Designed + cached Qwen voice 'qwen-staging-GGzRRif5o7JHiQM1xs1Ho' (instruct='A female teenager with a medium pitch and steady, mid-paced cadence, possessing ').
+2026-12-11 09:12:40.307 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:12:41.820 [sidecar] sidecar memory: rss=7512MB committed=17166MB (peak 17166MB) vram_reserved=5767/8585MB (peak 5767MB)
+2026-12-11 09:12:51.350 [sidecar] qwen voice design: voice=qwen-staging-GGzRRif5o7JHiQM1xs1Ho lang=English load_ms=19595 design_fwd_ms=21529 distil_ms=246 audition_ms=11055 total_ms=52434
+2026-12-11 09:12:53.688 [sidecar] Qwen VoiceDesign unloaded (Base stays resident).
+2026-12-11 09:12:53.690 [sidecar] admission ladder (coqui): evicted step qwen.design on cuda:0
+2026-12-11 09:12:53.691 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:12:53.700 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:12:54.260 [sidecar] Using model: xtts
+2026-12-11 09:13:12.253 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:13:13.457 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:13:13.458 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:13:13.459 [sidecar] Text split into sentences.
+2026-12-11 09:13:13.459 [sidecar] Input: ['Preview line b2 at 1796940731, nonce for the cache.']
+2026-12-11 09:13:19.413 [sidecar] Processing time: 5.955
+2026-12-11 09:13:19.414 [sidecar] Real-time factor: 0.776
+2026-12-11 09:13:41.828 [sidecar] sidecar memory: rss=7862MB committed=16476MB (peak 17166MB) vram_reserved=3924/8585MB (peak 5767MB)
+2026-12-11 09:13:51.916 [sidecar] Coqui model unloaded.
+2026-12-11 09:13:52.506 [sidecar] Qwen models unloaded — reserved VRAM 1934→69MB (freed 1864MB).
+2026-12-11 09:13:53.356 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:13:53.364 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:13:53.945 [sidecar] Using model: xtts
+2026-12-11 09:14:11.617 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:14:12.470 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:14:12.470 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:14:12.471 [sidecar] Text split into sentences.
+2026-12-11 09:14:12.471 [sidecar] Input: ['Preview line control at 1796940833, nonce for the cache.']
+2026-12-11 09:14:21.178 [sidecar] Processing time: 8.708
+2026-12-11 09:14:21.179 [sidecar] Real-time factor: 0.802
+2026-12-11 09:14:27.044 [sidecar] Coqui model unloaded.
+2026-12-11 09:14:27.909 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:14:28.650 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:14:28.650 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:14:29.841 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:14:29.842 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:14:38.975 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:14:38.979 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:14:40.626 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:14:41.962 [sidecar] sidecar memory: rss=8281MB committed=16716MB (peak 16716MB) vram_reserved=3972/8585MB (peak 3972MB)
+2026-12-11 09:14:42.290 [sidecar] sidecar memory crossed 8192MB (rss=8281MB) — forced gc+empty_cache reclaimed 0MB (now 8281MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:15:10.330 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:15:10.600 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:15:10.600 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:15:12.163 [sidecar] Qwen 1.7B-Base unloaded (evicted for admission).
+2026-12-11 09:15:12.163 [sidecar] admission ladder (coqui): evicted step qwen.base17 on cuda:0
+2026-12-11 09:15:12.178 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:15:12.178 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:15:20.513 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:15:20.519 [sidecar] Qwen Base loaded.
+2026-12-11 09:15:20.941 [sidecar] Minted anchored variant 'qwen-staging-ZYUj4EZuBtZk_tbDwGW6X' from base 'qwen-dcf959bc701d4e90acd84' (instruct='Delivered with quiet, downcast sadness, slow and subdued, low and weary, heavy a').
+2026-12-11 09:15:20.956 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:15:33.156 [sidecar] qwen mint variant: voice=qwen-staging-ZYUj4EZuBtZk_tbDwGW6X base=qwen-dcf959bc701d4e90acd84 lang=English load_ms=11071 icl_ms=1626 instruct_ms=29726 distil_ms=10607 audition_ms=12215 total_ms=65250
+2026-12-11 09:15:35.270 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:15:35.279 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:15:35.858 [sidecar] Using model: xtts
+2026-12-11 09:15:42.335 [sidecar] sidecar memory: rss=8964MB committed=15437MB (peak 19396MB) vram_reserved=1984/8585MB (peak 5778MB)
+2026-12-11 09:15:42.701 [sidecar] sidecar memory crossed 8192MB (rss=8964MB) — forced gc+empty_cache reclaimed 0MB (now 8964MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:15:55.246 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:15:56.441 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:15:56.442 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:15:56.443 [sidecar] Text split into sentences.
+2026-12-11 09:15:56.443 [sidecar] Input: ['Preview line b3 at 1796940907, nonce for the cache.']
+2026-12-11 09:16:06.596 [sidecar] Processing time: 10.155
+2026-12-11 09:16:06.596 [sidecar] Real-time factor: 0.910
+2026-12-11 09:16:26.223 [sidecar] Coqui model unloaded.
+2026-12-11 09:16:26.866 [sidecar] Qwen models unloaded — reserved VRAM 1984→92MB (freed 1892MB).
+2026-12-11 09:16:36.830 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:16:36.838 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:16:37.427 [sidecar] Using model: xtts
+2026-12-11 09:16:42.709 [sidecar] sidecar memory: rss=8268MB committed=14199MB (peak 16692MB) vram_reserved=1665/8585MB (peak 3970MB)
+2026-12-11 09:16:43.023 [sidecar] sidecar memory crossed 8192MB (rss=8268MB) — forced gc+empty_cache reclaimed 0MB (now 8268MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:16:55.706 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:16:56.891 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:16:56.891 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:16:56.892 [sidecar] Text split into sentences.
+2026-12-11 09:16:56.892 [sidecar] Input: ['Preview line b4 at 1796940996, nonce for the cache.']
+2026-12-11 09:17:04.898 [sidecar] Processing time: 8.007
+2026-12-11 09:17:04.898 [sidecar] Real-time factor: 0.826
+2026-12-11 09:17:12.102 [sidecar] Coqui model unloaded.
+2026-12-11 09:17:15.241 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:17:15.982 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:17:15.982 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:17:17.245 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:17:17.245 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:17:27.923 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:17:27.929 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:17:33.682 [sidecar] Qwen 1.7B-Base unloaded (evicted for admission).
+2026-12-11 09:17:33.683 [sidecar] admission ladder (coqui): evicted step qwen.base17 on cuda:0
+2026-12-11 09:17:33.684 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:17:33.692 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:17:34.228 [sidecar] Using model: xtts
+2026-12-11 09:17:43.051 [sidecar] sidecar memory: rss=8483MB committed=14087MB (peak 16602MB) vram_reserved=1665/8585MB (peak 3917MB)
+2026-12-11 09:17:43.418 [sidecar] sidecar memory crossed 8192MB (rss=8483MB) — forced gc+empty_cache reclaimed 0MB (now 8483MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:17:53.310 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:17:54.561 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:17:54.561 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 09:17:54.563 [sidecar] Text split into sentences.
+2026-12-11 09:17:54.563 [sidecar] Input: ['Preview line b4 at 1796941052, nonce for the cache.']
+2026-12-11 09:18:06.508 [sidecar] Processing time: 11.945
+2026-12-11 09:18:06.508 [sidecar] Real-time factor: 0.989
+2026-12-11 09:18:19.365 [sidecar] Coqui model unloaded.
+2026-12-11 09:18:22.593 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:18:23.373 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:18:23.373 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:18:24.587 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:18:24.587 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:18:34.869 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:18:34.873 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:18:37.270 [sidecar] Qwen 1.7B-Base unloaded (evicted for admission).
+2026-12-11 09:18:37.271 [sidecar] admission ladder (qwen): evicted step qwen.base17 on cuda:0
+2026-12-11 09:18:37.272 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-11 09:18:37.535 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+2026-12-11 09:18:37.537 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:18:37.537 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:18:38.776 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:18:38.776 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:18:43.474 [sidecar] sidecar memory: rss=8993MB committed=17162MB (peak 17162MB) vram_reserved=115/8585MB (peak 3758MB)
+2026-12-11 09:18:43.857 [sidecar] sidecar memory crossed 8192MB (rss=8993MB) — forced gc+empty_cache reclaimed 0MB (now 8993MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:18:49.676 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-11 09:18:49.679 [sidecar] Qwen VoiceDesign loaded.
+2026-12-11 09:18:49.679 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:18:49.948 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:18:49.948 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 3679.21it/s]
+2026-12-11 09:18:51.141 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:18:51.141 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:18:59.203 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:18:59.208 [sidecar] Qwen Base loaded.
+2026-12-11 09:18:59.223 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:19:27.117 [sidecar] Designed + cached Qwen voice 'qwen-staging-lq-F_n9RDcCmO1ygA34g2' (instruct='A female teenager with a medium pitch and steady, mid-paced cadence, possessing ').
+2026-12-11 09:19:27.130 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:19:40.885 [sidecar] qwen voice design: voice=qwen-staging-lq-F_n9RDcCmO1ygA34g2 lang=English load_ms=21937 design_fwd_ms=27560 distil_ms=343 audition_ms=13767 total_ms=63614
+2026-12-11 09:19:44.221 [sidecar] sidecar memory: rss=9852MB committed=19867MB (peak 19881MB) vram_reserved=5778/8585MB (peak 5778MB)
+2026-12-11 09:19:44.622 [sidecar] sidecar memory crossed 8192MB (rss=9852MB) — forced gc+empty_cache reclaimed 0MB (now 9852MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:21:43.042 [sidecar] parent watch armed: server pid=46316 (start_ms=1796941288085, grace 15s)
+INFO:     Started server process [46976]
+INFO:     Waiting for application startup.
+2026-12-11 09:21:43.640 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:21:43.821 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:21:49.513 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:21:49.513 [sidecar] Whisper ASR idle watchdog started (ttl=3600s).
+2026-12-11 09:21:49.513 [sidecar] ECAPA speaker idle watchdog started (ttl=3600s).
+2026-12-11 09:21:49.520 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 09:21:49.528 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 09:22:25.556 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:22:25.556 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:22:25.557 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:22:25.557 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:22:25.557 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 09:22:39.886 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 09:22:40.087 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:22:40.924 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:22:40.924 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:22:42.187 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:22:42.187 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:22:49.609 [sidecar] sidecar memory: rss=3558MB committed=7737MB (peak 7737MB) vram_reserved=1527/8585MB (peak 1527MB)
+2026-12-11 09:22:50.741 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:22:50.744 [sidecar] Qwen Base loaded.
+2026-12-11 09:22:51.110 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:23:09.062 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=340.5 gen_ms=18318 audio_ms=3280 rtf=5.58
+2026-12-11 09:23:09.383 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:23:49.672 [sidecar] sidecar memory: rss=3827MB committed=10398MB (peak 10398MB) vram_reserved=3855/8585MB (peak 3855MB)
+2026-12-11 09:24:49.692 [sidecar] sidecar memory: rss=14090MB committed=20127MB (peak 20127MB) vram_reserved=3855/8585MB (peak 3855MB)
+2026-12-11 09:24:50.425 [sidecar] sidecar memory crossed 8192MB (rss=14090MB) — forced gc+empty_cache reclaimed -0MB (now 14090MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:25:08.224 [sidecar] qwen batch synth: model=0.6b items=28 voices=1 text_len=1731 load_ms=2.3 gen_ms=119130 audio_ms=120000 rtf=0.99
+2026-12-11 09:25:08.543 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:25:50.474 [sidecar] sidecar memory: rss=16572MB committed=21035MB (peak 21035MB) vram_reserved=2185/8585MB (peak 3855MB)
+2026-12-11 09:25:51.032 [sidecar] sidecar memory crossed 8192MB (rss=16572MB) — forced gc+empty_cache reclaimed 0MB (now 16572MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:26:51.074 [sidecar] sidecar memory: rss=16572MB committed=21146MB (peak 21146MB) vram_reserved=2296/8585MB (peak 2296MB)
+2026-12-11 09:26:51.557 [sidecar] sidecar memory crossed 8192MB (rss=16572MB) — forced gc+empty_cache reclaimed -0MB (now 16572MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:27:51.574 [sidecar] sidecar memory: rss=17257MB committed=21910MB (peak 21910MB) vram_reserved=2414/8585MB (peak 2414MB)
+2026-12-11 09:27:52.164 [sidecar] sidecar memory crossed 8192MB (rss=17257MB) — forced gc+empty_cache reclaimed 0MB (now 17257MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:28:08.795 [sidecar] qwen batch synth: model=0.6b items=6 voices=1 text_len=1343 load_ms=0.5 gen_ms=180360 audio_ms=79280 rtf=2.27
+2026-12-11 09:28:08.839 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:28:09.609 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:28:09.609 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:28:11.338 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:28:11.338 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:28:23.111 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:28:23.114 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:28:23.136 [sidecar] 1.7B prompt for voice 'qwen-dcf959bc701d4e90acd84' was not derived from its current base; re-deriving.
+2026-12-11 09:28:26.784 [sidecar] Derived 1.7B-native prompt for voice 'qwen-dcf959bc701d4e90acd84' (saved C:\Claude\Projects\castwright-workspace-gpu-server\voices\qwen\qwen-dcf959bc701d4e90acd84__1.7b.pt).
+2026-12-11 09:28:26.821 [sidecar] 1.7B prompt for voice 'qwen-c52cec715f5642f7af0c8' was not derived from its current base; re-deriving.
+2026-12-11 09:28:28.954 [sidecar] Derived 1.7B-native prompt for voice 'qwen-c52cec715f5642f7af0c8' (saved C:\Claude\Projects\castwright-workspace-gpu-server\voices\qwen\qwen-c52cec715f5642f7af0c8__1.7b.pt).
+2026-12-11 09:28:28.980 [sidecar] 1.7B prompt for voice 'qwen-4334e74258ae41239764d' was not derived from its current base; re-deriving.
+2026-12-11 09:28:32.096 [sidecar] Derived 1.7B-native prompt for voice 'qwen-4334e74258ae41239764d' (saved C:\Claude\Projects\castwright-workspace-gpu-server\voices\qwen\qwen-4334e74258ae41239764d__1.7b.pt).
+2026-12-11 09:28:32.207 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:28:52.157 [sidecar] sidecar memory: rss=18587MB committed=27046MB (peak 30164MB) vram_reserved=6092/8585MB (peak 6092MB)
+2026-12-11 09:28:52.678 [sidecar] sidecar memory crossed 8192MB (rss=18587MB) — forced gc+empty_cache reclaimed -0MB (now 18587MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:29:14.298 [sidecar] qwen batch synth: model=1.7b items=7 voices=3 text_len=286 load_ms=23257.1 gen_ms=42203 audio_ms=20320 rtf=2.08
+2026-12-11 09:29:14.749 [sidecar] Loading Whisper ASR model=base device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-11 09:29:16.658 [sidecar] Whisper ASR loaded (model=base device=cuda:0).
+2026-12-11 09:29:16.665 [sidecar] Processing audio with duration 00:07.120
+2026-12-11 09:29:16.744 [sidecar] VAD filter removed 00:00.272 of audio
+2026-12-11 09:29:17.282 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:17.876 [sidecar] Processing audio with duration 00:01.280
+2026-12-11 09:29:17.881 [sidecar] VAD filter removed 00:00.144 of audio
+2026-12-11 09:29:17.989 [sidecar] Detected language 'en' with probability 0.92
+2026-12-11 09:29:18.170 [sidecar] Processing audio with duration 00:03.360
+2026-12-11 09:29:18.181 [sidecar] VAD filter removed 00:00.240 of audio
+2026-12-11 09:29:18.223 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:18.381 [sidecar] Processing audio with duration 00:04.480
+2026-12-11 09:29:18.401 [sidecar] VAD filter removed 00:00.272 of audio
+2026-12-11 09:29:18.445 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:18.663 [sidecar] Processing audio with duration 00:01.840
+2026-12-11 09:29:18.669 [sidecar] VAD filter removed 00:00.080 of audio
+2026-12-11 09:29:18.710 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:18.850 [sidecar] Processing audio with duration 00:01.520
+2026-12-11 09:29:18.855 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:18.898 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:19.036 [sidecar] Processing audio with duration 00:06.000
+2026-12-11 09:29:19.055 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:19.100 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:19.611 [sidecar] Processing audio with duration 00:01.920
+2026-12-11 09:29:19.618 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:19.660 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:19.904 [sidecar] Processing audio with duration 00:04.080
+2026-12-11 09:29:19.915 [sidecar] VAD filter removed 00:00.144 of audio
+2026-12-11 09:29:19.956 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:29:20.181 [sidecar] Processing audio with duration 00:03.440
+2026-12-11 09:29:20.195 [sidecar] VAD filter removed 00:00.432 of audio
+2026-12-11 09:29:20.245 [sidecar] Detected language 'en' with probability 0.94
+2026-12-11 09:29:20.542 [sidecar] Processing audio with duration 00:04.160
+2026-12-11 09:29:20.556 [sidecar] VAD filter removed 00:00.112 of audio
+2026-12-11 09:29:20.612 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:20.886 [sidecar] Processing audio with duration 00:05.360
+2026-12-11 09:29:20.902 [sidecar] VAD filter removed 00:00.016 of audio
+2026-12-11 09:29:20.962 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:21.376 [sidecar] Processing audio with duration 00:02.720
+2026-12-11 09:29:21.384 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:21.437 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:21.618 [sidecar] Processing audio with duration 00:02.320
+2026-12-11 09:29:21.626 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:21.677 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:21.848 [sidecar] Processing audio with duration 00:02.400
+2026-12-11 09:29:21.862 [sidecar] VAD filter removed 00:00.368 of audio
+2026-12-11 09:29:21.911 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:22.071 [sidecar] Processing audio with duration 00:05.440
+2026-12-11 09:29:22.093 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:22.160 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:22.492 [sidecar] Processing audio with duration 00:05.440
+2026-12-11 09:29:22.555 [sidecar] VAD filter removed 00:00.176 of audio
+2026-12-11 09:29:22.613 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:22.960 [sidecar] Processing audio with duration 00:05.920
+2026-12-11 09:29:22.974 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:23.026 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:23.421 [sidecar] Processing audio with duration 00:05.520
+2026-12-11 09:29:23.439 [sidecar] VAD filter removed 00:00.336 of audio
+2026-12-11 09:29:23.496 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:23.821 [sidecar] Processing audio with duration 00:07.440
+2026-12-11 09:29:23.846 [sidecar] VAD filter removed 00:00.144 of audio
+2026-12-11 09:29:23.913 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:24.343 [sidecar] Processing audio with duration 00:03.920
+2026-12-11 09:29:24.355 [sidecar] VAD filter removed 00:00.272 of audio
+2026-12-11 09:29:24.421 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:29:24.643 [sidecar] Processing audio with duration 00:06.640
+2026-12-11 09:29:24.659 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:24.711 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:25.035 [sidecar] Processing audio with duration 00:03.520
+2026-12-11 09:29:25.050 [sidecar] VAD filter removed 00:00.112 of audio
+2026-12-11 09:29:25.103 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:25.331 [sidecar] Processing audio with duration 00:02.800
+2026-12-11 09:29:25.340 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:25.401 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:25.617 [sidecar] Processing audio with duration 00:01.360
+2026-12-11 09:29:25.621 [sidecar] VAD filter removed 00:00.048 of audio
+2026-12-11 09:29:25.674 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:25.797 [sidecar] Processing audio with duration 00:02.240
+2026-12-11 09:29:25.804 [sidecar] VAD filter removed 00:00.400 of audio
+2026-12-11 09:29:25.860 [sidecar] Detected language 'en' with probability 0.95
+2026-12-11 09:29:26.035 [sidecar] Processing audio with duration 00:01.360
+2026-12-11 09:29:26.040 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:26.113 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:26.268 [sidecar] Processing audio with duration 00:08.880
+2026-12-11 09:29:26.297 [sidecar] VAD filter removed 00:00.000 of audio
+2026-12-11 09:29:26.366 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:26.892 [sidecar] Processing audio with duration 00:08.480
+2026-12-11 09:29:26.935 [sidecar] VAD filter removed 00:00.080 of audio
+2026-12-11 09:29:27.009 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:27.588 [sidecar] Processing audio with duration 00:07.520
+2026-12-11 09:29:27.622 [sidecar] VAD filter removed 00:00.208 of audio
+2026-12-11 09:29:27.680 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:28.079 [sidecar] Processing audio with duration 00:02.720
+2026-12-11 09:29:28.089 [sidecar] VAD filter removed 00:00.080 of audio
+2026-12-11 09:29:28.144 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:28.312 [sidecar] Processing audio with duration 00:02.960
+2026-12-11 09:29:28.320 [sidecar] VAD filter removed 00:00.432 of audio
+2026-12-11 09:29:28.371 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:28.548 [sidecar] Processing audio with duration 00:06.560
+2026-12-11 09:29:28.565 [sidecar] VAD filter removed 00:00.208 of audio
+2026-12-11 09:29:28.616 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:28.939 [sidecar] Processing audio with duration 00:08.800
+2026-12-11 09:29:28.966 [sidecar] VAD filter removed 00:00.272 of audio
+2026-12-11 09:29:29.024 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:29.536 [sidecar] Processing audio with duration 00:03.680
+2026-12-11 09:29:29.548 [sidecar] VAD filter removed 00:00.432 of audio
+2026-12-11 09:29:29.602 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:30.094 [sidecar] Processing audio with duration 00:23.280
+2026-12-11 09:29:30.180 [sidecar] VAD filter removed 00:00.048 of audio
+2026-12-11 09:29:30.276 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:29:31.519 [sidecar] Processing audio with duration 00:02.960
+2026-12-11 09:29:31.529 [sidecar] VAD filter removed 00:00.112 of audio
+2026-12-11 09:29:31.585 [sidecar] Detected language 'en' with probability 0.97
+2026-12-11 09:29:31.811 [sidecar] Processing audio with duration 00:15.200
+2026-12-11 09:29:31.858 [sidecar] VAD filter removed 00:00.048 of audio
+2026-12-11 09:29:31.923 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:29:32.734 [sidecar] Processing audio with duration 00:01.840
+2026-12-11 09:29:32.739 [sidecar] VAD filter removed 00:00.304 of audio
+2026-12-11 09:29:32.789 [sidecar] Detected language 'en' with probability 0.99
+2026-12-11 09:29:32.953 [sidecar] Processing audio with duration 00:10.240
+2026-12-11 09:29:32.984 [sidecar] VAD filter removed 00:00.112 of audio
+2026-12-11 09:29:33.060 [sidecar] Detected language 'en' with probability 0.98
+2026-12-11 09:29:33.566 [sidecar] Processing audio with duration 00:12.880
+2026-12-11 09:29:33.618 [sidecar] VAD filter removed 00:00.208 of audio
+2026-12-11 09:29:33.692 [sidecar] Detected language 'en' with probability 1.00
+2026-12-11 09:29:52.725 [sidecar] sidecar memory: rss=19239MB committed=27873MB (peak 28128MB) vram_reserved=6128/8585MB (peak 6128MB)
+2026-12-11 09:29:53.207 [sidecar] sidecar memory crossed 8192MB (rss=19239MB) — forced gc+empty_cache reclaimed 0MB (now 19239MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:30:53.272 [sidecar] sidecar memory: rss=19239MB committed=27481MB (peak 27873MB) vram_reserved=5742/8585MB (peak 6128MB)
+2026-12-11 09:30:53.610 [sidecar] sidecar memory crossed 8192MB (rss=19239MB) — forced gc+empty_cache reclaimed 0MB (now 19239MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:31:22.078 [sidecar] parent watch armed: server pid=42200 (start_ms=1796941873488, grace 15s)
+INFO:     Started server process [12980]
+INFO:     Waiting for application startup.
+2026-12-11 09:31:22.603 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:31:22.765 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:31:27.194 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:31:27.194 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:31:27.194 [sidecar] ECAPA speaker idle watchdog started (ttl=3600s).
+2026-12-11 09:31:27.199 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 09:31:27.203 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 09:31:57.259 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:31:57.259 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:31:57.261 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:31:57.261 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:31:57.261 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 09:32:13.684 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 09:32:13.852 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:32:14.646 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:32:14.646 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:32:15.888 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:32:15.888 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:32:23.804 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:32:23.808 [sidecar] Qwen Base loaded.
+2026-12-11 09:32:24.125 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:32:27.223 [sidecar] sidecar memory: rss=3435MB committed=7227MB (peak 7227MB) vram_reserved=1873/8585MB (peak 1873MB)
+2026-12-11 09:32:38.402 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=300.2 gen_ms=14595 audio_ms=2400 rtf=6.08
+2026-12-11 09:32:38.665 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:33:27.218 [sidecar] sidecar memory: rss=5258MB committed=11175MB (peak 11175MB) vram_reserved=3857/8585MB (peak 3857MB)
+2026-12-11 09:34:12.282 [sidecar] qwen batch synth: model=0.6b items=28 voices=1 text_len=1731 load_ms=2.7 gen_ms=93853 audio_ms=120960 rtf=0.78
+2026-12-11 09:34:12.420 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:34:27.222 [sidecar] sidecar memory: rss=16672MB committed=22740MB (peak 22740MB) vram_reserved=3857/8585MB (peak 3857MB)
+2026-12-11 09:34:27.658 [sidecar] sidecar memory crossed 8192MB (rss=16672MB) — forced gc+empty_cache reclaimed -0MB (now 16672MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:35:27.709 [sidecar] sidecar memory: rss=16670MB committed=21166MB (peak 22740MB) vram_reserved=2286/8585MB (peak 3857MB)
+2026-12-11 09:35:28.214 [sidecar] sidecar memory crossed 8192MB (rss=16670MB) — forced gc+empty_cache reclaimed 0MB (now 16670MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:36:28.248 [sidecar] sidecar memory: rss=16781MB committed=21477MB (peak 21477MB) vram_reserved=2462/8585MB (peak 2462MB)
+2026-12-11 09:36:28.891 [sidecar] sidecar memory crossed 8192MB (rss=16781MB) — forced gc+empty_cache reclaimed -0MB (now 16781MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:37:07.299 [sidecar] qwen batch synth: model=0.6b items=6 voices=1 text_len=1343 load_ms=0.8 gen_ms=174962 audio_ms=80880 rtf=2.16
+2026-12-11 09:37:07.390 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:37:08.316 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:37:08.317 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:37:10.111 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:37:10.111 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:37:21.396 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:37:21.400 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:37:21.573 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:37:28.942 [sidecar] sidecar memory: rss=18350MB committed=26664MB (peak 26664MB) vram_reserved=6029/8585MB (peak 6029MB)
+2026-12-11 09:37:29.434 [sidecar] sidecar memory crossed 8192MB (rss=18350MB) — forced gc+empty_cache reclaimed 0MB (now 18350MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:38:05.984 [sidecar] qwen batch synth: model=1.7b items=7 voices=3 text_len=286 load_ms=14068.9 gen_ms=44526 audio_ms=20640 rtf=2.16
+2026-12-11 09:38:07.126 [sidecar] Applied quirks (see `speechbrain.utils.quirks`): [disable_jit_profiling, allow_tf32]
+2026-12-11 09:38:07.127 [sidecar] Excluded quirks specified by the `SB_DISABLE_QUIRKS` environment (comma-separated list): []
+2026-12-11 09:38:07.254 [sidecar] Disarmed 7 speechbrain lazy-proxy module(s) after ECAPA import (#1944): speechbrain.k2_integration, speechbrain.lobes.models.flair, speechbrain.lobes.models.huggingface_transformers, speechbrain.lobes.models.spacy, speechbrain.nnet.loss.transducer_loss, speechbrain.pretrained, speechbrain.wordemb
+2026-12-11 09:38:07.255 [sidecar] Fetch hyperparams.yaml: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:38:08.688 [sidecar] Fetch embedding_model.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:38:09.196 [sidecar] Fetch mean_var_norm_emb.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:38:09.727 [sidecar] Fetch classifier.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:38:10.235 [sidecar] Fetch label_encoder.txt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:38:10.761 [sidecar] Loading pretrained files for: embedding_model, mean_var_norm_emb, classifier, label_encoder
+2026-12-11 09:38:26.496 [sidecar] ECAPA speaker model unloaded.
+2026-12-11 09:38:26.497 [sidecar] admission ladder (qwen): evicted step spk on cuda:0
+2026-12-11 09:38:28.386 [sidecar] Qwen models unloaded — reserved VRAM 5771→3972MB (freed 1799MB).
+2026-12-11 09:38:28.419 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:38:29.482 [sidecar] sidecar memory: rss=17908MB committed=24431MB (peak 27747MB) vram_reserved=3993/8585MB (peak 6642MB)
+2026-12-11 09:38:29.996 [sidecar] sidecar memory crossed 8192MB (rss=17908MB) — forced gc+empty_cache reclaimed 0MB (now 17908MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:38:44.600 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=31 cache=miss load_ms=5.9 gen_ms=16204 audio_ms=2080 rtf=7.79
+2026-12-11 09:38:44.627 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:39:06.773 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=47 cache=hit load_ms=0.1 gen_ms=22166 audio_ms=3840 rtf=5.77
+2026-12-11 09:39:06.784 [sidecar] Fetch hyperparams.yaml: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:39:07.537 [sidecar] Fetch embedding_model.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:39:08.035 [sidecar] Fetch mean_var_norm_emb.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:39:08.557 [sidecar] Fetch classifier.ckpt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:39:09.052 [sidecar] Fetch label_encoder.txt: Fetching from HuggingFace Hub 'speechbrain/spkrec-ecapa-voxceleb' if not cached
+2026-12-11 09:39:09.592 [sidecar] Loading pretrained files for: embedding_model, mean_var_norm_emb, classifier, label_encoder
+2026-12-11 09:39:10.154 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:39:20.447 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=15 cache=hit load_ms=0.2 gen_ms=10314 audio_ms=1680 rtf=6.14
+2026-12-11 09:39:20.654 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:39:30.036 [sidecar] sidecar memory: rss=18035MB committed=24397MB (peak 24431MB) vram_reserved=4106/8585MB (peak 4106MB)
+2026-12-11 09:39:30.421 [sidecar] sidecar memory crossed 8192MB (rss=18035MB) — forced gc+empty_cache reclaimed 0MB (now 18035MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:39:38.163 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=29 cache=hit load_ms=0.1 gen_ms=17525 audio_ms=3120 rtf=5.62
+2026-12-11 09:39:38.267 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:39:46.083 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=13 cache=hit load_ms=0.2 gen_ms=7831 audio_ms=1200 rtf=6.53
+2026-12-11 09:39:46.105 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:40:05.226 [sidecar] qwen synth (1.7b): voice=qwen-dcf959bc701d4e90acd84 text_len=45 cache=hit load_ms=0.1 gen_ms=19137 audio_ms=3520 rtf=5.44
+2026-12-11 09:40:05.339 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:40:30.449 [sidecar] sidecar memory: rss=18037MB committed=24424MB (peak 24424MB) vram_reserved=4154/8585MB (peak 4154MB)
+2026-12-11 09:40:30.893 [sidecar] sidecar memory crossed 8192MB (rss=18037MB) — forced gc+empty_cache reclaimed 0MB (now 18037MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 09:43:00.977 [sidecar] parent watch armed: server pid=15928 (start_ms=1796942569820, grace 15s)
+INFO:     Started server process [34560]
+INFO:     Waiting for application startup.
+2026-12-11 09:43:01.448 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:43:01.643 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:43:07.044 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 09:43:07.044 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:43:07.044 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:43:07.050 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 09:43:07.054 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 09:43:39.798 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:43:39.799 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:43:39.799 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:43:39.799 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-11 09:43:39.799 [sidecar] CUDA_VISIBLE_DEVICES/CUDA_DEVICE_ORDER is set in the environment — it overrides every per-engine device pin set via the Advanced Configuration picker. If you've moved to per-engine pins, remove these two lines from server/.env (see docs/local-llm.md's cutover section).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 09:43:55.643 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 09:43:55.684 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 09:43:56.648 [sidecar] Using model: xtts
+2026-12-11 09:44:07.256 [sidecar] sidecar memory: rss=4015MB committed=7272MB (peak 7272MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-11 09:44:16.140 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 09:44:16.925 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 09:44:16.925 [sidecar] Coqui ready — 58 speakers in manifest.
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 09:44:42.014 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 09:44:42.121 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:44:42.888 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:44:42.888 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:44:44.209 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:44:44.209 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:44:53.033 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:44:53.038 [sidecar] Qwen Base loaded.
+2026-12-11 09:44:53.356 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:45:07.302 [sidecar] sidecar memory: rss=3616MB committed=10940MB (peak 11588MB) vram_reserved=5375/8585MB (peak 5375MB)
+2026-12-11 09:45:09.936 [sidecar] qwen synth: voice=qwen-dcf959bc701d4e90acd84 text_len=36 cache=miss load_ms=246.6 gen_ms=16898 audio_ms=2880 rtf=5.87
+2026-12-11 09:45:16.338 [sidecar] Qwen models unloaded — reserved VRAM 5346→3523MB (freed 1822MB).
+2026-12-11 09:46:07.341 [sidecar] sidecar memory: rss=3052MB committed=10610MB (peak 10940MB) vram_reserved=4886/8585MB (peak 5375MB)
+2026-12-11 09:46:50.433 [sidecar] Text split into sentences.
+2026-12-11 09:46:50.434 [sidecar] Input: ['Keep alive line 1796942780984346500.']
+2026-12-11 09:46:55.527 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:46:56.370 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:46:56.370 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 4724.65it/s]
+2026-12-11 09:46:57.810 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:46:57.810 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:47:07.208 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:47:07.215 [sidecar] Qwen Base loaded.
+2026-12-11 09:47:07.270 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:47:07.724 [sidecar] sidecar memory: rss=3969MB committed=9911MB (peak 10610MB) vram_reserved=3915/8585MB (peak 4886MB)
+2026-12-11 09:47:20.709 [sidecar] Processing time: 30.289
+2026-12-11 09:47:20.709 [sidecar] Real-time factor: 1.537
+2026-12-11 09:47:33.872 [sidecar] qwen synth: voice=qwen-dcf959bc701d4e90acd84 text_len=49 cache=miss load_ms=3.2 gen_ms=26657 audio_ms=3520 rtf=7.57
+2026-12-11 09:48:07.717 [sidecar] sidecar memory: rss=4453MB committed=11542MB (peak 11542MB) vram_reserved=4316/8585MB (peak 4316MB)
+2026-12-11 09:48:15.012 [sidecar] Qwen models unloaded — reserved VRAM 4316→1976MB (freed 2340MB).
+2026-12-11 09:49:07.768 [sidecar] sidecar memory: rss=3747MB committed=11427MB (peak 11542MB) vram_reserved=4912/8585MB (peak 4912MB)
+2026-12-11 09:49:36.123 [sidecar] Text split into sentences.
+2026-12-11 09:49:36.123 [sidecar] Input: ['Keep alive line 1796942959190115500.']
+2026-12-11 09:49:57.606 [sidecar] Processing time: 21.484
+2026-12-11 09:49:57.606 [sidecar] Real-time factor: 1.107
+2026-12-11 09:50:07.775 [sidecar] sidecar memory: rss=3722MB committed=8868MB (peak 11427MB) vram_reserved=2372/8585MB (peak 4912MB)
+2026-12-11 09:50:40.637 [sidecar] Coqui model unloaded.
+2026-12-11 09:51:07.838 [sidecar] sidecar memory: rss=3901MB committed=6535MB (peak 8868MB) vram_reserved=50/8585MB (peak 2372MB)
+2026-12-11 09:51:32.534 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-11 09:51:33.373 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+2026-12-11 09:51:33.374 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:51:33.375 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 4031.05it/s]
+2026-12-11 09:51:34.746 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:51:34.746 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:51:48.059 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-11 09:51:48.062 [sidecar] Qwen VoiceDesign loaded.
+2026-12-11 09:51:48.063 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 09:51:48.326 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:51:48.326 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:51:49.611 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:51:49.611 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:51:57.968 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:51:57.974 [sidecar] Qwen Base loaded.
+2026-12-11 09:51:58.001 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:52:07.900 [sidecar] sidecar memory: rss=5833MB committed=14357MB (peak 14357MB) vram_reserved=5744/8585MB (peak 5744MB)
+2026-12-11 09:52:34.606 [sidecar] Designed + cached Qwen voice 'qwen-staging-0-IvE-kEnuPtORbirkzSZ' (instruct='A mature male voice with a low, gravelly timbre and slow, measured cadence, feat').
+2026-12-11 09:52:34.621 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:53:05.945 [sidecar] qwen voice design: voice=qwen-staging-0-IvE-kEnuPtORbirkzSZ lang=English load_ms=25440 design_fwd_ms=36070 distil_ms=552 audition_ms=31339 total_ms=93412
+2026-12-11 09:53:06.938 [sidecar] Qwen VoiceDesign unloaded (Base stays resident).
+2026-12-11 09:53:06.938 [sidecar] admission ladder (qwen): evicted step qwen.design on cuda:0
+2026-12-11 09:53:06.944 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 …
+2026-12-11 09:53:07.757 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 09:53:07.757 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+2026-12-11 09:53:07.952 [sidecar] sidecar memory: rss=5438MB committed=14621MB (peak 14633MB) vram_reserved=1913/8585MB (peak 5780MB)
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 09:53:09.028 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 09:53:09.028 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 09:53:19.661 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 09:53:19.665 [sidecar] Qwen 1.7B-Base loaded.
+2026-12-11 09:53:21.650 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:53:49.432 [sidecar] Minted anchored variant 'qwen-staging-_0ORDSpvozIHz3N0zBNM-' from base 'qwen-f1e9c2132e3148b39d886' (instruct='Delivered with explosive, furious rage, shouting at the top of the voice, harsh ').
+2026-12-11 09:53:49.448 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:54:08.014 [sidecar] sidecar memory: rss=6738MB committed=15838MB (peak 15838MB) vram_reserved=5836/8585MB (peak 5836MB)
+2026-12-11 09:54:12.230 [sidecar] qwen mint variant: voice=qwen-staging-_0ORDSpvozIHz3N0zBNM- base=qwen-f1e9c2132e3148b39d886 lang=English load_ms=12722 icl_ms=1960 instruct_ms=27473 distil_ms=331 audition_ms=22798 total_ms=65288
+2026-12-11 09:54:14.279 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:54:50.995 [sidecar] Minted anchored variant 'qwen-staging-YMRV_QHne-kEI2Y-thWW2' from base 'qwen-f1e9c2132e3148b39d886' (instruct='Delivered with quiet, downcast sadness, slow and subdued, low and weary, heavy a').
+2026-12-11 09:54:51.012 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 09:55:08.039 [sidecar] sidecar memory: rss=6783MB committed=15912MB (peak 15912MB) vram_reserved=5838/8585MB (peak 5838MB)
+2026-12-11 09:55:19.975 [sidecar] qwen mint variant: voice=qwen-staging-YMRV_QHne-kEI2Y-thWW2 base=qwen-f1e9c2132e3148b39d886 lang=English load_ms=1 icl_ms=1505 instruct_ms=36178 distil_ms=561 audition_ms=28980 total_ms=67230
+2026-12-11 09:59:17.437 [sidecar] parent watch armed: server pid=48616 (start_ms=1796943529686, grace 15s)
+INFO:     Started server process [43900]
+INFO:     Waiting for application startup.
+2026-12-11 09:59:18.043 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 09:59:18.247 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 09:59:23.949 [sidecar] Qwen idle watchdog started (design ttl=3600s, 1.7B-Base ttl=120s).
+2026-12-11 09:59:23.949 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 09:59:23.950 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 09:59:24.139 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 09:59:24.317 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 09:59:59.080 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 09:59:59.080 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 09:59:59.080 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 09:59:59.080 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 10:00:12.536 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 10:00:12.664 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 10:00:13.586 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+2026-12-11 10:00:13.588 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 10:00:13.588 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 10:00:15.199 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 10:00:15.199 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 10:00:25.275 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-11 10:00:25.275 [sidecar] sidecar memory: rss=2624MB committed=22780MB (peak 22780MB) vram_reserved=3842/8585MB (peak 3842MB)
+2026-12-11 10:00:25.278 [sidecar] Qwen VoiceDesign loaded.
+2026-12-11 10:00:25.279 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 10:00:25.547 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 10:00:25.547 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 10:00:26.764 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 10:00:26.764 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 10:00:34.837 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 10:00:34.840 [sidecar] Qwen Base loaded.
+2026-12-11 10:00:40.854 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 10:01:21.621 [sidecar] Designed + cached Qwen voice 'qwen-staging-gZpSxJfG3qGtyuHDTbvyA' (instruct='A female teenager with a medium pitch and steady, mid-paced cadence, possessing ').
+2026-12-11 10:01:21.638 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 10:01:25.277 [sidecar] sidecar memory: rss=5549MB committed=28290MB (peak 28290MB) vram_reserved=5755/8585MB (peak 5755MB)
+2026-12-11 10:01:34.736 [sidecar] qwen voice design: voice=qwen-staging-gZpSxJfG3qGtyuHDTbvyA lang=English load_ms=22305 design_fwd_ms=45896 distil_ms=871 audition_ms=13114 total_ms=82200
+Exception in thread inproc-fill:
+Traceback (most recent call last):
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "C:\Users\<you>\AppData\Local\Programs\Python\Python312\Lib\threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\gpuserver\inproc\sitecustomize.py", line 33, in _run
+    t = torch.empty(mb << 20, dtype=torch.uint8, device=f"cuda:{k}"); t.fill_(1)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 12.21 GiB. GPU 1 has a total capacity of 15.89 GiB of which 1.45 GiB is free. Of the allocated memory 13.18 GiB is allocated by PyTorch, and 0 bytes is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+2026-12-11 10:02:15.077 [sidecar] Qwen VoiceDesign unloaded (Base stays resident).
+2026-12-11 10:02:15.077 [sidecar] admission ladder (qwen): evicted step qwen.design on cuda:0
+2026-12-11 10:02:28.310 [sidecar] sidecar memory: rss=5025MB committed=9924MB (peak 31889MB) vram_reserved=1890/8585MB (peak 6736MB)
+2026-12-11 10:02:41.245 [sidecar] Qwen models unloaded — reserved VRAM 1890→23MB (freed 1866MB).
+2026-12-11 10:03:33.320 [sidecar] parent watch armed: server pid=51044 (start_ms=1796943803472, grace 15s)
+INFO:     Started server process [41996]
+INFO:     Waiting for application startup.
+2026-12-11 10:03:33.776 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 10:03:34.024 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 10:03:39.069 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 10:03:39.069 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 10:03:39.069 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 10:03:39.075 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 10:03:39.080 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 10:04:11.909 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 10:04:11.909 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 10:04:11.909 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 10:04:11.910 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 10:04:39.243 [sidecar] sidecar memory: rss=1501MB committed=3407MB (peak 3407MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-11 10:05:39.256 [sidecar] sidecar memory: rss=1528MB committed=13224MB (peak 13224MB) vram_reserved=0/8585MB (peak 0MB)
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+2026-12-11 10:06:11.184 [sidecar] SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+    
+2026-12-11 10:06:11.328 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-11 10:06:12.114 [sidecar] talker_config is None. Initializing talker model with default values
+2026-12-11 10:06:12.114 [sidecar] speaker_encoder_config is None. Initializing talker model with default values
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+2026-12-11 10:06:13.359 [sidecar] encoder_config is None. Initializing encoder with default values
+2026-12-11 10:06:13.359 [sidecar] decoder_config is None. Initializing decoder with default values
+2026-12-11 10:06:21.943 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-11 10:06:21.947 [sidecar] Qwen Base loaded.
+2026-12-11 10:06:22.989 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 10:06:39.284 [sidecar] sidecar memory: rss=4160MB committed=17943MB (peak 17943MB) vram_reserved=1879/8585MB (peak 1879MB)
+2026-12-11 10:06:46.995 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=289.7 gen_ms=25048 audio_ms=3600 rtf=6.96
+2026-12-11 10:06:47.395 [sidecar] code_predictor_config is None. Initializing code_predictor model with default values
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+2026-12-11 10:07:39.304 [sidecar] sidecar memory: rss=4892MB committed=21215MB (peak 21215MB) vram_reserved=4008/8585MB (peak 4008MB)
+2026-12-11 10:08:30.632 [sidecar] qwen batch synth: model=0.6b items=28 voices=1 text_len=1731 load_ms=2.7 gen_ms=103604 audio_ms=118160 rtf=0.88
+2026-12-11 10:08:31.314 [sidecar] Qwen models unloaded — reserved VRAM 4008→1869MB (freed 2139MB).
+2026-12-11 10:08:34.123 [sidecar] [A106-TEMP] device_hint=cuda:1
+2026-12-11 10:08:34.125 [sidecar] [A106-TEMP] preferred_headroom=5213 winner_headroom=5213 kept_preferred=cuda:1
+2026-12-11 10:08:34.130 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:1 half=True deepspeed=True …
+2026-12-11 10:08:34.151 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:08:35.087 [sidecar] Using model: xtts
+2026-12-11 10:08:39.351 [sidecar] sidecar memory: rss=18956MB committed=34065MB (peak 34065MB) vram_reserved=1869/8585MB (peak 4008MB)
+2026-12-11 10:08:39.809 [sidecar] sidecar memory crossed 8192MB (rss=18956MB) — forced gc+empty_cache reclaimed -0MB (now 18956MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:08:55.387 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:08:56.449 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:08:56.449 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:09:18.297 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.
+2026-12-11 10:09:18.793 [sidecar] Coqui model unloaded.
+2026-12-11 10:09:39.874 [sidecar] sidecar memory: rss=20544MB committed=34658MB (peak 36228MB) vram_reserved=44/8585MB (peak 1869MB)
+2026-12-11 10:09:40.268 [sidecar] sidecar memory crossed 8192MB (rss=20544MB) — forced gc+empty_cache reclaimed 0MB (now 20544MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:10:40.310 [sidecar] sidecar memory: rss=20545MB committed=34659MB (peak 34659MB) vram_reserved=44/8585MB (peak 44MB)
+2026-12-11 10:10:40.691 [sidecar] sidecar memory crossed 8192MB (rss=20545MB) — forced gc+empty_cache reclaimed 0MB (now 20545MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:11:40.727 [sidecar] sidecar memory: rss=20489MB committed=34659MB (peak 34659MB) vram_reserved=44/8585MB (peak 44MB)
+2026-12-11 10:11:41.121 [sidecar] sidecar memory crossed 8192MB (rss=20489MB) — forced gc+empty_cache reclaimed 0MB (now 20489MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:11:49.434 [sidecar] [A106-TEMP] device_hint=None
+2026-12-11 10:11:49.436 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 10:11:49.444 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:11:50.025 [sidecar] Using model: xtts
+2026-12-11 10:12:09.107 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:12:10.365 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:12:10.365 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:12:16.026 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.
+2026-12-11 10:12:29.509 [sidecar] Coqui model unloaded.
+2026-12-11 10:12:37.782 [sidecar] [A106-TEMP] device_hint=cuda:1
+2026-12-11 10:12:37.783 [sidecar] [A106-TEMP] preferred_headroom=2737 winner_headroom=6559 kept_preferred=None
+2026-12-11 10:12:37.783 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 10:12:37.793 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:12:38.339 [sidecar] Using model: xtts
+2026-12-11 10:12:41.194 [sidecar] sidecar memory: rss=21044MB committed=37273MB (peak 37273MB) vram_reserved=44/8585MB (peak 2156MB)
+2026-12-11 10:12:41.580 [sidecar] sidecar memory crossed 8192MB (rss=21044MB) — forced gc+empty_cache reclaimed 1MB (now 21043MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:12:57.967 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:12:58.711 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:12:58.711 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:13:00.477 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.
+2026-12-11 10:13:00.974 [sidecar] Coqui model unloaded.
+2026-12-11 10:13:41.608 [sidecar] sidecar memory: rss=20947MB committed=37326MB (peak 38731MB) vram_reserved=67/8585MB (peak 67MB)
+2026-12-11 10:13:42.002 [sidecar] sidecar memory crossed 8192MB (rss=20947MB) — forced gc+empty_cache reclaimed 0MB (now 20947MB). If this recurs the leak is outliving model unload (expected for the variable-shape leak; the restart ceiling is the real guard).
+2026-12-11 10:14:47.503 [sidecar] parent watch armed: server pid=16744 (start_ms=1796944475588, grace 15s)
+INFO:     Started server process [12488]
+INFO:     Waiting for application startup.
+2026-12-11 10:14:47.984 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 10:14:48.245 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 10:14:53.732 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 10:14:53.733 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 10:14:53.733 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 10:14:53.740 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 10:14:53.745 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 10:15:27.517 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 10:15:27.517 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 10:15:27.517 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 10:15:27.517 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 10:15:38.695 [sidecar] [A106-TEMP] device_hint=cuda:1
+2026-12-11 10:15:38.699 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 10:15:38.715 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:15:39.627 [sidecar] Using model: xtts
+2026-12-11 10:15:53.864 [sidecar] sidecar memory: rss=5158MB committed=19126MB (peak 19126MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-11 10:15:59.130 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:16:00.377 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:16:00.378 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:16:23.314 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.
+2026-12-11 10:16:23.787 [sidecar] Coqui model unloaded.
+2026-12-11 10:16:53.910 [sidecar] sidecar memory: rss=3539MB committed=15114MB (peak 19126MB) vram_reserved=23/8585MB (peak 2017MB)

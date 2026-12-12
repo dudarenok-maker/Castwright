@@ -34,7 +34,14 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         and one that opens on punctuation after a word puts the tag after the
         punctuation (or drops it for a punctuation-only body). #5564: quote
         pairing restarts at every paragraph break (a blank line), in every
-        format. */
+        format. #5572: an uppercase-`x` hex character reference (`&#X27;`)
+        decodes, where earlier versions leave it literal. #5512: an empty (or
+        whitespace-only) block element that sits inside a word (a lone first letter
+        of its run before it, a letter or an apostrophe, literal or an entity
+        such as `&#x2019;`, and a letter after it) is
+        deleted before the closers break, so a spacer between a decorative
+        first letter and the rest of its word no longer splits the word; any
+        other empty block keeps its break. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 3;
 

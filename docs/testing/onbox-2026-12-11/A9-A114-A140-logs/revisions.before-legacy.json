@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "fileId": "001796957291535-57d28efb",
+  "rev": 6,
+  "pending": [
+    {
+      "id": "revision:4:miglk26ix7d7icgk",
+      "chapterId": 4,
+      "characterId": "narrator",
+      "triggeredBy": "Re-record (Narrator)",
+      "triggeredAgo": "just now",
+      "oldDuration": "12:55",
+      "newDuration": "13:13",
+      "confidence": 1,
+      "playable": true,
+      "hasPreviousAudio": true,
+      "segments": [],
+      "origin": "server",
+      "chapterUuid": "f7272ce9-384a-4d9c-b4a9-4d662a094e9d",
+      "renderedAt": "2026-12-11T03:30:53.522Z",
+      "takeId": "miglk26ix7d7icgk",
+      "previousTakeId": "gsgx5ugj5fv475hb",
+      "previousRenderedAt": "2026-12-11T02:49:53.629Z"
+    }
+  ],
+  "dismissed": [],
+  "acceptedSelections": {
+    "revision:3:377dvx3nuuws5ng7": {}
+  },
+  "timeline": {
+    "3": [
+      {
+        "id": "revision:3:377dvx3nuuws5ng7",
+        "chapterId": 3,
+        "characterId": "wren",
+        "eventKind": "accepted",
+        "timestamp": "2026-12-11T02:51:18.879Z",
+        "status": "active",
+        "reversible": false
+      },
+      {
+        "id": "revision:3:e6m3xx5af52fxqnx",
+        "chapterId": 3,
+        "characterId": "narrator",
+        "eventKind": "rejected",
+        "timestamp": "2026-12-11T03:31:14.510Z",
+        "status": "active",
+        "reversible": true
+      }
+    ]
+  }
+}
