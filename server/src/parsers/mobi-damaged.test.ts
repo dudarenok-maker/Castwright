@@ -125,6 +125,17 @@ describe('repairTocFragment is linear on hostile input (pass-1 and pass-2 review
     scalesLinearly((n) => '<p>x'.repeat(n) + '</font>'.repeat(n), 2_500);
   });
 
+  /* A non-<p> opener never closes implicitly, so these stacks really get deep:
+     a closer lookup that lower-cases the stack, or a stray-closer check that walks
+     it, costs O(depth) each and is quadratic here. */
+  it('unclosed <b><i> pairs then a <b> closer for each', () => {
+    scalesLinearly((n) => '<b><i>'.repeat(n) + '</b>'.repeat(n), 2_500);
+  });
+
+  it('220 KB of unclosed <b> then as many stray closers of another name', () => {
+    scalesLinearly((n) => '<b>'.repeat(n) + '</i>'.repeat(n), 5_000);
+  });
+
   it('a lone "<" followed by 160K word characters', () => {
     expect(time('<' + 'a'.repeat(160_000)).ms).toBeLessThan(BUDGET_MS);
   });
@@ -147,6 +158,17 @@ describe('repairTocFragment is linear on hostile input (pass-1 and pass-2 review
     ['comment openers each followed by a stray >', (n: number) => '<p><!--c>x</p>'.repeat(n), 20_000],
   ])('%s', (_n, shape, n) => {
     expect(time(shape(n)).ms).toBeLessThan(BUDGET_MS);
+  });
+
+  /* A plain indexOf per opener is quadratic, but a needle whose first character
+     never occurs in the run (`]` among `<![CDATA[`, `>` among `<!x`) is searched at
+     memchr speed, so the absolute budget above cannot see it. Scaling can. */
+  it.each([
+    ['CDATA openers with no end', (n: number) => '<![CDATA['.repeat(n)],
+    ['<! declarations with no end', (n: number) => '</x>' + '<!x'.repeat(n)],
+    ['<? instructions with no end', (n: number) => '<?'.repeat(n)],
+  ])('scales linearly on %s', (_n, shape) => {
+    scalesLinearly(shape, 20_000);
   });
 
   it('gives up (undefined) past the nesting bound instead of building a deep tree', () => {
@@ -187,6 +209,9 @@ describe('MOBI TOC chunks that used to kill the import (pass-2 review)', () => {
     ['a NUL character reference', '<p>Part &#0; one</p>'],
     ['a character reference past U+10FFFF', '<p>Part &#1114112; one</p>'],
     ['attributes with no space between them', '<p><a b="1"c="2" filepos="0000000099">x</a></p>'],
+    ['an element named _ (the xml2js text key)', '<_/>'],
+    ['an anchor then an empty element named _', '<p><a filepos=0000000099>One</a><_/></p>'],
+    ['an element named _ with text inside', '<p><_>x</_></p>'],
     ['40,000 unterminated comment openers', '<!--'.repeat(40_000)],
     ['40,000 unterminated CDATA openers', '<![CDATA['.repeat(40_000)],
   ])('imports with %s as the TOC chunk', async (_n, toc) => {
