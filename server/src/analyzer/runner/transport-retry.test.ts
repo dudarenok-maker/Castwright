@@ -94,6 +94,25 @@ describe('withTransportRetry (extracted from GeminiAnalyzer.generateWithLimiter)
     }
   });
 
+  /* Endpoint ids (`openai:`) keep the UTC day (see nextDailyReset), so the
+     daily-quota branch must not stamp them with the Pacific boundary. */
+  it('daily-quota records the next UTC midnight for an openai: endpoint id, not Pacific midnight', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-12T20:00:00.000Z'));
+      const limiter = fakeLimiter();
+      const err = await withTransportRetry(
+        vi.fn().mockRejectedValue(tagged('daily-quota')),
+        opts(limiter, { model: 'openai:openrouter::some/model:free' }),
+      ).catch((e) => e);
+      expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe('2026-12-13T00:00:00.000Z');
+      const [, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+      expect(resetAt.toISOString()).toBe('2026-12-13T00:00:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['abort', 'no-retry'] as const)('%s rethrows immediately', async (d) => {
     const err = tagged(d);
     const attempt = vi.fn().mockRejectedValue(err);
