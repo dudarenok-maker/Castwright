@@ -360,10 +360,11 @@ class CompanionRuntime {
       protectedBookIds: {?justDownloadedBookId},
       heldBookIds: {?player.currentBookId},
     );
-    await library.applyEviction(plan);
-    if (plan.chapterFilesToDrop.isNotEmpty || plan.booksToEvict.isNotEmpty) {
-      _storageReclaimed.add(null);
-    }
+    // heldBookIds above is a plan-time snapshot; the player can open a book while
+    // the pass runs, so the apply re-reads it per item.
+    final removed =
+        await library.applyEviction(plan, isHeld: (b) => b == player.currentBookId);
+    if (removed) _storageReclaimed.add(null);
   }
 
   final StreamController<void> _storageReclaimed = StreamController<void>.broadcast();
