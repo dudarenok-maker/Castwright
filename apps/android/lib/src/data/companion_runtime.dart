@@ -281,11 +281,12 @@ class CompanionRuntime {
         api,
         onRepairNeeded: onRepairNeeded ?? () {},
       ),
-      runSync: () async {
-        final books = await library.listBooks();
-        await resumeSync.syncAll([for (final b in books) b.bookId]);
-        await sync.backfillMissingPeaks();
-      },
+      runSync: autoSyncPass(
+        library: library,
+        resumeSync: resumeSync,
+        sync: sync,
+        enforceStorageCap: () => runtimeRef.enforceStorageCap(),
+      ),
       flushStats: statsFlush.flush,
     );
     final connectivitySub =
@@ -357,9 +358,20 @@ class CompanionRuntime {
       autoDeleteFinished: settings.autoDeleteFinished,
       keepRecentBooks: settings.keepRecentBooks,
       protectedBookIds: {?justDownloadedBookId},
+      heldBookIds: {?player.currentBookId},
     );
     await library.applyEviction(plan);
+    if (plan.chapterFilesToDrop.isNotEmpty || plan.booksToEvict.isNotEmpty) {
+      _storageReclaimed.add(null);
+    }
   }
+
+  final StreamController<void> _storageReclaimed = StreamController<void>.broadcast();
+
+  /// Fires after [enforceStorageCap] removed audio, so a mounted library can
+  /// re-read its download states (the launch and auto-sync passes have no caller to
+  /// refresh after them, #5535).
+  Stream<void> get storageReclaimed => _storageReclaimed.stream;
 
   /// Persist new settings and apply the playback-affecting ones immediately.
   Future<void> updateSettings(AppSettings next) async {
@@ -377,11 +389,32 @@ class CompanionRuntime {
       await s.cancel();
     }
     audioHandler?.detach();
+    await _storageReclaimed.close();
     await player.dispose();
     await api.dispose(); // force-close the owned pinned clients (#1579)
     await library.close();
   }
 }
+
+/// One auto-sync pass (#5535): flush resume for every local book, backfill waveforms,
+/// then run the storage policy so a finished chapter is reclaimed on the next sync
+/// (the book the player holds is never touched, see [planStorageEviction]).
+Future<void> Function() autoSyncPass({
+  required DriftLocalLibrary library,
+  required ResumeSyncService resumeSync,
+  required SyncController sync,
+  required Future<void> Function() enforceStorageCap,
+}) =>
+    () async {
+      final books = await library.listBooks();
+      await resumeSync.syncAll([for (final b in books) b.bookId]);
+      await sync.backfillMissingPeaks();
+      try {
+        await enforceStorageCap();
+      } catch (_) {
+        // best-effort: a storage error must not skip the stats flush that follows the pass
+      }
+    };
 
 /// [CompanionRuntime.activateBook]'s two outgoing-book bindings, apart so a test
 /// can pin them: an unchanged position is not rewritten, and the outgoing
