@@ -10,7 +10,17 @@
    WHAT IT CANNOT SEE: a call hidden behind a helper or alias (e.g. a wrapper
    that calls hydrateCastReusedVoices for the route), a second hydration call
    added in a file this guard does not list, and the runtime behaviour of
-   either call. It is a syntactic pin on three named files only. */
+   either call. It is a syntactic pin on the named files only.
+
+   The relabel's ARGUMENT is pinned too: `await markLinkedCloneSlots([])` (or any
+   other array) would satisfy "the next statement is the relabel" while
+   relabelling nothing, so it must be the very array the hydration returned into.
+
+   The SAVE paths are pinned separately (a bypass there is permanent, because the
+   spread voice is written into cast.json): `book-state.ts` (the PUT denormalise),
+   `voices.ts` (the voices routes) and `series-reuse-link.ts` (analysis-time link)
+   must resolve through the default workspace loader, where the relabel and its
+   fail-closed read live. */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,9 +52,25 @@ function inspect(src: string) {
       ts.isAwaitExpression(next.expression) &&
       ts.isCallExpression(next.expression.expression) &&
       resolvedCallName(next.expression.expression) === 'markLinkedCloneSlots';
-    return { args: call.arguments.map((a) => a.getText(sf)), nextIsRelabel };
+    const relabelArgs =
+      nextIsRelabel && ts.isExpressionStatement(next) && ts.isAwaitExpression(next.expression)
+        ? (next.expression.expression as ts.CallExpression).arguments.map((a) => a.getText(sf))
+        : [];
+    return { args: call.arguments.map((a) => a.getText(sf)), nextIsRelabel, relabelArgs };
   });
   return info;
+}
+
+/** Every call to `name` in `src`, with its argument text. */
+function callsTo(src: string, name: string): string[][] {
+  const sf = parseGuardSource(src);
+  const out: string[][] = [];
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && resolvedCallName(n) === name) out.push(n.arguments.map((a) => a.getText(sf)));
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
 }
 
 describe('hydrateCastReusedVoices call sites (#5811)', () => {
@@ -54,8 +80,27 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
       expect(info).toHaveLength(1);
       expect(info[0].args).toEqual(['cast.characters']);
       expect(info[0].nextIsRelabel).toBe(true);
+      expect(info[0].relabelArgs).toEqual(['cast.characters']);
     });
   }
+
+  it('book-state.ts (the save-time denormalise): one default-loader hydration', () => {
+    const src = readFileSync(join(__dirname, 'book-state.ts'), 'utf8');
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([['cast.characters']]);
+  });
+
+  it('voices.ts: hydrates through the one workspace loader it creates, never one of its own', () => {
+    const src = readFileSync(join(__dirname, 'voices.ts'), 'utf8');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([[]]);
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([['cast.characters', 'reuseLoader']]);
+    expect(src).toContain('const reuseLoader = createWorkspaceCastLoader();');
+  });
+
+  it('series-reuse-link.ts: the analysis-time link defaults to the workspace loader', () => {
+    const src = readFileSync(join(__dirname, '..', 'workspace', 'series-reuse-link.ts'), 'utf8');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([[]]);
+    expect(src).toContain('const castLoader = options.castLoader ?? createWorkspaceCastLoader();');
+  });
 
   it('the scanner itself flags a passed loader and a reordered relabel', () => {
     const bad = `async function f(cast: any) {
@@ -68,5 +113,11 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
       cast.characters = await hydrateCastReusedVoices(cast.characters);
     }`;
     expect(inspect(reordered)[0].nextIsRelabel).toBe(false);
+    const emptied = `async function f(cast: any) {
+      cast.characters = await hydrateCastReusedVoices(cast.characters);
+      await markLinkedCloneSlots([]);
+    }`;
+    expect(inspect(emptied)[0].nextIsRelabel).toBe(true);
+    expect(inspect(emptied)[0].relabelArgs).toEqual(['[]']);
   });
 });
