@@ -28,6 +28,9 @@ function fakeVenv(owner: 'swap' | 'plain' | 'none'): { venvDir: string; sp: stri
   mkdirSync(capi, { recursive: true });
   const pkg = owner === 'swap' ? 'onnxruntime-gpu' : 'onnxruntime';
   writeFileSync(join(capi, 'build_and_package_info.py'), `package_name = '${pkg}'\n`);
+  // The importable core detectOrtOwner requires (#5771 pass-2).
+  writeFileSync(join(sp, 'onnxruntime', '__init__.py'), '');
+  writeFileSync(join(capi, 'onnxruntime_pybind11_state.pyd'), 'x');
   const distInfo = owner === 'swap' ? 'onnxruntime_gpu-1.26.0.dist-info' : 'onnxruntime-1.29.0.dist-info';
   mkdirSync(join(sp, distInfo));
   writeFileSync(join(sp, distInfo, 'METADATA'), `Name: ${pkg}\nVersion: ${owner === 'swap' ? '1.26.0' : '1.29.0'}\n`);
@@ -76,12 +79,12 @@ describe('restoreOrtRuntime', () => {
     const gate = new Promise<void>((r) => { release = r; });
     const runPip = async (a: readonly string[]) => {
       seen.push(`pip ${a[0]} marker=${markerDirs(sp).length}`);
-      if (a[0] === 'uninstall') await gate; // hold the FIRST step open
+      if (seen.length === 1) await gate; // hold the FIRST step open
       if (a[0] === 'install' && a.includes('--force-reinstall')) {
         // Simulate the GPU wheel landing: the namespace flips to the swap build.
         rmSync(join(sp, 'onnxruntime-1.29.0.dist-info'), { recursive: true, force: true });
         writeFileSync(join(sp, 'onnxruntime', 'capi', 'build_and_package_info.py'), "package_name = 'onnxruntime-gpu'\n");
-        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'));
+        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
         writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.0\n');
       }
     };
@@ -89,14 +92,14 @@ describe('restoreOrtRuntime', () => {
     // While the first pip step is still running, nothing further has happened:
     // the restore is genuinely awaiting the subprocess, not racing past it.
     await new Promise((r) => setTimeout(r, 10));
-    expect(seen).toEqual(['pip uninstall marker=0']);
+    expect(seen).toEqual(['pip install marker=0']);
     let settled = false;
     void pending.then(() => { settled = true; });
     await new Promise((r) => setTimeout(r, 10));
     expect(settled).toBe(false);
     release();
     expect(await pending).toBe('swapped');
-    expect(seen).toEqual(['pip uninstall marker=0', 'pip install marker=0', 'pip install marker=0']);
+    expect(seen).toEqual(['pip install marker=0', 'pip uninstall marker=0', 'pip install marker=0', 'pip install marker=0']);
     expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
   });
 
@@ -112,18 +115,98 @@ describe('restoreOrtRuntime', () => {
     expect(markerDirs(sp)).toHaveLength(0);
   });
 
+  it('a failing GPU install (first step) runs NO uninstall and NO repair: the old runtime is untouched', async () => {
+    const { venvDir } = fakeVenv('plain');
+    const pip: string[][] = [];
+    const runPip = async (a: readonly string[]) => {
+      pip.push([...a]);
+      throw new Error('network down');
+    };
+    await expect(
+      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip }),
+    ).rejects.toThrow(/network down/);
+    expect(pip).toHaveLength(1);
+    expect(pip.some((a) => a[0] === 'uninstall')).toBe(false);
+  });
+
+  it('a failure AFTER the plain uninstall reinstalls the GPU wheel (repair) and rethrows the original error', async () => {
+    const { venvDir } = fakeVenv('plain');
+    const pip: string[][] = [];
+    let installs = 0;
+    const runPip = async (a: readonly string[]) => {
+      pip.push([...a]);
+      if (a[0] === 'install' && ++installs === 2) throw new Error('relay install failed');
+    };
+    await expect(
+      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip }),
+    ).rejects.toThrow(/relay install failed/);
+    expect(pip.map((a) => a[0])).toEqual(['install', 'uninstall', 'install', 'install']);
+    expect(pip[3]).toEqual(['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27']);
+  });
+
   it('nvidia profile, no onnxruntime at all: swaps (the healthy skip needs the GPU build to own the namespace)', async () => {
     const { venvDir, sp } = fakeVenv('none');
     const pip: string[][] = [];
     const runPip = async (a: readonly string[]) => {
       pip.push([...a]);
       if (a.includes('--force-reinstall')) {
-        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'));
+        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
         writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
       }
     };
     expect(await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip })).toBe('swapped');
-    expect(pip.map((a) => a[0])).toEqual(['uninstall', 'install', 'install']);
+    expect(pip.map((a) => a[0])).toEqual(['install', 'uninstall', 'install', 'install']);
     expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info'))).toBe(true);
+  });
+
+  it('a failing REPAIR does not mask the original error, and is logged (#5771 pass-2)', async () => {
+    const { venvDir } = fakeVenv('plain');
+    let installs = 0;
+    const logs: string[] = [];
+    const runPip = async (a: readonly string[]) => {
+      if (a[0] !== 'install') return;
+      installs += 1;
+      if (installs === 2) throw new Error('relay install failed');
+      if (installs === 3) throw new Error('repair install failed');
+    };
+    await expect(
+      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, log: (m) => logs.push(m) }),
+    ).rejects.toThrow(/relay install failed/);
+    expect(installs).toBe(3); // the repair really ran and threw
+    expect(logs.some((m) => /repair failed/i.test(m) && /repair install failed/.test(m))).toBe(true);
+  });
+
+  it('a post-uninstall venv (GPU-only DLL + dist-info, no importable core) is NOT already-in-place: the swap re-runs (#5771 pass-2)', async () => {
+    const { venvDir, sp } = fakeVenv('none');
+    const capi = join(sp, 'onnxruntime', 'capi');
+    mkdirSync(capi, { recursive: true });
+    writeFileSync(join(capi, 'onnxruntime_providers_cuda.dll'), 'x');
+    mkdirSync(join(sp, 'onnxruntime_gpu-1.26.5.dist-info'), { recursive: true });
+    writeFileSync(join(sp, 'onnxruntime_gpu-1.26.5.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.5\n');
+    const pip: string[][] = [];
+    const outcome = await restoreOrtRuntime({
+      venvDir, profile: 'nvidia', platform: 'win32',
+      runPip: async (a) => { pip.push([...a]); },
+    });
+    expect(outcome).not.toBe('already-in-place');
+    expect(pip.length).toBeGreaterThan(0);
+  });
+
+  it('owner reads swap (importable core) but the GPU dist-info is gone (a kill mid-write): NOT already-in-place, the swap re-runs', async () => {
+    const { venvDir, sp } = fakeVenv('swap');
+    rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true });
+    const pip: string[][] = [];
+    const outcome = await restoreOrtRuntime({
+      venvDir, profile: 'nvidia', platform: 'win32',
+      runPip: async (a) => {
+        pip.push([...a]);
+        if (a.includes('--force-reinstall')) {
+          mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
+          writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+        }
+      },
+    });
+    expect(outcome).toBe('swapped');
+    expect(pip.length).toBeGreaterThan(0);
   });
 });

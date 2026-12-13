@@ -314,6 +314,9 @@ describe('CoquiInstallBootstrap', () => {
       writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile, reqHash: 'x' }));
       // …but pip just clobbered it with the plain CPU build.
       writeFileSync(join(sp, 'onnxruntime', 'capi', 'build_and_package_info.py'), "package_name = 'onnxruntime'\n");
+      // The importable core detectOrtOwner requires, so this reads 'plain' (#5771).
+      writeFileSync(join(sp, 'onnxruntime', '__init__.py'), '');
+      writeFileSync(join(sp, 'onnxruntime', 'capi', 'onnxruntime_pybind11_state.pyd'), 'x');
       mkdirSync(join(sp, 'onnxruntime-1.29.0.dist-info'));
       writeFileSync(join(sp, 'onnxruntime-1.29.0.dist-info', 'INSTALLER'), 'pip\n');
       writeFileSync(join(sp, 'onnxruntime-1.29.0.dist-info', 'RECORD'), 'x\n');
@@ -335,7 +338,7 @@ describe('CoquiInstallBootstrap', () => {
           spawned.push({ cmd, args: [...args] });
           if (args.includes('--force-reinstall')) {
             // The GPU wheel landing, as the real pip step would.
-            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'));
+            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
             writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
           }
           return makeFakeChild(0) as never;
@@ -347,13 +350,14 @@ describe('CoquiInstallBootstrap', () => {
       const venvPython = process.platform === 'win32' ? join('Scripts', 'python.exe') : join('bin', 'python');
       expect(spawned[0].cmd).toBe('node');
       expect(spawned[0].args[0]).toMatch(/install-coqui\.mjs$/);
-      expect(spawned.slice(1).map((s) => s.cmd.endsWith(venvPython))).toEqual([true, true, true]);
+      expect(spawned.slice(1).map((s) => s.cmd.endsWith(venvPython))).toEqual([true, true, true, true]);
       expect(spawned.slice(1).map((s) => s.args.slice(0, 3))).toEqual([
+        ['-m', 'pip', 'install'],
         ['-m', 'pip', 'uninstall'],
         ['-m', 'pip', 'install'],
         ['-m', 'pip', 'install'],
       ]);
-      expect(spawned[2].args).toContain('--force-reinstall');
+      expect(spawned[1].args).toContain('--force-reinstall');
       expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
     });
 

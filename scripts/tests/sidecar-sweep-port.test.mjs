@@ -25,7 +25,6 @@ import {
   resolveSidecarSweepPort,
   buildPortsToSweep,
   resolveConfiguredServerPort,
-  resolveConfiguredVitePort,
   getStopSummaryMessage,
 } from '../lib/sidecar-sweep-port.mjs';
 
@@ -338,24 +337,6 @@ test('resolveConfiguredServerPort prefers a shell-exported PORT over server/.env
   }
 });
 
-test('resolveConfiguredVitePort reads this checkout\'s own VITE_PORT from .env.local', () => {
-  withTempServerEnv('VITE_PORT=5293\nPORT=8200\n', (envPath) => {
-    assert.equal(resolveConfiguredVitePort(envPath), 5293);
-  });
-});
-
-test('resolveConfiguredVitePort returns null (sweep nothing) when .env.local has no VITE_PORT line', () => {
-  withTempServerEnv('PORT=8200\n', (envPath) => {
-    assert.equal(resolveConfiguredVitePort(envPath), null);
-  });
-});
-
-// #2632 N39 — stop-app.mjs used to hardcode [8080, 8443] as its base sweep
-// ports, which is the PRIMARY checkout's server port regardless of what
-// THIS checkout is actually configured for. Behavioural, not source-text:
-// drives the real call site's inputs (a slot-1-shaped server/.env) through
-// resolveConfiguredServerPort the same way stop-app.mjs's call site does,
-// so a reversion back to a hardcoded 8080 has nowhere to hide.
 test('resolveConfiguredServerPort resolves a worktree-shaped server/.env to its OWN port, not the primary\'s 8080', () => {
   withTempServerEnv('PORT=8090\nWORKSPACE_DIR=../castwright-workspace\nLOCAL_TTS_PORT=9010\n', (envPath) => {
     const resolved = resolveConfiguredServerPort(envPath);
@@ -624,3 +605,87 @@ test('#2754 — resolveSidecarSweepPort falls back to server/.env when two notes
     });
   });
 });
+
+// #5785 -- the JS twin of the PowerShell reader (Get-ConfiguredPortFromEnv) used
+// to parse the old way: `PORT="8140"`, `PORT='8140' # c`, `export PORT=8140` and
+// `PORT=+8140` all read as null, so `npm run stop:prod` missed the orphan its
+// own server was bound to. The `raw` values below were RECORDED from the real
+// consumers (Node 24 process.loadEnvFile on server/.env + the server's
+// `Number(PORT ?? 8080)` / LOCAL_TTS_PORT `/^\d+$/` gate), the same fixtures the
+// PowerShell suite is pinned to. `raw: null`
+// is "the key never reached process.env / env".
+const recordedServerEnv = [
+  { name: 'quoted', body: 'PORT="8140"\n', raw: '8140' },
+  { name: 'quotedComment', body: "PORT='8140' # c\n", raw: '8140' },
+  { name: 'backtick', body: 'PORT=`8140`\n', raw: '8140' },
+  { name: 'exportPrefix', body: 'export PORT=8140\n', raw: '8140' },
+  { name: 'plusSign', body: 'PORT=+8140\n', raw: '+8140' },
+  { name: 'spaceBeforeQuote', body: 'PORT= "8140"\n', raw: '8140' },
+  { name: 'tabIndent', body: '\tPORT=8140\n', raw: '8140' },
+  { name: 'tabBeforeHash', body: 'PORT=8140\t# c\n', raw: '8140' },
+  { name: 'quotedHashNoSpace', body: 'PORT="8140"#c\n', raw: '8140' },
+  { name: 'quotedTrailingJunk', body: "PORT='8140'x\n", raw: '8140' },
+  // process.env is case-insensitive on Windows and loadEnvFile applies the
+  // spellings in ASCII order without overwriting: the smallest spelling wins,
+  // whatever the line order (measured, Node 24.22.3).
+  { name: 'mixedCaseDup', body: 'PORT=8140\nport=8150\n', raw: '8140' },
+  { name: 'mixedCaseDupReversed', body: 'port=8150\nPORT=8140\n', raw: '8140' },
+  { name: 'mixedCaseDupTitle', body: 'Port=8160\nport=8150\n', raw: '8160' },
+  { name: 'mixedCaseLastOfSpelling', body: 'port=8150\nPORT=8140\nport=8170\nPORT=8180\n', raw: '8180' },
+  { name: 'exportTab', body: 'export\tPORT=8140\n', raw: null },
+  { name: 'exportSpaceThenTab', body: 'export \tPORT=8140\n', raw: '8140' },
+  { name: 'exportTwoSpaces', body: 'export  PORT=8140\n', raw: '8140' },
+  { name: 'loneCr', body: 'PORT=8140\rPORT=8150\n', raw: '8140\rPORT=8150' },
+  { name: 'lastEmpty', body: 'PORT=8140\nPORT=\n', raw: '' },
+  { name: 'unclosedQuote', body: 'PORT="8140\n', raw: '"8140' },
+  { name: 'upperExport', body: 'EXPORT PORT=8140\n', raw: null },
+  { name: 'bomFirstLine', body: '\uFEFFPORT=8140\n', raw: null },
+];
+
+function withEnvVarsCleared(keys, fn) {
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) delete process.env[k];
+  try {
+    return fn();
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+}
+
+for (const { name, body, raw } of recordedServerEnv) {
+  // PORT goes through Number(): a leading "+" is valid; anything not a plain
+  // number, or a key that never reached process.env, is "no configured port".
+  const want = raw !== null && /^\+?\d+$/.test(raw) ? Number(raw) : null;
+  test(`resolveConfiguredServerPort matches the real loadEnvFile for server/.env shape "${name}"`, () => {
+    withEnvVarsCleared(['PORT'], () => {
+      withTempServerEnv(body, (envPath) => {
+        assert.equal(resolveConfiguredServerPort(envPath), want);
+      });
+    });
+  });
+}
+
+const recordedTtsEnv = [
+  { name: 'ttsBacktick', body: 'LOCAL_TTS_PORT=`9010`\n', raw: '9010' },
+  { name: 'ttsQuoted', body: 'LOCAL_TTS_PORT="9010"\n', raw: '9010' },
+  { name: 'ttsExport', body: 'export LOCAL_TTS_PORT=9010\n', raw: '9010' },
+  { name: 'ttsPlus', body: 'LOCAL_TTS_PORT=+9010\n', raw: '+9010' },
+  { name: 'ttsWsQuoted', body: 'LOCAL_TTS_PORT=" 9010"\n', raw: ' 9010' },
+];
+
+for (const { name, body, raw } of recordedTtsEnv) {
+  // LOCAL_TTS_PORT keeps the server's `/^\d+$/` gate: "+9010" and " 9010" are rejected.
+  const want = /^\d+$/.test(raw) ? Number(raw) : null;
+  test(`resolveSidecarSweepPort matches the real server for LOCAL_TTS_PORT shape "${name}"`, () => {
+    withEnvVarsCleared(['LOCAL_TTS_PORT'], () => {
+      withTempRunDir((dir) => {
+        withTempServerEnv(body, (envPath) => {
+          assert.equal(resolveSidecarSweepPort(dir, envPath), want);
+        });
+      });
+    });
+  });
+}

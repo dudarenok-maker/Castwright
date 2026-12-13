@@ -1313,6 +1313,84 @@ describe('POST /api/books/:bookId/generation — fs-38 Wave 3c cloned-character 
     const narrator = capturedCast?.find((c) => c.id === 'narrator');
     expect(narrator?.ttsEngine).toBe('qwen');
   });
+
+  /* #5766 — a `designed` slot over a `cloned` + revoked library entry on an es
+     book. The route must relabel it BEFORE the language pass, so the revoked
+     refusal (enforced by the real `synthesiseChapter`, mocked here) is what the
+     render meets, not a `voice_language_mismatch` clear + a swap to another
+     voice. Asserted on the cast handed to `synthesiseChapter` and the frames
+     emitted. */
+  it('#5766 relabels a revoked linked copy as cloned instead of clearing it with a language warning', async () => {
+    setBookLanguage('es');
+    const { writeEntry } = await import('../workspace/voice-library.js');
+    await writeEntry({
+      voiceUuid: 'lib-linked-revoked',
+      name: 'Revoked copy',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+        revokedAt: '2026-02-01T00:00:00.000Z',
+      },
+    });
+    fsModule.writeFileSync(
+      castPath(),
+      JSON.stringify({
+        characters: [
+          {
+            id: 'narrator',
+            name: 'Narrator',
+            attributes: ['observational'],
+            overrideTtsVoices: {
+              qwen: { name: 'qwen-lib-linked-revoked', libraryUuid: 'lib-linked-revoked', provenance: 'designed' },
+            },
+          },
+        ],
+      }),
+    );
+
+    type Slot = { libraryUuid?: string; provenance?: string };
+    let capturedCast: Array<{ id: string; overrideTtsVoices?: Record<string, Slot> }> | undefined;
+    synthesiseImpl = async (args: unknown) => {
+      const a = args as {
+        cast: Array<{ id: string; overrideTtsVoices?: Record<string, Slot> }>;
+        sentences: Array<{ id: number }>;
+      };
+      capturedCast = a.cast;
+      return {
+        pcm: Buffer.alloc(2),
+        sampleRate: 24000,
+        durationSec: 1,
+        segments: [
+          {
+            characterId: 'narrator',
+            voiceName: 'qwen-lib-linked-revoked',
+            sampleStart: 0,
+            sampleEnd: 1,
+            sentenceIds: a.sentences.map((s) => s.id),
+          },
+        ],
+      };
+    };
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'qwen3-tts-0.6b', force: true, chapterIds: [1] });
+    expect(res.status).toBe(200);
+
+    expect(parseTicks(res.text).find((t) => t.code === 'voice_language_mismatch')).toBeUndefined();
+    const slot = capturedCast?.find((c) => c.id === 'narrator')?.overrideTtsVoices?.qwen;
+    expect(slot?.libraryUuid).toBe('lib-linked-revoked');
+    expect(slot?.provenance).toBe('cloned');
+  });
 });
 
 /* Issue #1955 — POST /api/books now rejects an unsupported language at

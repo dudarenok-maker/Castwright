@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -43,7 +46,8 @@ describe('planOrtSwap', () => {
     // Linux-only entry in its DLL list there), so pinning it here bought
     // nothing on this platform.
     expect(plan.steps).toEqual([
-      ['uninstall', '-y', 'onnxruntime', 'onnxruntime-gpu'],
+      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
+      ['uninstall', '-y', 'onnxruntime'],
       ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
       [
         'install',
@@ -107,5 +111,114 @@ describe('planOrtSwap marker action', () => {
 
   it('the skip variant carries NO ortPackage — a write there would glob undefined', () => {
     expect(planOrtSwap('cpu', 'win32').ortPackage).toBeUndefined();
+  });
+});
+
+describe('planOrtSwap install-before-uninstall (#5771)', () => {
+  const plan = planOrtSwap('nvidia', 'win32');
+
+  it('lays the GPU wheel BEFORE it uninstalls plain onnxruntime, then lays it again', () => {
+    const kinds = plan.steps.map((s: string[]) => s[0]);
+    expect(kinds.slice(0, 3)).toEqual(['install', 'uninstall', 'install']);
+    expect(plan.steps[1]).toEqual(['uninstall', '-y', 'onnxruntime']);
+    expect(plan.steps[0]).toEqual(plan.steps[2]);
+    expect(plan.destructiveFrom).toBe(1);
+  });
+
+  it('no step before the plain uninstall removes anything', () => {
+    for (const s of plan.steps.slice(0, plan.destructiveFrom)) expect(s[0]).not.toBe('uninstall');
+  });
+
+  it('ortRepairSteps: nothing to repair when the failure precedes the uninstall', () => {
+    expect(ortRepairSteps(plan, 0)).toEqual([]);
+  });
+
+  it('ortRepairSteps: reinstalls the GPU wheel when the failure is at/after the uninstall', () => {
+    const fix = [['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27']];
+    expect(ortRepairSteps(plan, 1)).toEqual(fix);
+    expect(ortRepairSteps(plan, 2)).toEqual(fix);
+    expect(ortRepairSteps(plan, 3)).toEqual(fix);
+  });
+
+  it('ortRepairSteps: a skip plan never repairs', () => {
+    expect(ortRepairSteps(planOrtSwap('cpu', 'win32'), 5)).toEqual([]);
+  });
+});
+
+describe('runOrtSwapSteps (the CLI loop)', () => {
+  it('a failing step past the uninstall runs the repair and returns the ORIGINAL exit code, even if the repair fails', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const calls: string[][] = [];
+    let installs = 0;
+    const spawn = (_py: string, args: string[]) => {
+      calls.push(args.slice(2));
+      if (args[2] === 'install') {
+        installs += 1;
+        if (installs === 2) return { status: 7 }; // the relay install fails
+        if (installs === 3) return { status: 9 }; // ...and the repair fails too
+      }
+      return { status: 0 };
+    };
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+    expect(installs).toBe(3); // the repair really ran
+    expect(calls[calls.length - 1]).toEqual(ortRepairSteps(plan, 2)[0]);
+  });
+
+  it('deletes our marker BEFORE the first pip call, and again when a step fails (#2192)', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const sp = join(venv, 'Lib', 'site-packages');
+    mkdirSync(sp, { recursive: true });
+    const markers = () =>
+      readdirSync(sp).filter((d) => /^onnxruntime-\d.*\.dist-info$/.test(d) && isOurMarker(join(sp, d))).length;
+    writeOrtMarker(sp, '1.26.0'); // a stale marker certifying an earlier swap
+    expect(markers()).toBe(1);
+    const seen: number[] = [];
+    let n = 0;
+    const spawn = () => {
+      seen.push(markers());
+      // A stale marker re-appears mid-run; the failure path must clear it again.
+      if (++n === 2) {
+        writeOrtMarker(sp, '1.26.0');
+        return { status: 7 };
+      }
+      return { status: 0 };
+    };
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
+      // No marker at the first call; the repair call runs after the failure-path delete.
+      expect(seen[0]).toBe(0);
+      expect(seen[seen.length - 1]).toBe(0);
+      expect(markers()).toBe(0);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+  });
+
+  it('a failure at the first step runs no repair', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const calls: string[][] = [];
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, (_p: string, a: string[]) => (calls.push(a), { status: 3 }))).toBe(3);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it('returns 0 when every step succeeds', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, () => ({ status: 0 }))).toBe(0);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
   });
 });
