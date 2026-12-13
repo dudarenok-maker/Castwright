@@ -29,7 +29,7 @@ import { resolveInstallProfile } from '../../tts-sidecar/scripts/accelerator-pro
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { planTorchPreinstall } from '../../tts-sidecar/scripts/install-torch.mjs';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 export interface ApplyContext {
   installRoot: string;
@@ -289,9 +289,17 @@ export function extractRelease(zipPath: string, releaseDir: string, topDir: stri
   });
 }
 
-function run(cmd: string, args: string[], cwd: string): Promise<void> {
+/** Only `.cmd`/`.bat` launchers (npm.cmd) need a shell on Windows; Node refuses
+ *  to spawn them without one. A real exe (venv python.exe) must NOT get one:
+ *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.26,<1.27` as
+ *  redirection (#5771). */
+export function needsShell(cmd: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+}
+
+export function run(cmd: string, args: string[], cwd: string): Promise<void> {
   return new Promise((res, rej) => {
-    const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: isWin(), windowsHide: true });
+    const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: needsShell(cmd), windowsHide: true });
     child.on('error', rej);
     child.on('exit', (code) => (code === 0 ? res() : rej(new Error(`${cmd} ${args.join(' ')} exited ${code}`))));
   });
@@ -359,10 +367,12 @@ export function createApplySteps(
       await runFn(npm, ['ci', '--include=dev'], join(releaseDir, 'server'));
     },
     // Install the engine deps for the effective profile into the shared venv,
-    // reading the CANDIDATE release's requirements/scripts: ROCm torch pre-install
-    // (amd only) → the profile's requirements overlay → the onnxruntime →
-    // onnxruntime-gpu swap (nvidia only; amd/cpu/apple install plain onnxruntime
-    // via the overlay with no swap).
+    // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch
+    // constants - index URLs, wheel URLs - are the RUNNING release's, statically
+    // imported above; #5793 follow-up): torch pre-install
+    // (amd: ROCm wheels; nvidia: the overlay's torch pins from the cu128 index,
+    // mirroring bootstrap-venv.mjs) → the profile's requirements overlay →
+    // onnxruntime swap (nvidia / amd-win). cpu/apple is just the overlay.
     pipInstall: async (releaseDir) => {
       // The running sidecar maps onnxruntime_providers_shared.dll, so on Windows pip
       // dies with WinError 5 on ANY step that rewrites the onnxruntime files: the
@@ -388,16 +398,44 @@ export function createApplySteps(
         if (torch.action === 'install') {
           await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
         }
+        if (torch.action === 'install-index') {
+          // PyPI's default torch is CPU-only on Windows; pre-install the overlay's
+          // torch/torchaudio pins from the CUDA index so the overlay's `torch==X`
+          // is already satisfied by the +cu128 build (same as bootstrap-venv.mjs).
+          const specs = readFileSync(join(sidecar, 'requirements', overlayFileForProfile(profile)), 'utf8')
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => /^(torch|torchaudio)==/.test(l));
+          if (specs.length > 0) {
+            await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url], releaseDir);
+          }
+        }
         await runFn(
           venvPython,
           ['-m', 'pip', 'install', '-r', join(sidecar, 'requirements', overlayFileForProfile(profile))],
           releaseDir,
         );
         if (plan.action === 'swap') {
+          let stepIndex = 0;
           try {
-            for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+            for (const [i, step] of (plan.steps as string[][]).entries()) {
+              stepIndex = i;
+              await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+            }
           } catch (err) {
             markerDel(opts.venvDir, plan);
+            // Past the plain uninstall the shared venv may hold no ORT at all and
+            // the OLD release keeps running on it: best-effort reinstall the GPU
+            // wheel, then surface the ORIGINAL failure.
+            for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
+              try {
+                await runFn(venvPython, ['-m', 'pip', ...fix], releaseDir);
+              } catch (repairErr) {
+                // best-effort; the original error is what the caller needs - but
+                // leave a trace that the shared venv may be left without an ORT.
+                opts.log?.(`[upgrade] ORT repair failed: ${repairErr instanceof Error ? repairErr.message : String(repairErr)}`);
+              }
+            }
             throw err;
           }
           // Write LAST, only after every swap step succeeded.

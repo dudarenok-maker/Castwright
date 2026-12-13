@@ -16,6 +16,21 @@ function mkTmp(prefix: string): string {
   return d;
 }
 
+/** What the install-GPU / uninstall-plain / (interrupted) sequence leaves: the plain
+    dist's RECORD deleted __init__.py and the pybind module, the GPU-only DLL and
+    the onnxruntime_gpu dist-info remain. */
+function postUninstallVenv(): string {
+  const root = mkTmp('venv-');
+  const sp = join(root, 'Lib', 'site-packages');
+  const capi = join(sp, 'onnxruntime', 'capi');
+  mkdirSync(capi, { recursive: true });
+  writeFileSync(join(capi, 'onnxruntime_providers_cuda.dll'), 'x');
+  const d = join(sp, 'onnxruntime_gpu-1.26.5.dist-info');
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'METADATA'), 'Metadata-Version: 2.1\nName: onnxruntime-gpu\nVersion: 1.26.5\n');
+  return root;
+}
+
 function venv({ owner, realDist }: { owner: 'swap' | 'plain' | 'none'; realDist?: boolean }) {
   const root = mkTmp('venv-');
   const sp = join(root, 'Lib', 'site-packages');
@@ -25,6 +40,9 @@ function venv({ owner, realDist }: { owner: 'swap' | 'plain' | 'none'; realDist?
     mkdirSync(capi, { recursive: true });
     const name = owner === 'swap' ? 'onnxruntime-gpu' : 'onnxruntime';
     writeFileSync(join(capi, 'build_and_package_info.py'), `package_name = '${name}'\n`);
+    // The importable core detectOrtOwner requires (#5771 pass-2).
+    writeFileSync(join(sp, 'onnxruntime', '__init__.py'), '');
+    writeFileSync(join(capi, 'onnxruntime_pybind11_state.pyd'), 'x');
   }
   if (owner === 'swap') {
     const d = join(sp, 'onnxruntime_gpu-1.27.0.dist-info');
@@ -42,6 +60,12 @@ function venv({ owner, realDist }: { owner: 'swap' | 'plain' | 'none'; realDist?
 }
 
 describe('ensureOrtMarker', () => {
+  it('writes no marker on a post-uninstall venv: GPU-only files + dist-info but no importable core (#5771 pass-2)', () => {
+    const root = postUninstallVenv();
+    expect(ensureOrtMarker(root)).not.toBe('wrote');
+    expect(readdirSync(join(root, 'Lib', 'site-packages')).filter((d) => /^onnxruntime-\d/.test(d))).toEqual([]);
+  });
+
   it('writes a marker on a healthy GPU venv bootstrapped before this change', () => {
     const { root, sp } = venv({ owner: 'swap' });
     const lines: string[] = [];
