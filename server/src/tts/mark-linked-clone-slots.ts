@@ -14,8 +14,17 @@
    Resolve it ONCE: relabel the in-memory slot `cloned` so every reader agrees.
    Callers run this right after `hydrateCastReusedVoices`, before any engine
    forcing, and never persist the cast. A missing or unreadable entry leaves
-   the slot untouched. */
+   the slot untouched (the render-time default).
 
+   A caller deciding whether a voice may be COPIED (the hydration source gate,
+   #5811; the manual link-prior guard) passes `failClosed`: a slot whose entry
+   cannot be read while its voice bytes exist cannot be proven "not a clone", so
+   it is relabelled `cloned` too — the same evidence `voice-library.ts`'s
+   save-to-library gate refuses on. A slot with neither a readable manifest nor
+   bytes has nothing to be a clone of and stays `designed`. */
+
+import { existsSync } from 'node:fs';
+import { qwenVoicePtPath } from '../workspace/paths.js';
 import { readEntry as readLibraryEntry } from '../workspace/voice-library.js';
 import type { VoiceLibraryEntry } from '../workspace/voice-library.js';
 
@@ -30,9 +39,19 @@ export interface LinkedCloneSlotHolder {
   } | null;
 }
 
+export interface MarkLinkedCloneOptions {
+  /** Relabel a slot whose entry can't be read while its voice bytes exist. */
+  failClosed?: boolean;
+  /** Test seam: do the voice's bytes exist? Defaults to the `.pt` on disk. */
+  bytesExist?: (uuid: string) => boolean;
+}
+
+const ptOnDisk = (uuid: string): boolean => existsSync(qwenVoicePtPath(`qwen-${uuid}`));
+
 export async function markLinkedCloneSlots(
   cast: LinkedCloneSlotHolder[],
   readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
+  { failClosed = false, bytesExist = ptOnDisk }: MarkLinkedCloneOptions = {},
 ): Promise<void> {
   for (const c of cast) {
     const slot = c.overrideTtsVoices?.qwen;
@@ -40,6 +59,8 @@ export async function markLinkedCloneSlots(
     const uuid = slot.libraryUuid;
     if (typeof uuid !== 'string' || !uuid) continue;
     const entry = await readEntry(uuid).catch(() => null);
-    if (entry?.provenance === 'cloned') slot.provenance = 'cloned';
+    if (entry?.provenance === 'cloned' || (failClosed && !entry && bytesExist(uuid))) {
+      slot.provenance = 'cloned';
+    }
   }
 }

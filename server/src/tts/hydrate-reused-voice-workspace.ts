@@ -34,10 +34,13 @@ export function createWorkspaceCastLoader(): CastLoader {
            characters before they are memoised, so the resolver's terminal-source
            clone guard (#1885 Property 1) refuses it. In memory only, never
            persisted; the routes' own relabel runs after hydration and cannot
-           reach the source. */
-        if (chars) await markLinkedCloneSlots(chars);
+           reach the source. Fails CLOSED: an entry that cannot be read while
+           its voice bytes exist counts as a clone here, since a saved copy
+           outlives the transient read error. */
+        if (chars) await markLinkedCloneSlots(chars, undefined, { failClosed: true });
       }
     } catch {
+      chars = null;
     }
     cache.set(bookId, chars);
     return chars;
