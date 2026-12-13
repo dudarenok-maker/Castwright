@@ -28,7 +28,7 @@ export function ToastStack() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 right-6 z-60 flex flex-col gap-2"
+      className="fixed bottom-[max(5rem,calc(var(--mini-player-h,0px)_+_0.75rem))] right-6 z-60 flex flex-col gap-2"
     >
       {toasts.map((t) =>
         /* #3084 F7 — a `fixes` toast is the persistent reasoning-overflow

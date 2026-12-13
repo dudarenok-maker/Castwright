@@ -1486,7 +1486,7 @@ export function ManuscriptView({
           directly with a `selection` source rather than routed through the
           layout's setReassignSource. */}
       {multiSelect && checkedKeys.size > 0 && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-ink text-white px-5 py-3 shadow-drawer">
+        <div className="fixed bottom-[max(6rem,calc(var(--mini-player-h,0px)_+_1.75rem))] left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-ink text-white px-5 py-3 shadow-drawer">
           <span className="text-sm font-semibold">{checkedKeys.size} selected</span>
           <button
             onClick={() => setReassignOpen(true)}
