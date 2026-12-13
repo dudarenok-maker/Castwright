@@ -2679,6 +2679,19 @@ describe('CastView responsive touch-target sizing', () => {
     expect(clear.className).toMatch(/min-h-\[44px\]/);
   });
 
+  it('floating selection pill rides above the mini-player via --mini-player-h (#5804)', () => {
+    renderView();
+    fireEvent.click(checkboxIn(rowFor('Narrator')));
+    const pill = screen.getByRole('button', { name: /^Compare$/ }).closest('.fixed')!;
+    /* Unset variable falls back to the old bottom-4 / sm:bottom-6 offsets. */
+    expect(pill.className).toContain(
+      'bottom-[max(1rem,calc(var(--mini-player-h,0px)_+_1rem))]',
+    );
+    expect(pill.className).toContain(
+      'sm:bottom-[max(1.5rem,calc(var(--mini-player-h,0px)_+_1.5rem))]',
+    );
+  });
+
   it('no longer offers a batch Regenerate button in the selection pill (plan 114)', () => {
     renderView();
     fireEvent.click(checkboxIn(rowFor('Narrator')));

@@ -1466,7 +1466,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
       )}
 
       {selectedVoiceIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 fade-in">
+        <div className="fixed bottom-[max(1.5rem,calc(var(--mini-player-h,0px)_+_1.5rem))] left-1/2 -translate-x-1/2 z-30 fade-in">
           {/* Plan 96 — adopt the .floating-pill-inverse shell that
               cast.tsx uses so the pill stays dark in dark mode. The
               earlier raw `bg-ink text-canvas` flipped to cream-on-dark

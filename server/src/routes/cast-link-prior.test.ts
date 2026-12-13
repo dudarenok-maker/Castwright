@@ -904,3 +904,231 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     expect(narratorOnDisk?.voiceId).toBe('v_wren');
   });
 });
+
+/* #5811 — a LINKED COPY of a cloned voice (#5766: a `designed`-labelled cast slot
+   whose library entry is `cloned`) must be refused by the manual link exactly as
+   a real `provenance: 'cloned'` slot is: the prior book's row is relabelled on a
+   COPY (never in place, so book 1's cast.json is not rewritten) before the guard. */
+describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811)', () => {
+  const linkedSlot = () => ({ name: 'qwen-lib-copy', libraryUuid: 'lib-copy', provenance: 'designed' });
+  const libEntry = (provenance: 'cloned' | 'designed') => ({
+    voiceUuid: 'lib-copy',
+    name: 'copy',
+    provenance,
+    tags: [],
+    pinned: false,
+    engines: {},
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    consent: {
+      personName: 'Real Person',
+      relationship: 'self',
+      permittedUse: 'personal',
+      attestedAt: '2026-01-01T00:00:00.000Z',
+      attestedBy: 'Real Person',
+    },
+  });
+  async function seedLibraryEntry(provenance: 'cloned' | 'designed') {
+    const { entryDir } = await import('../workspace/voice-library.js');
+    mkdirSync(entryDir('lib-copy'), { recursive: true });
+    writeFileSync(join(entryDir('lib-copy'), 'voice.json'), JSON.stringify(libEntry(provenance)));
+  }
+  async function removeLibraryEntry() {
+    const { entryDir } = await import('../workspace/voice-library.js');
+    rmSync(entryDir('lib-copy'), { recursive: true, force: true });
+  }
+  const keeperPath = () => join(workspaceRoot, 'books', AUTHOR, SERIES, KEEPER_BOOK, '.audiobook', 'cast.json');
+  const seedBooks = (sourceExtra: object = {}) => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        voiceId: 'wren',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: linkedSlot() },
+        voiceStyle: 'a poised teenage girl',
+      },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      { id: 'wren-new', name: 'Wren', role: 'character', color: 'unset', ...sourceExtra },
+    ]);
+  };
+  const body = () => ({ sourceCharacterId: 'wren-new', targetBookId: keeperBookId, targetCharacterId: 'wren' });
+  const wrenNew = () =>
+    readCast(workspaceRoot, AUTHOR, SERIES, NEW_BOOK).characters.find((c) => c.id === 'wren-new') as {
+      overrideTtsVoices?: unknown;
+      ttsEngine?: string;
+      voiceStyle?: string;
+      voiceUuid?: string;
+    };
+
+  it('refuses to denormalise a linked copy of a cloned entry, and never rewrites book 1', async () => {
+    await seedLibraryEntry('cloned');
+    seedBooks();
+    const before = readFileSync(keeperPath(), 'utf8');
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect(wrenNew().overrideTtsVoices).toBeUndefined();
+    expect(wrenNew().ttsEngine).toBeUndefined();
+    expect(wrenNew().voiceStyle).toBeUndefined();
+    expect(readFileSync(keeperPath(), 'utf8')).toBe(before);
+  });
+
+  it('when the link DOES rewrite book 1 (alias write), the linked slot is saved still `designed`', async () => {
+    await seedLibraryEntry('cloned');
+    seedBooks();
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      { id: 'wren-new', name: 'Wrenna', role: 'character', color: 'unset' },
+    ]);
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    const wren = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[0] as {
+      aliases?: string[];
+      overrideTtsVoices?: { qwen?: { provenance?: string } };
+    };
+    expect(wren.aliases).toContain('Wrenna');
+    expect(wren.overrideTtsVoices?.qwen?.provenance).toBe('designed');
+  });
+
+  it('refuses the relink-after-decline adopt of a linked copy', async () => {
+    await seedLibraryEntry('cloned');
+    seedBooks({ declinedVoiceFrom: [keeperBookId], voiceUuid: 'own-uuid' });
+    const before = readFileSync(keeperPath(), 'utf8');
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect(wrenNew().overrideTtsVoices).toBeUndefined();
+    expect(wrenNew().voiceUuid).toBe('own-uuid');
+    expect(readFileSync(keeperPath(), 'utf8')).toBe(before);
+  });
+
+  it('control: a designed entry still denormalises onto the source', async () => {
+    await seedLibraryEntry('designed');
+    seedBooks();
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it('control: no manifest and no bytes (nothing to be a clone of) still denormalises', async () => {
+    await removeLibraryEntry();
+    seedBooks();
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  const bookPath = (title: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, title, '.audiobook', 'cast.json');
+  /* A torn manifest for lib-copy plus its .pt: "not a clone" cannot be proven. */
+  async function withUnreadableManifest(run: () => Promise<void>) {
+    await removeLibraryEntry();
+    const { entryDir } = await import('../workspace/voice-library.js');
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    mkdirSync(entryDir('lib-copy'), { recursive: true });
+    writeFileSync(join(entryDir('lib-copy'), 'voice.json'), '{ not json');
+    const pt = qwenVoicePtPath('qwen-lib-copy');
+    mkdirSync(join(pt, '..'), { recursive: true });
+    writeFileSync(pt, 'x');
+    try {
+      await run();
+    } finally {
+      rmSync(pt, { force: true });
+      await removeLibraryEntry();
+    }
+  }
+
+  it('an unreadable manifest with the voice bytes on disk is a retryable 503 that writes nothing (as voice-library does)', async () => {
+    await withUnreadableManifest(async () => {
+      seedBooks();
+      const beforeBook1 = readFileSync(bookPath(KEEPER_BOOK), 'utf8');
+      const beforeBook2 = readFileSync(bookPath(NEW_BOOK), 'utf8');
+      const res = await callLink(newBookId, body());
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatch(/try again/i);
+      expect(readFileSync(bookPath(KEEPER_BOOK), 'utf8')).toBe(beforeBook1);
+      expect(readFileSync(bookPath(NEW_BOOK), 'utf8')).toBe(beforeBook2);
+    });
+  });
+
+  it('the same 503 on the relink-after-decline arm (a designed target slot, torn manifest): no silent missed adopt', async () => {
+    await withUnreadableManifest(async () => {
+      seedBooks({ declinedVoiceFrom: [keeperBookId], voiceUuid: 'own-uuid' });
+      const beforeBook1 = readFileSync(bookPath(KEEPER_BOOK), 'utf8');
+      const beforeBook2 = readFileSync(bookPath(NEW_BOOK), 'utf8');
+      const res = await callLink(newBookId, body());
+      expect(res.status).toBe(503);
+      expect(readFileSync(bookPath(KEEPER_BOOK), 'utf8')).toBe(beforeBook1);
+      expect(readFileSync(bookPath(NEW_BOOK), 'utf8')).toBe(beforeBook2);
+    });
+  });
+
+  it('a book-2 row holding a linked copy relinks to the book it declined: its copy is kept, as a real clone is', async () => {
+    await seedLibraryEntry('cloned');
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        voiceId: 'wren',
+        voiceUuid: 'b1-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-b1-uuid' } },
+      },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      {
+        id: 'wren-new',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        declinedVoiceFrom: [keeperBookId],
+        voiceUuid: 'own-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: linkedSlot() },
+      },
+    ]);
+    const before = readFileSync(keeperPath(), 'utf8');
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+    expect(wrenNew().voiceUuid).toBe('own-uuid');
+    expect(res.body.voice).toBeUndefined();
+    expect(readFileSync(keeperPath(), 'utf8')).toBe(before);
+  });
+
+  /* The book-state PUT's denormalise is a SAVE path: it writes the spread voice into
+     cast.json, so it fails closed on an unreadable manifest too. */
+  async function putReusedRow() {
+    seedBooks();
+    const row = {
+      id: 'wren-new',
+      name: 'Wren',
+      role: 'character',
+      color: 'unset',
+      voiceId: 'wren',
+      voiceState: 'reused',
+      matchedFrom: { bookId: keeperBookId, characterId: 'wren', bookTitle: KEEPER_BOOK, confidence: 1 },
+    };
+    const put = await request(putApp)
+      .put(`/api/books/${newBookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({ slice: 'cast', patch: { characters: [row] } });
+    expect(put.status).toBe(200);
+  }
+
+  it('PUT cast: control, a designed entry denormalises the linked voice into the saved row', async () => {
+    await seedLibraryEntry('designed');
+    await putReusedRow();
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it('PUT cast: an unreadable manifest with the voice bytes on disk saves no voice (fails closed)', async () => {
+    await withUnreadableManifest(async () => {
+      await putReusedRow();
+      expect(wrenNew().overrideTtsVoices).toBeUndefined();
+      expect(wrenNew().ttsEngine).toBeUndefined();
+    });
+  });
+});
