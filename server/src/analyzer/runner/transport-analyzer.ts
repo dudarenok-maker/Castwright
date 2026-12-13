@@ -1,6 +1,6 @@
 /* Implements the Analyzer interface once, over a StageRunner (#3084). The
    stage table is identical for every engine. */
-import { stage2HandoffKey } from '../../handoff/protocol.js';
+import { stage2HandoffKey, stage2ControlHandoffKey, stage2UnitsHandoffKey } from '../../handoff/protocol.js';
 import {
   stage1Schema,
   stage1ChapterSchema,
@@ -12,6 +12,9 @@ import {
   stage1ChapterGrammarSchema,
   escalationSchema,
   nonStoryClassificationSchema,
+  stage2UnitsSchema,
+  stage2UnitsGrammarSchema,
+  type Stage2UnitsOutput,
   type Stage1Output,
   type Stage1ChapterOutput,
   type Stage2ChapterOutput,
@@ -52,11 +55,27 @@ export class TransportAnalyzer implements Analyzer {
     return this.runner.runStage(
       {
         manuscriptId,
-        key: stage2HandoffKey(chapterId, call.stage2CallSeq),
+        key: call.stage2Control
+          ? stage2ControlHandoffKey(chapterId, call.stage2CallSeq)
+          : stage2HandoffKey(chapterId, call.stage2CallSeq),
         skillName: 'per_chapter_stage2',
         promptMd,
         grammarSchema: stage2ChapterSchema,
         validationSchema: stage2ChapterSchema,
+      },
+      call,
+    );
+  }
+
+  async runStage2ChapterUnits(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2UnitsOutput> {
+    return this.runner.runStage(
+      {
+        manuscriptId,
+        key: stage2UnitsHandoffKey(chapterId, call.stage2CallSeq),
+        skillName: 'per_chapter_stage2_units',
+        promptMd,
+        grammarSchema: stage2UnitsGrammarSchema,
+        validationSchema: stage2UnitsSchema,
       },
       call,
     );

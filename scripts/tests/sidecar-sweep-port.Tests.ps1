@@ -550,3 +550,614 @@ Describe 'stop-app.ps1 call site (#2632 N34)' {
         $source | Should -Not -Match '8443\)\s*\+\s*\$basePorts'
     }
 }
+
+# #5785 -- start-app.ps1 waited on a hard-coded 8080 / 8443 / 5173, so a
+# port-slot worktree (PORT / VITE_PORT moved by scripts/wt-new.mjs) ended
+# `[FAIL] Services did not come up` although both services were up. It now
+# waits on Resolve-AppPorts, which reads through the SAME reader stop-app.ps1's
+# sweep uses (Get-ConfiguredPortFromEnv).
+#
+# The expected values below were RECORDED from the real consumers, not written
+# by hand: Node 24 process.loadEnvFile(server/.env) + the server's
+# `Number(process.env.PORT ?? 8080)`, and Vite's own loadEnv('development', dir,
+# '') + vite.config.ts's `Number(env.VITE_PORT ?? 5173)`. Raw is what the real
+# function put in process.env / env (the cases whose Raw is not a valid port
+# -- empty, non-numeric -- are not Node's behaviour: the server would bind a
+# random port or throw, and the launcher falls back to the default instead).
+# Fixture bytes are written from hex, so a BOM is exactly EF BB BF on Windows
+# PowerShell 5.1 and pwsh 7 alike (`Set-Content -Encoding utf8` writes a BOM on
+# 5.1 only, which is how the first version of this test passed by accident).
+Describe 'Resolve-AppPorts / Get-Configured*Port match the real server and Vite readers (#5785)' {
+    BeforeAll {
+        function Write-TextFile {
+            param([string]$Path, [string]$Text)
+            [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        function Write-HexFile {
+            param([string]$Path, [string]$Hex)
+            $bytes = [byte[]]::new($Hex.Length / 2)
+            for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($Hex.Substring($i * 2, 2), 16) }
+            [System.IO.File]::WriteAllBytes($Path, $bytes)
+        }
+    }
+    BeforeEach {
+        $script:portDir = Join-Path ([System.IO.Path]::GetTempPath()) "appports-$([Guid]::NewGuid())"
+        New-Item -ItemType Directory -Path $script:portDir | Out-Null
+        $script:serverEnv = Join-Path $script:portDir "server.env"
+        $script:savedEnv = @{}
+        foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'VITE_HTTPS', 'LAN_HTTPS_PORT') {
+            $script:savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
+            [Environment]::SetEnvironmentVariable($k, $null)
+        }
+    }
+    AfterEach {
+        foreach ($k in $script:savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $script:savedEnv[$k]) }
+        if (Test-Path $script:portDir) {
+            Remove-Item $script:portDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $script:ServerEnvCases = @(
+        @{ Name = 'clean'; Hex = '504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "PORT=8140\n"
+        @{ Name = 'inlineComment'; Hex = '504f52543d38313430202320736c6f7420370a'; Raw = '8140'; Expected = 8140 } # "PORT=8140 # slot 7\n"
+        @{ Name = 'inlineCommentNoSpace'; Hex = '504f52543d3831343023780a'; Raw = '8140'; Expected = 8140 } # "PORT=8140#x\n"
+        @{ Name = 'bomFirstLine'; Hex = 'efbbbf504f52543d383134300a'; Raw = $null; Expected = 8080 } # "<BOM>PORT=8140\n"
+        @{ Name = 'bomThenOther'; Hex = 'efbbbf2320630a504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "<BOM># c\nPORT=8140\n"
+        @{ Name = 'quoted'; Hex = '504f52543d2238313430220a'; Raw = '8140'; Expected = 8140 } # "PORT=\"8140\"\n"
+        @{ Name = 'quotedComment'; Hex = '504f52543d273831343027202320630a'; Raw = '8140'; Expected = 8140 } # "PORT='8140' # c\n"
+        @{ Name = 'exportPrefix'; Hex = '6578706f727420504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "export PORT=8140\n"
+        @{ Name = 'duplicate'; Hex = '504f52543d383134300a504f52543d383135300a'; Raw = '8150'; Expected = 8150 } # "PORT=8140\nPORT=8150\n"
+        @{ Name = 'duplicateLastCommented'; Hex = '504f52543d383134300a504f52543d383135302023206e657765720a'; Raw = '8150'; Expected = 8150 } # "PORT=8140\nPORT=8150 # newer\n"
+        @{ Name = 'spaces'; Hex = '2020504f5254203d203831343020200a'; Raw = '8140'; Expected = 8140 } # "  PORT = 8140  \n"
+        @{ Name = 'plusSign'; Hex = '504f52543d2b383134300a'; Raw = '+8140'; Expected = 8140 } # "PORT=+8140\n"
+        @{ Name = 'crlf'; Hex = '504f52543d383134300d0a4f544845523d310d0a'; Raw = '8140'; Expected = 8140 } # "PORT=8140\r\nOTHER=1\r\n"
+        @{ Name = 'commentedOnly'; Hex = '2320504f52543d383134300a'; Raw = $null; Expected = 8080 } # "# PORT=8140\n"
+        @{ Name = 'empty'; Hex = '504f52543d0a'; Raw = ''; Expected = 8080 } # "PORT=\n"
+        @{ Name = 'nonNumeric'; Hex = '504f52543d6162630a'; Raw = 'abc'; Expected = 8080 } # "PORT=abc\n"
+        @{ Name = 'lowercaseKey'; Hex = '706f72743d383134300a'; Raw = '8140'; Expected = 8140 } # "port=8140\n"
+        @{ Name = 'upperExport'; Hex = '4558504f525420504f52543d383134300a'; Raw = $null; Expected = 8080 } # "EXPORT PORT=8140\n" -- only a lowercase `export ` is a prefix
+        @{ Name = 'mixedCaseDup'; Hex = '504f52543d383134300a706f72743d383135300a'; Raw = '8140'; Expected = 8140 } # "PORT=8140\nport=8150\n" -- case-differing spellings: the ASCII-smallest wins (Node 24 loadEnvFile)
+        @{ Name = 'mixedCaseDupReversed'; Hex = '706f72743d383135300a504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "port=8150\nPORT=8140\n" -- order in the file does not matter
+        @{ Name = 'mixedCaseDupTitle'; Hex = '506f72743d383136300a706f72743d383135300a'; Raw = '8160'; Expected = 8160 } # "Port=8160\nport=8150\n"
+        @{ Name = 'mixedCaseLastOfSpelling'; Hex = '706f72743d383135300a504f52543d383134300a706f72743d383137300a504f52543d383138300a'; Raw = '8180'; Expected = 8180 } # last assignment WITHIN the winning spelling
+        @{ Name = 'exportTab'; Hex = '6578706f727409504f52543d383134300a'; Raw = $null; Expected = 8080 } # "export<TAB>PORT=8140" -- `export` needs a space
+        @{ Name = 'exportSpaceThenTab'; Hex = '6578706f72742009504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "export <TAB>PORT=8140"
+        @{ Name = 'exportTwoSpaces'; Hex = '6578706f72742020504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "export  PORT=8140"
+        @{ Name = 'loneCr'; Hex = '504f52543d383134300d504f52543d383135300a'; Raw = "8140`rPORT=8150"; Expected = 8080 } # "PORT=8140<CR>PORT=8150" -- a lone CR is not a line end; one invalid value
+    )
+
+    $script:ViteEnvCases = @(
+        @{ Name = 'clean'; Files = @{ '.env.local' = '564954455f504f52543d353233330a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=5233\n"}
+        @{ Name = 'lowercaseKey'; Files = @{ '.env.local' = '766974655f706f72743d353233330a' }; Raw = $null; Expected = 5173 } # {".env.local":"vite_port=5233\n"} -- Vite's env object is case-sensitive
+        @{ Name = 'mixedCaseKey'; Files = @{ '.env.local' = '566974655f506f72743d353233330a' }; Raw = $null; Expected = 5173 } # {".env.local":"Vite_Port=5233\n"}
+        @{ Name = 'inlineComment'; Files = @{ '.env.local' = '564954455f504f52543d35323333202320736c6f7420360a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=5233 # slot 6\n"}
+        @{ Name = 'bomFirstLine'; Files = @{ '.env.local' = 'efbbbf564954455f504f52543d353233330a' }; Raw = $null; Expected = 5173 } # {".env.local":"<BOM>VITE_PORT=5233\n"}
+        @{ Name = 'quoted'; Files = @{ '.env.local' = '564954455f504f52543d2235323333220a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=\"5233\"\n"}
+        @{ Name = 'duplicateLastCommented'; Files = @{ '.env.local' = '564954455f504f52543d353233330a564954455f504f52543d353234332023206e657765720a' }; Raw = '5243'; Expected = 5243 } # {".env.local":"VITE_PORT=5233\nVITE_PORT=5243 # newer\n"}
+        @{ Name = 'envOnly'; Files = @{ '.env' = '564954455f504f52543d353131310a' }; Raw = '5111'; Expected = 5111 } # {".env":"VITE_PORT=5111\n"}
+        @{ Name = 'localBeatsEnv'; Files = @{ '.env' = '564954455f504f52543d353131310a'; '.env.local' = '564954455f504f52543d353233330a' }; Raw = '5233'; Expected = 5233 } # {".env":"VITE_PORT=5111\n",".env.local":"VITE_PORT=5233\n"}
+        @{ Name = 'developmentBeatsLocal'; Files = @{ '.env.local' = '564954455f504f52543d353233330a'; '.env.development' = '564954455f504f52543d353239300a' }; Raw = '5290'; Expected = 5290 } # {".env.local":"VITE_PORT=5233\n",".env.development":"VITE_PORT=5290\n"}
+        @{ Name = 'developmentLocalWins'; Files = @{ '.env' = '564954455f504f52543d353131310a'; '.env.local' = '564954455f504f52543d353233330a'; '.env.development' = '564954455f504f52543d353239300a'; '.env.development.local' = '564954455f504f52543d353330300a' }; Raw = '5300'; Expected = 5300 } # {".env":"VITE_PORT=5111\n",".env.local":"VITE_PORT=5233\n",".env.development":"VITE_PORT=5290\n",".env.development.local":"VITE_PORT=5300\n"}
+    )
+
+    It 'server.env <Name>: Resolve-AppPorts waits on the port loadEnvFile gives the server (raw <Raw>)' -ForEach $script:ServerEnvCases {
+        Write-HexFile -Path $script:serverEnv -Hex $Hex
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Server | Should -Be $Expected
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'server.env <Name>: stop-app''s Get-ConfiguredServerPort agrees (or $null when nothing valid)' -ForEach $script:ServerEnvCases {
+        Write-HexFile -Path $script:serverEnv -Hex $Hex
+        $want = if ($Raw -match '^\+?\d+$') { $Expected } else { $null }
+        Get-ConfiguredServerPort -ServerEnvPath $script:serverEnv | Should -Be $want
+    }
+
+    It 'vite <Name>: Resolve-AppPorts waits on the port Vite''s loadEnv gives the frontend (raw <Raw>)' -ForEach $script:ViteEnvCases {
+        foreach ($f in $Files.Keys) { Write-HexFile -Path (Join-Path $script:portDir $f) -Hex $Files[$f] }
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Frontend | Should -Be $Expected
+        $r.Server | Should -Be 8080
+    }
+
+    It 'vite <Name>: stop-app''s Get-ConfiguredVitePort over Get-ViteEnvFiles agrees (or $null when nothing valid)' -ForEach $script:ViteEnvCases {
+        foreach ($f in $Files.Keys) { Write-HexFile -Path (Join-Path $script:portDir $f) -Hex $Files[$f] }
+        $want = if ($Raw -match '^\+?\d+$') { $Expected } else { $null }
+        Get-ConfiguredVitePort -EnvLocalPath (Get-ViteEnvFiles -Dir $script:portDir) | Should -Be $want
+    }
+
+    It 'falls back to 8080 / 5173 when both files are missing' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'uses LAN_HTTPS_PORT (default 8443) in LAN mode and ignores PORT' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8443
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`nLAN_HTTPS_PORT=8453 # lan`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8453
+    }
+
+    It 'lets a real environment variable beat every file' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        Write-TextFile -Path (Join-Path $script:portDir '.env.development.local') -Text "VITE_PORT=5233`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ PORT = '8200'; VITE_PORT = '5300' }
+        $r.Server | Should -Be 8200
+        $r.Frontend | Should -Be 5300
+    }
+
+    # The proxy half of the readiness gate: vite.config.ts targets
+    # Number(env.VITE_API_PORT ?? env.PORT ?? (useHttps ? 8443 : 8080)) over the
+    # ROOT env-file chain + process.env. It never reads server\.env's PORT or
+    # LAN_HTTPS_PORT, so it can differ from the port the server binds (the review
+    # of the first fix held the two halves equal by construction).
+    It 'ApiProxy is the default 8080 / 8443 when no root env file names one, whatever server.env says' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Server | Should -Be 8140
+        $r.ApiProxy | Should -Be 8080
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.ApiProxy | Should -Be 8443
+    }
+
+    It 'ApiProxy follows PORT from the root env chain, and VITE_API_PORT beats it' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "PORT=8140`n"
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}).ApiProxy | Should -Be 8140
+        Write-TextFile -Path (Join-Path $script:portDir '.env.development') -Text "VITE_API_PORT=8150`n"
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}).ApiProxy | Should -Be 8150
+    }
+
+    It 'ApiProxy matches the server for a port-slot worktree (wt-new writes PORT and VITE_API_PORT to .env.local)' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8090`n"
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "VITE_PORT=5183`nVITE_API_PORT=8090`nPORT=8090`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.ApiProxy | Should -Be $r.Server
+    }
+
+    It 'ApiProxy ignores LAN_HTTPS_PORT (the LAN twin) and reads a real environment variable first' {
+        Write-TextFile -Path $script:serverEnv -Text "LAN_HTTPS=1`nLAN_HTTPS_PORT=8453`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8453
+        $r.ApiProxy | Should -Be 8443
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "VITE_API_PORT=8453`n"
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}).ApiProxy | Should -Be 8453
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{ VITE_API_PORT = '8500' }).ApiProxy | Should -Be 8500
+    }
+
+    It 'ApiProxy reads VITE_API_PORT case-sensitively, like Vite (a lowercase key is not an assignment)' {
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "vite_api_port=8150`n"
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}).ApiProxy | Should -Be 8080
+    }
+
+    # A root `port=` is not an assignment to Vite (its env object is case-sensitive),
+    # and the source pin alone cannot tell: dropping -CaseSensitiveKey from the PORT
+    # fallback leaves every other case green.
+    It 'ApiProxy ignores a lowercase root port= (Vite reads PORT case-sensitively)' {
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "port=8140`n"
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}).ApiProxy | Should -Be 8080
+    }
+
+    # Resolve-AppPorts' DEFAULT path (no -Environment) is the one start-app.ps1
+    # really calls. The on-box recipe (docs/testing/onbox-2026-12-11/M4A-rerun-logs/
+    # start.ps1) sets PORT / VITE_API_PORT in the process, over a slot's .env.local.
+    It 'reads PORT / VITE_API_PORT from the real process environment over the files (default path)' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8410`n"
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "VITE_API_PORT=8410`nPORT=8410`n"
+        $env:PORT = '8160'
+        $env:VITE_API_PORT = '8160'
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir
+        $r.Server | Should -Be 8160
+        $r.ApiProxy | Should -Be 8160
+        $r.ApiProxySource.Origin | Should -Be 'the process environment'
+    }
+
+    # vite.config.ts: useHttps = env.VITE_HTTPS === '1' || process.env.VITE_HTTPS === '1',
+    # `env` being the root chain + process env; the default target is 8443 then.
+    It 'ApiProxyHttps follows VITE_HTTPS from the root chain or the real environment, not only LAN mode' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.ApiProxyHttps | Should -BeFalse
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text "VITE_HTTPS=1`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.ApiProxyHttps | Should -BeTrue
+        $r.ApiProxy | Should -Be 8443
+        $r.ApiProxyHttpsSource | Should -Be (Join-Path $script:portDir '.env.local')
+        # -Force: pwsh on Linux treats a dot-file as hidden, and Remove-Item refuses it without.
+        Remove-Item (Join-Path $script:portDir '.env.local') -Force
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ VITE_HTTPS = '1' }
+        $r.ApiProxyHttps | Should -BeTrue
+        $r.ApiProxyHttpsSource | Should -Be 'the process environment'
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ VITE_HTTPS = '0' }).ApiProxyHttps | Should -BeFalse
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}).ApiProxyHttps | Should -BeTrue
+    }
+
+    It 'reads VITE_HTTPS from the real process environment on the default path' {
+        $env:VITE_HTTPS = '1'
+        (Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir).ApiProxyHttps | Should -BeTrue
+    }
+
+    # `??` falls through only an UNSET key: a blank or non-numeric VITE_API_PORT is
+    # what Vite uses (Number('') is 0, so it proxies to :0), never PORT.
+    It 'treats a set-but-invalid VITE_API_PORT as the proxy target, not as unset' -ForEach @(
+        @{ Body = "VITE_API_PORT=`n"; Shown = '' }
+        @{ Body = "VITE_API_PORT=abc`n"; Shown = 'abc' }
+    ) {
+        Write-TextFile -Path (Join-Path $script:portDir '.env.local') -Text ($Body + "PORT=8140`n")
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.ApiProxy | Should -BeNullOrEmpty
+        $r.ApiProxySource.Key | Should -Be 'VITE_API_PORT'
+        $r.ApiProxySource.Value | Should -Be $Shown
+    }
+
+    It 'falls through an unset VITE_API_PORT to PORT, and records PORT as the source' {
+        Write-TextFile -Path (Join-Path $script:portDir '.env.development.local') -Text "PORT=8150`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.ApiProxy | Should -Be 8150
+        $r.ApiProxySource.Key | Should -Be 'PORT'
+        $r.ApiProxySource.Origin | Should -Be (Join-Path $script:portDir '.env.development.local')
+    }
+
+    It 'falls back to the default for an invalid real environment variable too' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ PORT = 'abc'; VITE_PORT = '0' }
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+}
+
+# #5785 -- the paired test above drives Resolve-AppPorts, which a call site that
+# stopped USING it would sail past (restoring the hard-coded ports left the
+# first version of this suite fully green). Pin the call site itself, as the
+# $runDir pin in log-utils.Tests.ps1 (#2632 N35) and Get-PortsToSweep (N34) do.
+Describe 'start-app.ps1 waits on the resolved ports (#5785)' {
+    BeforeAll {
+        $script:startSource = Get-Content (Join-Path $PSScriptRoot "..\start-app.ps1") -Raw
+    }
+
+    It 'resolves its ports through Resolve-AppPorts' {
+        $script:startSource | Should -Match '\$appPorts\s*=\s*Resolve-AppPorts\b'
+        $script:startSource | Should -Match '\$serverPort\s*=\s*\$appPorts\.Server\b'
+        $script:startSource | Should -Match '\$frontendPort\s*=\s*\$appPorts\.Frontend\b'
+    }
+
+    It 'gives each $services entry the resolved port, never a literal' {
+        $script:startSource | Should -Match 'Name\s*=\s*"frontend"\s+Port\s*=\s*\$frontendPort\b'
+        $script:startSource | Should -Match 'Name\s*=\s*"server"\s+Port\s*=\s*\$serverPort\b'
+        $script:startSource | Should -Not -Match '\bPort\s*=\s*(5173|8080|8443)\b'
+        $script:startSource | Should -Not -Match '\$serverPort\s*=\s*if\s*\(\$lanHttps\)'
+    }
+}
+
+# #5785 pass 2 -- `[READY]` was printed for a stack whose Vite /api proxy
+# (VITE_API_PORT ?? PORT from the ROOT env files, default 8080 / 8443; never
+# server\.env, never LAN_HTTPS_PORT) targeted a port the server was not on. The
+# launcher must refuse to start in that case, naming both ports and the fix.
+# Run for real in a scratch checkout: the check sits before any service starts,
+# so nothing is spawned.
+Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
+    BeforeAll {
+        function Invoke-StartAppScratch {
+            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{})
+            $root = Join-Path ([IO.Path]::GetTempPath()) ("start-app-mismatch-" + [guid]::NewGuid().ToString('N'))
+            $saved = @{}
+            try {
+                New-Item -ItemType Directory -Path (Join-Path $root 'scripts') -Force | Out-Null
+                New-Item -ItemType Directory -Path (Join-Path $root 'server') -Force | Out-Null
+                Copy-Item (Join-Path $PSScriptRoot '..\start-app.ps1') (Join-Path $root 'scripts')
+                Copy-Item (Join-Path $PSScriptRoot '..\lib') (Join-Path $root 'scripts\lib') -Recurse
+                Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
+                [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv)
+                foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                    $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+                    [Environment]::SetEnvironmentVariable($k, $null)
+                }
+                foreach ($k in $ProcessEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $ProcessEnv[$k]) }
+                # The ffmpeg preflight is the first thing after the port gate, so a
+                # run that PASSES the gate stops there and starts nothing. Take
+                # ffmpeg off the child's PATH so that holds on a box that has it.
+                $savedPath = $env:PATH
+                $env:PATH = (($env:PATH -split [IO.Path]::PathSeparator) | Where-Object {
+                    $_ -and -not (Test-Path -Path (Join-Path $_ 'ffmpeg*') -PathType Leaf)
+                }) -join [IO.Path]::PathSeparator
+                $shell = (Get-Process -Id $PID).Path
+                $out = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\start-app.ps1') 2>&1 | Out-String
+                return [pscustomobject]@{ Output = $out; ExitCode = $LASTEXITCODE }
+            } finally {
+                if ($null -ne $savedPath) { $env:PATH = $savedPath }
+                foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+                Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'fails, naming both ports and the fix, when only server.env moves PORT' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n"
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8080'
+        $r.Output | Should -Match ':8140'
+        $r.Output | Should -Match 'VITE_API_PORT'
+        $r.Output | Should -Match '\.env\.local'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'fails the LAN twin: LAN_HTTPS_PORT moved, the proxy still targets 8443' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n"
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'fails when VITE_API_PORT in the root env points elsewhere than the server' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8150`r`n" }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match ':8150'
+        $r.Output | Should -Match ':8140'
+        $r.Output | Should -Match 'VITE_API_PORT=8150 comes from .*\.env\.local'
+    }
+
+    It 'names a process-environment VITE_API_PORT as the winner when it is set over a slot' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8410`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8410`r`nPORT=8410`r`n" } -ProcessEnv @{ VITE_API_PORT = '8160' }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match ':8160'
+        $r.Output | Should -Match ':8410'
+        $r.Output | Should -Match 'VITE_API_PORT=8160 comes from the process environment'
+    }
+
+    It 'names the slot''s VITE_API_PORT, not PORT, when only $env:PORT moves the server' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8410`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8410`r`nPORT=8410`r`n" } -ProcessEnv @{ PORT = '8160' }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'VITE_API_PORT=8410 comes from .*\.env\.local'
+        $r.Output | Should -Not -Match '\(or PORT='
+    }
+
+    It 'fails when VITE_HTTPS=1 reaches Vite outside LAN mode (the proxy would go over https)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_HTTPS=1`r`nVITE_API_PORT=8140`r`n" }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'VITE_HTTPS=1 \(from .*\.env\.local\)'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'fails when VITE_API_PORT is set but blank (Vite proxies to :0, it does not fall through to PORT)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=`r`nPORT=8140`r`n" }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "reads VITE_API_PORT=''"
+    }
+}
+
+# The PROCEED side. Every refusal above would also be produced by a gate that
+# refuses everything (`$true -or ...`), so each setup that must get through is
+# run for real too. They stop at the ffmpeg preflight, the first step after the
+# gate (the helper takes ffmpeg off PATH), so nothing is started: the ffmpeg
+# [FAIL] is the proof the port gate let the run through.
+Describe 'start-app.ps1 gets past the port gate for a matching setup (#5785)' {
+    BeforeAll {
+        function Invoke-StartAppScratch {
+            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{})
+            $root = Join-Path ([IO.Path]::GetTempPath()) ("start-app-proceed-" + [guid]::NewGuid().ToString('N'))
+            $saved = @{}
+            $savedPath = $env:PATH
+            try {
+                New-Item -ItemType Directory -Path (Join-Path $root 'scripts') -Force | Out-Null
+                New-Item -ItemType Directory -Path (Join-Path $root 'server') -Force | Out-Null
+                Copy-Item (Join-Path $PSScriptRoot '..\start-app.ps1') (Join-Path $root 'scripts')
+                Copy-Item (Join-Path $PSScriptRoot '..\lib') (Join-Path $root 'scripts\lib') -Recurse
+                Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
+                if ($ServerEnv) { [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv) }
+                foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                    $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+                    [Environment]::SetEnvironmentVariable($k, $null)
+                }
+                foreach ($k in $ProcessEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $ProcessEnv[$k]) }
+                $env:PATH = (($env:PATH -split [IO.Path]::PathSeparator) | Where-Object {
+                    $_ -and -not (Test-Path -Path (Join-Path $_ 'ffmpeg*') -PathType Leaf)
+                }) -join [IO.Path]::PathSeparator
+                $shell = (Get-Process -Id $PID).Path
+                $out = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\start-app.ps1') 2>&1 | Out-String
+                return [pscustomobject]@{ Output = $out; ExitCode = $LASTEXITCODE }
+            } finally {
+                $env:PATH = $savedPath
+                foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+                Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'proceeds for a plain checkout with no env files at all' {
+        $r = Invoke-StartAppScratch -ServerEnv $null
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match "proxy would target|VITE_HTTPS=1 \(from"
+    }
+
+    It 'proceeds for a wt-new slot worktree (server.env and .env.local agree on 8410)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8410`r`nLOCAL_TTS_PORT=9040`r`n" -RootFiles @{ '.env.local' = "VITE_PORT=5213`r`nVITE_API_PORT=8410`r`nPORT=8410`r`n" }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match "proxy would target|VITE_HTTPS=1 \(from"
+    }
+
+    It 'proceeds for the on-box recipe: PORT / VITE_API_PORT in the process env over a mismatching slot' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8160`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8410`r`nPORT=8410`r`n" } -ProcessEnv @{ PORT = '8160'; VITE_API_PORT = '8160' }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match "proxy would target|VITE_HTTPS=1 \(from"
+    }
+}
+
+# #5785 pass 3 -- the refusal names the variable and the file (or shell) that
+# actually won, and the change that fixes it. The old text said "(or PORT=...)",
+# which leaves a slot's VITE_API_PORT winning, so the refusal repeated.
+Describe 'Get-ApiProxyMismatchMessage (#5785)' {
+    BeforeAll {
+        function New-Ports {
+            param($Server = 8410, $Proxy, $Https = $false, $Source = $null, $HttpsSource = $null)
+            [pscustomobject]@{ Server = $Server; Frontend = 5183; ApiProxy = $Proxy; ApiProxyHttps = $Https; ApiProxySource = $Source; ApiProxyHttpsSource = $HttpsSource }
+        }
+    }
+
+    It 'returns $null when the proxy and the server agree' {
+        Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8410) -LanHttps $false | Should -BeNullOrEmpty
+    }
+
+    It 'names the defaults and .env.local when nothing sets the proxy' {
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8080) -LanHttps $false
+        $m | Should -Match ':8080'
+        $m | Should -Match ':8410'
+        $m | Should -Match 'VITE_API_PORT=8410 in \.env\.local'
+    }
+
+    It 'points at the file that holds a winning VITE_API_PORT, not at .env.local' {
+        $src = [pscustomobject]@{ Key = 'VITE_API_PORT'; Value = '8160'; Origin = 'C:\repo\.env.development.local' }
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8160 -Source $src) -LanHttps $false
+        $m | Should -Match 'VITE_API_PORT=8160 comes from C:\\repo\\\.env\.development\.local'
+        $m | Should -Match 'Change it to VITE_API_PORT=8410 there'
+        $m | Should -Not -Match '\(or PORT='
+    }
+
+    It 'tells a winning process-environment value to be reset or cleared' {
+        $src = [pscustomobject]@{ Key = 'PORT'; Value = '8160'; Origin = 'the process environment' }
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8160 -Source $src) -LanHttps $false
+        $m | Should -Match 'PORT=8160 comes from the process environment'
+        $m | Should -Match 'Remove-Item Env:PORT'
+    }
+
+    It 'for a winning root PORT offers VITE_API_PORT in .env.local, which beats it' {
+        $src = [pscustomobject]@{ Key = 'PORT'; Value = '8150'; Origin = 'C:\repo\.env' }
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8150 -Source $src) -LanHttps $false
+        $m | Should -Match 'no VITE_API_PORT is set'
+        $m | Should -Match 'set VITE_API_PORT=8410 in \.env\.local'
+    }
+
+    It 'names a set-but-invalid value' {
+        $src = [pscustomobject]@{ Key = 'VITE_API_PORT'; Value = ''; Origin = 'C:\repo\.env.local' }
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy $null -Source $src) -LanHttps $false
+        $m | Should -Match "reads VITE_API_PORT=''"
+        $m | Should -Match ':8410'
+    }
+
+    It 'names the VITE_HTTPS source when Vite would proxy over https to a plain-HTTP server' {
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8410 -Https $true -HttpsSource 'the process environment') -LanHttps $false
+        $m | Should -Match 'VITE_HTTPS=1 \(from the process environment\)'
+        $m | Should -Match 'Remove-Item Env:VITE_HTTPS'
+        $m = Get-ApiProxyMismatchMessage -AppPorts (New-Ports -Proxy 8410 -Https $true -HttpsSource 'C:\repo\.env.local') -LanHttps $false
+        $m | Should -Match 'Remove VITE_HTTPS from C:\\repo\\\.env\.local'
+    }
+}
+
+# Source pins: the surviving mutants of pass 2 (stop-app's env-file chain, a
+# second $frontendPort assignment, the READY URL), each of which left the 104
+# behavioural cases green.
+Describe 'start-app.ps1 / stop-app.ps1 source pins (#5785 pass 2)' {
+    BeforeAll {
+        $script:startSrc = Get-Content (Join-Path $PSScriptRoot "..\start-app.ps1") -Raw
+        $script:stopSrc = Get-Content (Join-Path $PSScriptRoot "..\stop-app.ps1") -Raw
+    }
+
+    It 'stop-app reads Vite''s whole env-file chain, not .env.local alone' {
+        $script:stopSrc | Should -Match '\$viteEnvFiles\s*=\s*Get-ViteEnvFiles\b'
+        $script:stopSrc | Should -Not -Match '\$viteEnvFiles\s*=\s*Join-Path'
+    }
+
+    It 'assigns $frontendPort and $serverPort exactly once, from Resolve-AppPorts' {
+        [regex]::Matches($script:startSrc, '\$frontendPort\s*=').Count | Should -Be 1
+        [regex]::Matches($script:startSrc, '\$serverPort\s*=').Count | Should -Be 1
+    }
+
+    It 'prints the resolved frontend port in [READY], never a literal' {
+        $script:startSrc | Should -Match '\[READY\][^\r\n]*localhost:\$\{frontendPort\}'
+        $script:startSrc | Should -Not -Match '\[READY\][^\r\n]*5173'
+    }
+
+    It 'compares the proxy target with the server port before starting anything' {
+        $script:startSrc | Should -Match '\$appPorts\.ApiProxy\s*-ne\s*\$serverPort'
+        $script:startSrc.IndexOf('ApiProxy') | Should -BeLessThan $script:startSrc.IndexOf('$services = @(')
+    }
+}
+
+# #5772 — stop-app.ps1 against a versioned install's two run dirs. Only
+# Resolve-StopRunDirs had unit cover; these run the real script from a
+# <install>\releases\v9.9.9 layout (launch.mjs beside releases\) and pin the
+# three loops that consume its result: the pid-file loop, the second dir's
+# owner-note port sweep and the dead-marker prune. Every pid is a real exited
+# child, so Stop-ProcessTreeByLiveness answers 'gone' and taskkill never runs.
+Describe 'stop-app.ps1 across a versioned install run dirs (#5772)' {
+    BeforeAll {
+        function script:Invoke-StopInInstall([scriptblock]$Seed) {
+            $base = Join-Path ([IO.Path]::GetTempPath()) ("stop-app-inst-" + [guid]::NewGuid().ToString('N'))
+            $savedEnv = @{}
+            try {
+                $inst = Join-Path $base 'inst'
+                $release = Join-Path $inst 'releases\v9.9.9'
+                New-Item -ItemType Directory -Path (Join-Path $release 'scripts') -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $inst 'launch.mjs') -Value '// stub'
+                Copy-Item (Join-Path $PSScriptRoot '..\stop-app.ps1') (Join-Path $release 'scripts')
+                Copy-Item (Join-Path $PSScriptRoot '..\lib') (Join-Path $release 'scripts\lib') -Recurse
+                $instRun = Join-Path $inst '.run'
+                $relRun = Join-Path $release '.run'
+                New-Item -ItemType Directory -Path $instRun, $relRun -Force | Out-Null
+                $shell = (Get-Process -Id $PID).Path
+                $deadPid = {
+                    $p = Start-Process $shell -ArgumentList @('-NoProfile', '-Command', 'exit 0') -PassThru
+                    $p.WaitForExit()
+                    $p.Id
+                }
+                foreach ($k in 'PORT', 'VITE_PORT', 'LOCAL_TTS_PORT', 'APP_RUN_DIR') {
+                    $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
+                    [Environment]::SetEnvironmentVariable($k, $null)
+                }
+                $ctx = @{ InstRun = $instRun; RelRun = $relRun; NewDeadPid = $deadPid }
+                & $Seed $ctx
+                $out = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'scripts\stop-app.ps1') 2>&1 | Out-String
+                return @{ Out = $out; InstRun = $instRun; RelRun = $relRun; Ctx = $ctx }
+            } finally {
+                foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
+            }
+        }
+    }
+
+    It 'handles the pid files of BOTH run dirs (pid loop)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                $c.A = & $c.NewDeadPid
+                $c.B = & $c.NewDeadPid
+                Set-Content -LiteralPath (Join-Path $c.InstRun 'server.pid') -Value $c.A
+                Set-Content -LiteralPath (Join-Path $c.RelRun 'tts.pid') -Value $c.B
+            }
+            $r.Out | Should -Match "\[GONE\] server pid=$($r.Ctx.A)\b"
+            $r.Out | Should -Match "\[GONE\] tts pid=$($r.Ctx.B)\b"
+            Test-Path -LiteralPath (Join-Path $r.InstRun 'server.pid') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $r.RelRun 'tts.pid') | Should -BeFalse
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+
+    It 'prunes a dead server owner marker in the release run dir (prune loop)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                $c.A = & $c.NewDeadPid
+                $c.Marker = Join-Path $c.RelRun 'server.owner.18081.json'
+                Set-Content -LiteralPath $c.Marker -Value ('{"pid":' + $c.A + ',"port":18081,"https":true,"startedAt":"2026-01-01T00:00:00.000Z"}')
+            }
+            Test-Path -LiteralPath $r.Ctx.Marker | Should -BeFalse
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+
+    It 'resolves a port from the release run dir owner note (second-dir sweep)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                Set-Content -LiteralPath (Join-Path $c.RelRun 'tts.owner.18999.json') -Value '{"pid":1,"ppid":1,"port":18999,"startedAt":"2026-08-25T00:00:00.000Z"}'
+            }
+            $r.Out | Should -Match '\[OK\] nothing to stop'
+            $r.Out | Should -Not -Match 'no ports resolved'
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+}

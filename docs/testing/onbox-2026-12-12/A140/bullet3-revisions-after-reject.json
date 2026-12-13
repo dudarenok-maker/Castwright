@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "fileId": "001797057908076-24570d8b",
+  "rev": 2,
+  "pending": [],
+  "dismissed": [],
+  "acceptedSelections": {},
+  "timeline": {
+    "3": [
+      {
+        "id": "revision:3:pw6xj35km5oadzcj",
+        "chapterId": 3,
+        "characterId": "skulduggery-pleasant",
+        "eventKind": "rejected",
+        "timestamp": "2026-12-12T06:45:44.418Z",
+        "status": "active",
+        "reversible": true
+      }
+    ]
+  }
+}

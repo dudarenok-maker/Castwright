@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/companion_runtime.dart';
@@ -53,11 +55,27 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // #5535: reclaim finished chapters at launch, even offline. Never inside _refresh:
+    // _download refreshes straight after its own (just-downloaded-protected) pass.
+    // A pass that reclaims audio (this one, or an auto-sync pass later) re-reads the
+    // tiles: a reclaimed book must offer Download, not Update/Remove.
+    _reclaimedSub = widget.runtime.storageReclaimed.listen((_) {
+      if (mounted) _refresh();
+    });
+    unawaited(widget.runtime.enforceStorageCap().catchError((_) {}));
     _refresh();
   }
 
+  StreamSubscription<void>? _reclaimedSub;
+
+  /// Bumped by every [_refresh]: a superseded refresh (one that read local state
+  /// before a newer one started) applies nothing, so it cannot overwrite the newer
+  /// result, e.g. with a pre-reclaim list and a false Offline chip.
+  int _refreshGen = 0;
+
   @override
   void dispose() {
+    _reclaimedSub?.cancel();
     _activeBook.dispose();
     super.dispose();
   }
@@ -67,14 +85,17 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// they stay on the local library with an "Offline" retry chip. The state
   /// machine lives in [loadLibraryLocalFirst] so its ordering is unit-tested.
   Future<void> _refresh() async {
+    final gen = ++_refreshGen;
     setState(() => _error = null);
     // app-14: continue-listening rail from local lastPlayedAt (always local).
     // FIX 4: pass finished: here too so an already-finished book does not flash
     // on the shelf during the brief window before the post-pull re-query.
     // FIX 5: one-shot guard so the post-pull re-query runs at most once per _refresh.
     var postPullRequeried = false;
+    final local = await widget.runtime.library.listBooks();
+    if (gen != _refreshGen) return;
     final shelf = buildContinueListening([
-      for (final s in await widget.runtime.library.listBooks())
+      for (final s in local)
         ShelfBook(
           bookId: s.bookId,
           title: s.title,
@@ -89,7 +110,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
       loadLocal: widget.runtime.sync.loadLocalLibrary,
       loadServer: widget.runtime.sync.loadLibrary,
     )) {
-      if (!mounted) return;
+      if (!mounted || gen != _refreshGen) return;
       setState(() {
         _books = s.books;
         _continue = shelf;
@@ -110,8 +131,10 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
       // a local library exists (local + server ticks both have loading:false).
       if (!s.loading && !postPullRequeried && mounted) {
         postPullRequeried = true;
+        final rows = await widget.runtime.library.listBooks();
+        if (!mounted || gen != _refreshGen) return;
         final updated = buildContinueListening([
-          for (final b in await widget.runtime.library.listBooks())
+          for (final b in rows)
             ShelfBook(
               bookId: b.bookId,
               title: b.title,
@@ -122,7 +145,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
               finished: b.finished,
             ),
         ]);
-        if (mounted) setState(() => _continue = updated);
+        setState(() => _continue = updated);
       }
     }
   }
