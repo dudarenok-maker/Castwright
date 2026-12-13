@@ -139,9 +139,10 @@ export function chapterChunkBudget(
     /* #5625 — the output-heavy answer runs to about 3x its body's tokens, so a small FALLBACK target caps the
        body further; the fallback guard applies the same cap, so a chunk sized here once the route runs on the
        target always passes it. Only the route knows it has switched (`onFallbackTarget`): the primary's own
-       chunkers stay unreserved, and so does the attribution-eval harness, which sizes for the primary. */
-    const stage1Budget = resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined });
-    const contextBudget = onFallbackTarget
+       chunkers stay unreserved (and so does the attribution-eval harness, which sizes for the primary),
+       except a primary whose served window is clamped (#5801): a known-small window sizes as a target would. */
+    const stage1Budget = resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined }, undefined, [], 'output-heavy pass', { fixedPromptTokens: OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS });
+    const contextBudget = onFallbackTarget || capacity.clampedFromNative
       ? Math.min(stage1Budget, outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER)
       : stage1Budget;
     if (capacity.perRequestInputCap === undefined) return contextBudget;

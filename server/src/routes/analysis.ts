@@ -11,8 +11,8 @@ import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
 import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
-import { runStage1ChapterChunked, resolveStage1ChunkCharBudget } from '../analyzer/stage1-chunk.js';
-import { resolveCapacity, type EngineCapacity } from '../analyzer/capacity.js';
+import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
+import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
 import {
   resetAnalyzerConcurrencyPeak,
@@ -3182,6 +3182,8 @@ export function buildStage1ChapterInbox(
   runningRoster: CharacterOutput[],
   seriesPrior: SeriesPriorCharacter[] = [],
   author = '',
+  /* #5801 — roster characters a small served window left out; when it left out all of them, the empty list is not "first chapter". */
+  omittedRosterCount = 0,
 ): string {
   /* Compact roster format — only the identity fields the model needs to
      reuse ids verbatim. Skipping evidence/tone/description keeps each
@@ -3193,7 +3195,9 @@ export function buildStage1ChapterInbox(
   );
   const rosterBlock =
     runningRoster.length === 0
-      ? '_No characters detected yet — this is the first chapter being processed. Use kebab-case ids that will be stable across the rest of the book._'
+      ? omittedRosterCount > 0
+        ? '_Earlier chapters have already introduced characters, but none are listed here: they were omitted to fit this model\'s context window. Do not assume a speaker is new because it is not listed. Use kebab-case ids that will be stable across the rest of the book._'
+        : '_No characters detected yet — this is the first chapter being processed. Use kebab-case ids that will be stable across the rest of the book._'
       : `\`\`\`json\n${rosterJson}\n\`\`\``;
 
   /* Series-cast prior (C2). Rendered only when sibling books exist so
@@ -3203,32 +3207,7 @@ export function buildStage1ChapterInbox(
      alias — without this guidance The Floodmark's per-chapter detector
      would invent fresh ids like `marlow-2` instead of recognising the
      `marlow` already confirmed in the Coalfall Commission / the Hollow Tide. */
-  const priorJson =
-    seriesPrior.length > 0
-      ? JSON.stringify(
-          seriesPrior.map((p) => ({
-            id: p.id,
-            name: p.name,
-            aliases: p.aliases?.length ? p.aliases : undefined,
-            description: p.description,
-            fromBookTitles: p.fromBookTitles?.length ? p.fromBookTitles : undefined,
-          })),
-          null,
-          2,
-        )
-      : null;
-  const priorBlock =
-    priorJson === null
-      ? ''
-      : `
-## Known characters from prior books in this series
-
-The user has already confirmed these characters in earlier books in this series. If a speaker in this chapter matches one of them by **name** or **alias** (case-insensitive, ignoring punctuation), reuse their \`id\` **verbatim** — do not invent a new id. Mis-attributing a series-regular as a fresh character creates duplicate voice profiles and breaks downstream voice-match scoring. New characters introduced in this book that are NOT in the list should still get fresh kebab-case ids.
-
-\`\`\`json
-${priorJson}
-\`\`\`
-`;
+  const priorBlock = renderSeriesPriorBlock(seriesPrior);
 
   /* #2313 — `name` and `aliases` were the one part of a non-English roster
      nothing bound to the manuscript's script, so they were free to drift.
@@ -6473,6 +6452,81 @@ export async function resolveBookAuthorForManuscript(manuscriptId: string): Prom
    main and subset routes; the caller sends it at most once, and only when no
    earlier overflow halted the run (that rethrew before the guard ran). */
 const NONSTORY_OVERFLOW_WARNING_CODE = 'analyzer-reasoning-overflow-nonstory';
+/* #5801 — the active local model's served context window cannot hold the stage-1 prompt itself, or can hold it
+   only with the running roster trimmed. The run proceeds (never a refusal); this surfaces it. Sent once per
+   model per run. */
+const CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE = 'context-window-too-small';
+export function contextWindowTooSmallWarningMessage(model: string, contextTokens: number, promptTruncated: boolean): string {
+  return promptTruncated
+    ? `The model ${model} serves a ${contextTokens}-token context window, smaller than Castwright's analysis prompt, so its prompts will be cut short and the analysis is likely to fail. Use a model with a larger context window.`
+    : `The model ${model} serves a ${contextTokens}-token context window. Castwright's analysis prompt fits, but there is too little room left for the model's answer, so answers may be cut short and re-split, and the analysis may be slow or fail. Use a model with a larger context window.`;
+}
+export function contextWindowCastTrimmedWarningMessage(
+  model: string,
+  contextTokens: number,
+  sent: { roster: number; seriesPrior: number },
+  total: { roster: number; seriesPrior: number },
+): string {
+  const parts: string[] = [];
+  if (total.roster > 0) parts.push(`${sent.roster} of ${total.roster} characters from this book (the most frequent and most recent first)`);
+  if (total.seriesPrior > 0) parts.push(`${sent.seriesPrior} of ${total.seriesPrior} characters from earlier books in the series (the ones seen in the most books first)`);
+  return `The model ${model} serves a ${contextTokens}-token context window, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried ${parts.join(' and ')}; later chapters may carry fewer as the cast grows. On a small model, some characters may not be linked to their earlier names. Use a model with a larger context window to send every character.`;
+}
+/* Where each roster character was first introduced, and where this chapter sits, so the trim's "recent" means
+   introduced by the chapter being analysed (a Retry of chapter 5 must not keep chapter-60 newcomers). */
+function stage1RecencyFor(
+  chapterHints: ReadonlyArray<{ id: number }>,
+  chapterCast: Record<number, CharacterOutput[] | undefined>,
+  chapterId: number,
+): Stage1Recency | undefined {
+  const chapterIndex = chapterHints.findIndex((h) => h.id === chapterId);
+  if (chapterIndex < 0) return undefined;
+  const introducedAt = new Map<string, number>();
+  chapterHints.forEach((h, i) => {
+    for (const c of chapterCast[h.id] ?? []) if (!introducedAt.has(c.id)) introducedAt.set(c.id, i);
+  });
+  return { introducedAt, chapterIndex };
+}
+/* #5801 — the roster and series prior a request actually carries on this window (the owner's one shared budget);
+   the resolver sizes from the same call, so the section and the lists cannot disagree. */
+function sendCast(
+  capacity: EngineCapacity,
+  roster: CharacterOutput[],
+  body: string,
+  seriesPrior: SeriesPriorCharacter[],
+  recency: Stage1Recency | undefined,
+): [CharacterOutput[], SeriesPriorCharacter[]] {
+  const sent = trimStage1CastToFit(capacity, roster, body, { seriesPrior, recency });
+  return [sent.roster, sent.seriesPrior];
+}
+function warnIfWindowTooSmall(
+  warned: Set<string>,
+  send: (payload: unknown) => void,
+  sel: { engine: Parameters<typeof resolveCapacity>[0]['engine']; model: string },
+  roster: CharacterOutput[] = [],
+  body = '',
+  cast: { seriesPrior?: SeriesPriorCharacter[]; recency?: Stage1Recency } = {},
+): void {
+  if (sel.engine !== 'local' || warned.has(sel.model)) return;
+  const capacity = resolveCapacity({ engine: sel.engine, model: sel.model });
+  let message: string;
+  const shortfall = stage1WindowShortfall(capacity, undefined, body);
+  if (shortfall) {
+    message = contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens, shortfall.promptTruncated);
+  } else if (stage1CastTrimmed(capacity, roster, body, cast)) {
+    const sent = trimStage1CastToFit(capacity, roster, body, cast);
+    message = contextWindowCastTrimmedWarningMessage(
+      sel.model,
+      capacity.contextTokens,
+      { roster: sent.roster.length, seriesPrior: sent.seriesPrior.length },
+      { roster: roster.length, seriesPrior: cast.seriesPrior?.length ?? 0 },
+    );
+  } else {
+    return;
+  }
+  warned.add(sel.model);
+  send({ kind: 'warning', code: CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE, message });
+}
 /* The advice half comes from `reasoningOverflowAdvice` — the same source as the
    failure's structured fixes list — so the two cannot drift (#3084 pass-3). */
 export function nonStoryOverflowWarningMessage(ctx: Parameters<typeof reasoningOverflowAdvice>[0]): string {
@@ -6647,6 +6701,7 @@ async function runMainAnalyzerJobBody(
       broadcastToJob(job, stamped);
       trackForReplay(job, stamped);
     };
+    const windowWarned = new Set<string>(); // #5801 — once per model per run
     const log = (phaseId: number, message: string) => {
       send({ kind: 'log', phaseId, message });
       lastStep = `phase=${phaseId} ${message}`;
@@ -7500,8 +7555,14 @@ async function runMainAnalyzerJobBody(
                 chapterId: ch.id,
                 log,
                 language: bookLanguage,
-                call: () =>
-                  runStage1ChapterChunked({
+                call: async () => {
+                  // #5801 — learn the served context before this chapter's first section is sized.
+                  await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
+                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId }, Array.from(rebuildRoster().values()), ch.body, {
+                    seriesPrior,
+                    recency: stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
+                  });
+                  return runStage1ChapterChunked({
                     body: ch.body,
                     charBudget: resolveStage1ChunkCharBudget(
                       // #3084 P30 — read inside the per-chapter closure, from the active
@@ -7513,6 +7574,8 @@ async function runMainAnalyzerJobBody(
                       // shrink by its injected size or the worst-case request
                       // crosses the Gemma TPM guard (~130 speaking cast).
                       Array.from(rebuildRoster().values()),
+                      'stage-1',
+                      { seriesPrior, recency: stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id) },
                     ),
                     mergeRosters: mergeRosterChapter,
                     onChunk: (sec) => {
@@ -7532,21 +7595,24 @@ async function runMainAnalyzerJobBody(
                       );
                       sendCastLiveTick();
                     },
-                    callForBody: (subBody) =>
-                      analyzer.runStage1Chapter(
+                    callForBody: (subBody) => {
+                      const fullRoster = Array.from(rebuildRoster().values());
+                      const sent = sendCast(
+                        resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                        fullRoster,
+                        ch.body,
+                        seriesPrior,
+                        stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
+                      );
+                      return analyzer.runStage1Chapter(
                         manuscriptId,
                         ch.id,
-                        buildStage1ChapterInbox(
-                          manuscriptId,
-                          recordRef.title,
-                          { ...ch, body: subBody },
-                          Array.from(rebuildRoster().values()),
-                          seriesPrior,
-                          bookAuthor,
-                        ),
+                        buildStage1ChapterInbox(manuscriptId, recordRef.title, { ...ch, body: subBody }, sent[0], sent[1], bookAuthor, fullRoster.length - sent[0].length),
                         { ...castCall, inputBody: subBody },
-                      ),
-                  }).then((r) => ({ characters: r.characters })),
+                      );
+                    },
+                  }).then((r) => ({ characters: r.characters }));
+                },
               }),
             () => null,
           );
@@ -8518,6 +8584,7 @@ async function runMainAnalyzerJobBody(
          result stands in, and every success step below still runs. */
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${i + 1}/${totalChapters} — no words to attribute.`);
+      if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
       const {
         sentences: stage2Sentences,
         coverage: coverageVerdict,
@@ -10492,6 +10559,7 @@ async function runSubsetAnalyzerJobBody(
       broadcastToJob(job, stamped);
       trackForReplay(job, stamped);
     };
+    const windowWarned = new Set<string>(); // #5801 — once per model per run
     const log = (phaseId: number, message: string) => {
       send({ kind: 'log', phaseId, message });
       lastStep = `phase=${phaseId} ${message}`;
@@ -10722,8 +10790,14 @@ async function runSubsetAnalyzerJobBody(
               chapterId: ch.id,
               log,
               language: bookLanguage,
-              call: () =>
-                runStage1ChapterChunked({
+              call: async () => {
+                // #5801 — learn the served context before this chapter's first section is sized.
+                await warmCapacityFor({ engine: subsetEngine, model: subsetModelId }, abortController.signal);
+                warnIfWindowTooSmall(windowWarned, send, { engine: subsetEngine, model: subsetModelId }, Array.from(rebuildRoster().values()), ch.body, {
+                  seriesPrior: subsetSeriesPrior,
+                  recency: stage1RecencyFor(record.chapterHints, chapterCast, ch.id),
+                });
+                return runStage1ChapterChunked({
                   body: ch.body,
                   charBudget: resolveStage1ChunkCharBudget(
                     // #3084 P30 — the active selection: a chapter dispatched after a switch is sized for the target.
@@ -10731,6 +10805,8 @@ async function runSubsetAnalyzerJobBody(
                     ch.body,
                     // #1691 — roster-aware reservation, mirroring the full route.
                     Array.from(rebuildRoster().values()),
+                    'stage-1',
+                    { seriesPrior: subsetSeriesPrior, recency: stage1RecencyFor(record.chapterHints, chapterCast, ch.id) },
                   ),
                   mergeRosters: mergeRosterChapter,
                   onChunk: (sec) =>
@@ -10740,21 +10816,25 @@ async function runSubsetAnalyzerJobBody(
                         sec.total
                       } (${sec.chars.toLocaleString()} chars) to fit the model context…`,
                     ),
-                  callForBody: (subBody) =>
-                    analyzer.runStage1Chapter(
+                  callForBody: (subBody) => {
+                    const fullRoster = Array.from(rebuildRoster().values());
+                    /* #5801 — only the part of the roster and series prior a small served window can carry. */
+                    const sent = sendCast(
+                      resolveCapacity({ engine: subsetEngine, model: subsetModelId }),
+                      fullRoster,
+                      ch.body,
+                      subsetSeriesPrior,
+                      stage1RecencyFor(record.chapterHints, chapterCast, ch.id),
+                    );
+                    return analyzer.runStage1Chapter(
                       manuscriptId,
                       ch.id,
-                      buildStage1ChapterInbox(
-                        manuscriptId,
-                        record.title,
-                        { ...ch, body: subBody },
-                        Array.from(rebuildRoster().values()),
-                        subsetSeriesPrior,
-                        bookAuthor,
-                      ),
+                      buildStage1ChapterInbox(manuscriptId, record.title, { ...ch, body: subBody }, sent[0], sent[1], bookAuthor, fullRoster.length - sent[0].length),
                       { ...stage1Call, inputBody: subBody },
-                    ),
-                }).then((r) => ({ characters: r.characters })),
+                    );
+                  },
+                }).then((r) => ({ characters: r.characters }));
+              },
             }),
           () => null,
         );
@@ -11117,6 +11197,7 @@ async function runSubsetAnalyzerJobBody(
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${ch.id} — no words to attribute.`);
       try {
+        if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
         ({
           sentences: chapterSentences,
           coverage: subsetCoverageVerdict,

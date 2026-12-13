@@ -42,6 +42,12 @@ beforeAll(async () => {
     let raw = '';
     req.on('data', (d) => (raw += d));
     req.on('end', () => {
+      /* #5801 — OllamaTransport.prepare() asks /api/show first; it is not a model call, so it is not recorded. */
+      if (req.url === '/api/show') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+        return;
+      }
       bodies.push(JSON.parse(raw) as Record<string, unknown>);
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       res.write(JSON.stringify({ message: { role: 'assistant', content: VALID }, done: false }) + '\n');

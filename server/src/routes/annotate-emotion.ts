@@ -33,7 +33,7 @@ import {
   chapterChunkBudget,
   OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS,
 } from '../analyzer/chapter-chunker.js';
-import { resolveCapacity } from '../analyzer/capacity.js';
+import { resolveCapacity, warmCapacityFor } from '../analyzer/capacity.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import {
   buildCharsByChapter,
@@ -220,6 +220,7 @@ annotateEmotionRouter.post(
 
         const chapterStartedAt = Date.now();
         const sentences = byChapter.get(chapterId) ?? [];
+        await warmCapacityFor({ engine: activeEngine, model: activeModel }, controller.signal); // #5801
         let primarySized = !onFallbackTarget; // this chapter's chunks were sized for the primary (cleared once they are re-cut for the target)
         const chunkFor = (list: typeof sentences) =>
           chunkSentencesByBudget(list, {
@@ -303,6 +304,7 @@ annotateEmotionRouter.post(
                      refused one before running it, so re-chunk what is left for the target and carry on. */
                   if (!(err instanceof AnalyzerTargetInputTooLargeError) || !primarySized || !onFallbackTarget) throw err;
                   primarySized = false;
+                  await warmCapacityFor({ engine: activeEngine, model: activeModel }, controller.signal); // #5801 — learn the target's served context before re-cutting for it
                   const done = chunks.slice(0, c).reduce((n, k) => n + k.core.length, 0);
                   const rest = chunkFor(sentences.slice(done));
                   /* The re-cut starts mid-chapter: carry the sentences just before it as the first chunk's leading context, as the chunker would. */

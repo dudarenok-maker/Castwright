@@ -47,7 +47,9 @@ import { reasoningWireFragment } from '../reasoning.js';
 import { mergeExtraParams, payloadSecretValues } from '../runner/extra-params.js';
 /* #3084 A9 — through the leaf gate: no import edge to workspace/user-settings.ts. */
 import { loadKnownAnalyzerSecrets } from '../known-secrets-gate.js';
-import { keepAliveFor, resolveAnalyzerNumCtx, resolveAnalyzerNumGpu, resolveNumPredict } from '../ollama-settings.js';
+import { warmOllamaNativeContext } from '../ollama-native-context.js';
+import { normalizeModelTag } from '../ollama-tag.js';
+import { keepAliveFor, resolveAnalyzerNumCtx,resolveAnalyzerNumGpu, resolveNumPredict } from '../ollama-settings.js';
 import { isAnyAnalyzerRunBusy } from '../../tts/design-lock.js';
 import { PERSONA_ABSOLUTE_MAX_MS } from '../runner/transport.js';
 import type { TransportUsage } from '../runner/transport-usage.js';
@@ -113,6 +115,9 @@ export function ollamaFormatField(so: StructuredOutputRequest): unknown {
   return undefined;
 }
 
+/** Models whose num_ctx clamp was already logged (once per model per process). */
+const loggedNumCtxClamp = new Set<string>();
+
 export class OllamaTransport implements ChatTransport {
   readonly kind = 'ollama' as const;
   readonly model: string;
@@ -123,6 +128,28 @@ export class OllamaTransport implements ChatTransport {
     this.url = opts.url;
     this.model = opts.model;
     this.dispatcher = opts.dispatcher ?? ANALYZER_DISPATCHER;
+  }
+
+  /** #5801 — learn the model's native context from /api/show before the runner reads settings
+      (stage-runner awaits this). Never rejects; a failed lookup keeps the configured num_ctx. */
+  prepare(signal?: AbortSignal): Promise<void> {
+    return warmOllamaNativeContext(this.url, this.model, { signal });
+  }
+
+  /** The num_ctx this transport sends: the configured ceiling clamped to the served window. */
+  private servedNumCtx(): number {
+    const configured = resolveAnalyzerNumCtx();
+    const served = resolveAnalyzerNumCtx(this.model);
+    if (served < configured) {
+      const key = normalizeModelTag(this.model);
+      if (!loggedNumCtxClamp.has(key)) {
+        loggedNumCtxClamp.add(key);
+        console.log(
+          `[ollama] model ${this.model} native context ${served} is below num_ctx ${configured}; sending ${served} and sizing sections from it`,
+        );
+      }
+    }
+    return served;
   }
 
   /** #3084 W4 — the free-text path (spec §10): one NON-streaming /api/chat call with no response
@@ -314,7 +341,7 @@ export class OllamaTransport implements ChatTransport {
            structured-output path stalled with no first byte. The 4B
            weights (~3 GB) leave enough headroom on an 8 GB box for the
            larger KV cache. */
-        num_ctx: resolveAnalyzerNumCtx(),
+        num_ctx: this.servedNumCtx(),
         /* Pin every layer to GPU — see ANALYZER_NUM_GPU above for the
            full rationale (was: Ollama silently offloading ~8% of
            llama3.1:8b layers to CPU under 16K-context pressure). */
@@ -549,7 +576,7 @@ export class OllamaTransport implements ChatTransport {
       // fs-45 v1: record this model's real GPU footprint while provably resident.
       // Env-gated (Global Constraints) so fetch-count tests can opt out; best-effort.
       if (process.env.CASTWRIGHT_VRAM_SAMPLE !== '0') {
-        await sampleAndRecordVram(this.url, this.model, resolveAnalyzerNumCtx());
+        await sampleAndRecordVram(this.url, this.model, this.servedNumCtx());
       }
 
       /* srv-2367: warn once per distinct GPU split that would have fit on a

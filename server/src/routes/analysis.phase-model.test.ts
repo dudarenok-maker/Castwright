@@ -11,7 +11,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
-import { buildNonStoryClassifier, combineAnalysisEngines, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
+import { buildNonStoryClassifier, buildStage1ChapterInbox, combineAnalysisEngines, contextWindowCastTrimmedWarningMessage, contextWindowTooSmallWarningMessage, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
 import type { Analyzer, AnalyzerSelection, StageCall } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -24,7 +24,10 @@ import { USER_SETTINGS_PATH, _setUserSettingsCacheForTest, _resetUserSettingsCac
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { estimateInputTokens } from '../analyzer/runner/prompt.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
-import { resolveStage1ChunkCharBudget } from '../analyzer/stage1-chunk.js';
+import { resolveStage1ChunkCharBudget, trimStage1CastToFit, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS } from '../analyzer/stage1-chunk.js';
+import { buildSystemInstruction, loadSkill, estimateInputTokens as estimateStage1Tokens } from '../analyzer/gemini.js';
+import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
+import { resolveStage2ChunkCharBudget } from '../analyzer/stage2-chunk.js';
 
 /* ── spy analyzer / selection helpers (mirrors analysis-pipelining.test.ts) */
 
@@ -169,6 +172,13 @@ function registerStubManuscript(id: string, count: number): void {
     chapterHints,
   });
 }
+
+/* #5801 pass 3 — the series prior a book carries in comes from the library scan; a test hands it records. */
+const { seriesScanRecords } = vi.hoisted(() => ({ seriesScanRecords: { value: [] as unknown[] } }));
+vi.mock('../workspace/series-cast-scan.js', async () => {
+  const actual = await vi.importActual<typeof import('../workspace/series-cast-scan.js')>('../workspace/series-cast-scan.js');
+  return { ...actual, scanSeriesCharactersForBookId: vi.fn(async () => seriesScanRecords.value) };
+});
 
 /* #3084 wave 3d — the end-of-run Ollama evict is observed through this mock; detectOllamaDevice is
    called by any job whose selection is local. */
@@ -1712,4 +1722,732 @@ describe('combineAnalysisEngines (#3084 wave 3d review pass 4, L)', () => {
   ] as const)('%j reads %s (Ollama over an endpoint over Gemini; absent entries skipped)', (engines, expected) => {
     expect(combineAnalysisEngines([...engines])).toBe(expected);
   });
+});
+
+/* #5801 step 4 — the served context is learned BEFORE the first stage-1 section of a run is sized. The spy
+   analyzer is a local gemma2:2b whose /api/show (mocked) answers 8192, or fails. */
+describe('the first stage-1 section is sized from the served window (#5801)', () => {
+  const MODEL = 'gemma2:2b';
+  const paragraph = 'The lamp guttered and the room went quiet. '.repeat(20);
+  const body = Array.from({ length: 80 }, () => paragraph).join('\n\n'); // ~70k chars: splits at either budget
+  const stage1Bodies: number[] = [];
+  const localSelection = (): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase0Analyzer(),
+      async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+        stage1Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model: MODEL,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const stubShow = (answer: 'ok' | 'fail') => {
+    const showCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        showCalls.push(String(url));
+        if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+        return answer === 'ok'
+          ? new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 })
+          : new Response('down', { status: 500 });
+      }),
+    );
+    return showCalls;
+  };
+  const seed = async (manuscriptId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Served', wordCount: 1, byteSize: body.length, uploadedAt: new Date().toISOString(),
+      sourceText: body,
+      chapterHints: [{ id: 1, title: 'One', body }] as unknown as ChapterHint[],
+    });
+    return (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as never;
+  };
+  const cleanup = async (manuscriptId: string, origRetries: string | undefined) => {
+    removeManuscript(manuscriptId);
+    await clearAnalysisCache(manuscriptId);
+    process.env.STAGE2_COVERAGE_RETRIES = origRetries;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    _resetUserSettingsCache();
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+  };
+  const setup = async () => {
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+    stage1Bodies.length = 0;
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+    const origRetries = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    return origRetries;
+  };
+  const todayBudget = () => resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+
+  /* Phase 1 (stage 2) on a LOCAL selection: its own warm must land before the first stage-2 chunk is sized
+     (review pass 1: deleting it left every other test green). Phase 0 stays on Gemini so the phase-1 warm is
+     the only one that can teach the served window. */
+  const stage2Bodies: number[] = [];
+  const localPhase1 = (): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase1Analyzer(),
+      async runStage2Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage2ChapterOutput> {
+        stage2Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase1Analyzer().runStage2Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model: MODEL,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const todayStage2Budget = () => resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+
+  it('main job: phase 1 on a local selection learns the served window before the FIRST stage-2 chunk is sized', async () => {
+    const origRetries = await setup();
+    stage2Bodies.length = 0;
+    const today = todayStage2Budget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-p1-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(localPhase1());
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, buildSelection(buildSpyPhase0Analyzer(), 'phase0-test-model'), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const clamped = resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage2Bodies[0]).toBeGreaterThan(0);
+      expect(stage2Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('subset job: phase 1 on a local selection learns the served window before the FIRST stage-2 chunk is sized', async () => {
+    const origRetries = await setup();
+    stage2Bodies.length = 0;
+    const today = todayStage2Budget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-p1-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, buildSelection(buildSpyPhase0Analyzer(), 'phase0-test-model'), localPhase1(), record.chapterHints as never, true);
+      const clamped = resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage2Bodies[0]).toBeGreaterThan(0);
+      expect(stage2Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+  it('main job: show 8192 → the FIRST section is within the clamped budget, not today\'s', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, localSelection(), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const clamped = resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage1Bodies[0]).toBeGreaterThan(0);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('main job: show fails → the first section is sized at today\'s budget and the fallback is logged', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    stubShow('fail');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-served-main-fail-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, localSelection(), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      expect(stage1Bodies[0]).toBeGreaterThan(2384);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(today);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('falling back to the configured num_ctx'))).toBe(true);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('subset job: show 8192 → the first section is within the clamped budget', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, localSelection(), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const clamped = resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage1Bodies[0]).toBeGreaterThan(0);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+});
+
+/* #5801 step 5 — a served window too small for the stage-1 prompt PROCEEDS and is surfaced as a `warning` frame. */
+describe('a too-small served context window is surfaced as a run warning (#5801)', () => {
+  const paragraph = 'The lamp guttered and the room went quiet. '.repeat(20);
+  const chapterBody = Array.from({ length: 6 }, () => paragraph).join('\n\n'); // ~5k chars: several 2000-char sections
+  const CODE = 'context-window-too-small';
+  const stage1Bodies: number[] = [];
+  const selectionFor = (model: string): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase0Analyzer(),
+      async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+        stage1Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const stubShow = (ctx: number | 'fail') => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+        return ctx === 'fail'
+          ? new Response('down', { status: 500 })
+          : new Response(JSON.stringify({ model_info: { 'phi3.context_length': ctx } }), { status: 200 });
+      }),
+    );
+  };
+  const hints = [
+    { id: 1, title: 'One', body: chapterBody },
+    { id: 2, title: 'Two', body: chapterBody },
+  ];
+  const seed = async (manuscriptId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: chapterBody.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: chapterBody + '\n\n' + chapterBody,
+      chapterHints: hints as unknown as ChapterHint[],
+    });
+    return (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as never;
+  };
+  const setup = async () => {
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+    stage1Bodies.length = 0;
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+    const orig = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    return orig;
+  };
+  const cleanup = async (manuscriptId: string, orig: string | undefined) => {
+    removeManuscript(manuscriptId);
+    await clearAnalysisCache(manuscriptId);
+    process.env.STAGE2_COVERAGE_RETRIES = orig;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    _resetUserSettingsCache();
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+  };
+  const listen = (job: AnalysisJob) => {
+    const events: Array<{ kind: string; code?: string; message?: string }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({ send: (p: unknown) => events.push(p as (typeof events)[number]), res: { end: () => {} } as never, keepAlive });
+    return events;
+  };
+  const runMain = async (ctx: number | 'fail', model: string) => {
+    const orig = await setup();
+    stubShow(ctx);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-toosmall-main-${ctx}-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selectionFor(model), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+    return { events, job };
+  };
+
+  it('main job: 4096 → exactly one warning naming the model and 4096; the run is not refused', async () => {
+    const { events, job } = await runMain(4096, 'phi3:3.8b-mini-4k');
+    const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+    expect(warnings).toHaveLength(1); // (c) two chapters, one frame per model per run
+    expect(warnings[0].message).toContain('phi3:3.8b-mini-4k');
+    expect(warnings[0].message).toContain('4096');
+    expect(stage1Bodies.length).toBeGreaterThan(0); // the stage-1 call is still made
+    expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(2000);
+    expect(events.some((e) => e.kind === 'error')).toBe(false);
+    expect(job.replay.warnings.get(CODE)?.code).toBe(CODE); // a reconnecting subscriber replays it once
+    expect(Array.from(job.replay.warnings.keys()).filter((k) => k === CODE)).toHaveLength(1);
+  }, 60_000);
+
+  it('main job: 8192, 32768 and a failed /api/show send no such warning', async () => {
+    for (const ctx of [8192, 32768, 'fail'] as const) {
+      const { events } = await runMain(ctx, 'phi3:3.8b-mini-4k');
+      expect(events.filter((e) => e.code === CODE)).toHaveLength(0);
+    }
+  }, 120_000);
+
+  it('subset job: 4096 → one warning, run not refused', async () => {
+    const orig = await setup();
+    stubShow(4096);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-toosmall-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1, 2] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selectionFor('phi3:3.8b-mini-4k'), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('4096');
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(2000);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  /* Owner decision 2026-12-13: a small served window carries only the part of the running roster that fits. The prompt
+     the model is sent holds the trimmed roster, and the user is told the roster was trimmed. */
+  it('subset job: 8192 with a 70-character roster → the sent prompt carries a trimmed roster and one trimmed-roster warning', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-trimmed-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    const bigCast = Array.from({ length: 70 }, (_, i) => ({ id: `side-character-${i}`, name: `Firstname Lastname ${i}`, role: 'supporting', color: 'unset' }));
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: bigCast },
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }],
+      },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor('phi3:3.8b-mini-4k'),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      const sent = (prompts[0].match(/"id":/g) ?? []).length; // every roster entry the prompt carries
+      expect(sent).toBeGreaterThan(0);
+      expect(sent).toBeLessThan(70);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('trimmed to fit');
+      expect(warnings[0].message, `sent=${sent}`).toContain(`${sent} of 70`);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+      // The console log carries the same, correct figures (and is not the too-small claim).
+      const logged = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('roster characters'));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain(`${sent} of the 70`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  it('main job: 8192 with a roster grown by chapter 1 → chapter 2\u2019s prompt carries a trimmed roster and one trimmed-roster warning', async () => {
+    const orig = await setup();
+    // One chapter at a time, so chapter 2 is sized after chapter 1's cast has joined the roster.
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768, 'analyzer.ollama.concurrency': 1 } });
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-trimmed-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const prompts: Array<{ chapterId: number; prompt: string }> = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor('phi3:3.8b-mini-4k'),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
+          prompts.push({ chapterId, prompt: p });
+          return {
+            characters: Array.from({ length: 70 }, (_, i) => ({ id: `side-character-${chapterId}-${i}`, name: `Firstname Lastname ${chapterId} ${i}`, role: 'supporting', color: 'unset' })),
+            chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }],
+          } as unknown as Stage1ChapterOutput;
+        },
+      },
+    };
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selection, { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const second = prompts.filter((p) => p.chapterId === 2);
+      expect(second.length).toBeGreaterThan(0);
+      const sent = (second[0].prompt.match(/"id":/g) ?? []).length;
+      expect(sent).toBeGreaterThan(0);
+      expect(sent).toBeLessThan(70);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('trimmed to fit');
+      expect(warnings[0].message).toContain(`${sent} of 70`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+  /* Owner decision 2026-12-13 (follow-up): the running roster and the series prior share ONE budget. Both routes send
+     what the sizing assumed, every request fits the 8192 window with the answer reserve, and the warning says how
+     many of each list were sent. */
+  const seriesRecords = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      bookId: 'night-watch',
+      bookTitle: 'Night Watch',
+      character: { id: `series-regular-${i}`, name: `Svetlana Zavulon ${i}`, aliases: [`Sveta ${i}`, `Svetlana ${i}`] },
+    }));
+  const countIn = (prompt: string) => ({
+    roster: (prompt.match(/"role":/g) ?? []).length, // only roster entries carry a role
+    prior: (prompt.match(/"fromBookTitles":/g) ?? []).length,
+  });
+  const requestFitsWithReserve = async (prompt: string) => {
+    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), 'en', 'per_chapter_stage1');
+    return estimateStage1Tokens(system, [{ role: 'user', parts: [{ text: prompt }] }]) - 1000 + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS;
+  };
+  const castOf = (tag: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `side-character-${tag}-${i}`, name: `Firstname Lastname ${tag} ${i}`, role: 'supporting', color: 'unset' }));
+  const model = 'phi3:3.8b-mini-4k';
+
+  it('main job: 8192, 30 running characters and 40 series entries → chapter 2\u2019s prompt carries what the shared budget sizes, fits, and the warning counts both lists', async () => {
+    const orig = await setup();
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768, 'analyzer.ollama.concurrency': 1 } });
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-shared-main-${Date.now()}`;
+    const record = { ...((await seed(manuscriptId)) as object), bookId: 'book-5801-shared-main' } as never;
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const prompts: Array<{ chapterId: number; prompt: string }> = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
+          prompts.push({ chapterId, prompt: p });
+          return { characters: castOf(String(chapterId), 30), chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }] } as unknown as Stage1ChapterOutput;
+        },
+      },
+    };
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selection, { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const second = prompts.find((p) => p.chapterId === 2)!;
+      const sent = countIn(second.prompt);
+      const priorList = dedupSeriesPrior(seriesRecords(40) as never);
+      const expected = trimStage1CastToFit(resolveCapacity({ engine: 'local', model }), castOf('1', 30) as never, chapterBody, { seriesPrior: priorList });
+      expect(sent).toEqual({ roster: expected.roster.length, prior: expected.seriesPrior.length });
+      expect(sent.roster).toBeGreaterThan(0);
+      expect(sent.roster + sent.prior).toBeLessThan(70); // trimmed
+      expect(await requestFitsWithReserve(second.prompt)).toBeLessThanOrEqual(8192);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('of 40 characters from earlier books in the series');
+      expect(warnings[0].message).not.toContain('rarely seen');
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  /* #5801 pass 4 — at 8192 the 2000-char floor hides the section sizing; at 16384 a dropped prior shows up as a longer
+     section. Both routes size the section from the prior the request carries. */
+  const bigBody = Array.from({ length: 40 }, () => paragraph).join('\n\n'); // ~34k chars
+  const seedBig = async (manuscriptId: string, bookId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: bigBody.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: bigBody + '\n\n' + bigBody,
+      chapterHints: [{ id: 1, title: 'One', body: bigBody }, { id: 2, title: 'Two', body: bigBody }] as unknown as ChapterHint[],
+    });
+    return { ...((await import('../store/manuscripts.js')).getManuscript(manuscriptId) as object), bookId } as never;
+  };
+  const budgets = () => {
+    const capacity = resolveCapacity({ engine: 'local', model });
+    const seriesPrior = dedupSeriesPrior(seriesRecords(40) as never);
+    return {
+      withPrior: resolveStage1ChunkCharBudget(capacity, bigBody, [], 'stage-1', { seriesPrior }),
+      withoutPrior: resolveStage1ChunkCharBudget(capacity, bigBody, []),
+    };
+  };
+
+  it('main job: 16384 and 40 series entries → every section is sized for the prior the request carries', async () => {
+    const orig = await setup();
+    stubShow(16384);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-prior-size-main-${Date.now()}`;
+    const record = await seedBig(manuscriptId, 'book-5801-size-main');
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, selectionFor(model), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const { withPrior, withoutPrior } = budgets();
+      expect(withoutPrior - withPrior).toBeGreaterThan(2000); // the prior is a real part of the request at this window
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(withPrior);
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  it('subset job: 16384 and 40 series entries → every section is sized for the prior the request carries', async () => {
+    const orig = await setup();
+    stubShow(16384);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-prior-size-subset-${Date.now()}`;
+    const record = (await seedBig(manuscriptId, 'book-5801-size-subset')) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selectionFor(model), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const { withPrior, withoutPrior } = budgets();
+      expect(withoutPrior - withPrior).toBeGreaterThan(2000);
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(withPrior);
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  /* #5801 pass 4 — the route feeds the trim where the analysed chapter sits: a Retry of chapter 1 keeps the characters
+     chapter 1 introduced, not chapter 2's 70 newcomers. */
+  it('subset job: 8192, a Retry of chapter 1 keeps what chapter 1 introduced over chapter 2’s newcomers', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-recency-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    const cast = (tag: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${tag}-${i}`, name: `Firstname Lastname ${tag} ${i}`, role: 'supporting', color: 'unset' }));
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 1: cast('early', 5), 2: cast('late', 70) },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      const lateSent = (prompts[0].match(/"id": "late-/g) ?? []).length;
+      expect(lateSent).toBeGreaterThan(0);
+      expect(lateSent).toBeLessThan(70); // trimmed
+      for (let i = 0; i < 5; i += 1) expect(prompts[0]).toContain(`"id": "early-${i}"`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  it('subset job: 8192, 30 running characters and 40 series entries → the sent prompt carries what the shared budget sizes and fits', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-shared-subset-${Date.now()}`;
+    const record = { ...((await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] }), bookId: 'book-5801-shared-subset' };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: castOf('2', 30) },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const sent = countIn(prompts[0]);
+      const priorList = dedupSeriesPrior(seriesRecords(40) as never);
+      const expected = trimStage1CastToFit(resolveCapacity({ engine: 'local', model }), castOf('2', 30) as never, chapterBody, { seriesPrior: priorList });
+      expect(sent).toEqual({ roster: expected.roster.length, prior: expected.seriesPrior.length });
+      expect(sent.roster + sent.prior).toBeLessThan(70);
+      expect(await requestFitsWithReserve(prompts[0])).toBeLessThanOrEqual(8192);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('of 40 characters from earlier books in the series');
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+});
+
+/* #5801 pass 4 — the warning texts and the empty-roster line say what is true. */
+describe('#5801 pass 4 — warning and inbox wording', () => {
+  it('the too-small toast claims truncation only when the prompt itself does not fit', () => {
+    const truncated = contextWindowTooSmallWarningMessage('phi3:3.8b-mini-4k', 4096, true);
+    expect(truncated).toContain('prompts will be cut short');
+    const answerOnly = contextWindowTooSmallWarningMessage('gemma2:2b', 8192, false);
+    expect(answerOnly).toContain('8192');
+    expect(answerOnly).toContain('answer');
+    expect(answerOnly).not.toContain('prompts will be cut short');
+  });
+
+  it('the trimmed toast ranks the series list by prior books, and never reads "0 of 0 characters from this book"', () => {
+    const first = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 0, seriesPrior: 7 }, { roster: 0, seriesPrior: 40 });
+    expect(first).not.toContain('0 of 0');
+    expect(first).not.toContain('from this book');
+    expect(first).toContain('7 of 40 characters from earlier books in the series');
+    expect(first).toContain('most books');
+    const both = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 11, seriesPrior: 0 }, { roster: 20, seriesPrior: 40 });
+    expect(both).toContain('11 of 20 characters from this book (the most frequent and most recent first)');
+    expect(both).toContain('0 of 40 characters from earlier books in the series (the ones seen in the most books first)');
+    const rosterOnly = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 11, seriesPrior: 0 }, { roster: 20, seriesPrior: 0 });
+    expect(rosterOnly).not.toContain('series');
+  });
+
+  it('an inbox whose roster was all trimmed away does not say it is the first chapter', () => {
+    const chapter = { id: 3, title: 'Three', body: 'text' };
+    expect(buildStage1ChapterInbox('m', 'T', chapter, [], [], 'A')).toContain('first chapter being processed');
+    const trimmed = buildStage1ChapterInbox('m', 'T', chapter, [], [], 'A', 12);
+    expect(trimmed).not.toContain('first chapter being processed');
+    expect(trimmed).toContain('omitted');
+    expect(trimmed).toContain('Do not assume');
+  });
+
+  it('subset job: 4096 drops the whole roster, and the sent prompt says characters were omitted, not that this is the first chapter', async () => {
+    const orig = await (async () => {
+      const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+      _resetOllamaNativeContextForTest();
+      _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+      const o = process.env.STAGE2_COVERAGE_RETRIES;
+      process.env.STAGE2_COVERAGE_RETRIES = '0';
+      return o;
+    })();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+      return new Response(JSON.stringify({ model_info: { 'phi3.context_length': 4096 } }), { status: 200 });
+    }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-omitted-subset-${Date.now()}`;
+    const body = 'The lamp guttered and the room went quiet. '.repeat(20);
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: body.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: body + '\n\n' + body,
+      chapterHints: [{ id: 1, title: 'One', body }, { id: 2, title: 'Two', body }] as unknown as ChapterHint[],
+    });
+    const record = (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: [{ id: 'earlier-one', name: 'Earlier One', role: 'supporting', color: 'unset' }] },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+      engine: 'local',
+      model: 'phi3:3.8b-mini-4k',
+      fallbackModel: null,
+      fallbackEngine: null,
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      expect(prompts[0]).not.toContain('"id": "earlier-one"'); // the whole roster was trimmed away
+      expect(prompts[0]).not.toContain('first chapter being processed');
+      expect(prompts[0]).toContain('omitted');
+    } finally {
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+      process.env.STAGE2_COVERAGE_RETRIES = orig;
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      _resetUserSettingsCache();
+      const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+      _resetOllamaNativeContextForTest();
+    }
+  }, 60_000);
 });
