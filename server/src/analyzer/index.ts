@@ -274,14 +274,14 @@ function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: str
       /* Its answer is a few line assignments, nowhere near 3x the prompt, and it passes no inputBody (the whole
          prompt is measured), so the reserve would count the fixed prompt twice and refuse a window the old
          stage-2 budget took. */
-      return resolveStage2ChunkCharBudget(capacity, body);
+      return resolveStage2ChunkCharBudget(capacity, body, false);
     case 'script-review':
     case 'emotion':
     case 'stage3':
       return withOutputReserve(capacity, chapterChunkBudget(capacity, 0, body, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS));
     case 'stage1-book':
     case 'non-story':
-      return resolveStage1ChunkCharBudget(capacity, body);
+      return resolveStage1ChunkCharBudget(capacity, body, [], 'stage-1', { reserveOutput: false });
   }
 }
 

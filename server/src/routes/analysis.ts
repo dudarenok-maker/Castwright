@@ -11,7 +11,7 @@ import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
 import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
-import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowTooSmallForPrompt } from '../analyzer/stage1-chunk.js';
+import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowTooSmallForPrompt, stage1RosterTrimmed, trimStage1RosterToFit } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
 import {
@@ -6473,26 +6473,35 @@ export async function resolveBookAuthorForManuscript(manuscriptId: string): Prom
    main and subset routes; the caller sends it at most once, and only when no
    earlier overflow halted the run (that rethrew before the guard ran). */
 const NONSTORY_OVERFLOW_WARNING_CODE = 'analyzer-reasoning-overflow-nonstory';
-/* #5801 — the active local model's served context window cannot hold the stage-1 prompt itself. The run
-   proceeds at the section floor (never a refusal); this surfaces it. Sent once per model per run. */
+/* #5801 — the active local model's served context window cannot hold the stage-1 prompt itself, or can hold it
+   only with the running roster trimmed. The run proceeds (never a refusal); this surfaces it. Sent once per
+   model per run. */
 const CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE = 'context-window-too-small';
 function contextWindowTooSmallWarningMessage(model: string, contextTokens: number): string {
   return `The model ${model} serves a ${contextTokens}-token context window, smaller than Castwright's analysis prompt, so its prompts will be cut short and the analysis is likely to fail. Use a model with a larger context window.`;
+}
+function contextWindowRosterTrimmedWarningMessage(model: string, contextTokens: number, kept: number, total: number): string {
+  return `The model ${model} serves a ${contextTokens}-token context window, so the running character roster was trimmed to fit: each analysis call carries ${kept} of ${total} characters (the most frequent and most recent). A rarely seen character may not be linked to an earlier name. Use a model with a larger context window to send the whole roster.`;
 }
 function warnIfWindowTooSmall(
   warned: Set<string>,
   send: (payload: unknown) => void,
   sel: { engine: Parameters<typeof resolveCapacity>[0]['engine']; model: string },
+  roster: CharacterOutput[] = [],
+  body = '',
 ): void {
   if (sel.engine !== 'local' || warned.has(sel.model)) return;
   const capacity = resolveCapacity({ engine: sel.engine, model: sel.model });
-  if (!stage1WindowTooSmallForPrompt(capacity)) return;
+  let message: string;
+  if (stage1WindowTooSmallForPrompt(capacity)) {
+    message = contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens);
+  } else if (stage1RosterTrimmed(capacity, roster, body)) {
+    message = contextWindowRosterTrimmedWarningMessage(sel.model, capacity.contextTokens, trimStage1RosterToFit(capacity, roster, body).length, roster.length);
+  } else {
+    return;
+  }
   warned.add(sel.model);
-  send({
-    kind: 'warning',
-    code: CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE,
-    message: contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens),
-  });
+  send({ kind: 'warning', code: CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE, message });
 }
 /* The advice half comes from `reasoningOverflowAdvice` — the same source as the
    failure's structured fixes list — so the two cannot drift (#3084 pass-3). */
@@ -7525,7 +7534,7 @@ async function runMainAnalyzerJobBody(
                 call: async () => {
                   // #5801 — learn the served context before this chapter's first section is sized.
                   await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
-                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId });
+                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId }, Array.from(rebuildRoster().values()), ch.body);
                   return runStage1ChapterChunked({
                     body: ch.body,
                     charBudget: resolveStage1ChunkCharBudget(
@@ -7565,7 +7574,12 @@ async function runMainAnalyzerJobBody(
                           manuscriptId,
                           recordRef.title,
                           { ...ch, body: subBody },
-                          Array.from(rebuildRoster().values()),
+                          /* #5801 — only the part of the roster a small served window can carry. */
+                          trimStage1RosterToFit(
+                            resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                            Array.from(rebuildRoster().values()),
+                            ch.body,
+                          ),
                           seriesPrior,
                           bookAuthor,
                         ),
@@ -10753,7 +10767,7 @@ async function runSubsetAnalyzerJobBody(
               call: async () => {
                 // #5801 — learn the served context before this chapter's first section is sized.
                 await warmCapacityFor({ engine: subsetEngine, model: subsetModelId }, abortController.signal);
-                warnIfWindowTooSmall(windowWarned, send, { engine: subsetEngine, model: subsetModelId });
+                warnIfWindowTooSmall(windowWarned, send, { engine: subsetEngine, model: subsetModelId }, Array.from(rebuildRoster().values()), ch.body);
                 return runStage1ChapterChunked({
                   body: ch.body,
                   charBudget: resolveStage1ChunkCharBudget(
@@ -10779,7 +10793,12 @@ async function runSubsetAnalyzerJobBody(
                         manuscriptId,
                         record.title,
                         { ...ch, body: subBody },
-                        Array.from(rebuildRoster().values()),
+                        /* #5801 — only the part of the roster a small served window can carry. */
+                        trimStage1RosterToFit(
+                          resolveCapacity({ engine: subsetEngine, model: subsetModelId }),
+                          Array.from(rebuildRoster().values()),
+                          ch.body,
+                        ),
                         subsetSeriesPrior,
                         bookAuthor,
                       ),

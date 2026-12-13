@@ -2045,4 +2045,55 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
       await cleanup(manuscriptId, orig);
     }
   }, 60_000);
+
+  /* Owner decision 2026-12-13: a small served window carries only the part of the running roster that fits. The prompt
+     the model is sent holds the trimmed roster, and the user is told the roster was trimmed. */
+  it('subset job: 8192 with a 70-character roster → the sent prompt carries a trimmed roster and one trimmed-roster warning', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-trimmed-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    const bigCast = Array.from({ length: 70 }, (_, i) => ({ id: `side-character-${i}`, name: `Firstname Lastname ${i}`, role: 'supporting', color: 'unset' }));
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: bigCast },
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }],
+      },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor('phi3:3.8b-mini-4k'),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      const sent = (prompts[0].match(/"id":/g) ?? []).length; // every roster entry the prompt carries
+      expect(sent).toBeGreaterThan(0);
+      expect(sent).toBeLessThan(70);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('trimmed to fit');
+      expect(warnings[0].message, `sent=${sent}`).toContain(`${sent} of 70`);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+      // The console log carries the same, correct figures (and is not the too-small claim).
+      const logged = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('roster characters'));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain(`${sent} of the 70`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
 });

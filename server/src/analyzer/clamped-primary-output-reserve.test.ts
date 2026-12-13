@@ -81,3 +81,49 @@ describe('a clamped primary gets #5625\'s output reserve (#5801)', () => {
     expect(resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }))).toBe(9000);
   });
 });
+
+/* Review pass 2 x #5625 — the escalation and non-story calls keep the plain budget: their answer is a few tokens, so
+   the clamped-window output reserve must not reach them (index.ts passBudgetChars documents it). */
+describe('escalation and non-story keep the plain budget on a clamped 8192 target (#5801)', () => {
+  const admits = (pass: 'escalation' | 'non-story' | 'stage1-book', n: number): boolean => {
+    try {
+      targetInputGuard({ engine: 'local', model: MODEL })(pass, 'x'.repeat(n));
+      return true;
+    } catch (e) {
+      if (e instanceof TargetInputOverBudgetError || e instanceof AnalyzerTargetInputTooLargeError) return false;
+      throw e;
+    }
+  };
+
+  it('a 2,629-char escalation prompt is admitted; the plain stage-2 budget (4915) is its ceiling', async () => {
+    await warm(MODEL, 8192);
+    expect(admits('escalation', 2629)).toBe(true);
+    expect(admits('escalation', 4915)).toBe(true);
+    expect(admits('escalation', 4916)).toBe(false);
+  });
+
+  it('a 2,300-char non-story prompt is admitted; the plain budget (2384) is its ceiling', async () => {
+    await warm(MODEL, 8192);
+    expect(admits('non-story', 2300)).toBe(true);
+    expect(admits('non-story', 2384)).toBe(true);
+    expect(admits('non-story', 2385)).toBe(false);
+    expect(admits('stage1-book', 2384)).toBe(true);
+  });
+
+  it('stage 2 still gets the reserved 2096', async () => {
+    await warm(MODEL, 8192);
+    expect(guardCeiling('stage2')).toBe(2096);
+  });
+});
+
+/* Review pass 2 — `|| capacity.clampedFromNative` in chapterChunkBudget is what reserves output room for a clamped
+   PRIMARY below ~8000 tokens, where the stage-1 resolver's own cap bottoms out at its 2000-char floor. */
+describe('a clamped primary below the stage-1 floor still reserves output room (#5801)', () => {
+  it('phi3 at a served 4096: the output-heavy passes get 1000 chars, not the 2000 floor', async () => {
+    await warm('phi3:3.8b-mini-4k', 4096);
+    const capacity = resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' });
+    expect(capacity.clampedFromNative).toBe(true);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(chapterChunkBudget(capacity, 0, '', OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, false)).toBe(1000);
+  });
+});

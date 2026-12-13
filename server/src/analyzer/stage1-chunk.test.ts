@@ -16,6 +16,10 @@ import {
   runStage1ChapterChunked,
   resolveStage1ChunkCharBudget,
   stage1WindowTooSmallForPrompt,
+  stage1RosterTrimmed,
+  trimStage1RosterToFit,
+  STAGE1_CLAMPED_FIXED_PROMPT_TOKENS,
+  STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS,
   _resetStage1WindowWarningForTest,
   stage1ChunkBudgetForEngine,
   STAGE1_CLOUD_RESERVED_TOKENS,
@@ -289,35 +293,33 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(24000);
   });
 
-  /* Review finding: sized with the running roster in the real request. A roster that leaves the section
-     room must leave the answer room too (input + the ~500-token reserved answer within 8192); one that
-     fills the window alone is the floor-and-warn case (the roster by itself overflows, so nothing can). */
+  /* Owner decision 2026-12-13 (trim the running roster to fit on a small window): the request actually sent
+     (system + inbox with the roster the route sends + the section) plus the ~500-token reserved answer must
+     fit the served window in EVERY cell, however large the book's cast. */
+  const ANSWER_RESERVE_TOKENS = 500;
+  const requestFits = async (lang: string, ch: string, roster: CharacterOutput[]) => {
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
+    const skill = await loadSkill('per_chapter_stage1');
+    const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
+    // The roster the route sends: trimmed to what the served window carries.
+    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: ch.repeat(budget) }, trimStage1RosterToFit(capacity, roster, ch.repeat(60000)), [], 'Author');
+    return estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
+  };
   it.each([
     ['Latin', 60, 'en', 'a', 'Anton Gorodetsky', 'a supporting character'],
     ['Cyrillic', 40, 'ru', 'а', 'Антон Городецкий', 'второстепенный персонаж'],
     ['Cyrillic', 20, 'ru', 'а', 'Антон Городецкий', 'второстепенный персонаж'],
-  ])('(b) the real %s stage-1 request, roster %i, fits the 8192 served window', async (_name, rosterSize, lang, ch, nameBase, role) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  ])('(b) the real %s stage-1 request, roster %i, fits the 8192 served window with the answer reserve', async (_name, rosterSize, lang, ch, nameBase, role) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     await warm('gemma2:2b', 8192);
-    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
     const roster: CharacterOutput[] = Array.from({ length: rosterSize }, (_, i) => ({
       id: `personazh-${i}`,
       name: `${nameBase} ${i}`,
       role,
       color: '#ffffff',
     }));
-    const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
-    const body = ch.repeat(budget);
-    const skill = await loadSkill('per_chapter_stage1');
-    const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
-    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body }, roster, [], 'Author');
-    const estimated = estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
-    if (budget > 2000) {
-      expect(estimated).toBeLessThanOrEqual(8192 - 500);
-    } else {
-      expect(stage1WindowTooSmallForPrompt(capacity, roster)).toBe(true);
-      expect(warn).toHaveBeenCalledTimes(1);
-    }
+    expect(await requestFits(lang, ch, roster)).toBeLessThanOrEqual(8192 - ANSWER_RESERVE_TOKENS);
   });
 
   /* A Windows checkout (core.autocrlf=true) loads the skill with CRLF line endings; each extra CR is a
@@ -340,44 +342,72 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(8192);
   });
 
-  /* Review finding: the section ignored the running roster and left no output room, so a grown cast
-     filled the window. Input must stay well below 8192 (the answer shares num_ctx) at every roster size
-     until the roster alone exceeds the window, where the floor + warning apply instead. */
-  const rosterOf = (n: number, nameOf: (i: number) => string): CharacterOutput[] =>
-    Array.from({ length: n }, (_, i) => ({ id: `character-name-${i}`, name: nameOf(i), role: 'supporting', color: '#ffffff' }));
-  const scripts: Array<[string, string, string, (i: number) => string]> = [
-    ['Latin', 'en', 'a', (i) => `Firstname Lastname ${i}`],
-    ['Cyrillic', 'ru', 'а', (i) => `Имя Фамилия ${i}`],
-    ['Japanese', 'ja', 'あ', (i) => `名前 姓${i}`],
+  const rosterOf = (n: number, nameOf: (i: number) => string, role = 'supporting'): CharacterOutput[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `character-name-${i}`, name: nameOf(i), role, color: '#ffffff' }));
+  const scripts: Array<[string, string, string, (i: number) => string, string]> = [
+    ['Latin', 'en', 'a', (i) => `Firstname Lastname ${i}`, 'supporting'],
+    ['Cyrillic', 'ru', 'а', (i) => `Имя Фамилия ${i}`, 'supporting'],
+    ['Cyrillic long names', 'ru', 'а', (i) => `Антон Городецкий ${i}`, 'второстепенный персонаж'],
+    ['Japanese', 'ja', 'あ', (i) => `名前 姓${i}`, 'supporting'],
   ];
-  it.each(scripts.flatMap(([n, lang, ch, nameOf]) => [0, 20, 40, 80].map((r) => [r, n, lang, ch, nameOf] as const)))(
-    '(e) roster %i, %s: the real request leaves output headroom below the 8192 window',
-    async (rosterSize, _n, lang, ch, nameOf) => {
+  it.each(scripts.flatMap(([n, lang, ch, nameOf, role]) => [0, 20, 40, 80].map((r) => [r, n, lang, ch, nameOf, role] as const)))(
+    '(e) roster %i, %s: the real request plus the answer reserve fits the 8192 window',
+    async (rosterSize, _n, lang, ch, nameOf, role) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       await warm('gemma2:2b', 8192);
-      const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-      const roster = rosterOf(rosterSize, nameOf);
-      const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
-      expect(budget).toBeGreaterThanOrEqual(2000);
-      const skill = await loadSkill('per_chapter_stage1');
-      const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
-      const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: ch.repeat(budget) }, roster, [], 'Author');
-      const estimated = estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
-      // At the 2000-char floor a large roster is the warned too-small case, not a sizing failure.
-      if (budget > 2000) expect(estimated).toBeLessThanOrEqual(8192 - 500);
+      expect(await requestFits(lang, ch, rosterOf(rosterSize, nameOf, role))).toBeLessThanOrEqual(8192 - ANSWER_RESERVE_TOKENS);
     },
   );
 
-  it('(e2) the section shrinks as the roster grows, bottoms out at the floor, and a roster that fills the window warns', async () => {
+  it('(e2) the roster is trimmed to fit, the section stays at its floor, and the log fires once, when trimming happens', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await warm('gemma2:2b', 8192);
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-    const sizes = [0, 5, 20, 80, 400].map((n) => resolveStage1ChunkCharBudget(capacity, '', rosterOf(n, scripts[1][3])));
-    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeLessThanOrEqual(sizes[i - 1]);
-    expect(sizes[0]).toBeGreaterThan(sizes[4]);
-    expect(sizes[4]).toBe(2000);
+    // A roster of 0 fits: no trimming, no log.
+    expect(resolveStage1ChunkCharBudget(capacity, '', [])).toBe(2096);
+    expect(warn).not.toHaveBeenCalled();
+    const sizes = [5, 20, 80, 400].map((n) => resolveStage1ChunkCharBudget(capacity, '', rosterOf(n, scripts[1][3])));
+    for (const size of sizes) expect(size).toBe(2000);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(stage1WindowTooSmallForPrompt(capacity, rosterOf(400, scripts[1][3]))).toBe(true);
-    expect(stage1WindowTooSmallForPrompt(capacity, [])).toBe(false);
+    expect(String(warn.mock.calls[0][0])).toMatch(/carries \d+ of the \d+ roster characters/);
+    expect(String(warn.mock.calls[0][0])).not.toContain('smaller than');
+    expect(stage1WindowTooSmallForPrompt(capacity)).toBe(false);
+    expect(stage1RosterTrimmed(capacity, rosterOf(400, scripts[1][3]))).toBe(true);
+    expect(stage1RosterTrimmed(capacity, [])).toBe(false);
+    expect(stage1RosterTrimmed(capacity, rosterOf(1, scripts[0][3]), 'a'.repeat(60000))).toBe(false);
+  });
+
+  it('(e3) the trimmed roster keeps the most frequent and the most recent characters, in the roster\u2019s own order', async () => {
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const quote = (i: number) => ({ quote: `q${i}`, chapterId: 1 }) as never;
+    // 60 characters introduced in order; the 10th is by far the most frequent (many evidence quotes), the
+    // 3rd has the next most; the last (59th) is the most recently introduced.
+    const roster: CharacterOutput[] = rosterOf(60, scripts[0][3]).map((c, i) => ({
+      ...c,
+      evidence: i === 10 ? Array.from({ length: 30 }, (_, k) => quote(k)) : i === 3 ? Array.from({ length: 20 }, (_, k) => quote(k)) : undefined,
+    }));
+    const trimmed = trimStage1RosterToFit(capacity, roster, 'a'.repeat(60000));
+    expect(trimmed.length).toBeGreaterThan(0);
+    expect(trimmed.length).toBeLessThan(roster.length);
+    const ids = trimmed.map((c) => c.id);
+    expect(ids).toContain(roster[10].id); // most frequent
+    expect(ids).toContain(roster[3].id); // second most frequent
+    expect(ids).toContain(roster[59].id); // most recent
+    expect(ids).not.toContain(roster[20].id); // neither frequent nor recent
+    expect(ids).toEqual(roster.filter((c) => ids.includes(c.id)).map((c) => c.id)); // roster order kept
+    // An unclamped window sends the whole roster untouched.
+    expect(trimStage1RosterToFit(TODAY_LOCAL_CAPACITY(32768), roster)).toBe(roster);
+  });
+
+  it('(e4) the measured fixed prompt stays within STAGE1_CLAMPED_FIXED_PROMPT_TOKENS in every script, so a growing skill re-trips this', async () => {
+    const skill = await loadSkill('per_chapter_stage1');
+    for (const lang of ['en', 'ru', 'ja']) {
+      const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
+      const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: '' }, [], [], 'Author');
+      expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(STAGE1_CLAMPED_FIXED_PROMPT_TOKENS);
+    }
+    expect(STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS).toBe(500);
   });
 
   it('(c) a window smaller than the prompt keeps the floor, warns once per model, never refuses', async () => {
@@ -391,6 +421,11 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(warn).toHaveBeenCalledTimes(1);
 
     expect(stage1WindowTooSmallForPrompt(capacity)).toBe(true);
+    // The output-heavy pass has its own, smaller fixed prompt (4000) and so its own threshold: 4096 is too small
+    // for it too, 6000 is not (but is for stage 1's 7000).
+    expect(stage1WindowTooSmallForPrompt(capacity, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS)).toBe(true);
+    expect(stage1WindowTooSmallForPrompt({ ...capacity, contextTokens: 6000 })).toBe(true);
+    expect(stage1WindowTooSmallForPrompt({ ...capacity, contextTokens: 6000 }, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS)).toBe(false);
     await warm('gemma2:2b', 8192);
     expect(stage1WindowTooSmallForPrompt(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(false);
     expect(stage1WindowTooSmallForPrompt({ ...TODAY_LOCAL_CAPACITY(32768) })).toBe(false);
@@ -407,9 +442,12 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain('smaller than the output-heavy pass prompt');
     expect(String(warn.mock.calls[0][0])).not.toContain('stage-1');
+    // The figure is the output-heavy pass's own fixed prompt, not stage 1's 7000.
+    expect(String(warn.mock.calls[0][0])).toContain(`(~${OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS} tokens)`);
     resolveStage1ChunkCharBudget(capacity);
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1][0])).toContain('smaller than the stage-1 prompt');
+    expect(String(warn.mock.calls[1][0])).toContain(`(~${STAGE1_CLOUD_RESERVED_TOKENS} tokens)`);
     chapterChunkBudget(capacity, 0, '', OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, false);
     resolveStage1ChunkCharBudget(capacity);
     expect(warn).toHaveBeenCalledTimes(2);

@@ -30,7 +30,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { splitBodyIntoChunks, splitParagraphIntoSentences } from './stage2-chunk.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
+import { charsPerTokenForText, cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 
 /* Per-chunk INPUT char budget. Stage-1 output is small (a roster, not a
@@ -96,19 +96,95 @@ function stage1RosterReservedChars(runningRoster: CharacterOutput[]): number {
 /* #5801 — floor for a clamped window's section; a window with less room than this is "too small". */
 const STAGE1_CLAMPED_MIN_SECTION_CHARS = 2000;
 
+/* Measured, not reserved: the stage-1 system instruction + inbox scaffold with an empty roster and an empty
+   body estimates at 6434 (en), 6741 (ru) and 6760 (ja) tokens (estimateInputTokens over the real skill).
+   stage1-chunk.test.ts re-measures it, so a skill that grows past this re-trips the lock. */
+export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 6800;
+
+/* Room kept for the model's answer (a roster reply) on a clamped window, on top of the request. */
+export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 500;
+
 /* Chars of section the served window leaves after the fixed prompt AND the running roster, at the
    pessimistic 2 chars/token (can go negative: a roster that fills the window). */
-function clampedSectionRoomChars(contextTokens: number, runningRoster: CharacterOutput[]): number {
-  return (contextTokens - STAGE1_CLOUD_RESERVED_TOKENS) * 2 - stage1RosterReservedChars(runningRoster);
+function clampedSectionRoomChars(contextTokens: number, runningRoster: CharacterOutput[], fixedPromptTokens: number): number {
+  return (contextTokens - fixedPromptTokens) * 2 - stage1RosterReservedChars(runningRoster);
 }
 
-/* #5801 — true when the served (clamped) window cannot hold the fixed stage-1 prompt plus a useful
-   section: Ollama will truncate the prompt. Shared by the log below and step 5's route warning. */
+/* Estimated tokens the roster adds at its own script's rate (the Latin keys and the names are one string). */
+function stage1RosterTokens(roster: CharacterOutput[]): number {
+  if (roster.length === 0) return 0;
+  const json = JSON.stringify(
+    roster.map((c) => ({ id: c.id, name: c.name, role: c.role })),
+    null,
+    2,
+  );
+  return json.length / charsPerTokenForText(json);
+}
+
+/* Most frequent and most recent first, alternating so neither is starved. Frequency is how many distinct
+   evidence quotes the running roster has accumulated for the character across chapters (mergeCharacterFields
+   unions them per appearance; `lines` is only the first chapter's count, so it breaks ties); recency is the
+   roster's own order, which is the order characters were first introduced in the book (the roster does not
+   track a last-seen chapter, so a later introduction stands in for "recent"). */
+function stage1RosterPriority(roster: CharacterOutput[]): CharacterOutput[] {
+  const position = new Map(roster.map((c, i) => [c, i] as const));
+  const frequency = (c: CharacterOutput) => c.evidence?.length ?? 0;
+  const byFrequency = [...roster].sort(
+    (a, b) => frequency(b) - frequency(a) || (b.lines ?? 0) - (a.lines ?? 0) || position.get(b)! - position.get(a)!,
+  );
+  const byRecency = [...roster].reverse();
+  const ordered: CharacterOutput[] = [];
+  const taken = new Set<CharacterOutput>();
+  for (let i = 0; i < roster.length; i += 1) {
+    for (const c of [byFrequency[i], byRecency[i]]) {
+      if (!taken.has(c)) {
+        taken.add(c);
+        ordered.push(c);
+      }
+    }
+  }
+  return ordered;
+}
+
+/* #5801 (owner decision 2026-12-13: trim the running roster to fit) — on a clamped (small) window, the part of
+   the running roster the stage-1 request can carry: what fits after the fixed prompt, the minimum section and
+   the answer reserve. The most frequent and most recent characters stay, in the roster's own order; an
+   unclamped window, or a roster that already fits, comes back as given. `body` supplies the script the
+   minimum section is priced at. The route sends exactly this roster and the resolver sizes from it. */
+export function trimStage1RosterToFit(
+  capacity: EngineCapacity | undefined,
+  roster: CharacterOutput[],
+  body = '',
+): CharacterOutput[] {
+  if (capacity?.family !== 'context' || !capacity.clampedFromNative || roster.length === 0) return roster;
+  const sectionTokens = STAGE1_CLAMPED_MIN_SECTION_CHARS / charsPerTokenForText(body);
+  const budgetTokens = capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - sectionTokens;
+  if (stage1RosterTokens(roster) <= budgetTokens) return roster;
+  const ranked = stage1RosterPriority(roster);
+  let lo = 0;
+  let hi = ranked.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (stage1RosterTokens(ranked.slice(0, mid)) <= budgetTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  const kept = new Set(ranked.slice(0, lo));
+  return roster.filter((c) => kept.has(c));
+}
+
+/* #5801 — true when trimming drops characters from the roster this clamped window can carry. */
+export function stage1RosterTrimmed(capacity: EngineCapacity | undefined, roster: CharacterOutput[], body = ''): boolean {
+  return trimStage1RosterToFit(capacity, roster, body).length < roster.length;
+}
+
+/* #5801 — true when the served (clamped) window cannot hold the pass's fixed prompt plus a useful (floor)
+   section even with no roster at all: Ollama will truncate the prompt. `fixedPromptTokens` is the pass's own
+   (stage 1's by default). Shared by the log below and the route warning. */
 export function stage1WindowTooSmallForPrompt(
   capacity: EngineCapacity | undefined,
-  runningRoster: CharacterOutput[] = [],
+  fixedPromptTokens = STAGE1_CLOUD_RESERVED_TOKENS,
 ): boolean {
-  return capacity?.clampedFromNative === true && clampedSectionRoomChars(capacity.contextTokens, runningRoster) < STAGE1_CLAMPED_MIN_SECTION_CHARS;
+  return capacity?.clampedFromNative === true && clampedSectionRoomChars(capacity.contextTokens, [], fixedPromptTokens) < STAGE1_CLAMPED_MIN_SECTION_CHARS;
 }
 
 const warnedTooSmall = new Set<string>();
@@ -120,14 +196,18 @@ export function _resetStage1WindowWarningForTest(): void {
 
 /* Once per model AND pass: the output-heavy passes size through the stage-1 resolver too, and must neither
    mislabel their warning nor use up stage 1's slot. */
-function warnWindowTooSmallOnce(capacity: EngineCapacity, pass: string): void {
-  const tag = capacity.clampedModel ?? 'unknown';
-  const slot = `${tag}|${pass}`;
+function warnOnce(slot: string, message: string): void {
   if (warnedTooSmall.has(slot)) return;
   warnedTooSmall.add(slot);
-  console.warn(
-    `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${STAGE1_CLOUD_RESERVED_TOKENS} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
-  );
+  console.warn(message);
+}
+
+export interface Stage1BudgetOptions {
+  /* The pass's fixed prompt, for the too-small check and its warning; stage 1's by default. */
+  fixedPromptTokens?: number;
+  /* Reserve room for the model's answer on a clamped window (stage 1's own call). The escalation and
+     non-story calls keep the plain budget: their answer is a few tokens (#5625). Default true. */
+  reserveOutput?: boolean;
 }
 
 export function resolveStage1ChunkCharBudget(
@@ -136,6 +216,7 @@ export function resolveStage1ChunkCharBudget(
   runningRoster: CharacterOutput[] = [],
   /* Names the pass in the too-small warning; the output-heavy passes size through this resolver too. */
   pass = 'stage-1',
+  options: Stage1BudgetOptions = {},
 ): number {
   if (capacity?.family !== 'context') {
     // Request-cap family (Gemini) — and an omitted capacity, exactly as an
@@ -159,6 +240,8 @@ export function resolveStage1ChunkCharBudget(
       capacity?.perRequestInputCap,
     );
   }
+  /* Only the roster this window can carry is sent (trimStage1RosterToFit), so only that comes off the section. */
+  const sent = trimStage1RosterToFit(capacity, runningRoster, body);
   let contextBudget = stage1ChunkBudgetForEngine(
     configValue<number>('analyzer.stage1.chunkCharBudget'),
     capacity.contextTokens,
@@ -170,22 +253,38 @@ export function resolveStage1ChunkCharBudget(
      STAGE1_CLOUD_RESERVED_TOKENS reserved on the cloud path), so subtract that prompt before sizing the
      section, at the same pessimistic 2 chars/token. Only ever lowers the budget; an unclamped window
      is byte-identical. A window too small for the prompt keeps the 2000-char floor and warns once
-     (owner follow-up: proceed with a warning, never refuse); step 5 surfaces the same predicate. */
+     (owner follow-up: proceed with a warning, never refuse); the route surfaces the same predicate. */
   if (capacity.clampedFromNative) {
+    const fixedPromptTokens = options.fixedPromptTokens ?? STAGE1_CLOUD_RESERVED_TOKENS;
     /* Input and output share num_ctx on a context-family window, so the section also leaves the output
-       reserve (#5625's outputAwareBodyCharCap, as index.ts's withOutputReserve does), and the running
-       roster comes off both. A window with no room left keeps the floor and warns. */
-    const roomChars = Math.min(
-      clampedSectionRoomChars(capacity.contextTokens, runningRoster),
-      (outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER) - stage1RosterReservedChars(runningRoster),
-    );
+       reserve (#5625's outputAwareBodyCharCap, as index.ts's withOutputReserve does), and the roster
+       comes off both. A window with no room left keeps the floor and warns. */
+    const rosterChars = stage1RosterReservedChars(sent);
+    const roomChars =
+      options.reserveOutput === false
+        ? clampedSectionRoomChars(capacity.contextTokens, sent, fixedPromptTokens)
+        : Math.min(
+            clampedSectionRoomChars(capacity.contextTokens, sent, fixedPromptTokens),
+            (outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER) - rosterChars,
+          );
     contextBudget = Math.min(contextBudget, Math.max(STAGE1_CLAMPED_MIN_SECTION_CHARS, Math.floor(roomChars)));
-    if (stage1WindowTooSmallForPrompt(capacity, runningRoster)) warnWindowTooSmallOnce(capacity, pass);
+    const tag = capacity.clampedModel ?? 'unknown';
+    if (stage1WindowTooSmallForPrompt(capacity, fixedPromptTokens)) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${fixedPromptTokens} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+      );
+    } else if (sent.length < runningRoster.length) {
+      warnOnce(
+        `${tag}|${pass}|trim`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window; the ${pass} request carries ${sent.length} of the ${runningRoster.length} roster characters (the most frequent and most recent) so it fits.`,
+      );
+    }
   }
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(
     contextBudget,
-    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', stage1RosterReservedChars(runningRoster), STAGE1_CLOUD_RESERVED_TOKENS),
+    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', stage1RosterReservedChars(sent), STAGE1_CLOUD_RESERVED_TOKENS),
   );
 }
 
