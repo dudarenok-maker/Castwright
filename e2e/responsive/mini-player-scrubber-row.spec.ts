@@ -19,11 +19,11 @@ import { initialCharacters } from '../../src/data/characters';
 const WIDTHS = [320, 390, 640, 768, 834, 1024, 1100, 1200] as const;
 const TOL = 0.5;
 
-async function openPlayer(page: Page, width: number): Promise<void> {
+async function openPlayer(page: Page, width: number, height = 900): Promise<void> {
   await page.addInitScript(() => {
     (HTMLMediaElement.prototype as { play: () => Promise<void> }).play = () => Promise.resolve();
   });
-  await page.setViewportSize({ width, height: 900 });
+  await page.setViewportSize({ width, height });
   await page.goto('/#/books/sb/generate');
   await expect(page.getByText(/^CH 01$/)).toBeVisible({ timeout: 10_000 });
   await page
@@ -533,6 +533,54 @@ test.describe('popover items are 44px touch targets on a coarse pointer', () => 
           { menuId: menu, vw: width, vh: 900 },
         );
         expect(bad, `${width}px: ${name} menu items`).toEqual([]);
+        await page.getByTestId(toggle).click();
+      }
+    });
+  }
+});
+
+/* #5804 review pass 2 — at landscape-phone heights the 44 px rows make the
+   upward-opening menus taller than the room above the bar. The menus cap their
+   height and scroll, so the menu box stays inside the viewport and every item can
+   be scrolled into view and hit-tested. */
+test.describe('popover menus stay inside a short landscape viewport on a coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  const sizes = [
+    { width: 800, height: 330 },
+    { width: 844, height: 320 },
+    { width: 740, height: 360 },
+  ];
+  const menus = [
+    { name: 'speed', toggle: 'mini-player-speed-toggle', menu: 'mini-player-speed-menu', minWidth: 0 },
+    { name: 'sleep', toggle: 'mini-player-sleep-toggle', menu: 'mini-player-sleep-menu', minWidth: 768 },
+  ];
+
+  for (const { width, height } of sizes) {
+    test(`speed and sleep menus fit and every item is reachable at ${width}x${height}`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await openPlayer(page, width, height);
+      for (const { name, toggle, menu, minWidth } of menus) {
+        if (width < minWidth) continue;
+        await page.getByTestId(toggle).click();
+        const menuLoc = page.getByTestId(menu);
+        await expect(menuLoc).toBeVisible();
+        const box = (await menuLoc.boundingBox())!;
+        expect(box.y, `${name} menu top at ${width}x${height}`).toBeGreaterThanOrEqual(-0.5);
+        expect(box.y + box.height, `${name} menu bottom at ${width}x${height}`).toBeLessThanOrEqual(height + 0.5);
+        const items = menuLoc.locator('button, [role^="menuitem"]');
+        const count = await items.count();
+        expect(count, `${name} items`).toBeGreaterThan(0);
+        for (let i = 0; i < count; i++) {
+          const item = items.nth(i);
+          await item.scrollIntoViewIfNeeded();
+          const ok = await item.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.top >= -0.5 && r.bottom <= window.innerHeight + 0.5 && (hit === el || el.contains(hit));
+          });
+          expect(ok, `${name} item ${i} reachable at ${width}x${height}`).toBe(true);
+        }
         await page.getByTestId(toggle).click();
       }
     });

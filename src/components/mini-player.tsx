@@ -835,7 +835,7 @@ export function MiniPlayer({
                 <div
                   role="menu"
                   data-testid="mini-player-speed-menu"
-                  className="absolute bottom-full right-0 mb-2 min-w-[100px] rounded-xl bg-ink-soft border border-canvas/10 shadow-float py-1 z-10"
+                  className="absolute bottom-full right-0 mb-2 min-w-[100px] max-h-[calc(100dvh-var(--mini-player-h,0px)-1rem)] overflow-y-auto rounded-xl bg-ink-soft border border-canvas/10 shadow-float py-1 z-10"
                 >
                   {PLAYBACK_RATE_OPTIONS.map((r) => (
                     <button
@@ -916,7 +916,7 @@ export function MiniPlayer({
                 <div
                   role="menu"
                   data-testid="mini-player-sleep-menu"
-                  className="absolute bottom-full right-0 mb-2 min-w-[160px] rounded-xl bg-ink-soft border border-canvas/10 shadow-float py-1 z-10"
+                  className="absolute bottom-full right-0 mb-2 min-w-[160px] max-h-[calc(100dvh-var(--mini-player-h,0px)-1rem)] overflow-y-auto rounded-xl bg-ink-soft border border-canvas/10 shadow-float py-1 z-10"
                 >
                   {SLEEP_TIMER_PRESETS_MIN.map((min) => (
                     <button
@@ -1003,7 +1003,7 @@ export function MiniPlayer({
                 <div
                   role="menu"
                   data-testid="mini-player-volume-menu"
-                  className="absolute bottom-full right-0 mb-2 px-3 py-2 rounded-xl bg-ink-soft border border-canvas/10 shadow-float z-10 flex items-center gap-2"
+                  className="absolute bottom-full right-0 mb-2 px-3 py-2 max-h-[calc(100dvh-var(--mini-player-h,0px)-1rem)] overflow-y-auto rounded-xl bg-ink-soft border border-canvas/10 shadow-float z-10 flex items-center gap-2"
                 >
                   <input
                     type="range"

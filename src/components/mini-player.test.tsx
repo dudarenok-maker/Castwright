@@ -1382,6 +1382,23 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     pin(screen.getByTestId('mini-player-volume-slider'));
   });
 
+  it('caps every upward-opening popover to the room above the bar and lets it scroll (short landscape phones)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const pinCap = (testid: string) => {
+      const menu = screen.getByTestId(testid);
+      expect(menu, `${testid} max-h`).toHaveClass('max-h-[calc(100dvh-var(--mini-player-h,0px)-1rem)]');
+      expect(menu, `${testid} overflow`).toHaveClass('overflow-y-auto');
+    };
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    pinCap('mini-player-speed-menu');
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    pinCap('mini-player-sleep-menu');
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-volume-toggle'));
+    pinCap('mini-player-volume-menu');
+  });
+
   it('narrows the xl spacer column on coarse pointers so 44 px controls keep the scrubber labels inside', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;
