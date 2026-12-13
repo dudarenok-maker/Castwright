@@ -95,6 +95,16 @@ describe('validateUpgradeManifest', () => {
     });
     expect(r.ok).toBe(true);
     expect(r.isDowngrade).toBe(false);
+    expect(r.isSameVersion).toBe(true);
+  });
+
+  it('does not flag a newer candidate as same-version', () => {
+    const r = validateUpgradeManifest({
+      entryNames: goodEntries('castwright-v1.7.0'),
+      packageJsonVersion: '1.7.0',
+      runningVersion: '1.6.0',
+    });
+    expect(r.isSameVersion).toBe(false);
   });
 
   it('rejects a legacy audiobook-generator-* top dir as bad-structure', () => {
@@ -137,6 +147,8 @@ describe('validateUpgradeZip reqHash (resolved overlay + base + speaker-qa, not 
     speakerQa?: string | null;
     shim?: string | null;
     version?: string;
+    cpu?: string | null;
+    amd?: string | null;
   }): Promise<string> {
     const {
       overlay = OVERLAY,
@@ -144,6 +156,8 @@ describe('validateUpgradeZip reqHash (resolved overlay + base + speaker-qa, not 
       speakerQa = SPEAKER_QA,
       shim = SHIM,
       version = '1.7.0',
+      cpu = null,
+      amd = null,
     } = opts;
     const zipPath = join(dir, `${TOP_Z}.zip`);
     const zf = new yazl.ZipFile();
@@ -160,6 +174,12 @@ describe('validateUpgradeZip reqHash (resolved overlay + base + speaker-qa, not 
         Buffer.from(overlay, 'utf8'),
         `${TOP_Z}/server/tts-sidecar/requirements/nvidia-cuda.txt`,
       );
+    }
+    if (cpu !== null) {
+      zf.addBuffer(Buffer.from(cpu, 'utf8'), `${TOP_Z}/server/tts-sidecar/requirements/cpu.txt`);
+    }
+    if (amd !== null) {
+      zf.addBuffer(Buffer.from(amd, 'utf8'), `${TOP_Z}/server/tts-sidecar/requirements/amd-rocm.txt`);
     }
     if (base !== null) {
       zf.addBuffer(Buffer.from(base, 'utf8'), `${TOP_Z}/server/tts-sidecar/requirements/base.txt`);
@@ -185,6 +205,35 @@ describe('validateUpgradeZip reqHash (resolved overlay + base + speaker-qa, not 
     expect(v.ok).toBe(true);
     // Byte-identical to what resolveRequired writes into the venv stamp.
     expect(v.reqHash).toBe(computeReqHash([OVERLAY, BASE, SPEAKER_QA]));
+  });
+
+  it('hashes the cpu overlay for a cpu profile and the amd overlay for an amd profile (#5773)', async () => {
+    const CPU = '-r base.txt\ntorch==2.5.0\n';
+    const AMD = '-r base.txt\ntorch-rocm\n';
+    const zipPath = await buildZip({ cpu: CPU, amd: AMD });
+    const cpu = await validateUpgradeZip(zipPath, '1.6.0', { profile: 'cpu' });
+    const amd = await validateUpgradeZip(zipPath, '1.6.0', { profile: 'amd' });
+    const apple = await validateUpgradeZip(zipPath, '1.6.0', { profile: 'apple' });
+    expect(cpu.reqHash).toBe(computeReqHash([CPU, BASE, SPEAKER_QA]));
+    expect(amd.reqHash).toBe(computeReqHash([AMD, BASE, SPEAKER_QA]));
+    expect(apple.reqHash).toBe(computeReqHash([OVERLAY, BASE, SPEAKER_QA]));
+  });
+
+  it('changes a cpu box hash for a cpu.txt-only edit, and not for an nvidia-only edit (#5773)', async () => {
+    const CPU = '-r base.txt\ntorch==2.5.0\n';
+    const base = await validateUpgradeZip(await buildZip({ cpu: CPU }), '1.6.0', { profile: 'cpu' });
+    const cpuEdited = await validateUpgradeZip(
+      await buildZip({ cpu: CPU.replace('2.5.0', '2.6.0') }),
+      '1.6.0',
+      { profile: 'cpu' },
+    );
+    const nvEdited = await validateUpgradeZip(
+      await buildZip({ cpu: CPU, overlay: OVERLAY.replace('0.4.0', '0.5.0') }),
+      '1.6.0',
+      { profile: 'cpu' },
+    );
+    expect(cpuEdited.reqHash).not.toBe(base.reqHash);
+    expect(nvEdited.reqHash).toBe(base.reqHash);
   });
 
   it('changes when an overlay pin is edited', async () => {

@@ -17,8 +17,8 @@ vi.mock('../lib/api', () => ({ api: { getUpdateStatus: h.getUpdateStatus } }));
 import { upgradeSlice } from '../store/upgrade-slice';
 import { UpgradeCard } from './upgrade-card';
 
-function renderCard() {
-  const store = configureStore({ reducer: { upgrade: upgradeSlice.reducer } });
+function renderCard(preloadedState?: { upgrade: ReturnType<typeof upgradeSlice.reducer> }) {
+  const store = configureStore({ reducer: { upgrade: upgradeSlice.reducer }, preloadedState });
   return render(
     <Provider store={store}>
       <MemoryRouter>
@@ -77,5 +77,37 @@ describe('UpgradeCard — update-check states', () => {
     renderCard();
     await waitFor(() => expect(screen.getByText(/You're running/)).toBeInTheDocument());
     expect(screen.queryByTestId('update-available')).toBeNull();
+  });
+});
+
+describe('UpgradeCard — staged confirm dialog', () => {
+  const staged = (over: Record<string, unknown>) => ({
+    upgrade: {
+      status: 'staged' as const,
+      candidate: {
+        candidateVersion: '1.7.0',
+        runningVersion: '1.6.0',
+        reqHash: null,
+        requiresPipInstall: false,
+        isDowngrade: false,
+        ...over,
+      },
+      serverState: null,
+      error: null,
+    },
+  });
+
+  it('enables Apply for a newer candidate', async () => {
+    h.getUpdateStatus.mockResolvedValue(status({}));
+    renderCard(staged({}));
+    expect(await screen.findByRole('button', { name: 'Apply upgrade' })).toBeEnabled();
+    expect(screen.queryByTestId('upgrade-same-version')).toBeNull();
+  });
+
+  it('disables Apply and says why for a same-version candidate', async () => {
+    h.getUpdateStatus.mockResolvedValue(status({}));
+    renderCard(staged({ candidateVersion: '1.6.0', isSameVersion: true }));
+    expect(await screen.findByRole('button', { name: 'Apply upgrade' })).toBeDisabled();
+    expect(screen.getByTestId('upgrade-same-version')).toHaveTextContent('same version');
   });
 });

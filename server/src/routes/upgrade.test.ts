@@ -15,7 +15,7 @@ import { FS_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 // Mutable holders the hoisted mock factories read at call time.
 const h = vi.hoisted(() => ({
   paths: null as null | Record<string, unknown>,
-  validate: null as null | (() => Promise<unknown>),
+  validate: null as null | ((...a: unknown[]) => Promise<unknown>),
   busy: { busy: false, generationBooks: [] as string[], analysisManuscripts: [] as string[] },
   applyResult: { ok: false, version: '1.6.0', releaseDir: '/r', phase: 'extract', error: 'stub' } as Record<string, unknown>,
   applyCalls: [] as unknown[],
@@ -48,6 +48,7 @@ vi.mock('../upgrade/apply.js', () => ({
     return h.applyResult;
   },
   createApplySteps: () => ({ readReqHash: () => 'old-hash' }),
+  SAME_VERSION_MESSAGE: 'same-version stub',
 }));
 vi.mock('../app-version.js', () => ({ getAppVersion: () => '1.6.0' }));
 /* #3174 G3 — node:fs's writeFileSync export isn't configurable under
@@ -130,6 +131,20 @@ describe('GET /api/upgrade/state', () => {
     expect(res.body.phase).toBe('idle');
     expect(res.body.busy).toBe(false);
   });
+
+  it('clears restarting to idle once the running version is the candidate (#5773)', async () => {
+    writeFileSync(join(stagingDir, 'state.json'), JSON.stringify({ phase: 'restarting', candidateVersion: '1.6.0' }));
+    const res = await request(app).get('/api/upgrade/state');
+    expect(res.body.phase).toBe('idle');
+    expect(readState().phase).toBe('idle');
+  });
+
+  it('keeps restarting while the running version is not the candidate (#5773)', async () => {
+    writeFileSync(join(stagingDir, 'state.json'), JSON.stringify({ phase: 'restarting', candidateVersion: '1.7.0' }));
+    const res = await request(app).get('/api/upgrade/state');
+    expect(res.body.phase).toBe('restarting');
+    expect(readState().phase).toBe('restarting');
+  });
 });
 
 describe('POST /api/upgrade/stage', () => {
@@ -160,6 +175,28 @@ describe('POST /api/upgrade/stage', () => {
     expect(res.status).toBe(200);
     expect(res.body.candidateVersion).toBe('1.6.0');
     expect(res.body.requiresPipInstall).toBe(true); // new-hash != old-hash
+    expect(readState().phase).toBe('staged');
+  });
+
+  it("hashes the overlay for the venv stamp's profile (passes it to the validator)", async () => {
+    const venvDir = (h.paths as Record<string, unknown>).venvDir as string;
+    mkdirSync(venvDir, { recursive: true });
+    writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+    let opts: unknown;
+    h.validate = async (...a: unknown[]) => {
+      opts = a[2];
+      return { ok: true, code: 'ok', candidateVersion: '1.6.0', reqHash: 'h', topDir: 'castwright-v1.6.0', isDowngrade: false };
+    };
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(200);
+    expect(opts).toEqual({ profile: 'cpu' });
+  });
+
+  it('still stages a same-version zip, reporting isSameVersion (apply is what refuses it)', async () => {
+    h.validate = async () => ({ ok: true, code: 'ok', candidateVersion: '1.6.0', reqHash: 'h', topDir: 'castwright-v1.6.0', isDowngrade: false, isSameVersion: true });
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(200);
+    expect(res.body.isSameVersion).toBe(true);
     expect(readState().phase).toBe('staged');
   });
 
@@ -216,15 +253,31 @@ describe('POST /api/upgrade/apply', () => {
   it('accepts a staged candidate with 202 and dispatches applyUpgrade', async () => {
     writeFileSync(
       join(stagingDir, 'state.json'),
-      JSON.stringify({ phase: 'staged', candidateVersion: '1.6.0', topDir: 'castwright-v1.6.0', reqHash: 'h' }),
+      JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' }),
     );
     const res = await request(app).post('/api/upgrade/apply');
     expect(res.status).toBe(202);
-    expect(res.body.toVersion).toBe('1.6.0');
+    expect(res.body.toVersion).toBe('1.7.0');
     // Background apply (mocked ok:false → no SIGTERM) was invoked with the ctx.
     await vi.waitFor(() => expect(h.applyCalls.length).toBe(1));
-    expect((h.applyCalls[0] as { candidateVersion: string }).candidateVersion).toBe('1.6.0');
+    expect((h.applyCalls[0] as { candidateVersion: string }).candidateVersion).toBe('1.7.0');
     await vi.waitFor(() => expect(readState().phase).toBe('error')); // ok:false → error state
+  });
+
+  it('refuses a staged candidate equal to the running version with 409 and never dispatches', async () => {
+    // getAppVersion is mocked to 1.6.0 above.
+    mkdirSync(join(h.paths!.releasesDir as string, 'v1.6.0'), { recursive: true });
+    writeFileSync(join(h.paths!.releasesDir as string, 'v1.6.0', 'marker'), 'x');
+    writeFileSync(
+      join(stagingDir, 'state.json'),
+      JSON.stringify({ phase: 'staged', candidateVersion: '1.6.0', topDir: 'castwright-v1.6.0', reqHash: 'h', isSameVersion: true }),
+    );
+    const res = await request(app).post('/api/upgrade/apply');
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('same-version');
+    expect(h.applyCalls.length).toBe(0);
+    expect(readState().phase).toBe('staged');
+    expect(existsSync(join(h.paths!.releasesDir as string, 'v1.6.0', 'marker'))).toBe(true);
   });
 });
 
@@ -234,7 +287,7 @@ describe('upgrade failure reason is curated for LAN clients (#4322)', () => {
   const stage = () =>
     writeFileSync(
       join(stagingDir, 'state.json'),
-      JSON.stringify({ phase: 'staged', candidateVersion: '1.6.0', topDir: 'castwright-v1.6.0', reqHash: 'h' }),
+      JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' }),
     );
   const getAs = async (ip: string) => {
     h.ip = ip;
@@ -353,7 +406,7 @@ describe('POST /api/upgrade/apply — background failure containment (#3174 G3)'
   it('when applyUpgrade throws AND the catch block\'s own writeState also fails, no unhandled rejection reaches the process and the failure is logged loudly', async () => {
     writeFileSync(
       join(stagingDir, 'state.json'),
-      JSON.stringify({ phase: 'staged', candidateVersion: '1.6.0', topDir: 'castwright-v1.6.0', reqHash: 'h' }),
+      JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' }),
     );
     h.applyThrows = new Error('simulated apply crash');
     // Armed AFTER the fixture write above: call #1 is the route's own
@@ -406,7 +459,7 @@ describe('POST /api/upgrade/apply — background failure containment (#3174 G3)'
   it('when applyUpgrade succeeds but the restarting-state write fails, no unhandled rejection reaches the process, the failure is logged loudly, and the restart SIGTERM still fires', async () => {
     writeFileSync(
       join(stagingDir, 'state.json'),
-      JSON.stringify({ phase: 'staged', candidateVersion: '1.6.0', topDir: 'castwright-v1.6.0', reqHash: 'h' }),
+      JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' }),
     );
     h.applyResult = { ok: true, version: '1.7.0', releaseDir: '/r' };
     // Armed AFTER the fixture write above: call #1 is the route's own
