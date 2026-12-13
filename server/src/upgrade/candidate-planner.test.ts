@@ -2,7 +2,7 @@
    release dir, fails loudly, and never falls back to the running release. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -97,6 +97,18 @@ describe('loadCandidatePlanner', () => {
     writeFileSync(join(scripts, 'install-torch.mjs'), torchWith('https://two.invalid/b'));
     const second = await loadCandidatePlanner(root);
     expect(second.planTorchPreinstall('nvidia', 'win32').url).toBe('https://two.invalid/b');
+  });
+
+  it('(f) does not hand back a stale module for a helper the entry files import', async () => {
+    const { root, scripts } = fakeCandidate();
+    const profilePath = join(scripts, 'accelerator-profile.mjs');
+    const real = readFileSync(profilePath, 'utf8');
+    expect(real).toContain('whl/cu128');
+    const first = await loadCandidatePlanner(root);
+    expect(first.planTorchPreinstall('nvidia', 'win32').url).toContain('whl/cu128');
+    writeFileSync(profilePath, real.replaceAll('whl/cu128', 'whl/cu130'));
+    const second = await loadCandidatePlanner(root);
+    expect(second.planTorchPreinstall('nvidia', 'win32').url).toContain('whl/cu130');
   });
 });
 

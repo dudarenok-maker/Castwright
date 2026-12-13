@@ -3,6 +3,8 @@
    from the same release as the pins. The six functions are a cross-release API: an older
    release's apply.ts calls them, so assertPlansUnderstood refuses a plan it cannot act on. */
 
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -31,29 +33,44 @@ const MODULES: ReadonlyArray<{ file: string; exports: readonly (keyof CandidateP
   },
 ];
 
-let loadCounter = 0;
+/** The directories the planner modules import from, relative to the release root: their own
+ *  scripts dir and the root `scripts/lib` helper they reach via `../../../scripts/lib/`. */
+const GRAPH_DIRS: readonly string[][] = [
+  ['server', 'tts-sidecar', 'scripts'],
+  ['scripts', 'lib'],
+];
 
 export async function loadCandidatePlanner(releaseDir: string): Promise<CandidatePlanner> {
-  const scriptsDir = join(releaseDir, 'server', 'tts-sidecar', 'scripts');
-  // Per-call token busts Node's ESM cache for each entry file; the planners' own relative imports are not busted.
-  const token = `${Date.now()}-${++loadCounter}`;
-  const out: Record<string, unknown> = {};
-  for (const { file, exports } of MODULES) {
-    let mod: Record<string, unknown>;
-    try {
-      mod = await import(pathToFileURL(join(scriptsDir, file)).href + '?cw=' + token);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new CandidatePlannerError(`candidate ${file} could not be loaded: ${reason}`, { cause: err });
+  // Node's ESM cache is keyed by URL and a `?query` only busts the entry file, not the modules it
+  // imports (the cu128/ROCm URLs live in accelerator-profile.mjs). So load from a fresh per-call copy
+  // of the whole import graph — new paths, nothing cached — and delete it once the modules are evaluated.
+  const scratch = mkdtempSync(join(tmpdir(), 'cw-cand-'));
+  try {
+    for (const dir of GRAPH_DIRS) {
+      const src = join(releaseDir, ...dir);
+      if (existsSync(src)) cpSync(src, join(scratch, ...dir), { recursive: true });
     }
-    for (const name of exports) {
-      if (typeof mod[name] !== 'function') {
-        throw new CandidatePlannerError(`candidate ${file} does not export a function named ${name}`);
+    const scriptsDir = join(scratch, ...GRAPH_DIRS[0]);
+    const out: Record<string, unknown> = {};
+    for (const { file, exports } of MODULES) {
+      let mod: Record<string, unknown>;
+      try {
+        mod = await import(pathToFileURL(join(scriptsDir, file)).href);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new CandidatePlannerError(`candidate ${file} could not be loaded: ${reason}`, { cause: err });
       }
-      out[name] = mod[name];
+      for (const name of exports) {
+        if (typeof mod[name] !== 'function') {
+          throw new CandidatePlannerError(`candidate ${file} does not export a function named ${name}`);
+        }
+        out[name] = mod[name];
+      }
     }
+    return out as unknown as CandidatePlanner;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
-  return out as unknown as CandidatePlanner;
 }
 
 const REFUSED = 'candidate planner returned a plan this release does not understand';
