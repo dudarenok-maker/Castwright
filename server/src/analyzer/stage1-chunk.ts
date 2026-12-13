@@ -99,7 +99,7 @@ const STAGE1_CLAMPED_MIN_SECTION_CHARS = 2000;
 /* Measured, not reserved: the stage-1 system instruction + inbox scaffold with an empty roster, no series prior and an
    empty body, NET of the estimator's flat +1000 safety margin (estimateInputTokens adds 1000 to every request; it is
    not answer room, and the answer reserve below is explicit rather than hiding in this figure). Measured at 5434
-   (en), 5741 (ru) and 5762 (ja); long real book metadata adds ~40 more. stage1-chunk.shared-budget.test.ts
+   (en), 5741 (ru) and 5760 (ja); long real book metadata adds ~40 more. stage1-chunk.shared-budget.test.ts
    re-measures it, so a skill that grows past this re-trips the lock. */
 export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
 

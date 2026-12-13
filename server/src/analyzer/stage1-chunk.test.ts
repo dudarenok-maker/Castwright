@@ -294,7 +294,7 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
   });
 
   /* Owner decision 2026-12-13 (trim the running roster to fit on a small window): the request actually sent
-     (system + inbox with the roster the route sends + the section) plus the ~500-token reserved answer must
+     (system + inbox with the roster the route sends + the section) plus the measured answer reserve (STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) must
      fit the served window in EVERY cell, however large the book's cast. */
   const ANSWER_RESERVE_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS;
   const ESTIMATOR_FLAT_MARGIN = 1000; // estimateInputTokens adds 1000 to every request; the reserve above is explicit
