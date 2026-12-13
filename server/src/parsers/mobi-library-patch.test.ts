@@ -78,9 +78,11 @@ describe('flattenTocAnchors', () => {
 
   it('is linear on a large chunk of self-closing anchors', async () => {
     const { flattenTocAnchors } = await import('./mobi-library-patch.js');
-    const chunk = `<p>${'<a name="x"/>'.repeat(30_000)}</p>`; // ~400 KB
+    /* ~830 KB: the regex this replaced took ~13 s here (quadratic; ~2.5 s at
+       400 KB, which a 5 s bound let through), the single pass ~0.1 s. */
+    const chunk = `<p>${'<a name="x"/>'.repeat(64_000)}</p>`;
     const started = Date.now();
     expect(flattenTocAnchors(chunk)).toBe(chunk);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 });
