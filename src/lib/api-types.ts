@@ -5431,8 +5431,8 @@ export interface components {
              *     overflowed. `context-window-too-small` — emitted once per local
              *     model per run when the model's served context window cannot hold
              *     the stage-1 analysis prompt, or can hold it only with the running
-             *     character roster trimmed (the message says which); the run
-             *     proceeds anyway. Replayed once
+             *     character roster and the series prior trimmed (the message says
+             *     which); the run proceeds anyway. Replayed once
              *     per code on reconnect.
              * @enum {string}
              */
