@@ -53,6 +53,7 @@ import {
 } from '../tts/index.js';
 import { decodeAudioToPcm } from '../tts/mp3.js';
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import {
   synthesiseChapter,
   type CastCharacter,
@@ -67,7 +68,7 @@ import {
   type AsrClassification,
 } from '../tts/segment-asr-qa.js';
 import { resolveCharacterEngine } from '../tts/per-character-engine.js';
-import { nonEnglishEngineFor } from '../tts/clone-engines.js';
+import { hasClonedProvenance, nonEnglishEngineFor } from '../tts/clone-engines.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
@@ -361,6 +362,7 @@ chapterQaRepairRouter.post(
       const cast = await readJson<{ characters: CastCharacter[] }>(castJsonPath(bookDir));
       if (!cast?.characters?.length) return fail('Cast not confirmed yet — open the cast view first.');
       cast.characters = await hydrateCastReusedVoices(cast.characters);
+      await markLinkedCloneSlots(cast.characters); // #5766
 
       /* #2040 — resolve a characterId through the book's retired-id history
          before treating it as orphaned, and honour a "not the same
@@ -426,8 +428,9 @@ chapterQaRepairRouter.post(
            and a repair round can re-render a group whose characterId isn't
            in `flagged` (the acoustic UNION candidates below). A per-character
            scope would leave those on the mismatched voice. Cost is one
-           manifest read per designed qwen character per repair request —
-           accepted, and identical to what the other two routes already pay.
+           manifest read per designed qwen character, plus one library-entry read
+           per qwen slot with a `libraryUuid` (`markLinkedCloneSlots`), per repair
+           request — accepted, and identical to what the other two routes already pay.
 
            The SSE `warning` frame is emitted here too, byte-identical in
            shape and copy to generation.ts's and chapter-splice.ts's — the
@@ -521,9 +524,14 @@ chapterQaRepairRouter.post(
         Object.fromEntries(
           Object.entries(readCentroidsMap).filter(([charId, row]) => {
             const current = castResolver.resolve(charId)?.character;
-            const currentVoiceName = current ? currentCastVoiceName(current, engine) : undefined;
-            const currentModelKey = current ? currentCastModelKey(current, engine, modelKey) : undefined;
-            return auditionCentroidUsableForCurrent(row, currentVoiceName, currentModelKey);
+            const currentVoiceName = current ? currentCastVoiceName(current, engine, bookLanguage) : undefined;
+            const currentModelKey = current ? currentCastModelKey(current, engine, modelKey, bookLanguage) : undefined;
+            return auditionCentroidUsableForCurrent(
+              row,
+              currentVoiceName,
+              currentModelKey,
+              current ? { cloned: hasClonedProvenance(current, engine), language: bookLanguage } : undefined,
+            );
           }),
         );
       /* #3362 pass-4 fix (🟠D / owner design b) — centroids/verdict rows are

@@ -8,7 +8,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FS_FAILURE_REQUEST_ERROR, FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
-import { applyUpgrade, createApplySteps, type ApplySteps, type ApplyContext } from './apply.js';
+import { applyUpgrade, createApplySteps, SAME_VERSION_MESSAGE, type ApplySteps, type ApplyContext } from './apply.js';
 
 function ctx(over: Partial<ApplyContext> = {}): ApplyContext {
   return {
@@ -17,7 +17,7 @@ function ctx(over: Partial<ApplyContext> = {}): ApplyContext {
     stagedZipPath: '/install/.upgrade-staging/incoming.zip',
     topDir: 'castwright-v1.6.0',
     candidateVersion: '1.6.0',
-    reqHash: 'hash-new',
+    runningVersion: '1.5.0',
     oldPid: 4242,
     ...over,
   };
@@ -43,6 +43,19 @@ function fakeSteps(over: Partial<ApplySteps> = {}): ApplySteps {
 }
 
 describe('applyUpgrade', () => {
+  it('refuses a candidate equal to the running version before touching the release dir', async () => {
+    const steps = fakeSteps({ exists: vi.fn(() => true) });
+    const res = await applyUpgrade(ctx({ runningVersion: '1.6.0' }), steps);
+    expect(res.ok).toBe(false);
+    expect(res.phase).toBe('extract');
+    expect(res.error).toBe(SAME_VERSION_MESSAGE);
+    expect(res.errorLan).toBe(SAME_VERSION_MESSAGE);
+    expect(steps.rmDir).not.toHaveBeenCalled();
+    expect(steps.extract).not.toHaveBeenCalled();
+    expect(steps.flipPointer).not.toHaveBeenCalled();
+    expect(steps.spawnRestarter).not.toHaveBeenCalled();
+  });
+
   it('runs the full sequence and flips the pointer last', async () => {
     const steps = fakeSteps();
     const res = await applyUpgrade(ctx(), steps);
@@ -52,7 +65,7 @@ describe('applyUpgrade', () => {
     expect(steps.extract).toHaveBeenCalledOnce();
     expect(steps.npmCi).toHaveBeenCalledOnce();
     expect(steps.pipInstall).toHaveBeenCalledOnce(); // hash-new != hash-old
-    expect(steps.writeReqHash).toHaveBeenCalledWith('hash-new');
+    expect(steps.writeReqHash).toHaveBeenCalledWith('req-hash');
     expect(steps.flipPointer).toHaveBeenCalledWith('/install', '1.6.0');
     expect(steps.spawnRestarter).toHaveBeenCalledWith({
       installRoot: '/install',
@@ -63,8 +76,11 @@ describe('applyUpgrade', () => {
   });
 
   it('skips pip when the requirements hash is unchanged', async () => {
-    const steps = fakeSteps({ readReqHash: vi.fn(() => 'same') });
-    const res = await applyUpgrade(ctx({ reqHash: 'same' }), steps);
+    const steps = fakeSteps({
+      readReqHash: vi.fn(() => 'same'),
+      resolveRequired: vi.fn(() => ({ pythonTag: 'cp312', profile: 'nvidia', reqHash: 'same' })),
+    });
+    const res = await applyUpgrade(ctx(), steps);
     expect(res.ok).toBe(true);
     expect(steps.pipInstall).not.toHaveBeenCalled();
     expect(res.pipRan).toBe(false);
@@ -130,10 +146,38 @@ describe('applyUpgrade', () => {
       resolveRequired: vi.fn(() => ({ pythonTag: 'cp312', profile: 'nvidia', reqHash: 'new' })),
       readReqHash: vi.fn(() => 'hash-old'),
     });
-    const res = await applyUpgrade(ctx({ reqHash: 'hash-new' }), steps);
+    const res = await applyUpgrade(ctx(), steps);
     expect(res.ok).toBe(true);
     expect(steps.pipInstall).toHaveBeenCalled();
     expect(steps.flipPointer).toHaveBeenCalled();
+  });
+
+  describe.each(['cpu', 'amd'])('%s venv requirements gate (#5773)', (profile) => {
+    const required = (reqHash: string) => ({ pythonTag: 'cp312', profile, reqHash });
+
+    it('skips pip when the stamp matches this profile overlay hash', async () => {
+      const steps = fakeSteps({
+        readStamp: vi.fn(() => ({ pythonTag: 'cp312', profile, reqHash: 'own-hash' })),
+        resolveRequired: vi.fn(() => required('own-hash')),
+        readReqHash: vi.fn(() => 'own-hash'), // the real step falls back to the stamp
+      });
+      const res = await applyUpgrade(ctx(), steps);
+      expect(res.ok).toBe(true);
+      expect(res.pipRan).toBe(false);
+      expect(steps.pipInstall).not.toHaveBeenCalled();
+    });
+
+    it('pips when only this profile overlay changed, and records that hash', async () => {
+      const steps = fakeSteps({
+        readStamp: vi.fn(() => ({ pythonTag: 'cp312', profile, reqHash: 'own-old' })),
+        resolveRequired: vi.fn(() => required('own-new')),
+        readReqHash: vi.fn(() => 'own-old'),
+      });
+      const res = await applyUpgrade(ctx(), steps);
+      expect(res.pipRan).toBe(true);
+      expect(steps.pipInstall).toHaveBeenCalledOnce();
+      expect(steps.writeReqHash).toHaveBeenCalledWith('own-new');
+    });
   });
 
   it('treats a missing stamp (old v1.7.0 venv) as needs-reinstall', async () => {
@@ -248,6 +292,31 @@ describe('applyUpgrade', () => {
       expect(res.errorLan).toBe(res.error);
       expect(res.errorLan).toMatch(/reinstall/i);
     });
+  });
+});
+
+describe('readReqHash (real, #5773)', () => {
+  it('falls back to the venv stamp reqHash when .req-hash is absent', () => {
+    const root = mkdtempSync(join(tmpdir(), 'castwright-reqhash-'));
+    try {
+      writeFileSync(join(root, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+      const steps = createApplySteps({ venvDir: root, log: () => {} });
+      expect(steps.readReqHash()).toBe('abc');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers a present .req-hash over the stamp (a later pip apply is newer)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'castwright-reqhash-'));
+    try {
+      writeFileSync(join(root, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+      writeFileSync(join(root, '.req-hash'), 'newer');
+      const steps = createApplySteps({ venvDir: root, log: () => {} });
+      expect(steps.readReqHash()).toBe('newer');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

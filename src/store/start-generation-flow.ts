@@ -67,6 +67,7 @@ export function startGenerationFlow() {
          could possibly trip the check at all, to avoid a needless fetch on
          every plain (non-cloned) book's start-generation click. */
       if (bookId && castNeedsCloneCheck(cast.characters)) {
+        let libraryLoaded = true;
         try {
           /* `.unwrap()` is required: `fetchVoiceLibrary` is a
              `createAsyncThunk`, so dispatching it returns a promise that
@@ -79,11 +80,12 @@ export function startGenerationFlow() {
           await dispatch(fetchVoiceLibrary()).unwrap();
         } catch {
           /* Decision 5 — fails open: an advisory this thunk couldn't
-             compute must never block the user from generating. */
-          dispatch(uiActions.requestStartGeneration());
-          return;
+             compute must never block the user from generating. Skip only the
+             advisory and fall through to the rest of the flow, so the tier
+             prompt below still opens (a bare start here would skip it). */
+          libraryLoaded = false;
         }
-        if (selectCloneReadinessGateShouldFire(getState(), bookId)) {
+        if (libraryLoaded && selectCloneReadinessGateShouldFire(getState(), bookId)) {
           dispatch(uiActions.openCloneReadinessGate({ bookId }));
           return;
         }

@@ -103,6 +103,7 @@ import {
   type CastCharacter,
 } from '../tts/synthesise-chapter.js';
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { computeRunQwenNeeds, type RunQwenNeedsInput } from '../tts/qwen-run-needs.js';
 import { loadRunNeedsCastIdHistory } from '../tts/qwen-run-needs-history.js';
@@ -1360,6 +1361,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      drift snapshots) sees the real designed voice. No-op for non-reused or
      already-designed characters. */
   cast.characters = await hydrateCastReusedVoices(cast.characters);
+  await markLinkedCloneSlots(cast.characters); // #5766
 
   /* fs-2 — never-cross-language enforcement (server-authoritative layer). For a
      non-English book, Kokoro (English-only) cannot speak the text, so EVERY

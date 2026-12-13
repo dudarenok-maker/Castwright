@@ -38,7 +38,7 @@ owner: dudarenok-maker
 
 ## Apply flow (what happens on "Apply upgrade")
 
-1. `POST /stage` (multer) → `validateUpgradeZip` (single `audiobook-generator-vX.Y.Z/` top dir, required artefacts, semver, **412 on downgrade**, **409 if busy**) → records the candidate + req-hash in `<install>/.upgrade-staging/state.json`.
+1. `POST /stage` (multer) → `validateUpgradeZip` (single `audiobook-generator-vX.Y.Z/` top dir, required artefacts, semver, **412 on downgrade**, **409 if busy**) → records the candidate + req-hash in `<install>/.upgrade-staging/state.json`. A same-version zip stages (reported as `isSameVersion`), but `POST /apply` refuses it with **409** (`same-version`) and `applyUpgrade` returns a failed result before touching the release dir, because `releases/v<version>` would be the running release; the dialog disables Apply for it.
 2. `POST /apply` → `202`, then in the background: extract into a **new** `releases/v<cand>/` (running dir untouched) → `npm ci` (root + server) → conditional pip into the **shared** venv (only when req-hash changed) → **atomic flip** of `.current-version` (the commit) → spawn detached `restart-after-upgrade.mjs` → `SIGTERM` self.
 3. The restarter waits for the old PID to exit, then runs `launch.mjs`, which boots the new release. The UI overlay polls `/api/upgrade/state` + `/api/info`; on the version flip it toasts + reloads.
 4. **Rollback:** any failure before the flip leaves the pointer (old release stays current) and clears the half-written candidate dir. The boot coordinator prunes to the newest 2 release dirs after a healthy boot.
@@ -57,7 +57,7 @@ Automated (all green on the branch):
 
 Manual acceptance (run before announcing v1.6.0):
 1. `setup-versioned-install.mjs --apply` converts a real 1.5.x tree idempotently; weights + venv MOVED not re-downloaded.
-2. Stage a valid newer zip → confirm dialog shows the delta + notes; a downgrade zip → 412; a busy book → 409.
+2. Stage a valid newer zip → confirm dialog shows the delta + notes; a downgrade zip → 412; a same-version zip stages but Apply is disabled and `/apply` → 409; a busy book → 409.
 3. Apply → overlay → version pill flips → what's-new banner appears once; `.upgrade-backups/from-…/` written; old release pruned to last 2.
 4. Kill mid-apply before the flip → next launch runs OLD. Cross-OS smoke on macOS (the Node-ESM swap is the cross-platform risk).
 

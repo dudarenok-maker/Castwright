@@ -4,6 +4,9 @@
    fakes only: no real spawn, no live sidecar. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // pipInstall -> effectiveProfile -> detectVendor probes the GPU through
 // execSync; the real one would start powershell/lspci (#4451).
@@ -50,7 +53,15 @@ function harness(profile: 'nvidia' | 'cpu') {
     }),
   };
   const steps = createApplySteps({ venvDir: '/venv', log: () => {} }, deps);
-  return { calls, steps, deps };
+  // nvidia's torch pre-install reads the candidate overlay's pins, so the release
+  // dir must really hold one.
+  const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
+  mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
+  writeFileSync(
+    join(rel, 'server', 'tts-sidecar', 'requirements', 'nvidia-cuda.txt'),
+    'torch==2.1.0\ntorchaudio==2.1.0\n',
+  );
+  return { calls, steps, deps, rel };
 }
 
 function expectAllInsideHold(calls: string[]) {
@@ -63,7 +74,7 @@ function expectAllInsideHold(calls: string[]) {
 describe('pipInstall sidecar hold (#5770)', () => {
   it('runs the marker delete and every pip call strictly inside the hold (cpu)', async () => {
     const h = harness('cpu');
-    await h.steps.pipInstall('/rel');
+    await h.steps.pipInstall(h.rel);
     // Positive control: real work happened between enter and exit.
     expect(h.calls.length).toBeGreaterThan(2);
     expect(h.calls.some((c) => c.startsWith('pip '))).toBe(true);
@@ -72,7 +83,7 @@ describe('pipInstall sidecar hold (#5770)', () => {
 
   it('runs the ORT swap and marker write inside the hold (nvidia)', async () => {
     const h = harness('nvidia');
-    await h.steps.pipInstall('/rel');
+    await h.steps.pipInstall(h.rel);
     expect(h.deps.markerWrite).toHaveBeenCalledOnce();
     expectAllInsideHold(h.calls);
     expect(h.calls[h.calls.length - 2]).toBe('marker:write');
@@ -84,7 +95,7 @@ describe('pipInstall sidecar hold (#5770)', () => {
       h.calls.push(`pip ${args.join(' ')}`);
       if (args.includes('--force-reinstall')) throw new Error('boom');
     });
-    await expect(h.steps.pipInstall('/rel')).rejects.toThrow('boom');
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
     expectAllInsideHold(h.calls);
     expect(h.deps.markerWrite).not.toHaveBeenCalled();
   });
@@ -201,7 +212,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
         stagedZipPath: '/z',
         topDir: 't',
         candidateVersion: '1.0.0',
-        reqHash: 'new',
+        runningVersion: '0.9.0',
         oldPid: 1,
       },
       steps,

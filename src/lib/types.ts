@@ -332,6 +332,8 @@ export interface UpgradeStageResult {
   reqHash: string | null;
   requiresPipInstall: boolean;
   isDowngrade: boolean;
+  /** Candidate equals the running version; the server refuses to apply it (409). */
+  isSameVersion?: boolean;
 }
 
 export type UpgradePhase = 'idle' | 'staged' | 'applying' | 'restarting' | 'error';

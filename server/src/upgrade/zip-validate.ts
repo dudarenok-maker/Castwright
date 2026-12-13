@@ -10,7 +10,7 @@
 import yauzl from 'yauzl';
 
 import { compareVersions } from '../app-version.js';
-import { computeReqHash } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import { computeReqHash, overlayFileForProfile } from '../../tts-sidecar/scripts/venv-migration.mjs';
 
 /** Files that MUST be present (relative to the top dir) for a zip to be a
     plausible release — a pre-built frontend + server bundle, the runtime
@@ -34,6 +34,8 @@ export interface ManifestResult {
   topDir?: string;
   candidateVersion?: string;
   isDowngrade?: boolean;
+  /** Candidate equals the running version. Stage accepts it; /apply refuses it (plan 171: the running release is never removed). */
+  isSameVersion?: boolean;
 }
 
 /** Pure structural + version validation over a zip's entry names. */
@@ -86,6 +88,7 @@ export function validateUpgradeManifest(input: {
 
   const cmp = compareVersions(candidateVersion, runningVersion);
   const isDowngrade = cmp < 0;
+  const isSameVersion = cmp === 0;
   if (isDowngrade && !allowDowngrade) {
     return {
       ok: false,
@@ -97,14 +100,18 @@ export function validateUpgradeManifest(input: {
     };
   }
 
-  return { ok: true, code: 'ok', topDir, candidateVersion, isDowngrade };
+  return { ok: true, code: 'ok', topDir, candidateVersion, isDowngrade, isSameVersion };
 }
 
 export interface ZipReadResult {
   entryNames: string[];
   packageJsonText: string | null;
-  /** Text of the resolved overlay (requirements/nvidia-cuda.txt), null if absent. */
+  /** Text of the nvidia overlay (requirements/nvidia-cuda.txt, also apple/unknown's), null if absent. */
   reqOverlayText: string | null;
+  /** Text of the cpu overlay (requirements/cpu.txt), null if absent. */
+  reqCpuText: string | null;
+  /** Text of the amd overlay (requirements/amd-rocm.txt), null if absent. */
+  reqAmdText: string | null;
   /** Text of the vendor-neutral base (requirements/base.txt), null if absent. */
   reqBaseText: string | null;
   /** Text of the speaker-QA pin file (requirements/speaker-qa.txt), null if absent. */
@@ -122,8 +129,8 @@ function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
 }
 
 /** Read a zip's entry names + the bytes of the top-level package.json and the
-    *resolved* sidecar requirements files — the nvidia-cuda overlay, its base, and
-    speaker-qa.txt (used for the venv-reinstall hash; must stay in lockstep with
+    sidecar requirements files — every profile overlay (nvidia-cuda, cpu, amd-rocm),
+    the base, and speaker-qa.txt (used for the venv-reinstall hash; must stay in lockstep with
     resolveRequired's file set — see the reqHash comment on validateUpgradeZip). We
     hash the resolved set rather than the requirements.txt shim (which is just
     `-r requirements/nvidia-cuda.txt`), so an edit to a real pin in the
@@ -136,13 +143,17 @@ export function readUpgradeZip(zipPath: string): Promise<ZipReadResult> {
       const entryNames: string[] = [];
       let packageJsonText: string | null = null;
       let reqOverlayText: string | null = null;
+      let reqCpuText: string | null = null;
+      let reqAmdText: string | null = null;
       let reqBaseText: string | null = null;
       let reqSpeakerQaText: string | null = null;
       let topDir: string | null = null;
 
-      const want = (name: string): 'pkg' | 'overlay' | 'base' | 'speakerQa' | null => {
+      const want = (name: string): 'pkg' | 'overlay' | 'cpu' | 'amd' | 'base' | 'speakerQa' | null => {
         if (name.endsWith('/package.json') && name.split('/').length === 2) return 'pkg';
         if (name.endsWith('/server/tts-sidecar/requirements/nvidia-cuda.txt')) return 'overlay';
+        if (name.endsWith('/server/tts-sidecar/requirements/cpu.txt')) return 'cpu';
+        if (name.endsWith('/server/tts-sidecar/requirements/amd-rocm.txt')) return 'amd';
         if (name.endsWith('/server/tts-sidecar/requirements/base.txt')) return 'base';
         if (name.endsWith('/server/tts-sidecar/requirements/speaker-qa.txt')) return 'speakerQa';
         return null;
@@ -161,6 +172,8 @@ export function readUpgradeZip(zipPath: string): Promise<ZipReadResult> {
                 const text = buf.toString('utf8');
                 if (which === 'pkg') packageJsonText = text;
                 else if (which === 'overlay') reqOverlayText = text;
+                else if (which === 'cpu') reqCpuText = text;
+                else if (which === 'amd') reqAmdText = text;
                 else if (which === 'base') reqBaseText = text;
                 else reqSpeakerQaText = text;
               })
@@ -176,6 +189,8 @@ export function readUpgradeZip(zipPath: string): Promise<ZipReadResult> {
           entryNames,
           packageJsonText,
           reqOverlayText,
+          reqCpuText,
+          reqAmdText,
           reqBaseText,
           reqSpeakerQaText,
           topDir,
@@ -198,12 +213,10 @@ export interface ValidatedZip extends ManifestResult {
     release): matches the prior "don't gate on hash" behaviour rather than
     firing a pip install off a partial read.
 
-    Only ever reads requirements/nvidia-cuda.txt as the overlay (readUpgradeZip's
-    `want()` has no cpu/amd-rocm branch), so this hash is byte-identical to
-    resolveRequired(sidecarDir, 'nvidia')'s — NOT to a cpu or amd-rocm profile's,
-    which hash a different overlay file and therefore differ. That asymmetry is
-    pre-existing (this fix didn't introduce or change it) — the shipped release
-    zip has always been nvidia-profile-shaped on this axis.
+    The overlay is chosen by `opts.profile` (the venv stamp's profile; default
+    'nvidia') through overlayFileForProfile, so this hash is byte-identical to
+    resolveRequired(sidecarDir, profile)'s for every profile — cpu and amd-rocm
+    hash their own overlay file, nvidia/apple/unknown share nvidia-cuda.txt.
 
     This is a SEPARATE producer of the same hash resolveRequired computes
     (venv-migration.mjs) — the two must stay in lockstep over which files they hash
@@ -212,11 +225,11 @@ export interface ValidatedZip extends ManifestResult {
     unstaled producer (#2588 pass 3: speaker-qa.txt joined resolveRequired's hash
     without joining this one). `zip-validate.test.ts` pins the two producers equal
     over identical file content **for the nvidia profile only** so a future drift
-    on that profile fails loudly; it says nothing about cpu/amd-rocm. */
+    on that profile fails loudly; the cpu/amd overlay choice is pinned separately. */
 export async function validateUpgradeZip(
   zipPath: string,
   runningVersion: string,
-  opts: { allowDowngrade?: boolean } = {},
+  opts: { allowDowngrade?: boolean; profile?: string | null } = {},
 ): Promise<ValidatedZip> {
   const read = await readUpgradeZip(zipPath);
   let pkgVersion: string | null = null;
@@ -234,13 +247,20 @@ export async function validateUpgradeZip(
     allowDowngrade: opts.allowDowngrade,
   });
   // Hash the resolved set in resolveRequired's order (overlay, base, speaker-qa) so
-  // ctx.reqHash is byte-identical to the venv stamp's reqHash for the nvidia
-  // profile (the only overlay this zip reader captures — see the doc comment
-  // above). If any file is missing we can't reproduce that hash, so fall back
-  // to null (= no hash gate).
+  // the hint is byte-identical to the venv stamp's reqHash for the venv's profile
+  // (see the doc comment above). If any file is missing we can't reproduce that
+  // hash, so fall back to null (= no hash hint).
+  // The overlay is the one overlayFileForProfile picks for the venv's profile
+  // (cpu / amd get their own file; nvidia, apple and unknown share nvidia-cuda.txt).
+  const overlayText =
+    overlayFileForProfile(opts.profile ?? 'nvidia') === 'cpu.txt'
+      ? read.reqCpuText
+      : overlayFileForProfile(opts.profile ?? 'nvidia') === 'amd-rocm.txt'
+        ? read.reqAmdText
+        : read.reqOverlayText;
   const reqHash =
-    read.reqOverlayText !== null && read.reqBaseText !== null && read.reqSpeakerQaText !== null
-      ? computeReqHash([read.reqOverlayText, read.reqBaseText, read.reqSpeakerQaText])
+    overlayText !== null && read.reqBaseText !== null && read.reqSpeakerQaText !== null
+      ? computeReqHash([overlayText, read.reqBaseText, read.reqSpeakerQaText])
       : null;
   return { ...manifest, reqHash };
 }
