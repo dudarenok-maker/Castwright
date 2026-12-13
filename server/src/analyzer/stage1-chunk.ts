@@ -27,7 +27,7 @@
    majority of chapters. */
 
 import type { CharacterOutput } from '../handoff/schemas.js';
-import { AnalyzerTruncatedError, targetInputTooLargeOr } from './errors.js';
+import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { splitBodyIntoChunks, splitParagraphIntoSentences } from './stage2-chunk.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
@@ -181,7 +181,9 @@ export async function runStage1ChapterChunked(
       const { characters } = await opts.callForBody(span);
       opts.mergeRosters(roster, characters);
     } catch (err) {
-      if (err instanceof AnalyzerTruncatedError && depth < maxSplitDepth) {
+      /* A target-budget refusal keeps halving past the depth cap: a chunk sized for a larger primary can be
+         several halvings over a small target's budget, and the span stops dividing on its own (#5625). */
+      if (err instanceof AnalyzerTruncatedError && (depth < maxSplitDepth || err instanceof TargetInputOverBudgetError)) {
         const sub = splitSpanForRetry(span);
         if (sub.length > 1) {
           for (const s of sub) await detectSpan(s, depth + 1);

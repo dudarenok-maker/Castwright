@@ -40,7 +40,7 @@ import { preflightTargets, resolvePreflightDigests, runAnalyzerPreflight } from 
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { warmOllamaModel } from './ollama-health.js';
 import { AnalysisAbortedError } from '../analyzer/ollama.js';
-import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, endpoint404Hint, GeminiContentBlockedError, targetInputTooLargeOr } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, endpoint404Hint, GeminiContentBlockedError, TargetInputOverBudgetError, targetInputTooLargeOr } from '../analyzer/errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { analyzerSelectionErrorEvent } from './failure-taxonomy.js';
@@ -976,7 +976,8 @@ async function runScriptReviewJob(
           });
           return result.ops.filter((op) => ownsOp(coreIds, primarySentenceId(op)));
         } catch (err) {
-          if (err instanceof AnalyzerTruncatedError && depth < MAX_FORCE_SPLIT_DEPTH && core.length > 1) {
+          /* A target-budget refusal keeps halving past the depth cap (#5625): the core stops dividing at one sentence. */
+          if (err instanceof AnalyzerTruncatedError && (depth < MAX_FORCE_SPLIT_DEPTH || err instanceof TargetInputOverBudgetError) && core.length > 1) {
             const mid = Math.ceil(core.length / 2);
             const left = core.slice(0, mid);
             const right = core.slice(mid);

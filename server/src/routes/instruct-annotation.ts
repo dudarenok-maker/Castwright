@@ -17,7 +17,7 @@ import { selectAnalyzerForPhase } from '../analyzer/select-analyzer.js';
 import { endpointIdsForModelIds, markEndpointRunActive } from '../analyzer/analyzer-concurrency.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { AnalysisAbortedError } from '../analyzer/ollama.js';
-import { AnalyzerReasoningOverflowError, endpoint404Hint } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, AnalyzerTargetInputTooLargeError, endpoint404Hint } from '../analyzer/errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import type { StageCall, AnalyzerSelection } from '../analyzer/index.js';
@@ -219,18 +219,21 @@ instructAnnotationRouter.post(
 
         const chapterStartedAt = Date.now();
         const sentences = byChapter.get(chapterId) ?? [];
-        const chunks = chunkSentencesByBudget(sentences, {
-          charBudget: chapterChunkBudget(
-            resolveCapacity({ engine: activeEngine, model: activeModel }),
-            0,
-            sentences.map((s) => s.text).join(' '),
-            OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, // reserve system-prompt overhead so the whole request clears the Gemma TPM guard (#1682)
-            onFallbackTarget,
-          ),
-          overlap: 3,
-          serialize: (s) =>
-            JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text }),
-        });
+        let primarySized = !onFallbackTarget; // this chapter's chunks were sized for the primary (cleared once they are re-cut for the target)
+        const chunkFor = (list: typeof sentences) =>
+          chunkSentencesByBudget(list, {
+            charBudget: chapterChunkBudget(
+              resolveCapacity({ engine: activeEngine, model: activeModel }),
+              0,
+              list.map((s) => s.text).join(' '),
+              OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, // reserve system-prompt overhead so the whole request clears the Gemma TPM guard (#1682)
+              onFallbackTarget,
+            ),
+            overlap: 3,
+            serialize: (s) =>
+              JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text }),
+          });
+        let chunks = chunkFor(sentences);
 
         try {
           /* Lifted to a named per-chapter const (Task 3) so every chunk in
@@ -275,22 +278,35 @@ instructAnnotationRouter.post(
               chapterId,
             },
             async () => {
-              for (const chunk of chunks) {
+              for (let c = 0; c < chunks.length; c += 1) {
                 if (closed) break;
+                const chunk = chunks[c];
                 const prompt = buildInstructChapterInbox(
                   manuscriptId,
                   chapterId,
                   chunkWithContext(chunk),
                 );
-                const result = await selection.analyzer.runStage3Chapter(
-                  manuscriptId,
-                  chapterId,
-                  prompt,
-                  {
-                    ...stage3Call,
-                    inputBody: chunk.core.map((s) => JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text })).join(''),
-                  },
-                );
+                let result;
+                try {
+                  result = await selection.analyzer.runStage3Chapter(
+                    manuscriptId,
+                    chapterId,
+                    prompt,
+                    {
+                      ...stage3Call,
+                      inputBody: chunk.core.map((s) => JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text })).join(''),
+                    },
+                  );
+                } catch (err) {
+                  /* #5625 — the switch fired in THIS chapter, whose chunks were sized for the primary: the target
+                     refused one before running it, so re-chunk what is left for the target and carry on. */
+                  if (!(err instanceof AnalyzerTargetInputTooLargeError) || !primarySized || !onFallbackTarget) throw err;
+                  primarySized = false;
+                  const done = chunks.slice(0, c).reduce((n, k) => n + k.core.length, 0);
+                  chunks = [...chunks.slice(0, c), ...chunkFor(sentences.slice(done))];
+                  c -= 1;
+                  continue;
+                }
                 const owned = result.annotations.filter((a) => chunk.coreIds.has(a.sentenceId));
                 if (owned.length) {
                   send({ kind: 'annotation', chapterId, annotations: owned });

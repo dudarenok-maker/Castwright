@@ -42,6 +42,7 @@ const { runEmotion, engineState: emotionEngineState } = vi.hoisted(() => ({
     fallbackModel: null as string | null,
     fallbackEngine: null as 'gemini' | 'local' | 'openai' | null,
     activate: false,
+    wrap: null as ((target: Analyzer) => Analyzer) | null, // #5625 — a test puts the real FallbackAnalyzer around the recording fake
   },
 }));
 
@@ -78,7 +79,7 @@ vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
     selectAnalyzerForPhase: () => {
       if (emotionEngineState.selectError) throw emotionEngineState.selectError;
       return {
-        analyzer: fakeAnalyzer,
+        analyzer: emotionEngineState.wrap ? emotionEngineState.wrap(fakeAnalyzer) : fakeAnalyzer,
         engine: emotionEngineState.engine,
         model: emotionEngineState.model,
         fallbackModel: emotionEngineState.fallbackModel,
@@ -702,6 +703,44 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
     } finally {
       emotionEngineState.fallbackModel = null;
       emotionEngineState.fallbackEngine = null;
+    }
+  });
+
+  it('#5625 — the chapter the switch happens in is re-chunked for the 16384 target: real FallbackAnalyzer + guard, no chapter-failed', async () => {
+    /* Imported here, not at the top: loading the analyzer barrel before beforeAll sets WORKSPACE_DIR pins the workspace root. */
+    const { FallbackAnalyzer, targetInputGuard } = await import('../analyzer/index.js');
+    const { AnalyzerUnreachableError } = await import('../analyzer/errors.js');
+    process.env.ANALYZER_NUM_CTX = '16384'; // the local target: output-aware cap 6192 chars; the 32768 primary takes the 10000-char chapter whole
+    const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 32768 });
+    _setUserSettingsCacheForTest({ analyzerEndpoints: [lab] });
+    emotionEngineState.model = 'openai:lab::m';
+    emotionEngineState.fallbackModel = 'qwen3.5:4b';
+    emotionEngineState.fallbackEngine = 'local';
+    emotionEngineState.wrap = (target) =>
+      new FallbackAnalyzer(
+        { ...target, runEmotionChapter: () => Promise.reject(new AnalyzerUnreachableError('connect ECONNREFUSED', 'openai')) },
+        target,
+        undefined,
+        targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' }),
+      );
+    writeBook(Array.from({ length: 10 }, (_, i) => ({ id: 100 + i, chapterId: 1, characterId: 'narrator', text: 'C'.repeat(1000) })));
+    const bodies: number[] = [];
+    runEmotion.mockImplementation(async (_m: string, _c: number, _p: string, call: { inputBody?: string }) => {
+      bodies.push(call.inputBody?.length ?? 0);
+      return { annotations: [] };
+    });
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({ model: 'openai:lab::m' });
+      const events = parseSse(res.text);
+      expect(events.filter((e) => e.kind === 'chapter-failed')).toEqual([]);
+      expect(bodies.length).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...bodies)).toBeLessThanOrEqual(6192);
+    } finally {
+      emotionEngineState.model = 'test-model';
+      emotionEngineState.fallbackModel = null;
+      emotionEngineState.fallbackEngine = null;
+      emotionEngineState.wrap = null;
+      _resetUserSettingsCache();
     }
   });
 });

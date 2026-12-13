@@ -1075,6 +1075,23 @@ describe('POST /api/books/:bookId/script-review', () => {
     expect(callsByChapter.get(2)).toBeGreaterThanOrEqual(3); // 15000 chars of body / ~5400 per chunk
   });
 
+  it('#5625 — a chapter sized for a big primary splits past the depth cap down to an 8192 target (cap 2096), not refused', async () => {
+    process.env.ANALYZER_NUM_CTX = '8192';
+    const { targetInputGuard } = await import('../analyzer/index.js'); // not at the top: it would load before beforeAll sets WORKSPACE_DIR
+    const guard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+    writeBook(Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, chapterId: 10, characterId: 'narrator', text: 'C'.repeat(1000) })));
+    const bodies: number[] = [];
+    runReview.mockImplementation(async (_m: string, _c: number, p: string, call: { inputBody?: string }) => {
+      guard('script-review', p, call.inputBody); // the real guard: over the target's budget throws the splitting refusal
+      bodies.push(call.inputBody?.length ?? 0);
+      return { ops: [] };
+    });
+    const res = await request(app).post(`/api/books/${bookId}/script-review`).send({}).expect(200);
+    expect(parseSse(res.text).some((e) => e.kind === 'chapter-failed')).toBe(false);
+    expect(bodies.reduce((a, b) => a + b, 0)).toBeGreaterThan(24000);
+    expect(Math.max(...bodies)).toBeLessThanOrEqual(2096);
+  });
+
   it('feeds the prior chapter exchange into the next chapter, first chunk only (fs-64)', async () => {
     writeBook([
       { id: 1, chapterId: 1, characterId: 'wren', text: '"Where to?"' },
