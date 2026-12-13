@@ -66,10 +66,11 @@ if ($null -ne $lanEntry) {
     $lanSource = "LAN_HTTPS=1 from $($lanEntry.Source)"
 } else {
     # Unset LAN_HTTPS: the server reads it as NODE_ENV === 'production'
-    # (isLanHttpsEnabled, server/src/routes/export-lan.ts) -- same reader, same precedence.
+    # (isLanHttpsEnabled, server/src/routes/export-lan.ts) -- same reader, same precedence,
+    # and a case-SENSITIVE compare (-ceq): NODE_ENV=Production is not production to the server.
     $nodeEnvEntry = Get-ConfiguredEnvEntry -Key 'NODE_ENV' -EnvPath $serverEnvPath
-    $lanRequested = ($null -ne $nodeEnvEntry) -and ($nodeEnvEntry.Value -eq 'production')
-    $lanSource = if ($lanRequested) { "NODE_ENV=production from $($nodeEnvEntry.Source)" } else { $null }
+    $lanRequested = ($null -ne $nodeEnvEntry) -and ($nodeEnvEntry.Value -ceq 'production')
+    $lanSource = if ($lanRequested) { "NODE_ENV=$($nodeEnvEntry.Value) from $($nodeEnvEntry.Source)" } else { $null }
 }
 $certDir = Join-Path $runDir 'certs'
 $certsPresent = (Test-Path -LiteralPath (Join-Path $certDir 'lan-cert.pem') -PathType Leaf) -and

@@ -1089,6 +1089,14 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
         $r.Output | Should -Not -Match '\[WARN\]'
         $r.Output | Should -Not -Match '\[LAN\]'
     }
+
+    # The server compares NODE_ENV === 'production' case-sensitively; PowerShell's -eq does not.
+    It 'does not treat NODE_ENV=Production (wrong case) as LAN when LAN_HTTPS is unset (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "NODE_ENV=Production`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
 }
 
 # The PROCEED side. Every refusal above would also be produced by a gate that
