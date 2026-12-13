@@ -206,7 +206,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         .start('Downloading', book.title)
         .catchError((_) {});
     try {
-      await widget.runtime.sync.downloadBook(
+      await widget.runtime.downloadBook(
         book.bookId,
         onProgress: (d, t) {
           setState(() => _progress[book.bookId] = t > 0 ? '$d/$t' : '…');

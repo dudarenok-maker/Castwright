@@ -348,16 +348,34 @@ class CompanionRuntime {
     );
   }
 
+  /// [SyncController.downloadBook], with the book listed in [_downloading] while it
+  /// runs: a half-fetched book has rows and was never played, so it would sort oldest
+  /// and a launch / auto-sync pass would evict it under the download.
+  Future<void> downloadBook(
+    String bookId, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    _downloading.add(bookId);
+    try {
+      await sync.downloadBook(bookId, onProgress: onProgress);
+    } finally {
+      _downloading.remove(bookId);
+    }
+  }
+
+  final Set<String> _downloading = {};
+
   /// app-4: enforce the storage cap (auto-delete finished + LRU book eviction).
   /// Call after a download lands, passing the book it fetched as
-  /// [justDownloadedBookId] so its audio is not auto-deleted straight away.
+  /// [justDownloadedBookId] so its audio is not auto-deleted straight away. Books with
+  /// a [downloadBook] in flight are protected on every pass.
   Future<void> enforceStorageCap({String? justDownloadedBookId}) async {
     final plan = planStorageEviction(
       books: await library.bookUsages(),
       capBytes: settings.storageCapBytes,
       autoDeleteFinished: settings.autoDeleteFinished,
       keepRecentBooks: settings.keepRecentBooks,
-      protectedBookIds: {?justDownloadedBookId},
+      protectedBookIds: {..._downloading, ?justDownloadedBookId},
       heldBookIds: {?player.currentBookId},
     );
     // heldBookIds above is a plan-time snapshot; the player can open a book while
