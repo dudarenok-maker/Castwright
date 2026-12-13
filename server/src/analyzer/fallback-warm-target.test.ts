@@ -26,7 +26,7 @@ afterEach(() => {
 function build() {
   const seen: Array<{ bodyChars: number; numCtx: number }> = [];
   const primary = {
-    runStage1Chapter: () => Promise.reject(new AnalyzerUnreachableError('openai', 'endpoint down')),
+    runStage1Chapter: () => Promise.reject(new AnalyzerUnreachableError('endpoint down', 'openai')),
   } as unknown as Analyzer;
   const target = {
     async runStage1Chapter(_m: string, _c: number, _p: string, call: { inputBody?: string }) {
