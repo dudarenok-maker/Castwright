@@ -9,9 +9,9 @@
                   existing token/char reservations (token-budget.ts).
                   perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest,
                   model TPM) (#3084 wave 2b).
-   Ollama's contextTokens is num_ctx AS SENT — deliberately not clamped to
-   /api/show's native context before on-box measurement. A register row
-   "Capacity recalibration" will track this in wave 2b. Gemini's context/output limits come from the cached model
+   Ollama's contextTokens is num_ctx AS SENT: the configured ceiling clamped down to the model's
+   native context from /api/show when one is cached (#5801, servedNumCtx), else the configured
+   value. Gemini's context/output limits come from the cached model
    list (catalog/gemini-catalog.ts); endpoints (context family + optional cap)
    arrive in wave 3. Must not import ollama.ts: ollama.ts's settings provider will
    import this module in a later wave. */
@@ -24,6 +24,8 @@ import { resolveMaxInputTokensPerRequest } from './token-budget.js';
 import { endpointModelId, parseEndpointModelId, type AnalysisEngine } from './model-id.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { getEndpointServedLimits } from './catalog/endpoint-served-limits.js';
+import { servedNumCtx, warmOllamaNativeContext } from './ollama-native-context.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { payloadOutputCap, resolveExtraParamsSetting } from './runner/extra-params.js';
 
 export interface EngineCapacity {
@@ -33,6 +35,11 @@ export interface EngineCapacity {
   maxOutputTokens: number | null;
   /** Request-cap family: the per-request input-token cap budgets are sized to. */
   perRequestInputCap?: number;
+  /** #5801 — set only when the served-window clamp lowered contextTokens below the configured num_ctx
+      (a short-context Ollama tag). Stage-1 sizing then reserves the fixed prompt (stage1-chunk.ts). */
+  clampedFromNative?: true;
+  /** The Ollama tag the clamp applied to; present exactly when clampedFromNative is (for the log line). */
+  clampedModel?: string;
 }
 
 /** Gemini's output cap when the model's limit is unknown (spec §7: "8192 when
@@ -68,7 +75,12 @@ function resolveEndpointCapacity(sel: { model: string; endpoint?: AnalyzerEndpoi
 
 function resolveEngineCapacity(sel: { engine: AnalysisEngine; model: string; endpoint?: AnalyzerEndpoint }): EngineCapacity {
   if (sel.engine === 'openai') return resolveEndpointCapacity(sel);
-  if (sel.engine === 'local') return TODAY_LOCAL_CAPACITY();
+  if (sel.engine === 'local') {
+    const configured = configValue<number>('analyzer.ollama.numCtx');
+    const served = servedNumCtx(sel.model, configured);
+    const capacity = TODAY_LOCAL_CAPACITY(served);
+    return served < configured ? { ...capacity, clampedFromNative: true, clampedModel: sel.model } : capacity;
+  }
   const cap = resolveMaxInputTokensPerRequest();
   const listed = getCachedGeminiModelInfo(sel.model);
   return {
@@ -100,6 +112,13 @@ export function resolveCapacity(sel: { engine: AnalysisEngine; model: string; en
       : resolveExtraParamsSetting(getCachedUserSettings(), { engine: sel.engine });
   const cap = payloadOutputCap(sel.engine === 'local' ? 'ollama' : sel.engine, payload);
   return cap === undefined ? capacity : { ...capacity, maxOutputTokens: cap };
+}
+
+/** #5801 — learn the served context of a local model BEFORE its first section is sized. resolveCapacity stays
+    synchronous; the routes await this ahead of each sizing site. A no-op for every non-local engine; never rejects. */
+export async function warmCapacityFor(sel: { engine: AnalysisEngine; model: string }, signal?: AbortSignal): Promise<void> {
+  if (sel.engine !== 'local') return;
+  await warmOllamaNativeContext(getResolvedOllamaUrl(), sel.model, { signal });
 }
 
 /** The maxOutputTokens a Gemini request sends (spec §7). 0 (the default) is

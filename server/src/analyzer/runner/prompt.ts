@@ -100,7 +100,7 @@ export function buildSystemInstruction(skill: string, language?: string, skillNa
 
 # SKILL
 
-${skill}
+${skill.replace(/\r\n/g, '\n')}
 
 ---
 

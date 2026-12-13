@@ -30,7 +30,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { splitBodyIntoChunks, splitParagraphIntoSentences } from './stage2-chunk.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
+import { charsPerTokenForText, cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 
 /* Per-chunk INPUT char budget. Stage-1 output is small (a roster, not a
@@ -93,10 +93,272 @@ function stage1RosterReservedChars(runningRoster: CharacterOutput[]): number {
   ).length;
 }
 
+/* #5801 — floor for a clamped window's section; a window with less room than this is "too small". */
+const STAGE1_CLAMPED_MIN_SECTION_CHARS = 2000;
+
+/* Measured, not reserved: the stage-1 system instruction + inbox scaffold with an empty roster, no series prior and an
+   empty body, NET of the estimator's flat +1000 safety margin (estimateInputTokens adds 1000 to every request; it is
+   not answer room, and the answer reserve below is explicit rather than hiding in this figure). Measured at 5434
+   (en), 5741 (ru) and 5760 (ja); long real book metadata adds ~40 more. stage1-chunk.shared-budget.test.ts
+   re-measures it, so a skill that grows past this re-trips the lock. */
+export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
+
+/* Room kept for the model's answer on a clamped window, on top of the request. Measured, not assumed: the one
+   recorded stage-1 reply, docs/testing/onbox-gemini-rerun-results/E112/gemma-stage1-ch2-raw-reply.json (gemma, one
+   chapter, 6 characters with 2+ verbatim quotes each), is 4103 chars = ~1026 tokens; rounded up to 1100. That is ONE
+   English reply from the cloud gemma-4-31b-it model, priced at the Latin rate: no real-tokenizer figure exists for
+   the small local models (gemma2, phi3), so it is a measured floor, not a bound. The reply grows with the speakers a
+   section holds, not with its body length, so #5625's 3x-of-body rule does not apply. A reply that still overruns
+   ends as a truncation, which the stage-1 re-split catches.
+
+   The estimator's flat +1000 "tokenisation surprises" margin is NOT kept as headroom any more: with the fixed prompt
+   measured net of it (above) and this reserve explicit, it is spent as the answer reserve, so a clamped request has
+   about est + 100 tokens of slack, not est + 500. */
+export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
+
+/* Chars of section the served window leaves after the fixed prompt AND what the cast lists render, at the
+   pessimistic 2 chars/token (can go negative: lists that fill the window). */
+function clampedSectionRoomChars(contextTokens: number, listChars: number, fixedPromptTokens: number): number {
+  return (contextTokens - fixedPromptTokens) * 2 - listChars;
+}
+
+/* Estimated tokens a rendered text adds at its own script's rate (the Latin keys and the names are one string). */
+function textTokens(text: string): number {
+  return text.length === 0 ? 0 : text.length / charsPerTokenForText(text);
+}
+
+function stage1RosterTokens(roster: CharacterOutput[]): number {
+  if (roster.length === 0) return 0;
+  return textTokens(
+    JSON.stringify(
+      roster.map((c) => ({ id: c.id, name: c.name, role: c.role })),
+      null,
+      2,
+    ),
+  );
+}
+
+/* A series-cast prior entry, as buildStage1ChapterInbox renders it (routes/analysis.ts SeriesPriorCharacter fits). */
+export interface Stage1SeriesPriorEntry {
+  id: string;
+  name?: string;
+  aliases?: string[];
+  description?: string;
+  fromBookTitles?: string[];
+}
+
+/* The "Known characters from prior books in this series" section, rendered here so the inbox and the sizing read ONE
+   source (the section is empty for an empty prior). */
+export function renderSeriesPriorBlock(seriesPrior: readonly Stage1SeriesPriorEntry[]): string {
+  if (seriesPrior.length === 0) return '';
+  const priorJson = JSON.stringify(
+    seriesPrior.map((p) => ({
+      id: p.id,
+      name: p.name,
+      aliases: p.aliases?.length ? p.aliases : undefined,
+      description: p.description,
+      fromBookTitles: p.fromBookTitles?.length ? p.fromBookTitles : undefined,
+    })),
+    null,
+    2,
+  );
+  return `
+## Known characters from prior books in this series
+
+The user has already confirmed these characters in earlier books in this series. If a speaker in this chapter matches one of them by **name** or **alias** (case-insensitive, ignoring punctuation), reuse their \`id\` **verbatim** — do not invent a new id. Mis-attributing a series-regular as a fresh character creates duplicate voice profiles and breaks downstream voice-match scoring. New characters introduced in this book that are NOT in the list should still get fresh kebab-case ids.
+
+\`\`\`json
+${priorJson}
+\`\`\`
+`;
+}
+
+/* Where each running-roster character was first introduced, and where the chapter being analysed sits, so recency
+   is "introduced by this chapter" and not "introduced latest in the whole book" (a Retry of chapter 5 of 60 must not
+   fill its recent slots with chapter-60 newcomers). Indexes are positions in the book's chapter order. */
+export interface Stage1Recency {
+  introducedAt: ReadonlyMap<string, number>;
+  chapterIndex: number;
+}
+
+export interface Stage1CastOptions<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry> {
+  seriesPrior?: P[];
+  recency?: Stage1Recency;
+}
+
+/* Characters introduced by the analysed chapter come first, latest first; those not yet introduced follow, nearest
+   first. Without a chapter, the roster's own order stands: later introduction = more recent. */
+function stage1RecencyOrder(roster: CharacterOutput[], recency?: Stage1Recency): CharacterOutput[] {
+  const latestFirst = [...roster].reverse();
+  if (!recency) return latestFirst;
+  const met = (c: CharacterOutput) => (recency.introducedAt.get(c.id) ?? -1) <= recency.chapterIndex;
+  return [...latestFirst.filter(met), ...roster.filter((c) => !met(c))];
+}
+
+/* Most frequent and most recent first, alternating so neither is starved. Frequency is how many distinct
+   evidence quotes the running roster has accumulated for the character across chapters (mergeCharacterFields
+   unions them per appearance; `lines` is only the first chapter's count, so it breaks ties); recency is above, and
+   breaks the remaining ties too. */
+function stage1RosterPriority(roster: CharacterOutput[], recency?: Stage1Recency): CharacterOutput[] {
+  const byRecency = stage1RecencyOrder(roster, recency);
+  const rank = new Map(byRecency.map((c, i) => [c, i] as const));
+  const frequency = (c: CharacterOutput) => c.evidence?.length ?? 0;
+  const byFrequency = [...roster].sort(
+    (a, b) => frequency(b) - frequency(a) || (b.lines ?? 0) - (a.lines ?? 0) || rank.get(a)! - rank.get(b)!,
+  );
+  const ordered: CharacterOutput[] = [];
+  const taken = new Set<CharacterOutput>();
+  for (let i = 0; i < roster.length; i += 1) {
+    for (const c of [byFrequency[i], byRecency[i]]) {
+      if (!taken.has(c)) {
+        taken.add(c);
+        ordered.push(c);
+      }
+    }
+  }
+  return ordered;
+}
+
+/* Series entries carry no evidence count; the data supports "how many prior books the character was confirmed in"
+   (fromBookTitles), so a series-regular outranks a one-book character, and ties keep the scan's own order. */
+function stage1PriorPriority<P extends Stage1SeriesPriorEntry>(seriesPrior: P[]): P[] {
+  const books = (p: P) => p.fromBookTitles?.length ?? 0;
+  return seriesPrior
+    .map((p, i) => [p, i] as const)
+    .sort(([a, i], [b, j]) => books(b) - books(a) || i - j)
+    .map(([p]) => p);
+}
+
+/* The densest a section of `windowChars` can be in `body`: the lowest chars/token over every window of that size,
+   so a Latin chapter holding a Japanese passage is priced at the passage, not at the chapter's average. */
+function densestCharsPerToken(body: string, windowChars: number): number {
+  if (body.length <= windowChars) return charsPerTokenForText(body);
+  const step = Math.max(1, Math.floor(windowChars / 8));
+  let densest = Infinity;
+  for (let at = 0; at + windowChars < body.length; at += step) {
+    densest = Math.min(densest, charsPerTokenForText(body.slice(at, at + windowChars)));
+  }
+  return Math.min(densest, charsPerTokenForText(body.slice(body.length - windowChars)));
+}
+
+/* Tokens the minimum section can cost in `body`. */
+function floorSectionTokens(body: string): number {
+  return STAGE1_CLAMPED_MIN_SECTION_CHARS / densestCharsPerToken(body, STAGE1_CLAMPED_MIN_SECTION_CHARS);
+}
+
+/* #5801 (owner decisions 2026-12-13: trim to fit; the running roster and the series prior share ONE budget) — on a
+   clamped (small) window, the part of each cast list the stage-1 request can carry: what fits after the fixed
+   prompt, the minimum section (at the densest script in `body`) and the answer reserve. This book's characters
+   come first (most frequent and most recent, see above), then series entries (most prior books first). Both lists
+   keep their own order. An unclamped window, or lists that already fit, come back as given. The routes send exactly
+   this and the resolver sizes from it. */
+export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry>(
+  capacity: EngineCapacity | undefined,
+  roster: CharacterOutput[],
+  body = '',
+  options: Stage1CastOptions<P> = {},
+): { roster: CharacterOutput[]; seriesPrior: P[] } {
+  const seriesPrior = options.seriesPrior ?? [];
+  if (capacity?.family !== 'context' || !capacity.clampedFromNative || (roster.length === 0 && seriesPrior.length === 0)) {
+    return { roster, seriesPrior };
+  }
+  const budgetTokens =
+    capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
+  const rosterRanked = stage1RosterPriority(roster, options.recency);
+  const priorRanked = stage1PriorPriority(seriesPrior);
+  const costOf = (k: number) =>
+    stage1RosterTokens(rosterRanked.slice(0, k)) + textTokens(renderSeriesPriorBlock(priorRanked.slice(0, Math.max(0, k - rosterRanked.length))));
+  const total = rosterRanked.length + priorRanked.length;
+  if (costOf(total) <= budgetTokens) return { roster, seriesPrior };
+  let lo = 0;
+  let hi = total;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (costOf(mid) <= budgetTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  const keptRoster = new Set(rosterRanked.slice(0, lo));
+  const keptPrior = new Set(priorRanked.slice(0, Math.max(0, lo - rosterRanked.length)));
+  return { roster: roster.filter((c) => keptRoster.has(c)), seriesPrior: seriesPrior.filter((p) => keptPrior.has(p)) };
+}
+
+/* #5801 — true when trimming drops characters from either list this clamped window can carry. */
+export function stage1CastTrimmed<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry>(
+  capacity: EngineCapacity | undefined,
+  roster: CharacterOutput[],
+  body = '',
+  options: Stage1CastOptions<P> = {},
+): boolean {
+  const sent = trimStage1CastToFit(capacity, roster, body, options);
+  return sent.roster.length < roster.length || sent.seriesPrior.length < (options.seriesPrior?.length ?? 0);
+}
+
+/* #5801 — true when the served (clamped) window cannot hold the pass's fixed prompt plus a useful (floor) section
+   even with no cast lists at all (Ollama truncates the prompt, or, for stage 1, leaves the answer too little room). Stage 1 (no `fixedPromptTokens`) decides with the
+   trim's own sum — fixed prompt + the floor section at the densest script in `body` + the answer reserve — so a
+   Japanese chapter at 8192 is "too small" instead of being trimmed to nothing under a message that claims a fit. The
+   other passes pass their own fixed prompt and keep the plain 2-chars/token room check. Shared by the log below and
+   the route warning. */
+export function stage1WindowTooSmallForPrompt(
+  capacity: EngineCapacity | undefined,
+  fixedPromptTokens?: number,
+  body = '',
+): boolean {
+  return stage1WindowShortfall(capacity, fixedPromptTokens, body) !== null;
+}
+
+/* What the too-small check above found, or null when the window is big enough: the tokens its own sum needed and
+   whether the INPUT (fixed prompt + minimum section) is what does not fit. When only the answer room is short, the
+   prompt is not truncated: a cut-short answer ends as a truncation the stage-1 re-split catches. */
+export function stage1WindowShortfall(
+  capacity: EngineCapacity | undefined,
+  fixedPromptTokens?: number,
+  body = '',
+): { neededTokens: number; promptTruncated: boolean } | null {
+  if (capacity?.clampedFromNative !== true) return null;
+  if (fixedPromptTokens === undefined) {
+    const input = STAGE1_CLAMPED_FIXED_PROMPT_TOKENS + floorSectionTokens(body);
+    const neededTokens = Math.ceil(input + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS);
+    return neededTokens > capacity.contextTokens ? { neededTokens, promptTruncated: input > capacity.contextTokens } : null;
+  }
+  if (clampedSectionRoomChars(capacity.contextTokens, 0, fixedPromptTokens) >= STAGE1_CLAMPED_MIN_SECTION_CHARS) return null;
+  return { neededTokens: fixedPromptTokens, promptTruncated: true };
+}
+
+const warnedTooSmall = new Set<string>();
+
+/** Test-only. */
+export function _resetStage1WindowWarningForTest(): void {
+  warnedTooSmall.clear();
+}
+
+/* Once per model AND pass: the output-heavy passes size through the stage-1 resolver too, and must neither
+   mislabel their warning nor use up stage 1's slot. */
+function warnOnce(slot: string, message: string): void {
+  if (warnedTooSmall.has(slot)) return;
+  warnedTooSmall.add(slot);
+  console.warn(message);
+}
+
+export interface Stage1BudgetOptions {
+  /* The pass's fixed prompt, for the too-small check and its warning; stage 1's by default. */
+  fixedPromptTokens?: number;
+  /* Reserve room for the model's answer on a clamped window (stage 1's own call). The escalation and
+     non-story calls keep the plain budget: their answer is a few tokens (#5625). Default true. */
+  reserveOutput?: boolean;
+  /* The series prior the request carries: it shares the running roster's budget (owner decision 2026-12-13). */
+  seriesPrior?: Stage1SeriesPriorEntry[];
+  /* Where the chapter being analysed sits among the roster's introductions (ranking only). */
+  recency?: Stage1Recency;
+}
+
 export function resolveStage1ChunkCharBudget(
   capacity: EngineCapacity | undefined,
   body?: string,
   runningRoster: CharacterOutput[] = [],
+  /* Names the pass in the too-small warning; the output-heavy passes size through this resolver too. */
+  pass = 'stage-1',
+  options: Stage1BudgetOptions = {},
 ): number {
   if (capacity?.family !== 'context') {
     // Request-cap family (Gemini) — and an omitted capacity, exactly as an
@@ -112,24 +374,74 @@ export function resolveStage1ChunkCharBudget(
     // the roster's actual rendered size keeps the worst-case estimate under the
     // guard across the cast sizes a book realistically accumulates (cloudBody-
     // CharBudget's 2000-char floor is the practical ceiling — past ~290 all-
-    // Cyrillic cast the roster's own tokens dominate).
+    // Cyrillic cast the roster's own tokens dominate). The series prior rides
+    // every request on this branch too (nothing trims it here), so its rendered
+    // block comes off the section the same way (#5801 pass 4).
     return cloudBodyCharBudget(
       body ?? '',
-      stage1RosterReservedChars(runningRoster),
+      stage1RosterReservedChars(runningRoster) + renderSeriesPriorBlock(options.seriesPrior ?? []).length,
       STAGE1_CLOUD_RESERVED_TOKENS,
       capacity?.perRequestInputCap,
     );
   }
-  const contextBudget = stage1ChunkBudgetForEngine(
+  /* Only the cast lists this window can carry are sent (trimStage1CastToFit), so only those come off the section. */
+  const trimmed = trimStage1CastToFit(capacity, runningRoster, body, { seriesPrior: options.seriesPrior, recency: options.recency });
+  const sent = trimmed.roster;
+  const listChars = stage1RosterReservedChars(sent) + renderSeriesPriorBlock(trimmed.seriesPrior).length;
+  let contextBudget = stage1ChunkBudgetForEngine(
     configValue<number>('analyzer.stage1.chunkCharBudget'),
     capacity.contextTokens,
     'local',
     configValue<number>('analyzer.stage1.localInputFraction'),
   );
+  /* #5801 (owner decision 2026-12-13: clamp to the served window) — on a clamped, short window the
+     request is the section PLUS the fixed stage-1 prompt (skill + inbox scaffold, the same
+     STAGE1_CLOUD_RESERVED_TOKENS reserved on the cloud path), so subtract that prompt before sizing the
+     section, at the same pessimistic 2 chars/token. Only ever lowers the budget; an unclamped window
+     is byte-identical. A window too small for the prompt keeps the 2000-char floor and warns once
+     (owner follow-up: proceed with a warning, never refuse); the route surfaces the same predicate. */
+  if (capacity.clampedFromNative) {
+    const fixedPromptTokens = options.fixedPromptTokens ?? STAGE1_CLOUD_RESERVED_TOKENS;
+    /* Input and output share num_ctx on a context-family window, so the section also leaves the output
+       reserve (#5625's outputAwareBodyCharCap, as index.ts's withOutputReserve does), and the cast lists
+       come off both. A window with no room left keeps the floor and warns. */
+    const roomChars =
+      options.reserveOutput === false
+        ? clampedSectionRoomChars(capacity.contextTokens, listChars, fixedPromptTokens)
+        : Math.min(
+            clampedSectionRoomChars(capacity.contextTokens, listChars, fixedPromptTokens),
+            (outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER) - listChars,
+          );
+    contextBudget = Math.min(contextBudget, Math.max(STAGE1_CLAMPED_MIN_SECTION_CHARS, Math.floor(roomChars)));
+    const tag = capacity.clampedModel ?? 'unknown';
+    const shortfall = stage1WindowShortfall(capacity, options.fixedPromptTokens, body);
+    if (shortfall && options.fixedPromptTokens !== undefined) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${fixedPromptTokens} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+      );
+    } else if (shortfall?.promptTruncated) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${shortfall.neededTokens} tokens: the fixed prompt, a minimum section and room for the answer); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+      );
+    } else if (shortfall) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window; the ${pass} prompt fits, but the window needs ~${shortfall.neededTokens} tokens (the fixed prompt, a minimum section and room for the answer), so the model's answer may be cut short and the section re-split. Use a model with a larger context.`,
+      );
+    } else if (sent.length < runningRoster.length || trimmed.seriesPrior.length < (options.seriesPrior?.length ?? 0)) {
+      const prior = options.seriesPrior?.length ? ` and ${trimmed.seriesPrior.length} of the ${options.seriesPrior.length} series characters` : '';
+      warnOnce(
+        `${tag}|${pass}|trim`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window; the ${pass} request carries ${sent.length} of the ${runningRoster.length} roster characters${prior} (this book's most frequent and most recent first, then the series') so it fits.`,
+      );
+    }
+  }
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(
     contextBudget,
-    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', stage1RosterReservedChars(runningRoster), STAGE1_CLOUD_RESERVED_TOKENS),
+    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS),
   );
 }
 

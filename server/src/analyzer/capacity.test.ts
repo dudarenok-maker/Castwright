@@ -1,11 +1,15 @@
 /* #3084 wave 2 — EngineCapacity resolution (spec §6). Ollama: context family,
-   num_ctx as sent, no /api/show clamp. Gemini: request-cap family,
+   num_ctx as sent: the configured ceiling clamped to the native context /api/show reported (#5801). Gemini: request-cap family,
    perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest, model TPM)
    (#3084 wave 2b). */
+import { outputAwareBodyCharCap } from './token-budget.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveCapacity, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
+import { resolveCapacity, warmCapacityFor, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
+import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
+import { warmOllamaNativeContext, _resetOllamaNativeContextForTest } from './ollama-native-context.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { listGeminiModels, _resetGeminiCatalogForTest, type GeminiModelsClient } from './catalog/gemini-catalog.js';
 import { allKnobs } from '../config/registry.js';
 import { coerceAndValidate } from '../config/resolver.js';
@@ -44,6 +48,55 @@ describe('resolveCapacity — Ollama', () => {
   it('TODAY_LOCAL_CAPACITY defaults to the live knob and accepts an explicit num_ctx', () => {
     expect(TODAY_LOCAL_CAPACITY()).toEqual(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }));
     expect(TODAY_LOCAL_CAPACITY(16384).contextTokens).toBe(16384);
+  });
+});
+
+/* #5801 step 2 — the served window: num_ctx clamped to the native context /api/show reported. */
+describe('resolveCapacity — Ollama served window (#5801)', () => {
+  const warm = async (model: string, nativeContext: number) => {
+    const show = vi.fn(async () => new Response(JSON.stringify({ model_info: { 'arch.context_length': nativeContext } }), { status: 200 }));
+    await warmOllamaNativeContext(getResolvedOllamaUrl(), model, { fetchImpl: show as unknown as typeof fetch });
+  };
+  beforeEach(() => _resetOllamaNativeContextForTest());
+  afterEach(() => _resetOllamaNativeContextForTest());
+
+  it('clamps to a short native context', async () => {
+    await warm('gemma2:2b', 8192);
+    await warm('phi3:3.8b-mini-4k', 4096);
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' })).toEqual({
+      family: 'context',
+      contextTokens: 8192,
+      maxOutputTokens: null,
+      clampedFromNative: true,
+      clampedModel: 'gemma2:2b',
+    });
+    expect(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }).contextTokens).toBe(4096);
+  });
+
+  it('never raises num_ctx: a larger native context keeps the configured ceiling; nothing cached keeps it too', async () => {
+    await warm('qwen3.5:4b', 262144);
+    expect(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }).contextTokens).toBe(32768);
+    expect(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }).clampedFromNative).toBeUndefined();
+    expect(resolveCapacity({ engine: 'local', model: 'unwarmed:1b' }).clampedFromNative).toBeUndefined();
+    expect(resolveCapacity({ engine: 'local', model: 'unwarmed:1b' }).contextTokens).toBe(32768);
+  });
+
+  it('clamps a lowered ceiling too (ANALYZER_NUM_CTX=8192, native 4096 -> 4096)', async () => {
+    process.env.ANALYZER_NUM_CTX = '8192';
+    await warm('phi3:3.8b-mini-4k', 4096);
+    expect(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }).contextTokens).toBe(4096);
+  });
+
+  it('pins the stage-1 and stage-2 section sizing from a mocked /api/show context', async () => {
+    await warm('gemma2:2b', 8192);
+    const cap = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    /* #5801 step 3: the clamped window also reserves the fixed stage-1 prompt (2096 with the output reserve, not 11468). */
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.max(2000, Math.min(Math.floor((8192 - 7000) * 2), outputAwareBodyCharCap(8192) as number)));
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(2096);
+    const unclamped = resolveCapacity({ engine: 'local', model: 'unwarmed:1b' });
+    expect(resolveStage1ChunkCharBudget(unclamped)).toBe(24000);
+    expect(resolveStage2ChunkCharBudget(cap)).toBeLessThan(resolveStage2ChunkCharBudget(unclamped));
+    expect(resolveStage2ChunkCharBudget(unclamped)).toBe(9000);
   });
 });
 
@@ -188,5 +241,40 @@ describe('resolveGeminiMaxOutputTokens (#3084 wave 2b)', () => {
       maxOutputTokens: 65_536,
       perRequestInputCap: 12000,
     });
+  });
+});
+
+/* #5801 step 4 — warmCapacityFor: the async step the routes await before sizing the first section. */
+describe('warmCapacityFor (#5801)', () => {
+  beforeEach(() => _resetOllamaNativeContextForTest());
+  afterEach(() => {
+    _resetOllamaNativeContextForTest();
+    vi.unstubAllGlobals();
+  });
+  const stubShow = (impl: () => Promise<Response>) => {
+    const fetchMock = vi.fn(impl);
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('a local model: resolveCapacity reports the served 8192 afterwards', async () => {
+    stubShow(async () => new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 }));
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(32768);
+    await warmCapacityFor({ engine: 'local', model: 'gemma2:2b' });
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(8192);
+  });
+
+  it('gemini and openai make no fetch', async () => {
+    const fetchMock = stubShow(async () => new Response('{}', { status: 200 }));
+    await warmCapacityFor({ engine: 'gemini', model: 'gemini-3.5-flash' });
+    await warmCapacityFor({ engine: 'openai', model: 'ep:x' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a failed show resolves and leaves contextTokens at 32768', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    stubShow(async () => new Response('nope', { status: 500 }));
+    await expect(warmCapacityFor({ engine: 'local', model: 'gemma2:2b' })).resolves.toBeUndefined();
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(32768);
   });
 });

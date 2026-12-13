@@ -6,6 +6,7 @@ import { getCachedUserSettings } from '../workspace/user-settings.js';
 import { isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import type { Accelerator } from '../gpu/vram-state.js';
 import { normalizeModelTag } from './ollama-tag.js';
+import { servedNumCtx } from './ollama-native-context.js';
 export { normalizeModelTag } from './ollama-tag.js';
 
 /* Default sampling temperature for /api/chat. Low enough that the model
@@ -105,9 +106,11 @@ export const ANALYZER_NUM_CTX = 32768;
    the first /api/chat call triggers a silent reload mid-stream). */
 export const ANALYZER_NUM_GPU = 999;
 
-/** Live-read num_ctx (registry wins over the const). */
-export function resolveAnalyzerNumCtx(): number {
-  return configValue<number>('analyzer.ollama.numCtx');
+/** Live-read num_ctx (registry wins over the const). With `model`, clamped down to the native context
+    Ollama reported for it (#5801), so the chat call and the Load warm-up send the same window. */
+export function resolveAnalyzerNumCtx(model?: string): number {
+  const configured = configValue<number>('analyzer.ollama.numCtx');
+  return model === undefined ? configured : servedNumCtx(model, configured);
 }
 /** Live-read num_gpu (registry wins over the const). */
 export function resolveAnalyzerNumGpu(): number {
