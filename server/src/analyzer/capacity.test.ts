@@ -2,6 +2,7 @@
    num_ctx as sent: the configured ceiling clamped to the native context /api/show reported (#5801). Gemini: request-cap family,
    perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest, model TPM)
    (#3084 wave 2b). */
+import { outputAwareBodyCharCap } from './token-budget.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resolveCapacity, warmCapacityFor, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
@@ -89,9 +90,9 @@ describe('resolveCapacity — Ollama served window (#5801)', () => {
   it('pins the stage-1 and stage-2 section sizing from a mocked /api/show context', async () => {
     await warm('gemma2:2b', 8192);
     const cap = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-    /* #5801 step 3: the clamped window also reserves the fixed stage-1 prompt (2384, not 11468). */
-    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.max(2000, Math.floor((8192 - 7000) * 2)));
-    expect(resolveStage1ChunkCharBudget(cap)).toBe(2384);
+    /* #5801 step 3: the clamped window also reserves the fixed stage-1 prompt (2096 with the output reserve, not 11468). */
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.max(2000, Math.min(Math.floor((8192 - 7000) * 2), outputAwareBodyCharCap(8192) as number)));
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(2096);
     const unclamped = resolveCapacity({ engine: 'local', model: 'unwarmed:1b' });
     expect(resolveStage1ChunkCharBudget(unclamped)).toBe(24000);
     expect(resolveStage2ChunkCharBudget(cap)).toBeLessThan(resolveStage2ChunkCharBudget(unclamped));

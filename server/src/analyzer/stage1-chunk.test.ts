@@ -301,7 +301,7 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
     const roster: CharacterOutput[] = Array.from({ length: rosterSize }, (_, i) => ({
       id: `personazh-${i}`,
-      name: ` ${i}`,
+      name: `${nameBase} ${i}`,
       role,
       color: '#ffffff',
     }));

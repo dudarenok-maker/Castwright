@@ -46,7 +46,7 @@ import { resolveEndpointApiKey } from '../workspace/analyzer-endpoints.js';
 import { resolveAnalyzerFallbackTarget } from './fallback-target.js';
 import { assertAnalyzerTargetUsable } from './capabilities.js';
 import { ollamaModelDigest } from './ollama-digest.js';
-import { resolveCapacity, type EngineCapacity } from './capacity.js';
+import { resolveCapacity, warmCapacityFor, type EngineCapacity } from './capacity.js';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
 import { outputAwareBodyCharCap } from './token-budget.js';
@@ -239,7 +239,10 @@ function withFallback(primary: AnalyzerSelection, runSwitch?: RunFallbackSwitch)
 
 export type FallbackPass = 'stage1' | 'stage2' | 'script-review' | 'emotion' | 'stage3' | 'escalation' | 'non-story' | 'stage1-book';
 /** `body` is the call's `StageCall.inputBody`: the chunk its prompt carries, as the pass's chunker measured it. */
-export type FallbackInputGuard = (pass: FallbackPass, prompt: string, body?: string) => void;
+export type FallbackInputGuard = ((pass: FallbackPass, prompt: string, body?: string) => void) & {
+  /** #5801 — learns the target's served context so the guard sizes from a warm cache; never rejects. */
+  warm?: (signal?: AbortSignal) => Promise<void>;
+};
 
 /* Callers that split on AnalyzerTruncatedError (stage1-chunk.ts, stage2-chunk.ts, script-review.ts). */
 const SPLITTING_PASSES: ReadonlySet<FallbackPass> = new Set(['stage1', 'stage2', 'script-review']);
@@ -289,7 +292,7 @@ function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: str
    cannot split further); any other pass gets the AnalyzerTargetInputTooLargeError naming the target and
    its limit (no HTTP status), through that caller's own failure handling. */
 export function targetInputGuard(target: Pick<AnalyzerSelection, 'engine' | 'model'>): FallbackInputGuard {
-  return (pass, prompt, body) => {
+  const guard: FallbackInputGuard = (pass, prompt, body) => {
     const capacity = resolveCapacity({ engine: target.engine, model: target.model });
     /* The chunk as its chunker measured it; the whole prompt for a pass with no chunker. */
     const text = body ?? prompt;
@@ -301,6 +304,8 @@ export function targetInputGuard(target: Pick<AnalyzerSelection, 'engine' | 'mod
     if (SPLITTING_PASSES.has(pass)) throw new TargetInputOverBudgetError(refusal);
     throw refusal;
   };
+  guard.warm = (signal) => warmCapacityFor(target, signal);
+  return guard;
 }
 
 /** The target selection a primary falls back to, or null: a Gemini primary, `off`, a keyless
@@ -457,7 +462,13 @@ export class FallbackAnalyzer implements Analyzer {
     run: (fallback: Analyzer, call: StageCall) => Promise<T>,
     check?: { pass: FallbackPass; prompt: string },
   ): Promise<T> {
-    if (check) this.guard?.(check.pass, check.prompt, call.inputBody); // throws before the target runs when over its budget
+    if (check) {
+      /* #5801 — an openai primary's routes never warmed this local target (the active engine is the primary) and
+         the target's own warm runs inside `run`, after the guard: sized from a cold cache, a first section goes
+         out unclamped while num_ctx is clamped. */
+      await this.guard?.warm?.(call.signal);
+      this.guard?.(check.pass, check.prompt, call.inputBody); // throws before the target runs when over its budget
+    }
     try {
       return await run(this.fallback, servedByCall(call, 'fallback'));
     } catch (second) {
