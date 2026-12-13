@@ -8057,7 +8057,9 @@ components:
             detection fell back for the whole run because the model's reasoning
             overflowed. `context-window-too-small` — emitted once per local
             model per run when the model's served context window cannot hold
-            the stage-1 analysis prompt; the run proceeds anyway. Replayed once
+            the stage-1 analysis prompt, or can hold it only with the running
+            character roster trimmed (the message says which); the run
+            proceeds anyway. Replayed once
             per code on reconnect.
           enum: [analyzer-reasoning-overflow-nonstory, context-window-too-small]
         message:
