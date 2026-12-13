@@ -212,7 +212,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
         stagedZipPath: '/z',
         topDir: 't',
         candidateVersion: '1.0.0',
-        reqHash: 'new',
+        runningVersion: '0.9.0',
         oldPid: 1,
       },
       steps,

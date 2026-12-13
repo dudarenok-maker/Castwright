@@ -66,6 +66,16 @@ vi.mock('../workspace/user-settings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../workspace/user-settings.js')>()),
   getLastKnownQwenInstallState: () => 'ready',
 }));
+/* #5766 — spy-wrap the current-voice helpers so a test can assert the repair route threads
+   the book language into them (the way scoreBook does). Wraps, doesn't replace. */
+vi.mock('../audio/render-integrity/current-voice.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../audio/render-integrity/current-voice.js')>();
+  return {
+    ...real,
+    currentCastModelKey: vi.fn(real.currentCastModelKey),
+    currentCastVoiceName: vi.fn(real.currentCastVoiceName),
+  };
+});
 vi.mock('../tts/model-keys.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../tts/model-keys.js')>();
   return { ...real, canonicalModelKeyForEngine: vi.fn(real.canonicalModelKeyForEngine) };
@@ -1547,6 +1557,8 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
   async function scaffoldMatchingVoiceCentroidBook(
     bookTitle: string,
     centroidAxis: number,
+    /* #5766 — what the persisted audition row recorded, and the cast slot's provenance. */
+    opts: { recorded?: { cloned?: boolean; language?: string }; slotProvenance?: string; bookLanguage?: string } = {},
   ): Promise<{ bookId: string; chapterSlug: string }> {
     const id = makeBookId(AUTHOR2, SERIES2, bookTitle);
     const bookDir = join(workspaceRoot, 'books', AUTHOR2, SERIES2, bookTitle);
@@ -1567,7 +1579,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
         isStandalone: true,
         manuscriptFile: 'manuscript.txt',
         castConfirmed: true,
-        language: 'en',
+        language: opts.bookLanguage ?? 'en',
         chapters: [{ id: 1, title: 'Chapter 1', slug: SLUG, duration: '0:02' }],
         coverGradient: ['#000', '#fff'],
         createdAt: new Date().toISOString(),
@@ -1590,7 +1602,9 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
             name: 'Castor',
             gender: 'female',
             attributes: [],
-            overrideTtsVoices: { kokoro: { name: 'castor-alden-A' } },
+            overrideTtsVoices: {
+              kokoro: { name: 'castor-alden-A', ...(opts.slotProvenance ? { provenance: opts.slotProvenance } : {}) },
+            },
           },
         ],
       }),
@@ -1658,7 +1672,13 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
           /* The audition centroid was recorded under the SAME voice the cast
              currently resolves to — this is what makes it USABLE (the #3449
              fix's KEPT path, not the DROP path). */
-          auditionVoice: { voiceName: 'castor-alden-A', modelKey: 'kokoro-v1' },
+          auditionVoice: {
+            voiceName: 'castor-alden-A',
+            modelKey: 'kokoro-v1',
+            language: 'en', // scoreBook records the book language + cloned flag (#5766)
+            cloned: false,
+            ...opts.recorded,
+          },
           auditionAnchorModelKey: 'none', // #3518 — fresh renders only; a legacy row with no record is dropped
         },
       }),
@@ -1722,6 +1742,55 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
     expect(synthesiseChapterMock).toHaveBeenCalled();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
     expect((done!.stillSuspect as number[]).includes(1)).toBe(false);
+  });
+
+  /* #5766 — the repair route derives the audition filter's current voice and model key with
+     the book language, exactly as scoreBook does (aggregate.ts), so a non-English book's
+     engine reroute (`currentCharacterEngine`) lands on the same key the row was stamped with.
+     The route's own retarget already sets `ttsEngine` on a non-English cast, so the outputs
+     coincide today; the spy is the only way to observe that the language is passed. */
+  it('#5766 — passes the book language to currentCastModelKey / currentCastVoiceName on a non-English book', async () => {
+    const cv = await import('../audio/render-integrity/current-voice.js');
+    const modelKeySpy = vi.mocked(cv.currentCastModelKey);
+    const voiceSpy = vi.mocked(cv.currentCastVoiceName);
+    modelKeySpy.mockClear();
+    voiceSpy.mockClear();
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const { bookId: id } = await scaffoldMatchingVoiceCentroidBook('Russian Language Wiring Story', 1, {
+      bookLanguage: 'ru',
+    });
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+
+    expect(parseSse(res.text).find((e) => e.type === 'qa_repair_complete'), res.text).toBeTruthy();
+    expect(modelKeySpy).toHaveBeenCalled();
+    expect(voiceSpy).toHaveBeenCalled();
+    for (const call of modelKeySpy.mock.calls) expect(call[3]).toBe('ru');
+    for (const call of voiceSpy.mock.calls) expect(call[2]).toBe('ru');
+  });
+
+  /* #5766 — an audition row recorded with another `cloned` flag or language than the
+     character's CURRENT wire identity is stale: dropped (no centroid → the acoustic-only
+     candidate is skipped before synth), exactly like `matchesCurrentVoice` on re-score. */
+  it.each([
+    ['cloned flag differs (row cloned:false, slot now cloned)', { slotProvenance: 'cloned' }],
+    ['language differs (row ru, book en)', { recorded: { language: 'ru' } }],
+  ] as const)('#5766 — drops a stale audition centroid when the %s', async (label, opts) => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const { bookId: id } = await scaffoldMatchingVoiceCentroidBook(`Stale Wire ${label.slice(0, 8)} Story`, 1, opts);
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+
+    const done = parseSse(res.text).find((e) => e.type === 'qa_repair_complete');
+    expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
+    expect(synthesiseChapterMock).not.toHaveBeenCalled();
+    expect((done!.repaired as number[]).includes(1)).toBe(false);
   });
 
   /* #3524 — the in-book reference is only kept when it was built from the
@@ -2118,6 +2187,59 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-38 Wave 3c clone
     };
     const castor = lastArgs.cast.find((c) => c.id === 'castor');
     expect(castor?.overrideTtsVoices?.qwen?.libraryUuid).toBe('uuid-qwen');
+  });
+
+  /* #5766 — a `designed` slot over a `cloned` + revoked library entry (the
+     #4952 auto-link relabels the ENTRY, never the slot). The route must relabel
+     the slot BEFORE the language pass, so the revoked refusal (a clone rule,
+     enforced by the real `synthesiseChapter`, which is mocked here) is what the
+     render meets, not a `voice_language_mismatch` clear + a swap to another
+     voice. Asserted on the cast handed to `synthesiseChapter` and the frames
+     the route emitted. */
+  it('#5766 relabels a revoked linked copy as cloned instead of clearing it with a language warning', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const { writeEntry } = await import('../workspace/voice-library.js');
+    await writeEntry({
+      voiceUuid: 'lib-linked-revoked',
+      name: 'Revoked copy',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+        revokedAt: '2026-02-01T00:00:00.000Z',
+      },
+    });
+
+    const { bookId: id } = await scaffoldCloneRetargetBook(
+      'Linked Revoked Story',
+      { qwen: { name: 'qwen-lib-linked-revoked', libraryUuid: 'lib-linked-revoked', provenance: 'designed' } } as unknown as Record<
+        string,
+        { name: string; libraryUuid: string; provenance: 'cloned' }
+      >,
+    );
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'qwen3-tts-0.6b' });
+
+    const events = parseSse(res.text);
+    expect(events.find((e) => e.code === 'voice_language_mismatch')).toBeUndefined();
+    expect(synthesiseChapterMock).toHaveBeenCalled();
+    const lastArgs = synthesiseChapterMock.mock.calls[synthesiseChapterMock.mock.calls.length - 1][0] as {
+      cast: Array<{ id: string; overrideTtsVoices?: Record<string, { libraryUuid?: string; provenance?: string }> }>;
+    };
+    const slot = lastArgs.cast.find((c) => c.id === 'castor')?.overrideTtsVoices?.qwen;
+    expect(slot?.libraryUuid).toBe('lib-linked-revoked');
+    expect(slot?.provenance).toBe('cloned');
   });
 
   /* [#1889] — the clear itself is a SILENT cast mutation; generation.ts and

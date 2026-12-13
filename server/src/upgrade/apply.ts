@@ -37,7 +37,8 @@ export interface ApplyContext {
   stagedZipPath: string;
   topDir: string; // castwright-vX.Y.Z (zip prefix to strip)
   candidateVersion: string;
-  reqHash: string | null;
+  /** The running release's version — a candidate equal to it would target the running release's own dir. */
+  runningVersion: string;
   oldPid: number | null;
 }
 
@@ -117,9 +118,26 @@ function curateFailureForLan(err: unknown, phase: ApplyPhase): string {
   return requestFailureMessageFs(err, fallback);
 }
 
+/** Fixed and path-free: it is served to /apply callers and recorded in the LAN-visible state. */
+export const SAME_VERSION_MESSAGE =
+  'This package is the same version as the one already running. Applying it would replace the running release, so it was not applied.';
+
 export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promise<ApplyResult> {
   const log = steps.log ?? (() => {});
   const releaseDir = join(ctx.releasesDir, `v${ctx.candidateVersion}`);
+  // Defence in depth behind /apply's 409: the extract step below clears releaseDir first,
+  // and for an equal version that dir IS the running release (plan 171 never removes it).
+  if (ctx.candidateVersion === ctx.runningVersion) {
+    return {
+      ok: false,
+      version: ctx.candidateVersion,
+      releaseDir,
+      phase: 'extract',
+      error: SAME_VERSION_MESSAGE,
+      errorLan: SAME_VERSION_MESSAGE,
+      pipRan: false,
+    };
+  }
   let phase: ApplyPhase = 'extract';
   let pipRan = false;
 
@@ -168,10 +186,13 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     }
 
     phase = 'pip-install';
-    if (ctx.reqHash && ctx.reqHash !== steps.readReqHash()) {
+    /* Compare required.reqHash: it is computed now, from the extracted candidate, with
+       this box's EFFECTIVE profile (same overlay choice as the venv stamp), so it is
+       what the stamp / .req-hash actually record. */
+    if (required.reqHash && required.reqHash !== steps.readReqHash()) {
       log('[upgrade] requirements.txt changed — pip install into shared venv');
       await steps.pipInstall(releaseDir);
-      steps.writeReqHash(ctx.reqHash);
+      steps.writeReqHash(required.reqHash);
       pipRan = true;
     }
   } catch (err) {
@@ -426,7 +447,8 @@ export function createApplySteps(
       try {
         return readFileSync(reqHashFile, 'utf8').trim();
       } catch {
-        return null;
+        /* #5773 — a bootstrap-built venv has no .req-hash; its hash lives in the stamp. */
+        return readStamp(opts.venvDir)?.reqHash ?? null;
       }
     },
     writeReqHash: (hash) => {

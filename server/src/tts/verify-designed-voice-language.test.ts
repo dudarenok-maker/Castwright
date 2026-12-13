@@ -12,6 +12,7 @@ import type { CastCharacter } from './synthesise-chapter.js';
 
 let workspaceRoot: string;
 let qwenVoicesDir: string;
+let markLinkedCloneSlots: typeof import('./mark-linked-clone-slots.js').markLinkedCloneSlots;
 let clearMismatchedDesignedVoices: typeof import('./verify-designed-voice-language.js').clearMismatchedDesignedVoices;
 
 /* paths.ts captures WORKSPACE_DIR at module-load, and the module is cached for
@@ -23,6 +24,7 @@ beforeAll(async () => {
   qwenVoicesDir = join(workspaceRoot, 'voices', 'qwen');
   mkdirSync(qwenVoicesDir, { recursive: true });
   ({ clearMismatchedDesignedVoices } = await import('./verify-designed-voice-language.js'));
+  ({ markLinkedCloneSlots } = await import('./mark-linked-clone-slots.js'));
 });
 
 afterAll(() => {
@@ -164,5 +166,62 @@ describe('clearMismatchedDesignedVoices', () => {
     expect(cast[0].overrideTtsVoices?.qwen?.name).toBe('Real Person');
     expect(cast[0].overrideTtsVoices?.qwen?.provenance).toBe('cloned');
     expect(cleared).toEqual([]);
+  });
+
+  /* #5766 — a library-assigned slot's voice lives at qwen-<libraryUuid>, not
+     under the character's own key. The pass must read THAT manifest. */
+  describe('#5766 library-assigned slot manifest key', () => {
+    const slotCast = (uuid: string): CastCharacter[] => [
+      {
+        id: `lib-${uuid}`,
+        name: `lib-${uuid}`,
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { provenance: 'designed', name: `qwen-${uuid}`, libraryUuid: uuid } },
+      },
+    ];
+
+    it('a designed library voice with a matching manifest at qwen-<libraryUuid> is NOT cleared', async () => {
+      writeManifest('qwen-libru1', 'Russian');
+      const cast = slotCast('libru1');
+      const cleared = await clearMismatchedDesignedVoices(cast, 'Russian', 'ru');
+      expect(cast[0].overrideTtsVoices?.qwen).toBeDefined();
+      expect(cleared).toEqual([]);
+    });
+
+    it('a designed library voice whose qwen-<libraryUuid> manifest is English IS cleared', async () => {
+      writeManifest('qwen-libEn1', 'English');
+      const cast = slotCast('libEn1');
+      const cleared = await clearMismatchedDesignedVoices(cast, 'Russian', 'ru');
+      expect(cast[0].overrideTtsVoices?.qwen).toBeUndefined();
+      expect(cleared).toEqual([{ id: 'lib-libEn1', name: 'lib-libEn1', designedLanguage: 'English' }]);
+    });
+  });
+});
+
+describe('markLinkedCloneSlots', () => {
+  const slot = (provenance: 'designed' | 'cloned', uuid = 'u1'): CastCharacter[] => [
+    { id: 'a', name: 'a', overrideTtsVoices: { qwen: { name: 'n', provenance, libraryUuid: uuid } } },
+  ];
+  const entryOf = (provenance: string) => (async () => ({ provenance })) as never;
+
+  it('relabels a designed slot whose entry is cloned', async () => {
+    const cast = slot('designed');
+    await markLinkedCloneSlots(cast, entryOf('cloned'));
+    expect(cast[0].overrideTtsVoices?.qwen?.provenance).toBe('cloned');
+  });
+
+  it('leaves a designed slot whose entry is designed', async () => {
+    const cast = slot('designed');
+    await markLinkedCloneSlots(cast, entryOf('designed'));
+    expect(cast[0].overrideTtsVoices?.qwen?.provenance).toBe('designed');
+  });
+
+  it('leaves the slot when the entry is missing or unreadable', async () => {
+    const cast = slot('designed');
+    await markLinkedCloneSlots(cast, async () => null);
+    await markLinkedCloneSlots(cast, async () => {
+      throw new Error('nope');
+    });
+    expect(cast[0].overrideTtsVoices?.qwen?.provenance).toBe('designed');
   });
 });
