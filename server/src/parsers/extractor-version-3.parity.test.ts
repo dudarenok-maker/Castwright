@@ -65,6 +65,10 @@ describe('extractor version 3 parity (#5563, #5564)', () => {
     expect(await bodies(version)).toEqual({ epub: [MAIN_EPUB_BODY], text: [MAIN_TEXT_BODY] });
   });
 
+  it('version 4 re-reads EPUB and text byte-identically to version 3 (#5734 changes only legacy MOBI titles)', async () => {
+    expect(await bodies(4)).toEqual(await bodies(3));
+  });
+
   it('version 3 rejoins split words, places tags after punctuation and pairs per paragraph', async () => {
     expect(await bodies(3)).toEqual({
       epub: [

@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -883,7 +883,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E126 -->
+<!-- next-id: E127 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1073,6 +1073,23 @@ The Gemini leg of the same go-bar measurement as B112: the units shape on a real
 **Setup:** Any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** As the Group B row (B112); run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 5); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
+
+### E126 · Real legacy MOBI books take their chapter titles from their own TOC at extractor version 4, and a book already imported keeps its titles ([#5734](https://github.com/dudarenok-maker/Castwright/issues/5734)) · **the operator's real MOBI library (no GPU)**
+
+The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show that the `filepos` offsets in real Kindle-era books land on the right chapter. Real books carry non-ASCII text, many chapters, nested TOCs and TOC pages of their own. The observable surface is `parseManuscript({ buffer, fileName, extractorVersion })` and a book's chapter list.
+
+**Owed:**
+
+- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.
+- **Only titles and leading headings move.** For the same books, `chapters.map(c => c.body)` and `sourceText` at v3 and v4 must be identical, except where a chapter's body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (`Chapter One`, a blank line, then `Chapter A body.` where v3 had only `Chapter A body.`). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.
+- **AZW3 is unchanged.** Over the `.azw3` books, v3 and v4 must be byte-identical (`JSON.stringify` of the whole result). Record `differ 0`.
+- **An existing book keeps its titles; a re-parse takes the TOC ones.** Pick one real MOBI book already in the live library (no `manuscriptExtractorVersion` in its `state.json`, or `3`). After the server runs this change, its chapter titles in the app must be unchanged and its `state.json` stamp must not have moved. Then import the same file again under a new title: its `state.json` must say `"manuscriptExtractorVersion": 4` and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).
+
+**Proven so far:** Nothing yet on real books. The mechanism and the version pin are covered by `server/src/parsers/mobi-toc-titles.test.ts` and `server/src/store/manuscripts.extractor-pin.test.ts` against a synthetic legacy MOBI.
+
+**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
+
+**Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
 
 ## Group G — GitHub Actions itself
 
