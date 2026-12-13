@@ -40,6 +40,7 @@
 - **A damaged EPUB package file, a very long book title, or a chapter with thousands of images, no longer stalls the import.** A book whose package file or table of contents held a long run of broken entries, a title that was tens of thousands of brackets long (this also held up MOBI, PDF and text imports), or a chapter with thousands of pictures, could take seconds to open; all three now take a fraction of a second, and the text comes out exactly as before.
 - **A used-up daily Gemini quota now ends the analysis instead of leaving it waiting.** When the model's free daily limit ran out partway through a book, the chapters still waiting never failed and the analysis sat there for hours. They now fail at once with the reset time (Gemini's daily quota resets at midnight Pacific time), and you can re-run them after the quota resets or switch model.
 - **Stop now works from inside an installed release folder.** Running either stop command (`npm run stop` or `npm run stop:prod`) from a version folder of an installed Castwright used to say there was nothing to stop and leave the app running; it now stops it.
+- **The player bar no longer draws the waveform over its buttons on tablets and small windows.** Below a wide desktop window the progress bar and the two time labels now sit on their own line under the playback buttons, so nothing overlaps or gets cut off. On a phone the Close button now sits next to the playback buttons and is big enough to tap; the sleep timer and volume buttons are not shown on a phone-sized screen.
 
 **Upgrading**
 
