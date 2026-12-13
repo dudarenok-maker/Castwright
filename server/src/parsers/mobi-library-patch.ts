@@ -32,9 +32,13 @@
    parser (after its own `filepos=` quoting) accepts it, whatever it holds
    (named entities, `<br></br>`, doctypes, processing instructions). The one
    exception is a chunk nested deeper than {@link MAX_TOC_DEPTH}, which the
-   library would recurse through once per level. TOC labels never reach a
-   chapter title today (#5734), so books that import today produce
-   byte-identical output at every extractor version.
+   library would recurse through once per level. At extractor versions 1-3 TOC
+   labels never reach a chapter title, so output there is byte-identical. From
+   v4 they do (#5734): the labels (the repair's normalisation, whether a chunk
+   is kept or dropped, and `flattenTocAnchors`' output) feed legacy-MOBI titles
+   and, via the heading strip, bodies. A change here that alters labels or TOC
+   presence therefore changes pinned v4 output and needs a new extractor
+   version.
 
    The prototype is reached through a throwaway instance parsed from a
    minimal synthetic MOBI. Idempotent per thread (the parse worker is a
@@ -232,8 +236,10 @@ function scanToc(html: string, implicitP: boolean): { out: string; tooDeep: bool
     `filepos=<digits>` itself before parsing, so that is applied first and is
     not a defect), and `undefined` when the chunk cannot be made safe to hand
     the library: nested deeper than {@link MAX_TOC_DEPTH}, or still rejected
-    after the repair. The book then imports without a TOC, which today changes
-    nothing about its output (#5734).
+    after the repair. The book then imports without a TOC: no change at
+    extractor versions 1-3, but from v4 its titles (and, via the heading strip,
+    bodies) lose the TOC labels, so keeping vs dropping a chunk is pinned v4
+    output (#5734).
 
     A chunk the parser rejects is rewritten whole: stray and mis-nested closers
     dropped or closed, void tags self-closed, attributes quoted and spaced,
