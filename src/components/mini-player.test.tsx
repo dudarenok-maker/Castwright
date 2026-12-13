@@ -1318,3 +1318,28 @@ describe('MiniPlayer - scrubber row layout (#5804)', () => {
     expect(screen.getByTestId('mini-player-duration')).toHaveTextContent('0:30');
   });
 });
+
+/* Pinned by step 3's Playwright spec for #5804 (it measures the Close button and
+   the three phone rows on screen); jsdom does no layout, so these assert the
+   classes that carry the phone arrangement. */
+describe('MiniPlayer - phone arrangement (#5804)', () => {
+  it('gives Close a 44 px touch target on coarse pointers and still closes', () => {
+    const onClose = vi.fn();
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' }, { onClose });
+    const close = screen.getByTestId('mini-player-close');
+    expect(close).toHaveAttribute('aria-label', 'Close player');
+    expect(close).toHaveClass('min-w-[44px]');
+    expect(close).toHaveClass('min-h-[44px]');
+    expect(close).toHaveClass('fine-pointer:min-w-0');
+    expect(close).toHaveClass('fine-pointer:min-h-0');
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('lifts the right-hand group into the phone grid with contents below sm', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const right = screen.getByTestId('mini-player-close').parentElement as HTMLElement;
+    expect(right).toHaveClass('contents');
+    expect(right).toHaveClass('sm:flex');
+  });
+});

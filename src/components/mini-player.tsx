@@ -657,8 +657,8 @@ export function MiniPlayer({
             sleep-time labels already `hidden md:block` away, leaving
             waveform icon + play controls + scrubber + speed pill +
             close — fits 412 px. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 gap-y-2 xl:gap-y-0 sm:gap-5">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 gap-y-2 xl:gap-y-0 sm:gap-5">
+          <div className="flex items-center gap-3 min-w-0 max-sm:order-4">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
             </span>
@@ -672,7 +672,10 @@ export function MiniPlayer({
             </div>
           </div>
           <span className="hidden xl:block" />
-          <div className="flex items-center gap-2">
+          {/* #5804 — below sm (phones) the bar is three rows: this transport group
+              + Close (row 1), the scrubber (row 2), cover + speed + next-issue
+              (row 3). gap-1 keeps 5 x 44 px + Close inside 296 px at 320 px. */}
+          <div className="flex items-center gap-1 sm:gap-2 max-sm:order-1 max-sm:col-span-2">
             <button
               onClick={onPrev}
               disabled={!prevAvailable}
@@ -729,7 +732,7 @@ export function MiniPlayer({
               <IconForward className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-3 min-w-0 col-span-full order-last xl:col-span-1 xl:order-none">
+          <div className="flex items-center gap-3 min-w-0 col-span-full order-last max-sm:order-3 xl:col-span-1 xl:order-none">
             <span
               data-testid="mini-player-elapsed"
               className="text-[11px] tabular-nums text-canvas/60 w-10 text-right"
@@ -778,12 +781,14 @@ export function MiniPlayer({
               {formatTime(totalSec)}
             </span>
           </div>
-          <div className="flex items-center gap-2 relative">
+          {/* #5804 — `contents` below sm lifts the speed pill, issue buttons and Close
+              into the phone grid so they can be placed on rows 1 and 3. */}
+          <div className="contents sm:flex sm:items-center sm:gap-2 sm:relative">
             {/* Plan 53 — playback-speed picker. Click toggles a popover
                 with the six preset rates; the current rate sits in
                 the button label so the user can see it at a glance
                 without opening the menu. */}
-            <div className="relative">
+            <div className="relative max-sm:order-5">
               <button
                 type="button"
                 onClick={() => {
@@ -824,7 +829,7 @@ export function MiniPlayer({
             </div>
             {/* Jump-to-issue: prev (desktop only) + next (phone ≥44px). */}
             {issues.length > 0 && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 max-sm:order-6">
                 <button
                   type="button"
                   onClick={() => jumpToIssue(-1)}
@@ -863,7 +868,7 @@ export function MiniPlayer({
                 the four preset countdowns + end-of-chapter mode. When
                 a timer is armed the button surfaces the remaining
                 time. */}
-            <div className="relative">
+            <div className="relative max-sm:hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -947,7 +952,7 @@ export function MiniPlayer({
             )}
             {/* fe-25 — output volume. The button toggles a slider popover;
                 the icon dims at low/zero level so muting reads at a glance. */}
-            <div className="relative">
+            <div className="relative max-sm:hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -994,7 +999,8 @@ export function MiniPlayer({
             <button
               onClick={onClose}
               aria-label="Close player"
-              className="p-2 rounded-full hover:bg-canvas/10"
+              data-testid="mini-player-close"
+              className="p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 grid place-items-center rounded-full hover:bg-canvas/10 max-sm:order-2"
             >
               <IconClose className="w-4 h-4" />
             </button>
