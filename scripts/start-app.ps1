@@ -47,27 +47,44 @@ function Fail($msg) {
 }
 
 # --- LAN mode (companion app, plan 188) -----------------------------------
-# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on LAN_HTTPS_PORT
+# LAN_HTTPS=1 (server/.env or the shell environment; unset reads as NODE_ENV=production,
+# like isLanHttpsEnabled()) makes the Node server bind HTTPS on LAN_HTTPS_PORT
 # (default 8443) / 0.0.0.0 (see server/src/index.ts + bind-host.ts). Mirror that
 # here so `npm start` brings up the matching LAN dev stack instead of
 # false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
 # Vite runs HTTPS (vite-plugin-mkcert) bound to all interfaces — exactly what
-# `npm run dev:lan` does explicitly. Vite's /api proxy target is resolved
+# `npm run dev:lan` does explicitly. LAN mode takes effect only when BOTH mkcert
+# cert files exist (<runDir>/certs/lan-cert.pem + lan-key.pem); requested but
+# cert-less, the server serves plain HTTP on PORT, so this launcher does too
+# (mirrors server/src/index.ts and start-app-prod.mjs resolveLaunchTarget). Vite's /api proxy target is resolved
 # separately in vite.config.ts (VITE_API_PORT, then PORT, from the ROOT env files;
 # 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
-$lanHttps = $false
-if (Test-Path $serverEnvPath) {
-    if (Select-String -Path $serverEnvPath -Pattern '^\s*LAN_HTTPS\s*=\s*1\s*$' -Quiet) {
-        $lanHttps = $true
-    }
+$lanEntry = Get-ConfiguredEnvEntry -Key 'LAN_HTTPS' -EnvPath $serverEnvPath
+if ($null -ne $lanEntry) {
+    $lanRequested = ($lanEntry.Value -eq '1')
+    $lanSource = "LAN_HTTPS=1 from $($lanEntry.Source)"
+} else {
+    # Unset LAN_HTTPS: the server reads it as NODE_ENV === 'production'
+    # (isLanHttpsEnabled, server/src/routes/export-lan.ts) -- same reader, same precedence,
+    # and a case-SENSITIVE compare (-ceq): NODE_ENV=Production is not production to the server.
+    $nodeEnvEntry = Get-ConfiguredEnvEntry -Key 'NODE_ENV' -EnvPath $serverEnvPath
+    $lanRequested = ($null -ne $nodeEnvEntry) -and ($nodeEnvEntry.Value -ceq 'production')
+    $lanSource = if ($lanRequested) { "NODE_ENV=$($nodeEnvEntry.Value) from $($nodeEnvEntry.Source)" } else { $null }
 }
+$certDir = Join-Path $runDir 'certs'
+$certsPresent = (Test-Path -LiteralPath (Join-Path $certDir 'lan-cert.pem') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $certDir 'lan-key.pem') -PathType Leaf)
+$lanHttps = $lanRequested -and $certsPresent
 # #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
 # from server/.env, VITE_PORT from Vite's env-file chain — a port-slot worktree
 # moves them), falling back to 8080 / 8443 / 5173. Same reader stop-app.ps1 sweeps by.
 $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot -LanHttps $lanHttps
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
+if ($lanRequested -and -not $certsPresent) {
+    Write-Status "[WARN] LAN HTTPS requested ($lanSource) but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort (loopback only); phones and tablets cannot reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
+}
 # vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
 # env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over
 # https when VITE_HTTPS=1 reaches it. If that is not the port and scheme the
@@ -81,7 +98,7 @@ $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.
     $env:VITE_HTTPS = "1"
-    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
+    Write-Status "[LAN] $lanSource — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
 }
 
 # --- Service definitions --------------------------------------------------
