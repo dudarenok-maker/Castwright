@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
 import { chapterChunkBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
-import { countCyrillic } from './token-budget.js';
+import { countCyrillic, outputAwareBodyCharCap } from './token-budget.js';
 import { countCjkChars } from '../util/cjk.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { resolveCapacity, TODAY_LOCAL_CAPACITY, type EngineCapacity } from './capacity.js';
@@ -267,8 +267,12 @@ describe('chapter chunk budget at a below-ceiling num_ctx (#3084 review finding)
     const numCtx = 8192;
     // chapterChunkBudget delegates to resolveStage1ChunkCharBudget for local engines,
     // so it has the same formula:
-    // max(2000, min(configured, floor(numCtx × localInputFraction × 2 chars/token))).
-    const expected = Math.max(2000, Math.min(configured, Math.floor(numCtx * fraction * 2)));
+    // max(2000, min(configured, floor(numCtx × localInputFraction × 2 chars/token))),
+    // then capped by the output-aware body cap on a window under 32768 (#5625).
+    const expected = Math.min(
+      Math.max(2000, Math.min(configured, Math.floor(numCtx * fraction * 2))),
+      outputAwareBodyCharCap(numCtx) as number,
+    );
 
     const capacity = TODAY_LOCAL_CAPACITY(numCtx);
     const actual = chapterChunkBudget(capacity);

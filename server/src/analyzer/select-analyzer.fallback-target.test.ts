@@ -4,7 +4,7 @@ import { OllamaAnalyzer } from './ollama.js';
 import { GeminiAnalyzer } from './gemini.js';
 import { OpenAIAnalyzer } from './openai.js';
 import { resolveCapacity } from './capacity.js';
-import { chapterChunkBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
+import { chapterChunkBudget, chunkSentencesByBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
 import { resolveStage1ChunkCharBudget, runStage1ChapterChunked } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget, runStage2ChapterChunked } from './stage2-chunk.js';
 import { outputAwareBodyCharCap } from './token-budget.js';
@@ -268,10 +268,25 @@ describe('targetInputGuard output reserve (#5625)', () => {
     expect(() => guard('escalation', a(cap + 1), a(cap + 1))).not.toThrow(TargetInputOverBudgetError);
     expect(() => guard('script-review', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
     for (const pass of ['emotion', 'stage3'] as const) {
-      /* The old budget admitted this body; the reserve is what refuses it. */
-      expect(chapterChunkBudget(capacity, 0, a(cap + 1), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS)).toBeGreaterThanOrEqual(cap + 1);
+      /* A raw body past the cap (no route chunker would send it) is refused; the chunker's own budget is the cap. */
+      expect(chapterChunkBudget(capacity, 0, a(cap + 1), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS)).toBe(cap);
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow(AnalyzerTargetInputTooLargeError);
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow('(context 16384 tokens)');
+    }
+  });
+
+  it('emotion and stage3 route chunks sized for the 16384 target pass the guard (nothing splits them after a refusal)', () => {
+    const { capacity, guard, cap } = small();
+    const sentences = Array.from({ length: 150 }, (_, id) => ({ id, characterId: 'c', text: `Sentence ${id} ${'word '.repeat(18)}`.trim() }));
+    const serialize = (s: (typeof sentences)[number]) => JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text });
+    /* As annotate-emotion.ts / instruct-annotation.ts size them: the budget the route computes on the target's capacity. */
+    const charBudget = chapterChunkBudget(capacity, 0, sentences.map((s) => s.text).join(' '), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS);
+    expect(charBudget).toBeLessThanOrEqual(cap);
+    const chunks = chunkSentencesByBudget(sentences, { charBudget, overlap: 0, serialize });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      const body = chunk.core.map(serialize).join('');
+      for (const pass of ['emotion', 'stage3'] as const) expect(() => guard(pass, body, body)).not.toThrow();
     }
   });
 

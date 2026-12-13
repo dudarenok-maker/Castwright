@@ -19,7 +19,7 @@
 
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { configValue } from '../config/resolver.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
+import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 
 export interface SentenceChunk<S> {
@@ -135,7 +135,12 @@ export function chapterChunkBudget(
   reservedTokens = 0,
 ): number {
   if (capacity.family === 'context') {
-    const contextBudget = resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined });
+    /* #5625 — the output-heavy answer runs to about 3x its body's tokens, so a small window caps the body
+       further; the fallback guard applies the same cap, so a chunk sized here always passes it. */
+    const contextBudget = Math.min(
+      resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined }),
+      outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER,
+    );
     if (capacity.perRequestInputCap === undefined) return contextBudget;
     return Math.min(contextBudget, cloudBodyCharBudgetForCap(capacity.perRequestInputCap, sampleText, reservedChars, reservedTokens));
   }
