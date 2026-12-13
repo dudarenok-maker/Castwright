@@ -16,6 +16,7 @@ import {
   runStage1ChapterChunked,
   resolveStage1ChunkCharBudget,
   stage1WindowTooSmallForPrompt,
+  stage1WindowShortfall,
   stage1CastTrimmed,
   trimStage1CastToFit,
   STAGE1_CLAMPED_FIXED_PROMPT_TOKENS,
@@ -467,7 +468,9 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     resolveStage1ChunkCharBudget(capacity);
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1][0])).toContain('smaller than the stage-1 prompt');
-    expect(String(warn.mock.calls[1][0])).toContain(`(~${STAGE1_CLOUD_RESERVED_TOKENS} tokens)`);
+    // Stage 1 prints the figure its own check used (fixed prompt + minimum section + answer room), not the 7000 sizing constant.
+    expect(String(warn.mock.calls[1][0])).toContain(`(~${stage1WindowShortfall(capacity)!.neededTokens} tokens`);
+    expect(String(warn.mock.calls[1][0])).not.toContain(`~${STAGE1_CLOUD_RESERVED_TOKENS} tokens`);
     chapterChunkBudget(capacity, 0, '', OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, false);
     resolveStage1ChunkCharBudget(capacity);
     expect(warn).toHaveBeenCalledTimes(2);

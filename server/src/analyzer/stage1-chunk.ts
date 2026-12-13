@@ -105,9 +105,15 @@ export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
 
 /* Room kept for the model's answer on a clamped window, on top of the request. Measured, not assumed: the one
    recorded stage-1 reply, docs/testing/onbox-gemini-rerun-results/E112/gemma-stage1-ch2-raw-reply.json (gemma, one
-   chapter, 6 characters with 2+ verbatim quotes each), is 4103 chars = ~1026 tokens; rounded up to 1100. The reply
-   grows with the speakers a section holds, not with its body length, so #5625's 3x-of-body rule does not apply. A
-   reply that still overruns ends as a truncation, which the stage-1 re-split catches. */
+   chapter, 6 characters with 2+ verbatim quotes each), is 4103 chars = ~1026 tokens; rounded up to 1100. That is ONE
+   English reply from the cloud gemma-4-31b-it model, priced at the Latin rate: no real-tokenizer figure exists for
+   the small local models (gemma2, phi3), so it is a measured floor, not a bound. The reply grows with the speakers a
+   section holds, not with its body length, so #5625's 3x-of-body rule does not apply. A reply that still overruns
+   ends as a truncation, which the stage-1 re-split catches.
+
+   The estimator's flat +1000 "tokenisation surprises" margin is NOT kept as headroom any more: with the fixed prompt
+   measured net of it (above) and this reserve explicit, it is spent as the answer reserve, so a clamped request has
+   about est + 100 tokens of slack, not est + 500. */
 export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
 
 /* Chars of section the served window leaves after the fixed prompt AND what the cast lists render, at the
@@ -288,7 +294,7 @@ export function stage1CastTrimmed<P extends Stage1SeriesPriorEntry = Stage1Serie
 }
 
 /* #5801 — true when the served (clamped) window cannot hold the pass's fixed prompt plus a useful (floor) section
-   even with no cast lists at all: Ollama will truncate the prompt. Stage 1 (no `fixedPromptTokens`) decides with the
+   even with no cast lists at all (Ollama truncates the prompt, or, for stage 1, leaves the answer too little room). Stage 1 (no `fixedPromptTokens`) decides with the
    trim's own sum — fixed prompt + the floor section at the densest script in `body` + the answer reserve — so a
    Japanese chapter at 8192 is "too small" instead of being trimmed to nothing under a message that claims a fit. The
    other passes pass their own fixed prompt and keep the plain 2-chars/token room check. Shared by the log below and
@@ -298,11 +304,25 @@ export function stage1WindowTooSmallForPrompt(
   fixedPromptTokens?: number,
   body = '',
 ): boolean {
-  if (capacity?.clampedFromNative !== true) return false;
+  return stage1WindowShortfall(capacity, fixedPromptTokens, body) !== null;
+}
+
+/* What the too-small check above found, or null when the window is big enough: the tokens its own sum needed and
+   whether the INPUT (fixed prompt + minimum section) is what does not fit. When only the answer room is short, the
+   prompt is not truncated: a cut-short answer ends as a truncation the stage-1 re-split catches. */
+export function stage1WindowShortfall(
+  capacity: EngineCapacity | undefined,
+  fixedPromptTokens?: number,
+  body = '',
+): { neededTokens: number; promptTruncated: boolean } | null {
+  if (capacity?.clampedFromNative !== true) return null;
   if (fixedPromptTokens === undefined) {
-    return STAGE1_CLAMPED_FIXED_PROMPT_TOKENS + floorSectionTokens(body) + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS > capacity.contextTokens;
+    const input = STAGE1_CLAMPED_FIXED_PROMPT_TOKENS + floorSectionTokens(body);
+    const neededTokens = Math.ceil(input + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS);
+    return neededTokens > capacity.contextTokens ? { neededTokens, promptTruncated: input > capacity.contextTokens } : null;
   }
-  return clampedSectionRoomChars(capacity.contextTokens, 0, fixedPromptTokens) < STAGE1_CLAMPED_MIN_SECTION_CHARS;
+  if (clampedSectionRoomChars(capacity.contextTokens, 0, fixedPromptTokens) >= STAGE1_CLAMPED_MIN_SECTION_CHARS) return null;
+  return { neededTokens: fixedPromptTokens, promptTruncated: true };
 }
 
 const warnedTooSmall = new Set<string>();
@@ -394,10 +414,21 @@ export function resolveStage1ChunkCharBudget(
           );
     contextBudget = Math.min(contextBudget, Math.max(STAGE1_CLAMPED_MIN_SECTION_CHARS, Math.floor(roomChars)));
     const tag = capacity.clampedModel ?? 'unknown';
-    if (stage1WindowTooSmallForPrompt(capacity, options.fixedPromptTokens, body)) {
+    const shortfall = stage1WindowShortfall(capacity, options.fixedPromptTokens, body);
+    if (shortfall && options.fixedPromptTokens !== undefined) {
       warnOnce(
         `${tag}|${pass}|small`,
         `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${fixedPromptTokens} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+      );
+    } else if (shortfall?.promptTruncated) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${shortfall.neededTokens} tokens: the fixed prompt, a minimum section and room for the answer); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+      );
+    } else if (shortfall) {
+      warnOnce(
+        `${tag}|${pass}|small`,
+        `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window; the ${pass} prompt fits, but the window needs ~${shortfall.neededTokens} tokens (the fixed prompt, a minimum section and room for the answer), so the model's answer may be cut short and the section re-split. Use a model with a larger context.`,
       );
     } else if (sent.length < runningRoster.length || trimmed.seriesPrior.length < (options.seriesPrior?.length ?? 0)) {
       const prior = options.seriesPrior?.length ? ` and ${trimmed.seriesPrior.length} of the ${options.seriesPrior.length} series characters` : '';

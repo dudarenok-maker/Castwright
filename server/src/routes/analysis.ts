@@ -11,7 +11,7 @@ import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
 import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
-import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowTooSmallForPrompt, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
+import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
 import {
@@ -3182,6 +3182,8 @@ export function buildStage1ChapterInbox(
   runningRoster: CharacterOutput[],
   seriesPrior: SeriesPriorCharacter[] = [],
   author = '',
+  /* #5801 — roster characters a small served window left out; when it left out all of them, the empty list is not "first chapter". */
+  omittedRosterCount = 0,
 ): string {
   /* Compact roster format — only the identity fields the model needs to
      reuse ids verbatim. Skipping evidence/tone/description keeps each
@@ -3193,7 +3195,9 @@ export function buildStage1ChapterInbox(
   );
   const rosterBlock =
     runningRoster.length === 0
-      ? '_No characters detected yet — this is the first chapter being processed. Use kebab-case ids that will be stable across the rest of the book._'
+      ? omittedRosterCount > 0
+        ? '_Earlier chapters have already introduced characters, but none are listed here: they were omitted to fit this model\'s context window. Do not assume a speaker is new because it is not listed. Use kebab-case ids that will be stable across the rest of the book._'
+        : '_No characters detected yet — this is the first chapter being processed. Use kebab-case ids that will be stable across the rest of the book._'
       : `\`\`\`json\n${rosterJson}\n\`\`\``;
 
   /* Series-cast prior (C2). Rendered only when sibling books exist so
@@ -6452,17 +6456,21 @@ const NONSTORY_OVERFLOW_WARNING_CODE = 'analyzer-reasoning-overflow-nonstory';
    only with the running roster trimmed. The run proceeds (never a refusal); this surfaces it. Sent once per
    model per run. */
 const CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE = 'context-window-too-small';
-function contextWindowTooSmallWarningMessage(model: string, contextTokens: number): string {
-  return `The model ${model} serves a ${contextTokens}-token context window, smaller than Castwright's analysis prompt, so its prompts will be cut short and the analysis is likely to fail. Use a model with a larger context window.`;
+export function contextWindowTooSmallWarningMessage(model: string, contextTokens: number, promptTruncated: boolean): string {
+  return promptTruncated
+    ? `The model ${model} serves a ${contextTokens}-token context window, smaller than Castwright's analysis prompt, so its prompts will be cut short and the analysis is likely to fail. Use a model with a larger context window.`
+    : `The model ${model} serves a ${contextTokens}-token context window. Castwright's analysis prompt fits, but there is too little room left for the model's answer, so answers may be cut short and re-split, and the analysis may be slow or fail. Use a model with a larger context window.`;
 }
-function contextWindowCastTrimmedWarningMessage(
+export function contextWindowCastTrimmedWarningMessage(
   model: string,
   contextTokens: number,
   sent: { roster: number; seriesPrior: number },
   total: { roster: number; seriesPrior: number },
 ): string {
-  const series = total.seriesPrior > 0 ? ` and ${sent.seriesPrior} of ${total.seriesPrior} characters from earlier books in the series` : '';
-  return `The model ${model} serves a ${contextTokens}-token context window, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried ${sent.roster} of ${total.roster} characters from this book${series}, the most frequent and most recent first; later chapters may carry fewer as the cast grows. On a small model, some characters may not be linked to their earlier names. Use a model with a larger context window to send every character.`;
+  const parts: string[] = [];
+  if (total.roster > 0) parts.push(`${sent.roster} of ${total.roster} characters from this book (the most frequent and most recent first)`);
+  if (total.seriesPrior > 0) parts.push(`${sent.seriesPrior} of ${total.seriesPrior} characters from earlier books in the series (the ones seen in the most books first)`);
+  return `The model ${model} serves a ${contextTokens}-token context window, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried ${parts.join(' and ')}; later chapters may carry fewer as the cast grows. On a small model, some characters may not be linked to their earlier names. Use a model with a larger context window to send every character.`;
 }
 /* Where each roster character was first introduced, and where this chapter sits, so the trim's "recent" means
    introduced by the chapter being analysed (a Retry of chapter 5 must not keep chapter-60 newcomers). */
@@ -6502,8 +6510,9 @@ function warnIfWindowTooSmall(
   if (sel.engine !== 'local' || warned.has(sel.model)) return;
   const capacity = resolveCapacity({ engine: sel.engine, model: sel.model });
   let message: string;
-  if (stage1WindowTooSmallForPrompt(capacity, undefined, body)) {
-    message = contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens);
+  const shortfall = stage1WindowShortfall(capacity, undefined, body);
+  if (shortfall) {
+    message = contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens, shortfall.promptTruncated);
   } else if (stage1CastTrimmed(capacity, roster, body, cast)) {
     const sent = trimStage1CastToFit(capacity, roster, body, cast);
     message = contextWindowCastTrimmedWarningMessage(
@@ -7586,25 +7595,22 @@ async function runMainAnalyzerJobBody(
                       );
                       sendCastLiveTick();
                     },
-                    callForBody: (subBody) =>
-                      analyzer.runStage1Chapter(
+                    callForBody: (subBody) => {
+                      const fullRoster = Array.from(rebuildRoster().values());
+                      const sent = sendCast(
+                        resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                        fullRoster,
+                        ch.body,
+                        seriesPrior,
+                        stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
+                      );
+                      return analyzer.runStage1Chapter(
                         manuscriptId,
                         ch.id,
-                        buildStage1ChapterInbox(
-                          manuscriptId,
-                          recordRef.title,
-                          { ...ch, body: subBody },
-                          ...sendCast(
-                            resolveCapacity({ engine: activeEngine, model: activeModelId }),
-                            Array.from(rebuildRoster().values()),
-                            ch.body,
-                            seriesPrior,
-                            stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
-                          ),
-                          bookAuthor,
-                        ),
+                        buildStage1ChapterInbox(manuscriptId, recordRef.title, { ...ch, body: subBody }, sent[0], sent[1], bookAuthor, fullRoster.length - sent[0].length),
                         { ...castCall, inputBody: subBody },
-                      ),
+                      );
+                    },
                   }).then((r) => ({ characters: r.characters }));
                 },
               }),
@@ -10810,26 +10816,23 @@ async function runSubsetAnalyzerJobBody(
                         sec.total
                       } (${sec.chars.toLocaleString()} chars) to fit the model context…`,
                     ),
-                  callForBody: (subBody) =>
-                    analyzer.runStage1Chapter(
+                  callForBody: (subBody) => {
+                    const fullRoster = Array.from(rebuildRoster().values());
+                    /* #5801 — only the part of the roster and series prior a small served window can carry. */
+                    const sent = sendCast(
+                      resolveCapacity({ engine: subsetEngine, model: subsetModelId }),
+                      fullRoster,
+                      ch.body,
+                      subsetSeriesPrior,
+                      stage1RecencyFor(record.chapterHints, chapterCast, ch.id),
+                    );
+                    return analyzer.runStage1Chapter(
                       manuscriptId,
                       ch.id,
-                      buildStage1ChapterInbox(
-                        manuscriptId,
-                        record.title,
-                        { ...ch, body: subBody },
-                        /* #5801 — only the part of the roster and series prior a small served window can carry. */
-                        ...sendCast(
-                          resolveCapacity({ engine: subsetEngine, model: subsetModelId }),
-                          Array.from(rebuildRoster().values()),
-                          ch.body,
-                          subsetSeriesPrior,
-                          stage1RecencyFor(record.chapterHints, chapterCast, ch.id),
-                        ),
-                        bookAuthor,
-                      ),
+                      buildStage1ChapterInbox(manuscriptId, record.title, { ...ch, body: subBody }, sent[0], sent[1], bookAuthor, fullRoster.length - sent[0].length),
                       { ...stage1Call, inputBody: subBody },
-                    ),
+                    );
+                  },
                 }).then((r) => ({ characters: r.characters }));
               },
             }),

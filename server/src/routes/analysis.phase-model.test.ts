@@ -11,7 +11,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
-import { buildNonStoryClassifier, combineAnalysisEngines, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
+import { buildNonStoryClassifier, buildStage1ChapterInbox, combineAnalysisEngines, contextWindowCastTrimmedWarningMessage, contextWindowTooSmallWarningMessage, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
 import type { Analyzer, AnalyzerSelection, StageCall } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -2353,6 +2353,101 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
     } finally {
       seriesScanRecords.value = [];
       await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+});
+
+/* #5801 pass 4 — the warning texts and the empty-roster line say what is true. */
+describe('#5801 pass 4 — warning and inbox wording', () => {
+  it('the too-small toast claims truncation only when the prompt itself does not fit', () => {
+    const truncated = contextWindowTooSmallWarningMessage('phi3:3.8b-mini-4k', 4096, true);
+    expect(truncated).toContain('prompts will be cut short');
+    const answerOnly = contextWindowTooSmallWarningMessage('gemma2:2b', 8192, false);
+    expect(answerOnly).toContain('8192');
+    expect(answerOnly).toContain('answer');
+    expect(answerOnly).not.toContain('prompts will be cut short');
+  });
+
+  it('the trimmed toast ranks the series list by prior books, and never reads "0 of 0 characters from this book"', () => {
+    const first = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 0, seriesPrior: 7 }, { roster: 0, seriesPrior: 40 });
+    expect(first).not.toContain('0 of 0');
+    expect(first).not.toContain('from this book');
+    expect(first).toContain('7 of 40 characters from earlier books in the series');
+    expect(first).toContain('most books');
+    const both = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 11, seriesPrior: 0 }, { roster: 20, seriesPrior: 40 });
+    expect(both).toContain('11 of 20 characters from this book (the most frequent and most recent first)');
+    expect(both).toContain('0 of 40 characters from earlier books in the series (the ones seen in the most books first)');
+    const rosterOnly = contextWindowCastTrimmedWarningMessage('m', 8192, { roster: 11, seriesPrior: 0 }, { roster: 20, seriesPrior: 0 });
+    expect(rosterOnly).not.toContain('series');
+  });
+
+  it('an inbox whose roster was all trimmed away does not say it is the first chapter', () => {
+    const chapter = { id: 3, title: 'Three', body: 'text' };
+    expect(buildStage1ChapterInbox('m', 'T', chapter, [], [], 'A')).toContain('first chapter being processed');
+    const trimmed = buildStage1ChapterInbox('m', 'T', chapter, [], [], 'A', 12);
+    expect(trimmed).not.toContain('first chapter being processed');
+    expect(trimmed).toContain('omitted');
+    expect(trimmed).toContain('Do not assume');
+  });
+
+  it('subset job: 4096 drops the whole roster, and the sent prompt says characters were omitted, not that this is the first chapter', async () => {
+    const orig = await (async () => {
+      const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+      _resetOllamaNativeContextForTest();
+      _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+      const o = process.env.STAGE2_COVERAGE_RETRIES;
+      process.env.STAGE2_COVERAGE_RETRIES = '0';
+      return o;
+    })();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+      return new Response(JSON.stringify({ model_info: { 'phi3.context_length': 4096 } }), { status: 200 });
+    }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-omitted-subset-${Date.now()}`;
+    const body = 'The lamp guttered and the room went quiet. '.repeat(20);
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: body.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: body + '\n\n' + body,
+      chapterHints: [{ id: 1, title: 'One', body }, { id: 2, title: 'Two', body }] as unknown as ChapterHint[],
+    });
+    const record = (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: [{ id: 'earlier-one', name: 'Earlier One', role: 'supporting', color: 'unset' }] },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+      engine: 'local',
+      model: 'phi3:3.8b-mini-4k',
+      fallbackModel: null,
+      fallbackEngine: null,
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      expect(prompts[0]).not.toContain('"id": "earlier-one"'); // the whole roster was trimmed away
+      expect(prompts[0]).not.toContain('first chapter being processed');
+      expect(prompts[0]).toContain('omitted');
+    } finally {
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+      process.env.STAGE2_COVERAGE_RETRIES = orig;
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      _resetUserSettingsCache();
+      const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+      _resetOllamaNativeContextForTest();
     }
   }, 60_000);
 });

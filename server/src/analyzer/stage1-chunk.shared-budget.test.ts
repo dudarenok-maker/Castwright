@@ -13,6 +13,7 @@ import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import {
   resolveStage1ChunkCharBudget,
   stage1WindowTooSmallForPrompt,
+  stage1WindowShortfall,
   stage1CastTrimmed,
   trimStage1CastToFit,
   renderSeriesPriorBlock,
@@ -187,8 +188,40 @@ describe('#5801 pass 3 — CJK and mixed scripts', () => {
     expect(stage1WindowTooSmallForPrompt(capacity, undefined, 'a'.repeat(60000))).toBe(false);
     resolveStage1ChunkCharBudget(capacity, body, ruRoster(40));
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('smaller than the stage-1 prompt');
     expect(String(warn.mock.calls[0][0])).not.toContain('so it fits');
+  });
+
+  /* The input fits (5900 + the densest 2000-char section), only the answer room is short: the log prints the figure the
+     check used and does not claim the prompt is truncated. */
+  it('a window that fits the input but not the answer says so, with the real figure, and never claims truncation', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const body = 'あ'.repeat(60000);
+    const shortfall = stage1WindowShortfall(capacity, undefined, body)!;
+    expect(shortfall.promptTruncated).toBe(false);
+    expect(shortfall.neededTokens).toBeGreaterThan(8192);
+    expect(stage1WindowTooSmallForPrompt(capacity, undefined, body)).toBe(true);
+    resolveStage1ChunkCharBudget(capacity, body, []);
+    const text = String(warn.mock.calls[0][0]);
+    expect(text).toContain(`~${shortfall.neededTokens} tokens`);
+    expect(text).not.toContain('7000');
+    expect(text).not.toContain('truncate');
+    expect(text).toContain('answer');
+  });
+
+  it('a window smaller than the input itself says the prompt is truncated, with the real figure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('phi3:3.8b-mini-4k', 4096);
+    const capacity = resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' });
+    const shortfall = stage1WindowShortfall(capacity, undefined, 'a'.repeat(60000))!;
+    expect(shortfall.promptTruncated).toBe(true);
+    resolveStage1ChunkCharBudget(capacity, 'a'.repeat(60000), []);
+    const text = String(warn.mock.calls[0][0]);
+    expect(text).toContain('smaller than the stage-1 prompt');
+    expect(text).toContain(`~${shortfall.neededTokens} tokens`);
+    expect(text).toContain('truncate the prompt');
+    expect(stage1WindowShortfall(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }), undefined, 'a'.repeat(60000))).toEqual(shortfall);
   });
 
   /* A Latin chapter with a short Japanese passage: a 2000-char section can hold the whole passage, so the floor is
