@@ -2096,4 +2096,45 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
       await cleanup(manuscriptId, orig);
     }
   }, 60_000);
+
+  it('main job: 8192 with a roster grown by chapter 1 → chapter 2\u2019s prompt carries a trimmed roster and one trimmed-roster warning', async () => {
+    const orig = await setup();
+    // One chapter at a time, so chapter 2 is sized after chapter 1's cast has joined the roster.
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768, 'analyzer.ollama.concurrency': 1 } });
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-trimmed-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const prompts: Array<{ chapterId: number; prompt: string }> = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor('phi3:3.8b-mini-4k'),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
+          prompts.push({ chapterId, prompt: p });
+          return {
+            characters: Array.from({ length: 70 }, (_, i) => ({ id: `side-character-${chapterId}-${i}`, name: `Firstname Lastname ${chapterId} ${i}`, role: 'supporting', color: 'unset' })),
+            chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }],
+          } as unknown as Stage1ChapterOutput;
+        },
+      },
+    };
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selection, { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const second = prompts.filter((p) => p.chapterId === 2);
+      expect(second.length).toBeGreaterThan(0);
+      const sent = (second[0].prompt.match(/"id":/g) ?? []).length;
+      expect(sent).toBeGreaterThan(0);
+      expect(sent).toBeLessThan(70);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('trimmed to fit');
+      expect(warnings[0].message).toContain(`${sent} of 70`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
 });

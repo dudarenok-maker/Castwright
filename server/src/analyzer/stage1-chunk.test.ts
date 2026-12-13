@@ -363,8 +363,9 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await warm('gemma2:2b', 8192);
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-    // A roster of 0 fits: no trimming, no log.
+    // A roster of 0, or of a character or two, fits: no trimming, no log.
     expect(resolveStage1ChunkCharBudget(capacity, '', [])).toBe(2096);
+    expect(resolveStage1ChunkCharBudget(capacity, 'a'.repeat(60000), rosterOf(2, scripts[0][3]))).toBeGreaterThanOrEqual(2000);
     expect(warn).not.toHaveBeenCalled();
     const sizes = [5, 20, 80, 400].map((n) => resolveStage1ChunkCharBudget(capacity, '', rosterOf(n, scripts[1][3])));
     for (const size of sizes) expect(size).toBe(2000);
@@ -381,20 +382,21 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     await warm('gemma2:2b', 8192);
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
     const quote = (i: number) => ({ quote: `q${i}`, chapterId: 1 }) as never;
-    // 60 characters introduced in order; the 10th is by far the most frequent (many evidence quotes), the
-    // 3rd has the next most; the last (59th) is the most recently introduced.
+    // 60 characters introduced in order. All but the last carry evidence, more for the earlier ones, so the
+    // last (59th, the most recently introduced) has none: it can only stay for being recent. The first is the
+    // most frequent and the 30th is neither frequent enough nor recent.
     const roster: CharacterOutput[] = rosterOf(60, scripts[0][3]).map((c, i) => ({
       ...c,
-      evidence: i === 10 ? Array.from({ length: 30 }, (_, k) => quote(k)) : i === 3 ? Array.from({ length: 20 }, (_, k) => quote(k)) : undefined,
+      evidence: i < 59 ? Array.from({ length: 100 - i }, (_, k) => quote(k)) : undefined,
     }));
     const trimmed = trimStage1RosterToFit(capacity, roster, 'a'.repeat(60000));
-    expect(trimmed.length).toBeGreaterThan(0);
+    expect(trimmed.length).toBeGreaterThan(2);
     expect(trimmed.length).toBeLessThan(roster.length);
     const ids = trimmed.map((c) => c.id);
-    expect(ids).toContain(roster[10].id); // most frequent
-    expect(ids).toContain(roster[3].id); // second most frequent
-    expect(ids).toContain(roster[59].id); // most recent
-    expect(ids).not.toContain(roster[20].id); // neither frequent nor recent
+    expect(ids).toContain(roster[0].id); // most frequent
+    expect(ids).toContain(roster[1].id); // second most frequent
+    expect(ids).toContain(roster[59].id); // most recent, with no evidence at all
+    expect(ids).not.toContain(roster[30].id); // neither frequent nor recent
     expect(ids).toEqual(roster.filter((c) => ids.includes(c.id)).map((c) => c.id)); // roster order kept
     // An unclamped window sends the whole roster untouched.
     expect(trimStage1RosterToFit(TODAY_LOCAL_CAPACITY(32768), roster)).toBe(roster);
