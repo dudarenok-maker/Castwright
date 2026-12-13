@@ -854,7 +854,7 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
                     New-Item -ItemType Directory -Path (Join-Path $root '.run\certs') -Force | Out-Null
                     [System.IO.File]::WriteAllText((Join-Path $root ".run\certs\$cf"), '')
                 }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR', 'NODE_ENV') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
@@ -1119,7 +1119,7 @@ Describe 'start-app.ps1 gets past the port gate for a matching setup (#5785)' {
                 Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
                 if ($ServerEnv) { [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv) }
                 foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR', 'NODE_ENV') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
