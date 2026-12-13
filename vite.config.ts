@@ -119,17 +119,24 @@ function buildManifestPlugin(info: ReturnType<typeof buildInfoRaw>): PluginOptio
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const vitePort = Number(env.VITE_PORT ?? 5173);
-  // VITE_HTTPS=1 is set by both `npm run dev:lan` and start-app.ps1's LAN path,
-  // and it always coincides with the Node server running LAN HTTPS on :8443
-  // (LAN_HTTPS=1). It is the LAN signal Vite actually receives — LAN_HTTPS lives
-  // in server/.env, which loadEnv (root-scoped) never reads — so the proxy
-  // target keys off useHttps, not LAN_HTTPS.
+  // VITE_HTTPS=1 is set by both `npm run dev:lan` and start-app.ps1's LAN path
+  // (LAN_HTTPS=1 in server/.env), and is meant to coincide with the Node server
+  // running LAN HTTPS — but nothing here enforces it: the server binds HTTPS on
+  // LAN_HTTPS_PORT (default 8443) only when LAN_HTTPS=1 and certs exist, and a
+  // stray VITE_HTTPS in a root env file or the shell flips this too. It is the
+  // LAN signal Vite actually receives — LAN_HTTPS lives in server/.env, which
+  // loadEnv (root-scoped) never reads — so the proxy target keys off useHttps,
+  // not LAN_HTTPS. start-app.ps1 checks the proxy's scheme and port against the
+  // server's before reporting READY.
   const useHttps = env.VITE_HTTPS === '1' || process.env.VITE_HTTPS === '1';
-  // In LAN HTTPS dev the server binds HTTPS on :8443, so the dev proxy must
-  // target https://…:8443, not the plain-HTTP :8080 default — otherwise every
-  // /api + /audio call from the Vite frontend hits a dead port. `secure: false`
-  // accepts the local mkcert/LAN cert on the loopback hop. Loopback dev
-  // (no VITE_HTTPS) keeps http://…:8080. VITE_API_PORT/PORT still override.
+  // In LAN HTTPS dev the server binds HTTPS on LAN_HTTPS_PORT (default 8443), so
+  // the dev proxy must target https://…:<that port>, not the plain-HTTP :8080
+  // default — otherwise every /api + /audio call from the Vite frontend hits a
+  // dead port. The 8443 default here only matches an unchanged LAN_HTTPS_PORT:
+  // a custom one needs VITE_API_PORT to match (this file never reads server/.env).
+  // `secure: false` accepts the local mkcert/LAN cert on the loopback hop.
+  // Loopback dev (no VITE_HTTPS) keeps http://…:8080. VITE_API_PORT/PORT still
+  // override.
   const apiPort = Number(env.VITE_API_PORT ?? env.PORT ?? (useHttps ? 8443 : 8080));
   const apiTarget = `${useHttps ? 'https' : 'http'}://localhost:${apiPort}`;
   // ops-20: Tailwind v4 runs through its dedicated Vite plugin rather than the

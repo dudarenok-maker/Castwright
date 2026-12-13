@@ -116,6 +116,15 @@ export function detectOrtOwner(sitePackages) {
     return 'none';
   }
   if (entries.length === 0) return 'none';
+  // Importable core: a post-uninstall venv (the plain dist's RECORD covers the
+  // shared paths) keeps GPU-only files such as the CUDA provider DLL but has
+  // lost __init__.py and the pybind module - nothing importable, so 'none'.
+  if (
+    !existsSync(join(sitePackages, 'onnxruntime', '__init__.py')) ||
+    !entries.some((e) => /^onnxruntime_pybind11_state\./.test(e))
+  ) {
+    return 'none';
+  }
 
   const infoPath = join(capi, 'build_and_package_info.py');
   if (existsSync(infoPath)) {
@@ -461,7 +470,7 @@ export function extraRuntimeSteps(ortPackage) {
  * python. `ortPackage` on the swap variant lets the CLI report which package it
  * actually put in place without re-deriving it (#1844) — a second source of
  * truth there is exactly how the CLI drifted into naming the wrong package.
- * @returns {{action:'skip', reason:string, marker:{action:'delete'}} | {action:'swap', steps:string[][], ortPackage:string, marker:{action:'write'}}}
+ * @returns {{action:'skip', reason:string, marker:{action:'delete'}} | {action:'swap', steps:string[][], destructiveFrom:number, ortPackage:string, marker:{action:'write'}}}
  */
 export function planOrtSwap(profile, platform) {
   const { ortPackage } = installRecipe(profile, platform);
@@ -476,18 +485,30 @@ export function planOrtSwap(profile, platform) {
     action: 'swap',
     ortPackage,
     marker: { action: 'write' },
+    // Index of the first step that can leave the venv WITHOUT a working ORT
+    // (the plain uninstall). A failure before it leaves the old runtime
+    // untouched; a failure at or after it must run `repair` (reinstall the
+    // GPU wheel) before the error is rethrown. See ortRepairSteps.
+    destructiveFrom: 1,
     steps: [
-      // Uninstall BOTH the plain `onnxruntime` the overlay landed AND any cached
-      // `ortPackage` first, so the shared `onnxruntime/` namespace directory is
-      // fully cleared — then `--force-reinstall` lays ortPackage's files fresh.
-      // A plain `install ortPackage` is a NO-OP when ortPackage is already cached
-      // (at a skewed version — e.g. the overlay pulls onnxruntime 1.27.0 but
-      // onnxruntime-gpu 1.26.0 is in pip's cache): pip reports "already
-      // satisfied" and skips, leaving the namespace half-overwritten by the
-      // just-uninstalled onnxruntime → `import onnxruntime` breaks (no
-      // __version__/get_available_providers) and Kokoro silently fails to load.
-      // `--no-deps` keeps the overlay's numpy/protobuf/etc. pins untouched.
-      ['uninstall', '-y', 'onnxruntime', ortPackage],
+      // INSTALL BEFORE UNINSTALL (#5771 review): the GPU wheel is laid first, so
+      // a failure here before pip writes anything (network, resolver) leaves the
+      // venv's existing onnxruntime exactly as it was. A mid-write failure (disk
+      // full, a locked file) is rolled back by pip only when an onnxruntime-gpu
+      // dist is already installed; with none, the shared files can be left
+      // GPU-owned beside the plain dist-info - detectOrtOwner reads 'swap'
+      // there and ensureOrtMarker refuses to certify it ('clobbered'); the
+      // next swap re-lays it. The
+      // plain `onnxruntime` and `onnxruntime-gpu` dists share the `onnxruntime/`
+      // import package, so the plain uninstall below deletes the files it
+      // recorded - which by now are the GPU wheel's - and the SAME
+      // `--force-reinstall --no-deps` install runs again to lay them back.
+      // `--force-reinstall` also defeats the "already satisfied at a skewed
+      // cached version" no-op a plain install hits (overlay pulls 1.27.0, cached
+      // onnxruntime-gpu is 1.26.0). `--no-deps` keeps the overlay's
+      // numpy/protobuf/etc. pins untouched.
+      ['install', '--force-reinstall', '--no-deps', constrainForInstall(ortPackage)],
+      ['uninstall', '-y', 'onnxruntime'],
       ['install', '--force-reinstall', '--no-deps', constrainForInstall(ortPackage)],
       // #2600: land the GPU runtime's own cuDNN dependency, which --no-deps
       // above deliberately never installs (see extraRuntimeSteps). A no-op for
@@ -495,6 +516,19 @@ export function planOrtSwap(profile, platform) {
       ...extraRuntimeSteps(ortPackage),
     ],
   };
+}
+
+/**
+ * Pip steps that put a working ORT back after a swap step at or past
+ * `plan.destructiveFrom` failed (the plain uninstall may already have deleted
+ * the shared `onnxruntime/` files). Empty when the failing step index is
+ * before that point - nothing was touched - or for a skip plan. Callers run
+ * these best-effort and then rethrow the ORIGINAL error. Pure - no I/O.
+ * @returns {string[][]}
+ */
+export function ortRepairSteps(plan, failedStepIndex) {
+  if (plan?.action !== 'swap' || failedStepIndex < plan.destructiveFrom) return [];
+  return [['install', '--force-reinstall', '--no-deps', constrainForInstall(plan.ortPackage)]];
 }
 
 /** Delete our marker. Safe on every plan and every venv shape — the failure
@@ -599,6 +633,35 @@ function ortMarkerVersion(sitePackages) {
   return null;
 }
 
+/** Run a swap plan's pip steps with `python`; returns 0 on success, else the
+ *  failing step's exit code - AFTER deleting the marker and running the repair
+ *  steps (best-effort, their exit codes ignored: the ORIGINAL code is what the
+ *  caller needs). `spawn` is injectable so the loop is testable without pip. */
+export function runOrtSwapSteps(python, venvDir, plan, spawn = spawnSync) {
+  // Delete FIRST, before the first pip call: a stale marker present when the
+  // uninstall step below runs would make pip resolve `onnxruntime` against
+  // TWO same-name dist-infos (ours + the real one) and can no-op the
+  // uninstall, leaving the real plain distribution in place. Mirrors
+  // bootstrap-venv.mjs's installForProfile and apply.ts's pipInstall.
+  applyOrtMarkerDelete(venvDir, plan);
+  for (const [i, step] of plan.steps.entries()) {
+    process.stdout.write(`[install-ort] pip ${step.join(' ')}\n`);
+    const code = spawn(python, ['-m', 'pip', ...step], { stdio: 'inherit', windowsHide: true }).status ?? 1;
+    if (code !== 0) {
+      process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
+      applyOrtMarkerDelete(venvDir, plan);
+      // Past the plain uninstall the venv may have no ORT at all - best-effort
+      // put the GPU wheel back so the old release still runs.
+      for (const fix of ortRepairSteps(plan, i)) {
+        process.stdout.write(`[install-ort] repair: pip ${fix.join(' ')}\n`);
+        spawn(python, ['-m', 'pip', ...fix], { stdio: 'inherit', windowsHide: true });
+      }
+      return code;
+    }
+  }
+  return 0;
+}
+
 // See scripts/lib/is-main-module.mjs — an un-realpathed comparison misses
 // whenever the invocation path crosses a symlink/junction (#2291).
 if (isDirectlyInvoked(import.meta.url)) {
@@ -619,22 +682,8 @@ if (isDirectlyInvoked(import.meta.url)) {
     applyOrtMarkerDelete(venvDir, plan);
     process.exit(0);
   }
-  // Delete FIRST, before the first pip call: a stale marker present when the
-  // uninstall step below runs would make pip resolve `onnxruntime` against
-  // TWO same-name dist-infos (ours + the real one) and can no-op the
-  // uninstall, leaving the real plain distribution in place. Mirrors
-  // bootstrap-venv.mjs's installForProfile and apply.ts's pipInstall.
-  applyOrtMarkerDelete(venvDir, plan);
-  for (const step of plan.steps) {
-    process.stdout.write(`[install-ort] pip ${step.join(' ')}\n`);
-    const code =
-      spawnSync(python, ['-m', 'pip', ...step], { stdio: 'inherit', windowsHide: true }).status ?? 1;
-    if (code !== 0) {
-      process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
-      applyOrtMarkerDelete(venvDir, plan);
-      process.exit(code);
-    }
-  }
+  const code = runOrtSwapSteps(python, venvDir, plan);
+  if (code !== 0) process.exit(code);
   applyOrtMarkerWrite(venvDir, plan);
   process.stdout.write(`[install-ort] ${plan.ortPackage} in place.\n`);
   process.exit(0);

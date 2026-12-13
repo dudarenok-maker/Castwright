@@ -59,11 +59,13 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     // overlay next (pulls plain onnxruntime via kokoro-onnx), then the GPU swap —
     // so onnxruntime-gpu unambiguously owns the shared onnxruntime/ namespace.
     expect(joined[1]).toMatch(/install -r .*nvidia-cuda\.txt/);
-    expect(joined[2]).toBe('uninstall -y onnxruntime onnxruntime-gpu');
+    // INSTALL BEFORE UNINSTALL (#5771): GPU wheel first, then the plain uninstall, then the same install again.
+    expect(joined[2]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
     // side-28: the install step now carries an explicit version constraint (see
     // install-ort.mjs's ONNXRUNTIME_GPU_CONSTRAINT) so the runtime isn't whatever
     // happened to be latest on PyPI on install date.
-    expect(joined[3]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
+    expect(joined[3]).toBe('uninstall -y onnxruntime');
+    expect(joined[4]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
     // #2600: a final, separate cuDNN(+cublas+cufft+cuda-runtime) install —
     // deliberately WITHOUT --no-deps (see install-ort.mjs's extraRuntimeSteps)
     // so onnxruntime-gpu's CUDAExecutionProvider can actually construct an
@@ -77,10 +79,10 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     // 2026-08-31 (register row A28, discharged/on-box confirmed) — see
     // install-ort.mjs's own comment on NVIDIA_CUDNN_CONSTRAINT for the real
     // torch-breaking regression an unpinned `~=9.0` caused on real hardware.
-    expect(joined[4]).toBe(
+    expect(joined[5]).toBe(
       'install nvidia-cudnn-cu12~=9.19.0 nvidia-cublas-cu12~=12.8.0 nvidia-cufft-cu12~=11.3.3 nvidia-cuda-runtime-cu12~=12.8.0',
     );
-    expect(pip.calls).toHaveLength(5);
+    expect(pip.calls).toHaveLength(6);
   });
 
   it('nvidia: a failed ORT swap is fatal (no silent CPU-only Kokoro)', () => {
