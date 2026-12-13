@@ -27,6 +27,8 @@ import {
   buildM4b,
   buildConcatList,
   escapeConcatSingleQuotes,
+  escapeFfmetadata,
+  escapeFfmetadataLine,
   ExportIncompleteError,
   probeDurationSec,
 } from './build-m4b.js';
@@ -221,6 +223,26 @@ function findAtom(
   return null;
 }
 
+describe('FFMETADATA line-break escaping (#5854)', () => {
+  it('escapes a multi-line value as backslash + a real newline, never backslash + n', () => {
+    expect(escapeFfmetadata('Para one.\nPara two.')).toBe('Para one.\\\nPara two.');
+    expect(escapeFfmetadata('a\r\nb')).toBe('a\\\nb');
+  });
+
+  it('still escapes the control characters in a multi-line value', () => {
+    expect(escapeFfmetadata('a=b;c#d\\e')).toBe('a\\=b\\;c\\#d\\\\e');
+  });
+
+  it('folds a line break and its surrounding whitespace in a single-line value into one space', () => {
+    expect(escapeFfmetadataLine('The\nTide')).toBe('The Tide');
+    expect(escapeFfmetadataLine('The \r\n\r\n  Tide')).toBe('The Tide');
+  });
+
+  it('still escapes the control characters in a single-line value', () => {
+    expect(escapeFfmetadataLine('a=b;c#d\\e')).toBe('a\\=b\\;c\\#d\\\\e');
+  });
+});
+
 /* Pure string-logic tests — no ffmpeg/ffprobe required. Locks down the
    ffmpeg concat-demuxer escaping behaviour across the #2764 refactor that
    split it out of a nested template literal (see spawn-windows-hide.test.ts
@@ -356,6 +378,32 @@ describeIfTools('buildM4b', () => {
 
     const sumChapters = probe.chapters.reduce((acc, c) => acc + (c.end - c.start), 0);
     expect(sumChapters).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('reads a chapter title with a line break back as one line, not with a literal n (#5854)', async () => {
+    const base = makeState();
+    const titledPath = join(tmpRoot, 'multiline-title.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({
+        chapters: [{ ...base.chapters[0], title: 'The\nTide' }, ...base.chapters.slice(1)],
+      }),
+      outPath: titledPath,
+    });
+    expect(ffprobeJson(titledPath).chapters[0].tags?.title).toBe('The Tide');
+  }, 30_000);
+
+  it('keeps the line break of a two-paragraph description on the round trip (#5854)', async () => {
+    const descPath = join(tmpRoot, 'multiline-desc.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({ description: 'Para one.\nPara two.' }),
+      outPath: descPath,
+    });
+    const tags = ffprobeJson(descPath).format.tags ?? {};
+    const descKey = Object.keys(tags).find((k) => k.toLowerCase() === 'description');
+    expect(descKey).toBeDefined();
+    expect(tags[descKey as string]).toBe('Para one.\nPara two.');
   }, 30_000);
 
   it('refuses with ExportIncompleteError when a non-excluded chapter has no audio file', async () => {
