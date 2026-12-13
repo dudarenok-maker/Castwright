@@ -839,7 +839,7 @@ Describe 'start-app.ps1 waits on the resolved ports (#5785)' {
 Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
     BeforeAll {
         function Invoke-StartAppScratch {
-            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{})
+            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{}, [string[]]$CertFiles = @())
             $root = Join-Path ([IO.Path]::GetTempPath()) ("start-app-mismatch-" + [guid]::NewGuid().ToString('N'))
             $saved = @{}
             try {
@@ -850,7 +850,11 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
                 Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
                 [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv)
                 foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($cf in $CertFiles) {
+                    New-Item -ItemType Directory -Path (Join-Path $root '.run\certs') -Force | Out-Null
+                    [System.IO.File]::WriteAllText((Join-Path $root ".run\certs\$cf"), '')
+                }
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
@@ -885,7 +889,7 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
     }
 
     It 'fails the LAN twin: LAN_HTTPS_PORT moved, the proxy still targets 8443' {
-        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n"
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match '\[FAIL\]'
         $r.Output | Should -Match ':8443'
@@ -928,6 +932,47 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match "reads VITE_API_PORT=''"
     }
+
+    It 'counts a trailing comment on LAN_HTTPS=1 as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv ('LAN_HTTPS=1 # phone' + "`r`nLAN_HTTPS_PORT=8453`r`n") -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'counts an export prefix and quotes on LAN_HTTPS as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "export LAN_HTTPS='1'`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'counts a process-environment LAN_HTTPS=1 with no file entry as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS_PORT=8453`r`n" -ProcessEnv @{ LAN_HTTPS = '1' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'lets a process-environment LAN_HTTPS=0 beat the file (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n" -ProcessEnv @{ LAN_HTTPS = '0' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'does not treat LAN_HTTPS=10 as LAN mode: only the exact value 1 counts (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=10`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
 }
 
 # The PROCEED side. Every refusal above would also be produced by a gate that
@@ -950,7 +995,7 @@ Describe 'start-app.ps1 gets past the port gate for a matching setup (#5785)' {
                 Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
                 if ($ServerEnv) { [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv) }
                 foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
@@ -1060,6 +1105,11 @@ Describe 'start-app.ps1 / stop-app.ps1 source pins (#5785 pass 2)' {
     It 'stop-app reads Vite''s whole env-file chain, not .env.local alone' {
         $script:stopSrc | Should -Match '\$viteEnvFiles\s*=\s*Get-ViteEnvFiles\b'
         $script:stopSrc | Should -Not -Match '\$viteEnvFiles\s*=\s*Join-Path'
+    }
+
+    It 'detects LAN_HTTPS through the shared env reader, not a file-only Select-String (#5806)' {
+        $script:startSrc | Should -Match "Get-ConfiguredEnvEntry\s+-Key\s+'LAN_HTTPS'"
+        $script:startSrc | Should -Not -Match "Select-String[^\r\n]*LAN_HTTPS"
     }
 
     It 'assigns $frontendPort and $serverPort exactly once, from Resolve-AppPorts' {

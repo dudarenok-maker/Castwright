@@ -47,7 +47,7 @@ function Fail($msg) {
 }
 
 # --- LAN mode (companion app, plan 188) -----------------------------------
-# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on LAN_HTTPS_PORT
+# LAN_HTTPS=1 (server/.env or the shell environment) makes the Node server bind HTTPS on LAN_HTTPS_PORT
 # (default 8443) / 0.0.0.0 (see server/src/index.ts + bind-host.ts). Mirror that
 # here so `npm start` brings up the matching LAN dev stack instead of
 # false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
@@ -56,12 +56,9 @@ function Fail($msg) {
 # separately in vite.config.ts (VITE_API_PORT, then PORT, from the ROOT env files;
 # 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
-$lanHttps = $false
-if (Test-Path $serverEnvPath) {
-    if (Select-String -Path $serverEnvPath -Pattern '^\s*LAN_HTTPS\s*=\s*1\s*$' -Quiet) {
-        $lanHttps = $true
-    }
-}
+$lanEntry = Get-ConfiguredEnvEntry -Key 'LAN_HTTPS' -EnvPath $serverEnvPath
+$lanRequested = ($null -ne $lanEntry) -and ($lanEntry.Value -eq '1')
+$lanHttps = $lanRequested
 # #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
 # from server/.env, VITE_PORT from Vite's env-file chain — a port-slot worktree
 # moves them), falling back to 8080 / 8443 / 5173. Same reader stop-app.ps1 sweeps by.
@@ -81,7 +78,7 @@ $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.
     $env:VITE_HTTPS = "1"
-    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
+    Write-Status "[LAN] LAN_HTTPS=1 (from $($lanEntry.Source)) — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
 }
 
 # --- Service definitions --------------------------------------------------
