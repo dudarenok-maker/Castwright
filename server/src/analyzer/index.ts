@@ -253,19 +253,24 @@ function withOutputReserve(capacity: EngineCapacity, budget: number): number {
 /* The budget the pass's chunker computes on this capacity: fraction × context at 2 chars/token, bounded
    by the pass's chunk ceiling and 3c.9's per-request cap (context family), or the body the per-request
    token cap leaves (request-cap family). A pass with no chunker uses the stage it resembles. The
-   output-heavy passes (stage2, escalation, script-review, emotion, stage3) also reserve output room on a
+   output-heavy passes (stage2, script-review, emotion, stage3) also reserve output room on a
    small context-family target (#5625), and so does stage 1's chunk pass: its nominal output is a small
    roster, but a verbose model on a 16k target filled the window on the cast chunks too (A117 rows 1 and
    8 were stage-1 chunks, 8k prompt + 8k output). The stage-1 runner splits a refused chunk, so the guard
-   is what sizes stage-1 chunks for the target. The book-level and non-story passes are never split, so
+   is what sizes stage-1 chunks for the target. Escalation keeps the plain stage-2 budget (its answer is a
+   few line assignments). The book-level and non-story passes are never split, so
    they keep the plain budget. */
 function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: string): number {
   switch (pass) {
     case 'stage1':
       return withOutputReserve(capacity, resolveStage1ChunkCharBudget(capacity, body));
     case 'stage2':
-    case 'escalation':
       return withOutputReserve(capacity, resolveStage2ChunkCharBudget(capacity, body));
+    case 'escalation':
+      /* Its answer is a few line assignments, nowhere near 3x the prompt, and it passes no inputBody (the whole
+         prompt is measured), so the reserve would count the fixed prompt twice and refuse a window the old
+         stage-2 budget took. */
+      return resolveStage2ChunkCharBudget(capacity, body);
     case 'script-review':
     case 'emotion':
     case 'stage3':

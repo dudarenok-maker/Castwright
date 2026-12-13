@@ -259,13 +259,11 @@ describe('targetInputGuard output reserve (#5625)', () => {
     expect(() => guard('stage2', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
   });
 
-  it('escalation, script-review, emotion and stage3 share the reserve; the non-splitting passes are refused naming the context', () => {
+  it('script-review, emotion and stage3 share the reserve; the non-splitting passes are refused naming the context', () => {
     const { capacity, guard, cap } = small();
-    for (const pass of ['escalation', 'script-review', 'emotion', 'stage3'] as const) {
+    for (const pass of ['script-review', 'emotion', 'stage3'] as const) {
       expect(() => guard(pass, a(cap), a(cap))).not.toThrow();
     }
-    expect(() => guard('escalation', a(cap + 1), a(cap + 1))).toThrow(AnalyzerTargetInputTooLargeError);
-    expect(() => guard('escalation', a(cap + 1), a(cap + 1))).not.toThrow(TargetInputOverBudgetError);
     expect(() => guard('script-review', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
     for (const pass of ['emotion', 'stage3'] as const) {
       /* A raw body past the cap (no route chunker would send it) is refused; the chunker's own budget is the cap. */
@@ -273,6 +271,17 @@ describe('targetInputGuard output reserve (#5625)', () => {
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow(AnalyzerTargetInputTooLargeError);
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow('(context 16384 tokens)');
     }
+  });
+
+  it('escalation keeps the unreserved stage-2 budget: its answer is a few line assignments, so a 7000-char prompt passes on a 16384 target (#5625)', () => {
+    const { capacity, guard, cap } = small();
+    expect(7000).toBeGreaterThan(cap);
+    expect(resolveStage2ChunkCharBudget(capacity, a(7000))).toBe(9000);
+    /* No inputBody: the guard measures the whole prompt, as the escalation route sends it. */
+    expect(() => guard('escalation', a(7000))).not.toThrow();
+    expect(() => guard('escalation', a(9000))).not.toThrow();
+    expect(() => guard('escalation', a(9001))).toThrow(AnalyzerTargetInputTooLargeError);
+    expect(() => guard('escalation', a(9001))).not.toThrow(TargetInputOverBudgetError);
   });
 
   it('emotion and stage3 route chunks sized for the 16384 target pass the guard (nothing splits them after a refusal)', () => {
