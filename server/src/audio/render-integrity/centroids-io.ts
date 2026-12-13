@@ -173,15 +173,15 @@ export async function readCentroids(
  *  also pass `auditionAnchorsMatchTier` (#3518): every real anchor blended into it was rendered
  *  at the row's own tier.
  *  A null/absent current (no resolved voice or model key to compare) is never trusted.
- *  NOTE: this is the repair seam's intentionally CONSERVATIVE subset — it compares
- *  only the voice name + model key. The authoritative scoring gate (`matchesCurrentVoice`
- *  in aggregate.ts) additionally enforces strict language/cloned equality on the next
- *  `scoreBook` pass, which supersedes any residual language-only staleness between a
- *  repair and that pass. */
+ *  The repair seam passes `currentWire` (the character's current `cloned` flag + book
+ *  language, #5766) so an audition row also has to agree on those, exactly like
+ *  `matchesCurrentVoice` in aggregate.ts; a caller that omits it compares the voice
+ *  name + model key only. */
 export function auditionCentroidUsableForCurrent(
   row: CharacterCentroid,
   currentVoiceName: string | undefined,
   currentModelKey: string | undefined,
+  currentWire?: { cloned: boolean; language: string | undefined },
 ): boolean {
   if (row.referenceKind === 'in-book') {
     if (row.inBookModelKey == null || currentModelKey == null || row.inBookModelKey !== currentModelKey) return false;
@@ -190,5 +190,10 @@ export function auditionCentroidUsableForCurrent(
   if (row.referenceKind !== 'audition') return false; // incl. 'too-short'
   if (row.auditionVoice == null || currentVoiceName == null || currentModelKey == null) return false;
   if (!auditionAnchorsMatchTier(row)) return false;
-  return row.auditionVoice.voiceName === currentVoiceName && row.auditionVoice.modelKey === currentModelKey;
+  if (row.auditionVoice.voiceName !== currentVoiceName || row.auditionVoice.modelKey !== currentModelKey) return false;
+  /* #5766 — when the caller passes the current wire identity, `cloned` and `language` are
+     compared STRICTLY like `sameVoiceIdentity`: an audition recorded before a linked copy
+     was read as cloned (or in another language) is stale, not merely re-scored later. */
+  if (currentWire && (row.auditionVoice.cloned !== currentWire.cloned || row.auditionVoice.language !== currentWire.language)) return false;
+  return true;
 }
