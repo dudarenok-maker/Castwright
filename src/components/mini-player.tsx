@@ -657,7 +657,7 @@ export function MiniPlayer({
             sleep-time labels already `hidden md:block` away, leaving
             waveform icon + play controls + scrubber + speed pill +
             close — fits 412 px. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-5">
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 gap-y-2 xl:gap-y-0 sm:gap-5">
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
@@ -671,7 +671,7 @@ export function MiniPlayer({
               </p>
             </div>
           </div>
-          <span />
+          <span className="hidden xl:block" />
           <div className="flex items-center gap-2">
             <button
               onClick={onPrev}
@@ -729,8 +729,11 @@ export function MiniPlayer({
               <IconForward className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="text-[11px] tabular-nums text-canvas/60 w-10 text-right">
+          <div className="flex items-center gap-3 min-w-0 col-span-full order-last xl:col-span-1 xl:order-none">
+            <span
+              data-testid="mini-player-elapsed"
+              className="text-[11px] tabular-nums text-canvas/60 w-10 text-right"
+            >
               {formatTime(currentSec)}
             </span>
             <div
@@ -768,7 +771,10 @@ export function MiniPlayer({
                 style={{ left: `${progress * 100}%` }}
               />
             </div>
-            <span className="text-[11px] tabular-nums text-canvas/60 w-10">
+            <span
+              data-testid="mini-player-duration"
+              className="text-[11px] tabular-nums text-canvas/60 w-10"
+            >
               {formatTime(totalSec)}
             </span>
           </div>

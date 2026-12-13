@@ -1295,3 +1295,26 @@ describe('MiniPlayer — close button', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+/* The real layout behaviour (nothing clipped, nothing overlapping, every control
+   reachable at 320-1200 px) is pinned by step 3's Playwright spec for #5804:
+   jsdom does no layout, so this only asserts the structure the fix adds. */
+describe('MiniPlayer - scrubber row layout (#5804)', () => {
+  it('puts the scrubber group on its own row below xl and in column 4 at xl', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const group = screen.getByTestId('mini-player-scrubber').parentElement as HTMLElement;
+    expect(group).toHaveClass('col-span-full');
+    expect(group).toHaveClass('order-last');
+    expect(group).toHaveClass('xl:col-span-1');
+    expect(group).toHaveClass('xl:order-none');
+    const grid = group.closest('.grid') as HTMLElement;
+    expect(grid).toHaveClass('grid-cols-[minmax(0,1fr)_auto_auto]');
+    expect(grid).toHaveClass('xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto]');
+  });
+
+  it('exposes the elapsed and duration labels', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    expect(screen.getByTestId('mini-player-elapsed')).toHaveTextContent('0:00');
+    expect(screen.getByTestId('mini-player-duration')).toHaveTextContent('0:30');
+  });
+});
