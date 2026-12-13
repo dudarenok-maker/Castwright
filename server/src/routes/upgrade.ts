@@ -21,8 +21,9 @@ import { fileURLToPath } from 'node:url';
 
 import { getAppVersion } from '../app-version.js';
 import { anyJobInFlight } from '../upgrade/busy-probe.js';
+import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { validateUpgradeZip } from '../upgrade/zip-validate.js';
-import { applyUpgrade, createApplySteps } from '../upgrade/apply.js';
+import { applyUpgrade, createApplySteps, SAME_VERSION_MESSAGE } from '../upgrade/apply.js';
 import { resolveUpgradePaths, type UpgradePaths } from '../upgrade/paths.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { isLoopbackRequest } from '../lan-auth.js';
@@ -41,6 +42,7 @@ interface UpgradeState {
   reqHash?: string | null;
   topDir?: string;
   isDowngrade?: boolean;
+  isSameVersion?: boolean;
   error?: string;
   /** Curated twin of `error` served to non-loopback clients (#4322). Never sent in a response. */
   errorLan?: string;
@@ -100,6 +102,15 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
   const p = paths();
   const busy = anyJobInFlight();
   const { errorLan, ...state } = readState(p);
+  /* #5773 — a successful restart never wrote anything back, so 'restarting' stuck.
+     Once the running version is the candidate, record idle. A different version means
+     the old server is still shutting down: leave it alone. The restarter's rollback
+     writes 'error' (not 'restarting'). A same-version apply never reaches
+     'restarting': /apply refuses it with 409. */
+  if (state.phase === 'restarting' && state.candidateVersion === getAppVersion()) {
+    tryWriteState(p, { phase: 'idle' });
+    return res.json({ phase: 'idle', busy: busy.busy, busyReason: busy.busy ? busy : undefined });
+  }
   if (state.phase === 'error' && !isLoopbackRequest(req)) {
     state.error = errorLan ?? LEGACY_SENTENCE;
   }
@@ -120,7 +131,10 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'No zip uploaded (field name must be "zip").' });
     }
     try {
-      const v = await validateUpgradeZip(p.stagedZip, getAppVersion());
+      // Hash the overlay for this venv's profile so the hint matches apply's gate.
+      const v = await validateUpgradeZip(p.stagedZip, getAppVersion(), {
+        profile: readStamp(p.venvDir)?.profile ?? null,
+      });
       if (!v.ok) {
         rmSync(p.stagedZip, { force: true });
         writeState(p, { phase: 'idle' });
@@ -135,6 +149,7 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
         reqHash: v.reqHash,
         topDir: v.topDir,
         isDowngrade: v.isDowngrade,
+        isSameVersion: v.isSameVersion,
       });
       return res.json({
         candidateVersion: v.candidateVersion,
@@ -142,6 +157,7 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
         reqHash: v.reqHash,
         requiresPipInstall,
         isDowngrade: v.isDowngrade,
+        isSameVersion: v.isSameVersion,
       });
     } catch (e) {
       rmSync(p.stagedZip, { force: true });
@@ -171,6 +187,11 @@ upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
     return res.status(409).json({ error: 'Nothing staged. POST /stage a zip first.' });
   }
 
+  /* Applying the running version would clear <releasesDir>/v<version> — the running release. */
+  if (state.candidateVersion === getAppVersion()) {
+    return res.status(409).json({ error: SAME_VERSION_MESSAGE, code: 'same-version' });
+  }
+
   writeState(p, { ...state, phase: 'applying' });
   res.status(202).json({ status: 'applying', toVersion: state.candidateVersion });
 
@@ -187,7 +208,7 @@ upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
           stagedZipPath: p.stagedZip,
           topDir: state.topDir as string,
           candidateVersion: state.candidateVersion as string,
-          reqHash: state.reqHash ?? null,
+          runningVersion: getAppVersion(),
           oldPid: process.pid,
         },
         createApplySteps({ venvDir: p.venvDir, log: (m) => console.log(m) }),
