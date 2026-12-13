@@ -1343,6 +1343,13 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(right).toHaveClass('sm:flex');
   });
 
+  it('shrinks the speed wrapper to its pill below sm so the right-0 menu opens under it', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const wrapper = screen.getByTestId('mini-player-speed-toggle').parentElement as HTMLElement;
+    expect(wrapper).toHaveClass('max-sm:order-5');
+    expect(wrapper).toHaveClass('max-sm:justify-self-start');
+  });
+
   it('keeps an 8 px row gap below xl, a 20 px column gap from sm, and no row gap at xl', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;

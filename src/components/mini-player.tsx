@@ -813,7 +813,7 @@ export function MiniPlayer({
                 with the six preset rates; the current rate sits in
                 the button label so the user can see it at a glance
                 without opening the menu. */}
-            <div className="relative max-sm:order-5">
+            <div className="relative max-sm:order-5 max-sm:justify-self-start">
               <button
                 type="button"
                 onClick={() => {

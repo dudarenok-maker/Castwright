@@ -249,6 +249,30 @@ test.describe('phone widths with a coarse pointer', () => {
   }
 });
 
+/* #5804 review — on a phone the speed wrapper is a grid item; it must shrink to
+   its pill so the right-0 menu opens under the pill, not at the column's edge. */
+test.describe('speed menu opens under its pill on phones', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [320, 390]) {
+    test(`speed menu overlaps its pill and stays in the viewport at ${width}px`, async ({ page }) => {
+      test.setTimeout(45_000);
+      await openPlayer(page, width);
+      await page.getByTestId('mini-player-speed-toggle').click();
+      const menu = page.getByTestId('mini-player-speed-menu');
+      await expect(menu).toBeVisible();
+      const pill = (await page.getByTestId('mini-player-speed-toggle').boundingBox())!;
+      const m = (await menu.boundingBox())!;
+      const overlapX = Math.min(pill.x + pill.width, m.x + m.width) - Math.max(pill.x, m.x);
+      expect(overlapX, `${width}px: speed menu (x=${m.x}-${m.x + m.width}) overlaps its pill (x=${pill.x}-${pill.x + pill.width})`).toBeGreaterThan(0);
+      expect(m.x, `${width}px: speed menu left edge inside the viewport`).toBeGreaterThanOrEqual(-TOL);
+      expect(m.x + m.width, `${width}px: speed menu right edge inside the viewport`).toBeLessThanOrEqual(
+        width + TOL,
+      );
+    });
+  }
+});
+
 /* #5804 review — the app's bottom reserve, the toast stack and the manuscript
    bulk-reassign bar must follow the bar's real height (--mini-player-h), not
    the old one-row 69 px: at 390 px the bar is three rows, at 768 px two. */
