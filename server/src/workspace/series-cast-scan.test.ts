@@ -304,7 +304,7 @@ describe('resolveBookLanguageForBookId + reuse consumer veto (#2246)', () => {
       },
     ];
     /* Plan 291: the prune's two halves (`pruneStaleReuseLinks` composed them; Task 24 removed it). */
-    const dropped = link.applyStaleLinkPrune(
+    const dropped = await link.applyStaleLinkPrune(
       characters,
       await link.staleReuseLinkKeys('della-renwick__reg-series__reg-unset', characters),
     );

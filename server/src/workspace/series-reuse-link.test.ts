@@ -686,7 +686,7 @@ describe('staleReuseLinkKeys / applyStaleLinkPrune', () => {
       staleRow(),
       { id: 'tom', name: 'Tom', matchedFrom: { bookId: 'some__other__book', characterId: 'tom' } },
     ];
-    const pruned = applyStaleLinkPrune(reread, keys);
+    const pruned = await applyStaleLinkPrune(reread, keys);
     expect(pruned).toBe(1);
     expect(reread[0].matchedFrom).toBeFalsy();
     expect(reread[0].voiceState).toBe('generated');

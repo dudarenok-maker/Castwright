@@ -325,7 +325,7 @@ export async function materialisePriorAtRunStart(a: {
     const before = snap.rows;
     let rows: Rows = JSON.parse(JSON.stringify(before));
     // cast.json rows are JSON cast records, a superset of the linker's slice.
-    applyStaleLinkPrune(rows as unknown as LinkableCharacter[], a.staleLinkKeys);
+    await applyStaleLinkPrune(rows as unknown as LinkableCharacter[], a.staleLinkKeys);
     let healRetirements: Retirement[] = [];
     let healDropped: Array<{ id: string; name?: string; voiceState?: string }> = [];
     if (rows.length > 1) {

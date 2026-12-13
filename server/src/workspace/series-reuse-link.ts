@@ -44,6 +44,7 @@ import { resolveReusedVoiceFields, type CastLoader } from '../tts/hydrate-reused
 import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 
 /* Memoize a per-bookId async lookup within one linkSeriesReuseAtAnalysis /
    staleReuseLinkKeys call. Each of resolveAuthorSeries/isStandaloneBookId/
@@ -220,22 +221,25 @@ export interface LinkSeriesReuseOptions {
    validation, because a guard that decides whether to PRESERVE must protect a
    malformed cloned slot too. Same FAIL-SAFE predicate, but NOT the same input:
    the denormalise half runs it on the loader's relabelled source (#5811: a
-   LINKED COPY of a cloned entry counts as a clone), while this function reads
-   the row raw, so a pre-fix row holding a linked copy reads as `designed` here
-   and is wiped. Whether that is right is left to #5858.
+   LINKED COPY of a cloned entry counts as a clone). `applyStaleLinkPrune`
+   gives this function the same reading of the row: a pre-fix row holding a
+   linked copy of a `cloned` library entry is kept like a real clone (owner
+   decision 2026-12-13, #5858), via `markLinkedCloneSlots` run on a COPY of the
+   slots, so the relabel never reaches cast.json (the #5811 precedent).
+   `keepsClonedSlot` is that answer, decided by the caller.
 
    The dead link itself is still cleared for a cloned character (matchedFrom,
    matchFactors, and the reuse identity), so the row stops advertising a
    source that no longer qualifies — mirroring the resolver, which declines to
    COPY the voice without pretending the link is still live. Only the voice
    fields are preserved; they are the character's own, not the link's. */
-function clearStaleLink(c: LinkableCharacter): void {
+function clearStaleLink(c: LinkableCharacter, keepsClonedSlot: boolean): void {
   delete c.matchedFrom;
   delete c.matchFactors;
   if (c.voiceState === 'reused') {
     c.voiceId = c.id;
     c.voiceState = 'generated';
-    if (characterHasClonedSlot(c)) return;
+    if (keepsClonedSlot) return;
     delete c.overrideTtsVoices;
     delete c.voiceStyle;
     delete c.ttsEngine;
@@ -313,13 +317,28 @@ export async function staleReuseLinkKeys(
 const staleLinkKey = (rowId: string, linkBookId: string): string => `${rowId}\u0000${linkBookId}`;
 
 /* #4031 — the cheap half: revert every row whose current link `keys` names.
-   Mutates in place; returns the count reverted. */
-export function applyStaleLinkPrune(characters: LinkableCharacter[], keys: ReadonlySet<string>): number {
+   Mutates in place; returns the count reverted. Async only for the manifest
+   read of a reused row's slots (`readEntry` is lock-free, so this stays safe
+   inside the cast lock). */
+export async function applyStaleLinkPrune(
+  characters: LinkableCharacter[],
+  keys: ReadonlySet<string>,
+): Promise<number> {
   let dropped = 0;
   for (const c of characters) {
     const linkBookId = c.matchedFrom?.bookId;
     if (!linkBookId || !keys.has(staleLinkKey(c.id, linkBookId))) continue;
-    clearStaleLink(c);
+    /* Only a reused row can lose its voice, so only it reads a manifest. The
+       probe is a deep copy: the relabel must never reach the persisted row.
+       `failClosed`: this prune is destructive, so a slot that cannot be proven
+       "not a clone" (entry unreadable, `.pt` on disk) is kept. */
+    let keepsClonedSlot = false;
+    if (c.voiceState === 'reused') {
+      const probe = { overrideTtsVoices: structuredClone(c.overrideTtsVoices) };
+      await markLinkedCloneSlots([probe], undefined, { failClosed: true });
+      keepsClonedSlot = characterHasClonedSlot(probe);
+    }
+    clearStaleLink(c, keepsClonedSlot);
     dropped++;
   }
   return dropped;
