@@ -26,6 +26,7 @@ interface MockTocItem {
 interface MockChapter {
   id: string;
   html: string;
+  end?: number;
 }
 
 let metadataMock: MockMetadata = {};
@@ -37,7 +38,7 @@ function makeMockParser() {
   return {
     getMetadata: () => metadataMock,
     getToc: () => tocMock,
-    getSpine: () => chaptersMock.map((c) => ({ id: c.id })),
+    getSpine: () => chaptersMock.map((c) => ({ id: c.id, ...(c.end !== undefined ? { end: c.end } : {}) })),
     loadChapter: (id: string) => {
       const found = chaptersMock.find((c) => c.id === id);
       return found ? { html: found.html, css: [] } : undefined;
@@ -391,5 +392,105 @@ describe('parseManuscript -- MOBI arm threads extractorVersion (#4217)', () => {
       parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
     expect((await run(2)).chapters[0].body).toBe('A\n\nB');
     expect((await run(1)).chapters[0].body).toBe('AB');
+  });
+});
+
+/* #5734: legacy MOBI TOC entries are keyed `filepos:N`; spine ids are '0'.. so
+   the join is by byte offset, and ships only at extractor version 4. */
+describe('parseMobi - legacy filepos TOC titles (#5734)', () => {
+  const ENDS = [100, 200, 300, 400, undefined];
+  function spineOf(skip: string[] = []): void {
+    chaptersMock = ENDS.map((end, i) => ({
+      id: String(i),
+      html: skip.includes(String(i)) ? '' : `<p>body ${i}</p>`,
+      ...(end !== undefined ? { end } : {}),
+    }));
+  }
+  const run = (v: number) =>
+    parseMobi(mobiBufferWithEncryption(0), { extractorVersion: v, fileName: 'x.mobi' });
+  const REPRO = [
+    { label: 'The Lamp', href: 'filepos:250' },
+    { label: 'The Tide', href: 'filepos:350' },
+  ];
+
+  it('T1: titles chapters from filepos TOC entries at v4', async () => {
+    spineOf();
+    tocMock = REPRO;
+    const out = await run(4);
+    expect(out.chapters.map((c) => c.title)).toEqual([
+      'Chapter 1', 'Chapter 2', 'The Lamp', 'The Tide', 'Chapter 5',
+    ]);
+    expect(out.chapters.map((c) => c.titleSynthesized === true)).toEqual([true, true, false, false, true]);
+  });
+
+  it.each([1, 2, 3])('T2: a book pinned to v%i keeps its titles', async (v) => {
+    spineOf();
+    tocMock = REPRO;
+    const out = await run(v);
+    expect(out.chapters.map((c) => c.title)).toEqual([
+      'Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5',
+    ]);
+    expect(out.chapters.every((c) => c.titleSynthesized)).toBe(true);
+  });
+
+  it('T3: the last chapter is open-ended', async () => {
+    spineOf();
+    tocMock = [{ label: 'The End', href: 'filepos:999' }];
+    const out = await run(4);
+    expect(out.chapters[4]?.title).toBe('The End');
+  });
+
+  it('T4: boundary, first-wins and children order', async () => {
+    spineOf();
+    tocMock = [{ label: 'B', href: 'filepos:300' }];
+    expect((await run(4)).chapters.map((c) => c.title)).toEqual([
+      'Chapter 1', 'Chapter 2', 'Chapter 3', 'B', 'Chapter 5',
+    ]);
+    tocMock = [
+      { label: 'First', href: 'filepos:210' },
+      { label: 'Second', href: 'filepos:250' },
+    ];
+    expect((await run(4)).chapters[2]?.title).toBe('First');
+    tocMock = [
+      { label: 'Parent', href: 'filepos:250', children: [{ label: 'Inner', href: 'filepos:350' }] },
+    ];
+    const t = (await run(4)).chapters.map((c) => c.title);
+    expect(t[2]).toBe('Parent');
+    expect(t[3]).toBe('Inner');
+  });
+
+  it('T5: id-keyed hrefs still work and still win at v4', async () => {
+    chaptersMock = [{ id: 'c1', html: '<p>x</p>' }];
+    tocMock = [{ label: 'A', href: 'c1' }];
+    expect((await run(4)).chapters[0]?.title).toBe('A');
+    spineOf();
+    tocMock = [
+      { label: 'ById', href: '2' },
+      { label: 'ByPos', href: 'filepos:250' },
+    ];
+    expect((await run(4)).chapters[2]?.title).toBe('ById');
+  });
+
+  it('T6: a skipped chapter does not shift the join', async () => {
+    spineOf(['1']);
+    tocMock = [{ label: 'The Lamp', href: 'filepos:250' }];
+    const out = await run(4);
+    expect(out.chapters.map((c) => c.title)).toEqual([
+      'Chapter 1', 'The Lamp', 'Chapter 3', 'Chapter 4',
+    ]);
+  });
+
+  it('T7: unresolvable entries are ignored', async () => {
+    chaptersMock = [
+      { id: '0', html: '<p>a</p>', end: 100 },
+      { id: '1', html: '<p>b</p>', end: 200 },
+    ];
+    tocMock = [
+      { label: 'X', href: 'filepos:' },
+      { label: 'Y', href: 'filepos:abc' },
+      { label: '', href: 'filepos:50' },
+      { label: 'Z', href: 'filepos:500' },
+    ];
+    expect((await run(4)).chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2']);
   });
 });
