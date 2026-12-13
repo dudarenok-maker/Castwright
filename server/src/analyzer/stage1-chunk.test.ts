@@ -307,6 +307,26 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(estimated).toBeLessThanOrEqual(8192);
   });
 
+  /* A Windows checkout (core.autocrlf=true) loads the skill with CRLF line endings; each extra CR is a
+     char the estimator counts, so the real request overshot the window the section was sized for. The
+     system instruction is built from the LF-normalised skill, so both checkouts send the same request. */
+  it('(b2) a CRLF-checked-out skill yields the same system instruction and still fits the 8192 window', async () => {
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const roster: CharacterOutput[] = Array.from({ length: 20 }, (_, i) => ({
+      id: `personazh-${i}`,
+      name: `Антон Городецкий ${i}`,
+      role: 'второстепенный персонаж',
+      color: '#ffffff',
+    }));
+    const body = 'а'.repeat(resolveStage1ChunkCharBudget(capacity, 'а'.repeat(60000), roster));
+    const skill = (await loadSkill('per_chapter_stage1')).replace(/\r\n/g, '\n');
+    const system = buildSystemInstruction(skill.replace(/\n/g, '\r\n'), 'ru', 'per_chapter_stage1');
+    expect(system).toBe(buildSystemInstruction(skill, 'ru', 'per_chapter_stage1'));
+    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body }, roster, [], 'Author');
+    expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(8192);
+  });
+
   it('(c) a window smaller than the prompt keeps the floor, warns once per model, never refuses', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await warm('phi3:3.8b-mini-4k', 4096);
