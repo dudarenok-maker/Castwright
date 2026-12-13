@@ -560,10 +560,23 @@ for (const touch of [false, true]) {
 test.describe('chapter title and status line stay readable on a coarse pointer', () => {
   test.use({ hasTouch: true, isMobile: true });
 
+  /* #5804 review pass 3 — an armed sleep timer adds a pill to the right-hand group. */
+  const TIMER_STATES = [
+    { name: 'no timer', option: null },
+    { name: 'end of chapter armed', option: 'end-of-chapter' },
+    { name: '60-minute countdown armed', option: '60' },
+  ] as const;
+
   for (const width of [768, 820, 834]) {
-    test(`title and status line are at least 72px wide at ${width}px`, async ({ page }) => {
+    for (const timer of TIMER_STATES) {
+    test(`title and status line are at least 72px wide at ${width}px, ${timer.name}`, async ({ page }) => {
       test.setTimeout(45_000);
       await openPlayer(page, width);
+      if (timer.option) {
+        await page.getByTestId('mini-player-sleep-toggle').click();
+        await page.getByTestId(`mini-player-sleep-option-${timer.option}`).click();
+        await expect(page.getByTestId('mini-player-sleep-pill')).toBeVisible();
+      }
       const coarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
       expect(coarse, `${width}px: pointer must be coarse`).toBe(true);
       const w = await page.evaluate(() => {
@@ -579,6 +592,7 @@ test.describe('chapter title and status line stay readable on a coarse pointer',
       expect(w.title, `${width}px: chapter title width`).toBeGreaterThanOrEqual(72);
       expect(w.status, `${width}px: status / error line width`).toBeGreaterThanOrEqual(72);
     });
+    }
   }
 });
 

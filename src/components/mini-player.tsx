@@ -687,8 +687,10 @@ export function MiniPlayer({
             blank spacer column shrinks (1fr, not 2fr) to keep the scrubber
             column wide enough for its labels. From `sm` to `xl` on a coarse
             pointer the column gap and the transport / right-hand group gaps
-            tighten too, so the chapter title and error line keep their room. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 sm:coarse-pointer:max-xl:gap-x-3 xl:gap-y-0">
+            tighten too, so the chapter title and error line keep their room; the
+            side padding drops back to the phone's 12 px as well, which an armed
+            sleep-timer pill needs to leave the title 72 px at 768 px. */}
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 sm:coarse-pointer:max-xl:px-3 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 sm:coarse-pointer:max-xl:gap-x-3 xl:gap-y-0">
           <div className="flex items-center gap-3 min-w-0 max-sm:order-4">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
