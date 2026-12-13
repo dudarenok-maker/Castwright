@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="246" data-publish-id="967b41e7a731"></div>
+  <div hidden data-published-as="244" data-publish-id="289625756535"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">55</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">56</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -213,7 +213,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->12<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1008,7 +1008,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">12 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1184,6 +1184,22 @@
         <li>Pass: the same go bars; no new block reason.</li>
         </ul>
         <p><em>Needs:</em> any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book. Run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 5). Clears when the script&#8217;s report is recorded.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E126</span><span class="iname">Real legacy MOBI books take their chapter titles from their own TOC at extractor version 4, and a book already imported keeps its titles</span><span class="risk">the operator&#39;s real MOBI library (no GPU)</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show that the <code>filepos</code> offsets in real Kindle-era books land on the right chapter. Real books carry non-ASCII text, many chapters, nested TOCs and TOC pages of their own. The observable surface is <code>parseManuscript({ buffer, fileName, extractorVersion })</code> and a book&#39;s chapter list.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Titles at v3 against v4 over the real MOBIs.</strong> Run a scratch script outside the repo (read in place, never copying books) over every legacy <code>.mobi</code> in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (<code>.azw3</code> files are a separate bullet). For each book, run <code>parseManuscript</code> at <code>extractorVersion: 3</code> and at <code>4</code>. Record how many books&#39; title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book&#39;s &quot;Contents&quot; page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.</li>
+        <li><strong>Only titles and leading headings move.</strong> For the same books, <code>chapters.map(c =&gt; c.body)</code> and <code>sourceText</code> at v3 and v4 must be identical, except where a chapter&#39;s body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (<code>Chapter One</code>, a blank line, then <code>Chapter A body.</code> where v3 had only <code>Chapter A body.</code>). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.</li>
+        <li><strong>AZW3 is unchanged.</strong> Over the <code>.azw3</code> books, v3 and v4 must be byte-identical (<code>JSON.stringify</code> of the whole result). Record <code>differ 0</code>.</li>
+        <li><strong>An existing book keeps its titles; a re-parse takes the TOC ones.</strong> Pick one real MOBI book already in the live library (no <code>manuscriptExtractorVersion</code> in its <code>state.json</code>, or <code>3</code>). After the server runs this change, its chapter titles in the app must be unchanged and its <code>state.json</code> stamp must not have moved. Then import the same file again under a new title: its <code>state.json</code> must say <code>&quot;manuscriptExtractorVersion&quot;: 4</code> and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Nothing yet on real books. The mechanism and the version pin are covered by <code>server/src/parsers/mobi-toc-titles.test.ts</code> and <code>server/src/store/manuscripts.extractor-pin.test.ts</code> against a synthetic legacy MOBI.</p>
+        <p><strong>Setup:</strong> The operator&#39;s real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.</p>
+        <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/5734">#5734</a>. Clears when each bullet&#39;s result is recorded.</p>
       </div>
     </details>
 

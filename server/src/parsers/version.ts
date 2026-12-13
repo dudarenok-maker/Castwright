@@ -41,9 +41,19 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         such as `&#x2019;`, and a letter after it) is
         deleted before the closers break, so a spacer between a decorative
         first letter and the rest of its word no longer splits the word; any
-        other empty block keeps its break. */
+        other empty block keeps its break.
+   - 4: #5734: a legacy MOBI chapter's title comes from the book's own table of
+        contents. The library's TOC entries are keyed by byte offset
+        (`filepos:N`) and its spine ids are `'0'`, `'1'`, ..., so before this
+        version the title lookup never matched and a titled chapter imported as
+        "Chapter N" (or its body heading). From version 4 each `filepos` is
+        resolved to the spine chapter containing it. A legacy MOBI body can change
+        too: a chapter whose leading heading its new title does not contain keeps
+        that heading in its body (v3 titled it with the heading and stripped it);
+        a heading its new title contains is stripped at both versions. Books
+        pinned to 1-3 keep their titles and bodies. AZW3 (KF8) is unchanged. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 3;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 4;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

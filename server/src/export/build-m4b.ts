@@ -154,16 +154,29 @@ export async function buildM4b(opts: BuildM4bOptions): Promise<BuildM4bResult> {
 /* ---- FFMETADATA + concat list -------------------------------------- */
 
 /* The FFMETADATA spec uses `=`, `;`, `#`, `\`, and newline as control
-   characters; backslash-prefix them in tag values. Newlines collapse
-   to a literal `\n` (we never want a multi-line chapter title — most
-   players truncate at the first newline anyway). */
-function escapeFfmetadata(value: string): string {
-  return value
+   characters; backslash-prefix them in tag values. The reader treats
+   backslash + `n` as the letter `n`, so a line break is written as a
+   backslash followed by a real newline (#5854). Only the multi-line tags
+   (description / synopsis) keep their line breaks; every other tag goes
+   through `escapeFfmetadataLine`, which folds them into one space (we
+   never want a multi-line chapter title — most players truncate at the
+   first newline anyway). */
+export function escapeFfmetadata(value: string): string {
+  const escaped = value
+    .replace(/\0/g, '') // NUL ends a line in the reader
     .replace(/\\/g, '\\\\')
     .replace(/=/g, '\\=')
     .replace(/;/g, '\\;')
     .replace(/#/g, '\\#')
-    .replace(/\r?\n/g, '\\n');
+    .replace(/\r\n|\r|\n/g, '\\\n'); // a lone CR ends a line too
+  /* The reader decides a line continues from the raw previous BYTE, not
+     from escape state, so a value whose last byte is a backslash (even an
+     escaped `\\`) swallows the next line. Pad with one space instead. */
+  return escaped.endsWith('\\') ? `${escaped} ` : escaped;
+}
+
+export function escapeFfmetadataLine(value: string): string {
+  return escapeFfmetadata(value.replace(/\0/g, '').replace(/\s*(?:\r\n|\r|\n)+\s*/g, ' '));
 }
 
 function buildFfmetadata(
@@ -174,12 +187,12 @@ function buildFfmetadata(
   const lines: string[] = [';FFMETADATA1'];
 
   const artist = artistForExport(state);
-  lines.push(`title=${escapeFfmetadata(state.title)}`);
-  lines.push(`artist=${escapeFfmetadata(artist)}`);
-  lines.push(`album=${escapeFfmetadata(state.title)}`);
-  lines.push(`album_artist=${escapeFfmetadata(state.author)}`);
-  if (state.genre) lines.push(`genre=${escapeFfmetadata(state.genre)}`);
-  if (state.publicationDate) lines.push(`date=${escapeFfmetadata(state.publicationDate)}`);
+  lines.push(`title=${escapeFfmetadataLine(state.title)}`);
+  lines.push(`artist=${escapeFfmetadataLine(artist)}`);
+  lines.push(`album=${escapeFfmetadataLine(state.title)}`);
+  lines.push(`album_artist=${escapeFfmetadataLine(state.author)}`);
+  if (state.genre) lines.push(`genre=${escapeFfmetadataLine(state.genre)}`);
+  if (state.publicationDate) lines.push(`date=${escapeFfmetadataLine(state.publicationDate)}`);
   /* fs-54 — series metadata via the MP4 `grouping` (©grp) / `disc` (©disk)
      atoms — the closest ffmpeg-recognized fields for "which collection" /
      "position in that collection". There is no dedicated MP4 series atom,
@@ -196,9 +209,9 @@ function buildFfmetadata(
      (server/src/parsers/epub.ts). */
   const hasSeries = state.isStandalone !== true && !!state.series?.trim();
   if (hasSeries) {
-    lines.push(`grouping=${escapeFfmetadata(state.series)}`);
+    lines.push(`grouping=${escapeFfmetadataLine(state.series)}`);
     if (state.seriesPosition != null) {
-      lines.push(`disc=${escapeFfmetadata(String(state.seriesPosition))}`);
+      lines.push(`disc=${escapeFfmetadataLine(String(state.seriesPosition))}`);
     }
   }
   /* Plan 33 — long-form "about this audiobook" copy. ffmpeg's mp4 muxer
@@ -215,7 +228,7 @@ function buildFfmetadata(
   /* Castwright brand stamp — the `comment` / `©cmt` atom surfaces in
      Apple Books / Plex / Voice-Android "info" panels. The comment stamp
      always carries the brand regardless of the artist/narrator setting. */
-  lines.push(`comment=${escapeFfmetadata('Rendered with Castwright · castwright.ai')}`);
+  lines.push(`comment=${escapeFfmetadataLine('Rendered with Castwright · castwright.ai')}`);
   /* iTunes audiobook media kind — flips Apple/QuickTime players from
      'Music' to 'Audiobook'. Harmless on players that ignore it. */
   lines.push(`media_type=2`);
@@ -230,7 +243,7 @@ function buildFfmetadata(
     lines.push('TIMEBASE=1/1000');
     lines.push(`START=${start}`);
     lines.push(`END=${end}`);
-    lines.push(`title=${escapeFfmetadata(chapters[i].title)}`);
+    lines.push(`title=${escapeFfmetadataLine(chapters[i].title)}`);
     lines.push('');
     cursorMs = end;
   }
