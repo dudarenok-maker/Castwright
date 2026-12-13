@@ -61,6 +61,12 @@ describe('saved reasoning settings reach the wire', () => {
       let raw = '';
       req.on('data', (c) => (raw += c));
       req.on('end', () => {
+        /* #5801 — OllamaTransport.prepare() asks /api/show first; it is not a model call, so it is not recorded. */
+        if (req.url === '/api/show') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{}');
+          return;
+        }
         ollamaBodies.push(JSON.parse(raw) as Record<string, unknown>);
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
         res.end(JSON.stringify({ message: { role: 'assistant', content: '{}' }, done: true, done_reason: 'stop' }) + '\n');
@@ -81,6 +87,12 @@ describe('saved reasoning settings reach the wire', () => {
       let raw = '';
       req.on('data', (c) => (raw += c));
       req.on('end', () => {
+        /* #5801 — OllamaTransport.prepare() asks /api/show first; it is not a model call, so it is not recorded. */
+        if (req.url === '/api/show') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{}');
+          return;
+        }
         ollamaBodies.push(JSON.parse(raw) as Record<string, unknown>);
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
         res.end(JSON.stringify({ message: { role: 'assistant', content: '{}' }, done: true, done_reason: 'stop' }) + '\n');

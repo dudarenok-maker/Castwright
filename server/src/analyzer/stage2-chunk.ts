@@ -27,7 +27,7 @@ import type { SentenceOutput } from '../handoff/schemas.js';
 import type { EngineReport } from './dialogue-structure/types.js';
 import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
+import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import {
@@ -69,18 +69,25 @@ export function stage2ChunkBudgetForEngine(
   return Math.max(1000, Math.min(configured, numCtxDerived));
 }
 
-export function resolveStage2ChunkCharBudget(capacity: EngineCapacity | undefined, body?: string): number {
+/* `reserveOutput` false: the escalation call keeps the plain budget (its answer is a few line assignments). */
+export function resolveStage2ChunkCharBudget(capacity: EngineCapacity | undefined, body?: string, reserveOutput = true): number {
   const configured = configValue<number>('analyzer.stage2.chunkCharBudget');
   if (capacity?.family !== 'context') {
     // Request-cap family (and an omitted capacity): min(configured, token-cap-derived).
     return Math.min(configured, cloudBodyCharBudget(body ?? '', 0, 0, capacity?.perRequestInputCap));
   }
-  const contextBudget = stage2ChunkBudgetForEngine(
+  const fractionBudget = stage2ChunkBudgetForEngine(
     configured,
     capacity.contextTokens,
     'local',
     configValue<number>('analyzer.stage2.localInputFraction'),
   );
+  /* #5801 x #5625 — a clamped window is a known-small one: stage 2's answer (~3x its body's tokens) needs the
+     same output reserve a small fallback target gets, so the primary sizes exactly as that target would. An
+     unclamped primary is unreserved, as before. */
+  const contextBudget = capacity.clampedFromNative && reserveOutput
+    ? Math.min(fractionBudget, outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER)
+    : fractionBudget;
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(contextBudget, cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? ''));
 }

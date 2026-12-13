@@ -48,6 +48,12 @@ const savedGeminiEnvKey = process.env.GEMINI_API_KEY;
 
 async function startServer(handler: (raw: string, n: number) => { status: number; type: string; body: string }): Promise<string> {
   server = createServer((r, res) => {
+    /* #5801 — OllamaTransport.prepare() asks /api/show first; it is not a model call, so it is not recorded. */
+    if (r.url === '/api/show') {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     let raw = '';
     r.on('data', (c) => (raw += c));
     r.on('end', () => {

@@ -15,10 +15,13 @@ import { notificationsActions } from '../store/notifications-slice';
 
 export const NONSTORY_OVERFLOW_WARNING_CODE = 'analyzer-reasoning-overflow-nonstory';
 
+/* #5801 — the active local model's context window is too small for the analysis prompt. */
+export const CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE = 'context-window-too-small';
+
 export function deliverNonStoryOverflowWarning(
   dispatch: Dispatch<UnknownAction>,
   { code, message }: { code: string; message: string },
 ): void {
-  if (code !== NONSTORY_OVERFLOW_WARNING_CODE) return;
+  if (code !== NONSTORY_OVERFLOW_WARNING_CODE && code !== CONTEXT_WINDOW_TOO_SMALL_WARNING_CODE) return;
   dispatch(notificationsActions.pushToast({ kind: 'warn', message, dedupeKey: code }));
 }
