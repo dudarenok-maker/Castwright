@@ -1342,6 +1342,16 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(right).toHaveClass('contents');
     expect(right).toHaveClass('sm:flex');
   });
+
+  it('keeps an 8 px row gap below xl, a 20 px column gap from sm, and no row gap at xl', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;
+    expect(grid).toHaveClass('gap-2');
+    expect(grid).toHaveClass('sm:gap-x-5');
+    expect(grid).toHaveClass('xl:gap-y-0');
+    // `sm:gap-5` would also set the row gap and override the 8 px row gap at 640-1279 px.
+    expect(grid).not.toHaveClass('sm:gap-5');
+  });
 });
 
 /* #5804 — the app lays out around the bar's real height (root padding, toast

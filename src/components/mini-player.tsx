@@ -676,12 +676,13 @@ export function MiniPlayer({
       <div className="bg-ink text-canvas border-t border-canvas/10 backdrop-blur-md">
         {/* Plan 81 wave 2 — responsive mini-player. Tighter padding + gap
             on `<sm:` viewports (Pixel 7 is 412 px wide); ≥44 px touch
-            targets on prev/play/next (WCAG 2.5.5). The 5-column grid still
-            works on mobile because cols 1's inner text + col 5's marker /
-            sleep-time labels already `hidden md:block` away, leaving
-            waveform icon + play controls + scrubber + speed pill +
-            close — fits 412 px. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 gap-y-2 xl:gap-y-0 sm:gap-5">
+            targets on prev/play/next (WCAG 2.5.5). The 5-column template
+            applies only at `xl:`. Below `sm` the bar is a 3-column,
+            3-row phone grid (the right-hand group is `contents` so its
+            controls join it; Close gets a 44 px target). From `sm` to
+            `xl` it is a 3-column grid with an 8 px row gap; `xl:` drops
+            the row gap to 0 and keeps the 20 px column gap. */}
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 xl:gap-y-0">
           <div className="flex items-center gap-3 min-w-0 max-sm:order-4">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
