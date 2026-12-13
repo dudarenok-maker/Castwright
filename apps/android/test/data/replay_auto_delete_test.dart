@@ -32,8 +32,11 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 
 // Review finding on PR #5291 (#5110): with Auto-delete on, a finished book the
 // user replays and re-downloads must not lose its audio on the NEXT download of
-// another book. Drives the real download path (SyncController.downloadBook) and
-// CompanionRuntime.enforceStorageCap against a real DriftLocalLibrary.
+// another book. Drives SyncController.downloadBook followed by
+// CompanionRuntime.enforceStorageCap(justDownloadedBookId:), run outside
+// _downloading (see the download() helper), against a real DriftLocalLibrary.
+// The screen's own path, through runtime.downloadBook, is covered in
+// library_home_download_test.dart.
 
 class _ProgressApi implements ListenProgressApi {
   /// What the server answers per book; unset books have no remote point.
@@ -256,7 +259,10 @@ void main() {
 
   tearDown(() async => lib.close());
 
-  // The library screen's _download: downloadBook, then enforceStorageCap.
+  // Stands in for a download: sync.downloadBook, then enforceStorageCap run
+  // OUTSIDE CompanionRuntime._downloading (the screen's _download now goes
+  // through runtime.downloadBook, which holds the book in _downloading), so
+  // justDownloadedBookId is the only protection the book has here.
   Future<void> download(String book) async {
     await runtime.sync.downloadBook(book);
     await runtime.enforceStorageCap(justDownloadedBookId: book);

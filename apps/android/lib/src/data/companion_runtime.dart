@@ -360,6 +360,7 @@ class CompanionRuntime {
     _downloading.add(bookId);
     try {
       await sync.downloadBook(bookId, onProgress: onProgress);
+      // Belt-and-braces: the book is already in _downloading for this pass.
       await enforceStorageCap(justDownloadedBookId: bookId);
     } finally {
       _downloading.remove(bookId);
@@ -369,10 +370,13 @@ class CompanionRuntime {
   final Set<String> _downloading = {};
 
   /// app-4: enforce the storage cap (auto-delete finished + LRU book eviction).
-  /// [downloadBook] runs it after a download lands, passing the book it fetched as
-  /// [justDownloadedBookId] so its audio is not auto-deleted straight away. Books with
-  /// a [downloadBook] in flight are protected on every pass, including one that starts
-  /// after the plan is made (the apply re-reads [_downloading] per item).
+  /// [downloadBook] runs it after a download lands, while the book is still in
+  /// [_downloading], so that is what keeps its audio from being auto-deleted straight
+  /// away. It also passes the book as [justDownloadedBookId], which is belt-and-braces:
+  /// redundant there, and what protects a caller that runs the pass outside
+  /// [_downloading]. Books with a [downloadBook] in flight are protected on every pass,
+  /// including one that starts after the plan is made (the apply re-reads [_downloading]
+  /// per item).
   Future<void> enforceStorageCap({String? justDownloadedBookId}) async {
     final plan = planStorageEviction(
       books: await library.bookUsages(),

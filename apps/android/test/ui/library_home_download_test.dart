@@ -25,11 +25,13 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 import 'package:castwright/src/ui/library_home_screen.dart';
 
 // Review finding on PR #5291 (#5110, pass 3): nothing drove the library
-// screen's _download, so dropping `justDownloadedBookId:` from its
-// enforceStorageCap call left the suite green. This taps the real "Update
-// (re-sync)" action and checks, through the real SyncController /
+// screen's _download. This taps the real "Update (re-sync)" action and checks,
+// through the real CompanionRuntime.downloadBook / SyncController /
 // DriftLocalLibrary / enforceStorageCap, that the book that just landed keeps
-// the finished chapter whose audio the delta update did not touch.
+// the finished chapter whose audio the delta update did not touch. The
+// post-download pass runs inside downloadBook, with the book in _downloading
+// (justDownloadedBookId is only belt-and-braces there), so this is an
+// end-to-end check of the screen path, not of that argument.
 
 class _NoopProgressApi implements ListenProgressApi {
   @override
@@ -238,8 +240,8 @@ void main() {
       await tester.pump();
     }
 
-    // u2 was re-downloaded; u1 was not, and is still flagged finished. Without
-    // justDownloadedBookId reaching enforceStorageCap, Auto-delete drops it.
+    // u2 was re-downloaded; u1 was not, and is still flagged finished. The
+    // post-download pass must leave it alone despite Auto-delete.
     await tester.runAsync(() async {
       expect(await fs.exists('/d/books/F/F-u2/audio.mp3'), isTrue);
       expect(await fs.exists('/d/books/F/F-u1/audio.mp3'), isTrue);
@@ -248,7 +250,7 @@ void main() {
     });
   });
 
-  // Review finding on PR #5831 (pass 3): the in-flight protection lives in
+  // Review finding on PR #5831 (pass 2): the in-flight protection lives in
   // CompanionRuntime.downloadBook, and only this screen's _download reaches it.
   // Calling runtime.sync.downloadBook there instead left every test green. This
   // taps the real Download button, holds B's second chapter, runs a storage pass
@@ -307,7 +309,8 @@ void main() {
     await tester.pump();
     await waitFor(() => chapter2Requested.isCompleted); // chapter 1 landed
     expect(chapter2Requested.isCompleted, isTrue);
-    // A and B's first chapter are 6 bytes each; A is the one recent book kept.
+    // A is 6 bytes and B's first chapter 3, so 9 > the 4-byte cap; A is the one
+    // recent book kept.
     rt.settings =
         AppSettings.defaults.copyWith(storageCapBytes: 4, keepRecentBooks: 1);
     var passDone = false;
