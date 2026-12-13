@@ -1,11 +1,14 @@
 /* #3084 wave 2 — EngineCapacity resolution (spec §6). Ollama: context family,
-   num_ctx as sent, no /api/show clamp. Gemini: request-cap family,
+   num_ctx as sent: the configured ceiling clamped to the native context /api/show reported (#5801). Gemini: request-cap family,
    perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest, model TPM)
    (#3084 wave 2b). */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resolveCapacity, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
+import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
+import { warmOllamaNativeContext, _resetOllamaNativeContextForTest } from './ollama-native-context.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { listGeminiModels, _resetGeminiCatalogForTest, type GeminiModelsClient } from './catalog/gemini-catalog.js';
 import { allKnobs } from '../config/registry.js';
 import { coerceAndValidate } from '../config/resolver.js';
@@ -44,6 +47,46 @@ describe('resolveCapacity — Ollama', () => {
   it('TODAY_LOCAL_CAPACITY defaults to the live knob and accepts an explicit num_ctx', () => {
     expect(TODAY_LOCAL_CAPACITY()).toEqual(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }));
     expect(TODAY_LOCAL_CAPACITY(16384).contextTokens).toBe(16384);
+  });
+});
+
+/* #5801 step 2 — the served window: num_ctx clamped to the native context /api/show reported. */
+describe('resolveCapacity — Ollama served window (#5801)', () => {
+  const warm = async (model: string, nativeContext: number) => {
+    const show = vi.fn(async () => new Response(JSON.stringify({ model_info: { 'arch.context_length': nativeContext } }), { status: 200 }));
+    await warmOllamaNativeContext(getResolvedOllamaUrl(), model, { fetchImpl: show as unknown as typeof fetch });
+  };
+  beforeEach(() => _resetOllamaNativeContextForTest());
+  afterEach(() => _resetOllamaNativeContextForTest());
+
+  it('clamps to a short native context', async () => {
+    await warm('gemma2:2b', 8192);
+    await warm('phi3:3.8b-mini-4k', 4096);
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' })).toEqual({ family: 'context', contextTokens: 8192, maxOutputTokens: null });
+    expect(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }).contextTokens).toBe(4096);
+  });
+
+  it('never raises num_ctx: a larger native context keeps the configured ceiling; nothing cached keeps it too', async () => {
+    await warm('qwen3.5:4b', 262144);
+    expect(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }).contextTokens).toBe(32768);
+    expect(resolveCapacity({ engine: 'local', model: 'unwarmed:1b' }).contextTokens).toBe(32768);
+  });
+
+  it('clamps a lowered ceiling too (ANALYZER_NUM_CTX=8192, native 4096 -> 4096)', async () => {
+    process.env.ANALYZER_NUM_CTX = '8192';
+    await warm('phi3:3.8b-mini-4k', 4096);
+    expect(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }).contextTokens).toBe(4096);
+  });
+
+  it('pins the stage-1 and stage-2 section sizing from a mocked /api/show context', async () => {
+    await warm('gemma2:2b', 8192);
+    const cap = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.floor(8192 * 0.7 * 2));
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(11468);
+    const unclamped = resolveCapacity({ engine: 'local', model: 'unwarmed:1b' });
+    expect(resolveStage1ChunkCharBudget(unclamped)).toBe(24000);
+    expect(resolveStage2ChunkCharBudget(cap)).toBeLessThan(resolveStage2ChunkCharBudget(unclamped));
+    expect(resolveStage2ChunkCharBudget(unclamped)).toBe(9000);
   });
 });
 

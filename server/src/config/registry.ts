@@ -1004,7 +1004,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'ANALYZER_NUM_CTX',
     group: 'analyzer-sampling',
     label: 'Ollama num_ctx',
-    help: 'Context-window size handed to Ollama on every /api/chat call. Ollama keys the KV cache by (model, num_ctx), so warming with default 32768 and then changing it forces a re-load. Larger = more KV-cache VRAM; 32768 gives large/non-Latin chapters headroom (the stage-1/2 chunkers handle anything still over budget). Lower it if a bigger analyzer model strains the GPU. Feeds max(2000|1000, min(analyzer.stage{1,2}.localInputFraction × this × ~2 chars/token, analyzer.stage{1,2}.chunkCharBudget)) — floor 2000 for stage 1, 1000 for stage 2 — for local (context-family) engines; Gemini engines ignore this knob entirely.',
+    help: 'Context-window size handed to Ollama on every /api/chat call. Ollama keys the KV cache by (model, num_ctx), so warming with default 32768 and then changing it forces a re-load. Larger = more KV-cache VRAM; 32768 gives large/non-Latin chapters headroom (the stage-1/2 chunkers handle anything still over budget). Lower it if a bigger analyzer model strains the GPU. Feeds max(2000|1000, min(analyzer.stage{1,2}.localInputFraction × this × ~2 chars/token, analyzer.stage{1,2}.chunkCharBudget)) — floor 2000 for stage 1, 1000 for stage 2 — for local (context-family) engines; Gemini engines ignore this knob entirely. This is a ceiling: a model whose native context (read from Ollama /api/show) is smaller is sent its native context instead.',
     type: 'integer', min: 0,
     default: 32768, // ← ANALYZER_NUM_CTX constant in analyzer/ollama.ts
     apply: 'live', risk: 'medium',

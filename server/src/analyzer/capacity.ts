@@ -9,9 +9,9 @@
                   existing token/char reservations (token-budget.ts).
                   perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest,
                   model TPM) (#3084 wave 2b).
-   Ollama's contextTokens is num_ctx AS SENT — deliberately not clamped to
-   /api/show's native context before on-box measurement. A register row
-   "Capacity recalibration" will track this in wave 2b. Gemini's context/output limits come from the cached model
+   Ollama's contextTokens is num_ctx AS SENT: the configured ceiling clamped down to the model's
+   native context from /api/show when one is cached (#5801, servedNumCtx), else the configured
+   value. Gemini's context/output limits come from the cached model
    list (catalog/gemini-catalog.ts); endpoints (context family + optional cap)
    arrive in wave 3. Must not import ollama.ts: ollama.ts's settings provider will
    import this module in a later wave. */
@@ -24,6 +24,7 @@ import { resolveMaxInputTokensPerRequest } from './token-budget.js';
 import { endpointModelId, parseEndpointModelId, type AnalysisEngine } from './model-id.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { getEndpointServedLimits } from './catalog/endpoint-served-limits.js';
+import { servedNumCtx } from './ollama-native-context.js';
 import { payloadOutputCap, resolveExtraParamsSetting } from './runner/extra-params.js';
 
 export interface EngineCapacity {
@@ -68,7 +69,9 @@ function resolveEndpointCapacity(sel: { model: string; endpoint?: AnalyzerEndpoi
 
 function resolveEngineCapacity(sel: { engine: AnalysisEngine; model: string; endpoint?: AnalyzerEndpoint }): EngineCapacity {
   if (sel.engine === 'openai') return resolveEndpointCapacity(sel);
-  if (sel.engine === 'local') return TODAY_LOCAL_CAPACITY();
+  if (sel.engine === 'local') {
+    return TODAY_LOCAL_CAPACITY(servedNumCtx(sel.model, configValue<number>('analyzer.ollama.numCtx')));
+  }
   const cap = resolveMaxInputTokensPerRequest();
   const listed = getCachedGeminiModelInfo(sel.model);
   return {

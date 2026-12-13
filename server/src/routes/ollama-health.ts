@@ -463,7 +463,7 @@ export async function warmOllamaModel(
            values (keep-forever overrides) are preserved as-is. */
         keep_alive: floorWarmKeepAlive(keepAliveFor(model, getLastKnownVram().accelerator)),
         stream: false,
-        options: { num_ctx: resolveAnalyzerNumCtx(), num_gpu: resolveAnalyzerNumGpu() },
+        options: { num_ctx: resolveAnalyzerNumCtx(model), num_gpu: resolveAnalyzerNumGpu() },
       },
       budget,
       opts.signal,

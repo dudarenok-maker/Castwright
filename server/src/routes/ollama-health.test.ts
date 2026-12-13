@@ -18,6 +18,9 @@ import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../worksp
 import { InstallBootstrap } from '../ollama/install-bootstrap.js';
 import { PullBootstrap } from '../ollama/pull-bootstrap.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
+import { warmOllamaNativeContext, _resetOllamaNativeContextForTest } from '../analyzer/ollama-native-context.js';
+import { resolveAnalyzerNumCtx } from '../analyzer/ollama-settings.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 
 /* Task 3 of the #2367 chain — detectOllamaGpuSplit mocked at the module
    boundary, same pattern as analyzer/ollama.test.ts's Task 2 mock, so this
@@ -343,6 +346,28 @@ describe('warmOllamaModel — the warm POST must outlive undici\'s hidden 300s c
     /* And the route's own AbortController must still be the live budget — the
        dispatcher removes the hidden cap, it must not remove cancellation. */
     expect(init.signal).toBeDefined();
+  });
+});
+
+describe('warmOllamaModel num_ctx matches the chat call (#5801)', () => {
+  beforeEach(() => _resetOllamaNativeContextForTest());
+  afterEach(() => _resetOllamaNativeContextForTest());
+
+  it('sends the clamped 8192 for a warmed short-context model, the same number the chat call sends', async () => {
+    const show = vi.fn(async () => new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 }));
+    await warmOllamaNativeContext(getResolvedOllamaUrl(), 'gemma2:2b', { fetchImpl: show as unknown as typeof fetch });
+    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    const res = await warmOllamaModel('gemma2:2b');
+    expect(res.ok).toBe(true);
+    const sent = (generateCallBody()?.options as { num_ctx?: number })?.num_ctx;
+    expect(sent).toBe(8192);
+    expect(sent).toBe(resolveAnalyzerNumCtx('gemma2:2b'));
+  });
+
+  it('sends 32768 for an unwarmed model', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    await warmOllamaModel('unwarmed:1b');
+    expect((generateCallBody()?.options as { num_ctx?: number })?.num_ctx).toBe(32768);
   });
 });
 

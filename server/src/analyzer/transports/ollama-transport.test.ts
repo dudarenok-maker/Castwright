@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { TransportRequest } from '../runner/transport.js';
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
@@ -106,6 +106,50 @@ describe('OllamaTransport (#3084 wave 1)', () => {
     const r = await new OllamaTransport({ url: 'http://localhost:11434', model: 'qwen3.5:9b' }).send(req());
     expect(r).toMatchObject({ text: '', finish: 'length', receivedBytes: 0 });
     expect(splitMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('OllamaTransport served window (#5801)', () => {
+  const showResponse = (n: number) => new Response(JSON.stringify({ model_info: { 'gemma2.context_length': n } }), { status: 200 });
+  const make = async (model: string) => {
+    const { OllamaTransport } = await import('./ollama-transport.js');
+    const { getResolvedOllamaUrl } = await import('../../config/ollama-resolved.js');
+    return new OllamaTransport({ url: getResolvedOllamaUrl(), model });
+  };
+  beforeEach(async () => {
+    const { _resetOllamaNativeContextForTest } = await import('../ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('after prepare() with a mocked show of 8192, /api/chat sends num_ctx 8192', async () => {
+    const showMock = vi.fn(async () => showResponse(8192));
+    vi.stubGlobal('fetch', showMock);
+    const t = await make('gemma2:2b');
+    await t.prepare();
+    fetchMock.mockImplementation(async () => ndjson(OK_LINES));
+    await t.send(req());
+    expect(bodyOf(0).options.num_ctx).toBe(8192);
+  });
+
+  it('with show answering 500, sends the configured 32768 and logs the fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const t = await make('gemma2:2b');
+    await t.prepare();
+    fetchMock.mockImplementation(async () => ndjson(OK_LINES));
+    await t.send(req());
+    expect(bodyOf(0).options.num_ctx).toBe(32768);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('falling back to the configured num_ctx'))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('prepare() resolves (does not reject) when show throws', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('boom'); }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const t = await make('gemma2:2b');
+    await expect(t.prepare()).resolves.toBeUndefined();
+    warn.mockRestore();
   });
 });
 

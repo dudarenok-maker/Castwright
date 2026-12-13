@@ -43,6 +43,12 @@ async function startSequence(contentType: string, responses: string[]): Promise<
       res.end(JSON.stringify({ object: 'list', data: [] }));
       return;
     }
+    /* #5801 — OllamaTransport.prepare() asks /api/show first; it is not a model call, so it is not recorded. */
+    if (r.url === '/api/show') {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     let raw = '';
     r.on('data', (c) => (raw += c));
     r.on('end', () => {
