@@ -5425,13 +5425,16 @@ export interface components {
             /** @enum {string} */
             kind: "warning";
             /**
-             * @description Stable machine-readable warning code. Today only
+             * @description Stable machine-readable warning code.
              *     `analyzer-reasoning-overflow-nonstory` — emitted when front-matter
              *     detection fell back for the whole run because the model's reasoning
-             *     overflowed. Replayed once per code on reconnect.
+             *     overflowed. `context-window-too-small` — emitted once per local
+             *     model per run when the model's served context window cannot hold
+             *     the stage-1 analysis prompt; the run proceeds anyway. Replayed once
+             *     per code on reconnect.
              * @enum {string}
              */
-            code: "analyzer-reasoning-overflow-nonstory";
+            code: "analyzer-reasoning-overflow-nonstory" | "context-window-too-small";
             /** @description Human-readable advisory text. */
             message: string;
         };

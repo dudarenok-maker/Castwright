@@ -1843,3 +1843,138 @@ describe('the first stage-1 section is sized from the served window (#5801)', ()
     }
   }, 60_000);
 });
+
+/* #5801 step 5 — a served window too small for the stage-1 prompt PROCEEDS and is surfaced as a `warning` frame. */
+describe('a too-small served context window is surfaced as a run warning (#5801)', () => {
+  const paragraph = 'The lamp guttered and the room went quiet. '.repeat(20);
+  const chapterBody = Array.from({ length: 6 }, () => paragraph).join('\n\n'); // ~5k chars: several 2000-char sections
+  const CODE = 'context-window-too-small';
+  const stage1Bodies: number[] = [];
+  const selectionFor = (model: string): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase0Analyzer(),
+      async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+        stage1Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const stubShow = (ctx: number | 'fail') => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+        return ctx === 'fail'
+          ? new Response('down', { status: 500 })
+          : new Response(JSON.stringify({ model_info: { 'phi3.context_length': ctx } }), { status: 200 });
+      }),
+    );
+  };
+  const hints = [
+    { id: 1, title: 'One', body: chapterBody },
+    { id: 2, title: 'Two', body: chapterBody },
+  ];
+  const seed = async (manuscriptId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: chapterBody.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: chapterBody + '\n\n' + chapterBody,
+      chapterHints: hints as unknown as ChapterHint[],
+    });
+    return (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as never;
+  };
+  const setup = async () => {
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+    stage1Bodies.length = 0;
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+    const orig = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    return orig;
+  };
+  const cleanup = async (manuscriptId: string, orig: string | undefined) => {
+    removeManuscript(manuscriptId);
+    await clearAnalysisCache(manuscriptId);
+    process.env.STAGE2_COVERAGE_RETRIES = orig;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    _resetUserSettingsCache();
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+  };
+  const listen = (job: AnalysisJob) => {
+    const events: Array<{ kind: string; code?: string; message?: string }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({ send: (p: unknown) => events.push(p as (typeof events)[number]), res: { end: () => {} } as never, keepAlive });
+    return events;
+  };
+  const runMain = async (ctx: number | 'fail', model: string) => {
+    const orig = await setup();
+    stubShow(ctx);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-toosmall-main-${ctx}-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selectionFor(model), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+    return { events, job };
+  };
+
+  it('main job: 4096 → exactly one warning naming the model and 4096; the run is not refused', async () => {
+    const { events, job } = await runMain(4096, 'phi3:3.8b-mini-4k');
+    const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+    expect(warnings).toHaveLength(1); // (c) two chapters, one frame per model per run
+    expect(warnings[0].message).toContain('phi3:3.8b-mini-4k');
+    expect(warnings[0].message).toContain('4096');
+    expect(stage1Bodies.length).toBeGreaterThan(0); // the stage-1 call is still made
+    expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(2000);
+    expect(events.some((e) => e.kind === 'error')).toBe(false);
+    expect(job.replay.warnings.get(CODE)?.code).toBe(CODE); // a reconnecting subscriber replays it once
+    expect(Array.from(job.replay.warnings.keys()).filter((k) => k === CODE)).toHaveLength(1);
+  }, 60_000);
+
+  it('main job: 8192, 32768 and a failed /api/show send no such warning', async () => {
+    for (const ctx of [8192, 32768, 'fail'] as const) {
+      const { events } = await runMain(ctx, 'phi3:3.8b-mini-4k');
+      expect(events.filter((e) => e.code === CODE)).toHaveLength(0);
+    }
+  }, 120_000);
+
+  it('subset job: 4096 → one warning, run not refused', async () => {
+    const orig = await setup();
+    stubShow(4096);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-toosmall-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1, 2] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selectionFor('phi3:3.8b-mini-4k'), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('4096');
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(2000);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+});
