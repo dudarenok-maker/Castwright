@@ -159,8 +159,17 @@ class _Engine implements AudioEngine {
 class _GatedFs extends InMemoryFileStore {
   Completer<void>? gate;
   final entered = Completer<void>();
+  int _deletes = 0;
+  final _nthStarted = <int, Completer<void>>{};
+
+  /// Completes once the [n]th delete (1-based, across all passes) has started.
+  Future<void> deleteStarted(int n) => _deletes >= n
+      ? Future.value()
+      : (_nthStarted[n] ??= Completer<void>()).future;
   @override
   Future<void> deleteDir(String path) async {
+    _deletes++;
+    if (_nthStarted[_deletes] case final c? when !c.isCompleted) c.complete();
     if (!entered.isCompleted) entered.complete();
     await gate?.future;
     return super.deleteDir(path);
@@ -436,6 +445,34 @@ void main() {
 
     expect(await hasAudio('A'), isFalse);
     expect(await hasAudio('C'), isTrue);
+  });
+
+  // Review pass 3 on PR #5831: the ordering above is load-bearing. A pass that plans
+  // while the book's own post-download pass is running must still see the book as
+  // in flight, or it evicts the book that just landed (never played, so the oldest).
+  test('a pass that plans during the book\'s own post-download pass does not evict the book',
+      () async {
+    await runtime.sync.downloadBook('A');
+    await runtime.sync.downloadBook('C');
+    await runtime.sync.downloadBook('M'); // 9 bytes
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z');
+    await lib.markPlayed('C', '2026-06-01T10:00:00Z');
+    await lib.markPlayed('M', '2026-01-01T10:00:00Z');
+    await lib.setChapterFinished('C-u1', true); // Auto-delete frees C-u1 first
+    // A, C and M are 6 + 6 + 9; B adds 6. Dropping M alone brings it under the cap.
+    runtime.settings =
+        AppSettings.defaults.copyWith(storageCapBytes: 15, keepRecentBooks: 1);
+    fs.gate = Completer<void>();
+
+    final own = runtime.downloadBook('B'); // its own pass parks on C-u1's delete
+    await fs.deleteStarted(1);
+    final concurrent = runtime.enforceStorageCap(); // the launch / auto-sync pass
+    await fs.deleteStarted(2); // it plans with B's own pass still running
+    fs.gate!.complete();
+    await Future.wait([own, concurrent]);
+
+    expect(await hasAudio('B'), isTrue);
+    expect(await fs.exists('/d/books/M/M-u1/audio.mp3'), isFalse);
   });
 
   // #5535 review pass 4: the runtime hands applyEviction a live `isHeld`; the
