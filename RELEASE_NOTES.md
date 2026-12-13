@@ -2,6 +2,7 @@
 
 **What's new in 1.17.0**
 
+- **A local model with a short memory window now gets sections sized to fit it.** Castwright used to send such a model more text than it could hold, and analysis failed partway. It now reads the window the model really has and cuts the book into pieces that fit. A model whose window is too small for the analysis prompt is run anyway, with a clear warning that it may not finish (#5801).
 - **A first update no longer re-installs voice-engine packages it does not need.** If your voice engine was set up by the installer, an update only reinstalls its packages when they really changed, whichever graphics setup you have. The update runs on your old version's code, so this takes effect from the update after the one that installs it.
 - **Updating from inside the app no longer stops at the install step on installs started with the launcher.** This covers the update into 1.17.0 and later updates. Other fixes to the update process itself only take effect once you are running 1.17.0, so they apply from your next update on.
 - **Updating Castwright no longer breaks the voice engine's runtime on Windows.** The update used to install the voice engine's packages while it was still running, which Windows refuses; the voice engine now stops for that step and starts again afterwards. Since the update that brings you here still runs on your old setup, this takes effect from the update after that.

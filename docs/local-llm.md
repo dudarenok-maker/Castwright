@@ -92,6 +92,8 @@ then running analysis at 32768 triggers a silent full reload mid-stream,
 which used to surface as "Analysis stream ended without a result event" with
 no other signal. The reasoning is at `server/src/routes/ollama-health.ts:161`.
 
+Castwright sends a model whose native context (from Ollama's `/api/show`) is smaller than `analyzer.ollama.numCtx` its own window instead, and sizes stage-1 sections to fit it; a window too small for the analysis prompt still runs, with a warning.
+
 ### Keeping the analyzer warm + the analyzer↔TTS / two-model-split gotcha (plan 222)
 
 The analyzer model is kept **resident** across the chapter loop (`keep_alive`,

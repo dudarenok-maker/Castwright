@@ -219,6 +219,7 @@ native context (spec §6, "After measurement").
 3. **Short-context tags.** For each short-context tag, record `num_ctx` sent
    (32768) against its native context. Run one chapter and record its
    truncation count.
+4. **Short-context tags after the #5801 clamp.** Re-run one chapter each on `gemma2:2b` (8192) and `phi3:3.8b-mini-4k` (4096). Record `num_ctx` sent, the `/api/show` native context, the stage-1 section count, whether Ollama logs "truncating input prompt", the `output truncated` count, and whether the chapter completes. `gemma2:2b` passes with no "truncating input prompt" for a stage-1 section and no "token repeat limit reached". `phi3:3.8b-mini-4k` (4096, below the roughly 6.4k-token stage-1 prompt) is expected to run at the 2000-character floor, show and log the `context-window-too-small` warning toast (record its text), still be truncated by Ollama, and NOT be refused.
 
 ### Result
 
@@ -227,6 +228,8 @@ Baseline — Result: 2026-12-12, qwen3.5:4b (native 262144) at num_ctx 32768, 0.
 Large context — Result: PARTIAL (one chapter, not three). qwen3.5:4b at numCtx 131072 (native 262144), `ollama ps` 6.05 GB / 100% GPU / 131072 (3.82 GB at 32768), ch7 only: stage-1 sections 8 and stage-2 sections 16, both identical to baseline (the 24,000 / 9,000 char ceilings bind at both contexts); `output truncated` 1 (345 KB runaway, ~20 min) vs 1 (64 KB, 2m41s) at baseline; attribution narratorIdSpoken 37 vs 49, unattributedSpeech 1 vs 3, orphanSpoken 0 vs 1. Ch1 / ch2 and a different large model (qwen3.5:9b at 131072, predicted 10.1 GiB by Ollama) not run. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
 
 Short-context tags — Result: num_ctx sent 32768 in every call; Ollama served the model's native window. gemma2:2b (native 8192, served 8192): `output truncated` 8 and 8 on two runs of ch2, Ollama "truncating input prompt" to 4099 tokens on every stage-1 section (prompts 8.3k-13.2k tokens), chapter failed with "token repeat limit reached". phi3:3.8b-mini-4k (native 4096, served 4096): `output truncated` 0, input prompts truncated to 2050 tokens (10.0k-16.8k), Phase 0 failed with the same abort. Detail: [onbox-2026-12-12/B102.md](onbox-2026-12-12/B102.md).
+
+Short-context tags after the #5801 clamp — Result:
 
 Run by / date / SHA: Claude Sonnet 5.5 / 2026-12-12 / d6e0dd2f
 
