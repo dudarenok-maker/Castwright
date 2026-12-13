@@ -588,7 +588,7 @@ CLAUDE.md's Before-shipping checklist step 3.
   [#2033](https://github.com/dudarenok-maker/Castwright/issues/2033). Read
   this item as "the re-record merge no longer drops it", not "the diagnostic
   now works everywhere".
-- **(h) The manual cast-link consent bypass (copy direction) is closed;
+- **(h) The manual cast-link consent bypass (copy direction, linked copies of a clone included) is closed;
   the destructive-path gap in the same file is now closed too.** `[ADV-M4]`
   The two copy-direction bypasses this item originally described are both
   fixed: `cast-link-prior.ts:193-197` now carries a
@@ -612,7 +612,7 @@ CLAUDE.md's Before-shipping checklist step 3.
   `clearStaleLink` now carries the same `characterHasClonedSlot` guard: it
   still clears the dead link's `matchedFrom`/`matchFactors`, but preserves a
   cloned character's voice fields instead of erasing them.
-  A linked copy of a cloned library voice is treated as cloned for this guard too, via the relabel in `createWorkspaceCastLoader` (`server/src/tts/hydrate-reused-voice-workspace.ts`; #5811, owner decision 2026-12-13), so series reuse refuses to hydrate it; pinned by `hydrate-reused-voice-workspace.linked-clone.test.ts` and `series-reuse-link.linked-clone.test.ts`.
+  A linked copy of a cloned library voice (#5766: a `designed`-labelled slot whose library entry is `cloned`) is refused on the same footing (#5811, owner decision 2026-12-13), at two seams. (1) The hydration source gate (`resolveReusedVoiceFields`, `server/src/tts/hydrate-reused-voice.ts`) refuses it because `createWorkspaceCastLoader` (`hydrate-reused-voice-workspace.ts`) relabels the source characters `cloned` in memory before they are memoised; that relabel fails CLOSED when the library entry cannot be read while the voice's `.pt` exists, as `voice-library.ts`'s save-to-library gate does. (2) `cast-link-prior.ts` runs the same relabel on a COPY of the source and target rows before `characterHasClonedSlot`, never in place (`mergedTarget` shares `overrideTtsVoices`, so an in-place relabel would save `provenance: 'cloned'` into book 1). `clearStaleLink` is NOT covered: it reads the current book's row raw and applies only `characterHasClonedSlot`. Pinned by `hydrate-reused-voice-workspace.linked-clone.test.ts`, `series-reuse-link.linked-clone.test.ts`, the `#5811` block of `cast-link-prior.test.ts`, and the call-site pins in `hydrate-call-sites.guard.test.ts`.
 - **(i) `spawn-sidecar.ts`'s `XTTS_VOICES_DIR`/`QWEN_VOICES_DIR` now route
   through `paths.ts`'s helpers — closed.** (`920bed07`, "route sidecar
   voice-dir env vars through the paths helpers".) They used to be literal
