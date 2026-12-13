@@ -1,6 +1,7 @@
 /* #5809 — load the install recipe (torch/ORT planners) from the CANDIDATE
    release rather than the running one, so the index URLs and constants come
-   from the same release as the pins. Not wired into apply.ts yet. */
+   from the same release as the pins. The six functions are a cross-release API: an older
+   release's apply.ts calls them, so assertPlansUnderstood refuses a plan it cannot act on. */
 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -53,4 +54,28 @@ export async function loadCandidatePlanner(releaseDir: string): Promise<Candidat
     }
   }
   return out as unknown as CandidatePlanner;
+}
+
+const REFUSED = 'candidate planner returned a plan this release does not understand';
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
+
+/** Refuse a torch/ORT plan whose action or fields the RUNNING release's apply.ts cannot act on
+ *  (a renamed or new action would otherwise read as "nothing to do" and the upgrade would finish
+ *  on CPU torch / plain onnxruntime). Evaluates both plans for `profile` so the refusal lands at
+ *  the load-planner step, before any pip call. The sentence is fixed on purpose: it is surfaced as-is. */
+export function assertPlansUnderstood(planner: CandidatePlanner, profile: string, platform: string): void {
+  const torch: unknown = planner.planTorchPreinstall(profile, platform);
+  const torchOk =
+    isRecord(torch) &&
+    (torch.action === 'skip' ||
+      (torch.action === 'install' && isStringList(torch.wheels) && torch.wheels.length > 0) ||
+      (torch.action === 'install-index' && typeof torch.url === 'string' && torch.url !== ''));
+  const ort: unknown = planner.planOrtSwap(profile, platform);
+  const ortOk =
+    isRecord(ort) &&
+    (ort.action === 'skip' ||
+      (ort.action === 'swap' && Array.isArray(ort.steps) && ort.steps.length > 0 && ort.steps.every(isStringList)));
+  if (!torchOk || !ortOk) throw new CandidatePlannerError(REFUSED);
 }

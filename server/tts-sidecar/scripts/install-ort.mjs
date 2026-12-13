@@ -1,4 +1,10 @@
 #!/usr/bin/env node
+// CROSS-RELEASE API (#5809): the in-app upgrade loads this file from the CANDIDATE release, but
+// the OLDER running release's server/src/upgrade/apply.ts calls planOrtSwap, ortRepairSteps,
+// applyOrtMarkerDelete and applyOrtMarkerWrite and acts on the results. Renaming them, or
+// renaming/adding an `action` or a required field, is a breaking change to that older code (it is
+// refused at the load-planner step); see assertPlansUnderstood in
+// server/src/upgrade/candidate-planner.ts and its contract test.
 // install-ort.mjs — the ONNX-runtime swap that puts the RIGHT Kokoro runtime in
 // place after the requirements overlay. The overlay always installs plain
 // `onnxruntime` (kokoro-onnx's core dependency — see requirements/nvidia-cuda.txt),

@@ -345,3 +345,69 @@ describe('createApplySteps: planners come from the candidate', () => {
     expect((globalThis as Record<string, unknown>)[MARKER_CALLS]).toBeUndefined();
   });
 });
+
+/* ---- an action the running apply.ts does not know fails at load-planner, never silently skips ---- */
+
+describe('createApplySteps: a plan action this release does not understand is refused at load-planner', () => {
+  const REFUSED = 'candidate planner returned a plan this release does not understand';
+
+  it('(a) an unknown torch action on nvidia rejects at loadPlanner; pip never runs', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'install-torch.mjs', 'planTorchPreinstall',
+      "() => ({ action: 'install-index-v2', url: 'https://candidate.invalid/cu130' })");
+    overrideExport(h.rel, 'install-ort.mjs', 'planOrtSwap',
+      "() => ({ action: 'swap-v2', steps: [['install','x']] })");
+    const err = await h.steps.loadPlanner(h.rel).catch((e) => e);
+    expect(err).toBeInstanceOf(CandidatePlannerError);
+    expect(err.message).toBe(REFUSED);
+    expect(h.run).not.toHaveBeenCalled();
+  });
+
+  it('(b) an unknown ORT action rejects at loadPlanner', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'install-ort.mjs', 'planOrtSwap',
+      "() => ({ action: 'swap-v2', steps: [['install','x']] })");
+    await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(REFUSED);
+  });
+
+  it.each([
+    ['install-index without a url', 'install-torch.mjs', 'planTorchPreinstall', "() => ({ action: 'install-index' })"],
+    ['install without wheels', 'install-torch.mjs', 'planTorchPreinstall', "() => ({ action: 'install', wheels: [] })"],
+    ['swap without steps', 'install-ort.mjs', 'planOrtSwap', "() => ({ action: 'swap' })"],
+    ['a non-object plan', 'install-torch.mjs', 'planTorchPreinstall', '() => undefined'],
+  ])('(c) %s rejects at loadPlanner', async (_label, file, name, body) => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, file, name, body);
+    await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(REFUSED);
+  });
+
+  it('(d) through applyUpgrade: phase load-planner, LAN sentence, no pip, no flip', async () => {
+    process.env.ACCELERATOR = 'nvidia';
+    const releasesDir = mkdtempSync(join(tmpdir(), 'cand-plan-releases-'));
+    dirs.push(releasesDir);
+    const candidate = join(releasesDir, 'v1.6.0');
+    installCandidatePlanner(candidate);
+    overrideExport(candidate, 'install-torch.mjs', 'planTorchPreinstall',
+      "() => ({ action: 'install-index-v2', url: 'https://candidate.invalid/cu130' })");
+    const run = vi.fn(async () => {});
+    const real = createApplySteps(
+      { venvDir: join(tmpdir(), 'cand-plan-nonexistent-venv'), log: () => {} },
+      { run, markerDel: () => {}, markerWrite: () => {} },
+    );
+    const calls: string[] = [];
+    const steps = fakeSteps(calls, { loadPlanner: real.loadPlanner, pipInstall: real.pipInstall });
+    const res = await applyUpgrade({ ...ctx(), releasesDir }, steps);
+    expect(res.ok).toBe(false);
+    expect(res.phase).toBe('load-planner');
+    expect(res.errorLan).toBe(LAN_SENTENCE);
+    expect(run).not.toHaveBeenCalled();
+    expect(steps.flipPointer).not.toHaveBeenCalled();
+  });
+
+  it('(e) the real candidate planners are accepted for every profile', async () => {
+    for (const profile of ['nvidia', 'amd', 'apple', 'cpu']) {
+      const h = pipHarness(profile, { markerDel: () => {}, markerWrite: () => {} });
+      await expect(h.steps.loadPlanner(h.rel)).resolves.toBeUndefined();
+    }
+  });
+});

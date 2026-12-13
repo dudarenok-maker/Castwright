@@ -17,7 +17,7 @@ import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
-import { loadCandidatePlanner, type CandidatePlanner } from './candidate-planner.js';
+import { assertPlansUnderstood, loadCandidatePlanner, type CandidatePlanner } from './candidate-planner.js';
 import {
   classifyVenvState,
   readStamp,
@@ -380,6 +380,15 @@ export function createApplySteps(
     loadPlanner: async (releaseDir) => {
       planner = await loadCandidatePlanner(releaseDir);
       cachedProfile = undefined; // a retry with another candidate must not reuse the old memo
+      try {
+        // This (older) release acts on the candidate's plans, so refuse an action it cannot
+        // act on HERE, before any pip call, instead of silently skipping the step in pipInstall.
+        assertPlansUnderstood(planner, effectiveProfile(), process.platform);
+      } catch (err) {
+        planner = undefined;
+        cachedProfile = undefined;
+        throw err;
+      }
     },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch

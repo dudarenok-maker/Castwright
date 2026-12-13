@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+// CROSS-RELEASE API (#5809): the in-app upgrade loads this file from the CANDIDATE release, but
+// the OLDER running release's server/src/upgrade/apply.ts calls planTorchPreinstall and acts on its
+// result. Renaming it, or renaming/adding an `action` or a required field, is a breaking change to
+// that older code (it is refused at the load-planner step); see assertPlansUnderstood in
+// server/src/upgrade/candidate-planner.ts and its contract test.
 // install-torch.mjs — pre-install the ROCm torch wheels for the AMD profile
 // BEFORE the engine packages, so coqui-tts / qwen-tts see torch already
 // satisfied (the amd-rocm.txt overlay deliberately pins no torch — the alpha

@@ -99,3 +99,42 @@ describe('loadCandidatePlanner', () => {
     expect(second.planTorchPreinstall('nvidia', 'win32').url).toBe('https://two.invalid/b');
   });
 });
+
+/* ---- cross-release contract: older releases' apply.ts calls these functions (#5809) ---- */
+
+import { assertPlansUnderstood, loadCandidatePlanner as loadReal } from './candidate-planner.js';
+
+describe('the six planner functions: result vocabulary the running apply.ts understands', () => {
+  const PROFILES = ['nvidia', 'amd', 'apple', 'cpu'];
+  const PLATFORMS = ['win32', 'linux', 'darwin'];
+
+  it('real planners return only torch install / install-index / skip and ORT swap / skip, with their fields', async () => {
+    const { root } = fakeCandidate();
+    const p = await loadReal(root);
+    const torchActions = new Set<string>();
+    const ortActions = new Set<string>();
+    for (const profile of PROFILES) {
+      for (const platform of PLATFORMS) {
+        const torch = p.planTorchPreinstall(profile, platform);
+        const ort = p.planOrtSwap(profile, platform);
+        torchActions.add(torch.action);
+        ortActions.add(ort.action);
+        expect(['install', 'install-index', 'skip']).toContain(torch.action);
+        if (torch.action === 'install') expect(Array.isArray(torch.wheels) && (torch.wheels as string[]).length > 0).toBe(true);
+        if (torch.action === 'install-index') expect(typeof torch.url).toBe('string');
+        expect(['swap', 'skip']).toContain(ort.action);
+        if (ort.action === 'swap') {
+          expect(Array.isArray(ort.steps) && ort.steps.every((s) => Array.isArray(s))).toBe(true);
+          expect((ort as { marker?: { action?: string } }).marker?.action).toBe('write');
+        }
+        expect(() => assertPlansUnderstood(p, profile, platform)).not.toThrow();
+        // the marker functions accept the plan they were given without throwing on a missing venv
+        expect(typeof p.ortRepairSteps(ort, 0)).toBe('object');
+      }
+    }
+    expect([...torchActions].sort()).toEqual(['install', 'install-index', 'skip']);
+    expect([...ortActions].sort()).toEqual(['skip', 'swap']);
+    expect(typeof p.resolveInstallProfile({ envOverride: 'cpu', stampProfile: null, platform: 'linux' })).toBe('string');
+    expect(PROFILES).toContain(p.resolveInstallProfile({ envOverride: 'nvidia', stampProfile: null, platform: 'win32' }));
+  });
+});
