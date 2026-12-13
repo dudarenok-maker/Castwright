@@ -1019,7 +1019,9 @@ describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811
     expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
   });
 
-  it('fails closed when the manifest is unreadable but the voice bytes exist', async () => {
+  const bookPath = (title: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, title, '.audiobook', 'cast.json');
+  /* A torn manifest for lib-copy plus its .pt: "not a clone" cannot be proven. */
+  async function withUnreadableManifest(run: () => Promise<void>) {
     await removeLibraryEntry();
     const { entryDir } = await import('../workspace/voice-library.js');
     const { qwenVoicePtPath } = await import('../workspace/paths.js');
@@ -1029,13 +1031,104 @@ describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811
     mkdirSync(join(pt, '..'), { recursive: true });
     writeFileSync(pt, 'x');
     try {
-      seedBooks();
-      const res = await callLink(newBookId, body());
-      expect(res.status).toBe(200);
-      expect(wrenNew().overrideTtsVoices).toBeUndefined();
+      await run();
     } finally {
       rmSync(pt, { force: true });
       await removeLibraryEntry();
     }
+  }
+
+  it('an unreadable manifest with the voice bytes on disk is a retryable 503 that writes nothing (as voice-library does)', async () => {
+    await withUnreadableManifest(async () => {
+      seedBooks();
+      const beforeBook1 = readFileSync(bookPath(KEEPER_BOOK), 'utf8');
+      const beforeBook2 = readFileSync(bookPath(NEW_BOOK), 'utf8');
+      const res = await callLink(newBookId, body());
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatch(/try again/i);
+      expect(readFileSync(bookPath(KEEPER_BOOK), 'utf8')).toBe(beforeBook1);
+      expect(readFileSync(bookPath(NEW_BOOK), 'utf8')).toBe(beforeBook2);
+    });
+  });
+
+  it('the same 503 on the relink-after-decline arm (a designed target slot, torn manifest): no silent missed adopt', async () => {
+    await withUnreadableManifest(async () => {
+      seedBooks({ declinedVoiceFrom: [keeperBookId], voiceUuid: 'own-uuid' });
+      const beforeBook1 = readFileSync(bookPath(KEEPER_BOOK), 'utf8');
+      const beforeBook2 = readFileSync(bookPath(NEW_BOOK), 'utf8');
+      const res = await callLink(newBookId, body());
+      expect(res.status).toBe(503);
+      expect(readFileSync(bookPath(KEEPER_BOOK), 'utf8')).toBe(beforeBook1);
+      expect(readFileSync(bookPath(NEW_BOOK), 'utf8')).toBe(beforeBook2);
+    });
+  });
+
+  it('a book-2 row holding a linked copy relinks to the book it declined: its copy is kept, as a real clone is', async () => {
+    await seedLibraryEntry('cloned');
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        voiceId: 'wren',
+        voiceUuid: 'b1-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-b1-uuid' } },
+      },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      {
+        id: 'wren-new',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        declinedVoiceFrom: [keeperBookId],
+        voiceUuid: 'own-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: linkedSlot() },
+      },
+    ]);
+    const before = readFileSync(keeperPath(), 'utf8');
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+    expect(wrenNew().voiceUuid).toBe('own-uuid');
+    expect(res.body.voice).toBeUndefined();
+    expect(readFileSync(keeperPath(), 'utf8')).toBe(before);
+  });
+
+  /* The book-state PUT's denormalise is a SAVE path: it writes the spread voice into
+     cast.json, so it fails closed on an unreadable manifest too. */
+  async function putReusedRow() {
+    seedBooks();
+    const row = {
+      id: 'wren-new',
+      name: 'Wren',
+      role: 'character',
+      color: 'unset',
+      voiceId: 'wren',
+      voiceState: 'reused',
+      matchedFrom: { bookId: keeperBookId, characterId: 'wren', bookTitle: KEEPER_BOOK, confidence: 1 },
+    };
+    const put = await request(putApp)
+      .put(`/api/books/${newBookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({ slice: 'cast', patch: { characters: [row] } });
+    expect(put.status).toBe(200);
+  }
+
+  it('PUT cast: control, a designed entry denormalises the linked voice into the saved row', async () => {
+    await seedLibraryEntry('designed');
+    await putReusedRow();
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it('PUT cast: an unreadable manifest with the voice bytes on disk saves no voice (fails closed)', async () => {
+    await withUnreadableManifest(async () => {
+      await putReusedRow();
+      expect(wrenNew().overrideTtsVoices).toBeUndefined();
+      expect(wrenNew().ttsEngine).toBeUndefined();
+    });
   });
 });

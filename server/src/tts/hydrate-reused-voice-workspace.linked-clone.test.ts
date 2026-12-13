@@ -24,9 +24,17 @@ vi.mock('../workspace/voice-library.js', () => ({
 }));
 /* The fail-closed arm asks whether the voice's `.pt` exists; point it at a path the test controls. */
 const ptDir = mkdtempSync(join(tmpdir(), 'linked-clone-pt-'));
+/* Set `throws` to make ONLY the relabel throw (it is the one caller of this mock). */
+const ptFlags = vi.hoisted(() => ({ throws: false }));
 vi.mock('../workspace/paths.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/paths.js')>();
-  return { ...actual, qwenVoicePtPath: (name: string) => join(ptDir, `${name}.pt`) };
+  return {
+    ...actual,
+    qwenVoicePtPath: (name: string) => {
+      if (ptFlags.throws) throw new Error('boom');
+      return join(ptDir, `${name}.pt`);
+    },
+  };
 });
 
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from './hydrate-reused-voice-workspace.js';
@@ -70,6 +78,7 @@ const linked = (): Slot => ({ name: 'qwen-lib-copy', libraryUuid: 'lib-copy', pr
 afterAll(() => rmSync(ptDir, { recursive: true, force: true }));
 
 beforeEach(() => {
+  ptFlags.throws = false;
   rmSync(join(ptDir, 'qwen-lib-copy.pt'), { force: true });
   findBookByBookId.mockReset().mockResolvedValue({ bookDir: 'C:/books/book-1' });
   readJson.mockReset();
@@ -106,11 +115,14 @@ describe('workspace cast loader relabels linked clone copies (#5811)', () => {
     expect(out.overrideTtsVoices).toBeUndefined();
   });
 
+  /* The rule (#5811, plan 271 (h)): fail-closed is for the paths that SAVE a copy
+     of the voice, and is opted into with { failClosed: true }. The default
+     loader, used by every render-time hydration, stays fail-open as on main. */
   it('(e) a rejecting entry read with the voice bytes on disk fails closed: no hydration', async () => {
     setSource(linked());
     writeFileSync(join(ptDir, 'qwen-lib-copy.pt'), 'x');
     readEntry.mockRejectedValue(new Error('boom'));
-    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader());
+    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader({ failClosed: true }));
     expect(out.overrideTtsVoices).toBeUndefined();
   });
 
@@ -118,31 +130,37 @@ describe('workspace cast loader relabels linked clone copies (#5811)', () => {
     setSource(linked());
     writeFileSync(join(ptDir, 'qwen-lib-copy.pt'), 'x');
     readEntry.mockResolvedValue(null);
-    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader());
+    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader({ failClosed: true }));
     expect(out.overrideTtsVoices).toBeUndefined();
   });
 
   it('(e) control: no manifest AND no bytes has nothing to be a clone of, and still hydrates', async () => {
     setSource(linked());
     readEntry.mockResolvedValue(null);
-    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader());
+    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader({ failClosed: true }));
     expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
   });
 
+  it('(g) the DEFAULT loader (render-time) stays fail-open: an unreadable manifest with the bytes on disk still uses the designed voice', async () => {
+    setSource(linked());
+    writeFileSync(join(ptDir, 'qwen-lib-copy.pt'), 'x');
+    for (const unreadable of [() => readEntry.mockResolvedValue(null), () => readEntry.mockRejectedValue(new Error('boom'))]) {
+      unreadable();
+      const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader());
+      expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+      expect(out.ttsEngine).toBe('qwen');
+    }
+    const batch = await hydrateCastReusedVoices([reuser('r2')]);
+    expect(batch[0].overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+  });
+
   it('a throw out of the relabel fails closed: the book is unresolved, not served un-relabelled', async () => {
-    /* A getter that throws inside markLinkedCloneSlots, after the cast was read. */
-    readJson.mockResolvedValue({
-      characters: [
-        {
-          id: 'src',
-          ttsEngine: 'qwen',
-          get overrideTtsVoices(): never {
-            throw new Error('boom');
-          },
-        },
-      ],
-    });
-    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader());
+    /* ONLY the relabel throws (its .pt probe); the cast and the manifest read fine. Were the
+       loader to serve the un-relabelled chars, the designed-labelled copy would hydrate. */
+    setSource(linked());
+    readEntry.mockResolvedValue(null);
+    ptFlags.throws = true;
+    const out = await hydrateCharacterVoice(reuser('r1'), createWorkspaceCastLoader({ failClosed: true }));
     expect(out.overrideTtsVoices).toBeUndefined();
   });
 

@@ -5,7 +5,10 @@
    No `castLoader` is injected, so the real `createWorkspaceCastLoader()` runs
    with its `markLinkedCloneSlots` relabel; only the three workspace edges are
    mocked. Lives in its own file because vi.mock applies to a whole file. */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const findBookByBookId = vi.fn();
 const readJson = vi.fn();
@@ -20,6 +23,14 @@ vi.mock('./state-io.js', () => ({
 vi.mock('./voice-library.js', () => ({
   readEntry: (...a: unknown[]) => readEntry(...a),
 }));
+
+/* The fail-closed arm asks whether the voice's `.pt` exists; point it at a path the test controls. */
+const ptDir = mkdtempSync(join(tmpdir(), 'series-reuse-pt-'));
+vi.mock('./paths.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./paths.js')>();
+  return { ...actual, qwenVoicePtPath: (name: string) => join(ptDir, `${name}.pt`) };
+});
+afterAll(() => rmSync(ptDir, { recursive: true, force: true }));
 
 import { linkSeriesReuseAtAnalysis, type LinkableCharacter } from './series-reuse-link.js';
 import type { LibraryCharacterRecord } from './library-cast-scan.js';
@@ -69,6 +80,7 @@ const book2Wren = (): LinkableCharacter[] => [
 ];
 
 beforeEach(() => {
+  rmSync(join(ptDir, 'qwen-lib-copy.pt'), { force: true });
   findBookByBookId.mockReset().mockResolvedValue({ bookDir: 'C:/books/book-1' });
   readJson.mockReset().mockResolvedValue({
     characters: [
@@ -109,5 +121,24 @@ describe('series reuse link vs a linked copy of a cloned voice (#5811)', () => {
     expect(wren.matchedFrom?.characterId).toBe('wren');
     expect(wren.ttsEngine).toBe('qwen');
     expect(wren.overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it('(c) this SAVE path fails closed: an unreadable manifest with the voice bytes on disk denormalises nothing', async () => {
+    writeFileSync(join(ptDir, 'qwen-lib-copy.pt'), 'x');
+    for (const unreadable of [() => readEntry.mockResolvedValue(null), () => readEntry.mockRejectedValue(new Error('boom'))]) {
+      unreadable();
+      const chars = book2Wren();
+      expect(await linkSeriesReuseAtAnalysis(BOOK2, chars, options())).toBe(1);
+      expect(chars[0].matchedFrom?.characterId).toBe('wren');
+      expect(chars[0].overrideTtsVoices).toBeUndefined();
+      expect(chars[0].ttsEngine).toBeUndefined();
+    }
+  });
+
+  it('(d) control: no manifest AND no bytes still denormalises', async () => {
+    readEntry.mockResolvedValue(null);
+    const chars = book2Wren();
+    expect(await linkSeriesReuseAtAnalysis(BOOK2, chars, options())).toBe(1);
+    expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
   });
 });

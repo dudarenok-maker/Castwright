@@ -220,14 +220,28 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
        runs on a COPY of each row: relabelling in place would share
        `overrideTtsVoices` with `mergedTarget` / `mergedSource` below and save
        `provenance: 'cloned'` into cast.json. Fails closed on an unreadable
-       entry whose voice bytes exist. */
+       entry whose voice bytes exist: that is a retryable 503 that writes nothing
+       (as voice-library.ts's save-to-library gate does), never a 200 with a
+       silently missed adopt. */
+    let unreadableUuid: string | undefined;
     const asRelabelled = async (c: PersistedCharacter): Promise<PersistedCharacter> => {
       const copy = structuredClone(c);
-      await markLinkedCloneSlots([copy], undefined, { failClosed: true });
+      await markLinkedCloneSlots([copy], undefined, {
+        failClosed: true,
+        onUnreadable: (uuid) => {
+          unreadableUuid ??= uuid;
+        },
+      });
       return copy;
     };
     const sourceIsCloned = characterHasClonedSlot(await asRelabelled(source));
     const targetIsCloned = characterHasClonedSlot(await asRelabelled(target));
+    if (unreadableUuid) {
+      console.warn(`[cast-link-prior] voice-library entry ${unreadableUuid} unreadable with its bytes on disk; link refused`);
+      return res.status(503).json({
+        error: "Couldn't read this voice's details just now, so the link wasn't saved. Try again in a moment.",
+      });
+    }
     const sourceHasQwen = !!source.overrideTtsVoices?.qwen?.name;
     const targetQwen = target.overrideTtsVoices?.qwen?.name;
     const shouldDenormaliseVoice =

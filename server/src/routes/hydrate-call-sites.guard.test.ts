@@ -17,10 +17,10 @@
    relabelling nothing, so it must be the very array the hydration returned into.
 
    The SAVE paths are pinned separately (a bypass there is permanent, because the
-   spread voice is written into cast.json): `book-state.ts` (the PUT denormalise),
-   `voices.ts` (the voices routes) and `series-reuse-link.ts` (analysis-time link)
-   must resolve through the default workspace loader, where the relabel and its
-   fail-closed read live. */
+   spread voice is written into cast.json): `book-state.ts` (the PUT denormalise) and
+   `series-reuse-link.ts` (analysis-time link) must resolve through the workspace
+   loader opted into `{ failClosed: true }`. The render-time callers above and
+   `voices.ts` (a listing) must NOT: they stay fail-open, as on main. */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -84,9 +84,11 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     });
   }
 
-  it('book-state.ts (the save-time denormalise): one default-loader hydration', () => {
+  it('book-state.ts (the save-time denormalise): one hydration through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'book-state.ts'), 'utf8');
-    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([['cast.characters']]);
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
+      ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })'],
+    ]);
   });
 
   it('voices.ts: hydrates through the one workspace loader it creates, never one of its own', () => {
@@ -96,10 +98,19 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     expect(src).toContain('const reuseLoader = createWorkspaceCastLoader();');
   });
 
-  it('series-reuse-link.ts: the analysis-time link defaults to the workspace loader', () => {
+  it('series-reuse-link.ts: the analysis-time link defaults to the FAIL-CLOSED workspace loader', () => {
     const src = readFileSync(join(__dirname, '..', 'workspace', 'series-reuse-link.ts'), 'utf8');
-    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([[]]);
-    expect(src).toContain('const castLoader = options.castLoader ?? createWorkspaceCastLoader();');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);
+    expect(src).toContain(
+      'const castLoader = options.castLoader ?? createWorkspaceCastLoader({ failClosed: true });',
+    );
+  });
+
+  it('no render-time caller opts into fail-closed (a transient manifest read error must not cost a designed voice)', () => {
+    for (const file of [...FILES, 'voices.ts']) {
+      const src = readFileSync(join(__dirname, file), 'utf8');
+      expect(src, file).not.toMatch(/failClosed/);
+    }
   });
 
   it('the scanner itself flags a passed loader and a reordered relabel', () => {
