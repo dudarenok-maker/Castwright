@@ -70,6 +70,28 @@ describe('legacy MOBI TOC titles (#5734)', () => {
     expect(v3.chapters[3].body).toBe('Chapter B body.');
   });
 
+  /* A TOC chunk the library accepts must never become one it rejects: a flatten
+     that mis-pairs these shapes turned a book that opened (v1-3 included) into a
+     415. Each row is valid XML the library reads on main. (The library labels an
+     entry from its paragraph's first anchor, so the bookmark in row 1 leaves
+     chapter A untitled; that is its own behaviour.) */
+  describe('TOC shapes the flatten must not break', () => {
+    const rows: Array<[string, string, string[] | null]> = [
+      ['a self-closing bookmark before a markup anchor', '<p><a id="toc"/><a {A}><i>The Lamp</i></a></p><p><a {B}>The Tide</a></p>', ['Chapter 3', 'The Tide']],
+      ['a self-closing bookmark in an earlier paragraph', '<p><a name="top" /></p><p><a {A}>The Lamp</a></p><p><a {B}><b>The</b> Tide</a></p>', ['The Lamp', 'The Tide']],
+      ['a nested anchor', '<p><a {A}>The Lamp <a {B}>The Tide</a></a></p>', null],
+      ['a closer with a space, `</a >`', '<p><a {A}>The <i>Lamp</i></a ></p><p><a {B}>The Tide</a></p>', ['The Lamp', 'The Tide']],
+    ];
+    it.each(rows)('%s parses at v1-4, v3 titles as on main', async (_name, toc, v4Labels) => {
+      const buffer = buildTocMobi(undefined, undefined, toc);
+      const at = (extractorVersion: number) => parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
+      for (const v of [1, 2, 3]) expect((await at(v)).chapters.map((c) => c.title)).toEqual(TOC_MOBI_TITLES_LEGACY);
+      const v4 = await at(4);
+      if (v4Labels) expect(v4.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', ...v4Labels]);
+      else expect(v4.chapters).toHaveLength(4);
+    });
+  });
+
   it('R4: the fixture is not vacuous (v4 titles differ from v3)', async () => {
     const v3 = await parse(3);
     const v4 = await parse(4);
