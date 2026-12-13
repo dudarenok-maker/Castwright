@@ -14,6 +14,7 @@
  * overflowed.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { initialCharacters } from '../../src/data/characters';
 
 const WIDTHS = [320, 390, 640, 768, 834, 1024, 1100, 1200] as const;
 const TOL = 0.5;
@@ -369,6 +370,70 @@ test.describe('everything anchored to the bar clears its top edge', () => {
         consoleErrors.filter((e) => e.includes('unique "key" prop')),
         `${width}px: toast stack logged a React key warning`,
       ).toEqual([]);
+    });
+  }
+});
+
+/* #5804 review pass 2 — the cast view's floating selection pill (Compare /
+   Clear) is anchored to the viewport bottom too: it must end above the bar and
+   its buttons must hit-test as themselves at every width, with a mouse (1280,
+   where the bar is one row) as well as touch. The `sb` mock has no characters,
+   so the roster is seeded from the design fixtures. */
+test.describe('cast selection pill clears the player', () => {
+  for (const width of [390, 768, 1280]) {
+    test(`Compare and Clear end above the player and are reachable at ${width}px`, async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await openPlayer(page, width);
+      await page.evaluate(() => {
+        window.location.hash = '#/books/sb/cast';
+      });
+      await expect(page.getByText('Your cast')).toBeVisible();
+      await page.evaluate((characters) => {
+        const store = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
+          .__store__;
+        store.dispatch({ type: 'cast/hydrateCharacters', payload: characters });
+      }, initialCharacters);
+      // Phones render stacked cards with a Select button; wider screens the table.
+      const cardSelect = page.getByRole('button', { name: 'Select Narrator' });
+      if (await cardSelect.isVisible()) {
+        await cardSelect.click();
+      } else {
+        await page
+          .locator('div[class*="grid-cols-[40px"]:visible', { hasText: 'Narrator' })
+          .first()
+          .locator('> span')
+          .first()
+          .click();
+      }
+      const compare = page.getByRole('button', { name: /^Compare$/ });
+      const clear = page.getByRole('button', { name: /Clear selection/ });
+      await expect(compare).toBeVisible();
+      const m = await page.evaluate(() => {
+        const barTop = document
+          .querySelector('[data-testid="mini-player-scrubber"]')!
+          .closest<HTMLElement>('.fixed')!
+          .getBoundingClientRect().top;
+        const out: Record<string, { bottom: number; hit: boolean }> = {};
+        for (const [name, el] of [
+          ['Compare', Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Compare')!],
+          ['Clear', document.querySelector('button[aria-label="Clear selection"]')!],
+        ] as const) {
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          out[name] = { bottom: r.bottom, hit: hit === el || el.contains(hit) };
+        }
+        return { barTop, out };
+      });
+      await expect(clear).toBeVisible();
+      for (const name of ['Compare', 'Clear']) {
+        expect(
+          m.out[name]!.bottom,
+          `${width}px: ${name} bottom must be above the player top (${m.barTop})`,
+        ).toBeLessThanOrEqual(m.barTop + TOL);
+        expect(m.out[name]!.hit, `${width}px: ${name} centre is covered by something else`).toBe(true);
+      }
     });
   }
 });
