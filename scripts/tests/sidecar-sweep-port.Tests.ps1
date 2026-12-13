@@ -973,6 +973,61 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
         $r.Output | Should -Not -Match 'proxy would target'
         $r.Output | Should -Not -Match '\[LAN\]'
     }
+
+    It 'serves HTTP on PORT and passes the gate when LAN is requested but no certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Match ':8140'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match 'VITE_HTTPS=1 \(from'
+        $r.Output | Should -Not -Match '\[LAN\]'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'warns naming :8080 and skips the LAN banner on default ports with no certs (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`n"
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*:8080'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'treats a process-environment LAN request with no certs as plain HTTP (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -ProcessEnv @{ LAN_HTTPS = '1' }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'needs BOTH cert files: the cert alone is not enough (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -CertFiles 'lan-cert.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'needs BOTH cert files: the key alone is not enough (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -CertFiles 'lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'turns LAN on with no warning when both certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[LAN\]'
+        $r.Output | Should -Match 'server HTTPS :8443'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match 'install:cert-mobile'
+    }
+
+    It 'prints no warning when LAN was not requested, certs or not (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+    }
 }
 
 # The PROCEED side. Every refusal above would also be produced by a gate that
@@ -1110,6 +1165,17 @@ Describe 'start-app.ps1 / stop-app.ps1 source pins (#5785 pass 2)' {
     It 'detects LAN_HTTPS through the shared env reader, not a file-only Select-String (#5806)' {
         $script:startSrc | Should -Match "Get-ConfiguredEnvEntry\s+-Key\s+'LAN_HTTPS'"
         $script:startSrc | Should -Not -Match "Select-String[^\r\n]*LAN_HTTPS"
+    }
+
+    It 'makes LAN effective only with both certs, and gates every LAN effect on it (#5806)' {
+        $script:startSrc | Should -Match '\$lanHttps\s*=\s*\$lanRequested\s+-and\s+\$certsPresent'
+        [regex]::Matches($script:startSrc, '\$env:VITE_HTTPS\s*=').Count | Should -Be 1
+        $m = [regex]::Match($script:startSrc, 'if \(\$lanHttps\) \{(?<between>[^}]*?)\$env:VITE_HTTPS\s*=')
+        $m.Success | Should -BeTrue
+        $m.Groups['between'].Value | Should -Not -Match '\}'
+        $m.Groups['between'].Value | Should -Not -Match 'if\s*\('
+        $script:startSrc | Should -Match '\$frontendArgs\s*=\s*if \(\$lanHttps\)'
+        $script:startSrc | Should -Not -Match '\$frontendArgs\s*=\s*if \(\$lanRequested\)'
     }
 
     It 'assigns $frontendPort and $serverPort exactly once, from Resolve-AppPorts' {

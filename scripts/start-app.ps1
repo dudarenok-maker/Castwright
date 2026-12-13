@@ -52,19 +52,28 @@ function Fail($msg) {
 # here so `npm start` brings up the matching LAN dev stack instead of
 # false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
 # Vite runs HTTPS (vite-plugin-mkcert) bound to all interfaces — exactly what
-# `npm run dev:lan` does explicitly. Vite's /api proxy target is resolved
+# `npm run dev:lan` does explicitly. LAN mode takes effect only when BOTH mkcert
+# cert files exist (<runDir>/certs/lan-cert.pem + lan-key.pem); requested but
+# cert-less, the server serves plain HTTP on PORT, so this launcher does too
+# (mirrors server/src/index.ts and start-app-prod.mjs resolveLaunchTarget). Vite's /api proxy target is resolved
 # separately in vite.config.ts (VITE_API_PORT, then PORT, from the ROOT env files;
 # 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $lanEntry = Get-ConfiguredEnvEntry -Key 'LAN_HTTPS' -EnvPath $serverEnvPath
 $lanRequested = ($null -ne $lanEntry) -and ($lanEntry.Value -eq '1')
-$lanHttps = $lanRequested
+$certDir = Join-Path $runDir 'certs'
+$certsPresent = (Test-Path -LiteralPath (Join-Path $certDir 'lan-cert.pem') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $certDir 'lan-key.pem') -PathType Leaf)
+$lanHttps = $lanRequested -and $certsPresent
 # #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
 # from server/.env, VITE_PORT from Vite's env-file chain — a port-slot worktree
 # moves them), falling back to 8080 / 8443 / 5173. Same reader stop-app.ps1 sweeps by.
 $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot -LanHttps $lanHttps
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
+if ($lanRequested -and -not $certsPresent) {
+    Write-Status "[WARN] LAN_HTTPS=1 but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort (loopback only); phones and tablets cannot reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
+}
 # vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
 # env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over
 # https when VITE_HTTPS=1 reaches it. If that is not the port and scheme the
