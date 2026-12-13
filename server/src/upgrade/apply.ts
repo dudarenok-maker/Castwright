@@ -17,7 +17,7 @@ import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
-import { assertPlansUnderstood, loadCandidatePlanner, type CandidatePlanner } from './candidate-planner.js';
+import { assertPlansUnderstood, assertTorchPinsPresent, loadCandidatePlanner, readTorchPinSpecs, type CandidatePlanner } from './candidate-planner.js';
 import {
   classifyVenvState,
   readStamp,
@@ -383,7 +383,14 @@ export function createApplySteps(
       try {
         // This (older) release acts on the candidate's plans, so refuse an action it cannot
         // act on HERE, before any pip call, instead of silently skipping the step in pipInstall.
-        assertPlansUnderstood(planner, effectiveProfile(), process.platform);
+        const profile = effectiveProfile();
+        assertPlansUnderstood(planner, profile, process.platform);
+        assertTorchPinsPresent(
+          planner,
+          profile,
+          process.platform,
+          join(releaseDir, 'server', 'tts-sidecar', 'requirements', overlayFileForProfile(profile)),
+        );
       } catch (err) {
         planner = undefined;
         cachedProfile = undefined;
@@ -431,13 +438,9 @@ export function createApplySteps(
           // PyPI's default torch is CPU-only on Windows; pre-install the overlay's
           // torch/torchaudio pins from the CUDA index so the overlay's `torch==X`
           // is already satisfied by the +cu128 build (same as bootstrap-venv.mjs).
-          const specs = readFileSync(join(sidecar, 'requirements', overlayFileForProfile(profile)), 'utf8')
-            .split('\n')
-            .map((l) => l.trim())
-            .filter((l) => /^(torch|torchaudio)==/.test(l));
-          if (specs.length > 0) {
-            await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url as string], releaseDir);
-          }
+          // loadPlanner already refused an overlay with no top-level pins (assertTorchPinsPresent).
+          const specs = readTorchPinSpecs(join(sidecar, 'requirements', overlayFileForProfile(profile)));
+          await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url as string], releaseDir);
         }
         await runFn(
           venvPython,

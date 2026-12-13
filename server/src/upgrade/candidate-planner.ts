@@ -3,7 +3,7 @@
    from the same release as the pins. The six functions are a cross-release API: an older
    release's apply.ts calls them, so assertPlansUnderstood refuses a plan it cannot act on. */
 
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -34,7 +34,11 @@ const MODULES: ReadonlyArray<{ file: string; exports: readonly (keyof CandidateP
 ];
 
 /** The directories the planner modules import from, relative to the release root: their own
- *  scripts dir and the root `scripts/lib` helper they reach via `../../../scripts/lib/`. */
+ *  scripts dir and the root `scripts/lib` helper they reach via `../../../scripts/lib/`.
+ *  FROZEN ACROSS RELEASES: every older release that ships this loader copies exactly these dirs, so
+ *  a planner may import only `node:` builtins and files under them — no npm packages, no other
+ *  relative path, and no module-relative read or lazy `import()` at call time (the copy is deleted
+ *  before any planner function runs). Widening this list does not help older loaders. */
 const GRAPH_DIRS: readonly string[][] = [
   ['server', 'tts-sidecar', 'scripts'],
   ['scripts', 'lib'],
@@ -69,11 +73,39 @@ export async function loadCandidatePlanner(releaseDir: string): Promise<Candidat
     }
     return out as unknown as CandidatePlanner;
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    // Best-effort: a delete that fails (a pending Windows handle) must neither replace the load's
+    // result nor mask a CandidatePlannerError; a leftover temp dir costs nothing.
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    } catch (err) {
+      console.warn(`[upgrade] could not remove candidate planner scratch copy: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
 const REFUSED = 'candidate planner returned a plan this release does not understand';
+const REFUSED_NO_TORCH_PINS =
+  'candidate requirements overlay has no top-level torch/torchaudio pins this release can act on';
+
+/** The top-level `torch==` / `torchaudio==` lines of a profile overlay (a pin moved into an `-r`
+ *  included file is not read here, nor by older releases). Unreadable file → none. */
+export function readTorchPinSpecs(overlayFile: string): string[] {
+  try {
+    return readFileSync(overlayFile, 'utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^(torch|torchaudio)==/.test(l));
+  } catch {
+    return [];
+  }
+}
+
+/** An `install-index` plan pre-installs the overlay's torch pins from the CUDA index; with no
+ *  top-level pin to read, pip would take CPU torch from PyPI. Refuse before any pip call. */
+export function assertTorchPinsPresent(planner: CandidatePlanner, profile: string, platform: string, overlayFile: string): void {
+  if (planner.planTorchPreinstall(profile, platform).action !== 'install-index') return;
+  if (readTorchPinSpecs(overlayFile).length === 0) throw new CandidatePlannerError(REFUSED_NO_TORCH_PINS);
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');

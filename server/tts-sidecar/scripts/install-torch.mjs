@@ -4,6 +4,13 @@
 // result. Renaming it, or renaming/adding an `action` or a required field, is a breaking change to
 // that older code (it is refused at the load-planner step); see assertPlansUnderstood in
 // server/src/upgrade/candidate-planner.ts and its contract test.
+// IMPORT GRAPH IS FROZEN across releases: the loader copies only server/tts-sidecar/scripts/ and
+// scripts/lib/ to a temp dir, imports from there, and deletes it before any function here runs. So this
+// file may import only `node:` builtins and files under those two dirs — no npm packages, no other
+// relative path, no module-relative read and no lazy import() at call time.
+// install-index also needs the profile overlay (requirements/<profile>.txt) to keep its torch== and
+// torchaudio== pins as TOP-LEVEL lines: older releases read those lines to pre-install from the index,
+// and refuse the upgrade at load-planner when there are none (a pin inside an -r include is not read).
 // install-torch.mjs — pre-install the ROCm torch wheels for the AMD profile
 // BEFORE the engine packages, so coqui-tts / qwen-tts see torch already
 // satisfied (the amd-rocm.txt overlay deliberately pins no torch — the alpha
