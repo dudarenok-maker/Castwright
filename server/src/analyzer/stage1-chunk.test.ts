@@ -23,7 +23,7 @@ import {
 } from './stage1-chunk.js';
 import { AnalyzerTruncatedError, AnalyzerReasoningOverflowError, AnalyzerTargetInputTooLargeError, TargetInputOverBudgetError } from './errors.js';
 import { buildSystemInstruction, loadSkill, estimateInputTokens } from './gemini.js';
-import { cloudBodyCharBudget } from './token-budget.js';
+import { cloudBodyCharBudget, outputAwareBodyCharCap } from './token-budget.js';
 import { buildStage1ChapterInbox } from '../routes/analysis.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { resolveCapacity, TODAY_LOCAL_CAPACITY } from './capacity.js';
@@ -274,12 +274,12 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
 
   it('(a) pins the sizing from a mocked /api/show context', async () => {
     await warm('gemma2:2b', 8192);
-    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(Math.max(2000, Math.floor((8192 - 7000) * 2)));
-    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(2384);
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(Math.max(2000, Math.min(Math.floor((8192 - 7000) * 2), outputAwareBodyCharCap(8192) as number)));
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(2096);
     _resetOllamaNativeContextForTest();
     await warm('gemma2:2b', 16384);
     expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(
-      Math.min(Math.floor(16384 * 0.7 * 2), Math.floor((16384 - 7000) * 2)),
+      Math.min(Math.floor(16384 * 0.7 * 2), Math.floor((16384 - 7000) * 2), outputAwareBodyCharCap(16384) as number),
     );
     _resetOllamaNativeContextForTest();
     await warm('gemma2:2b', 262144);
@@ -288,24 +288,35 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(24000);
   });
 
+  /* Review finding: sized with the running roster in the real request. A roster that leaves the section
+     room must leave the answer room too (input + the ~500-token reserved answer within 8192); one that
+     fills the window alone is the floor-and-warn case (the roster by itself overflows, so nothing can). */
   it.each([
-    ['Latin', 'en', 'a'],
-    ['Cyrillic', 'ru', 'а'],
-  ])('(b) the real %s stage-1 request fits the 8192 served window', async (_name, lang, ch) => {
+    ['Latin', 60, 'en', 'a', 'Anton Gorodetsky', 'a supporting character'],
+    ['Cyrillic', 40, 'ru', 'а', 'Антон Городецкий', 'второстепенный персонаж'],
+    ['Cyrillic', 20, 'ru', 'а', 'Антон Городецкий', 'второстепенный персонаж'],
+  ])('(b) the real %s stage-1 request, roster %i, fits the 8192 served window', async (_name, rosterSize, lang, ch, nameBase, role) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await warm('gemma2:2b', 8192);
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-    const roster: CharacterOutput[] = Array.from({ length: 20 }, (_, i) => ({
+    const roster: CharacterOutput[] = Array.from({ length: rosterSize }, (_, i) => ({
       id: `personazh-${i}`,
-      name: `Антон Городецкий ${i}`,
-      role: 'второстепенный персонаж',
+      name: ` ${i}`,
+      role,
       color: '#ffffff',
     }));
-    const body = ch.repeat(resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster));
+    const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
+    const body = ch.repeat(budget);
     const skill = await loadSkill('per_chapter_stage1');
     const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
     const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body }, roster, [], 'Author');
     const estimated = estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
-    expect(estimated).toBeLessThanOrEqual(8192);
+    if (budget > 2000) {
+      expect(estimated).toBeLessThanOrEqual(8192 - 500);
+    } else {
+      expect(stage1WindowTooSmallForPrompt(capacity, roster)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+    }
   });
 
   /* A Windows checkout (core.autocrlf=true) loads the skill with CRLF line endings; each extra CR is a
@@ -326,6 +337,46 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(system).toBe(buildSystemInstruction(skill, 'ru', 'per_chapter_stage1'));
     const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body }, roster, [], 'Author');
     expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(8192);
+  });
+
+  /* Review finding: the section ignored the running roster and left no output room, so a grown cast
+     filled the window. Input must stay well below 8192 (the answer shares num_ctx) at every roster size
+     until the roster alone exceeds the window, where the floor + warning apply instead. */
+  const rosterOf = (n: number, nameOf: (i: number) => string): CharacterOutput[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `character-name-${i}`, name: nameOf(i), role: 'supporting', color: '#ffffff' }));
+  const scripts: Array<[string, string, string, (i: number) => string]> = [
+    ['Latin', 'en', 'a', (i) => `Firstname Lastname ${i}`],
+    ['Cyrillic', 'ru', 'а', (i) => `Имя Фамилия ${i}`],
+    ['Japanese', 'ja', 'あ', (i) => `名前 姓${i}`],
+  ];
+  it.each(scripts.flatMap(([n, lang, ch, nameOf]) => [0, 20, 40, 80].map((r) => [r, n, lang, ch, nameOf] as const)))(
+    '(e) roster %i, %s: the real request leaves output headroom below the 8192 window',
+    async (rosterSize, _n, lang, ch, nameOf) => {
+      await warm('gemma2:2b', 8192);
+      const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+      const roster = rosterOf(rosterSize, nameOf);
+      const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
+      expect(budget).toBeGreaterThanOrEqual(2000);
+      const skill = await loadSkill('per_chapter_stage1');
+      const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
+      const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: ch.repeat(budget) }, roster, [], 'Author');
+      const estimated = estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
+      // At the 2000-char floor a large roster is the warned too-small case, not a sizing failure.
+      if (budget > 2000) expect(estimated).toBeLessThanOrEqual(8192 - 500);
+    },
+  );
+
+  it('(e2) the section shrinks as the roster grows, bottoms out at the floor, and a roster that fills the window warns', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const sizes = [0, 5, 20, 80, 400].map((n) => resolveStage1ChunkCharBudget(capacity, '', rosterOf(n, scripts[1][3])));
+    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeLessThanOrEqual(sizes[i - 1]);
+    expect(sizes[0]).toBeGreaterThan(sizes[4]);
+    expect(sizes[4]).toBe(2000);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(stage1WindowTooSmallForPrompt(capacity, rosterOf(400, scripts[1][3]))).toBe(true);
+    expect(stage1WindowTooSmallForPrompt(capacity, [])).toBe(false);
   });
 
   it('(c) a window smaller than the prompt keeps the floor, warns once per model, never refuses', async () => {

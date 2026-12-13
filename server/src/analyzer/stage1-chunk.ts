@@ -30,7 +30,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { splitBodyIntoChunks, splitParagraphIntoSentences } from './stage2-chunk.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
+import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 
 /* Per-chunk INPUT char budget. Stage-1 output is small (a roster, not a
@@ -93,10 +93,22 @@ function stage1RosterReservedChars(runningRoster: CharacterOutput[]): number {
   ).length;
 }
 
+/* #5801 — floor for a clamped window's section; a window with less room than this is "too small". */
+const STAGE1_CLAMPED_MIN_SECTION_CHARS = 2000;
+
+/* Chars of section the served window leaves after the fixed prompt AND the running roster, at the
+   pessimistic 2 chars/token (can go negative: a roster that fills the window). */
+function clampedSectionRoomChars(contextTokens: number, runningRoster: CharacterOutput[]): number {
+  return (contextTokens - STAGE1_CLOUD_RESERVED_TOKENS) * 2 - stage1RosterReservedChars(runningRoster);
+}
+
 /* #5801 — true when the served (clamped) window cannot hold the fixed stage-1 prompt plus a useful
    section: Ollama will truncate the prompt. Shared by the log below and step 5's route warning. */
-export function stage1WindowTooSmallForPrompt(capacity: EngineCapacity | undefined): boolean {
-  return capacity?.clampedFromNative === true && capacity.contextTokens - STAGE1_CLOUD_RESERVED_TOKENS < 1000;
+export function stage1WindowTooSmallForPrompt(
+  capacity: EngineCapacity | undefined,
+  runningRoster: CharacterOutput[] = [],
+): boolean {
+  return capacity?.clampedFromNative === true && clampedSectionRoomChars(capacity.contextTokens, runningRoster) < STAGE1_CLAMPED_MIN_SECTION_CHARS;
 }
 
 const warnedTooSmall = new Set<string>();
@@ -155,11 +167,15 @@ export function resolveStage1ChunkCharBudget(
      is byte-identical. A window too small for the prompt keeps the 2000-char floor and warns once
      (owner follow-up: proceed with a warning, never refuse); step 5 surfaces the same predicate. */
   if (capacity.clampedFromNative) {
-    contextBudget = Math.min(
-      contextBudget,
-      Math.max(2000, Math.floor((capacity.contextTokens - STAGE1_CLOUD_RESERVED_TOKENS) * 2)),
+    /* Input and output share num_ctx on a context-family window, so the section also leaves the output
+       reserve (#5625's outputAwareBodyCharCap, as index.ts's withOutputReserve does), and the running
+       roster comes off both. A window with no room left keeps the floor and warns. */
+    const roomChars = Math.min(
+      clampedSectionRoomChars(capacity.contextTokens, runningRoster),
+      (outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER) - stage1RosterReservedChars(runningRoster),
     );
-    if (stage1WindowTooSmallForPrompt(capacity)) warnWindowTooSmallOnce(capacity);
+    contextBudget = Math.min(contextBudget, Math.max(STAGE1_CLAMPED_MIN_SECTION_CHARS, Math.floor(roomChars)));
+    if (stage1WindowTooSmallForPrompt(capacity, runningRoster)) warnWindowTooSmallOnce(capacity);
   }
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(
