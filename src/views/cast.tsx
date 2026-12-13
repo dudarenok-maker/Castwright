@@ -2317,7 +2317,7 @@ export function CastView({
              clamps its max-width to the viewport so it never overflows
              horizontally on a 375px phone. The action buttons all get
              min-h-[44px] for WCAG touch-target compliance. */
-          <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 fade-in max-w-[calc(100vw-1rem)]">
+          <div className="fixed bottom-[max(1rem,calc(var(--mini-player-h,0px)_+_1rem))] sm:bottom-[max(1.5rem,calc(var(--mini-player-h,0px)_+_1.5rem))] left-1/2 -translate-x-1/2 z-30 fade-in max-w-[calc(100vw-1rem)]">
             <div className="floating-pill-inverse rounded-full shadow-float px-3 sm:px-4 py-2 flex items-center gap-2 sm:gap-3">
               <span className="text-xs text-canvas/60 hidden sm:inline">Selected</span>
               <span className="px-2 py-0.5 rounded-full bg-canvas/15 text-canvas font-bold text-sm tabular-nums">

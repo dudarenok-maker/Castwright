@@ -470,6 +470,15 @@ describe('LibraryView compare-two-voices affordance (plan 22a)', () => {
     expect(compareBtn.getAttribute('title')).toBe('Select exactly 2 voices');
   });
 
+  it('floating pill rides above the mini-player via --mini-player-h (#5804)', () => {
+    renderCompare();
+    fireEvent.click(screen.getAllByLabelText('Select voice for compare')[0]);
+    const pill = screen.getByText('Selected').closest('.fixed')!;
+    expect(pill.className).toContain(
+      'bottom-[max(1.5rem,calc(var(--mini-player-h,0px)_+_1.5rem))]',
+    );
+  });
+
   it('shows the green "same base voice ✓" badge when 2 same-family voices are selected (plan 22a)', () => {
     renderCompare();
     /* Click Narrator + Garrow — both b1 + both Charon. */
