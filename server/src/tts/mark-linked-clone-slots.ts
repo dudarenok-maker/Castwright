@@ -14,15 +14,55 @@
    Resolve it ONCE: relabel the in-memory slot `cloned` so every reader agrees.
    Callers run this right after `hydrateCastReusedVoices`, before any engine
    forcing, and never persist the cast. A missing or unreadable entry leaves
-   the slot untouched. */
+   the slot untouched (the render-time default).
 
-import type { CastCharacter } from './synthesise-chapter.js';
+   FAIL-CLOSED SCOPE (#5811, plan 271 (h)). A caller on a path that SAVES a copy of
+   the voice (the analysis-time series link, the book-state PUT denormalise, the
+   manual link-prior) passes `failClosed`: a slot whose entry cannot be read while
+   its voice bytes exist cannot be proven "not a clone", so it is relabelled
+   `cloned` too — the same evidence `voice-library.ts`'s save-to-library gate
+   refuses on — because a saved copy outlives a transient read error. A slot with
+   neither a readable manifest nor bytes has nothing to be a clone of and stays
+   `designed`. RENDER-TIME hydration (generation, chapter-splice,
+   chapter-qa-repair, the voices listing) is NEVER fail-closed: nothing is saved
+   there, and a transient manifest read error must not turn a designed library
+   voice into a Kokoro fallback chapter. `createWorkspaceCastLoader` defaults to
+   fail-open; a save path opts in with `{ failClosed: true }`. `onUnreadable` lets
+   a caller that can refuse (link-prior: a retryable 503) tell that case from a
+   real clone. */
+
+import { existsSync } from 'node:fs';
+import { qwenVoicePtPath } from '../workspace/paths.js';
 import { readEntry as readLibraryEntry } from '../workspace/voice-library.js';
 import type { VoiceLibraryEntry } from '../workspace/voice-library.js';
 
+/** The slice of a cast character this relabel reads and writes. Structural so
+    both a server CastCharacter and a hydration `ReuseHydratable` fit (#5811). */
+export interface LinkedCloneSlotHolder {
+  overrideTtsVoices?: {
+    qwen?: {
+      libraryUuid?: string;
+      provenance?: 'designed' | 'cloned' | 'imported';
+    } | null;
+  } | null;
+}
+
+export interface MarkLinkedCloneOptions {
+  /** Relabel a slot whose entry can't be read while its voice bytes exist. */
+  failClosed?: boolean;
+  /** Called with the library uuid of each slot relabelled ONLY because its entry could not be
+      read while its bytes exist (not for a readable cloned entry). */
+  onUnreadable?: (uuid: string) => void;
+  /** Test seam: do the voice's bytes exist? Defaults to the `.pt` on disk. */
+  bytesExist?: (uuid: string) => boolean;
+}
+
+const ptOnDisk = (uuid: string): boolean => existsSync(qwenVoicePtPath(`qwen-${uuid}`));
+
 export async function markLinkedCloneSlots(
-  cast: CastCharacter[],
+  cast: LinkedCloneSlotHolder[],
   readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
+  { failClosed = false, onUnreadable, bytesExist = ptOnDisk }: MarkLinkedCloneOptions = {},
 ): Promise<void> {
   for (const c of cast) {
     const slot = c.overrideTtsVoices?.qwen;
@@ -30,6 +70,11 @@ export async function markLinkedCloneSlots(
     const uuid = slot.libraryUuid;
     if (typeof uuid !== 'string' || !uuid) continue;
     const entry = await readEntry(uuid).catch(() => null);
-    if (entry?.provenance === 'cloned') slot.provenance = 'cloned';
+    if (entry?.provenance === 'cloned') {
+      slot.provenance = 'cloned';
+    } else if (failClosed && !entry && bytesExist(uuid)) {
+      slot.provenance = 'cloned';
+      onUnreadable?.(uuid);
+    }
   }
 }

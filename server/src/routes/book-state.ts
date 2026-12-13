@@ -164,7 +164,7 @@ import {
   extractorVersionOf,
 } from '../parsers/version.js';
 import { snapshotInFlightAnalysis } from './analysis.js';
-import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { DEFAULT_NARRATOR_CREDIT } from '../export/narrator-credit.js';
 import type { ReuseHydratable } from '../tts/hydrate-reused-voice.js';
 import { PRESERVED_VOICE_FIELDS } from '../store/merge-analysis-cast.js';
@@ -227,7 +227,8 @@ async function denormaliseCastReusedVoices(patch: unknown): Promise<unknown> {
     return patch;
   }
   const cast = patch as { characters: ReuseHydratable[] };
-  const characters = await hydrateCastReusedVoices(cast.characters);
+  /* A SAVE path (the spread voice is written into cast.json): fail closed on an unreadable manifest (#5811). */
+  const characters = await hydrateCastReusedVoices(cast.characters, createWorkspaceCastLoader({ failClosed: true }));
   return { ...cast, characters };
 }
 

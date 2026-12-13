@@ -218,8 +218,11 @@ export interface LinkSeriesReuseOptions {
    character carrying a cloned slot (hydrate-reused-voice.ts:133) using the
    FAIL-SAFE `characterHasClonedSlot` — provenance only, no libraryUuid
    validation, because a guard that decides whether to PRESERVE must protect a
-   malformed cloned slot too. Same predicate here, so the two halves of the
-   reuse machinery agree on what a clone is.
+   malformed cloned slot too. Same FAIL-SAFE predicate, but NOT the same input:
+   the denormalise half runs it on the loader's relabelled source (#5811: a
+   LINKED COPY of a cloned entry counts as a clone), while this function reads
+   the row raw, so a pre-fix row holding a linked copy reads as `designed` here
+   and is wiped. Whether that is right is left to #5858.
 
    The dead link itself is still cleared for a cloned character (matchedFrom,
    matchFactors, and the reuse identity), so the row stops advertising a
@@ -385,7 +388,7 @@ export async function linkSeriesReuseAtAnalysis(
   }
   if (priorVoices.length === 0) return 0;
 
-  const castLoader = options.castLoader ?? createWorkspaceCastLoader();
+  const castLoader = options.castLoader ?? createWorkspaceCastLoader({ failClosed: true });
   let linked = 0;
 
   for (const c of characters) {

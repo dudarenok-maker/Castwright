@@ -40,6 +40,7 @@ import { normaliseForMatch } from './analysis.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import { holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
@@ -214,8 +215,33 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
        slot the spread pulls in unfiltered) onto the source's book — a
        cross-book consent bypass, not the Task 6a engine-force shape. Same
        FAIL-SAFE test as the source-side guard above, applied to the target. */
-    const sourceIsCloned = characterHasClonedSlot(source);
-    const targetIsCloned = characterHasClonedSlot(target);
+    /* #5811 — a LINKED COPY of a cloned voice (#5766: a `designed`-labelled slot
+       whose library entry is `cloned`) is a clone for this guard too. The test
+       runs on a COPY of each row: relabelling in place would share
+       `overrideTtsVoices` with `mergedTarget` / `mergedSource` below and save
+       `provenance: 'cloned'` into cast.json. Fails closed on an unreadable
+       entry whose voice bytes exist: that is a retryable 503 that writes nothing
+       (as voice-library.ts's save-to-library gate does), never a 200 with a
+       silently missed adopt. */
+    let unreadableUuid: string | undefined;
+    const asRelabelled = async (c: PersistedCharacter): Promise<PersistedCharacter> => {
+      const copy = structuredClone(c);
+      await markLinkedCloneSlots([copy], undefined, {
+        failClosed: true,
+        onUnreadable: (uuid) => {
+          unreadableUuid ??= uuid;
+        },
+      });
+      return copy;
+    };
+    const sourceIsCloned = characterHasClonedSlot(await asRelabelled(source));
+    const targetIsCloned = characterHasClonedSlot(await asRelabelled(target));
+    if (unreadableUuid) {
+      console.warn(`[cast-link-prior] voice-library entry ${unreadableUuid} unreadable with its bytes on disk; link refused`);
+      return res.status(503).json({
+        error: "Couldn't read this voice's details just now, so the link wasn't saved. Try again in a moment.",
+      });
+    }
     const sourceHasQwen = !!source.overrideTtsVoices?.qwen?.name;
     const targetQwen = target.overrideTtsVoices?.qwen?.name;
     const shouldDenormaliseVoice =
