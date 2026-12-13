@@ -87,24 +87,30 @@ const REFUSED = 'candidate planner returned a plan this release does not underst
 const REFUSED_NO_TORCH_PINS =
   'candidate requirements overlay has no top-level torch/torchaudio pins this release can act on';
 
+const REFUSED_UNREADABLE_OVERLAY = 'candidate requirements overlay could not be read';
+
 /** The top-level `torch==` / `torchaudio==` lines of a profile overlay (a pin moved into an `-r`
- *  included file is not read here, nor by older releases). Unreadable file → none. */
+ *  included file is not read here, nor by older releases). An unreadable file throws. */
 export function readTorchPinSpecs(overlayFile: string): string[] {
-  try {
-    return readFileSync(overlayFile, 'utf8')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => /^(torch|torchaudio)==/.test(l));
-  } catch {
-    return [];
-  }
+  return readFileSync(overlayFile, 'utf8')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^(torch|torchaudio)==/.test(l));
 }
 
 /** An `install-index` plan pre-installs the overlay's torch pins from the CUDA index; with no
  *  top-level pin to read, pip would take CPU torch from PyPI. Refuse before any pip call. */
 export function assertTorchPinsPresent(planner: CandidatePlanner, profile: string, platform: string, overlayFile: string): void {
   if (planner.planTorchPreinstall(profile, platform).action !== 'install-index') return;
-  if (readTorchPinSpecs(overlayFile).length === 0) throw new CandidatePlannerError(REFUSED_NO_TORCH_PINS);
+  let specs: string[];
+  try {
+    specs = readTorchPinSpecs(overlayFile);
+  } catch (err) {
+    // The raw error names the absolute path: log it, refuse with a fixed sentence.
+    console.warn(`[upgrade] could not read candidate requirements overlay ${overlayFile}: ${err instanceof Error ? err.message : String(err)}`);
+    throw new CandidatePlannerError(REFUSED_UNREADABLE_OVERLAY, { cause: err });
+  }
+  if (specs.length === 0) throw new CandidatePlannerError(REFUSED_NO_TORCH_PINS);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;

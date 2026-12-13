@@ -418,6 +418,19 @@ describe('createApplySteps: a plan action this release does not understand is re
     expect(h.run).not.toHaveBeenCalled();
   });
 
+  it('(h) an unreadable overlay is its own failure, not "no top-level pins"; path-free; pip never runs', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    rmSync(join(scriptsOf(h.rel), '..', 'requirements', 'nvidia-cuda.txt'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = await h.steps.loadPlanner(h.rel).catch((e) => e);
+    expect(err).toBeInstanceOf(CandidatePlannerError);
+    expect(err.message).toBe('candidate requirements overlay could not be read');
+    expect(err.message).not.toContain(h.rel);
+    expect(warn.mock.calls.flat().join(' ')).toContain('nvidia-cuda.txt'); // the raw error is logged
+    warn.mockRestore();
+    expect(h.run).not.toHaveBeenCalled();
+  });
+
   it('(g) only the effective profile’s plan is checked: a malformed amd plan is refused on amd, not on nvidia', async () => {
     const bad = "(p) => (p === 'amd' ? { action: 'install-v2' } : { action: 'skip' })";
     const amd = pipHarness('amd', { markerDel: () => {}, markerWrite: () => {} });
