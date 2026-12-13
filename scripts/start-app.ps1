@@ -47,7 +47,8 @@ function Fail($msg) {
 }
 
 # --- LAN mode (companion app, plan 188) -----------------------------------
-# LAN_HTTPS=1 (server/.env or the shell environment) makes the Node server bind HTTPS on LAN_HTTPS_PORT
+# LAN_HTTPS=1 (server/.env or the shell environment; unset reads as NODE_ENV=production,
+# like isLanHttpsEnabled()) makes the Node server bind HTTPS on LAN_HTTPS_PORT
 # (default 8443) / 0.0.0.0 (see server/src/index.ts + bind-host.ts). Mirror that
 # here so `npm start` brings up the matching LAN dev stack instead of
 # false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
@@ -60,7 +61,16 @@ function Fail($msg) {
 # 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $lanEntry = Get-ConfiguredEnvEntry -Key 'LAN_HTTPS' -EnvPath $serverEnvPath
-$lanRequested = ($null -ne $lanEntry) -and ($lanEntry.Value -eq '1')
+if ($null -ne $lanEntry) {
+    $lanRequested = ($lanEntry.Value -eq '1')
+    $lanSource = "LAN_HTTPS=1 from $($lanEntry.Source)"
+} else {
+    # Unset LAN_HTTPS: the server reads it as NODE_ENV === 'production'
+    # (isLanHttpsEnabled, server/src/routes/export-lan.ts) -- same reader, same precedence.
+    $nodeEnvEntry = Get-ConfiguredEnvEntry -Key 'NODE_ENV' -EnvPath $serverEnvPath
+    $lanRequested = ($null -ne $nodeEnvEntry) -and ($nodeEnvEntry.Value -eq 'production')
+    $lanSource = if ($lanRequested) { "NODE_ENV=production from $($nodeEnvEntry.Source)" } else { $null }
+}
 $certDir = Join-Path $runDir 'certs'
 $certsPresent = (Test-Path -LiteralPath (Join-Path $certDir 'lan-cert.pem') -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $certDir 'lan-key.pem') -PathType Leaf)
@@ -72,7 +82,7 @@ $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
 if ($lanRequested -and -not $certsPresent) {
-    Write-Status "[WARN] LAN_HTTPS=1 but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort (loopback only); phones and tablets cannot reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
+    Write-Status "[WARN] LAN HTTPS requested ($lanSource) but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort (loopback only); phones and tablets cannot reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
 }
 # vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
 # env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over
@@ -87,7 +97,7 @@ $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.
     $env:VITE_HTTPS = "1"
-    Write-Status "[LAN] LAN_HTTPS=1 (from $($lanEntry.Source)) — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
+    Write-Status "[LAN] $lanSource — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
 }
 
 # --- Service definitions --------------------------------------------------

@@ -28,7 +28,7 @@ owner: null
 ## Invariants to preserve
 
 1. **Dev/test are never LAN-by-default.** `isLanHttpsEnabled()` only defaults on when `NODE_ENV === 'production'`. A test or `npm run dev` that needs LAN must set `LAN_HTTPS=1` explicitly.
-2. **A cert-less production box still boots** (loopback HTTP), never `exit(1)`. `lanHttps` (effective) is `false` unless both cert files exist. The dev launcher `scripts/start-app.ps1` applies the same effective rule (requested AND both cert files present, otherwise HTTP on `PORT`).
+2. **A cert-less production box still boots** (loopback HTTP), never `exit(1)`. `lanHttps` (effective) is `false` unless both cert files exist. The dev launcher `scripts/start-app.ps1` applies the same effective rule: requested (`LAN_HTTPS=1` from the shell or `server/.env`; when `LAN_HTTPS` is unset, `NODE_ENV=production` from the same two places, as `isLanHttpsEnabled()` reads it) AND both cert files present, otherwise HTTP on `PORT`.
 3. **LAN is never exposed unauthenticated.** Whenever LAN is requested, `ensureLanAuthToken()` guarantees a token exists before `app.listen()`. It is idempotent across restarts (persisted) and swallows persist failures (still sets it in-process).
 4. **Cert location parity.** `setup-lan-certs.mjs` and the server both resolve certs under `APP_RUN_DIR ?? <root>/.run` + `/certs`.
 5. **Cert provisioning is best-effort.** Missing mkcert never aborts an install or a launch — it degrades to HTTP with a documented one-command fix (`install:cert-mobile`).
