@@ -16,8 +16,8 @@ import {
   runStage1ChapterChunked,
   resolveStage1ChunkCharBudget,
   stage1WindowTooSmallForPrompt,
-  stage1RosterTrimmed,
-  trimStage1RosterToFit,
+  stage1CastTrimmed,
+  trimStage1CastToFit,
   STAGE1_CLAMPED_FIXED_PROMPT_TOKENS,
   STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS,
   _resetStage1WindowWarningForTest,
@@ -296,15 +296,16 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
   /* Owner decision 2026-12-13 (trim the running roster to fit on a small window): the request actually sent
      (system + inbox with the roster the route sends + the section) plus the ~500-token reserved answer must
      fit the served window in EVERY cell, however large the book's cast. */
-  const ANSWER_RESERVE_TOKENS = 500;
+  const ANSWER_RESERVE_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS;
+  const ESTIMATOR_FLAT_MARGIN = 1000; // estimateInputTokens adds 1000 to every request; the reserve above is explicit
   const requestFits = async (lang: string, ch: string, roster: CharacterOutput[]) => {
     const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
     const budget = resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster);
     const skill = await loadSkill('per_chapter_stage1');
     const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
     // The roster the route sends: trimmed to what the served window carries.
-    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: ch.repeat(budget) }, trimStage1RosterToFit(capacity, roster, ch.repeat(60000)), [], 'Author');
-    return estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
+    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: ch.repeat(budget) }, trimStage1CastToFit(capacity, roster, ch.repeat(60000)).roster, [], 'Author');
+    return estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]) - ESTIMATOR_FLAT_MARGIN;
   };
   it.each([
     ['Latin', 60, 'en', 'a', 'Anton Gorodetsky', 'a supporting character'],
@@ -373,9 +374,9 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(String(warn.mock.calls[0][0])).toMatch(/carries \d+ of the \d+ roster characters/);
     expect(String(warn.mock.calls[0][0])).not.toContain('smaller than');
     expect(stage1WindowTooSmallForPrompt(capacity)).toBe(false);
-    expect(stage1RosterTrimmed(capacity, rosterOf(400, scripts[1][3]))).toBe(true);
-    expect(stage1RosterTrimmed(capacity, [])).toBe(false);
-    expect(stage1RosterTrimmed(capacity, rosterOf(1, scripts[0][3]), 'a'.repeat(60000))).toBe(false);
+    expect(stage1CastTrimmed(capacity, rosterOf(400, scripts[1][3]))).toBe(true);
+    expect(stage1CastTrimmed(capacity, [])).toBe(false);
+    expect(stage1CastTrimmed(capacity, rosterOf(1, scripts[0][3]), 'a'.repeat(60000))).toBe(false);
   });
 
   it('(e3) the trimmed roster keeps the most frequent and the most recent characters, in the roster\u2019s own order', async () => {
@@ -389,7 +390,7 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
       ...c,
       evidence: i < 59 ? Array.from({ length: 100 - i }, (_, k) => quote(k)) : undefined,
     }));
-    const trimmed = trimStage1RosterToFit(capacity, roster, 'a'.repeat(60000));
+    const trimmed = trimStage1CastToFit(capacity, roster, 'a'.repeat(60000)).roster;
     expect(trimmed.length).toBeGreaterThan(2);
     expect(trimmed.length).toBeLessThan(roster.length);
     const ids = trimmed.map((c) => c.id);
@@ -399,7 +400,7 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(ids).not.toContain(roster[30].id); // neither frequent nor recent
     expect(ids).toEqual(roster.filter((c) => ids.includes(c.id)).map((c) => c.id)); // roster order kept
     // An unclamped window sends the whole roster untouched.
-    expect(trimStage1RosterToFit(TODAY_LOCAL_CAPACITY(32768), roster)).toBe(roster);
+    expect(trimStage1CastToFit(TODAY_LOCAL_CAPACITY(32768), roster).roster).toBe(roster);
   });
 
   it('(e4) the measured fixed prompt stays within STAGE1_CLAMPED_FIXED_PROMPT_TOKENS in every script, so a growing skill re-trips this', async () => {
@@ -407,9 +408,8 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     for (const lang of ['en', 'ru', 'ja']) {
       const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
       const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body: '' }, [], [], 'Author');
-      expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(STAGE1_CLAMPED_FIXED_PROMPT_TOKENS);
+      expect(estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]) - 1000).toBeLessThanOrEqual(STAGE1_CLAMPED_FIXED_PROMPT_TOKENS);
     }
-    expect(STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS).toBe(500);
   });
 
   it('(c) a window smaller than the prompt keeps the floor, warns once per model, never refuses', async () => {

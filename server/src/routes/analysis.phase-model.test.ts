@@ -24,7 +24,9 @@ import { USER_SETTINGS_PATH, _setUserSettingsCacheForTest, _resetUserSettingsCac
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { estimateInputTokens } from '../analyzer/runner/prompt.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
-import { resolveStage1ChunkCharBudget } from '../analyzer/stage1-chunk.js';
+import { resolveStage1ChunkCharBudget, trimStage1CastToFit, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS } from '../analyzer/stage1-chunk.js';
+import { buildSystemInstruction, loadSkill, estimateInputTokens as estimateStage1Tokens } from '../analyzer/gemini.js';
+import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import { resolveStage2ChunkCharBudget } from '../analyzer/stage2-chunk.js';
 
 /* ── spy analyzer / selection helpers (mirrors analysis-pipelining.test.ts) */
@@ -170,6 +172,13 @@ function registerStubManuscript(id: string, count: number): void {
     chapterHints,
   });
 }
+
+/* #5801 pass 3 — the series prior a book carries in comes from the library scan; a test hands it records. */
+const { seriesScanRecords } = vi.hoisted(() => ({ seriesScanRecords: { value: [] as unknown[] } }));
+vi.mock('../workspace/series-cast-scan.js', async () => {
+  const actual = await vi.importActual<typeof import('../workspace/series-cast-scan.js')>('../workspace/series-cast-scan.js');
+  return { ...actual, scanSeriesCharactersForBookId: vi.fn(async () => seriesScanRecords.value) };
+});
 
 /* #3084 wave 3d — the end-of-run Ollama evict is observed through this mock; detectOllamaDevice is
    called by any job whose selection is local. */
@@ -2134,6 +2143,110 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
       expect(warnings[0].message).toContain('trimmed to fit');
       expect(warnings[0].message).toContain(`${sent} of 70`);
     } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+  /* Owner decision 2026-12-13 (follow-up): the running roster and the series prior share ONE budget. Both routes send
+     what the sizing assumed, every request fits the 8192 window with the answer reserve, and the warning says how
+     many of each list were sent. */
+  const seriesRecords = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      bookId: 'night-watch',
+      bookTitle: 'Night Watch',
+      character: { id: `series-regular-${i}`, name: `Svetlana Zavulon ${i}`, aliases: [`Sveta ${i}`, `Svetlana ${i}`] },
+    }));
+  const countIn = (prompt: string) => ({
+    roster: (prompt.match(/"role":/g) ?? []).length, // only roster entries carry a role
+    prior: (prompt.match(/"fromBookTitles":/g) ?? []).length,
+  });
+  const requestFitsWithReserve = async (prompt: string) => {
+    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), 'en', 'per_chapter_stage1');
+    return estimateStage1Tokens(system, [{ role: 'user', parts: [{ text: prompt }] }]) - 1000 + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS;
+  };
+  const castOf = (tag: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `side-character-${tag}-${i}`, name: `Firstname Lastname ${tag} ${i}`, role: 'supporting', color: 'unset' }));
+  const model = 'phi3:3.8b-mini-4k';
+
+  it('main job: 8192, 30 running characters and 40 series entries → chapter 2\u2019s prompt carries what the shared budget sizes, fits, and the warning counts both lists', async () => {
+    const orig = await setup();
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768, 'analyzer.ollama.concurrency': 1 } });
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-shared-main-${Date.now()}`;
+    const record = { ...((await seed(manuscriptId)) as object), bookId: 'book-5801-shared-main' } as never;
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const prompts: Array<{ chapterId: number; prompt: string }> = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
+          prompts.push({ chapterId, prompt: p });
+          return { characters: castOf(String(chapterId), 30), chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }] } as unknown as Stage1ChapterOutput;
+        },
+      },
+    };
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record, selection, { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const second = prompts.find((p) => p.chapterId === 2)!;
+      const sent = countIn(second.prompt);
+      const priorList = dedupSeriesPrior(seriesRecords(40) as never);
+      const expected = trimStage1CastToFit(resolveCapacity({ engine: 'local', model }), castOf('1', 30) as never, chapterBody, { seriesPrior: priorList });
+      expect(sent).toEqual({ roster: expected.roster.length, prior: expected.seriesPrior.length });
+      expect(sent.roster).toBeGreaterThan(0);
+      expect(sent.roster + sent.prior).toBeLessThan(70); // trimmed
+      expect(await requestFitsWithReserve(second.prompt)).toBeLessThanOrEqual(8192);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('of 40 characters from earlier books in the series');
+      expect(warnings[0].message).not.toContain('rarely seen');
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  it('subset job: 8192, 30 running characters and 40 series entries → the sent prompt carries what the shared budget sizes and fits', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-shared-subset-${Date.now()}`;
+    const record = { ...((await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] }), bookId: 'book-5801-shared-subset' };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: castOf('2', 30) },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const sent = countIn(prompts[0]);
+      const priorList = dedupSeriesPrior(seriesRecords(40) as never);
+      const expected = trimStage1CastToFit(resolveCapacity({ engine: 'local', model }), castOf('2', 30) as never, chapterBody, { seriesPrior: priorList });
+      expect(sent).toEqual({ roster: expected.roster.length, prior: expected.seriesPrior.length });
+      expect(sent.roster + sent.prior).toBeLessThan(70);
+      expect(await requestFitsWithReserve(prompts[0])).toBeLessThanOrEqual(8192);
+      const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('of 40 characters from earlier books in the series');
+    } finally {
+      seriesScanRecords.value = [];
       await cleanup(manuscriptId, orig);
     }
   }, 60_000);
