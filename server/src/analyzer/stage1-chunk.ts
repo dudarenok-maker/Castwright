@@ -27,7 +27,7 @@
    majority of chapters. */
 
 import type { CharacterOutput } from '../handoff/schemas.js';
-import { AnalyzerTruncatedError, targetInputTooLargeOr } from './errors.js';
+import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { splitBodyIntoChunks, splitParagraphIntoSentences } from './stage2-chunk.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
@@ -151,7 +151,7 @@ export interface Stage1ChunkRunOptions {
   /** Injected roster union (the route's `mergeRosterChapter`) — folds a chunk's
       characters into the accumulating Map. Keeps this module pure + testable. */
   mergeRosters: (running: Map<string, CharacterOutput>, chars: CharacterOutput[]) => void;
-  /** Adaptive re-split recursion bound. Default 3. */
+  /** Adaptive re-split recursion bound. Default 3. A fallback target's input refusal (TargetInputOverBudgetError) splits past it, down to a single unit. */
   maxSplitDepth?: number;
   /** Fired once per chunk before it runs (large-chapter progress). */
   onChunk?: (info: { index: number; total: number; chars: number }) => void;
@@ -181,7 +181,9 @@ export async function runStage1ChapterChunked(
       const { characters } = await opts.callForBody(span);
       opts.mergeRosters(roster, characters);
     } catch (err) {
-      if (err instanceof AnalyzerTruncatedError && depth < maxSplitDepth) {
+      /* A target-budget refusal keeps halving past the depth cap: a chunk sized for a larger primary can be
+         several halvings over a small target's budget, and the span stops dividing on its own (#5625). */
+      if (err instanceof AnalyzerTruncatedError && (depth < maxSplitDepth || err instanceof TargetInputOverBudgetError)) {
         const sub = splitSpanForRetry(span);
         if (sub.length > 1) {
           for (const s of sub) await detectSpan(s, depth + 1);

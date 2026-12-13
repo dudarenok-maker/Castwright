@@ -57,7 +57,10 @@ class EvictionPlan {
 ///
 /// Books in [protectedBookIds] (e.g. the one that was just downloaded) never
 /// have their finished chapter files dropped in step 1, so a re-download of a
-/// finished book is not deleted again right after it lands.
+/// finished book is not deleted again right after it lands, and are never
+/// evicted by the cap in step 2 either (#5732). Their bytes still count toward
+/// the total; when only such books remain over the cap, the plan leaves the
+/// total over the cap for this pass.
 ///
 /// [heldBookIds] is the book the player holds: never has a file dropped and is
 /// never evicted, whatever its recency (#5535). Its bytes still count toward
@@ -100,6 +103,7 @@ EvictionPlan planStorageEviction({
     final candidates = byRecencyDesc.reversed
         .where((b) => !protected.contains(b.bookId))
         .where((b) => !heldBookIds.contains(b.bookId))
+        .where((b) => !protectedBookIds.contains(b.bookId))
         .toList();
 
     for (final b in candidates) {
