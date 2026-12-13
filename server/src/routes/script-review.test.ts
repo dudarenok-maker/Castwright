@@ -2673,6 +2673,26 @@ describe('script-review learns the served context before sizing (#5801)', () => 
     expect(shows()).toHaveLength(1);
   });
 
+  /* Review pass 1: the tests above only see the warm CALLED. Sizing must WAIT for it: a warm that is fired
+     and not awaited sizes the first chapter against a cold cache, at the unclamped budget. */
+  it('a local selection: the FIRST chapter is cut for the served 8192 window, not the cold 32768', async () => {
+    stubShow();
+    engineState.engine = 'local';
+    const big = Array.from({ length: 400 }, (_, i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId: 'narrator',
+      text: `Sentence number ${i} of a long chapter that runs on and on.`,
+    }));
+    writeBook(big);
+    runReview.mockResolvedValue({ ops: [] });
+    await request(app).post(`/api/books/${bookId}/script-review`).send({});
+    const prompts = runReview.mock.calls.filter((c) => c[1] === 1).map((c) => (c[2] as string).length);
+    /* 400 sentences / ~25k chars: 22 chunks of at most ~3.6k at the clamped budget (the cold 32768 cuts a handful). */
+    expect(prompts.length).toBeGreaterThan(15);
+    expect(Math.max(...prompts)).toBeLessThan(5000);
+  });
+
   it('a gemini selection: no /api/show request is made', async () => {
     const { shows } = stubShow();
     engineState.engine = 'gemini';

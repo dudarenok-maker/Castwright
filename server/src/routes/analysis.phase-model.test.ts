@@ -25,6 +25,7 @@ import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { estimateInputTokens } from '../analyzer/runner/prompt.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
 import { resolveStage1ChunkCharBudget } from '../analyzer/stage1-chunk.js';
+import { resolveStage2ChunkCharBudget } from '../analyzer/stage2-chunk.js';
 
 /* ── spy analyzer / selection helpers (mirrors analysis-pipelining.test.ts) */
 
@@ -1777,6 +1778,73 @@ describe('the first stage-1 section is sized from the served window (#5801)', ()
   };
   const todayBudget = () => resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
 
+  /* Phase 1 (stage 2) on a LOCAL selection: its own warm must land before the first stage-2 chunk is sized
+     (review pass 1: deleting it left every other test green). Phase 0 stays on Gemini so the phase-1 warm is
+     the only one that can teach the served window. */
+  const stage2Bodies: number[] = [];
+  const localPhase1 = (): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase1Analyzer(),
+      async runStage2Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage2ChapterOutput> {
+        stage2Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase1Analyzer().runStage2Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model: MODEL,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const todayStage2Budget = () => resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+
+  it('main job: phase 1 on a local selection learns the served window before the FIRST stage-2 chunk is sized', async () => {
+    const origRetries = await setup();
+    stage2Bodies.length = 0;
+    const today = todayStage2Budget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-p1-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(localPhase1());
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, buildSelection(buildSpyPhase0Analyzer(), 'phase0-test-model'), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const clamped = resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage2Bodies[0]).toBeGreaterThan(0);
+      expect(stage2Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('subset job: phase 1 on a local selection learns the served window before the FIRST stage-2 chunk is sized', async () => {
+    const origRetries = await setup();
+    stage2Bodies.length = 0;
+    const today = todayStage2Budget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-p1-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, buildSelection(buildSpyPhase0Analyzer(), 'phase0-test-model'), localPhase1(), record.chapterHints as never, true);
+      const clamped = resolveStage2ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage2Bodies[0]).toBeGreaterThan(0);
+      expect(stage2Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
   it('main job: show 8192 → the FIRST section is within the clamped budget, not today\'s', async () => {
     const origRetries = await setup();
     const today = todayBudget();

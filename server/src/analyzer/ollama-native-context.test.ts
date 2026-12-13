@@ -161,6 +161,27 @@ describe('concurrency and abort', () => {
     expect(getCachedOllamaNativeContext('gemma2:2b')).toBe(8192);
   });
 
+  /* "Every waiter left" is not a failed lookup: recording a 60 s backoff would make the resumed run size
+     unclamped, so nothing is logged or backed off and the next warm asks again. */
+  it('when every waiter leaves mid-lookup, nothing is logged or backed off, and the next warm asks again', async () => {
+    const hang = vi.fn(
+      (_u: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const ac = new AbortController();
+    const first = warmOllamaNativeContext(url, 'gemma2:2b', { fetchImpl: hang as unknown as typeof fetch, signal: ac.signal });
+    ac.abort();
+    await first;
+    await new Promise((r) => setTimeout(r, 0)); // let the cancelled lookup's own catch run
+    expect(fallbackLogs()).toHaveLength(0);
+    const fetchImpl = okFetch(show({ 'gemma2.context_length': 8192 }));
+    await warmOllamaNativeContext(url, 'gemma2:2b', { fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(getCachedOllamaNativeContext('gemma2:2b')).toBe(8192);
+  });
+
   it('a fetch that never settles is released by the timeout and caches nothing', async () => {
     const fetchImpl = vi.fn(
       (_u: string, init: RequestInit) =>
