@@ -18,6 +18,7 @@ import {
   keepAliveFor,
   ANALYZER_DISPATCHER,
 } from '../analyzer/ollama.js';
+import { warmOllamaNativeContext } from '../analyzer/ollama-native-context.js';
 import { fetch as undiciFetch } from 'undici';
 import { getLastKnownVram } from '../gpu/vram-state.js';
 import { configValue } from '../config/resolver.js';
@@ -434,6 +435,12 @@ export async function warmOllamaModel(
   if (reach === 'refused') {
     return { ok: false, kind: 'unreachable', status: 503, error: `Can't reach Ollama at ${url}. Is the daemon running?` };
   }
+
+  // 1b. #5801 — learn the served window before picking num_ctx, through the same cached /api/show lookup
+  //     the transport's prepare() makes, so this warm-up and the first chat send one value (CRITICAL note
+  //     above). Never rejects; a failed lookup keeps the configured value, exactly as the chat does.
+  await warmOllamaNativeContext(url, model, { signal: opts.signal });
+  if (opts.signal?.aborted) return { ok: false, kind: 'cancelled', status: 499, error: 'Warm cancelled.' };
 
   // 2. Liveness ticker while the (blocking) keep_alive POST runs.
   const startedAt = Date.now();

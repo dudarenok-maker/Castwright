@@ -364,10 +364,42 @@ describe('warmOllamaModel num_ctx matches the chat call (#5801)', () => {
     expect(sent).toBe(resolveAnalyzerNumCtx('gemma2:2b'));
   });
 
-  it('sends 32768 for an unwarmed model', async () => {
-    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+  /* On a fresh process nothing has learned the served window yet. The warm-up must ask /api/show itself
+     (the same cached lookup the transport's prepare() makes), or it loads the model at 32768 and the first
+     chat sends 8192 — the warm/chat num_ctx mismatch the CRITICAL note above forbids (a full reload). */
+  function mockShowAndGenerate(show: () => Response | Promise<Response>) {
+    fetchMock.mockImplementation((url: string) =>
+      String(url).endsWith('/api/show') ? Promise.resolve(show()) : Promise.resolve(new Response('', { status: 200 })),
+    );
+  }
+  const show8192 = () => new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 });
+
+  it('learns the served window through /api/show on a cold cache and sends 8192, the same value the first chat sends', async () => {
+    mockShowAndGenerate(show8192);
+    const res = await warmOllamaModel('gemma2:2b');
+    expect(res.ok).toBe(true);
+    const sent = (generateCallBody()?.options as { num_ctx?: number })?.num_ctx;
+    expect(sent).toBe(8192);
+    /* The chat's num_ctx reads the same cache the warm filled: no second /api/show, no mismatch. */
+    expect(resolveAnalyzerNumCtx('gemma2:2b')).toBe(sent);
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/show'))).toHaveLength(1);
+  });
+
+  it('the Load button (POST /api/ollama/load) sends the same num_ctx as the first chat on a cold cache', async () => {
+    mockShowAndGenerate(show8192);
+    const res = await request(makeApp()).post('/api/ollama/load').send({ model: 'gemma2:2b' });
+    expect(res.status).toBe(200);
+    expect((generateCallBody()?.options as { num_ctx?: number })?.num_ctx).toBe(resolveAnalyzerNumCtx('gemma2:2b'));
+    expect(resolveAnalyzerNumCtx('gemma2:2b')).toBe(8192);
+  });
+
+  it('falls back to the configured 32768 when /api/show fails, and the chat then sends 32768 too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockShowAndGenerate(() => new Response('nope', { status: 500 }));
     await warmOllamaModel('unwarmed:1b');
-    expect((generateCallBody()?.options as { num_ctx?: number })?.num_ctx).toBe(32768);
+    const sent = (generateCallBody()?.options as { num_ctx?: number })?.num_ctx;
+    expect(sent).toBe(32768);
+    expect(resolveAnalyzerNumCtx('unwarmed:1b')).toBe(sent);
   });
 });
 
