@@ -93,6 +93,8 @@ export const MANIFEST = {
     // target ... is itself shipped" scan plus its targeted prevent-sleep.ps1
     // assertion — don't remove an entry here without checking that test.
     'scripts/lib/pid-alive.mjs',
+    // #5772 / #5784 — stop-app.mjs and node-runtime-guard.mjs import it.
+    'scripts/lib/install-root.mjs',
     // #4054 / #5772 — stop-app.mjs imports it for the pid-reuse check.
     'scripts/lib/pid-start-time.mjs',
     // #3264 — server/src/index.ts imports it for the owner marker.
