@@ -2,7 +2,11 @@
 
 **What's new in 1.17.0**
 
+- **A first update no longer re-installs voice-engine packages it does not need.** If your voice engine was set up by the installer, an update only reinstalls its packages when they really changed, whichever graphics setup you have. The update runs on your old version's code, so this takes effect from the update after the one that installs it.
+- **Updating from inside the app no longer stops at the install step on installs started with the launcher.** This covers the update into 1.17.0 and later updates. Other fixes to the update process itself only take effect once you are running 1.17.0, so they apply from your next update on.
+- **Updating Castwright no longer breaks the voice engine's runtime on Windows.** The update used to install the voice engine's packages while it was still running, which Windows refuses; the voice engine now stops for that step and starts again afterwards. Since the update that brings you here still runs on your old setup, this takes effect from the update after that.
 - **A faster analysis mode for English books is there to try.** Switch it on in Advanced settings if you want to test it; nothing changes unless you do, and the usual mode stays the default.
+- **Updating to the version you already have is now refused.** If you pick an update package that is the same version you are running, Castwright says so and leaves Apply switched off, instead of replacing the copy it is running.
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
 - **An apostrophe written as `&#X27;` now reads as an apostrophe.** Some books spell it with a capital X in the code, and it used to come through as that literal text.
 - **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next. Names that open with an apostrophe, like R’hllor, join too. A first letter followed by a space after the spacer is not covered yet.
@@ -36,6 +40,7 @@
 - **Changing or deleting a voice is now safer when two of your books are copies of each other.** If a book is renamed while it runs, Castwright stops and asks you to try again instead of risking a missed copy. (#5552)
 - **A damaged EPUB package file, a very long book title, or a chapter with thousands of images, no longer stalls the import.** A book whose package file or table of contents held a long run of broken entries, a title that was tens of thousands of brackets long (this also held up MOBI, PDF and text imports), or a chapter with thousands of pictures, could take seconds to open; all three now take a fraction of a second, and the text comes out exactly as before.
 - **A used-up daily Gemini quota now ends the analysis instead of leaving it waiting.** When the model's free daily limit ran out partway through a book, the chapters still waiting never failed and the analysis sat there for hours. They now fail at once with the reset time (Gemini's daily quota resets at midnight Pacific time), and you can re-run them after the quota resets or switch model.
+- **Stop now works from inside an installed release folder.** Running either stop command (`npm run stop` or `npm run stop:prod`) from a version folder of an installed Castwright used to say there was nothing to stop and leave the app running; it now stops it.
 
 **Upgrading**
 

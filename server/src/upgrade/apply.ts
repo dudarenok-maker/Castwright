@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import {
   classifyVenvState,
   readStamp,
@@ -36,7 +37,8 @@ export interface ApplyContext {
   stagedZipPath: string;
   topDir: string; // castwright-vX.Y.Z (zip prefix to strip)
   candidateVersion: string;
-  reqHash: string | null;
+  /** The running release's version — a candidate equal to it would target the running release's own dir. */
+  runningVersion: string;
   oldPid: number | null;
 }
 
@@ -109,13 +111,33 @@ const STEP_FAILURE_LAN: Partial<Record<ApplyPhase, string>> = {
 const UNMAPPED_STEP_LAN = 'The upgrade failed. See the server log for details.';
 
 function curateFailureForLan(err: unknown, phase: ApplyPhase): string {
+  // A refused sidecar hold (#5770) is a fixed, path-free sentence that tells the
+  // user what to do; pip never ran, so "the pip step failed" would mislead.
+  if (err instanceof SidecarHoldRefusedError) return err.message;
   const fallback = phase === 'extract' ? (err as Error).message : (STEP_FAILURE_LAN[phase] ?? UNMAPPED_STEP_LAN);
   return requestFailureMessageFs(err, fallback);
 }
 
+/** Fixed and path-free: it is served to /apply callers and recorded in the LAN-visible state. */
+export const SAME_VERSION_MESSAGE =
+  'This package is the same version as the one already running. Applying it would replace the running release, so it was not applied.';
+
 export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promise<ApplyResult> {
   const log = steps.log ?? (() => {});
   const releaseDir = join(ctx.releasesDir, `v${ctx.candidateVersion}`);
+  // Defence in depth behind /apply's 409: the extract step below clears releaseDir first,
+  // and for an equal version that dir IS the running release (plan 171 never removes it).
+  if (ctx.candidateVersion === ctx.runningVersion) {
+    return {
+      ok: false,
+      version: ctx.candidateVersion,
+      releaseDir,
+      phase: 'extract',
+      error: SAME_VERSION_MESSAGE,
+      errorLan: SAME_VERSION_MESSAGE,
+      pipRan: false,
+    };
+  }
   let phase: ApplyPhase = 'extract';
   let pipRan = false;
 
@@ -164,10 +186,13 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     }
 
     phase = 'pip-install';
-    if (ctx.reqHash && ctx.reqHash !== steps.readReqHash()) {
+    /* Compare required.reqHash: it is computed now, from the extracted candidate, with
+       this box's EFFECTIVE profile (same overlay choice as the venv stamp), so it is
+       what the stamp / .req-hash actually record. */
+    if (required.reqHash && required.reqHash !== steps.readReqHash()) {
       log('[upgrade] requirements.txt changed — pip install into shared venv');
       await steps.pipInstall(releaseDir);
-      steps.writeReqHash(ctx.reqHash);
+      steps.writeReqHash(required.reqHash);
       pipRan = true;
     }
   } catch (err) {
@@ -279,6 +304,17 @@ export interface ApplyStepDeps {
   run?: (py: string, args: string[], cwd: string) => Promise<void>;
   markerDel?: (venvDir: string, plan: unknown) => void;
   markerWrite?: (venvDir: string, plan: unknown) => void;
+  /** Runs `fn` with the TTS sidecar held down. Defaults to `holdForPipDefault`. */
+  holdSidecar?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+/** Default hold for pip: the registered supervisor's hold, as a FENCE when no
+ *  sidecar is up (code-43 trip / respawn exhausted, port empty) so a restart
+ *  during pip cannot spawn into the half-installed venv; pass-through when no
+ *  supervisor is registered. Any other refusal propagates. */
+function holdForPipDefault<T>(fn: () => Promise<T>): Promise<T> {
+  const supervisor = getActiveSupervisor();
+  return supervisor ? supervisor.withSidecarHeld(fn, { fenceIfDown: true }) : fn();
 }
 
 /** Wire the real destructive steps. `venvDir` is the shared SIDECAR_VENV_DIR. */
@@ -319,48 +355,62 @@ export function createApplySteps(
     exists: existsSync,
     extract: extractRelease,
     npmCi: async (releaseDir) => {
-      await runFn(npm, ['ci'], releaseDir);
-      await runFn(npm, ['ci'], join(releaseDir, 'server'));
+      await runFn(npm, ['ci', '--include=dev'], releaseDir);
+      await runFn(npm, ['ci', '--include=dev'], join(releaseDir, 'server'));
     },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements/scripts: ROCm torch pre-install
-    // (amd only) → the profile's requirements overlay → onnxruntime→directml swap
-    // (amd-win only). For nvidia/cpu/apple this is just the overlay — same as the
-    // old single requirements.txt install for nvidia.
+    // (amd only) → the profile's requirements overlay → the onnxruntime →
+    // onnxruntime-gpu swap (nvidia only; amd/cpu/apple install plain onnxruntime
+    // via the overlay with no swap).
     pipInstall: async (releaseDir) => {
-      const profile = effectiveProfile();
-      const sidecar = join(releaseDir, 'server', 'tts-sidecar');
-      const plan = planOrtSwap(profile, process.platform);
-      // Delete FIRST, before the first pip call: a stale marker present when the
-      // overlay lands plain onnxruntime would make a later re-check see it as
-      // already-swapped. Safe to call unconditionally — it's a no-op off ours.
-      markerDel(opts.venvDir, plan);
+      // The running sidecar maps onnxruntime_providers_shared.dll, so on Windows pip
+      // dies with WinError 5 on ANY step that rewrites the onnxruntime files: the
+      // overlay `-r` install (which lays plain onnxruntime over the GPU build) as
+      // much as the swap. Hold the sidecar down for the WHOLE body — never narrow it
+      // to the swap loop — like the kokoro/coqui/qwen install bootstraps do (#5770).
+      // Pass-through when no supervisor is registered. When one is but no sidecar is up
+      // (code-43 trip / respawn exhausted, nothing answering on the port) the hold is
+      // a fence: nothing is killed, but no spawn path can start a sidecar into the
+      // venv while pip rewrites it, and the give-up state is restored on release. A
+      // live sidecar on the port, or any other refusal, fails the upgrade with its own
+      // sentence. The hold is released on success and failure.
+      return (deps.holdSidecar ?? holdForPipDefault)(async () => {
+        const profile = effectiveProfile();
+        const sidecar = join(releaseDir, 'server', 'tts-sidecar');
+        const plan = planOrtSwap(profile, process.platform);
+        // Delete FIRST, before the first pip call: a stale marker present when the
+        // overlay lands plain onnxruntime would make a later re-check see it as
+        // already-swapped. Safe to call unconditionally — it's a no-op off ours.
+        markerDel(opts.venvDir, plan);
 
-      const torch = planTorchPreinstall(profile, process.platform);
-      if (torch.action === 'install') {
-        await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
-      }
-      await runFn(
-        venvPython,
-        ['-m', 'pip', 'install', '-r', join(sidecar, 'requirements', overlayFileForProfile(profile))],
-        releaseDir,
-      );
-      if (plan.action === 'swap') {
-        try {
-          for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
-        } catch (err) {
-          markerDel(opts.venvDir, plan);
-          throw err;
+        const torch = planTorchPreinstall(profile, process.platform);
+        if (torch.action === 'install') {
+          await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
         }
-        // Write LAST, only after every swap step succeeded.
-        markerWrite(opts.venvDir, plan);
-      }
+        await runFn(
+          venvPython,
+          ['-m', 'pip', 'install', '-r', join(sidecar, 'requirements', overlayFileForProfile(profile))],
+          releaseDir,
+        );
+        if (plan.action === 'swap') {
+          try {
+            for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+          } catch (err) {
+            markerDel(opts.venvDir, plan);
+            throw err;
+          }
+          // Write LAST, only after every swap step succeeded.
+          markerWrite(opts.venvDir, plan);
+        }
+      });
     },
     readReqHash: () => {
       try {
         return readFileSync(reqHashFile, 'utf8').trim();
       } catch {
-        return null;
+        /* #5773 — a bootstrap-built venv has no .req-hash; its hash lives in the stamp. */
+        return readStamp(opts.venvDir)?.reqHash ?? null;
       }
     },
     writeReqHash: (hash) => {
