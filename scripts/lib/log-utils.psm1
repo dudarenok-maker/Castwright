@@ -74,6 +74,34 @@ function Resolve-RunDir {
     return Join-Path $RepoRoot ".run"
 }
 
+# #5772 -- stop-only sibling of Resolve-RunDir (which start-app.ps1 writes
+# through, so it must stay single-dir). Mirrors resolveRunDirs() in
+# scripts/stop-app.mjs: with APP_RUN_DIR set, only that dir; otherwise, when
+# RepoRoot is a versioned install's releases/vX.Y.Z folder beside an
+# install-root launch.mjs, BOTH <install>/.run (launch.mjs writes there) and the
+# release's own .run (`npm run start:prod` from that folder writes there);
+# otherwise <RepoRoot>/.run. Lexical like Resolve-RunDir; only launch.mjs is probed.
+function Resolve-StopRunDirs {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $RepoRoot,
+        [string] $AppRunDir
+    )
+    if ($AppRunDir) {
+        return @($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($AppRunDir))
+    }
+    $own = Join-Path $RepoRoot ".run"
+    $releasesDir = Split-Path -Parent $RepoRoot
+    if ($releasesDir -and (Split-Path -Leaf $releasesDir) -eq 'releases') {
+        $installRoot = Split-Path -Parent $releasesDir
+        if ($installRoot -and (Test-Path -LiteralPath (Join-Path $installRoot "launch.mjs"))) {
+            return @((Join-Path $installRoot ".run"), $own)
+        }
+    }
+    return @($own)
+}
+
 function Test-ProcessAlive {
     param([Parameter(Mandatory)][int]$ProcessId)
     return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
@@ -129,4 +157,4 @@ function Test-PidFileOwnsProcess {
     return 'match'
 }
 
-Export-ModuleMember -Function New-FreshLog, Remove-OldRotatedLogs, Resolve-RunDir, Stop-ProcessTreeByLiveness, Test-PidFileOwnsProcess
+Export-ModuleMember -Function New-FreshLog, Remove-OldRotatedLogs, Resolve-RunDir, Resolve-StopRunDirs, Stop-ProcessTreeByLiveness, Test-PidFileOwnsProcess
