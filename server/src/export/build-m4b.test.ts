@@ -251,6 +251,7 @@ describe('FFMETADATA line-break escaping (#5854)', () => {
   it('strips NUL, which ends a line in the reader', () => {
     expect(escapeFfmetadata('a\0b')).toBe('ab');
     expect(escapeFfmetadataLine('a\0b')).toBe('ab');
+    expect(escapeFfmetadataLine('a \0\n b')).toBe('a b');
   });
 
   it('keeps a value from ending in a backslash byte by appending a space', () => {
@@ -429,10 +430,11 @@ describeIfTools('buildM4b', () => {
     const p = join(tmpRoot, 'multiline-book-tags.m4b');
     await buildM4b({
       bookDir,
-      state: makeState({ title: 'Top\nHalf', author: 'An\r\nAuthor' }),
+      state: makeState({ title: 'Top\nHalf', author: 'An\r\nAuthor', narratorCredit: null }),
       outPath: p,
     });
     const tags = ffprobeJson(p).format.tags ?? {};
+    expect(tags.artist).toBe('An Author');
     expect(tags.title).toBe('Top Half');
     expect(tags.album).toBe('Top Half');
     expect(tags.album_artist).toBe('An Author');
