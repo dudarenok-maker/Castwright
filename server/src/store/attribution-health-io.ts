@@ -15,7 +15,7 @@ import {
 } from '../tts/detect-language.js';
 import { loadAnalysisCache, cachePath, type AnalysisCache } from './analysis-cache.js';
 import { readAnalysisState } from './analysis-state.js';
-import { getOrHydrateManuscript } from './manuscripts.js';
+import { getManuscript, buildManuscriptRecord } from './manuscripts.js';
 import { loadCastIdHistory, type CastIdHistory } from './cast-id-history.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import {
@@ -115,7 +115,13 @@ export async function loadMeasurementInputs(bookDir: string): Promise<Measuremen
     }
   }
 
-  const manuscript = manuscriptId ? await getOrHydrateManuscript(manuscriptId) : undefined;
+  /* Not getOrHydrateManuscript: its book lookup applies the lazy self-heal,
+     which rewrites state.json, and the measurement script must write nothing
+     under the workspace (#5586; same choice as paragraph-degradation-scan.mts). */
+  const manuscript = manuscriptId
+    ? (getManuscript(manuscriptId) ??
+      (state ? await buildManuscriptRecord(bookDir, state) : undefined))
+    : undefined;
   const hasManuscript = manuscript !== undefined;
 
   const excludedIds = new Set<number>();
