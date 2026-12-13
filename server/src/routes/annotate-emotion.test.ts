@@ -42,6 +42,7 @@ const { runEmotion, engineState: emotionEngineState } = vi.hoisted(() => ({
     fallbackModel: null as string | null,
     fallbackEngine: null as 'gemini' | 'local' | 'openai' | null,
     activate: false,
+    wrap: null as ((target: Analyzer) => Analyzer) | null, // #5625 — a test puts the real FallbackAnalyzer around the recording fake
   },
 }));
 
@@ -78,7 +79,7 @@ vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
     selectAnalyzerForPhase: () => {
       if (emotionEngineState.selectError) throw emotionEngineState.selectError;
       return {
-        analyzer: fakeAnalyzer,
+        analyzer: emotionEngineState.wrap ? emotionEngineState.wrap(fakeAnalyzer) : fakeAnalyzer,
         engine: emotionEngineState.engine,
         model: emotionEngineState.model,
         fallbackModel: emotionEngineState.fallbackModel,
@@ -642,6 +643,42 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
     }
   });
 
+  it('#5625 — a local primary on a 16384 window is chunked unreserved (22937 chars): a 15000-char chapter is one call', async () => {
+    emotionEngineState.engine = 'local';
+    process.env.ANALYZER_NUM_CTX = '16384';
+    writeBook(Array.from({ length: 12 }, (_, i) => ({ id: 100 + i, chapterId: 1, characterId: 'narrator', text: 'C'.repeat(1250) })));
+    runEmotion.mockResolvedValue({ annotations: [] });
+    await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({});
+    expect(runEmotion).toHaveBeenCalledTimes(1);
+  });
+
+  it('#5625 — after the switch to a 16384 local target, the next chapter is chunked under the output-aware cap (6192 chars)', async () => {
+    process.env.ANALYZER_NUM_CTX = '16384';
+    emotionEngineState.fallbackModel = 'qwen3.5:4b';
+    emotionEngineState.fallbackEngine = 'local';
+    const chapter = (chapterId: number, base: number) =>
+      Array.from({ length: 12 }, (_, i) => ({ id: base + i, chapterId, characterId: 'narrator', text: 'C'.repeat(1250) }));
+    writeBook([...chapter(1, 100), ...chapter(2, 200)]);
+    const callsByChapter = new Map<number, number>();
+    let switched = false;
+    runEmotion.mockImplementation(async (_m: string, chapterId: number, _p: string, call: { onFallback?: (i: { reason: string }) => void }) => {
+      callsByChapter.set(chapterId, (callsByChapter.get(chapterId) ?? 0) + 1);
+      if (!switched) {
+        switched = true;
+        call.onFallback?.({ reason: 'switched' });
+      }
+      return { annotations: [] };
+    });
+    try {
+      await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({});
+      expect(callsByChapter.get(1)).toBe(1); // the gemini primary is never split
+      expect(callsByChapter.get(2)).toBeGreaterThanOrEqual(3); // 15000 chars of body / 6192 per chunk
+    } finally {
+      emotionEngineState.fallbackModel = null;
+      emotionEngineState.fallbackEngine = null;
+    }
+  });
+
   it('#3084 wave 3d review pass 4 (K) — a tagless Ollama target ("llama3") is chunked for Ollama after the switch, not for Gemini', async () => {
     process.env.ANALYZER_NUM_CTX = '400'; // the local target's budget: 2000 chars; the gemini primary never splits
     emotionEngineState.fallbackModel = 'llama3'; // no ":" — an id the model-id rule reads as Gemini
@@ -668,4 +705,133 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
       emotionEngineState.fallbackEngine = null;
     }
   });
-});
+
+  it('#5625 — the chapter the switch happens in is re-chunked for the 16384 target: real FallbackAnalyzer + guard, no chapter-failed', async () => {
+    /* Imported here, not at the top: loading the analyzer barrel before beforeAll sets WORKSPACE_DIR pins the workspace root. */
+    const { FallbackAnalyzer, targetInputGuard } = await import('../analyzer/index.js');
+    const { AnalyzerUnreachableError } = await import('../analyzer/errors.js');
+    process.env.ANALYZER_NUM_CTX = '16384'; // the local target: output-aware cap 6192 chars; the 32768 primary takes the 10000-char chapter whole
+    const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 32768 });
+    _setUserSettingsCacheForTest({ analyzerEndpoints: [lab] });
+    emotionEngineState.model = 'openai:lab::m';
+    emotionEngineState.fallbackModel = 'qwen3.5:4b';
+    emotionEngineState.fallbackEngine = 'local';
+    emotionEngineState.wrap = (target) =>
+      new FallbackAnalyzer(
+        { ...target, runEmotionChapter: () => Promise.reject(new AnalyzerUnreachableError('connect ECONNREFUSED', 'openai')) },
+        target,
+        undefined,
+        targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' }),
+      );
+    writeBook(Array.from({ length: 10 }, (_, i) => ({ id: 100 + i, chapterId: 1, characterId: 'narrator', text: 'C'.repeat(1000) })));
+    const bodies: number[] = [];
+    runEmotion.mockImplementation(async (_m: string, _c: number, _p: string, call: { inputBody?: string }) => {
+      bodies.push(call.inputBody?.length ?? 0);
+      return { annotations: [] };
+    });
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({ model: 'openai:lab::m' });
+      const events = parseSse(res.text);
+      expect(events.filter((e) => e.kind === 'chapter-failed')).toEqual([]);
+      expect(bodies.length).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...bodies)).toBeLessThanOrEqual(6192);
+    } finally {
+      emotionEngineState.model = 'test-model';
+      emotionEngineState.fallbackModel = null;
+      emotionEngineState.fallbackEngine = null;
+      emotionEngineState.wrap = null;
+      _resetUserSettingsCache();
+    }
+  });
+
+  describe('#5625 — re-chunk of the switching chapter (real FallbackAnalyzer + guard, 16384 target)', () => {
+    const idsIn = (text: string): number[] => [...text.matchAll(/"sentenceId":\s*(\d+)/g)].map((m) => Number(m[1]));
+    const sentenceOf = (id: number, chapterId: number, len: number) => ({ id, chapterId, characterId: 'narrator', text: `S${id} ` + 'C'.repeat(len) });
+    /* The primary serves its first call, then goes unreachable; the target records every call. */
+    const withSwitch = async (
+      book: ReturnType<typeof sentenceOf>[],
+      primaryServes: number,
+      body: object,
+    ): Promise<{ primary: string[]; target: Array<{ chapterId: number; prompt: string; body: string }>; events: Array<Record<string, unknown>> }> => {
+      const { FallbackAnalyzer, targetInputGuard } = await import('../analyzer/index.js');
+      const { AnalyzerUnreachableError } = await import('../analyzer/errors.js');
+      process.env.ANALYZER_NUM_CTX = '16384'; // the target's output-aware cap is 6192 chars
+      const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 32768 });
+      _setUserSettingsCacheForTest({ analyzerEndpoints: [lab] });
+      emotionEngineState.model = 'openai:lab::m';
+      emotionEngineState.fallbackModel = 'qwen3.5:4b';
+      emotionEngineState.fallbackEngine = 'local';
+      const primary: string[] = [];
+      let served = 0;
+      /* The re-chunk loop runs only in microtasks, so a regression (dropping `!primarySized`) would
+         hang past vitest's timeout instead of failing. Bound the guard calls so it fails fast, named. */
+      const realGuard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+      let guardCalls = 0;
+      const boundedGuard: typeof realGuard = (...args) => {
+        guardCalls += 1;
+        if (guardCalls > 200) throw new Error('re-chunk loop did not terminate: guard called more than 200 times');
+        return realGuard(...args);
+      };
+      emotionEngineState.wrap = (target) =>
+        new FallbackAnalyzer(
+          {
+            ...target,
+            runEmotionChapter: async (...args: unknown[]) => {
+              if (served >= primaryServes) throw new AnalyzerUnreachableError('connect ECONNREFUSED', 'openai');
+              served += 1;
+              primary.push((args[3] as { inputBody?: string }).inputBody ?? '');
+              return { annotations: [] };
+            },
+          },
+          target,
+          undefined,
+          boundedGuard,
+        );
+      writeBook(book);
+      const target: Array<{ chapterId: number; prompt: string; body: string }> = [];
+      runEmotion.mockImplementation(async (_m: string, chapterId: number, prompt: string, call: { inputBody?: string }) => {
+        target.push({ chapterId, prompt, body: call.inputBody ?? '' });
+        return { annotations: [] };
+      });
+      try {
+        const res = await request(app).post(`/api/books/${bookId}/annotate-emotion`).send(body);
+        return { primary, target, events: parseSse(res.text) as Array<Record<string, unknown>> };
+      } finally {
+        emotionEngineState.model = 'test-model';
+        emotionEngineState.fallbackModel = null;
+        emotionEngineState.fallbackEngine = null;
+        emotionEngineState.wrap = null;
+        _resetUserSettingsCache();
+      }
+    };
+    const longChapter = Array.from({ length: 70 }, (_, i) => sentenceOf(100 + i, 1, 1000));
+
+    it('sends every sentence exactly once across a mid-chapter switch (primary serves chunk 0, then dies)', async () => {
+      const { primary, target, events } = await withSwitch(longChapter, 1, { model: 'openai:lab::m' });
+      expect(events.filter((e) => e.kind === 'chapter-failed')).toEqual([]);
+      expect(primary).toHaveLength(1);
+      expect(target.length).toBeGreaterThanOrEqual(2);
+      const sent = [...primary, ...target.map((t) => t.body)].flatMap(idsIn).sort((a, b) => a - b);
+      expect(sent).toEqual(longChapter.map((s) => s.id));
+      expect(Math.max(...target.map((t) => t.body.length))).toBeLessThanOrEqual(6192);
+    });
+
+    it('gives the first target chunk after the switch the previous 3 sentences as context', async () => {
+      const { target } = await withSwitch(longChapter, 1, { model: 'openai:lab::m' });
+      const core = idsIn(target[0].body);
+      const context = idsIn(target[0].prompt).filter((id) => id < core[0]);
+      expect(context).toEqual([core[0] - 3, core[0] - 2, core[0] - 1]);
+    });
+
+    it('fails a chapter whose one sentence exceeds the target cap, and still annotates the next chapter', async () => {
+      const book = [
+        sentenceOf(100, 1, 1000),
+        sentenceOf(101, 1, 7000), // over the 6192 cap on its own
+        sentenceOf(102, 1, 1000),
+        ...Array.from({ length: 4 }, (_, i) => sentenceOf(200 + i, 2, 1000)),
+      ];
+      const { target, events } = await withSwitch(book, 0, { model: 'openai:lab::m' });
+      expect(events.filter((e) => e.kind === 'chapter-failed').map((e) => e.chapterId)).toEqual([1]);
+      expect(target.some((t) => t.chapterId === 2)).toBe(true);
+    });
+  });});
