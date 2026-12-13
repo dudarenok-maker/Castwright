@@ -224,3 +224,124 @@ describe('createApplySteps: the profile comes from the candidate', () => {
     expect(profiles).toEqual(['sentinel-A', 'sentinel-B']);
   });
 });
+
+/* ---- step 3: torch / ORT planners and ORT markers come from the candidate ---- */
+
+import { mkdirSync } from 'node:fs';
+// @ts-expect-error — standalone install script ships no .d.ts.
+import { planTorchPreinstall as runningPlanTorch } from '../../tts-sidecar/scripts/install-torch.mjs';
+
+const MARKER_CALLS = '__markerCalls';
+
+afterEach(() => {
+  delete (globalThis as Record<string, unknown>)[MARKER_CALLS];
+});
+
+function pipHarness(profile: string, depsOver: Record<string, unknown> = {}) {
+  process.env.ACCELERATOR = profile;
+  const calls: string[][] = [];
+  const run = vi.fn(async (_py: string, args: string[]) => {
+    calls.push(args);
+  });
+  const steps = createApplySteps(
+    { venvDir: join(tmpdir(), 'cand-plan-nonexistent-venv'), log: () => {} },
+    { run, holdSidecar: (fn: () => Promise<unknown>) => fn(), ...depsOver } as never,
+  );
+  const rel = fakeRelease();
+  const req = join(scriptsOf(rel), '..', 'requirements');
+  mkdirSync(req, { recursive: true });
+  for (const f of ['nvidia-cuda.txt', 'cpu.txt', 'amd-rocm.txt', 'amd-rocm-win.txt']) {
+    writeFileSync(join(req, f), '-r base.txt\ntorch==2.99.0\ntorchaudio==2.99.0\nfoo>=1\n');
+  }
+  return { steps, run, calls, rel };
+}
+
+const flat = (calls: string[][]) => calls.map((c) => c.join(' '));
+
+/** Append `export` overrides to a candidate module (later `export const` cannot clash: rename the original). */
+function overrideExport(rel: string, file: string, name: string, body: string): void {
+  const p = join(scriptsOf(rel), file);
+  const src = readFileSync(p, 'utf8').replace(`export function ${name}(`, `function real_${name}(`);
+  writeFileSync(p, `${src}\nexport const ${name} = ${body};\n`);
+}
+
+describe('createApplySteps: planners come from the candidate', () => {
+  it('(a) torch index URL is the candidate planner’s', async () => {
+    const realUrl = (runningPlanTorch('nvidia', 'win32') as { url: string }).url;
+    expect(realUrl).not.toBe('https://candidate.invalid/cu999');
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'install-torch.mjs', 'planTorchPreinstall',
+      "() => ({ action: 'install-index', url: 'https://candidate.invalid/cu999' })");
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    const lines = flat(h.calls);
+    const torchCall = h.calls.find((c) => c.includes('torch==2.99.0') && c.includes('--index-url'));
+    expect(torchCall).toBeDefined();
+    expect(torchCall!.slice(-2)).toEqual(['--index-url', 'https://candidate.invalid/cu999']);
+    expect(lines.some((l) => l.includes(realUrl))).toBe(false);
+  });
+
+  it('(b) AMD wheels are the candidate planner’s', async () => {
+    const h = pipHarness('amd', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'install-torch.mjs', 'planTorchPreinstall',
+      "() => ({ action: 'install', wheels: ['https://candidate.invalid/rocm-torch.whl'] })");
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    expect(h.calls[0]).toEqual(['-m', 'pip', 'install', '--no-cache-dir', 'https://candidate.invalid/rocm-torch.whl']);
+  });
+
+  it('(c) ORT plan and repair steps are the candidate’s; the original error surfaces', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'install-ort.mjs', 'planOrtSwap',
+      "() => ({ action: 'swap', steps: [['uninstall','-y','cand-ort'], ['install','cand-ort-gpu==9.9']] })");
+    overrideExport(h.rel, 'install-ort.mjs', 'ortRepairSteps',
+      "() => [['install','cand-ort-gpu==9.9','--repair-sentinel']]");
+    h.run.mockImplementation(async (_py: string, args: string[]) => {
+      h.calls.push(args);
+      if (args.includes('cand-ort-gpu==9.9') && !args.includes('--repair-sentinel')) throw new Error('step two failed');
+    });
+    await h.steps.loadPlanner(h.rel);
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('step two failed');
+    const lines = flat(h.calls);
+    const tail = lines.slice(-3);
+    expect(tail).toEqual([
+      '-m pip uninstall -y cand-ort',
+      '-m pip install cand-ort-gpu==9.9',
+      '-m pip install cand-ort-gpu==9.9 --repair-sentinel',
+    ]);
+    expect(lines.some((l) => /onnxruntime/.test(l) && !l.includes('requirements'))).toBe(false);
+  });
+
+  it('(d) markers default to the candidate’s functions (delete first, write last); injected seams still win', async () => {
+    const h = pipHarness('nvidia');
+    overrideExport(h.rel, 'install-ort.mjs', 'planOrtSwap', "() => ({ action: 'swap', steps: [['install','x']] })");
+    overrideExport(h.rel, 'install-ort.mjs', 'applyOrtMarkerDelete',
+      "() => { (globalThis.__markerCalls ??= []).push('delete'); }");
+    overrideExport(h.rel, 'install-ort.mjs', 'applyOrtMarkerWrite',
+      "() => { (globalThis.__markerCalls ??= []).push('write'); }");
+    h.run.mockImplementation(async (_py: string, args: string[]) => {
+      ((globalThis as Record<string, unknown>)[MARKER_CALLS] ??= [] as string[]);
+      ((globalThis as Record<string, unknown>)[MARKER_CALLS] as string[]).push(`pip ${args.join(' ')}`);
+    });
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    const seen = (globalThis as Record<string, unknown>)[MARKER_CALLS] as string[];
+    expect(seen[0]).toBe('delete');
+    expect(seen[seen.length - 1]).toBe('write');
+    expect(seen.filter((s) => s === 'delete')).toHaveLength(1);
+
+    // injected seams win over the candidate's
+    delete (globalThis as Record<string, unknown>)[MARKER_CALLS];
+    const del = vi.fn();
+    const wr = vi.fn();
+    const h2 = pipHarness('nvidia', { markerDel: del, markerWrite: wr });
+    overrideExport(h2.rel, 'install-ort.mjs', 'planOrtSwap', "() => ({ action: 'swap', steps: [['install','x']] })");
+    overrideExport(h2.rel, 'install-ort.mjs', 'applyOrtMarkerDelete',
+      "() => { (globalThis.__markerCalls ??= []).push('delete'); }");
+    await h2.steps.loadPlanner(h2.rel);
+    await h2.steps.pipInstall(h2.rel);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(wr).toHaveBeenCalledTimes(1);
+    expect((globalThis as Record<string, unknown>)[MARKER_CALLS]).toBeUndefined();
+  });
+});
