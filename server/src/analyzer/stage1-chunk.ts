@@ -118,12 +118,15 @@ export function _resetStage1WindowWarningForTest(): void {
   warnedTooSmall.clear();
 }
 
-function warnWindowTooSmallOnce(capacity: EngineCapacity): void {
+/* Once per model AND pass: the output-heavy passes size through the stage-1 resolver too, and must neither
+   mislabel their warning nor use up stage 1's slot. */
+function warnWindowTooSmallOnce(capacity: EngineCapacity, pass: string): void {
   const tag = capacity.clampedModel ?? 'unknown';
-  if (warnedTooSmall.has(tag)) return;
-  warnedTooSmall.add(tag);
+  const slot = `${tag}|${pass}`;
+  if (warnedTooSmall.has(slot)) return;
+  warnedTooSmall.add(slot);
   console.warn(
-    `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the stage-1 prompt (~${STAGE1_CLOUD_RESERVED_TOKENS} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+    `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the ${pass} prompt (~${STAGE1_CLOUD_RESERVED_TOKENS} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
   );
 }
 
@@ -131,6 +134,8 @@ export function resolveStage1ChunkCharBudget(
   capacity: EngineCapacity | undefined,
   body?: string,
   runningRoster: CharacterOutput[] = [],
+  /* Names the pass in the too-small warning; the output-heavy passes size through this resolver too. */
+  pass = 'stage-1',
 ): number {
   if (capacity?.family !== 'context') {
     // Request-cap family (Gemini) — and an omitted capacity, exactly as an
@@ -175,7 +180,7 @@ export function resolveStage1ChunkCharBudget(
       (outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER) - stage1RosterReservedChars(runningRoster),
     );
     contextBudget = Math.min(contextBudget, Math.max(STAGE1_CLAMPED_MIN_SECTION_CHARS, Math.floor(roomChars)));
-    if (stage1WindowTooSmallForPrompt(capacity, runningRoster)) warnWindowTooSmallOnce(capacity);
+    if (stage1WindowTooSmallForPrompt(capacity, runningRoster)) warnWindowTooSmallOnce(capacity, pass);
   }
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(

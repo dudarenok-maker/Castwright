@@ -28,6 +28,7 @@ import { buildStage1ChapterInbox } from '../routes/analysis.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { resolveCapacity, TODAY_LOCAL_CAPACITY } from './capacity.js';
 import { targetInputGuard } from './index.js';
+import { chapterChunkBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
 
 const gemini = () => resolveCapacity({ engine: 'gemini', model: 'gemma-4-31b-it' });
 
@@ -394,6 +395,24 @@ describe('#5801 — stage-1 sections sized for the fixed prompt on a short-conte
     expect(stage1WindowTooSmallForPrompt(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(false);
     expect(stage1WindowTooSmallForPrompt({ ...TODAY_LOCAL_CAPACITY(32768) })).toBe(false);
     expect(stage1WindowTooSmallForPrompt(undefined)).toBe(false);
+  });
+
+  /* Review finding: chapterChunkBudget (emotion, instruct, script review) sizes through the stage-1 resolver,
+     so its too-small window logged the "stage-1 prompt" wording and used up stage 1's once-per-model slot. */
+  it('(c2) an output-heavy pass names itself in the too-small warning and does not use up stage 1’s slot', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('phi3:3.8b-mini-4k', 4096);
+    const capacity = resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' });
+    chapterChunkBudget(capacity, 0, '', OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('smaller than the output-heavy pass prompt');
+    expect(String(warn.mock.calls[0][0])).not.toContain('stage-1');
+    resolveStage1ChunkCharBudget(capacity);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1][0])).toContain('smaller than the stage-1 prompt');
+    chapterChunkBudget(capacity, 0, '', OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, false);
+    resolveStage1ChunkCharBudget(capacity);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('(d) an unclamped capacity at 8192 keeps today’s 11468', () => {
