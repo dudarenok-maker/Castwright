@@ -162,16 +162,21 @@ export async function buildM4b(opts: BuildM4bOptions): Promise<BuildM4bResult> {
    never want a multi-line chapter title — most players truncate at the
    first newline anyway). */
 export function escapeFfmetadata(value: string): string {
-  return value
+  const escaped = value
+    .replace(/\0/g, '') // NUL ends a line in the reader
     .replace(/\\/g, '\\\\')
     .replace(/=/g, '\\=')
     .replace(/;/g, '\\;')
     .replace(/#/g, '\\#')
-    .replace(/\r?\n/g, '\\\n');
+    .replace(/\r\n|\r|\n/g, '\\\n'); // a lone CR ends a line too
+  /* The reader decides a line continues from the raw previous BYTE, not
+     from escape state, so a value whose last byte is a backslash (even an
+     escaped `\\`) swallows the next line. Pad with one space instead. */
+  return escaped.endsWith('\\') ? `${escaped} ` : escaped;
 }
 
 export function escapeFfmetadataLine(value: string): string {
-  return escapeFfmetadata(value.replace(/\s*(?:\r?\n)+\s*/g, ' '));
+  return escapeFfmetadata(value.replace(/\0/g, '').replace(/\s*(?:\r\n|\r|\n)+\s*/g, ' '));
 }
 
 function buildFfmetadata(
