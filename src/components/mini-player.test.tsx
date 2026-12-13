@@ -1343,3 +1343,38 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(right).toHaveClass('sm:flex');
   });
 });
+
+/* #5804 — the app lays out around the bar's real height (root padding, toast
+   stack, manuscript bulk bar all read --mini-player-h), so the player publishes
+   it. jsdom has no ResizeObserver; stub one and drive it by hand. */
+describe('MiniPlayer - publishes its height (#5804)', () => {
+  type RoCb = (entries: Array<{ target: Element; contentRect: { height: number } }>) => void;
+  let cb: RoCb | null = null;
+  const realRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  beforeEach(() => {
+    cb = null;
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(c: RoCb) {
+        cb = c;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    };
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = realRO;
+    document.documentElement.style.removeProperty('--mini-player-h');
+  });
+
+  it('writes --mini-player-h from the observed height and clears it on unmount', () => {
+    const { unmount } = renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const root = document.documentElement;
+    const bar = screen.getByTestId('mini-player-close').closest('.fixed') as HTMLElement;
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 117 } as DOMRect);
+    act(() => cb!([{ target: bar, contentRect: { height: 117 } }]));
+    expect(root.style.getPropertyValue('--mini-player-h')).toBe('117px');
+    unmount();
+    expect(root.style.getPropertyValue('--mini-player-h')).toBe('');
+  });
+});

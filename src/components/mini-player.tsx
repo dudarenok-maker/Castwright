@@ -634,6 +634,30 @@ export function MiniPlayer({
     };
   }, [bookId, sessionId]);
 
+  /* #5804 — publish the bar's real height as --mini-player-h so everything
+     anchored to it (the layout's bottom padding, the toast stack, the
+     manuscript bulk-reassign bar) clears it at every breakpoint instead of
+     assuming the old one-row 69 px. The marker form and the phone rows make it
+     taller, so it is observed rather than computed. */
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const hasChapter = Boolean(chapter);
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const publish = () =>
+      root.style.setProperty('--mini-player-h', `${el.getBoundingClientRect().height}px`);
+    publish();
+    if (typeof ResizeObserver === 'undefined')
+      return () => root.style.removeProperty('--mini-player-h');
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--mini-player-h');
+    };
+  }, [hasChapter]);
+
   if (!chapter) return null;
   const totalSec = audio.durationSec || parseDuration(chapter.duration);
   const progress = totalSec ? currentSec / totalSec : 0;
@@ -648,7 +672,7 @@ export function MiniPlayer({
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 fade-in">
+    <div ref={barRef} className="fixed bottom-0 left-0 right-0 z-50 fade-in">
       <div className="bg-ink text-canvas border-t border-canvas/10 backdrop-blur-md">
         {/* Plan 81 wave 2 — responsive mini-player. Tighter padding + gap
             on `<sm:` viewports (Pixel 7 is 412 px wide); ≥44 px touch

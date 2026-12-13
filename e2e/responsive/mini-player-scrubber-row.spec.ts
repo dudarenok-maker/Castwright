@@ -248,3 +248,85 @@ test.describe('phone widths with a coarse pointer', () => {
     });
   }
 });
+
+/* #5804 review — the app's bottom reserve, the toast stack and the manuscript
+   bulk-reassign bar must follow the bar's real height (--mini-player-h), not
+   the old one-row 69 px: at 390 px the bar is three rows, at 768 px two. */
+test.describe('everything anchored to the bar clears its top edge', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [390, 768]) {
+    test(`toast, footer and reassign bar end above the player at ${width}px`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await openPlayer(page, width);
+      const barTop = () =>
+        page.evaluate(
+          () =>
+            document
+              .querySelector('[data-testid="mini-player-scrubber"]')!
+              .closest<HTMLElement>('.fixed')!
+              .getBoundingClientRect().top,
+        );
+
+      // A toast must not cover the bar's controls.
+      await page.evaluate(() => {
+        const store = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
+          .__store__;
+        store.dispatch({
+          type: 'notifications/pushToast',
+          payload: { kind: 'info', message: 'Layout probe toast', dedupeKey: 'probe-5804' },
+        });
+      });
+      const toast = page.getByText('Layout probe toast');
+      await expect(toast).toBeVisible();
+      const toastBottom = await page.evaluate(
+        () => document.querySelector('.z-60')!.getBoundingClientRect().bottom,
+      );
+      expect(toastBottom, `${width}px: toast bottom must be above the player top`).toBeLessThanOrEqual(
+        (await barTop()) + TOL,
+      );
+      const covered = await page.evaluate(() => {
+        const bar = document
+          .querySelector('[data-testid="mini-player-scrubber"]')!
+          .closest<HTMLElement>('.fixed')!;
+        return Array.from(bar.querySelectorAll<HTMLElement>('button'))
+          .filter((b) => b.getBoundingClientRect().width > 0)
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return !(hit === b || b.contains(hit));
+          })
+          .map((b) => b.getAttribute('data-testid') ?? b.getAttribute('aria-label'));
+      });
+      expect(covered, `${width}px: controls covered while a toast is up`).toEqual([]);
+
+      // The build footer at full scroll must end above the player.
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const footerBottom = await page.evaluate(
+        () => document.querySelector('footer')!.getBoundingClientRect().bottom,
+      );
+      expect(footerBottom, `${width}px: footer bottom must be above the player top`).toBeLessThanOrEqual(
+        (await barTop()) + TOL,
+      );
+
+      // The manuscript bulk-reassign bar must not sit under the player.
+      await page.evaluate(() => {
+        window.location.hash = '#/books/sb/manuscript';
+      });
+      await page.getByRole('button', { name: 'Select lines' }).click();
+      await page.getByRole('checkbox', { name: /^Select line/ }).first().check();
+      const reassign = page.getByRole('button', { name: /^Reassign 1 selected/ });
+      await expect(reassign).toBeVisible();
+      const reassignBottom = await page.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+          /^Reassign 1 selected/.test(b.textContent ?? ''),
+        )!;
+        return btn.parentElement!.getBoundingClientRect().bottom;
+      });
+      expect(
+        reassignBottom,
+        `${width}px: reassign bar bottom must be above the player top`,
+      ).toBeLessThanOrEqual((await barTop()) + TOL);
+    });
+  }
+});

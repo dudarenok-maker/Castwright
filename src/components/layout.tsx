@@ -2443,7 +2443,11 @@ export function Layout() {
   }
 
   return (
-    <div className={`min-h-screen ${trackChapter ? 'pb-24' : 'pb-20'}`}>
+    <div
+      className={`min-h-screen ${
+        trackChapter ? 'pb-[max(6rem,calc(var(--mini-player-h,0px)_+_1.75rem))]' : 'pb-20'
+      }`}
+    >
       <TopBar
         stage={stageKind}
         view={view}
@@ -2531,8 +2535,9 @@ export function Layout() {
 
       {/* Plan 124 — build-version footer. Last in-flow child of the shell so it
           sits at the bottom of page content on every stage. The fixed MiniPlayer
-          (ready stage) floats over the root's reserved pb-20/pb-24 gap, so it
-          doesn't occlude this footer. */}
+          (ready stage) floats over the root's reserved bottom padding (pb-20, or
+          the player's measured --mini-player-h + 1.75rem), so it doesn't occlude
+          this footer. */}
       <BuildStamp />
 
       <ToastStack />
