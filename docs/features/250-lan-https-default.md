@@ -38,7 +38,7 @@ owner: null
 - `server/src/routes/export-lan.test.ts` — `isLanHttpsEnabled` prod-default matrix (dev off / prod on / explicit `0`/`1` wins / non-0/1 falls back to NODE_ENV).
 - `server/src/lan-auth.test.ts` — `ensureLanAuthToken`: no-op when off, mint+persist, idempotent return, persist-failure swallowed.
 - `scripts/tests/start-app-prod.test.mjs` — `resolveLaunchTarget(env, certsPresent)`: prod default → :8443, requested-but-cert-less → :8080, explicit opt-out, port overrides.
-- `scripts/tests/sidecar-sweep-port.Tests.ps1` — `start-app.ps1` LAN mode: requested-but-cert-less serves HTTP on `PORT` with no `VITE_HTTPS` and a `[WARN]`, one cert file is not enough, `LAN_HTTPS` read through the shared env reader (#5806).
+- `scripts/tests/sidecar-sweep-port.Tests.ps1` — `start-app.ps1` LAN mode: requested-but-cert-less serves HTTP on `PORT` with no `VITE_HTTPS` and a `[WARN]`, one cert file is not enough, `LAN_HTTPS` read through the shared env reader, `NODE_ENV=production` (shell or `server/.env`, exact lowercase) counts as LAN only while `LAN_HTTPS` is unset and an explicit `LAN_HTTPS=0` beats it, and the certs are found under `APP_RUN_DIR` (#5806).
 - Not unit-testable (declarative / OS-integration): `index.ts` boot wiring, mkcert invocation, the Pinokio `install.js` step — validated by the on-box acceptance below.
 
 ## On-box acceptance (owed)
