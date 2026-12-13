@@ -94,7 +94,7 @@ function buildFileposLabelMap(
   function walk(items: TocItem[]): void {
     for (const item of items) {
       const m = /^filepos:(\d+)$/.exec(item.href ?? '');
-      const label = item.label?.trim();
+      const label = item.label?.replace(/\s+/g, ' ').trim();
       if (m && label) {
         const p = Number(m[1]);
         const target = spine.find((s) => s.end === undefined || s.end > p);

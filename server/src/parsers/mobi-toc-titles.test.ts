@@ -44,6 +44,14 @@ describe('legacy MOBI TOC titles (#5734)', () => {
     expect(r.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'The Lamp at Dusk', 'The Long Tide & Co']);
   });
 
+  /* A plain label (no inner markup) keeps its raw line breaks unless the label map
+     collapses whitespace, as the flatten does for a markup label. */
+  it('R9: a plain anchor label with a line break and a run of spaces titles single-spaced', async () => {
+    const buffer = buildTocMobi(['The Lamp\r\nat   Dusk', 'The Long Tide']);
+    const r = await parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion: 4 });
+    expect(r.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'The Lamp at Dusk', 'The Long Tide']);
+  });
+
   it.each([1, 2, 3])('R7: markup anchors leave v%i output untouched', async (v) => {
     const buffer = buildTocMobi(['1. <i>The Lamp at Dusk</i>', '<b>2</b> The Long Tide']);
     const r = await parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion: v });
