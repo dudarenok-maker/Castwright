@@ -1417,6 +1417,21 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(grid).toHaveClass('xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto]');
   });
 
+  it('shows a compact icon pill, not the "End of ch" text, while End of chapter is armed (#5804)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-option-end-of-chapter'));
+    const pill = screen.getByTestId('mini-player-sleep-pill');
+    // The accessible name says what the timer is set to; the visible content is just an icon.
+    expect(pill).toHaveAttribute('title', 'Sleep timer: end of chapter');
+    expect(pill).toHaveTextContent('Sleep timer: end of chapter');
+    expect(pill.querySelector('svg')).not.toBeNull();
+    expect(pill.querySelector('.sr-only')).not.toBeNull();
+    // No visible uppercase label: that label's ~54 px is what squeezed the duration into the speed pill at 1280 px.
+    expect(pill).not.toHaveClass('uppercase');
+    expect(pill).not.toHaveClass('tracking-widest');
+  });
+
   it('lifts the right-hand group into the phone grid with contents below sm', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const right = screen.getByTestId('mini-player-close').parentElement as HTMLElement;

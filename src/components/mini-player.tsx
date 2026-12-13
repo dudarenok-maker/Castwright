@@ -7,6 +7,7 @@ import {
   IconClock,
   IconClose,
   IconForward,
+  IconMoon,
   IconPause,
   IconPlay,
   IconRewind,
@@ -975,9 +976,13 @@ export function MiniPlayer({
             {sleepTimer.kind === 'end-of-chapter' && (
               <span
                 data-testid="mini-player-sleep-pill"
-                className="text-[10px] uppercase tracking-widest text-canvas/60 hidden md:inline"
+                title="Sleep timer: end of chapter"
+                className="text-canvas/60 hidden md:inline-grid place-items-center"
               >
-                End of ch
+                {/* Icon only: the old "End of ch" text widened the right-hand column
+                    enough at 1280 px to squeeze the duration label into the speed pill. */}
+                <IconMoon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="sr-only">Sleep timer: end of chapter</span>
               </span>
             )}
             {/* fe-25 — output volume. The button toggles a slider popover;

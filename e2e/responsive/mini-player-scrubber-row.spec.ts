@@ -230,6 +230,32 @@ test('mini-player scrubber row at 1280px: still the single row of today', async 
   await assertScrub(page, 1280);
 });
 
+/* #5804 review pass 2 — arming "End of chapter" used to widen the right-hand
+   column by the "End of ch" label and squeeze the duration label into the speed
+   pill (4.7 px with a mouse, 0.7 px with touch). The armed pill is an icon now, so
+   the single row must stay overlap-free and every control hit-testable. */
+for (const touch of [false, true]) {
+  test.describe(`End of chapter armed at 1280px (${touch ? 'coarse' : 'fine'} pointer)`, () => {
+    test.use({ hasTouch: touch, isMobile: touch });
+
+    test('duration label clears the speed pill and every bar control is reachable', async ({ page }) => {
+      test.setTimeout(45_000);
+      await openPlayer(page, 1280);
+      await page.getByTestId('mini-player-sleep-toggle').click();
+      await page.getByTestId('mini-player-sleep-option-end-of-chapter').click();
+      await expect(page.getByTestId('mini-player-sleep-pill')).toBeVisible();
+      const m = await measure(page);
+      assertLayout(m, 1280);
+      const duration = m.boxes.find((b) => b.name === 'duration')!;
+      const speed = m.boxes.find((b) => b.name === 'mini-player-speed-toggle')!;
+      expect(
+        speed.left - duration.right,
+        `1280px armed: duration label (right=${duration.right}) must end before the speed pill (left=${speed.left})`,
+      ).toBeGreaterThanOrEqual(0);
+    });
+  });
+}
+
 test.describe('phone widths with a coarse pointer', () => {
   test.use({ hasTouch: true, isMobile: true });
 
