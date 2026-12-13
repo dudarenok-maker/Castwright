@@ -15,6 +15,7 @@ import {
   type CastLoader,
   type ReuseHydratable,
 } from './hydrate-reused-voice.js';
+import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 
 /** A memoised CastLoader over the workspace: bookId → that book's characters. */
 export function createWorkspaceCastLoader(): CastLoader {
@@ -29,9 +30,14 @@ export function createWorkspaceCastLoader(): CastLoader {
           castJsonPath(located.bookDir),
         );
         chars = cast?.characters ?? null;
+        /* #5811 — relabel a linked copy of a cloned voice (#5766) on the SOURCE
+           characters before they are memoised, so the resolver's terminal-source
+           clone guard (#1885 Property 1) refuses it. In memory only, never
+           persisted; the routes' own relabel runs after hydration and cannot
+           reach the source. */
+        if (chars) await markLinkedCloneSlots(chars);
       }
     } catch {
-      chars = null;
     }
     cache.set(bookId, chars);
     return chars;

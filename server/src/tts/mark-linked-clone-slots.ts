@@ -16,12 +16,22 @@
    forcing, and never persist the cast. A missing or unreadable entry leaves
    the slot untouched. */
 
-import type { CastCharacter } from './synthesise-chapter.js';
 import { readEntry as readLibraryEntry } from '../workspace/voice-library.js';
 import type { VoiceLibraryEntry } from '../workspace/voice-library.js';
 
+/** The slice of a cast character this relabel reads and writes. Structural so
+    both a server CastCharacter and a hydration `ReuseHydratable` fit (#5811). */
+export interface LinkedCloneSlotHolder {
+  overrideTtsVoices?: {
+    qwen?: {
+      libraryUuid?: string;
+      provenance?: 'designed' | 'cloned' | 'imported';
+    } | null;
+  } | null;
+}
+
 export async function markLinkedCloneSlots(
-  cast: CastCharacter[],
+  cast: LinkedCloneSlotHolder[],
   readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
 ): Promise<void> {
   for (const c of cast) {
