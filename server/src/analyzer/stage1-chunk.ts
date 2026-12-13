@@ -151,7 +151,7 @@ export interface Stage1ChunkRunOptions {
   /** Injected roster union (the route's `mergeRosterChapter`) — folds a chunk's
       characters into the accumulating Map. Keeps this module pure + testable. */
   mergeRosters: (running: Map<string, CharacterOutput>, chars: CharacterOutput[]) => void;
-  /** Adaptive re-split recursion bound. Default 3. */
+  /** Adaptive re-split recursion bound. Default 3. A fallback target's input refusal (TargetInputOverBudgetError) splits past it, down to a single unit. */
   maxSplitDepth?: number;
   /** Fired once per chunk before it runs (large-chapter progress). */
   onChunk?: (info: { index: number; total: number; chars: number }) => void;

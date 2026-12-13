@@ -18,6 +18,7 @@ import {
   lastSpokenSpeaker,
 } from './stage2-chunk.js';
 import { resolveCapacity } from './capacity.js';
+import { targetInputGuard } from './index.js';
 
 /* A fake "model": one sentence per paragraph, text copied verbatim so the
    coverage guard (word-overlap vs the body) passes. */
@@ -1023,5 +1024,41 @@ describe('runStage2ChapterChunked — grounding on a chunked chapter (#5145)', (
     });
     expect(out.coverage.ungrounded).toBe(false);
     expect(call.mock.calls.length).toBe(out.chunkCount); // no section retried
+  });
+});
+
+describe('runStage2ChapterChunked on a small fallback target (#5625)', () => {
+  const para = (n: number): string => 'The lamp guttered in the draught. '.repeat(Math.ceil(n / 34)).slice(0, n).trim();
+  const run = async (body: string, charBudget: number): Promise<number[]> => {
+    const prev = process.env.ANALYZER_NUM_CTX;
+    process.env.ANALYZER_NUM_CTX = '8192';
+    try {
+      const guard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+      const sent: number[] = [];
+      await runStage2ChapterChunked({
+        body,
+        charBudget,
+        coverageRetries: 0,
+        callForBody: async (sub) => {
+          guard('stage2', sub, sub);
+          sent.push(sub.length);
+          return fakeAttribute(sub);
+        },
+      });
+      return sent;
+    } finally {
+      if (prev === undefined) delete process.env.ANALYZER_NUM_CTX;
+      else process.env.ANALYZER_NUM_CTX = prev;
+    }
+  };
+
+  it('splits a long middle paragraph past the depth cap and sends it (multi-chunk path)', async () => {
+    const sent = await run([para(3000), para(20000), para(3000)].join('\n\n'), 6000);
+    expect(Math.max(...sent)).toBeLessThanOrEqual(2096);
+  });
+
+  it('splits a chapter that is one 34000-char paragraph (single-call path)', async () => {
+    const sent = await run(para(34000), 40_000);
+    expect(Math.max(...sent)).toBeLessThanOrEqual(2096);
   });
 });

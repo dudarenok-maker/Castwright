@@ -304,7 +304,10 @@ annotateEmotionRouter.post(
                   if (!(err instanceof AnalyzerTargetInputTooLargeError) || !primarySized || !onFallbackTarget) throw err;
                   primarySized = false;
                   const done = chunks.slice(0, c).reduce((n, k) => n + k.core.length, 0);
-                  chunks = [...chunks.slice(0, c), ...chunkFor(sentences.slice(done))];
+                  const rest = chunkFor(sentences.slice(done));
+                  /* The re-cut starts mid-chapter: carry the sentences just before it as the first chunk's leading context, as the chunker would. */
+                  if (rest.length) rest[0] = { ...rest[0], contextBefore: sentences.slice(Math.max(0, done - 3), done) };
+                  chunks = [...chunks.slice(0, c), ...rest];
                   c -= 1;
                   continue;
                 }

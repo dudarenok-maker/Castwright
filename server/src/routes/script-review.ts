@@ -90,7 +90,9 @@ const NARRATOR_ID = 'narrator'; // module-private convention (re-declared, never
 
 /* Part 4 — max depth for the force-split-on-truncation recovery (halving the
    chunk's core each level: 1 chunk → up to 8 sub-chunks at depth 3). Beyond
-   this a still-truncating span re-throws → chapter-failed (Part 3). */
+   this a still-truncating span re-throws → chapter-failed (Part 3). A fallback
+   target's input refusal (TargetInputOverBudgetError) is exempt: it splits past
+   this bound, down to a single sentence. */
 const MAX_FORCE_SPLIT_DEPTH = 3;
 
 /* Context sentences carried on each side of a chunk core — shared by the
