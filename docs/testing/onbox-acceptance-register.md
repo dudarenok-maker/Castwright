@@ -463,6 +463,11 @@ the context: a context shift, an early stop, or an error.
   Expect none, and the attribution to complete. Run 2026-12-11: **narrowed**, the attribution was not seen to complete (see Proven so far and [#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2).
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
 
+**Re-run owed** after the output-aware guard for small targets ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625)); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:
+
+1. **Endpoint → Ollama on a 16k target.** `qwen3.5:4b`, `num_ctx` 16384, `analyzer.stage1.chunkCharBudget` 48000. Expect every chunk, stage-1 (cast) and stage-2 alike, to reach the target at ≤ 6192 chars, no stage-1 chunk ending `done_reason: length` at `prompt_eval_count + eval_count == 16384` (the 2026-12-11 truncations began in stage-1 chunks), fewer or no `length` endings in the later passes, and a run that does not end `analyzer-truncated`. A slower run is expected and accepted; a looping model may still truncate a later-pass chunk: record it, do not fail the guard for that. A stage-1 `length` ending fails this bullet.
+2. **Ollama → llama.cpp** with the endpoint started at `-c 16384`: expect the attribution to complete.
+
 **Proven so far:** On 2026-12-11 on the 2-card box (Claude Sonnet; evidence `onbox-2026-12-11/A117.md` and `onbox-2026-12-11/A117-logs/`, run sheet section 8 filled in):
 
 - **Refused, not sent (bullet 3): proven.** With the primary dead, the oversized chunk was refused with the target-too-small sentence at `numCtx` 16384 and at 2048, and zero requests reached Ollama. The refusal tracks size: still refused at 32768, sent at 65536 (the control). The emotion pass does not split, and the escalation skip-warning path was not exercised.

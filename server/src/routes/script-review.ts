@@ -40,7 +40,7 @@ import { preflightTargets, resolvePreflightDigests, runAnalyzerPreflight } from 
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { warmOllamaModel } from './ollama-health.js';
 import { AnalysisAbortedError } from '../analyzer/ollama.js';
-import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, endpoint404Hint, GeminiContentBlockedError, targetInputTooLargeOr } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, endpoint404Hint, GeminiContentBlockedError, TargetInputOverBudgetError, targetInputTooLargeOr } from '../analyzer/errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { analyzerSelectionErrorEvent } from './failure-taxonomy.js';
@@ -90,7 +90,9 @@ const NARRATOR_ID = 'narrator'; // module-private convention (re-declared, never
 
 /* Part 4 — max depth for the force-split-on-truncation recovery (halving the
    chunk's core each level: 1 chunk → up to 8 sub-chunks at depth 3). Beyond
-   this a still-truncating span re-throws → chapter-failed (Part 3). */
+   this a still-truncating span re-throws → chapter-failed (Part 3). A fallback
+   target's input refusal (TargetInputOverBudgetError) is exempt: it splits past
+   this bound, down to a single sentence. */
 const MAX_FORCE_SPLIT_DEPTH = 3;
 
 /* Context sentences carried on each side of a chunk core — shared by the
@@ -924,6 +926,7 @@ async function runScriptReviewJob(
           JSON.stringify(roster).length + 800, // roster payload + fixed template scaffold
           (byChapter.get(chapterId) ?? []).map((s) => s.text).join(' '), // sample → chars/token
           OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, // reserve the system-prompt overhead (skill + preamble) so the whole request clears the Gemma TPM guard
+          activeSelection !== selection, // #5625 — only the fallback target reserves output room; the primary stays unreserved
         ),
         overlap: CHUNK_OVERLAP,
         // Size each sentence by the REAL per-sentence payload buildReviewSentencesInput
@@ -975,7 +978,8 @@ async function runScriptReviewJob(
           });
           return result.ops.filter((op) => ownsOp(coreIds, primarySentenceId(op)));
         } catch (err) {
-          if (err instanceof AnalyzerTruncatedError && depth < MAX_FORCE_SPLIT_DEPTH && core.length > 1) {
+          /* A target-budget refusal keeps halving past the depth cap (#5625): the core stops dividing at one sentence. */
+          if (err instanceof AnalyzerTruncatedError && (depth < MAX_FORCE_SPLIT_DEPTH || err instanceof TargetInputOverBudgetError) && core.length > 1) {
             const mid = Math.ceil(core.length / 2);
             const left = core.slice(0, mid);
             const right = core.slice(mid);
