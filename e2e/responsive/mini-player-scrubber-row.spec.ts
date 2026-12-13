@@ -467,9 +467,66 @@ test.describe('every bar control is a 44px touch target on a coarse pointer', ()
           );
       });
       expect(small, `${width}px: bar controls under 44x44 on a coarse pointer`).toEqual([]);
+      // The size check alone passed with Save / Cancel sitting past the edge.
+      const outside = await page.evaluate(() => {
+        const root = document
+          .querySelector('[data-testid="mini-player-scrubber"]')!
+          .closest<HTMLElement>('.fixed')!;
+        return Array.from(root.querySelectorAll<HTMLElement>('button'))
+          .map((b, i) => ({ b, i, r: b.getBoundingClientRect() }))
+          .filter(({ r }) => r.width > 0 && r.height > 0)
+          .filter(
+            ({ r }) =>
+              r.left < -0.5 ||
+              r.right > window.innerWidth + 0.5 ||
+              r.top < -0.5 ||
+              r.bottom > window.innerHeight + 0.5,
+          )
+          .map(
+            ({ b, i, r }) =>
+              `${b.getAttribute('data-testid') ?? b.getAttribute('aria-label') ?? `button#${i}`} x=${r.left.toFixed(0)}-${r.right.toFixed(0)}`,
+          );
+      });
+      expect(outside, `${width}px: bar controls outside the viewport`).toEqual([]);
     });
   }
 });
+
+/* #5804 review pass 2 — the marker form is a flex row that used to run off the
+   right edge below 640 px (Cancel past 390, Save and Cancel past 320). It wraps
+   there now: the input, Save and Cancel must sit inside the viewport and
+   hit-test as themselves, with a mouse and with touch. */
+for (const touch of [false, true]) {
+  test.describe(`marker form fits the viewport (${touch ? 'coarse' : 'fine'} pointer)`, () => {
+    test.use({ hasTouch: touch, isMobile: touch });
+
+    for (const width of [320, 390]) {
+      test(`input, Save and Cancel are inside the viewport and reachable at ${width}px`, async ({
+        page,
+      }) => {
+        test.setTimeout(45_000);
+        await openPlayer(page, width);
+        await page.keyboard.press('m');
+        await expect(page.getByTestId('mini-player-marker-form')).toBeVisible();
+        const bad = await page.evaluate(() => {
+          const out: string[] = [];
+          for (const id of ['input', 'save', 'cancel']) {
+            const el = document.querySelector<HTMLElement>(`[data-testid="mini-player-marker-${id}"]`)!;
+            const r = el.getBoundingClientRect();
+            if (r.left < -0.5 || r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5) {
+              out.push(`${id} x=${r.left.toFixed(0)}-${r.right.toFixed(0)} outside ${window.innerWidth}`);
+              continue;
+            }
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (!(hit === el || el.contains(hit))) out.push(`${id} not reachable`);
+          }
+          return out;
+        });
+        expect(bad, `${width}px: marker form controls`).toEqual([]);
+      });
+    }
+  });
+}
 
 /* #5804 review pass 2 — the 44 px controls widen the right-hand group on a coarse
    pointer; at tablet widths that must not squeeze the chapter title and the

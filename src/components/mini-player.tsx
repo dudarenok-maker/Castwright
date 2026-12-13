@@ -1221,7 +1221,7 @@ function MarkerDraftForm({ chapterId, sec, onCommit, onCancel }: MarkerDraftForm
         e.preventDefault();
         onCommit(label);
       }}
-      className="max-w-[1500px] mx-auto px-6 py-2 flex items-center gap-3 bg-ink/95 border-t border-canvas/10"
+      className="max-w-[1500px] mx-auto px-6 py-2 flex flex-wrap sm:flex-nowrap items-center gap-3 bg-ink/95 border-t border-canvas/10"
     >
       <span className="text-[10px] uppercase tracking-widest text-canvas/50 shrink-0">
         Marker · CH {String(chapterId).padStart(2, '0')} · {formatTime(sec)}
@@ -1239,7 +1239,7 @@ function MarkerDraftForm({ chapterId, sec, onCommit, onCancel }: MarkerDraftForm
         }}
         placeholder="Label (optional)…"
         data-testid="mini-player-marker-input"
-        className="flex-1 bg-transparent border-b border-canvas/20 text-sm text-canvas placeholder:text-canvas/30 focus:outline-hidden focus:border-canvas/60 py-1"
+        className="flex-1 basis-full sm:basis-0 bg-transparent border-b border-canvas/20 text-sm text-canvas placeholder:text-canvas/30 focus:outline-hidden focus:border-canvas/60 py-1"
       />
       <button
         type="submit"

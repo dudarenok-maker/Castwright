@@ -1360,6 +1360,17 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     }
   });
 
+  it('lets the marker form wrap below sm so Save and Cancel stay on screen, and keeps one row from sm up (#5804)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    fireEvent.click(screen.getByTestId('mini-player-add-marker'));
+    const form = screen.getByTestId('mini-player-marker-form');
+    expect(form).toHaveClass('flex-wrap');
+    expect(form).toHaveClass('sm:flex-nowrap');
+    const input = screen.getByTestId('mini-player-marker-input');
+    expect(input).toHaveClass('basis-full');
+    expect(input).toHaveClass('sm:basis-0');
+  });
+
   it('gives every popover item (speed, sleep, Cancel timer, volume slider) a 44 px height floor that a mouse drops', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const pin = (el: HTMLElement) => {
