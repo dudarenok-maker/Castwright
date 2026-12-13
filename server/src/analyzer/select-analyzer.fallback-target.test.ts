@@ -267,7 +267,7 @@ describe('targetInputGuard output reserve (#5625)', () => {
     expect(() => guard('script-review', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
     for (const pass of ['emotion', 'stage3'] as const) {
       /* A raw body past the cap (no route chunker would send it) is refused; the chunker's own budget is the cap. */
-      expect(chapterChunkBudget(capacity, 0, a(cap + 1), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS)).toBe(cap);
+      expect(chapterChunkBudget(capacity, 0, a(cap + 1), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, true)).toBe(cap);
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow(AnalyzerTargetInputTooLargeError);
       expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow('(context 16384 tokens)');
     }
@@ -289,7 +289,7 @@ describe('targetInputGuard output reserve (#5625)', () => {
     const sentences = Array.from({ length: 150 }, (_, id) => ({ id, characterId: 'c', text: `Sentence ${id} ${'word '.repeat(18)}`.trim() }));
     const serialize = (s: (typeof sentences)[number]) => JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text });
     /* As annotate-emotion.ts / instruct-annotation.ts size them: the budget the route computes on the target's capacity. */
-    const charBudget = chapterChunkBudget(capacity, 0, sentences.map((s) => s.text).join(' '), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS);
+    const charBudget = chapterChunkBudget(capacity, 0, sentences.map((s) => s.text).join(' '), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, true);
     expect(charBudget).toBeLessThanOrEqual(cap);
     const chunks = chunkSentencesByBudget(sentences, { charBudget, overlap: 0, serialize });
     expect(chunks.length).toBeGreaterThan(1);

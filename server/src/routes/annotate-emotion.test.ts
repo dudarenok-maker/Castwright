@@ -642,6 +642,42 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
     }
   });
 
+  it('#5625 — a local primary on a 16384 window is chunked unreserved (22937 chars): a 15000-char chapter is one call', async () => {
+    emotionEngineState.engine = 'local';
+    process.env.ANALYZER_NUM_CTX = '16384';
+    writeBook(Array.from({ length: 12 }, (_, i) => ({ id: 100 + i, chapterId: 1, characterId: 'narrator', text: 'C'.repeat(1250) })));
+    runEmotion.mockResolvedValue({ annotations: [] });
+    await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({});
+    expect(runEmotion).toHaveBeenCalledTimes(1);
+  });
+
+  it('#5625 — after the switch to a 16384 local target, the next chapter is chunked under the output-aware cap (6192 chars)', async () => {
+    process.env.ANALYZER_NUM_CTX = '16384';
+    emotionEngineState.fallbackModel = 'qwen3.5:4b';
+    emotionEngineState.fallbackEngine = 'local';
+    const chapter = (chapterId: number, base: number) =>
+      Array.from({ length: 12 }, (_, i) => ({ id: base + i, chapterId, characterId: 'narrator', text: 'C'.repeat(1250) }));
+    writeBook([...chapter(1, 100), ...chapter(2, 200)]);
+    const callsByChapter = new Map<number, number>();
+    let switched = false;
+    runEmotion.mockImplementation(async (_m: string, chapterId: number, _p: string, call: { onFallback?: (i: { reason: string }) => void }) => {
+      callsByChapter.set(chapterId, (callsByChapter.get(chapterId) ?? 0) + 1);
+      if (!switched) {
+        switched = true;
+        call.onFallback?.({ reason: 'switched' });
+      }
+      return { annotations: [] };
+    });
+    try {
+      await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({});
+      expect(callsByChapter.get(1)).toBe(1); // the gemini primary is never split
+      expect(callsByChapter.get(2)).toBeGreaterThanOrEqual(3); // 15000 chars of body / 6192 per chunk
+    } finally {
+      emotionEngineState.fallbackModel = null;
+      emotionEngineState.fallbackEngine = null;
+    }
+  });
+
   it('#3084 wave 3d review pass 4 (K) — a tagless Ollama target ("llama3") is chunked for Ollama after the switch, not for Gemini', async () => {
     process.env.ANALYZER_NUM_CTX = '400'; // the local target's budget: 2000 chars; the gemini primary never splits
     emotionEngineState.fallbackModel = 'llama3'; // no ":" — an id the model-id rule reads as Gemini

@@ -194,6 +194,7 @@ instructAnnotationRouter.post(
        and labelled with, the target: reassigned together on the switch (spec §4). */
     let activeEngine = selection.engine;
     let activeModel = selection.model;
+    let onFallbackTarget = false; // #5625 — only a pass running on the fallback target reserves output room
     try {
       releaseEndpointRun = markEndpointRunActive(endpointIdsForModelIds([selection.model]));
       for (let i = 0; i < chapterIds.length; i += 1) {
@@ -224,6 +225,7 @@ instructAnnotationRouter.post(
             0,
             sentences.map((s) => s.text).join(' '),
             OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, // reserve system-prompt overhead so the whole request clears the Gemma TPM guard (#1682)
+            onFallbackTarget,
           ),
           overlap: 3,
           serialize: (s) =>
@@ -257,6 +259,7 @@ instructAnnotationRouter.post(
               if (selection.fallbackModel && selection.fallbackEngine) {
                 activeModel = selection.fallbackModel;
                 activeEngine = selection.fallbackEngine;
+                onFallbackTarget = true;
               }
               if (selection.fallbackModel && !releaseFallbackRun) {
                 releaseFallbackRun = markEndpointRunActive(endpointIdsForModelIds([selection.fallbackModel]));

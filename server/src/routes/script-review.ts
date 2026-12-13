@@ -924,6 +924,7 @@ async function runScriptReviewJob(
           JSON.stringify(roster).length + 800, // roster payload + fixed template scaffold
           (byChapter.get(chapterId) ?? []).map((s) => s.text).join(' '), // sample → chars/token
           OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, // reserve the system-prompt overhead (skill + preamble) so the whole request clears the Gemma TPM guard
+          activeSelection !== selection, // #5625 — only the fallback target reserves output room; the primary stays unreserved
         ),
         overlap: CHUNK_OVERLAP,
         // Size each sentence by the REAL per-sentence payload buildReviewSentencesInput
