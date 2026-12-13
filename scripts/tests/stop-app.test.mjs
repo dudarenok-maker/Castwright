@@ -19,10 +19,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { killTree, isStopSummarySuppressed, main } from '../stop-app.mjs';
+import { join, resolve } from 'node:path';
+import { killTree, isStopSummarySuppressed, main, resolveRunDirs } from '../stop-app.mjs';
 
 // killTree is async since PR #3404 review pass 2 (it now waits a bounded
 // grace period after the kill attempt — see the file's own module-level
@@ -276,4 +276,106 @@ test('main: a killed pid prints [STOP] and no OK summary', async () => {
   const { out } = await runMain({ server: 'killed' });
   assert.match(out, /\[STOP\] server pid=1111/);
   assert.doesNotMatch(out, /\[OK\]/);
+});
+
+// #5772 — stop:prod run from <install>/releases/vX.Y.Z must look in the
+// install's .run (where launch.mjs's APP_RUN_DIR points) AND the release's own
+// .run (where `npm run start:prod` from that folder writes its pid files).
+test('resolveRunDirs: an explicit APP_RUN_DIR wins exclusively', () => {
+  const got = resolveRunDirs({
+    appRunDir: join('x', 'custom-run'),
+    repoRoot: join('install', 'releases', 'v1.2.3'),
+    exists: () => true,
+  });
+  assert.deepEqual(got, [resolve('x', 'custom-run')]);
+});
+
+test('resolveRunDirs: release folder of a versioned install -> <install>/.run then <release>/.run', () => {
+  const install = join('tmp', 'install');
+  const repoRoot = join(install, 'releases', 'v1.2.3');
+  const got = resolveRunDirs({
+    appRunDir: undefined,
+    repoRoot,
+    exists: (p) => p === join(install, 'launch.mjs'),
+  });
+  assert.deepEqual(got, [join(install, '.run'), join(repoRoot, '.run')]);
+});
+
+test('resolveRunDirs: releases/vX folder without launch.mjs is just <repoRoot>/.run', () => {
+  const repoRoot = join('tmp', 'install', 'releases', 'v1.2.3');
+  const got = resolveRunDirs({ appRunDir: undefined, repoRoot, exists: () => false });
+  assert.deepEqual(got, [join(repoRoot, '.run')]);
+});
+
+test('resolveRunDirs: an ordinary checkout is just <repoRoot>/.run', () => {
+  const repoRoot = join('work', 'Audiobook-Generator');
+  const got = resolveRunDirs({ appRunDir: undefined, repoRoot, exists: () => true });
+  assert.deepEqual(got, [join(repoRoot, '.run')]);
+});
+
+test('main: stops pid files found in every run dir it is given', async () => {
+  const a = mkdtempSync(join(tmpdir(), 'stop-app-multi-a-'));
+  const b = mkdtempSync(join(tmpdir(), 'stop-app-multi-b-'));
+  writeFileSync(join(a, 'server.pid'), '1111');
+  writeFileSync(join(b, 'tts.pid'), '2222');
+  const out = [];
+  const killed = [];
+  try {
+    await main({
+      kill: async (pid) => (killed.push(pid), 'killed'),
+      runDirPath: [a, b],
+      probe: async () => false,
+      log: (m) => out.push(m),
+      exit: () => {},
+      pruneOwners: () => {},
+    });
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
+  }
+  assert.deepEqual(killed, [1111, 2222]);
+});
+
+// #4054 / #5772 — the pid-reuse guard, driven with injected liveness and start
+// time so no real process (and no PowerShell probe) is involved. The pid file's
+// mtime is the "written" instant; the 5 s slack is strict (`>`), and an unknown
+// start time keeps the old kill-it behaviour.
+async function reuseGuard(startTimeOf) {
+  const runDir = mkdtempSync(join(tmpdir(), 'stop-app-reuse-'));
+  const pidPath = join(runDir, 'server.pid');
+  writeFileSync(pidPath, '1111');
+  const writtenMs = statSync(pidPath).mtimeMs;
+  const lines = [];
+  const killed = [];
+  try {
+    await main({
+      kill: async (pid) => (killed.push(pid), 'killed'),
+      runDirPath: runDir,
+      probe: async () => false,
+      log: (l) => lines.push(l),
+      exit: () => {},
+      pruneOwners: () => {},
+      isAlive: () => true,
+      startTimeOf: () => startTimeOf(writtenMs),
+    });
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+  return { killed, out: lines.join('\n') };
+}
+
+test('main: a live pid whose start time cannot be read is still killed', async () => {
+  const { killed } = await reuseGuard(() => null);
+  assert.deepEqual(killed, [1111]);
+});
+
+test('main: a live pid started within the 5 s slack of the pid file is killed', async () => {
+  const { killed } = await reuseGuard((w) => w + 3000);
+  assert.deepEqual(killed, [1111]);
+});
+
+test('main: a live pid started more than 5 s after the pid file is skipped, not killed', async () => {
+  const { killed, out } = await reuseGuard((w) => w + 6000);
+  assert.deepEqual(killed, []);
+  assert.match(out, /\[SKIP\] server pid=1111 was started after its pid file was written/);
 });

@@ -480,3 +480,73 @@ describe('parseText — titleSynthesized', () => {
     expect(named.chapters[0].titleSynthesized).toBeUndefined();
   });
 });
+
+/* #5765 — `(?<title>.+?)\s*\((?<series>.+?)\s+(?:Book|#)…` rescanned to the end of the
+   title from every `(`, so 40 KB of `( ` held an import for 4.5 s (the same call runs for
+   EPUB, MOBI, PDF and text). The original regex is kept below as an oracle: the linear
+   form must answer exactly what it did. */
+describe('parseSeriesFromTitle — linear, and equal to the original regex (#5765)', () => {
+  const ORIGINAL =
+    /^(?<title>.+?)\s*\((?<series>.+?)\s+(?:Book|#)\s*(?<pos>\d+(?:\.\d+)?)\)\s*$/i;
+  const oracle = (raw: string) => {
+    const trimmed = raw.trim();
+    const m = ORIGINAL.exec(trimmed);
+    if (!m?.groups) return { title: trimmed, series: null, seriesPosition: null };
+    return {
+      title: m.groups.title!.trim(),
+      series: m.groups.series!.trim(),
+      seriesPosition: parseFloat(m.groups.pos!),
+    };
+  };
+
+  // none of these is a series, and the oracle itself is quadratic on them
+  it.each([
+    ['`(` x20000', 'A' + '('.repeat(20000)],
+    ['`( ` x20000', 'A' + '( '.repeat(20000)],
+    ['`(x #` x10000', 'A' + '(x #'.repeat(10000)],
+    ['an opener and 40000 spaces', 'A(' + ' '.repeat(40000) + 'B'],
+  ])('answers %s in linear time', (_n, s) => {
+    const t0 = performance.now();
+    const out = parseSeriesFromTitle(s);
+    const ms = performance.now() - t0;
+    expect(out).toEqual({ title: s.trim(), series: null, seriesPosition: null });
+    expect(ms).toBeLessThan(200);
+  });
+
+  it('keeps the series of a long title that ends in one', () => {
+    const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
+    const t0 = performance.now();
+    const out = parseSeriesFromTitle(s);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(out.seriesPosition).toBe(3);
+    expect(out.series!.endsWith('The Hollow Tide')).toBe(true);
+  });
+
+  function rng(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const TOKENS = ['(', ')', ' ', '  ', '\t', '\n', '\r', '\u2028', '\u2029', '\u00a0', '\ufeff', 'Book', 'book', 'BOOK', 'Boo', 'k', '#', '1', '23', '.', '.5', '1.5', 'a', 'Series', 'The Hollow Tide', '(Book 1)', ' Book 2)', ' #3)', ' #', 'ſ', 'K', 'İ', '＃', '１'];
+
+  it('equals the original regex on 20000 generated titles', () => {
+    const r = rng(5765);
+    let hits = 0;
+    for (let k = 0; k < 20000; k++) {
+      let s = '';
+      const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)]! : '';
+      for (let j = Math.floor(r() * 16); j > 0; j--) {
+        s += r() < 0.15 ? run.repeat(1 + Math.floor(r() * 5)) : TOKENS[Math.floor(r() * TOKENS.length)]!;
+      }
+      const want = oracle(s);
+      if (want.series !== null) hits++;
+      expect(parseSeriesFromTitle(s), JSON.stringify(s)).toEqual(want);
+    }
+    expect(hits).toBeGreaterThan(150);
+  });
+});

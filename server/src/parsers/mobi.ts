@@ -27,6 +27,7 @@ import { parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { tagExcitedDialog, tagHesitantDialog, tagShoutingDialog } from './audio-tags.js';
 import { stripHtml, extractFirstHeading, stripTitleHeading, GENERIC_NCX_RE } from './html-utils.js';
 import { UnusableMediaError } from './errors.js';
+import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
 /* Thrown when the MOBI / AZW3 file is DRM-protected. Both upload routes map
    this to HTTP 415: `/api/import` with a `{ error: 'drm_protected', message }`
@@ -170,6 +171,7 @@ export async function parseMobi(
   const resourceDir = await mkdtemp(join(opts.scratchDir ?? tmpdir(), 'mobi-resources-'));
   let parser: MobiLikeParser | null = null;
   try {
+    if (!useKf8) await ensureMobiLibraryTolerant(resourceDir);
     const data = new Uint8Array(buffer);
     parser = (await guardLibraryAsync<unknown>(() =>
       useKf8 ? initKf8File(data, resourceDir) : initMobiFile(data, resourceDir),
