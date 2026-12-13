@@ -206,7 +206,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         .start('Downloading', book.title)
         .catchError((_) {});
     try {
-      await widget.runtime.sync.downloadBook(
+      await widget.runtime.downloadBook(
         book.bookId,
         onProgress: (d, t) {
           setState(() => _progress[book.bookId] = t > 0 ? '$d/$t' : '…');
@@ -218,9 +218,8 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         },
       );
       if (mounted) setState(() => _progress.remove(book.bookId));
-      // app-4: keep under the cap (not deleting the book that just landed)
-      await widget.runtime
-          .enforceStorageCap(justDownloadedBookId: book.bookId);
+      // app-4: downloadBook already kept the library under the cap (not deleting
+      // the book that just landed)
       await _refresh();
     } catch (e) {
       if (mounted) {

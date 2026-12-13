@@ -81,10 +81,14 @@ owner: null
   `manuscriptExtractorVersion` is re-read implicitly (hydrate, title refresh,
   restructure, samples) with version 1, byte for byte, and a book stamped 2
   with version 2. New books, and an explicit re-parse or manuscript replace,
-  get the current version (3 since #5563/#5564, which changes HTML emphasis
-  tagging and quote pairing, pinned by
+  get the current version (4 since #5734; 3 since #5563/#5564, which changes
+  HTML emphasis tagging and quote pairing, pinned by
   `parsers/extractor-version-3.parity.test.ts`) and the stamp. Version 2: named
-  closers break. Pinned by `parsers/extractor-version.parity.test.ts`,
+  closers break. Version 4 (#5734): a legacy MOBI chapter's title comes from
+  the book's own TOC (`filepos:N` resolved to the spine chapter that contains
+  it); AZW3 is unchanged. Pinned by `parsers/mobi.test.ts`,
+  `parsers/mobi-toc-titles.test.ts` and
+  `store/manuscripts.extractor-pin.test.ts`. Also pinned by `parsers/extractor-version.parity.test.ts`,
   `store/manuscripts.extractor-pin.test.ts` and
   `routes/book-state.extractor-pin.test.ts`.
 
@@ -92,7 +96,7 @@ owner: null
 
 ### Automated coverage
 
-- **Vitest server (`server/src/parsers/mobi.test.ts`) — 19 cases:**
+- **Vitest server (`server/src/parsers/mobi.test.ts`), the areas below plus the `filepos` TOC-title cases added at extractor version 4 (#5734):**
   - DRM guard: encryption byte 1 / 2 throws `DrmProtectedError`; library
     is never invoked on the DRM path; encryption byte 0 proceeds.
   - Ext routing: `.mobi` → `initMobiFile`, `.azw3` → `initKf8File`,

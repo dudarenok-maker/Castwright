@@ -10,9 +10,10 @@
    Unknown is not refused: an unparseable version or a non-Windows platform
    always starts. Types: node-runtime-guard.d.mts. */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { findInstallRoot } from './install-root.mjs';
 
 /* scripts/lib -> scripts -> repo root. The server reaches this file at
    ../../scripts/lib from both server/src and server/dist, so it is the same
@@ -96,11 +97,22 @@ export function loadNodeMinimum() {
   return m[1];
 }
 
+/** Where node-refused.log goes by default. APP_LOG_DIR wins; else, from a
+ *  versioned release (<install>/releases/vX.Y.Z with <install>/launch.mjs),
+ *  <install>/logs so the file survives the next upgrade (#5784); else
+ *  <repo>/logs. */
+export function defaultLogDir({ env = process.env, repoRoot = REPO_ROOT, exists = existsSync } = {}) {
+  if (env?.APP_LOG_DIR) return resolve(env.APP_LOG_DIR);
+  const installRoot = findInstallRoot(repoRoot, exists);
+  return installRoot ? join(installRoot, 'logs') : join(repoRoot, 'logs');
+}
+
 /** Refuses a known-bad Node: writes the message to stderr AND to
  *  <logDir>/node-refused.log, then exits 1. The file is for the in-app
  *  "Upgrade & restart" path, whose restarter and launcher run with stdio
  *  ignored, so stderr reaches nobody; logDir honours APP_LOG_DIR like the
- *  launcher's own. A file that cannot be written never stops the refusal. A
+ *  launcher's own, else defaults to <install>/logs from a versioned release
+ *  and <repo>/logs otherwise (defaultLogDir). A file that cannot be written never stops the refusal. A
  *  missing or unreadable package.json must never stop the app, so a load
  *  failure only warns and the caller continues. No override switch (owner
  *  decision 2026-11-20). Every dependency is injectable for tests. */
@@ -109,7 +121,7 @@ export function enforceNodeRuntime({
   platform = process.platform,
   env = process.env,
   execPath = process.execPath,
-  logDir = env?.APP_LOG_DIR ? resolve(env.APP_LOG_DIR) : join(REPO_ROOT, 'logs'),
+  logDir = defaultLogDir({ env }),
   stderr = (text) => process.stderr.write(text),
   exit = (code) => process.exit(code),
   warn = (text) => console.warn(text),

@@ -4,8 +4,11 @@ import { OllamaAnalyzer } from './ollama.js';
 import { GeminiAnalyzer } from './gemini.js';
 import { OpenAIAnalyzer } from './openai.js';
 import { resolveCapacity } from './capacity.js';
-import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
-import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
+import { chapterChunkBudget, chunkSentencesByBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
+import { resolveStage1ChunkCharBudget, runStage1ChapterChunked } from './stage1-chunk.js';
+import { resolveStage2ChunkCharBudget, runStage2ChapterChunked } from './stage2-chunk.js';
+import { outputAwareBodyCharCap } from './token-budget.js';
+import type { SentenceOutput } from '../handoff/schemas.js';
 import { estimateInputTokens } from './runner/prompt.js';
 import {
   AnalyzerCapabilityRejectedError,
@@ -235,5 +238,140 @@ describe('selectAnalyzer — the Gemini fallback target keeps the knob model (#5
     vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
     _setUserSettingsCacheForTest({ analysisEngine: 'local', defaultAnalysisModel: 'gemini-3.1-flash-lite', ...target('gemini') });
     expect(selectAnalyzer({})).toMatchObject({ engine: 'local', fallbackEngine: 'gemini', fallbackModel: 'gemma-4-31b-it' });
+  });
+});
+
+describe('targetInputGuard output reserve (#5625)', () => {
+  const small = () => {
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.ollama.numCtx': 16_384 } });
+    const capacity = resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' });
+    const guard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+    const cap = outputAwareBodyCharCap(16_384) as number;
+    return { capacity, guard, cap };
+  };
+  const a = (n: number) => 'a'.repeat(n);
+
+  it('stage2 at 16384: a body of exactly the output-aware cap passes, one char more is split', () => {
+    const { capacity, guard, cap } = small();
+    expect(cap).toBe(6192);
+    expect(resolveStage2ChunkCharBudget(capacity, a(cap + 1))).toBeGreaterThanOrEqual(cap + 1);
+    expect(() => guard('stage2', a(cap), a(cap))).not.toThrow();
+    expect(() => guard('stage2', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
+  });
+
+  it('script-review, emotion and stage3 share the reserve; the non-splitting passes are refused naming the context', () => {
+    const { capacity, guard, cap } = small();
+    for (const pass of ['script-review', 'emotion', 'stage3'] as const) {
+      expect(() => guard(pass, a(cap), a(cap))).not.toThrow();
+    }
+    expect(() => guard('script-review', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
+    for (const pass of ['emotion', 'stage3'] as const) {
+      /* A raw body past the cap (no route chunker would send it) is refused; the chunker's own budget is the cap. */
+      expect(chapterChunkBudget(capacity, 0, a(cap + 1), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, true)).toBe(cap);
+      expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow(AnalyzerTargetInputTooLargeError);
+      expect(() => guard(pass, a(cap + 1), a(cap + 1))).toThrow('(context 16384 tokens)');
+    }
+  });
+
+  it('escalation keeps the unreserved stage-2 budget: its answer is a few line assignments, so a 7000-char prompt passes on a 16384 target (#5625)', () => {
+    const { capacity, guard, cap } = small();
+    expect(7000).toBeGreaterThan(cap);
+    expect(resolveStage2ChunkCharBudget(capacity, a(7000))).toBe(9000);
+    /* No inputBody: the guard measures the whole prompt, as the escalation route sends it. */
+    expect(() => guard('escalation', a(7000))).not.toThrow();
+    expect(() => guard('escalation', a(9000))).not.toThrow();
+    expect(() => guard('escalation', a(9001))).toThrow(AnalyzerTargetInputTooLargeError);
+    expect(() => guard('escalation', a(9001))).not.toThrow(TargetInputOverBudgetError);
+  });
+
+  it('emotion and stage3 route chunks sized for the 16384 target pass the guard (nothing splits them after a refusal)', () => {
+    const { capacity, guard, cap } = small();
+    const sentences = Array.from({ length: 150 }, (_, id) => ({ id, characterId: 'c', text: `Sentence ${id} ${'word '.repeat(18)}`.trim() }));
+    const serialize = (s: (typeof sentences)[number]) => JSON.stringify({ sentenceId: s.id, characterId: s.characterId, text: s.text });
+    /* As annotate-emotion.ts / instruct-annotation.ts size them: the budget the route computes on the target's capacity. */
+    const charBudget = chapterChunkBudget(capacity, 0, sentences.map((s) => s.text).join(' '), OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS, true);
+    expect(charBudget).toBeLessThanOrEqual(cap);
+    const chunks = chunkSentencesByBudget(sentences, { charBudget, overlap: 0, serialize });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      const body = chunk.core.map(serialize).join('');
+      for (const pass of ['emotion', 'stage3'] as const) expect(() => guard(pass, body, body)).not.toThrow();
+    }
+  });
+
+  it('stage1 (cast) at 16384 gets the same reserve: a body of exactly the cap passes, one char more is split (A117 rows 1 and 8 were stage-1 chunks)', () => {
+    const { capacity, guard, cap } = small();
+    expect(resolveStage1ChunkCharBudget(capacity, a(cap + 1))).toBeGreaterThanOrEqual(cap + 1);
+    expect(() => guard('stage1', a(cap), a(cap))).not.toThrow();
+    expect(() => guard('stage1', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
+  });
+
+  it('the book-level and non-story passes are not split by the runner, so they keep the plain stage-1 budget', () => {
+    const { capacity, guard } = small();
+    const budget = resolveStage1ChunkCharBudget(capacity, 'a');
+    expect(() => guard('stage1-book', a(budget), a(budget))).not.toThrow();
+    expect(() => guard('non-story', a(budget), a(budget))).not.toThrow();
+  });
+
+  it('end to end: a splitting stage-1 runner over a 16384 target only ever sends bodies within the cap', async () => {
+    const { guard, cap } = small();
+    const body = Array.from({ length: 520 }, (_, i) => `Paragraph ${i + 1} has several words here.`).join('\n\n');
+    const sent: string[] = [];
+    await runStage1ChapterChunked({
+      body,
+      charBudget: 9000,
+      mergeRosters: () => undefined,
+      callForBody: async (subBody) => {
+        guard('stage1', subBody, subBody);
+        sent.push(subBody);
+        return { characters: [] };
+      },
+    });
+    expect(sent.length).toBeGreaterThan(Math.ceil(body.length / 9000));
+    for (const b of sent) expect(b.length).toBeLessThanOrEqual(cap);
+  });
+
+  it.each([32_768, 65_536])('at %i the stage2 budget is the unchanged pass budget', (numCtx) => {
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.ollama.numCtx': numCtx } });
+    const capacity = resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' });
+    const guard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+    const budget = resolveStage2ChunkCharBudget(capacity, 'a');
+    expect(() => guard('stage2', a(budget), a(budget))).not.toThrow();
+    expect(() => guard('stage2', a(budget + 1), a(budget + 1))).toThrow(TargetInputOverBudgetError);
+  });
+
+  it('a request-cap (Gemini) target is unchanged', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: 'gemini-3.5-flash-lite' });
+    const guard = targetInputGuard({ engine: 'gemini', model: 'gemini-3.5-flash-lite' });
+    const budget = resolveStage2ChunkCharBudget(capacity, 'a');
+    expect(budget).toBeGreaterThan(6192);
+    expect(() => guard('stage2', a(budget), a(budget))).not.toThrow();
+    expect(() => guard('stage2', a(budget + 1), a(budget + 1))).toThrow(TargetInputOverBudgetError);
+  });
+
+  it('end to end: a splitting stage-2 runner over a 16384 target only ever sends bodies within the cap, and covers the chapter', async () => {
+    const { guard, cap } = small();
+    const body = Array.from({ length: 520 }, (_, i) => `Paragraph ${i + 1} has several words here.`).join('\n\n');
+    expect(body.length).toBeGreaterThan(20_000 - 1000);
+    const sent: string[] = [];
+    const out = await runStage2ChapterChunked({
+      body,
+      charBudget: 9000,
+      coverageRetries: 1,
+      callForBody: async (subBody) => {
+        guard('stage2', subBody, subBody);
+        sent.push(subBody);
+        const sentences: SentenceOutput[] = subBody
+          .split(/\n\s*\n/)
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((text, i) => ({ id: i + 1, chapterId: 1, characterId: 'narrator', text }));
+        return { sentences };
+      },
+    });
+    expect(sent.length).toBeGreaterThan(Math.ceil(body.length / 9000));
+    for (const b of sent) expect(b.length).toBeLessThanOrEqual(cap);
+    expect(sent.join('')).toBe(body);
+    expect(out.coverage.ok).toBe(true);
   });
 });

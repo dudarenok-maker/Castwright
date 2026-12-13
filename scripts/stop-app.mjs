@@ -10,7 +10,7 @@
 // importing killTree() alone for testing is side-effect-free.
 
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import net from 'node:net';
@@ -20,6 +20,7 @@ import {
   resolveConfiguredServerPort,
 } from './lib/sidecar-sweep-port.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { findInstallRoot } from './lib/install-root.mjs';
 import { pidIsAlive } from './lib/pid-alive.mjs';
 import { pidStartTimeMs } from './lib/pid-start-time.mjs';
 import { pruneDeadServerOwners } from './lib/server-owner.mjs';
@@ -54,12 +55,8 @@ const repoRoot = resolve(__dirname, '..');
 export function resolveRunDirs({ appRunDir, repoRoot: root, exists = existsSync }) {
   if (appRunDir) return [resolve(appRunDir)];
   const own = join(root, '.run');
-  const releasesDir = dirname(root);
-  if (basename(releasesDir) === 'releases') {
-    const installRoot = dirname(releasesDir);
-    if (exists(join(installRoot, 'launch.mjs'))) return [join(installRoot, '.run'), own];
-  }
-  return [own];
+  const installRoot = findInstallRoot(root, exists);
+  return installRoot ? [join(installRoot, '.run'), own] : [own];
 }
 const runDirs = resolveRunDirs({ appRunDir: process.env.APP_RUN_DIR, repoRoot });
 const serverEnvPath = resolve(repoRoot, 'server', '.env');

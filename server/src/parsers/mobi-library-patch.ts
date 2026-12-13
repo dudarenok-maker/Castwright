@@ -21,16 +21,26 @@
    - a TOC anchor with no attributes at all: `parseNavMap` reads
      `a.$.filepos` off `undefined`. It gets an empty attribute bag, which is
      exactly what an anchor carrying only an `href` already gets.
+   - a TOC anchor with inline markup (`1. <i>Title</i>`): the library labels an
+     entry with the anchor's own text nodes only, so the label is truncated or
+     missing. The markup inside each anchor is flattened to its text, in
+     document order, so the label is the whole anchor text (#5734).
 
    Each patch leaves an input the library already accepts as it is: a tag that
    resolved always had a recindex; an anchor that parsed always had attributes;
-   and a TOC chunk is returned verbatim whenever the library's strict XML
-   parser (after its own `filepos=` quoting) accepts it, whatever it holds
-   (named entities, `<br></br>`, doctypes, processing instructions). The one
-   exception is a chunk nested deeper than {@link MAX_TOC_DEPTH}, which the
-   library would recurse through once per level. TOC labels never reach a
-   chapter title today (#5734), so books that import today produce
-   byte-identical output at every extractor version.
+   and a TOC chunk is repaired only when the library's strict XML parser (after
+   its own `filepos=` quoting) rejects it, whatever it holds (named entities,
+   `<br></br>`, doctypes, processing instructions). The exceptions are a chunk
+   nested deeper than {@link MAX_TOC_DEPTH}, which the library would recurse
+   through once per level, and the anchor flattening below, which changes only
+   the text inside an anchor and is itself checked against that parser, so a
+   chunk the library accepts is never turned into one it rejects. At extractor versions 1-3 TOC
+   labels never reach a chapter title, so output there is byte-identical. From
+   v4 they do (#5734): the labels (the repair's normalisation, whether a chunk
+   is kept or dropped, and `flattenTocAnchors`' output) feed legacy-MOBI titles
+   and, via the heading strip, bodies. A change here that alters labels or TOC
+   presence therefore changes pinned v4 output and needs a new extractor
+   version.
 
    The prototype is reached through a throwaway instance parsed from a
    minimal synthetic MOBI. Idempotent per thread (the parse worker is a
@@ -54,8 +64,11 @@ const XML_ENTITY = /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/iy;
    keys of its own, and `strictVerdict` rejects the one an element name can hit. */
 interface SaxParser {
   onerror: () => void;
-  onopentag: (node: { name: string }) => void;
-  onclosetag: () => void;
+  onopentag: (node: { name: string; isSelfClosing?: boolean }) => void;
+  onclosetag: (name: string) => void;
+  ontext: (text: string) => void;
+  oncdata: (text: string) => void;
+  position: number;
   write(chunk: string): SaxParser;
   close(): SaxParser;
 }
@@ -228,8 +241,10 @@ function scanToc(html: string, implicitP: boolean): { out: string; tooDeep: bool
     `filepos=<digits>` itself before parsing, so that is applied first and is
     not a defect), and `undefined` when the chunk cannot be made safe to hand
     the library: nested deeper than {@link MAX_TOC_DEPTH}, or still rejected
-    after the repair. The book then imports without a TOC, which today changes
-    nothing about its output (#5734).
+    after the repair. The book then imports without a TOC: no change at
+    extractor versions 1-3, but from v4 its titles (and, via the heading strip,
+    bodies) lose the TOC labels, so keeping vs dropping a chunk is pinned v4
+    output (#5734).
 
     A chunk the parser rejects is rewritten whole: stray and mis-nested closers
     dropped or closed, void tags self-closed, attributes quoted and spaced,
@@ -242,6 +257,78 @@ export function repairTocFragment(html: string): string | undefined {
   if (verdict === 'deep') return undefined;
   const fixed = scanToc(html.replace(/filepos=(\d+)/gi, 'filepos="$1"'), true);
   return fixed.tooDeep || strictVerdict(fixed.out) !== 'ok' ? undefined : fixed.out;
+}
+
+/* Elements whose edges end a line of text, so `<div>One</div><div>Two</div>`
+   reads "One Two", not "OneTwo". */
+const BLOCK_TAGS = new Set([
+  'address', 'blockquote', 'center', 'dd', 'div', 'dl', 'dt', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'hr', 'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'tr', 'ul',
+]);
+const WRAPPER_OPEN = '<wrapper>'.length;
+
+/** Flatten the inline markup inside each TOC anchor to its text, in document
+    order. The library labels an entry with `a._`, the anchor's own text nodes
+    only, so `1. <i>The Lamp</i>` came out as `1.` and `<b>The Lamp</b>` as no
+    label at all. Walks the chunk with the library's own parser, in one pass:
+    anchors are paired by depth (a self-closing `<a/>` opens nothing, a nested
+    anchor folds into the outer one), and a `>` in an attribute value is no
+    concern. Text and CDATA are kept, a space stands for `<br>` and block
+    boundaries. An anchor with no inner markup is left byte-for-byte as it is.
+
+    The result is only ever one the library accepts: a chunk its strict parser
+    rejects, or a flattening it would reject, comes back as it was, so this can
+    not be what turns a readable book into a 415. (A chunk with markup has its
+    `filepos=<digits>` quoted, as the library would do itself.) */
+export function flattenTocAnchors(html: string): string {
+  const quoted = html.replace(/filepos=(\d+)/gi, 'filepos="$1"');
+  const parser = sax.parser(true, { trim: false, normalize: false, xmlns: false });
+  const pieces: string[] = [];
+  let copied = 0;
+  let depth = 0; // open anchors
+  const isAnchor: boolean[] = []; // per open element: is it one that counts
+  let text = '';
+  let innerStart = 0;
+  let replaced = false;
+  const at = () => parser.position - WRAPPER_OPEN; // index just past the token that fired
+  parser.onerror = () => {
+    throw new Error('rejected');
+  };
+  parser.onopentag = (node) => {
+    const lower = node.name.toLowerCase();
+    const counts = lower === 'a' && !node.isSelfClosing;
+    isAnchor.push(counts);
+    if (counts && depth++ === 0) {
+      innerStart = at();
+      text = '';
+    } else if (depth && (lower === 'br' || BLOCK_TAGS.has(lower))) text += ' ';
+  };
+  parser.onclosetag = (name) => {
+    if (!isAnchor.pop()) {
+      if (depth && BLOCK_TAGS.has(name.toLowerCase())) text += ' ';
+      return;
+    }
+    if (--depth) return;
+    const innerEnd = quoted.lastIndexOf('<', at() - 1);
+    if (quoted.indexOf('<', innerStart) >= innerEnd) return; // no inner markup
+    const label = text.replace(/\s+/g, ' ').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    pieces.push(quoted.slice(copied, innerStart), label);
+    copied = innerEnd;
+    replaced = true;
+  };
+  const collect = (t: string) => {
+    if (depth) text += t;
+  };
+  parser.ontext = collect;
+  parser.oncdata = collect;
+  try {
+    parser.write(`<wrapper>${quoted}</wrapper>`).close();
+  } catch {
+    return html;
+  }
+  if (!replaced) return html;
+  const flat = pieces.join('') + quoted.slice(copied);
+  return strictVerdict(flat) === 'ok' ? flat : html;
 }
 
 let patching: Promise<void> | null = null;
@@ -275,7 +362,7 @@ async function applyPatches(scratchDir: string): Promise<void> {
     const chapter = findTocChapter.call(this, referenceStr);
     if (!chapter) return chapter;
     const text = repairTocFragment(chapter.text);
-    return text === undefined ? undefined : { ...chapter, text };
+    return text === undefined ? undefined : { ...chapter, text: flattenTocAnchors(text) };
   };
   proto.parseNavMap = function (children: TocNode[] | undefined, toc: unknown[]) {
     /* A `<wrapper>` holding only text or comments parses to a string, so it has

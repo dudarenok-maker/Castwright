@@ -48,69 +48,189 @@ function Get-LocalTtsPortValue {
     return $null
 }
 
-# Resolve a single `KEY=value` env line's port value out of an env-style
-# file, mirroring process.loadEnvFile's own precedence and parsing rules —
-# shared by LOCAL_TTS_PORT (server\.env), PORT (server\.env), and VITE_PORT
-# (.env.local), the three env-sourced ports stop-app.ps1 sweeps (#2632 N39).
+# The port spelling the SERVER's PORT / LAN_HTTPS_PORT and Vite's VITE_PORT
+# accept: all three go through a bare `Number(...)`, which takes a leading "+"
+# ("+8140" -> 8140, measured against the real consumers) where
+# Get-LocalTtsPortValue (LOCAL_TTS_PORT's `/^\d+$/` gate) does not. Plain
+# decimal digits with an optional "+", 1-65535; anything else -> $null.
+# (Number() also takes "8140.0", hex and exponent spellings; nobody writes a
+# port that way, so those fall back to the default rather than being mirrored.)
+function Get-NumberPortValue {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Raw
+    )
+    if ($Raw -notmatch '^\+?\d+$') { return $null }
+    $port = 0
+    if ([int]::TryParse($Raw.TrimStart('+'), [ref]$port) -and $port -gt 0 -and $port -lt 65536) {
+        return $port
+    }
+    return $null
+}
+
+# The value of one `KEY=value` assignment (the text after the "="), the way
+# process.loadEnvFile reads it: an opening quote (" ' or `) takes everything up
+# to its matching close and ignores the rest of the line, an unquoted value
+# stops at the first "#" and is trimmed. (Measured against the real function:
+# `PORT=8140 # x` and `PORT=8140#x` both give "8140", `PORT='8140' # c` too.)
+function ConvertFrom-EnvAssignmentValue {
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string] $Text
+    )
+    $v = $Text.TrimStart(" `t")
+    if ($v.Length -gt 0) {
+        $q = $v[0]
+        if ($q -eq '"' -or $q -eq "'" -or $q -eq '`') {
+            $close = $v.IndexOf($q, 1)
+            if ($close -ge 0) { return $v.Substring(1, $close - 1) }
+        }
+    }
+    $hashIndex = $v.IndexOf('#')
+    if ($hashIndex -ge 0) { $v = $v.Substring(0, $hashIndex) }
+    return $v.Trim()
+}
+
+# The env files Vite's loadEnv(mode, dir, '') reads for `vite` (mode
+# "development"), in the order it applies them: a later file beats an earlier
+# one. process.env beats all of them (Get-ConfiguredPortFromEnv checks it first).
+function Get-ViteEnvFiles {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Dir,
+        [string] $Mode = 'development'
+    )
+    return @(
+        (Join-Path $Dir '.env'),
+        (Join-Path $Dir '.env.local'),
+        (Join-Path $Dir ".env.$Mode"),
+        (Join-Path $Dir ".env.$Mode.local")
+    )
+}
+
+# THE reader for every env-sourced port both launchers need: stop-app.ps1's
+# sweep (LOCAL_TTS_PORT, PORT and VITE_PORT, #2632 N39) and start-app.ps1's
+# readiness gate (Resolve-AppPorts, #5785). One reader so the two can never
+# disagree about which ports a checkout owns.
 #
-# Four things this MUST match about process.loadEnvFile, all measured
-# directly against the real function rather than assumed:
-# - #2632 N36: a shell-exported value wins over the file — loadEnvFile
-#   never overwrites an already-present process.env entry, so if THIS shell
-#   already has $Key set, that's the value the server would also resolve to.
-# - #2632 N42: on a DUPLICATE key, loadEnvFile takes the LAST assignment
-#   (later process.env[key] = value calls simply overwrite earlier ones) —
-#   so this reader must take the last matching line too, not the first, or
-#   it can target a port the server never actually bound to.
-# - #2632 N52 — BOM: `Get-Content` auto-detects and SILENTLY STRIPS a
-#   leading UTF-8 BOM (measured directly: a BOM-prefixed file's first
-#   character reads as 'L', not U+FEFF, through `Get-Content -Raw`).
-#   process.loadEnvFile does NOT strip it — the BOM-prefixed first line's
-#   key is literally "<BOM>LOCAL_TTS_PORT", which never matches plain
-#   "LOCAL_TTS_PORT" server-side. Reading raw bytes and decoding them
-#   ourselves (rather than through Get-Content) preserves the BOM
-#   character, so it blocks the match here exactly like it blocks the
-#   server's own key lookup (.NET regex `\s` does NOT match U+FEFF, unlike
-#   JS regex `\s` — measured directly).
-# - #2632 N52 — inline comments: process.loadEnvFile strips an unquoted
-#   value's trailing `#...` comment and trims the result (measured:
-#   `PORT=9011 # x` and even `PORT=9011#x` both resolve process.env.PORT to
-#   "9011"). A match that requires the captured token to run to
-#   end-of-line (no trailing comment) fails to match a commented
-#   duplicate's LAST line at all, silently falling back to an EARLIER
-#   value the server has already overwritten.
+# It mirrors process.loadEnvFile (server\.env) and, for the Vite keys, Vite's
+# loadEnv, whose results agree on every shape below (both recorded from the
+# real functions; pinned in sidecar-sweep-port.Tests.ps1).
+# -EnvPath may list several files, earliest first (Vite's chain); the last
+# assignment across all of them wins. -Rule picks the per-key validity rule:
+# 'Digits' (default; LOCAL_TTS_PORT) or 'Number' (PORT, LAN_HTTPS_PORT,
+# VITE_PORT; a leading "+" is valid). A key that resolves to nothing valid
+# returns $null; the caller applies any default.
+#
+# Things this MUST match, measured directly against the real functions:
+# - #2632 N36: a shell-exported value wins over the file -- loadEnvFile
+#   never overwrites an already-present process.env entry, and Vite's loadEnv
+#   lets process.env win too. -Environment (default: the process environment)
+#   is what "present" means.
+# - #2632 N42: on a DUPLICATE key the LAST assignment wins, even when that
+#   last line carries an inline comment. Spellings that differ only in case
+#   (server\.env on Windows) are not "the same key" to loadEnvFile: it applies
+#   them in ASCII order and never overwrites, so the smallest spelling wins
+#   (`PORT=8140` then `port=8150` gives 8140; measured, Node 24).
+# - #2632 N52 -- BOM: `Get-Content` SILENTLY STRIPS a leading UTF-8 BOM;
+#   process.loadEnvFile (and Vite) do NOT, so a BOM-prefixed first line's key
+#   is literally "<BOM>PORT" and never matches "PORT". Raw bytes are decoded by
+#   hand so the BOM survives and blocks the match here too (.NET regex `\s`
+#   does NOT match U+FEFF, unlike JS regex `\s`).
+# - #2632 N52 -- inline comments, plus (#5785) quoted values, an `export `
+#   prefix and CRLF line ends: see ConvertFrom-EnvAssignmentValue.
+# NOT mirrored (a launcher that writes these shapes is out of scope; wt-new.mjs
+# and every template write plain KEY=value lines): a quoted value that spans
+# several lines (a later `PORT=` inside it would be read as an assignment here),
+# spaces inside the quotes (`PORT=" 8140 "` reads as unset here, 8140 there), and
+# `${VAR}` expansion (Vite's loadEnv expands it, the reader does not).
 function Get-ConfiguredPortFromEnv {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
         [string] $Key,
-        [string] $EnvPath
+        [string[]] $EnvPath,
+        [ValidateSet('Digits', 'Number')]
+        [string] $Rule = 'Digits',
+        [hashtable] $Environment,
+        [switch] $CaseSensitiveKey
     )
-    $envValue = [Environment]::GetEnvironmentVariable($Key)
+    $validate = if ($Rule -eq 'Number') { { param($r) Get-NumberPortValue -Raw $r } } else { { param($r) Get-LocalTtsPortValue -Raw $r } }
+    $entryArgs = @{ Key = $Key; EnvPath = $EnvPath; CaseSensitiveKey = $CaseSensitiveKey }
+    if ($PSBoundParameters.ContainsKey('Environment')) { $entryArgs.Environment = $Environment }
+    $entry = Get-ConfiguredEnvEntry @entryArgs
+    if ($null -eq $entry) { return $null }
+    return (& $validate $entry.Value)
+}
+
+# The raw winning assignment of one key, and WHERE it came from: $null when no
+# source sets it, else { Value; Source } with Source 'the process environment' or
+# the env file's path. Get-ConfiguredPortFromEnv validates Value as a port;
+# Resolve-AppPorts also needs the unvalidated text (a set-but-invalid value is
+# not "unset": Vite's `??` does not fall through it) and the origin (so a refusal
+# can name the file or shell variable to change).
+function Get-ConfiguredEnvEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Key,
+        [string[]] $EnvPath,
+        [hashtable] $Environment,
+        [switch] $CaseSensitiveKey
+    )
+    $envValue = if ($PSBoundParameters.ContainsKey('Environment')) {
+        if ($Environment.ContainsKey($Key)) { "$($Environment[$Key])" } else { $null }
+    } else {
+        [Environment]::GetEnvironmentVariable($Key)
+    }
     if ($envValue) {
-        return Get-LocalTtsPortValue -Raw $envValue
+        return [pscustomobject]@{ Value = $envValue; Source = 'the process environment' }
     }
-    if (-not $EnvPath -or -not (Test-Path $EnvPath)) { return $null }
-    try {
-        # Raw bytes decoded by hand (never Get-Content) so a leading BOM
-        # survives into $raw exactly as process.loadEnvFile sees it.
-        $bytes = [System.IO.File]::ReadAllBytes($EnvPath)
-        $raw = [System.Text.Encoding]::UTF8.GetString($bytes)
-    } catch {
-        return $null
-    }
-    $lines = $raw -split "`r`n|`n|`r"
+    # -cmatch throughout: Node treats only a lowercase `export ` followed by a
+    # SPACE as the prefix (`export<TAB>PORT=` and `EXPORT PORT=` are not
+    # assignments; `export \tPORT=` is). A KEY is case-insensitive only for
+    # server\.env (process.env is case-insensitive on Windows, #2632 N48); Vite's
+    # env object is a plain case-sensitive map, so `vite_port=` is not VITE_PORT
+    # there -- the Vite chain passes -CaseSensitiveKey.
+    $keyPattern = '(' + [regex]::Escape($Key) + ')'
+    if (-not $CaseSensitiveKey) { $keyPattern = '((?i:' + [regex]::Escape($Key) + '))' }
+    $assignment = '^[ \t]*(?:export [ \t]*)?' + $keyPattern + '[ \t]*=(.*)$'
     $found = $null
-    foreach ($line in $lines) {
-        if ($line -match "^[ \t]*$Key[ \t]*=[ \t]*(.*)$") {
-            $value = $Matches[1]
-            $hashIndex = $value.IndexOf('#')
-            if ($hashIndex -ge 0) { $value = $value.Substring(0, $hashIndex) }
-            $found = $value.Trim()
+    foreach ($path in @($EnvPath)) {
+        if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        try {
+            # Raw bytes decoded by hand (never Get-Content) so a leading BOM
+            # survives into $raw exactly as process.loadEnvFile sees it.
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            $raw = [System.Text.Encoding]::UTF8.GetString($bytes)
+        } catch {
+            continue
+        }
+        # Lines end at LF or CRLF only: a lone CR stays inside the value, as in
+        # Node (`PORT=8140<CR>PORT=8150` is ONE assignment whose value is not a
+        # number). Within a file the last assignment of one SPELLING wins; where
+        # spellings differ only in case (server\.env), loadEnvFile applies them in
+        # ASCII order and never overwrites, so the ordinally smallest wins.
+        # Ordinal dictionary: a plain @{} is case-insensitive and would merge spellings.
+        $bySpelling = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+        foreach ($line in ($raw -split "`r`n|`n")) {
+            if ($line -cmatch $assignment) {
+                $bySpelling[$Matches[1]] = ConvertFrom-EnvAssignmentValue -Text $Matches[2]
+            }
+        }
+        if ($bySpelling.Count -gt 0) {
+            $winner = $null
+            foreach ($spelling in $bySpelling.Keys) {
+                if ($null -eq $winner -or [string]::CompareOrdinal($spelling, $winner) -lt 0) { $winner = $spelling }
+            }
+            $found = [pscustomobject]@{ Value = $bySpelling[$winner]; Source = $path }
         }
     }
-    if ($null -eq $found) { return $null }
-    return Get-LocalTtsPortValue -Raw $found
+    return $found
 }
 
 function Get-LocalTtsPortFromServerEnv {
@@ -135,26 +255,19 @@ function Get-ConfiguredServerPort {
     param(
         [string] $ServerEnvPath
     )
-    return Get-ConfiguredPortFromEnv -Key 'PORT' -EnvPath $ServerEnvPath
+    return Get-ConfiguredPortFromEnv -Key 'PORT' -EnvPath $ServerEnvPath -Rule Number
 }
 
-# Resolve this checkout's own configured VITE_PORT (.env.local) — the
-# Vite-side sibling of Get-ConfiguredServerPort (#2632 N39), sharing ITS OWN
-# reader's process.loadEnvFile-mirroring contract. That contract is THIS
-# reader's only, not Vite's: vite.config.ts reads VITE_PORT itself via
-# Vite's loadEnv (dotenv-based) plus a bare Number() — a different parser
-# with different rules (no BOM handling, no digit-only gate, silently
-# coerces spellings Get-LocalTtsPortValue rejects). Any divergence between
-# the two readers fails safe (this one only decides what stop-app.ps1
-# sweeps, never what Vite actually binds to), so no behaviour change
-# follows from this being two separate parsers — noted here only so this
-# reader isn't mistaken for Vite's own.
+# Resolve this checkout's own configured VITE_PORT — the Vite-side sibling of
+# Get-ConfiguredServerPort (#2632 N39). -EnvLocalPath takes one file or Vite's
+# whole chain (Get-ViteEnvFiles, earliest first). Same reader as the server
+# port, with the "Number" rule vite.config.ts applies (`Number(env.VITE_PORT)`).
 function Get-ConfiguredVitePort {
     [CmdletBinding()]
     param(
-        [string] $EnvLocalPath
+        [string[]] $EnvLocalPath
     )
-    return Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath $EnvLocalPath
+    return Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath $EnvLocalPath -Rule Number -CaseSensitiveKey
 }
 
 function Get-SidecarSweepPort {
@@ -242,4 +355,110 @@ function Get-StopSummaryMessage {
     return "[OK] nothing to stop"
 }
 
-Export-ModuleMember -Function Get-SidecarSweepPort, Get-LocalTtsPortFromServerEnv, Get-PortsToSweep, Get-LocalTtsPortValue, Get-ConfiguredPortFromEnv, Get-ConfiguredServerPort, Get-ConfiguredVitePort, Get-StopSummaryMessage
+# #5785 -- the ports `npm start` (start-app.ps1) must wait on. The server binds
+# PORT (or LAN_HTTPS_PORT when LAN_HTTPS=1) from server\.env and Vite binds
+# VITE_PORT from its env-file chain (.env, .env.local, .env.development,
+# .env.development.local, later wins -- Get-ViteEnvFiles, read from -ViteEnvDir),
+# a real environment variable beating every file; a port-slot worktree from
+# scripts/wt-new.mjs sets them away from 8080 / 5173. Every value comes through
+# Get-ConfiguredPortFromEnv (the reader stop-app.ps1's sweep uses too), then the
+# server's own defaults apply to a missing file / key or an invalid value:
+# 8080 / 8443 / 5173 (server/src/index.ts, vite.config.ts).
+#
+# ApiProxy is the port Vite's /api proxy targets, resolved the way
+# vite.config.ts does: Number(env.VITE_API_PORT ?? env.PORT ?? (useHttps ?
+# 8443 : 8080)), `env` being Vite's loadEnv over the ROOT env-file chain plus the
+# process environment, and useHttps being VITE_HTTPS=1 from that same env (or
+# LAN mode, where start-app.ps1 exports it). `??` only falls through an UNSET
+# key, so a key that is set but not a port (`VITE_API_PORT=` blank, `abc`) is
+# what Vite uses: ApiProxy is $null then, and never equals the server. Not
+# mirrored: Number() spellings the port rule rejects (`8140.0`, hex, exponent),
+# which Vite would accept; they read as invalid here, so a launcher that wrote
+# one is refused rather than let through. It never reads server\.env or
+# LAN_HTTPS_PORT, so it can differ from Server (PORT only in server\.env, or a
+# custom LAN_HTTPS_PORT); the caller must refuse to report READY then.
+# ApiProxyHttps is Vite's useHttps and ApiProxySource / ApiProxyHttpsSource say
+# where the winning value came from (Get-ApiProxyMismatchMessage names them).
+function Resolve-AppPorts {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ServerEnvPath,
+        [Parameter(Mandatory)][string]$ViteEnvDir,
+        [bool]$LanHttps = $false,
+        [hashtable]$Environment
+    )
+    if (-not $PSBoundParameters.ContainsKey('Environment')) {
+        $Environment = @{}
+        foreach ($k in 'PORT', 'LAN_HTTPS_PORT', 'VITE_PORT', 'VITE_API_PORT', 'VITE_HTTPS') {
+            $v = [Environment]::GetEnvironmentVariable($k)
+            if ($v) { $Environment[$k] = $v }
+        }
+    }
+    $serverKey = if ($LanHttps) { 'LAN_HTTPS_PORT' } else { 'PORT' }
+    $server = Get-ConfiguredPortFromEnv -Key $serverKey -EnvPath $ServerEnvPath -Rule Number -Environment $Environment
+    $frontend = Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath (Get-ViteEnvFiles -Dir $ViteEnvDir) -Rule Number -Environment $Environment -CaseSensitiveKey
+    $viteChain = Get-ViteEnvFiles -Dir $ViteEnvDir
+    $httpsEntry = Get-ConfiguredEnvEntry -Key 'VITE_HTTPS' -EnvPath $viteChain -Environment $Environment -CaseSensitiveKey
+    $viteHttps = ($null -ne $httpsEntry) -and ($httpsEntry.Value -eq '1')
+    $useHttps = $LanHttps -or $viteHttps
+    $proxyKey = 'VITE_API_PORT'
+    $proxyEntry = Get-ConfiguredEnvEntry -Key $proxyKey -EnvPath $viteChain -Environment $Environment -CaseSensitiveKey
+    if ($null -eq $proxyEntry) {
+        $proxyKey = 'PORT'
+        $proxyEntry = Get-ConfiguredEnvEntry -Key $proxyKey -EnvPath $viteChain -Environment $Environment -CaseSensitiveKey
+    }
+    $apiProxySource = $null
+    if ($null -ne $proxyEntry) {
+        $apiProxy = Get-NumberPortValue -Raw $proxyEntry.Value
+        $apiProxySource = [pscustomobject]@{ Key = $proxyKey; Value = $proxyEntry.Value; Origin = $proxyEntry.Source }
+    } else {
+        $apiProxy = if ($useHttps) { 8443 } else { 8080 }
+    }
+    if (-not $server) { $server = if ($LanHttps) { 8443 } else { 8080 } }
+    if (-not $frontend) { $frontend = 5173 }
+    return [pscustomobject]@{
+        Server = $server; Frontend = $frontend; ApiProxy = $apiProxy
+        ApiProxyHttps = $useHttps
+        ApiProxySource = $apiProxySource
+        ApiProxyHttpsSource = if ($viteHttps) { $httpsEntry.Source } else { $null }
+    }
+}
+
+# The refusal start-app.ps1 prints when Vite's /api proxy would not reach the
+# server, naming the variable and the file (or shell) that actually won and the
+# exact change. $AppPorts is Resolve-AppPorts' result; $LanHttps what the server
+# runs. Returns $null when the two agree.
+function Get-ApiProxyMismatchMessage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $AppPorts,
+        [Parameter(Mandatory)] [bool] $LanHttps
+    )
+    $server = $AppPorts.Server
+    $parts = @()
+    if ($AppPorts.ApiProxyHttps -ne $LanHttps) {
+        $src = $AppPorts.ApiProxyHttpsSource
+        $fix = if ($src -eq 'the process environment') { 'Clear it in this shell (Remove-Item Env:VITE_HTTPS)' } else { "Remove VITE_HTTPS from $src" }
+        $parts += "VITE_HTTPS=1 (from $src) makes Vite's /api proxy use https, but the server is not in LAN HTTPS mode. $fix, then retry."
+    }
+    $proxy = $AppPorts.ApiProxy
+    if ($proxy -ne $server) {
+        $src = $AppPorts.ApiProxySource
+        $shown = if ($null -ne $proxy) { ":$proxy" } else { "nothing (it reads $($src.Key)='$($src.Value)')" }
+        $what = "Vite's /api proxy would target $shown but the server binds :$server."
+        if ($null -eq $src) {
+            $fix = "No VITE_API_PORT or PORT is set in the root env files or this shell, so Vite falls back to its default. Set VITE_API_PORT=$server in .env.local at the repo root, then retry."
+        } elseif ($src.Origin -eq 'the process environment') {
+            $fix = "$($src.Key)=$($src.Value) comes from the process environment, which beats every env file. Set `$env:$($src.Key) = '$server' or clear it (Remove-Item Env:$($src.Key)), then retry."
+        } elseif ($src.Key -eq 'VITE_API_PORT') {
+            $fix = "VITE_API_PORT=$($src.Value) comes from $($src.Origin). Change it to VITE_API_PORT=$server there, then retry."
+        } else {
+            $fix = "PORT=$($src.Value) comes from $($src.Origin) (no VITE_API_PORT is set). Change it to $server there, or set VITE_API_PORT=$server in .env.local at the repo root, then retry."
+        }
+        $parts += "$what $fix"
+    }
+    if ($parts.Count -eq 0) { return $null }
+    return ($parts -join ' ')
+}
+
+Export-ModuleMember -Function Get-SidecarSweepPort, Get-LocalTtsPortFromServerEnv, Get-PortsToSweep, Get-LocalTtsPortValue, Get-ConfiguredPortFromEnv, Get-ConfiguredEnvEntry, Resolve-AppPorts, Get-ApiProxyMismatchMessage, Get-NumberPortValue, Get-ViteEnvFiles, Get-ConfiguredServerPort, Get-ConfiguredVitePort, Get-StopSummaryMessage

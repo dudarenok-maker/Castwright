@@ -78,9 +78,11 @@ owner: null
   `manuscriptExtractorVersion` is re-read implicitly (hydrate, title refresh,
   restructure, samples) with version 1, byte for byte, and a book stamped 2
   with version 2. New books, and an explicit re-parse or manuscript replace,
-  get the current version (3 since #5563/#5564, which changes HTML emphasis
-  tagging and quote pairing, pinned by
-  `parsers/extractor-version-3.parity.test.ts`) and the stamp. Version 2: named
+  get the current version (4 since #5734, which changes only legacy MOBI
+  chapter titles, so EPUB output at 4 equals 3; 3 since #5563/#5564 changed
+  HTML emphasis tagging and quote pairing, pinned by
+  `parsers/extractor-version-3.parity.test.ts`, which also pins that 4 equals
+  3) and the stamp. Version 2: named
   closers break, and raw-zip XML-decodes `href`/`src`. Pinned by
   `parsers/extractor-version.parity.test.ts`,
   `store/manuscripts.extractor-pin.test.ts` and

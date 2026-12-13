@@ -1054,6 +1054,68 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-38 Wave 3c 
     const amy = lastArgs.cast.find((c) => c.id === 'amy');
     expect(amy?.ttsEngine).toBe('qwen');
   });
+
+  /* #5766 — a `designed` slot over a `cloned` + revoked library entry on an es
+     book. The route must relabel it BEFORE the language pass, so the revoked
+     refusal (enforced by the real `synthesiseChapter`, mocked here) is what the
+     render meets, not a `voice_language_mismatch` clear + a swap to another
+     voice. Asserted on the cast handed to `synthesiseChapter` and the frames
+     emitted. */
+  it('#5766 relabels a revoked linked copy as cloned instead of clearing it with a language warning', async () => {
+    const { writeEntry } = await import('../workspace/voice-library.js');
+    await writeEntry({
+      voiceUuid: 'lib-linked-revoked',
+      name: 'Revoked copy',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+        revokedAt: '2026-02-01T00:00:00.000Z',
+      },
+    });
+    writeFileSync(
+      join(join(workspaceRoot, 'books', 'Clone Retarget Author', 'Standalones', 'Clone Retarget Story'), '.audiobook', 'cast.json'),
+      JSON.stringify({
+        characters: [
+          {
+            id: 'amy',
+            name: 'Amy',
+            gender: 'female',
+            attributes: [],
+            overrideTtsVoices: {
+              qwen: { name: 'qwen-lib-linked-revoked', libraryUuid: 'lib-linked-revoked', provenance: 'designed' },
+            },
+          },
+        ],
+      }),
+    );
+
+    const synthMod = await import('../tts/synthesise-chapter.js');
+    const synthMock = vi.mocked(synthMod.synthesiseChapter);
+    synthMock.mockClear();
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(cloneBookId)}/chapters/1/splice`)
+      .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'qwen3-tts-0.6b' });
+
+    const events = parseSse(res.text);
+    expect(events.find((e) => e.code === 'voice_language_mismatch')).toBeUndefined();
+    expect(synthMock).toHaveBeenCalled();
+    const lastArgs = synthMock.mock.calls[synthMock.mock.calls.length - 1][0] as {
+      cast: Array<{ id: string; overrideTtsVoices?: Record<string, { libraryUuid?: string; provenance?: string }> }>;
+    };
+    const slot = lastArgs.cast.find((c) => c.id === 'amy')?.overrideTtsVoices?.qwen;
+    expect(slot?.libraryUuid).toBe('lib-linked-revoked');
+    expect(slot?.provenance).toBe('cloned');
+  });
 });
 
 /* #1972 — splice mixed two attribution sources: target SELECTION came from
