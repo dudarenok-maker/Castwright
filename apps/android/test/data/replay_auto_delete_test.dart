@@ -376,6 +376,68 @@ void main() {
     expect(await hasAudio('B'), isTrue);
   });
 
+  // Review pass 2 on PR #5831: the in-flight set was read once, when the plan was
+  // made, so a download started while the pass was deleting was still evicted.
+  test('a download that starts mid-pass on a book the plan evicts keeps its rows and files',
+      () async {
+    await download('A');
+    await download('B');
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z');
+    await lib.setChapterFinished('A-u1', true);
+    // B's chapter 2 changed on the server, so an Update fetches only that one.
+    manifest.details['B'] = SyncManifestBookDetail(
+      schemaVersion: 1,
+      bookId: 'B',
+      updatedAt: 't2',
+      activeChapterUuids: ['B-u1', 'B-u2'],
+      chapters: [
+        for (final c in _detail('B').chapters)
+          c.uuid == 'B-u2'
+              ? SyncManifestChapter(
+                  uuid: c.uuid,
+                  id: c.id,
+                  title: c.title,
+                  fingerprint: 'fp-B-2-new',
+                  urlSuffix: c.urlSuffix,
+                  audioUrl: c.audioUrl)
+              : c,
+      ],
+    );
+    // Each book is 6 bytes; A is the one recent book kept, so the plan drops A-u1
+    // and evicts B.
+    runtime.settings = runtime.settings
+        .copyWith(storageCapBytes: 8, keepRecentBooks: 1);
+    fs.gate = Completer<void>();
+    holdBChapter2 = Completer<void>();
+    bChapter2Requested = Completer<void>();
+
+    final pass = runtime.enforceStorageCap(); // not awaited
+    await fs.entered.future; // A-u1's delete is parked
+    final update = runtime.downloadBook('B'); // B is now in flight
+    await bChapter2Requested.future;
+    fs.gate!.complete();
+    await pass;
+    holdBChapter2!.complete();
+    await update;
+
+    expect(await fs.exists('/d/books/B/B-u1/audio.mp3'), isTrue);
+    expect(await lib.chapterFingerprints('B'),
+        {'B-u1': 'fp-B-1', 'B-u2': 'fp-B-2-new'});
+  });
+
+  // The post-download pass runs inside downloadBook, before the book leaves the
+  // in-flight set, so no concurrent pass can see the finished book unprotected.
+  test('downloadBook runs its own pass: it drops a finished book and keeps the one that landed',
+      () async {
+    await download('A');
+    await lib.markBookFinished('A');
+
+    await runtime.downloadBook('C');
+
+    expect(await hasAudio('A'), isFalse);
+    expect(await hasAudio('C'), isTrue);
+  });
+
   // #5535 review pass 4: the runtime hands applyEviction a live `isHeld`; the
   // library's own tests pass one directly, so only this pins the wiring.
   test('RACE-M: a book the player opens mid-pass keeps the chapters after the one already being deleted',
