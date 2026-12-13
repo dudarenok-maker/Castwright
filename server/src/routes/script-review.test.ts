@@ -1052,6 +1052,54 @@ describe('POST /api/books/:bookId/script-review', () => {
     });
   });
 
+  it('#5625 — a local primary on a 16384 window is chunked unreserved: a 15000-char chapter is one call', async () => {
+    engineState.engine = 'local';
+    process.env.ANALYZER_NUM_CTX = '16384';
+    writeBook(Array.from({ length: 12 }, (_, i) => ({ id: 100 + i, chapterId: 10, characterId: 'narrator', text: 'C'.repeat(1250) })));
+    runReview.mockResolvedValue({ ops: [] });
+    await request(app).post(`/api/books/${bookId}/script-review`).send({}).expect(200);
+    expect(runReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('#5625 — after the switch to a 16384 local target, the next chapter is chunked under the output-aware cap', async () => {
+    process.env.ANALYZER_NUM_CTX = '16384';
+    const base = (selectAnalyzerForPhaseMock.getMockImplementation() as (o: unknown) => Record<string, unknown>)({ phase: 'phase1' });
+    selectAnalyzerForPhaseMock.mockImplementationOnce(() => ({ ...base, fallbackModel: 'qwen3.5:4b', fallbackEngine: 'local' }));
+    const chapter = (chapterId: number, first: number) =>
+      Array.from({ length: 12 }, (_, i) => ({ id: first + i, chapterId, characterId: 'narrator', text: 'C'.repeat(1250) }));
+    writeBook([...chapter(1, 100), ...chapter(2, 200)], [{ id: 1, title: 'One', excluded: false }, { id: 2, title: 'Two', excluded: false }]);
+    const callsByChapter = new Map<number, number>();
+    let switched = false;
+    runReview.mockImplementation(async (_m: string, chapterId: number, _p: string, call: { onFallback?: (i: { reason: string }) => void }) => {
+      callsByChapter.set(chapterId, (callsByChapter.get(chapterId) ?? 0) + 1);
+      if (!switched) {
+        switched = true;
+        call.onFallback?.({ reason: 'switched' });
+      }
+      return { ops: [] };
+    });
+    await request(app).post(`/api/books/${bookId}/script-review`).send({}).expect(200);
+    expect(callsByChapter.get(1)).toBe(1); // the gemini primary is never split
+    expect(callsByChapter.get(2)).toBeGreaterThanOrEqual(3); // 15000 chars of body / ~5400 per chunk
+  });
+
+  it('#5625 — a chapter sized for a big primary splits past the depth cap down to an 8192 target (cap 2096), not refused', async () => {
+    process.env.ANALYZER_NUM_CTX = '8192';
+    const { targetInputGuard } = await import('../analyzer/index.js'); // not at the top: it would load before beforeAll sets WORKSPACE_DIR
+    const guard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+    writeBook(Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, chapterId: 10, characterId: 'narrator', text: 'C'.repeat(1000) })));
+    const bodies: number[] = [];
+    runReview.mockImplementation(async (_m: string, _c: number, p: string, call: { inputBody?: string }) => {
+      guard('script-review', p, call.inputBody); // the real guard: over the target's budget throws the splitting refusal
+      bodies.push(call.inputBody?.length ?? 0);
+      return { ops: [] };
+    });
+    const res = await request(app).post(`/api/books/${bookId}/script-review`).send({}).expect(200);
+    expect(parseSse(res.text).some((e) => e.kind === 'chapter-failed')).toBe(false);
+    expect(bodies.reduce((a, b) => a + b, 0)).toBeGreaterThan(24000);
+    expect(Math.max(...bodies)).toBeLessThanOrEqual(2096);
+  });
+
   it('feeds the prior chapter exchange into the next chapter, first chunk only (fs-64)', async () => {
     writeBook([
       { id: 1, chapterId: 1, characterId: 'wren', text: '"Where to?"' },
