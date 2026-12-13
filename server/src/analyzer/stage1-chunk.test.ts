@@ -268,13 +268,12 @@ describe('a target-budget truncation that cannot split further escapes as the re
     expect(err).toBe(r);
   });
 
-  it('at the max split depth: the leaf rethrows the refusal, not a truncation', async () => {
+  it('a refusal splits down to an unsplittable unit, which rethrows the refusal, not a truncation', async () => {
     const r = refusal();
     const calls: string[] = [];
     const err = await runStage1ChapterChunked({
       body: 'The lamp guttered. '.repeat(40),
       charBudget: 10_000,
-      maxSplitDepth: 1,
       callForBody: async (sub) => {
         calls.push(sub);
         throw new TargetInputOverBudgetError(r);
@@ -282,7 +281,7 @@ describe('a target-budget truncation that cannot split further escapes as the re
       mergeRosters: () => {},
     }).catch((e: unknown) => e);
     expect(err).toBe(r);
-    expect(calls.length).toBeGreaterThan(1); // it did split once before giving up
+    expect(calls.length).toBeGreaterThan(1); // it split before giving up (a refusal ignores maxSplitDepth)
   });
 
   it('#5625 — the real guard at an 8192 target (cap 2096): a 24078-char chapter splits past the depth cap and is sent, not refused', async () => {

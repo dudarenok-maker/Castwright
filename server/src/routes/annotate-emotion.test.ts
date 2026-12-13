@@ -763,6 +763,15 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
       emotionEngineState.fallbackEngine = 'local';
       const primary: string[] = [];
       let served = 0;
+      /* The re-chunk loop runs only in microtasks, so a regression (dropping `!primarySized`) would
+         hang past vitest's timeout instead of failing. Bound the guard calls so it fails fast, named. */
+      const realGuard = targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' });
+      let guardCalls = 0;
+      const boundedGuard: typeof realGuard = (...args) => {
+        guardCalls += 1;
+        if (guardCalls > 200) throw new Error('re-chunk loop did not terminate: guard called more than 200 times');
+        return realGuard(...args);
+      };
       emotionEngineState.wrap = (target) =>
         new FallbackAnalyzer(
           {
@@ -776,7 +785,7 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
           },
           target,
           undefined,
-          targetInputGuard({ engine: 'local', model: 'qwen3.5:4b' }),
+          boundedGuard,
         );
       writeBook(book);
       const target: Array<{ chapterId: number; prompt: string; body: string }> = [];
