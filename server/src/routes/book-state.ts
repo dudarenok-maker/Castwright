@@ -92,6 +92,7 @@ import {
   withBookPathClaim,
 } from '../workspace/book-op-lock.js';
 import { forgetRepairedBook } from '../workspace/repaired-book-gate.js';
+import { readManifestBookIds } from '../workspace/manifest-book-ids.js';
 import { forgetBookExports } from './export.js';
 import {
   manuscriptFingerprint,
@@ -163,7 +164,7 @@ import {
   extractorVersionOf,
 } from '../parsers/version.js';
 import { snapshotInFlightAnalysis } from './analysis.js';
-import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { DEFAULT_NARRATOR_CREDIT } from '../export/narrator-credit.js';
 import type { ReuseHydratable } from '../tts/hydrate-reused-voice.js';
 import { PRESERVED_VOICE_FIELDS } from '../store/merge-analysis-cast.js';
@@ -226,7 +227,8 @@ async function denormaliseCastReusedVoices(patch: unknown): Promise<unknown> {
     return patch;
   }
   const cast = patch as { characters: ReuseHydratable[] };
-  const characters = await hydrateCastReusedVoices(cast.characters);
+  /* A SAVE path (the spread voice is written into cast.json): fail closed on an unreadable manifest (#5811). */
+  const characters = await hydrateCastReusedVoices(cast.characters, createWorkspaceCastLoader({ failClosed: true }));
   return { ...cast, characters };
 }
 
@@ -2696,6 +2698,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
          `book_changed` (PR #3714 review pass 3). */
       const kinds = bookJobKinds(req.params.bookId);
       if (kinds.length > 0) throw new BookBusyError(kinds);
+      let manifestIds: string[] = [];
+      const forgetIds: string[] = [];
       const statelessRemoved = await withBookPathClaim(async () => {
         const statelessDir = await findStatelessBookDirByBookId(req.params.bookId);
         if (!statelessDir) return false;
@@ -2705,10 +2709,21 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
              that lock here would invert the lock order. Refuse instead. */
           const held = await readBookStateOrThrow(statelessDir);
           if (held?.bookId) return true;
+          manifestIds = await readManifestBookIds(statelessDir);
           await rm(statelessDir, { recursive: true, force: true });
           return false;
         });
-        return changed ? ('changed' as const) : true;
+        if (changed) return 'changed' as const;
+        /* After the state-json lock (a leaf) is released: an id a readable twin still carries stays gated.
+           `peekBook` is the lock-free read-only resolve (guard G3a); the answer feeds no write, and one that
+           cannot be settled (a duplicate-id or unreadable verdict throws) keeps the gate, as before. */
+        for (const id of manifestIds) {
+          if (id === req.params.bookId) continue;
+          const twin = await peekBook(id).catch(() => true);
+          if (twin) continue;
+          forgetIds.push(id);
+        }
+        return true;
       });
       if (statelessRemoved === 'changed') {
         return res.status(409).json({
@@ -2718,11 +2733,15 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
       }
       if (statelessRemoved) {
         /* Same eviction as the main path (#5511 export rows, #3713 gate entry): this id is derived from the
-           folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept),
-           whose gate entry stays under the old id (#5618); its export rows no longer stay, the next
-           rehydrateBook drops them once their manifests are gone. */
+           folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept).
+           The real id is read from the folder's export manifests before the `rm` and forgotten too, unless a
+           readable twin still carries it (#5695); a folder with no manifest names no id and behaves as before. */
         forgetBookExports(req.params.bookId);
         await forgetRepairedBook(req.params.bookId);
+        for (const id of forgetIds) {
+          forgetBookExports(id);
+          await forgetRepairedBook(id);
+        }
         await pruneQueue();
       }
       res.status(204).end();

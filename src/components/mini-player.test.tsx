@@ -12,7 +12,7 @@
 
 import type React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, waitFor, act, fireEvent, screen } from '@testing-library/react';
+import { render, waitFor, act, fireEvent, screen, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { MiniPlayer, makeSessionId } from './mini-player';
@@ -1293,5 +1293,201 @@ describe('MiniPlayer — close button', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' }, { onClose });
     fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* The real layout behaviour (nothing clipped, nothing overlapping, every control
+   reachable at 320-1200 px) is pinned by step 3's Playwright spec for #5804:
+   jsdom does no layout, so this only asserts the structure the fix adds. */
+describe('MiniPlayer - scrubber row layout (#5804)', () => {
+  it('puts the scrubber group on its own row below xl and in column 4 at xl', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const group = screen.getByTestId('mini-player-scrubber').parentElement as HTMLElement;
+    expect(group).toHaveClass('col-span-full');
+    expect(group).toHaveClass('order-last');
+    expect(group).toHaveClass('xl:col-span-1');
+    expect(group).toHaveClass('xl:order-none');
+    const grid = group.closest('.grid') as HTMLElement;
+    expect(grid).toHaveClass('grid-cols-[minmax(0,1fr)_auto_auto]');
+    expect(grid).toHaveClass('xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto]');
+  });
+
+  it('exposes the elapsed and duration labels', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    expect(screen.getByTestId('mini-player-elapsed')).toHaveTextContent('0:00');
+    expect(screen.getByTestId('mini-player-duration')).toHaveTextContent('0:30');
+  });
+});
+
+/* Pinned by step 3's Playwright spec for #5804 (it measures the Close button and
+   the three phone rows on screen); jsdom does no layout, so these assert the
+   classes that carry the phone arrangement. */
+describe('MiniPlayer - phone arrangement (#5804)', () => {
+  it('gives Close a 44 px touch target on coarse pointers and still closes', () => {
+    const onClose = vi.fn();
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' }, { onClose });
+    const close = screen.getByTestId('mini-player-close');
+    expect(close).toHaveAttribute('aria-label', 'Close player');
+    expect(close).toHaveClass('min-w-[44px]');
+    expect(close).toHaveClass('min-h-[44px]');
+    expect(close).toHaveClass('fine-pointer:min-w-0');
+    expect(close).toHaveClass('fine-pointer:min-h-0');
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives every other bar control a 44 px touch floor that a mouse drops', async () => {
+    getChapterAudioFn.mockResolvedValue({
+      url: 'blob:x', durationSec: 30, sampleRate: 44100, peaks: Array(240).fill(0.5),
+      segments: [{ start: 10, end: 12, characterId: 'n', sentenceId: 1, suspect: true, reasons: ['Long sentence'] }],
+    } as never);
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    await screen.findByLabelText(/Next issue/);
+    fireEvent.click(screen.getByTestId('mini-player-add-marker'));
+    const controls = [
+      screen.getByTestId('mini-player-speed-toggle'),
+      screen.getByLabelText(/Previous issue/),
+      screen.getByTestId('mini-player-add-marker'),
+      screen.getByTestId('mini-player-sleep-toggle'),
+      screen.getByTestId('mini-player-volume-toggle'),
+      screen.getByTestId('mini-player-marker-save'),
+      screen.getByTestId('mini-player-marker-cancel'),
+    ];
+    for (const el of controls) {
+      for (const c of ['min-w-[44px]', 'min-h-[44px]', 'fine-pointer:min-w-0', 'fine-pointer:min-h-0']) {
+        expect(el, `${el.getAttribute('aria-label') ?? el.getAttribute('data-testid')} ${c}`).toHaveClass(c);
+      }
+    }
+  });
+
+  it('lets the marker form wrap below sm so Save and Cancel stay on screen, and keeps one row from sm up (#5804)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    fireEvent.click(screen.getByTestId('mini-player-add-marker'));
+    const form = screen.getByTestId('mini-player-marker-form');
+    expect(form).toHaveClass('flex-wrap');
+    expect(form).toHaveClass('sm:flex-nowrap');
+    const input = screen.getByTestId('mini-player-marker-input');
+    expect(input).toHaveClass('basis-full');
+    expect(input).toHaveClass('sm:basis-0');
+  });
+
+  it('gives every popover item (speed, sleep, Cancel timer, volume slider) a 44 px height floor that a mouse drops', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const pin = (el: HTMLElement) => {
+      for (const c of ['min-h-[44px]', 'fine-pointer:min-h-0']) {
+        expect(el, `${el.getAttribute('data-testid')} ${c}`).toHaveClass(c);
+      }
+    };
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    const speed = within(screen.getByTestId('mini-player-speed-menu')).getAllByRole('menuitemradio');
+    expect(speed.length).toBeGreaterThan(0);
+    speed.forEach(pin);
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-option-end-of-chapter'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    const sleep = within(screen.getByTestId('mini-player-sleep-menu')).getAllByRole('menuitem');
+    expect(screen.getByTestId('mini-player-sleep-cancel')).toBeInTheDocument();
+    expect(sleep.length).toBeGreaterThan(2);
+    sleep.forEach(pin);
+    fireEvent.click(screen.getByTestId('mini-player-volume-toggle'));
+    pin(screen.getByTestId('mini-player-volume-slider'));
+  });
+
+  it('caps every upward-opening popover to the room above the bar and lets it scroll (short landscape phones)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const pinCap = (testid: string) => {
+      const menu = screen.getByTestId(testid);
+      expect(menu, `${testid} max-h`).toHaveClass('max-h-[calc(100dvh-var(--mini-player-h,0px)-1rem)]');
+      expect(menu, `${testid} overflow`).toHaveClass('overflow-y-auto');
+    };
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    pinCap('mini-player-speed-menu');
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    pinCap('mini-player-sleep-menu');
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-volume-toggle'));
+    pinCap('mini-player-volume-menu');
+  });
+
+  it('narrows the xl spacer column on coarse pointers so 44 px controls keep the scrubber labels inside', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;
+    expect(grid).toHaveClass('xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto]');
+    expect(grid).toHaveClass('xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto]');
+  });
+
+  it('shows a compact icon pill, not the "End of ch" text, while End of chapter is armed (#5804)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-option-end-of-chapter'));
+    const pill = screen.getByTestId('mini-player-sleep-pill');
+    // The accessible name says what the timer is set to; the visible content is just an icon.
+    expect(pill).toHaveAttribute('title', 'Sleep timer: end of chapter');
+    expect(pill).toHaveTextContent('Sleep timer: end of chapter');
+    expect(pill.querySelector('svg')).not.toBeNull();
+    expect(pill.querySelector('.sr-only')).not.toBeNull();
+    // No visible uppercase label: that label's ~54 px is what squeezed the duration into the speed pill at 1280 px.
+    expect(pill).not.toHaveClass('uppercase');
+    expect(pill).not.toHaveClass('tracking-widest');
+  });
+
+  it('lifts the right-hand group into the phone grid with contents below sm', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const right = screen.getByTestId('mini-player-close').parentElement as HTMLElement;
+    expect(right).toHaveClass('contents');
+    expect(right).toHaveClass('sm:flex');
+  });
+
+  it('shrinks the speed wrapper to its pill below sm so the right-0 menu opens under it', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const wrapper = screen.getByTestId('mini-player-speed-toggle').parentElement as HTMLElement;
+    expect(wrapper).toHaveClass('max-sm:order-5');
+    expect(wrapper).toHaveClass('max-sm:justify-self-start');
+  });
+
+  it('keeps an 8 px row gap below xl, a 20 px column gap from sm, and no row gap at xl', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;
+    expect(grid).toHaveClass('gap-2');
+    expect(grid).toHaveClass('sm:gap-x-5');
+    expect(grid).toHaveClass('xl:gap-y-0');
+    // `sm:gap-5` would also set the row gap and override the 8 px row gap at 640-1279 px.
+    expect(grid).not.toHaveClass('sm:gap-5');
+  });
+});
+
+/* #5804 — the app lays out around the bar's real height (root padding, toast
+   stack, manuscript bulk bar all read --mini-player-h), so the player publishes
+   it. jsdom has no ResizeObserver; stub one and drive it by hand. */
+describe('MiniPlayer - publishes its height (#5804)', () => {
+  type RoCb = (entries: Array<{ target: Element; contentRect: { height: number } }>) => void;
+  let cb: RoCb | null = null;
+  const realRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  beforeEach(() => {
+    cb = null;
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(c: RoCb) {
+        cb = c;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    };
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = realRO;
+    document.documentElement.style.removeProperty('--mini-player-h');
+  });
+
+  it('writes --mini-player-h from the observed height and clears it on unmount', () => {
+    const { unmount } = renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const root = document.documentElement;
+    const bar = screen.getByTestId('mini-player-close').closest('.fixed') as HTMLElement;
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 117 } as DOMRect);
+    act(() => cb!([{ target: bar, contentRect: { height: 117 } }]));
+    expect(root.style.getPropertyValue('--mini-player-h')).toBe('117px');
+    unmount();
+    expect(root.style.getPropertyValue('--mini-player-h')).toBe('');
   });
 });

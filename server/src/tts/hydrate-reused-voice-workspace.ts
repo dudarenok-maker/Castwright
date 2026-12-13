@@ -15,9 +15,12 @@ import {
   type CastLoader,
   type ReuseHydratable,
 } from './hydrate-reused-voice.js';
+import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 
-/** A memoised CastLoader over the workspace: bookId → that book's characters. */
-export function createWorkspaceCastLoader(): CastLoader {
+/** A memoised CastLoader over the workspace: bookId → that book's characters.
+    `failClosed` is for the paths that SAVE a copy of the voice; render-time
+    hydration keeps the fail-open default (see mark-linked-clone-slots.ts). */
+export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?: boolean } = {}): CastLoader {
   const cache = new Map<string, ReuseHydratable[] | null>();
   return async (bookId: string) => {
     if (cache.has(bookId)) return cache.get(bookId) ?? null;
@@ -29,6 +32,14 @@ export function createWorkspaceCastLoader(): CastLoader {
           castJsonPath(located.bookDir),
         );
         chars = cast?.characters ?? null;
+        /* #5811 — relabel a linked copy of a cloned voice (#5766) on the SOURCE
+           characters before they are memoised, so the resolver's terminal-source
+           clone guard (#1885 Property 1) refuses it. In memory only, never
+           persisted; the routes' own relabel runs after hydration and cannot
+           reach the source. With `failClosed` (the save paths), an entry that
+           cannot be read while its voice bytes exist counts as a clone here,
+           since a saved copy outlives the transient read error. */
+        if (chars) await markLinkedCloneSlots(chars, undefined, { failClosed });
       }
     } catch {
       chars = null;

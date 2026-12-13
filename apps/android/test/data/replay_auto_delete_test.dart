@@ -32,8 +32,11 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 
 // Review finding on PR #5291 (#5110): with Auto-delete on, a finished book the
 // user replays and re-downloads must not lose its audio on the NEXT download of
-// another book. Drives the real download path (SyncController.downloadBook) and
-// CompanionRuntime.enforceStorageCap against a real DriftLocalLibrary.
+// another book. Drives SyncController.downloadBook followed by
+// CompanionRuntime.enforceStorageCap(justDownloadedBookId:), run outside
+// _downloading (see the download() helper), against a real DriftLocalLibrary.
+// The screen's own path, through runtime.downloadBook, is covered in
+// library_home_download_test.dart.
 
 class _ProgressApi implements ListenProgressApi {
   /// What the server answers per book; unset books have no remote point.
@@ -159,8 +162,17 @@ class _Engine implements AudioEngine {
 class _GatedFs extends InMemoryFileStore {
   Completer<void>? gate;
   final entered = Completer<void>();
+  int _deletes = 0;
+  final _nthStarted = <int, Completer<void>>{};
+
+  /// Completes once the [n]th delete (1-based, across all passes) has started.
+  Future<void> deleteStarted(int n) => _deletes >= n
+      ? Future.value()
+      : (_nthStarted[n] ??= Completer<void>()).future;
   @override
   Future<void> deleteDir(String path) async {
+    _deletes++;
+    if (_nthStarted[_deletes] case final c? when !c.isCompleted) c.complete();
     if (!entered.isCompleted) entered.complete();
     await gate?.future;
     return super.deleteDir(path);
@@ -175,7 +187,13 @@ void main() {
   late _Manifest manifest;
   late _ProgressApi progressApi;
 
+  /// While set, a fetch of book B's second chapter does not answer until it completes.
+  Completer<void>? holdBChapter2;
+  late Completer<void> bChapter2Requested;
+
   setUp(() {
+    holdBChapter2 = null;
+    bChapter2Requested = Completer<void>();
     engine = _Engine();
     fs = _GatedFs();
     lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
@@ -196,8 +214,13 @@ void main() {
       manifestApi: manifest,
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
-        (url, headers) async =>
-            RangeResponse(statusCode: 200, body: Stream.value([1, 2, 3])),
+        (url, headers) async {
+          if (url.path.contains('/books/B/chapters/2/')) {
+            if (!bChapter2Requested.isCompleted) bChapter2Requested.complete();
+            await holdBChapter2?.future;
+          }
+          return RangeResponse(statusCode: 200, body: Stream.value([1, 2, 3]));
+        },
         fs,
         delay: (_) async {},
       ),
@@ -236,7 +259,10 @@ void main() {
 
   tearDown(() async => lib.close());
 
-  // The library screen's _download: downloadBook, then enforceStorageCap.
+  // Stands in for a download: sync.downloadBook, then enforceStorageCap run
+  // OUTSIDE CompanionRuntime._downloading (the screen's _download now goes
+  // through runtime.downloadBook, which holds the book in _downloading), so
+  // justDownloadedBookId is the only protection the book has here.
   Future<void> download(String book) async {
     await runtime.sync.downloadBook(book);
     await runtime.enforceStorageCap(justDownloadedBookId: book);
@@ -340,6 +366,119 @@ void main() {
     await download('A'); // re-download only
     await download('B');
     expect(await hasAudio('A'), isTrue);
+  });
+
+  // Review finding on PR #5831: a book still downloading has rows for the chapters
+  // already fetched and was never played, so it sorted oldest and the launch /
+  // auto-sync pass (nothing protected) evicted it under the download.
+  test('a pass run while a book is mid-download leaves its fetched chapters in place',
+      () async {
+    await download('A');
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z');
+    holdBChapter2 = Completer<void>();
+    final inFlight = runtime.downloadBook('B'); // chapter 1 lands, chapter 2 is held
+    await bChapter2Requested.future;
+    // A and B's first chapter are 9 bytes; A is the one recent book kept.
+    runtime.settings =
+        AppSettings.defaults.copyWith(storageCapBytes: 8, keepRecentBooks: 1);
+
+    await runtime.enforceStorageCap(); // the launch / auto-sync pass
+
+    expect(await fs.exists('/d/books/B/B-u1/audio.mp3'), isTrue);
+    expect(await lib.chapterFingerprints('B'), containsPair('B-u1', 'fp-B-1'));
+    holdBChapter2!.complete();
+    await inFlight;
+    expect(await hasAudio('B'), isTrue);
+  });
+
+  // Review pass 2 on PR #5831: the in-flight set was read once, when the plan was
+  // made, so a download started while the pass was deleting was still evicted.
+  test('a download that starts mid-pass on a book the plan evicts keeps its rows and files',
+      () async {
+    await download('A');
+    await download('B');
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z');
+    await lib.setChapterFinished('A-u1', true);
+    // B's chapter 2 changed on the server, so an Update fetches only that one.
+    manifest.details['B'] = SyncManifestBookDetail(
+      schemaVersion: 1,
+      bookId: 'B',
+      updatedAt: 't2',
+      activeChapterUuids: ['B-u1', 'B-u2'],
+      chapters: [
+        for (final c in _detail('B').chapters)
+          c.uuid == 'B-u2'
+              ? SyncManifestChapter(
+                  uuid: c.uuid,
+                  id: c.id,
+                  title: c.title,
+                  fingerprint: 'fp-B-2-new',
+                  urlSuffix: c.urlSuffix,
+                  audioUrl: c.audioUrl)
+              : c,
+      ],
+    );
+    // Each book is 6 bytes; A is the one recent book kept, so the plan drops A-u1
+    // and evicts B.
+    runtime.settings = runtime.settings
+        .copyWith(storageCapBytes: 8, keepRecentBooks: 1);
+    fs.gate = Completer<void>();
+    holdBChapter2 = Completer<void>();
+    bChapter2Requested = Completer<void>();
+
+    final pass = runtime.enforceStorageCap(); // not awaited
+    await fs.entered.future; // A-u1's delete is parked
+    final update = runtime.downloadBook('B'); // B is now in flight
+    await bChapter2Requested.future;
+    fs.gate!.complete();
+    await pass;
+    holdBChapter2!.complete();
+    await update;
+
+    expect(await fs.exists('/d/books/B/B-u1/audio.mp3'), isTrue);
+    expect(await lib.chapterFingerprints('B'),
+        {'B-u1': 'fp-B-1', 'B-u2': 'fp-B-2-new'});
+  });
+
+  // The post-download pass runs inside downloadBook, before the book leaves the
+  // in-flight set, so no concurrent pass can see the finished book unprotected.
+  test('downloadBook runs its own pass: it drops a finished book and keeps the one that landed',
+      () async {
+    await download('A');
+    await lib.markBookFinished('A');
+
+    await runtime.downloadBook('C');
+
+    expect(await hasAudio('A'), isFalse);
+    expect(await hasAudio('C'), isTrue);
+  });
+
+  // Review pass 3 on PR #5831: the ordering above is load-bearing. A pass that plans
+  // while the book's own post-download pass is running must still see the book as
+  // in flight, or it evicts the book that just landed (never played, so the oldest).
+  test('a pass that plans during the book\'s own post-download pass does not evict the book',
+      () async {
+    await runtime.sync.downloadBook('A');
+    await runtime.sync.downloadBook('C');
+    await runtime.sync.downloadBook('M'); // 9 bytes
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z');
+    await lib.markPlayed('C', '2026-06-01T10:00:00Z');
+    await lib.markPlayed('M', '2026-01-01T10:00:00Z');
+    await lib.setChapterFinished('C-u1', true); // Auto-delete frees C-u1 first
+    // A, C and M are 6 + 6 + 9; B adds 6. Dropping M alone brings it under the cap.
+    runtime.settings =
+        AppSettings.defaults.copyWith(storageCapBytes: 15, keepRecentBooks: 1);
+    fs.gate = Completer<void>();
+
+    final own = runtime.downloadBook('B'); // its own pass parks on C-u1's delete
+    await fs.deleteStarted(1);
+    final concurrent = runtime.enforceStorageCap(); // the launch / auto-sync pass
+    await fs.deleteStarted(2); // it plans with B's own pass still running
+    fs.gate!.complete();
+    await Future.wait([own, concurrent]);
+
+    expect(await hasAudio('B'), isTrue);
+    expect(await fs.exists('/d/books/M/M-u1/audio.mp3'), isFalse);
   });
 
   // #5535 review pass 4: the runtime hands applyEviction a live `isHeld`; the

@@ -125,6 +125,58 @@ void main() {
       expect(plan.booksToEvict, isEmpty);
     });
 
+    for (final autoDelete in [false, true]) {
+      test(
+          'never evicts a protected never-played book in the cap pass '
+          '(autoDeleteFinished: $autoDelete)', () {
+        final plan = planStorageEviction(
+          books: [
+            book('old', '2026-01-01T00:00:00Z', [ch('a', 400)]),
+            book('recent', '2026-06-01T00:00:00Z', [ch('b', 400)]),
+            book('N', null, [ch('c', 400)]),
+          ],
+          capBytes: 900,
+          autoDeleteFinished: autoDelete,
+          keepRecentBooks: 1,
+          protectedBookIds: {'N'},
+        );
+        expect(plan.booksToEvict, ['old']);
+        expect(plan.chapterFilesToDrop, isEmpty);
+      });
+    }
+
+    test('protected bytes still count, so unprotected candidates are evicted '
+        'until under the cap', () {
+      final plan = planStorageEviction(
+        books: [
+          book('old', '2026-01-01T00:00:00Z', [ch('a', 400)]),
+          book('mid', '2026-03-01T00:00:00Z', [ch('b', 400)]),
+          book('N', null, [ch('c', 400)]),
+          book('recent', '2026-06-01T00:00:00Z', [ch('d', 400)]),
+        ],
+        capBytes: 800,
+        autoDeleteFinished: false,
+        keepRecentBooks: 1,
+        protectedBookIds: {'N'},
+      );
+      expect(plan.booksToEvict, ['old', 'mid']);
+    });
+
+    test('evicts nothing when only protected books remain over the cap', () {
+      final plan = planStorageEviction(
+        books: [
+          book('recent', '2026-06-01T00:00:00Z', [ch('a', 400)]),
+          book('N1', null, [ch('b', 400)]),
+          book('N2', null, [ch('c', 400)]),
+        ],
+        capBytes: 100,
+        autoDeleteFinished: false,
+        keepRecentBooks: 1,
+        protectedBookIds: {'N1', 'N2'},
+      );
+      expect(plan.booksToEvict, isEmpty);
+    });
+
     test('an evicted book is not also listed in chapterFilesToDrop', () {
       final plan = planStorageEviction(
         books: [

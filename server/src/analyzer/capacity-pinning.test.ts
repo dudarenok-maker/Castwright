@@ -268,6 +268,7 @@ describe('chapter chunk budget at a below-ceiling num_ctx (#3084 review finding)
     // chapterChunkBudget delegates to resolveStage1ChunkCharBudget for local engines,
     // so it has the same formula:
     // max(2000, min(configured, floor(numCtx × localInputFraction × 2 chars/token))).
+    // The primary's own sizing carries no output reserve (#5625 caps only a fallback target).
     const expected = Math.max(2000, Math.min(configured, Math.floor(numCtx * fraction * 2)));
 
     const capacity = TODAY_LOCAL_CAPACITY(numCtx);

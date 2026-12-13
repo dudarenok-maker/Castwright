@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -463,6 +463,11 @@ the context: a context shift, an early stop, or an error.
   Expect none, and the attribution to complete. Run 2026-12-11: **narrowed**, the attribution was not seen to complete (see Proven so far and [#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2).
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
 
+**Re-run owed** after the output-aware guard for small targets ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625)); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:
+
+1. **Endpoint → Ollama on a 16k target.** `qwen3.5:4b`, `num_ctx` 16384, `analyzer.stage1.chunkCharBudget` 48000. Expect every chunk, stage-1 (cast) and stage-2 alike, to reach the target at ≤ 6192 chars, no stage-1 chunk ending `done_reason: length` at `prompt_eval_count + eval_count == 16384` (the 2026-12-11 truncations began in stage-1 chunks), fewer or no `length` endings in the later passes, and a run that does not end `analyzer-truncated`. A slower run is expected and accepted; a looping model may still truncate a later-pass chunk: record it, do not fail the guard for that. A stage-1 `length` ending fails this bullet.
+2. **Ollama → llama.cpp** with the endpoint started at `-c 16384`: expect the attribution to complete.
+
 **Proven so far:** On 2026-12-11 on the 2-card box (Claude Sonnet; evidence `onbox-2026-12-11/A117.md` and `onbox-2026-12-11/A117-logs/`, run sheet section 8 filled in):
 
 - **Refused, not sent (bullet 3): proven.** With the primary dead, the oversized chunk was refused with the target-too-small sentence at `numCtx` 16384 and at 2048, and zero requests reached Ollama. The refusal tracks size: still refused at 32768, sent at 65536 (the control). The emotion pass does not split, and the escalation skip-warning path was not exercised.
@@ -656,11 +661,10 @@ The automated tests prove the restore, accept and scoring writes over temp books
 **Owed:**
 
 - **An ear check of the restored and the accepted M4A.** Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.
-- **A whole-character splice, once [#5791](https://github.com/dudarenok-maker/Castwright/issues/5791) is decided.** The 2026-12-12 run re-recorded all 89 of one character's lines on a 19-minute chapter and moved it -3.90 s against the 1 s bound, with only that character's segments changed and every start time distinct. A re-record also cannot be sent without a `modelKey`. Whether the bound is reworded, scaled or treated as a defect is the owner's call; re-run or discharge to match.
 
 **Proven so far:** On 2026-12-11 (Claude Sonnet on a real M4A book, evidence `onbox-2026-12-11/A140.md`): Reject restored the original md5, with no `.previous`, journal, `.next-*` or `.discard-*` files left and the timeline reading `[rejected]`. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no `the take changed while it was being scored` or `a take journal names it` lines. The boot no-re-decode check held: `audioRenderedAt` equalled `synthesizedAt` and `audioTakeId` was unchanged across a restart; this is absence-only, because no positive control showed the decode line. That run's fresh M4A renders showed AAC decode errors under `ffmpeg -v error`, and its "splice one sentence" step collapsed the M4A chapter to 3.4 s ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)), so the Reject proven then restored the original from a broken take; both were fixed by #5632. On 2026-12-12 at build 3ba89c55 (#5632), on a freshly rendered M4A book (evidence `onbox-2026-12-11/M4A-rerun-2026-12-12.md` and `M4A-rerun-logs/`), the re-run passed: `ffmpeg -v error` printed nothing for the freshly rendered CH03 and CH04 (about 100 lines per chapter before the fix), and on CH04 (13:04): splice 1 of all 9 of Tam's lines took the chapter from 783.93 to 787.04 s with only Tam's segments changed and 228 distinct start times (that is +3.11 s, so the literal "within a second" bound did not hold for splice 1; it sent `modelKey: qwen3-tts-0.6b` and re-recorded 9 lines, 8 of which changed length, and only those segments changed, with nothing collapsed, which is what the bound guards); Reject answered 200 with the original md5 back and no `.previous`, journal, `.next-*` or `.discard-*` files; splice 2 of one line (segment 91) (also with the 0.6B override) gave 784.24 s (+0.31 s, inside the 1 s bound) with only that segment changed; Accept answered 200 with the live file, `segments.json` and `state.json` carrying the new take and the timeline reading rejected, accepted; resume-scoring answered 202 and the QA report finished 2 of 2 chapters and 11 of 11 characters scored with 0 embed failures. Caveat: scoring logged five "the take changed while it was being scored; nothing written" lines, two of them with no take change visible before them; the final pass finished clean ([#5667](https://github.com/dudarenok-maker/Castwright/issues/5667)).
 
-On 2026-12-12 at build d6e0dd2f (Claude Sonnet on a copy of a real book rendered fresh as M4A, evidence `onbox-2026-12-12/A140.md` and `A140/`), the boot re-decode positive control passed: with `audioRenderedAt` changed and the segments' `durationSec` also moved off the decoded length, the boot logged `live segments (durationSec …) do not describe the live audio (decoded … s); state.json and take ids left as they are`. The line was absent on the base boot and on the boot after both values were put back. Changing `audioRenderedAt` alone logs nothing, because the server re-stamps it silently when the audio still matches the segments. The whole-character splice (all 89 lines, -3.90 s) and its Reject, which restored the original byte for byte, are recorded under [#5791](https://github.com/dudarenok-maker/Castwright/issues/5791).
+On 2026-12-12 at build d6e0dd2f (Claude Sonnet on a copy of a real book rendered fresh as M4A, evidence `onbox-2026-12-12/A140.md` and `A140/`), the boot re-decode positive control passed: with `audioRenderedAt` changed and the segments' `durationSec` also moved off the decoded length, the boot logged `live segments (durationSec …) do not describe the live audio (decoded … s); state.json and take ids left as they are`. The line was absent on the base boot and on the boot after both values were put back. Changing `audioRenderedAt` alone logs nothing, because the server re-stamps it silently when the audio still matches the segments. On the same run, a whole-character splice of all 89 of one character's lines on a 1143.24 s chapter, sent with the character's own model (`modelKey: qwen3-tts-0.6b`), changed only that character's segments (80 of 89 changed length, the other 255 segments exact), collapsed none, kept all 344 start times distinct and strictly monotonic, and Reject restored the original byte for byte. The chapter moved -3.90 s, which is fresh re-sampling; by owner decision on [#5791](https://github.com/dudarenok-maker/Castwright/issues/5791) (2026-12-13) the bound guards the per-segment properties above, not the chapter's total length, so this bullet is discharged on that evidence.
 
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (`qa.speaker.enabled`), and a real book set to the AAC/M4A format with a cast of at least two characters.
 
@@ -879,7 +883,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E126 -->
+<!-- next-id: E127 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -967,7 +971,7 @@ The automated tests pin the range list, the message text and the log write again
 - **The conda-environment message.** On a Pinokio install whose conda env holds an affected Node, press Start. The message says the Node comes from Pinokio's environment and tells you to run Update in Pinokio again. It does not point at nodejs.org.
 - **Two-Update convergence.** From a pre-pin release on an affected conda Node, run Update once and then Start: expect the refusal above (the first Update runs the old `update.js`; see E1). Run Update a second time: `node --version` in a Pinokio shell reports 24.16.0 or newer below 25, and Start now works. Record the Node version after each Update.
 - **A held-back in-app upgrade.** From an install on an affected Node, use "Upgrade & restart" in the app to move to a release carrying the guard. The app must come back on the previous release rather than staying on the "app is restarting" page: `.current-version` names the previous release again, and the upgrade card shows "Upgrade to vX was held back and you are still running vY" with the Node to install. The reason is shown only in the browser tab left on the "app is restarting" screen, so keep the upgrading tab open and read it there; a reloaded or new tab shows only the previous version. No `node-refused.log` is expected on this path. Then install Node v24.16.0 or newer and upgrade again: it switches and starts the new release. With a further release available while the held-back one is still on disk, press Upgrade again on the same Node: it must roll back to the original release, never to the held-back one.
-- **Where a by-hand refusal is logged, once [#5784](https://github.com/dudarenok-maker/Castwright/issues/5784) is decided.** On 2026-12-12 a by-hand `npm run start:prod` inside `releases\v1.16.0`, with `APP_LOG_DIR` unset, wrote `node-refused.log` to the release folder's own `logs`, not the install root's, because the guard's default is the folder it runs from (`scripts/lib/node-runtime-guard.mjs:112`). Either the code or this bullet changes (#5784). Re-run the by-hand case, with `logs/` present and absent, to match the decision.
+- **Where a by-hand refusal is logged: re-run on the next on-box sitting.** On 2026-12-12 a by-hand `npm run start:prod` inside `releases\v1.16.0`, with `APP_LOG_DIR` unset, wrote `node-refused.log` to the release folder's own `logs`, not the install root's, because the guard's default was the folder it ran from. [#5784](https://github.com/dudarenok-maker/Castwright/issues/5784) was decided as option (a), the row is right and the code is fixed (PR #5832): `defaultLogDir` in `scripts/lib/node-runtime-guard.mjs` now resolves the install root. Expected: the same by-hand run writes `<install>\logs\node-refused.log` and nothing in the release folder. Re-run it with `<install>\logs` present and absent.
 
 **Proven so far:** On 2026-12-12 (`main` @ d6e0dd2f and a real v1.16.0 install, Node v24.15.0 portable, sha256 checked against nodejs.org), the refusal bullet passed: `npm run start:prod` exited 1 with `Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.`, and under `npm start` the server's own guard wrote the same message to `logs\server.err.log`. Neither exited 0xC0000409. On Node v24.22.3 both started as before. On the install, `node <install>\launch.mjs` on the affected Node wrote `<install>\logs\node-refused.log` (one timestamped line), with `logs\` present and with it absent, and so did `APP_LOG_DIR=<install>\logs`. Evidence: `onbox-2026-12-12/E117.md`. Found in passing: `npm start` waits on hard-coded ports, so in a port-slot worktree it always ends `[FAIL]` ([#5785](https://github.com/dudarenok-maker/Castwright/issues/5785)).
 
@@ -1069,6 +1073,23 @@ The Gemini leg of the same go-bar measurement as B112: the units shape on a real
 **Setup:** Any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** As the Group B row (B112); run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 5); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
+
+### E126 · Real legacy MOBI books take their chapter titles from their own TOC at extractor version 4, and a book already imported keeps its titles ([#5734](https://github.com/dudarenok-maker/Castwright/issues/5734)) · **the operator's real MOBI library (no GPU)**
+
+The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show that the `filepos` offsets in real Kindle-era books land on the right chapter. Real books carry non-ASCII text, many chapters, nested TOCs and TOC pages of their own. The observable surface is `parseManuscript({ buffer, fileName, extractorVersion })` and a book's chapter list.
+
+**Owed:**
+
+- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.
+- **Only titles and leading headings move.** For the same books, `chapters.map(c => c.body)` and `sourceText` at v3 and v4 must be identical, except where a chapter's body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (`Chapter One`, a blank line, then `Chapter A body.` where v3 had only `Chapter A body.`). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.
+- **AZW3 is unchanged.** Over the `.azw3` books, v3 and v4 must be byte-identical (`JSON.stringify` of the whole result). Record `differ 0`.
+- **An existing book keeps its titles; a re-parse takes the TOC ones.** Pick one real MOBI book already in the live library (no `manuscriptExtractorVersion` in its `state.json`, or `3`). After the server runs this change, its chapter titles in the app must be unchanged and its `state.json` stamp must not have moved. Then import the same file again under a new title: its `state.json` must say `"manuscriptExtractorVersion": 4` and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).
+
+**Proven so far:** Nothing yet on real books. The mechanism and the version pin are covered by `server/src/parsers/mobi-toc-titles.test.ts` and `server/src/store/manuscripts.extractor-pin.test.ts` against a synthetic legacy MOBI.
+
+**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
+
+**Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
 
 ## Group G — GitHub Actions itself
 

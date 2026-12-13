@@ -1237,9 +1237,8 @@ async function runExportJob(
     its unreadable row is evicted under the path-derived id, not the id the
     rows were keyed by. Both are healed at the next `rehydrateBook` for that
     book, which drops a row whose manifest is gone, whatever its status
-    (#5618). The
-    repaired-book gate half of the renamed-book case stays open, tracked
-    separately. */
+    (#5618). The repaired-book gate entry of a renamed book is forgotten
+    under its real id by that DELETE (#5695). */
 export function forgetBookExports(bookId: string): void {
   for (const [key, job] of jobs) {
     if (job.bookId === bookId) {

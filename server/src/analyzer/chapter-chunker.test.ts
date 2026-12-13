@@ -23,6 +23,19 @@ describe('chapterChunkBudget (Part 4 — finite Gemini budget for output-heavy p
     expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY())).toBe(resolveStage1ChunkCharBudget(TODAY_LOCAL_CAPACITY()));
   });
 
+  it('a primary on a small window keeps the plain stage-1 budget: no output reserve unless the route runs on a fallback target (#5625)', () => {
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(16384), 0, '', 0)).toBe(22937);
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(8192), 0, '', 0)).toBe(11468);
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(24576), 0, '', 0)).toBe(24000);
+  });
+
+  it('on a fallback target below 32768 the budget is capped by the output-aware body cap (#5625)', () => {
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(16384), 0, '', 0, true)).toBe(6192);
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(8192), 0, '', 0, true)).toBe(2096);
+    // at 32768 and above the cap does not bind
+    expect(chapterChunkBudget(TODAY_LOCAL_CAPACITY(32768), 0, '', 0, true)).toBe(chapterChunkBudget(TODAY_LOCAL_CAPACITY(32768)));
+  });
+
   it('stage-1 cast detection now sizes gemini to a finite token-derived budget (no longer MAX_SAFE_INTEGER)', () => {
     expect(resolveStage1ChunkCharBudget(gemini(), 'x'.repeat(200000))).toBeLessThan(200000);
   });

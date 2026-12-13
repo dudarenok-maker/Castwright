@@ -59,7 +59,8 @@ function readMobiEncryptionType(buffer: Buffer): number {
    carry only an `id` (no title); the TOC carries `label` + `href` where
    the `href` is the chapter id or a fragment inside it (e.g. `chap1` or
    `chap1#section`). Walk the TOC recursively and match the leading
-   chapter id segment. */
+   chapter id segment. Legacy `filepos:N` hrefs are resolved separately, from
+   extractor version 4 (see buildFileposLabelMap). */
 interface TocItem {
   label: string;
   href: string;
@@ -73,6 +74,31 @@ function buildTocLabelMap(toc: TocItem[]): Map<string, string> {
         // Strip any anchor fragment so `chap1#section` maps to `chap1`.
         const id = item.href.split('#')[0]?.split('/').pop() ?? '';
         if (id && !map.has(id)) map.set(id, item.label.trim());
+      }
+      if (item.children?.length) walk(item.children);
+    }
+  }
+  walk(toc);
+  return map;
+}
+
+/* Legacy MOBI TOC entries are keyed by byte offset (`filepos:N`) while spine ids
+   are '0', '1', ...; join them: each filepos lands in the spine chapter that
+   contains it (`end > p`; the last chapter has no `end` and is open-ended).
+   Same walk order and first-entry-wins rule as buildTocLabelMap. #5734. */
+function buildFileposLabelMap(
+  toc: TocItem[],
+  spine: Array<{ id: string; end?: number }>,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  function walk(items: TocItem[]): void {
+    for (const item of items) {
+      const m = /^filepos:(\d+)$/.exec(item.href ?? '');
+      const label = item.label?.replace(/\s+/g, ' ').trim();
+      if (m && label) {
+        const p = Number(m[1]);
+        const target = spine.find((s) => s.end === undefined || s.end > p);
+        if (target && !map.has(target.id)) map.set(target.id, label);
       }
       if (item.children?.length) walk(item.children);
     }
@@ -108,7 +134,7 @@ interface MobiLikeParser {
     language?: string;
     description?: string;
   };
-  getSpine(): Array<{ id: string }>;
+  getSpine(): Array<{ id: string; end?: number }>;
   getToc(): TocItem[];
   loadChapter(id: string): { html: string } | undefined;
   destroy(): void;
@@ -183,8 +209,17 @@ export async function parseMobi(
     const headerAuthor =
       Array.isArray(meta.author) && meta.author[0] ? meta.author[0].trim() : null;
 
-    const tocLabels = buildTocLabelMap(guardLibrary(() => lib.getToc()) ?? []);
+    const toc = guardLibrary(() => lib.getToc()) ?? [];
+    const tocLabels = buildTocLabelMap(toc);
     const spine = guardLibrary(() => lib.getSpine());
+    /* #5734, owner decision (a): legacy filepos TOC titles ship behind extractor
+       version 4, so books stamped 1-3 keep re-reading with today's titles. An
+       entry that already matched by id keeps winning. */
+    if (opts.extractorVersion >= 4) {
+      for (const [id, label] of buildFileposLabelMap(toc, spine)) {
+        if (!tocLabels.has(id)) tocLabels.set(id, label);
+      }
+    }
     const chapters: ChapterHint[] = [];
 
     for (let i = 0; i < spine.length; i++) {

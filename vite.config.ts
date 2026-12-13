@@ -120,9 +120,12 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const vitePort = Number(env.VITE_PORT ?? 5173);
   // VITE_HTTPS=1 is set by both `npm run dev:lan` and start-app.ps1's LAN path
-  // (LAN_HTTPS=1 in server/.env), and is meant to coincide with the Node server
-  // running LAN HTTPS — but nothing here enforces it: the server binds HTTPS on
-  // LAN_HTTPS_PORT (default 8443) only when LAN_HTTPS=1 and certs exist, and a
+  // (only when LAN HTTPS is requested -- LAN_HTTPS=1 from server/.env or the
+  // shell, or, with LAN_HTTPS unset, NODE_ENV=production -- AND both cert files
+  // exist), and is meant to coincide with the Node server running LAN HTTPS —
+  // but nothing here enforces it: the server binds HTTPS on LAN_HTTPS_PORT
+  // (default 8443) only when LAN HTTPS is requested (LAN_HTTPS=1, or
+  // NODE_ENV=production with LAN_HTTPS unset) and certs exist, and a
   // stray VITE_HTTPS in a root env file or the shell flips this too. It is the
   // LAN signal Vite actually receives — LAN_HTTPS lives in server/.env, which
   // loadEnv (root-scoped) never reads — so the proxy target keys off useHttps,

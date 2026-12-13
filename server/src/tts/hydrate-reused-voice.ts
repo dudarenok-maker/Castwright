@@ -175,7 +175,12 @@ export async function resolveReusedVoiceFields(
        check at all — the same FAIL-SAFE test as the top-of-function guard,
        applied to the terminal source instead of the starting character. Fail
        loud: refuse to hydrate (this hop's voice never propagates) rather
-       than silently substitute the clone — Property 1. */
+       than silently substitute the clone — Property 1.
+
+       [#5811] A linked copy (a `designed` qwen slot whose libraryUuid entry is
+       `cloned`) reaches this guard already relabelled `cloned`: the workspace
+       cast loader runs `markLinkedCloneSlots` (#5766) on each source book's
+       characters. This resolver stays pure and just reads the slot. */
     if (hasOwnVoice(source)) {
       if (characterHasClonedSlot(source)) return null;
       return {

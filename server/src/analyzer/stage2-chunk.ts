@@ -25,7 +25,7 @@
 
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { EngineReport } from './dialogue-structure/types.js';
-import { AnalyzerTruncatedError, targetInputTooLargeOr } from './errors.js';
+import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
@@ -299,7 +299,7 @@ export interface Stage2ChunkRunOptions {
   ) => Promise<{ sentences: SentenceOutput[] }>;
   /** Preceding-context paragraph count. Default 2. */
   contextParagraphs?: number;
-  /** Adaptive re-split recursion bound. Default 3. */
+  /** Adaptive re-split recursion bound. Default 3. A fallback target's input refusal (TargetInputOverBudgetError) splits past it, down to a single unit. */
   maxSplitDepth?: number;
   coverageThresholds?: Stage2CoverageThresholds;
   /** #2325 — the language's dialogue marker (conventionsFor(lang).dialogueOpen).
@@ -437,7 +437,7 @@ export async function runStage2ChapterChunked(
         onExhausted: opts.onExhausted,
       });
     } catch (err) {
-      if (err instanceof AnalyzerTruncatedError && depth < maxSplitDepth) {
+      if (err instanceof AnalyzerTruncatedError && (depth < maxSplitDepth || err instanceof TargetInputOverBudgetError)) {
         const split = await splitAndRetry();
         if (split) return split;
       }
