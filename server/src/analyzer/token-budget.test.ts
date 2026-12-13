@@ -84,8 +84,7 @@ describe('outputAwareBodyCharCap (#5625)', () => {
       return OUTPUT_AWARE_FIXED_PROMPT_TOKENS + bodyTokens + 3 * bodyTokens;
     };
     expect(total(cap)).toBeLessThanOrEqual(window);
-    // A117 row: a 6131-token prompt + 10253 output tokens filled the whole 16384 window at the old 9000-char budget.
-    expect(6131 + 10253).toBeGreaterThanOrEqual(window);
+    // A117 row 16: a 6131-token prompt + 10253 output tokens filled the whole 16384 window at the old 9000-char budget.
     expect(total(9000)).toBeGreaterThan(window);
   });
 });
