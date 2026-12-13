@@ -382,7 +382,7 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
   delete/evict a book, **disk-full handling**, and **auto-eviction policies** driven by
   `app-13` settings — (a) **auto-delete finished chapters** (drop the file once listened,
   keep metadata + progress pointer; switch in the app's Settings screen, `AppSettingsScreen`, 'Sync & downloads') and (b) **least-recently-listened book eviction** when
-  the storage cap is hit (keep the N most-recently-played books). A just-downloaded book is protected from the auto-delete pass that follows its download, and a book whose
+  the storage cap is hit (keep the N most-recently-played books). A just-downloaded book is protected from both the auto-delete pass and the storage-cap eviction that follow its download, and a book with a download in flight is protected on every pass (download, launch and auto-sync); if only protected books remain over the cap, the app stays over the cap until the next pass (#5732). A book whose
   audio has all been auto-deleted shows as not downloaded so it can be downloaded again. The pass runs at launch, at the end of each auto-sync pass and after a download, and never on the book the player holds (#5535). Evicted audio re-syncs
   on demand. **Store each chapter's actual audio extension** (`mp3`/`m4a`/`ogg`) so
   `just_audio` initialises the right codec. **Cache a small cover thumbnail** (~250×250,
