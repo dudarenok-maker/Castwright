@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 33 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A144 -->
+<!-- next-id: A145 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -267,7 +267,7 @@ The marker handling in `pipInstall` inside `server/src/upgrade/apply.ts` (delete
 
 **Owed:**
 
-- **The marker is rewritten only after the swap, and `pip check` is clean, once [#5771](https://github.com/dudarenok-maker/Castwright/issues/5771) and [#5770](https://github.com/dudarenok-maker/Castwright/issues/5770) are fixed.** On a real installed release on NVIDIA with a marker present, run the in-app upgrade to a release whose sidecar requirements changed, with the sidecar running as a user would have it. The swap must complete, the marker must reappear at the freshly installed version only after it, `onnxruntime-<version>.dist-info`'s METADATA must read "Provided by onnxruntime-gpu" again, and `pip check` must be clean. On 2026-12-12 the swap never completed (below), so this was unreachable.
+- **The marker is rewritten only after the swap, and `pip check` is clean, once [#5769](https://github.com/dudarenok-maker/Castwright/issues/5769), [#5770](https://github.com/dudarenok-maker/Castwright/issues/5770) and [#5771](https://github.com/dudarenok-maker/Castwright/issues/5771) are fixed in the release you upgrade FROM.** The fixes live in the running server's apply code, so upgrade from a release that already has all three, with no `npm_config_include=dev` workaround. After the update, `<new release>/node_modules/husky/package.json` and `<new release>/server/node_modules/vitest/package.json` must exist: that is what shows devDependencies were installed and #5769 was exercised. On a real installed release on NVIDIA with a marker present, run the in-app upgrade to a release whose sidecar requirements changed, with the sidecar running as a user would have it. The swap must complete, the marker must reappear at the freshly installed version only after it, `onnxruntime-<version>.dist-info`'s METADATA must read "Provided by onnxruntime-gpu" again, and `pip check` must be clean. On 2026-12-12 the swap never completed (below), so this was unreachable.
 > **Known limitation (#2583, 2026-11-28):** `ensureOrtMarker`'s (`server/tts-sidecar/scripts/install-ort.mjs`) `owner === 'plain'` and `owner === 'none'` branches have no on-box acceptance and are covered only by the automated tests (`server/src/tts/ort-ensure-marker.test.ts`), by owner decision (no row added).
 
 **Proven so far:** On 2026-12-12, on a real v1.15.0 install (the real release zip, laid out by `setup-versioned-install.mjs`, venv from `bootstrap-venv.mjs`, marker present) upgraded in the app to v1.16.0 (whose `base.txt` and `nvidia-cuda.txt` changed, so `/stage` answered `requiresPipInstall: true`). A 200 ms watcher saw the marker deleted at 16:01:53.475, about 5 s before the overlay's plain `onnxruntime-1.32.0` landed, so the delete comes first. The swap's install step then failed for real: on Windows `apply.ts` runs every command through `cmd.exe`, which reads `>` and `<` in `onnxruntime-gpu>=1.26,<1.27` as redirection ([#5771](https://github.com/dudarenok-maker/Castwright/issues/5771)). No marker was left behind, which is the failed-swap bullet passing on a real failure, but the venv was left with no `onnxruntime` at all and `pip check` reported three packages missing it. Running pip with the sidecar up also failed on a locked `onnxruntime_providers_shared.dll` ([#5770](https://github.com/dudarenok-maker/Castwright/issues/5770)), and the in-app `npm ci` fails under `launch.mjs`'s `NODE_ENV=production` ([#5769](https://github.com/dudarenok-maker/Castwright/issues/5769)). Each was worked around to reach the next step, and the venv was repaired by hand between attempts. Evidence: `onbox-2026-12-12/A30-A111.md` and `A30-A111/`. Before that: not run on 2026-08-20 or 2026-08-23 (Castwright#2619, closed; `onbox-wave3-results/step-2-ort-marker.md`, `onbox-wave5-results/step-ort-c-a40.md`).
@@ -355,12 +355,13 @@ The release-zip manifest used to omit `scripts/lib/` files that shipped scripts 
 **Owed**, on a real installed zip built from a commit at or after PR #3404:
 
 - **`npm run stop:prod` from the installed release stops a `launch.mjs`-started app, once [#5772](https://github.com/dudarenok-maker/Castwright/issues/5772) is fixed.** It prints `[STOP]`, and the server process is gone afterwards. On 2026-12-12, run as written from `releases\v1.16.0`, it printed `[OK] nothing to stop (no ports resolved for this checkout)` and left the server running, because the pid files are in `<install>\.run` and the release has no `server\.env`. With `APP_RUN_DIR=<install>\.run` it printed `[STOP] server pid=…` and `[GONE] tts pid=…`, and nothing was missing from `scripts/lib`.
+- **After the restart, `/api/upgrade/state` reads `idle`, and `/stage` reports `requiresPipInstall: false` for a candidate whose requirements for this box's profile are unchanged, on an installer-built venv ([#5773](https://github.com/dudarenok-maker/Castwright/issues/5773), PR #5799).** The `/state` half is answered by the new server, so it shows on the first restart into a release that carries the fix. Only the `/stage` half needs an old side that already has it, because `/stage` runs on the old version's code. Control: a candidate whose overlay, `base.txt` or `speaker-qa.txt` changed must still answer `true`. On 2026-12-12 `/state` stayed `restarting` and `/stage` said `requiresPipInstall: true` (no `.req-hash`, stamp only).
 - **Windows sleep prevention engages during a render.** Start a real chapter render on the install and, while it runs, run `powercfg /requests` **from an elevated shell**. It must show a live request entry (`SYSTEM`, or display/execution per `prevent-sleep.ps1`) attributable to the running process. On 2026-12-12 `powercfg /requests` refused without elevation; `prevent-sleep.ps1` from the installed release did run as a child of the app server for the length of a Kokoro render and exited after it.
 
 **Proven so far:** On 2026-12-12, on a real install of the v1.15.0 zip upgraded in the app to v1.16.0, the detached restarter brought the app back: `.current-version` read 1.16.0, the app answered on its port from `releases\v1.16.0`, `/api/info` reported 1.16.0, and there was no `ERR_MODULE_NOT_FOUND` anywhere. To reach the restart, the upgrade ran with `npm_config_include=dev` ([#5769](https://github.com/dudarenok-maker/Castwright/issues/5769)) and a pre-seeded `venv\.req-hash` so pip was skipped ([#5771](https://github.com/dudarenok-maker/Castwright/issues/5771)); neither touches the restarter. `/api/upgrade/state` still read `restarting` afterwards ([#5773](https://github.com/dudarenok-maker/Castwright/issues/5773)). Evidence: `onbox-2026-12-12/A30-A111.md`.
 
 **Setup:** a real installed release, as for A30 (`onbox-2026-12-12/A30-A111.md` has the recipe), and an elevated shell for the sleep-prevention bullet.
-**Criteria:** the three observations above. Issue [Castwright#3406](https://github.com/dudarenok-maker/Castwright/issues/3406), PR [#3404](https://github.com/dudarenok-maker/Castwright/pull/3404).
+**Criteria:** the observations above. Issue [Castwright#3406](https://github.com/dudarenok-maker/Castwright/issues/3406), PR [#3404](https://github.com/dudarenok-maker/Castwright/pull/3404).
 
 ### A112 · The qa-repair repair pass stops judging a new take against a reassigned character's stale audition centroid ([Castwright#3414](https://github.com/dudarenok-maker/Castwright/issues/3414)) · **a real sidecar with a real speaker-embedding (ECAPA) model, a Qwen or Coqui character (scoreBook skips Kokoro), Render-integrity QA (voice match) and Auto-fix voice mismatches both switched on, a book with at least two already-rendered chapters**
 
@@ -699,6 +700,23 @@ The automated tests prove, with real ffmpeg, that an AAC/M4A encode is a normal 
 **Setup:** The GPU box with the real sidecar and Qwen resident, and a real book set to the AAC/M4A format, rendered on a build that contains the #5666 fix.
 
 **Criteria:** This row. Clears when the sample-count difference for a freshly rendered chapter and the lag at three times after a one-line re-record are recorded. Issue [#5666](https://github.com/dudarenok-maker/Castwright/issues/5666).
+
+### A144 · Qwen 0.6B batch VRAM on a German chapter vs an English one is measured, so the 8 GB-card recycle has a named cause ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
+
+On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard (Qwen 0.6B) drove torch reserved VRAM to 8892 MB and 8437 MB against an 8414 MB limit (exit 43), while the English book at Standard held near 6 GB (seen during an attempt at row A132, written up on [PR #5540](https://github.com/dudarenok-maker/Castwright/pull/5540)'s branch). Those runs were not clean: two overlapped another render, and none logged VRAM per batch. The automated tests cannot show what a real model does with real VRAM, so the cause is still unknown.
+
+**Owed:**
+
+- **Clean German repro, QA off.** Freshly recycled sidecar, no other render or mint, `qa.asr.enabled` and `qa.speaker.enabled` off, Standard (0.6B), the roughly 80-line chapter of the German book (*Der Auftrag von Coalfall*, a copy in a scratch workspace). Record every `qwen batch synth:` line (and any `qwen batch synth failed:` line, which a batch whose forward raised writes instead, with an `error=` token and no `audio_ms`/`rtf`) in `logs/tts.err.log` (stderr; `logs/tts.log` holds only access lines): `items`, `text_len`, `max_text_len`, `langs`, `vram_alloc_mb`, `vram_reserved_mb` (both read `before->after`), plus the watchdog's `sidecar memory: ... vram_reserved=... (peak ...)` lines. Say whether reserved crosses the 8414 MB limit.
+- **Same chapter, QA on.** Repeat with per-sentence ASR QA on (note `qa.asr.device`, default `cpu`) and, separately, with the speaker check on. Record the change in peak reserved against the QA-off run.
+- **English control.** The comparable chapter of the English book, same settings as the QA-off run: peak reserved, largest `max_text_len`, batch sizes.
+- **Read the cause off the lines.** State which pattern they show: (a) reserved climbs with a wide or long-text batch (take the batch with the largest `vram_reserved_mb` jump and look at its `items` x `max_text_len`); (b) one batch has `gen_ms` / `audio_ms` far above its neighbours (a runaway decode); (c) reserved climbs steadily across similar-sized batches with `vram_alloc_mb` flat (allocator fragmentation, which `empty_cache` cannot compact on Windows: see the `_cuda_vram_mb` docstring in `server/tts-sidecar/main.py`); or (d) none of these, and the climb came from something else resident (check `GET /health`: `qwen_loaded`, `qwen_base17_loaded`, `model_loaded` for Coqui, `asr_loaded`, `spk_loaded`). The pattern named here is what the owner decides the fix from.
+
+**Proven so far:** Nothing on the box. The pytest in `server/tts-sidecar/tests/test_batch_synthesis.py` proves the log fields' format with fakes.
+
+**Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
+
+**Criteria:** This row. Clears when each bullet is recorded with the log lines it produced and the last bullet names the pattern. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
 ## Group B — local Ollama analyzer only
 

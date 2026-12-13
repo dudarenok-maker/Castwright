@@ -128,7 +128,7 @@
     "reconcile-cast": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/reconcile-broken-cast.ps1",
     "config:sync": "npx tsx server/scripts/sync-env-example.ts",
     "config:check": "npx tsx server/scripts/sync-env-example.ts --check",
-    "prepare": "husky"
+    "prepare": "husky || exit 0"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
