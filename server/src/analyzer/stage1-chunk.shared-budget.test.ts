@@ -15,6 +15,7 @@ import {
   stage1WindowTooSmallForPrompt,
   stage1CastTrimmed,
   trimStage1CastToFit,
+  renderSeriesPriorBlock,
   STAGE1_CLAMPED_FIXED_PROMPT_TOKENS,
   STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS,
   _resetStage1WindowWarningForTest,
@@ -124,6 +125,55 @@ describe('#5801 pass 3 — the series prior shares the roster’s budget', () =>
     resolveStage1ChunkCharBudget(capacity, 'a'.repeat(60000), enRoster(2), 'stage-1', { seriesPrior: enPrior(40) });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toMatch(/carries 2 of the 2 roster characters and \d+ of the 40 series characters/);
+  });
+});
+
+/* #5801 pass 4 — the pass-3 fit tests ran only at 8192, where the 2000/2096-char floor hides the prior's chars in the
+   section sizing, and always with a roster that used the whole budget so the prior trimmed to nothing. */
+describe('#5801 pass 4 — the prior at a window whose floor does not hide it', () => {
+  it.each([
+    ['ru', 3, 150],
+    ['ru', 0, 200],
+    ['en', 3, 200],
+    ['en', 0, 200],
+  ] as const)('%s chapter, %i running characters, %i series entries: the request plus the answer reserve fits 16384', async (script, rosterSize, priorSize) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('gemma2:2b', 16384);
+    const ru = script === 'ru';
+    const body = (ru ? 'а' : 'a').repeat(80000);
+    const { tokens, sent } = await requestTokens(ru ? 'ru' : 'en', body, ru ? ruRoster(rosterSize) : enRoster(rosterSize), ru ? ruPrior(priorSize) : enPrior(priorSize));
+    expect(sent.seriesPrior.length).toBeGreaterThan(0); // the window has room for some prior, so the sizing must account for it
+    expect(tokens + STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS).toBeLessThanOrEqual(16384);
+  });
+
+  /* A small roster leaves room for some prior at 8192: what is kept is exactly what fits, header included. */
+  it.each([
+    ['en', 3, 40],
+    ['ru', 0, 40],
+  ] as const)('%s chapter, %i running characters, %i series entries at 8192: the prior kept is the longest prefix that fits, header priced', async (script, rosterSize, priorSize) => {
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const ru = script === 'ru';
+    const body = (ru ? 'а' : 'a').repeat(60000);
+    const roster = ru ? ruRoster(rosterSize) : enRoster(rosterSize);
+    const prior = ru ? ruPrior(priorSize) : enPrior(priorSize);
+    const kept = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(kept.roster).toHaveLength(rosterSize);
+    expect(kept.seriesPrior.length).toBeGreaterThan(0);
+    expect(kept.seriesPrior.length).toBeLessThan(priorSize);
+    const rosterTokens = roster.length
+      ? (() => {
+          const j = JSON.stringify(roster.map((c) => ({ id: c.id, name: c.name, role: c.role })), null, 2);
+          return j.length / charsPerTokenForText(j);
+        })()
+      : 0;
+    const priorTokens = (k: number) => {
+      const block = renderSeriesPriorBlock(prior.slice(0, k));
+      return block.length / charsPerTokenForText(block);
+    };
+    const budget = 8192 - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - 2000 / charsPerTokenForText(body.slice(0, 2000));
+    expect(rosterTokens + priorTokens(kept.seriesPrior.length)).toBeLessThanOrEqual(budget);
+    expect(rosterTokens + priorTokens(kept.seriesPrior.length + 1)).toBeGreaterThan(budget); // one more entry would not fit
   });
 });
 
