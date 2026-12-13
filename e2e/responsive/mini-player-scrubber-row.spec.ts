@@ -1,0 +1,250 @@
+/**
+ * Mini-player scrubber row: pins the owner's acceptance for #5804 by MEASURING
+ * what is on screen, not by reading class names.
+ *
+ * At 320, 390, 640, 768, 834, 1024, 1100 and 1200 px every control, the
+ * scrubber (every bar and every amber issue mark, inside the column and inside
+ * the viewport) and both time labels must be visible, inside the viewport,
+ * reachable and overlap nothing. At 1280 px the bar stays the single row it is
+ * today. jsdom has no layout engine, so this can only be proven in a real
+ * browser. `mini-player-waveform.spec.ts` only asserts `width > 0` per bar,
+ * which is what let the overflow pass; it is left untouched.
+ *
+ * Failure messages name the width and the element, so a regression says what
+ * overflowed.
+ */
+import { test, expect, type Page } from '@playwright/test';
+
+const WIDTHS = [320, 390, 640, 768, 834, 1024, 1100, 1200] as const;
+const TOL = 0.5;
+
+async function openPlayer(page: Page, width: number): Promise<void> {
+  await page.addInitScript(() => {
+    (HTMLMediaElement.prototype as { play: () => Promise<void> }).play = () => Promise.resolve();
+  });
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto('/#/books/sb/generate');
+  await expect(page.getByText(/^CH 01$/)).toBeVisible({ timeout: 10_000 });
+  await page
+    .getByRole('button', { name: /^Preview$/ })
+    .first()
+    .click();
+  // Only renders once the mock chapter audio has issues, so amber bars exist too.
+  await expect(page.getByTestId('mini-player-next-issue')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('mini-player-scrubber')).toBeVisible();
+}
+
+interface Box {
+  name: string;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface Measurement {
+  scrollWidth: number;
+  innerWidth: number;
+  boxes: Box[];
+  scrubber: Box;
+  play: Box;
+  close: Box;
+  elapsedText: string;
+  durationText: string;
+  barTotal: number;
+  barsInside: number;
+  amberTotal: number;
+  amberInside: number;
+  barsZeroWidth: number;
+  clippingAncestors: string[];
+  unreachable: string[];
+  overlaps: string[];
+}
+
+async function measure(page: Page): Promise<Measurement> {
+  return page.evaluate(() => {
+    const TOL_ = 0.5;
+    const scrubberEl = document.querySelector<HTMLElement>('[data-testid="mini-player-scrubber"]')!;
+    const root = scrubberEl.closest<HTMLElement>('.fixed')!;
+    const box = (name: string, el: Element): Box => {
+      const r = el.getBoundingClientRect();
+      return { name, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    };
+    const label = (el: Element, i: number): string =>
+      el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? `button#${i}`;
+
+    const buttons = Array.from(root.querySelectorAll<HTMLElement>('button')).filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const elapsed = root.querySelector<HTMLElement>('[data-testid="mini-player-elapsed"]')!;
+    const duration = root.querySelector<HTMLElement>('[data-testid="mini-player-duration"]')!;
+    const play = Array.from(buttons).find((b) => /^(Play|Pause)$/.test(b.getAttribute('aria-label') ?? ''))!;
+    const close = root.querySelector<HTMLElement>('[data-testid="mini-player-close"]')!;
+
+    const items: Array<{ name: string; el: Element }> = [
+      ...buttons.map((b, i) => ({ name: label(b, i), el: b as Element })),
+      { name: 'scrubber', el: scrubberEl },
+      { name: 'elapsed', el: elapsed },
+      { name: 'duration', el: duration },
+    ];
+    const boxes = items.map((it) => box(it.name, it.el));
+
+    const overlaps: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i]!;
+        const b = items[j]!;
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ra = a.el.getBoundingClientRect();
+        const rb = b.el.getBoundingClientRect();
+        const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+        const oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (ox > 1 && oy > 1) overlaps.push(`${a.name} x ${b.name} (${ox.toFixed(1)}x${oy.toFixed(1)}px)`);
+      }
+    }
+
+    const unreachable: string[] = [];
+    for (const it of items) {
+      if (it.name === 'elapsed' || it.name === 'duration') continue;
+      const r = it.el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!hit || !(hit === it.el || it.el.contains(hit))) unreachable.push(it.name);
+    }
+
+    const sr = scrubberEl.getBoundingClientRect();
+    const inside = (el: Element): boolean => {
+      const r = el.getBoundingClientRect();
+      return (
+        r.width > 0 &&
+        r.left >= sr.left - TOL_ &&
+        r.right <= sr.right + TOL_ &&
+        r.left >= -TOL_ &&
+        r.right <= window.innerWidth + TOL_
+      );
+    };
+    // The owner rejected "clip the bars": nothing between the scrubber and the
+    // bar root may clip its content (overflow other than visible).
+    const clippingAncestors: string[] = [];
+    for (let el: HTMLElement | null = scrubberEl.parentElement; el && el !== root; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        clippingAncestors.push(`${el.tagName.toLowerCase()}.${el.className}`);
+      }
+    }
+    const bars = Array.from(scrubberEl.querySelectorAll('span.flex-1'));
+    const amber = Array.from(scrubberEl.querySelectorAll('.bg-amber-400'));
+
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      boxes,
+      scrubber: box('scrubber', scrubberEl),
+      play: box('play', play),
+      close: box('close', close),
+      elapsedText: (elapsed.textContent ?? '').trim(),
+      durationText: (duration.textContent ?? '').trim(),
+      barTotal: bars.length,
+      barsInside: bars.filter(inside).length,
+      amberTotal: amber.length,
+      amberInside: amber.filter(inside).length,
+      clippingAncestors,
+      barsZeroWidth: bars.filter((b) => b.getBoundingClientRect().width <= 0).length,
+      unreachable,
+      overlaps,
+    };
+  });
+}
+
+function assertLayout(m: Measurement, width: number): void {
+  expect(m.scrollWidth, `${width}px: page scrollWidth must not exceed the viewport`).toBeLessThanOrEqual(
+    m.innerWidth,
+  );
+  for (const b of m.boxes) {
+    expect(b.left, `${width}px: ${b.name} left edge inside the viewport`).toBeGreaterThanOrEqual(-TOL);
+    expect(b.right, `${width}px: ${b.name} right edge inside the viewport`).toBeLessThanOrEqual(
+      m.innerWidth + TOL,
+    );
+  }
+  expect(m.barTotal, `${width}px: scrubber has bars`).toBeGreaterThan(0);
+  expect(m.barsZeroWidth, `${width}px: bars with zero width`).toBe(0);
+  expect(m.barsInside, `${width}px: bars inside the scrubber column and viewport`).toBe(m.barTotal);
+  expect(m.clippingAncestors, `${width}px: an ancestor of the scrubber clips its bars (overflow is not visible)`).toEqual([]);
+  expect(m.amberTotal, `${width}px: at least one amber issue bar`).toBeGreaterThan(0);
+  expect(m.amberInside, `${width}px: amber bars inside the scrubber column and viewport`).toBe(
+    m.amberTotal,
+  );
+  expect(m.elapsedText, `${width}px: elapsed label text`).not.toBe('');
+  expect(m.durationText, `${width}px: duration label text`).not.toBe('');
+  expect(m.overlaps, `${width}px: overlapping elements`).toEqual([]);
+  expect(m.unreachable, `${width}px: elements covered by something else at their centre`).toEqual([]);
+}
+
+async function assertScrub(page: Page, width: number): Promise<void> {
+  const scrubber = page.getByTestId('mini-player-scrubber');
+  const box = (await scrubber.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2);
+  await expect(
+    page.getByTestId('mini-player-elapsed'),
+    `${width}px: clicking the scrubber at 75% moves the elapsed label`,
+  ).not.toHaveText('0:00');
+}
+
+for (const width of WIDTHS) {
+  test(`mini-player scrubber row at ${width}px: nothing clipped, overlapping or unreachable`, async ({
+    page,
+  }) => {
+    test.setTimeout(45_000);
+    await openPlayer(page, width);
+    const m = await measure(page);
+    assertLayout(m, width);
+    // Below 1280 the scrubber sits on its own row under the transport controls.
+    expect(
+      m.scrubber.top,
+      `${width}px: scrubber top (${m.scrubber.top}) must be at or below the play button bottom (${m.play.bottom})`,
+    ).toBeGreaterThanOrEqual(m.play.bottom - TOL);
+    if (width <= 390) {
+      expect(m.close.right, `${width}px: close button inside the viewport`).toBeLessThanOrEqual(
+        m.innerWidth + TOL,
+      );
+      expect(m.close.top, `${width}px: close button on the first row, above the scrubber`).toBeLessThan(
+        m.scrubber.top,
+      );
+    }
+    await assertScrub(page, width);
+  });
+}
+
+test('mini-player scrubber row at 1280px: still the single row of today', async ({ page }) => {
+  test.setTimeout(45_000);
+  await openPlayer(page, 1280);
+  const m = await measure(page);
+  assertLayout(m, 1280);
+  const centre = (m.scrubber.top + m.scrubber.bottom) / 2;
+  expect(
+    centre,
+    `1280px: scrubber vertical centre (${centre}) inside the play button span (${m.play.top}-${m.play.bottom})`,
+  ).toBeGreaterThanOrEqual(m.play.top - TOL);
+  expect(centre).toBeLessThanOrEqual(m.play.bottom + TOL);
+  await assertScrub(page, 1280);
+});
+
+test.describe('phone widths with a coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [320, 390]) {
+    test(`mini-player close button is a 44px touch target at ${width}px`, async ({ page }) => {
+      test.setTimeout(45_000);
+      await openPlayer(page, width);
+      const coarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(coarse, `${width}px: pointer must be coarse for the 44px floor to apply`).toBe(true);
+      const m = await measure(page);
+      assertLayout(m, width);
+      const w = m.close.right - m.close.left;
+      const h = m.close.bottom - m.close.top;
+      expect(w, `${width}px: close button width on a coarse pointer`).toBeGreaterThanOrEqual(44);
+      expect(h, `${width}px: close button height on a coarse pointer`).toBeGreaterThanOrEqual(44);
+      expect(m.close.top, `${width}px: close button on the first row`).toBeLessThan(m.scrubber.top);
+    });
+  }
+});
