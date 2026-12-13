@@ -565,6 +565,7 @@ test('decideLaunchAction: target port occupied by an unresponsive process → fa
   });
   assert.equal(decision.kind, 'fail');
   assert.match(decision.message, /does not answer \/api\/health/);
+  assert.match(decision.message, /npm run stop:prod/);
 });
 
 test('decideLaunchAction: foreign occupant on target, nothing stale, nothing on altPort → proceed with mayHaveRebound', async () => {
