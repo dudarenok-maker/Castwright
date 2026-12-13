@@ -34,21 +34,26 @@ imply these were live vulnerabilities. `voiceSampleFilePath` is traversal-safe v
 
 ## `js/polynomial-redos` — `text.ts` filename/title parsers (for dismissal)
 
-`FILENAME_RE` (`server/src/parsers/text.ts:140`) and `SERIES_FROM_TITLE_RE` (`:184`)
-each carry two adjacent lazy `.+?` groups whose delimiters (`-`, `(`/`)`) legitimately
-appear inside author / series / title. No parse-identity-preserving linear rewrite
-exists on Node 20 (no atomic groups), and the inputs are the **user's own uploaded
-filename / book title** — server-side, not attacker-streamed content — so the ReDoS
-is at most a self-inflicted parse stall on a pathological self-named file. Parse
-identity is locked by the existing `parseFilenameMetadata` / `parseSeriesFromTitle`
-characterization tests, so the regexes are left unchanged and dismissed. (The two
+`FILENAME_RE` (`server/src/parsers/text.ts:140`) carries two adjacent lazy `.+?` groups
+whose delimiters (`-`, `(`/`)`) legitimately appear inside author / series / title. No
+parse-identity-preserving linear rewrite exists on Node 20 (no atomic groups), and its
+input is the **user's own uploaded filename** — server-side, not attacker-streamed
+content — so the ReDoS is at most a self-inflicted parse stall on a pathological
+self-named file. Parse identity is locked by the existing `parseFilenameMetadata`
+characterization tests, so that regex is left unchanged and dismissed.
+
+`SERIES_FROM_TITLE_RE` (`:184`) is **no longer dismissed**: #5805 (PR #5788) replaced it
+with the linear `seriesFromTitle`, output-identical to the regex (differential-tested),
+so its alert closes as fixed. Its input was not only a self-named file: it is the title
+of a downloaded book's package, so a long run of brackets in a book's own metadata could
+stall an import. (The two
 trim ReDoS — `text-match.ts` `normaliseForMatch` and `voice-sample-cache.ts`
 `stripQuoteMarks` — WERE fixed in A10 by splitting the `^…|…$` alternation.)
 
 | file:line | rule | justification |
 |---|---|---|
 | `server/src/parsers/text.ts:140` (`FILENAME_RE`) | js/polynomial-redos | server-side filename-stem input; no parse-preserving linear rewrite (Node 20, no atomic groups); parse identity locked by characterization tests |
-| `server/src/parsers/text.ts:184` (`SERIES_FROM_TITLE_RE`) | js/polynomial-redos | server-side book-title input; same rationale |
+| `server/src/parsers/text.ts:184` (`SERIES_FROM_TITLE_RE`) | js/polynomial-redos | **replaced, not dismissed** — rewritten as the linear `seriesFromTitle` in #5805 (PR #5788); close the alert as fixed |
 
 ## `js/incomplete-multi-character-sanitization` — `htmlCellText` (for dismissal)
 

@@ -20,6 +20,7 @@ import {
   adoptCommittedCeilingMb,
   rearmSidecarParent,
 } from './spawn-sidecar.js';
+import { resolveSidecarPort } from './sidecar-owner.js';
 import { readRestartBreadcrumb, type RestartBreadcrumbDevice } from './restart-breadcrumb.js';
 
 /** One code-43 streak trip, as handed to onTrip/tripEvent(). `devices` is the
@@ -126,6 +127,16 @@ export interface SidecarSupervisorOpts {
   onTrip?: (trip: RestartTrip) => void;
 }
 
+/** A `withSidecarHeld` refusal (thrown before `fn` runs and before anything
+    moved), and `resetAndRespawn` while a hold or fence is in force. Every
+    message is a fixed, path-free sentence safe to show a LAN client. */
+export class SidecarHoldRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SidecarHoldRefusedError';
+  }
+}
+
 export interface SidecarSupervisor {
   /** Spawn the initial sidecar and begin supervising. */
   start: () => Promise<void>;
@@ -154,12 +165,14 @@ export interface SidecarSupervisor {
   exhaustedEvent: () => boolean;
   /** The way back from EITHER give-up state (a code-43 trip or plain
       consecutive-failure exhaustion) — resets whichever streak/counter is
-      set and spawns a fresh child. Has no internal guard against concurrent
+      set and spawns a fresh child. While a hold or fence (withSidecarHeld) is
+      in force it REJECTS with SidecarHoldRefusedError instead — nothing is
+      reset or spawned, so a caller can tell the click did nothing. Has no internal guard against concurrent
       calls: safety for that comes from every CALLER re-checking
       exhaustedEvent()/tripEvent() synchronously, with no intervening await,
       immediately before calling (see the /restart route in
       sidecar-health.ts). Safe to call when nothing is tripped/exhausted —
-      resets an empty streak and respawns as normal. */
+      resets an empty streak and respawns as normal (when not held). */
   resetAndRespawn: () => Promise<void>;
   /** #2192 / #3039 — run `fn` with the sidecar held DOWN for a maintenance
       window (a pip install into the live venv cannot replace a DLL the
@@ -178,8 +191,14 @@ export interface SidecarSupervisor {
       an adopted process (`onAdopt` watching), a code-43 hold-down, plain
       exhaustion, a respawn already in flight, supervision stopped, or a hold
       already in progress. When no child exists and none is wanted (autoStart
-      off) it runs `fn` under the queue hold and respawns per settings after. */
-  withSidecarHeld: <T>(fn: () => Promise<T>) => Promise<T>;
+      off) it runs `fn` under the queue hold and respawns per settings after.
+      In a give-up state (code-43 trip / exhaustion) the port is probed first:
+      a live answer always refuses. With nothing on the port it refuses, unless
+      `fenceIfDown` is set — then `fn` runs as a FENCE: nothing is killed,
+      `held` blocks every spawn path (`spawnOnce` silently, `resetAndRespawn`
+      by rejecting) for the whole of `fn`, and on release the
+      give-up state is left exactly as found (no respawn). */
+  withSidecarHeld: <T>(fn: () => Promise<T>, opts?: { fenceIfDown?: boolean }) => Promise<T>;
 }
 
 const DEFAULT_HELD_EXIT_WAIT_MS = 30_000;
@@ -632,43 +651,84 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   }
 
   function resetAndRespawn(): Promise<void> {
+    /* A hold (or fence) owns the spawn path. Reject rather than resolve as a
+       no-op, so the /restart route and auto-revert see that nothing happened
+       (a silent success would be reported as a restart that never started);
+       the give-up state a fence protects is left untouched. */
+    if (held) {
+      return Promise.reject(
+        new SidecarHoldRefusedError('The voice engine is held for an install or update — wait for it to finish, then retry.'),
+      );
+    }
     restart43Trip = null;
     restart43Timestamps = [];
     consecutiveFailures = 0;
     return spawnOnce();
   }
 
-  async function withSidecarHeld<T>(fn: () => Promise<T>): Promise<T> {
-    /* Every refusal is decided synchronously, before any state moves, so a
-       refused call leaves the supervisor exactly as it found it. */
+  async function withSidecarHeld<T>(fn: () => Promise<T>, holdOpts: { fenceIfDown?: boolean } = {}): Promise<T> {
+    /* Every refusal is decided before any state moves, so a refused call leaves
+       the supervisor exactly as it found it. */
     if (held) {
-      throw new Error('The voice engine is already held for another maintenance task — wait for it to finish, then retry.');
+      throw new SidecarHoldRefusedError('The voice engine is already held for another maintenance task — wait for it to finish, then retry.');
     }
-    if (stopped) throw new Error('The server is shutting down; the voice engine cannot be held.');
-    if (restart43Trip !== null) {
-      throw new Error(
-        'The voice engine is held down after repeated crash-loop exits (code-43 streak) — ' +
-          'fix the device assignment and restart the server before installing.',
-      );
-    }
-    if (consecutiveFailures > maxConsecutiveFailures) {
-      throw new Error(
-        'The voice engine gave up restarting after repeated failures — ' +
-          'use "Restart sidecar" (or restart the server) before installing.',
-      );
+    if (stopped) throw new SidecarHoldRefusedError('The server is shutting down; the voice engine cannot be held.');
+    if (restart43Trip !== null || consecutiveFailures > maxConsecutiveFailures) {
+      const tripped = restart43Trip !== null;
+      /* A give-up state does not mean no process: a spawn refusal counts toward
+         exhaustion and can leave our own unfit sidecar on the port. Claim the
+         hold before awaiting (nothing can spawn or enter during the probe),
+         then let the port decide — a live answer always wins. */
+      held = true;
+      let live = true; // the port could not be checked -> assume alive, the safe answer
+      let probed = false;
+      try {
+        const base = await buildOpts();
+        live = await probeFn(base.host ?? '127.0.0.1', base.port ?? resolveSidecarPort());
+        probed = true;
+      } catch (err) {
+        warn(`[sidecar] supervisor: port probe before the maintenance hold failed (${(err as Error).message}).`);
+      }
+      if (live) {
+        held = false;
+        throw new SidecarHoldRefusedError(
+          probed
+            ? 'A voice engine is still running on its port, so it cannot be stopped for the install. ' +
+                'Use "Restart sidecar" (or restart the server), then retry.'
+            : "The voice engine's port could not be checked, so it cannot be held for the install. " +
+                'Use "Restart sidecar" (or restart the server), then retry.',
+        );
+      }
+      if (!holdOpts.fenceIfDown) {
+        held = false;
+        throw new SidecarHoldRefusedError(
+          tripped
+            ? 'The voice engine is held down after repeated crash-loop exits (code-43 streak) — ' +
+                'fix the device assignment and restart the server before installing.'
+            : 'The voice engine gave up restarting after repeated failures — ' +
+                'use "Restart sidecar" (or restart the server) before installing.',
+        );
+      }
+      /* Fence: nothing to kill and nothing to bring back. The give-up state
+         (trip / exhaustion) is untouched and stays in force after release. */
+      try {
+        return await fn();
+      } finally {
+        held = false;
+      }
     }
     /* adoptedWatching is the ONLY state that means "a sidecar is running that
        we did not spawn": current() is null for it AND for the autoStart-off
        and mid-respawn states, and recycling() is false for it AND for
        autoStart-off — neither accessor can tell them apart on its own. */
     if (adoptedWatching) {
-      throw new Error(
+      throw new SidecarHoldRefusedError(
         'The voice engine on this port was started outside Castwright, so it cannot be ' +
           'stopped for the install. Stop that process yourself, then retry.',
       );
     }
     if (handle === null && isRecycling) {
-      throw new Error('The voice engine is still starting or restarting — wait a moment, then retry.');
+      throw new SidecarHoldRefusedError('The voice engine is still starting or restarting — wait a moment, then retry.');
     }
 
     held = true;
@@ -696,7 +756,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         heldExitResolve = null;
         handle = h;
         isRecycling = false;
-        throw new Error(
+        throw new SidecarHoldRefusedError(
           `The voice engine did not stop within ${Math.round(heldExitWaitMs / 1000)}s — ` +
             'it is still running. Retry in a moment.',
         );

@@ -70,7 +70,8 @@ describe('createApplySteps never reaches a real spawn under vitest', () => {
     const steps = createApplySteps({ venvDir, log: () => {} }, { run });
     await steps.npmCi('/rel');
     expect(run).toHaveBeenCalledTimes(2);
-    expect(run.mock.calls[0][1]).toEqual(['ci']);
+    expect(run.mock.calls[0][1]).toEqual(['ci', '--include=dev']);
+    expect(run.mock.calls[1][1]).toEqual(['ci', '--include=dev']);
     expect(run.mock.calls[1][2]).toBe(join('/rel', 'server'));
     expect(spawn).toHaveBeenCalledTimes(0);
   });
