@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
-# Start the audiobook app: frontend (Vite :5173) and server (Express :8080)
-# — both backgrounded, logs in logs\*.log, PIDs tracked in .run\*.pid.
+# Start the audiobook app: frontend (Vite) and server (Express) — both
+# backgrounded, logs in logs\*.log, PIDs tracked in .run\*.pid.
 # Idempotent: re-running while alive just re-opens the browser.
 #
 # Plan 43: the TTS sidecar (uvicorn :9000) is no longer launched from here.
@@ -11,6 +11,7 @@
 $ErrorActionPreference = "Stop"
 
 Import-Module (Join-Path $PSScriptRoot "lib\log-utils.psm1") -Force
+Import-Module (Join-Path $PSScriptRoot "lib\sidecar-sweep-port.psm1") -Force
 
 # --- Layout ---------------------------------------------------------------
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -46,12 +47,14 @@ function Fail($msg) {
 }
 
 # --- LAN mode (companion app, plan 188) -----------------------------------
-# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on :8443 / 0.0.0.0
-# (see server/src/index.ts + bind-host.ts). Mirror that here so `npm start`
-# brings up the matching LAN dev stack instead of false-failing the health-wait
-# on :8080: the server moves to :8443 and Vite runs HTTPS (vite-plugin-mkcert)
-# bound to all interfaces — exactly what `npm run dev:lan` does explicitly. The
-# proxy target follows in vite.config.ts (https://localhost:8443 when LAN).
+# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on LAN_HTTPS_PORT
+# (default 8443) / 0.0.0.0 (see server/src/index.ts + bind-host.ts). Mirror that
+# here so `npm start` brings up the matching LAN dev stack instead of
+# false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
+# Vite runs HTTPS (vite-plugin-mkcert) bound to all interfaces — exactly what
+# `npm run dev:lan` does explicitly. Vite's /api proxy target is resolved
+# separately in vite.config.ts (VITE_API_PORT, then PORT, from the ROOT env files;
+# 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $lanHttps = $false
 if (Test-Path $serverEnvPath) {
@@ -59,19 +62,33 @@ if (Test-Path $serverEnvPath) {
         $lanHttps = $true
     }
 }
-$serverPort = if ($lanHttps) { 8443 } else { 8080 }
+# #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
+# from server/.env, VITE_PORT from Vite's env-file chain — a port-slot worktree
+# moves them), falling back to 8080 / 8443 / 5173. Same reader stop-app.ps1 sweeps by.
+$appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot -LanHttps $lanHttps
+$serverPort = $appPorts.Server
+$frontendPort = $appPorts.Frontend
+# vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
+# env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over
+# https when VITE_HTTPS=1 reaches it. If that is not the port and scheme the
+# server will bind, every /api call from the UI would be refused (or reach
+# another checkout's server), so refuse to start rather than report READY. The
+# message names the variable and file (or shell) that actually won.
+if ($appPorts.ApiProxy -ne $serverPort -or $appPorts.ApiProxyHttps -ne $lanHttps) {
+    Fail (Get-ApiProxyMismatchMessage -AppPorts $appPorts -LanHttps $lanHttps)
+}
 $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0.0") } else { @("run", "dev:frontend") }
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.
     $env:VITE_HTTPS = "1"
-    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :8443, Vite HTTPS all-interface :5173"
+    Write-Status "[LAN] LAN_HTTPS=1 in server/.env — LAN dev stack: server HTTPS :$serverPort, Vite HTTPS all-interface :$frontendPort"
 }
 
 # --- Service definitions --------------------------------------------------
 $services = @(
     @{
         Name      = "frontend"
-        Port      = 5173
+        Port      = $frontendPort
         FilePath  = "npm.cmd"
         ArgList   = $frontendArgs
         WorkDir   = $repoRoot
@@ -196,8 +213,8 @@ foreach ($svc in $toStart) {
 # IPv4-first resolution of "localhost" connects immediately; the IPv6/IPv4
 # probe-agnosticism here is belt-and-braces in case that ever changes.
 
-# Port-readiness covers frontend (:5173) and server (:8080) only. The TTS
-# sidecar (:9000) is now spawned by the Node server itself (plan 43), so
+# Port-readiness covers the frontend and server only (the resolved ports, #5785).
+# The TTS sidecar (:9000) is now spawned by the Node server itself (plan 43), so
 # its readiness is decoupled from this gate — /api/sidecar/health will
 # show green once Node finishes warming Kokoro, which we don't block on.
 # 60s is generous for fresh npm install + tsx warm-up.
@@ -235,11 +252,11 @@ if ($pending.Count -gt 0) {
 
 # --- Browser opens itself ------------------------------------------------
 # Vite's `server.open = true` (vite.config.ts) launches the default browser
-# at http://localhost:5173/ the moment dev:frontend is listening. We used to
+# at http://localhost:<VITE_PORT>/ the moment dev:frontend is listening. We used to
 # *also* call Start-Process URL here, which surfaced as two Chrome tabs on
 # every start. The script-side launcher is gone; Vite is the single opener.
 $readyProto = if ($lanHttps) { "https" } else { "http" }
-Write-Status "[READY] ${readyProto}://localhost:5173/ (stop with stop-app.bat)"
+Write-Status "[READY] ${readyProto}://localhost:${frontendPort}/ (stop with stop-app.bat)"
 
 # Best-effort cleanup of stale rotated logs from past locked-start cycles.
 # Canonical `<name>.log` / `<name>.err.log` are preserved; only timestamped

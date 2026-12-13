@@ -25,7 +25,7 @@ Import-Module (Join-Path $PSScriptRoot "lib\sidecar-sweep-port.psm1") -Force
 $runDirs = @(Resolve-StopRunDirs -RepoRoot $repoRoot -AppRunDir $env:APP_RUN_DIR)
 $runDir = $runDirs[0]
 $serverEnvPath = Join-Path $repoRoot "server\.env"
-$envLocalPath = Join-Path $repoRoot ".env.local"
+$viteEnvFiles = Get-ViteEnvFiles -Dir $repoRoot
 
 function Write-Status($msg) { try { Write-Host $msg } catch {} }
 
@@ -78,8 +78,8 @@ foreach ($name in $names) {
 # #2632 N39 — the frontend/server base ports need the SAME per-checkout
 # discipline: :5173/:8080 are only safe to sweep for the checkout actually
 # configured for them. Get-ConfiguredVitePort/-ServerPort read this
-# checkout's own .env.local/server\.env (wt-new.mjs writes both per
-# worktree); when either is unconfigured (a hand-edited primary checkout),
+# checkout's own Vite env files (.env.local among them)/server\.env (wt-new.mjs
+# writes both per worktree); when either is unconfigured (a hand-edited primary checkout),
 # it drops OUT of the sweep list entirely rather than falling back to the
 # primary's :5173/:8080 — those two literals used to force-kill the primary
 # checkout's Vite and server from any worktree running `npm run dev`.
@@ -102,7 +102,7 @@ foreach ($name in $names) {
 # identifies nothing live at sweep time — only the PID start-app.ps1 wrote is
 # authoritative.
 # Killing nothing is safer than guessing whose :8443 it is.
-$vitePort = Get-ConfiguredVitePort -EnvLocalPath $envLocalPath
+$vitePort = Get-ConfiguredVitePort -EnvLocalPath $viteEnvFiles
 $serverPort = Get-ConfiguredServerPort -ServerEnvPath $serverEnvPath
 $basePorts = @()
 if ($serverPort) { $basePorts = @($serverPort) + $basePorts }
