@@ -32,7 +32,7 @@ import {
   chapterChunkBudget,
   OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS,
 } from '../analyzer/chapter-chunker.js';
-import { resolveCapacity } from '../analyzer/capacity.js';
+import { resolveCapacity, warmCapacityFor } from '../analyzer/capacity.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import {
   buildCharsByChapter,
@@ -218,6 +218,7 @@ instructAnnotationRouter.post(
 
         const chapterStartedAt = Date.now();
         const sentences = byChapter.get(chapterId) ?? [];
+        await warmCapacityFor({ engine: activeEngine, model: activeModel }, controller.signal); // #5801
         const chunks = chunkSentencesByBudget(sentences, {
           charBudget: chapterChunkBudget(
             resolveCapacity({ engine: activeEngine, model: activeModel }),

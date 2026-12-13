@@ -12,7 +12,7 @@ import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
 import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget } from '../analyzer/stage1-chunk.js';
-import { resolveCapacity, type EngineCapacity } from '../analyzer/capacity.js';
+import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
 import {
   resetAnalyzerConcurrencyPeak,
@@ -7500,8 +7500,10 @@ async function runMainAnalyzerJobBody(
                 chapterId: ch.id,
                 log,
                 language: bookLanguage,
-                call: () =>
-                  runStage1ChapterChunked({
+                call: async () => {
+                  // #5801 — learn the served context before this chapter's first section is sized.
+                  await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
+                  return runStage1ChapterChunked({
                     body: ch.body,
                     charBudget: resolveStage1ChunkCharBudget(
                       // #3084 P30 — read inside the per-chapter closure, from the active
@@ -7546,7 +7548,8 @@ async function runMainAnalyzerJobBody(
                         ),
                         { ...castCall, inputBody: subBody },
                       ),
-                  }).then((r) => ({ characters: r.characters })),
+                  }).then((r) => ({ characters: r.characters }));
+                },
               }),
             () => null,
           );
@@ -8518,6 +8521,7 @@ async function runMainAnalyzerJobBody(
          result stands in, and every success step below still runs. */
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${i + 1}/${totalChapters} — no words to attribute.`);
+      if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
       const {
         sentences: stage2Sentences,
         coverage: coverageVerdict,
@@ -10722,8 +10726,10 @@ async function runSubsetAnalyzerJobBody(
               chapterId: ch.id,
               log,
               language: bookLanguage,
-              call: () =>
-                runStage1ChapterChunked({
+              call: async () => {
+                // #5801 — learn the served context before this chapter's first section is sized.
+                await warmCapacityFor({ engine: subsetEngine, model: subsetModelId }, abortController.signal);
+                return runStage1ChapterChunked({
                   body: ch.body,
                   charBudget: resolveStage1ChunkCharBudget(
                     // #3084 P30 — the active selection: a chapter dispatched after a switch is sized for the target.
@@ -10754,7 +10760,8 @@ async function runSubsetAnalyzerJobBody(
                       ),
                       { ...stage1Call, inputBody: subBody },
                     ),
-                }).then((r) => ({ characters: r.characters })),
+                }).then((r) => ({ characters: r.characters }));
+              },
             }),
           () => null,
         );
@@ -11117,6 +11124,7 @@ async function runSubsetAnalyzerJobBody(
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${ch.id} — no words to attribute.`);
       try {
+        if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
         ({
           sentences: chapterSentences,
           coverage: subsetCoverageVerdict,

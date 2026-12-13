@@ -3,7 +3,7 @@
    perRequestInputCap = min(analyzer.gemini.maxInputTokensPerRequest, model TPM)
    (#3084 wave 2b). */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveCapacity, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
+import { resolveCapacity, warmCapacityFor, resolveGeminiMaxOutputTokens, TODAY_LOCAL_CAPACITY, GEMINI_FALLBACK_MAX_OUTPUT_TOKENS } from './capacity.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
@@ -240,5 +240,40 @@ describe('resolveGeminiMaxOutputTokens (#3084 wave 2b)', () => {
       maxOutputTokens: 65_536,
       perRequestInputCap: 12000,
     });
+  });
+});
+
+/* #5801 step 4 — warmCapacityFor: the async step the routes await before sizing the first section. */
+describe('warmCapacityFor (#5801)', () => {
+  beforeEach(() => _resetOllamaNativeContextForTest());
+  afterEach(() => {
+    _resetOllamaNativeContextForTest();
+    vi.unstubAllGlobals();
+  });
+  const stubShow = (impl: () => Promise<Response>) => {
+    const fetchMock = vi.fn(impl);
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('a local model: resolveCapacity reports the served 8192 afterwards', async () => {
+    stubShow(async () => new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 }));
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(32768);
+    await warmCapacityFor({ engine: 'local', model: 'gemma2:2b' });
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(8192);
+  });
+
+  it('gemini and openai make no fetch', async () => {
+    const fetchMock = stubShow(async () => new Response('{}', { status: 200 }));
+    await warmCapacityFor({ engine: 'gemini', model: 'gemini-3.5-flash' });
+    await warmCapacityFor({ engine: 'openai', model: 'ep:x' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a failed show resolves and leaves contextTokens at 32768', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    stubShow(async () => new Response('nope', { status: 500 }));
+    await expect(warmCapacityFor({ engine: 'local', model: 'gemma2:2b' })).resolves.toBeUndefined();
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }).contextTokens).toBe(32768);
   });
 });

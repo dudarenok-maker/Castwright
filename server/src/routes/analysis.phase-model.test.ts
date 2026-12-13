@@ -1713,3 +1713,133 @@ describe('combineAnalysisEngines (#3084 wave 3d review pass 4, L)', () => {
     expect(combineAnalysisEngines([...engines])).toBe(expected);
   });
 });
+
+/* #5801 step 4 — the served context is learned BEFORE the first stage-1 section of a run is sized. The spy
+   analyzer is a local gemma2:2b whose /api/show (mocked) answers 8192, or fails. */
+describe('the first stage-1 section is sized from the served window (#5801)', () => {
+  const MODEL = 'gemma2:2b';
+  const paragraph = 'The lamp guttered and the room went quiet. '.repeat(20);
+  const body = Array.from({ length: 80 }, () => paragraph).join('\n\n'); // ~70k chars: splits at either budget
+  const stage1Bodies: number[] = [];
+  const localSelection = (): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase0Analyzer(),
+      async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+        stage1Bodies.push(call.inputBody?.length ?? -1);
+        return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+      },
+    },
+    engine: 'local',
+    model: MODEL,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const stubShow = (answer: 'ok' | 'fail') => {
+    const showCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        showCalls.push(String(url));
+        if (!String(url).endsWith('/api/show')) throw new Error(`unmocked fetch ${url}`);
+        return answer === 'ok'
+          ? new Response(JSON.stringify({ model_info: { 'gemma2.context_length': 8192 } }), { status: 200 })
+          : new Response('down', { status: 500 });
+      }),
+    );
+    return showCalls;
+  };
+  const seed = async (manuscriptId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Served', wordCount: 1, byteSize: body.length, uploadedAt: new Date().toISOString(),
+      sourceText: body,
+      chapterHints: [{ id: 1, title: 'One', body }] as unknown as ChapterHint[],
+    });
+    return (await import('../store/manuscripts.js')).getManuscript(manuscriptId) as never;
+  };
+  const cleanup = async (manuscriptId: string, origRetries: string | undefined) => {
+    removeManuscript(manuscriptId);
+    await clearAnalysisCache(manuscriptId);
+    process.env.STAGE2_COVERAGE_RETRIES = origRetries;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    _resetUserSettingsCache();
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+  };
+  const setup = async () => {
+    const { _resetOllamaNativeContextForTest } = await import('../analyzer/ollama-native-context.js');
+    _resetOllamaNativeContextForTest();
+    stage1Bodies.length = 0;
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000, 'analyzer.ollama.numCtx': 32_768 } });
+    const origRetries = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    return origRetries;
+  };
+  const todayBudget = () => resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+
+  it('main job: show 8192 → the FIRST section is within the clamped budget, not today\'s', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-main-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, localSelection(), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const clamped = resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage1Bodies[0]).toBeGreaterThan(0);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('main job: show fails → the first section is sized at today\'s budget and the fallback is logged', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    stubShow('fail');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-served-main-fail-${Date.now()}`;
+    const record = await seed(manuscriptId);
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, localSelection(), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      expect(stage1Bodies[0]).toBeGreaterThan(2384);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(today);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('falling back to the configured num_ctx'))).toBe(true);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+
+  it('subset job: show 8192 → the first section is within the clamped budget', async () => {
+    const origRetries = await setup();
+    const today = todayBudget();
+    const showCalls = stubShow('ok');
+    const manuscriptId = `test-served-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [{ id: 1, title: 'One' }],
+      },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, localSelection(), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const clamped = resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: MODEL }), body, []);
+      expect(showCalls.length).toBeGreaterThan(0);
+      expect(clamped).toBeLessThan(today);
+      expect(stage1Bodies[0]).toBeGreaterThan(0);
+      expect(stage1Bodies[0]).toBeLessThanOrEqual(clamped);
+    } finally {
+      await cleanup(manuscriptId, origRetries);
+    }
+  }, 60_000);
+});

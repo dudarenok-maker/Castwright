@@ -24,7 +24,8 @@ import { resolveMaxInputTokensPerRequest } from './token-budget.js';
 import { endpointModelId, parseEndpointModelId, type AnalysisEngine } from './model-id.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { getEndpointServedLimits } from './catalog/endpoint-served-limits.js';
-import { servedNumCtx } from './ollama-native-context.js';
+import { servedNumCtx, warmOllamaNativeContext } from './ollama-native-context.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { payloadOutputCap, resolveExtraParamsSetting } from './runner/extra-params.js';
 
 export interface EngineCapacity {
@@ -111,6 +112,13 @@ export function resolveCapacity(sel: { engine: AnalysisEngine; model: string; en
       : resolveExtraParamsSetting(getCachedUserSettings(), { engine: sel.engine });
   const cap = payloadOutputCap(sel.engine === 'local' ? 'ollama' : sel.engine, payload);
   return cap === undefined ? capacity : { ...capacity, maxOutputTokens: cap };
+}
+
+/** #5801 — learn the served context of a local model BEFORE its first section is sized. resolveCapacity stays
+    synchronous; the routes await this ahead of each sizing site. A no-op for every non-local engine; never rejects. */
+export async function warmCapacityFor(sel: { engine: AnalysisEngine; model: string }, signal?: AbortSignal): Promise<void> {
+  if (sel.engine !== 'local') return;
+  await warmOllamaNativeContext(getResolvedOllamaUrl(), sel.model, { signal });
 }
 
 /** The maxOutputTokens a Gemini request sends (spec §7). 0 (the default) is

@@ -33,6 +33,14 @@ const AUTHOR = 'Test Author';
 const SERIES = 'Test Series';
 const BOOK = 'Test Book';
 
+/* #5801 — a spy over the real warmCapacityFor: the route's warm is observed, and its behaviour is the real one. */
+const { warmSpy } = vi.hoisted(() => ({ warmSpy: vi.fn() }));
+vi.mock('../analyzer/capacity.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../analyzer/capacity.js')>();
+  warmSpy.mockImplementation(actual.warmCapacityFor);
+  return { ...actual, warmCapacityFor: warmSpy };
+});
+
 let workspaceRoot: string;
 let app: Express;
 let bookId: string;
@@ -2571,3 +2579,59 @@ describe('POST /api/books/:bookId/script-review — unset book language (Task 6 
   });
 });
 
+
+/* #5801 step 4 — the pass awaits warmCapacityFor (learns the served context) before it sizes a chapter's chunks. */
+describe('script-review learns the served context before sizing (#5801)', () => {
+  const stubShow = () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      if (!String(url).endsWith('/api/show')) throw new Error('daemon not mocked');
+      return new Response(JSON.stringify({ model_info: { 'arch.context_length': 8192 } }), { status: 200 });
+    });
+    const shows = () => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/show'));
+    vi.stubGlobal('fetch', fetchMock);
+    return { fetchMock, shows };
+  };
+  beforeEach(async () => {
+    warmSpy.mockClear();
+    (await import('../analyzer/ollama-native-context.js'))._resetOllamaNativeContextForTest();
+    /* An earlier test can leave a one-shot selection queued; start from the plain selection. */
+    selectAnalyzerForPhaseMock.mockReset();
+    selectAnalyzerForPhaseMock.mockImplementation(() => ({
+      analyzer: {
+        runStage1: () => Promise.reject(new Error('not used')),
+        runStage1Chapter: () => Promise.reject(new Error('not used')),
+        runStage2Chapter: () => Promise.reject(new Error('not used')),
+        runEmotionChapter: () => Promise.reject(new Error('not used')),
+        runScriptReviewChapter: (m: string, c: number, p: string, call: unknown) => runReview(m, c, p, call),
+        runStage3Chapter: () => Promise.reject(new Error('not used')),
+        runAttributionEscalation: () => Promise.resolve(null),
+      } as Analyzer,
+      engine: engineState.engine,
+      model: 'test-model',
+      fallbackModel: null,
+      fallbackEngine: null,
+    }));
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  it('a local selection: warms with the active local selection, asking /api/show once', async () => {
+    const { shows } = stubShow();
+    engineState.engine = 'local';
+    writeBook(SENTENCES);
+    runReview.mockResolvedValue({ ops: [] });
+    await request(app).post(`/api/books/${bookId}/script-review`).send({});
+    expect(warmSpy).toHaveBeenCalled();
+    expect(warmSpy.mock.calls[0][0]).toEqual({ engine: 'local', model: 'test-model' });
+    expect(shows()).toHaveLength(1);
+  });
+
+  it('a gemini selection: no /api/show request is made', async () => {
+    const { shows } = stubShow();
+    engineState.engine = 'gemini';
+    writeBook(SENTENCES);
+    runReview.mockResolvedValue({ ops: [] });
+    await request(app).post(`/api/books/${bookId}/script-review`).send({});
+    expect(warmSpy.mock.calls.every((c) => c[0].engine === 'gemini')).toBe(true);
+    expect(shows()).toHaveLength(0);
+  });
+});
