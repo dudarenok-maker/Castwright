@@ -282,6 +282,10 @@ test.describe('everything anchored to the bar clears its top edge', () => {
   for (const width of [390, 768]) {
     test(`toast, footer and reassign bar end above the player at ${width}px`, async ({ page }) => {
       test.setTimeout(60_000);
+      const consoleErrors: string[] = [];
+      page.on('console', (m) => {
+        if (m.type() === 'error') consoleErrors.push(m.text());
+      });
       await openPlayer(page, width);
       const barTop = () =>
         page.evaluate(
@@ -298,7 +302,15 @@ test.describe('everything anchored to the bar clears its top edge', () => {
           .__store__;
         store.dispatch({
           type: 'notifications/pushToast',
-          payload: { kind: 'info', message: 'Layout probe toast', dedupeKey: 'probe-5804' },
+          // A raw action skips pushToast's `prepare`, which is what mints `id` and
+          // `createdAt` — without them ToastStack renders an undefined React key.
+          payload: {
+            id: 'probe-5804-id',
+            createdAt: Date.now(),
+            kind: 'info',
+            message: 'Layout probe toast',
+            dedupeKey: 'probe-5804',
+          },
         });
       });
       const toast = page.getByText('Layout probe toast');
@@ -351,6 +363,12 @@ test.describe('everything anchored to the bar clears its top edge', () => {
         reassignBottom,
         `${width}px: reassign bar bottom must be above the player top`,
       ).toBeLessThanOrEqual((await barTop()) + TOL);
+
+      // The probe toast must be a realistic one: no React key warning from the stack.
+      expect(
+        consoleErrors.filter((e) => e.includes('unique "key" prop')),
+        `${width}px: toast stack logged a React key warning`,
+      ).toEqual([]);
     });
   }
 });
