@@ -135,7 +135,7 @@ async function runCase(c: Case) {
     castor: {
       characterId: 'castor', centroid: unitVec(), cleanMean: 0.7, pSevere: 0.45, pBand: 0.6, referenceKind: c.rowKind,
       ...(c.rowKind === 'audition'
-        ? { bandMethod: 'synthetic-sigma', auditionAnchorModelKey: 'none', auditionVoice: { voiceName: 'qwen-b', modelKey: c.rowTier } }
+        ? { bandMethod: 'synthetic-sigma', auditionAnchorModelKey: 'none', auditionVoice: { voiceName: 'qwen-b', modelKey: c.rowTier, language: 'en', cloned: false } } // scoreBook records the book language + cloned flag (#5766)
         : { inBookVoiceName: 'qwen-b', ...(c.rowTier ? { inBookModelKey: c.rowTier } : {}) }),
     },
   }));

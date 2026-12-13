@@ -21,6 +21,26 @@ const inBook = (inBookVoiceName?: string, inBookModelKey?: string): CharacterCen
 const T06 = 'qwen3-tts-0.6b';
 const T17 = 'qwen3-tts-1.7b';
 
+describe('auditionCentroidUsableForCurrent wire identity (#5766)', () => {
+  const rec = (cloned?: boolean, language?: string): CharacterCentroid => ({
+    ...audition('v', T06),
+    auditionVoice: { voiceName: 'v', modelKey: T06, ...(language != null ? { language } : {}), ...(cloned != null ? { cloned } : {}) },
+  });
+  it('keeps a row whose cloned flag and language equal the current wire identity', () => {
+    expect(auditionCentroidUsableForCurrent(rec(true, 'ru'), 'v', T06, { cloned: true, language: 'ru' })).toBe(true);
+  });
+  it('drops a row recorded cloned:false when the voice is now cloned', () => {
+    expect(auditionCentroidUsableForCurrent(rec(false, 'ru'), 'v', T06, { cloned: true, language: 'ru' })).toBe(false);
+  });
+  it('drops a row recorded in another language, or with none', () => {
+    expect(auditionCentroidUsableForCurrent(rec(true, 'en'), 'v', T06, { cloned: true, language: 'ru' })).toBe(false);
+    expect(auditionCentroidUsableForCurrent(rec(true), 'v', T06, { cloned: true, language: 'ru' })).toBe(false);
+  });
+  it('compares nothing extra when no wire identity is passed', () => {
+    expect(auditionCentroidUsableForCurrent(rec(false, 'en'), 'v', T06)).toBe(true);
+  });
+});
+
 describe('auditionCentroidUsableForCurrent (#3518 tier rule)', () => {
   it('A1: audition row matching voice and model key is usable', () => {
     expect(auditionCentroidUsableForCurrent(audition('v', T06), 'v', T06)).toBe(true);
