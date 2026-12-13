@@ -681,8 +681,11 @@ export function MiniPlayer({
             3-row phone grid (the right-hand group is `contents` so its
             controls join it; Close gets a 44 px target). From `sm` to
             `xl` it is a 3-column grid with an 8 px row gap; `xl:` drops
-            the row gap to 0 and keeps the 20 px column gap. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 xl:gap-y-0">
+            the row gap to 0 and keeps the 20 px column gap. On a coarse pointer
+            the 44 px controls widen the right-hand column, so at `xl:` the
+            blank spacer column shrinks (1fr, not 2fr) to keep the scrubber
+            column wide enough for its labels. */}
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 xl:gap-y-0">
           <div className="flex items-center gap-3 min-w-0 max-sm:order-4">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
@@ -824,7 +827,7 @@ export function MiniPlayer({
                 data-testid="mini-player-speed-toggle"
                 aria-expanded={speedMenuOpen}
                 aria-haspopup="menu"
-                className="px-2.5 py-1 rounded-full hover:bg-canvas/10 text-[11px] tabular-nums font-semibold text-canvas/80"
+                className="px-2.5 py-1 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-[11px] tabular-nums font-semibold text-canvas/80"
               >
                 {formatRate(playbackRate)}
               </button>
@@ -860,7 +863,7 @@ export function MiniPlayer({
                   onClick={() => jumpToIssue(-1)}
                   aria-label="Previous issue"
                   title={`Previous issue · ${issueSummary}`}
-                  className="hidden md:grid place-items-center p-2 rounded-full hover:bg-canvas/10 text-amber-300"
+                  className="hidden md:grid place-items-center p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-amber-300"
                 >
                   <span aria-hidden>‹⚠</span>
                 </button>
@@ -885,7 +888,7 @@ export function MiniPlayer({
               aria-label="Add marker (M)"
               data-testid="mini-player-add-marker"
               title="Add marker (M)"
-              className="p-2 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center"
+              className="p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center"
             >
               <IconBook className="w-4 h-4" />
             </button>
@@ -905,7 +908,7 @@ export function MiniPlayer({
                 aria-expanded={sleepMenuOpen}
                 aria-haspopup="menu"
                 title="Sleep timer"
-                className="p-2 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center"
+                className="p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center"
               >
                 <IconClock className="w-4 h-4" />
               </button>
@@ -990,7 +993,7 @@ export function MiniPlayer({
                 aria-expanded={volumeMenuOpen}
                 aria-haspopup="menu"
                 title={`Volume ${Math.round(playerVolume * 100)}%`}
-                className={`p-2 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center min-h-[44px] fine-pointer:min-h-0 ${
+                className={`p-2 rounded-full hover:bg-canvas/10 hidden md:grid place-items-center min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 ${
                   playerVolume === 0 ? 'text-canvas/40' : 'text-canvas/80'
                 }`}
               >
@@ -1239,7 +1242,7 @@ function MarkerDraftForm({ chapterId, sec, onCommit, onCancel }: MarkerDraftForm
       <button
         type="submit"
         data-testid="mini-player-marker-save"
-        className="px-3 py-1 rounded-full bg-canvas text-ink text-xs font-semibold hover:bg-white"
+        className="px-3 py-1 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full bg-canvas text-ink text-xs font-semibold hover:bg-white"
       >
         Save
       </button>
@@ -1247,7 +1250,7 @@ function MarkerDraftForm({ chapterId, sec, onCommit, onCancel }: MarkerDraftForm
         type="button"
         onClick={onCancel}
         data-testid="mini-player-marker-cancel"
-        className="px-3 py-1 rounded-full text-canvas/60 text-xs hover:text-canvas"
+        className="px-3 py-1 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full text-canvas/60 text-xs hover:text-canvas"
       >
         Cancel
       </button>

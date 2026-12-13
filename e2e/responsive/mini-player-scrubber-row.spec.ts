@@ -354,3 +354,45 @@ test.describe('everything anchored to the bar clears its top edge', () => {
     });
   }
 });
+
+/* #5804 review — CLAUDE.md's touch-target rule: every bar control is at least
+   44x44 on a coarse pointer, at every acceptance width (the bar's own controls
+   were 25-41 px: speed pill, previous issue, add marker, sleep timer, volume). */
+test.describe('every bar control is a 44px touch target on a coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [...WIDTHS, 1280]) {
+    test(`all visible bar buttons are >= 44x44 at ${width}px`, async ({ page }) => {
+      test.setTimeout(45_000);
+      await openPlayer(page, width);
+      const coarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(coarse, `${width}px: pointer must be coarse for the 44px floor to apply`).toBe(true);
+      // Open the marker form too so its Save / Cancel buttons are measured.
+      await page.keyboard.press('m');
+      await expect(page.getByTestId('mini-player-marker-form')).toBeVisible();
+      const small = await page.evaluate(() => {
+        const root = document
+          .querySelector('[data-testid="mini-player-scrubber"]')!
+          .closest<HTMLElement>('.fixed')!;
+        return Array.from(root.querySelectorAll<HTMLElement>('button'))
+          .map((b, i) => ({ b, i, r: b.getBoundingClientRect() }))
+          .filter(({ r }) => r.width > 0 && r.height > 0)
+          .filter(({ r }) => r.width < 44 - 0.5 || r.height < 44 - 0.5)
+          .map(
+            ({ b, i, r }) =>
+              `${b.getAttribute('data-testid') ?? b.getAttribute('aria-label') ?? `button#${i}`} ${r.width.toFixed(0)}x${r.height.toFixed(0)}`,
+          );
+      });
+      expect(small, `${width}px: bar controls under 44x44 on a coarse pointer`).toEqual([]);
+    });
+  }
+});
+
+/* The 44 px floor is touch-only: with a mouse the controls keep their compact size. */
+test('mini-player speed pill stays compact with a fine pointer at 1024px', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'fine pointer only in the desktop project');
+  test.setTimeout(45_000);
+  await openPlayer(page, 1024);
+  const r = (await page.getByTestId('mini-player-speed-toggle').boundingBox())!;
+  expect(r.height, 'speed pill height with a mouse').toBeLessThan(44);
+});

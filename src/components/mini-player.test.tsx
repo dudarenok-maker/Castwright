@@ -1336,6 +1336,37 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('gives every other bar control a 44 px touch floor that a mouse drops', async () => {
+    getChapterAudioFn.mockResolvedValue({
+      url: 'blob:x', durationSec: 30, sampleRate: 44100, peaks: Array(240).fill(0.5),
+      segments: [{ start: 10, end: 12, characterId: 'n', sentenceId: 1, suspect: true, reasons: ['Long sentence'] }],
+    } as never);
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    await screen.findByLabelText(/Next issue/);
+    fireEvent.click(screen.getByTestId('mini-player-add-marker'));
+    const controls = [
+      screen.getByTestId('mini-player-speed-toggle'),
+      screen.getByLabelText(/Previous issue/),
+      screen.getByTestId('mini-player-add-marker'),
+      screen.getByTestId('mini-player-sleep-toggle'),
+      screen.getByTestId('mini-player-volume-toggle'),
+      screen.getByTestId('mini-player-marker-save'),
+      screen.getByTestId('mini-player-marker-cancel'),
+    ];
+    for (const el of controls) {
+      for (const c of ['min-w-[44px]', 'min-h-[44px]', 'fine-pointer:min-w-0', 'fine-pointer:min-h-0']) {
+        expect(el, `${el.getAttribute('aria-label') ?? el.getAttribute('data-testid')} ${c}`).toHaveClass(c);
+      }
+    }
+  });
+
+  it('narrows the xl spacer column on coarse pointers so 44 px controls keep the scrubber labels inside', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const grid = screen.getByTestId('mini-player-close').parentElement!.parentElement as HTMLElement;
+    expect(grid).toHaveClass('xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto]');
+    expect(grid).toHaveClass('xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto]');
+  });
+
   it('lifts the right-hand group into the phone grid with contents below sm', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const right = screen.getByTestId('mini-player-close').parentElement as HTMLElement;
