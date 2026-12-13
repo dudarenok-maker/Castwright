@@ -27,7 +27,9 @@
    4. Engine resolution is `character.ttsEngine ?? engineForModelKey(ui.ttsModelKey)`
       — the SAME two-tier resolution `resolveCharacterEngine`
       (server/src/tts/per-character-engine.ts:22-27) uses, reading the same
-      session value the generation POST will carry. Must not fork it.
+      session value the generation POST will carry. Must not fork it. On a
+      non-English book the render then applies `nonEnglishEngineFor`
+      (generation.ts:1423); `resolveEngine` mirrors that (#5766).
    5. The entry condition is `characterHasClonedSlot(character)` (engine-
       agnostic — routing is what the check evaluates, never what gates it)
       PLUS the legacy bare-uuid shape below (#1891) — omitting the legacy
@@ -46,12 +48,13 @@ import {
   hasClonedProvenance,
   manifestSlotFor,
   isCloneEngine,
+  nonEnglishEngineFor,
   CLONE_ENGINE_LIST,
   type CloneEngine,
 } from '../../server/src/tts/clone-engines';
 import { engineForModelKey } from '../lib/tts-models';
 import type { RootState } from './index';
-import type { Character, TtsEngine } from '../lib/types';
+import type { Character, LibraryBook, TtsEngine } from '../lib/types';
 import type { VoiceLibraryEntry } from './voice-library-slice';
 
 export interface CloneCharacterVerdict {
@@ -83,6 +86,38 @@ function isLegacyBareQwenSlot(character: Character): boolean {
   );
 }
 
+/** #5766 — a qwen slot labelled something other than `cloned` (a `designed`
+    copy saved from a clone before #4954) that points at a library entry. The
+    server relabels it in memory when its entry is a clone
+    (`markLinkedCloneSlots`); until the library is loaded the client cannot
+    tell, so this is the cheap "worth fetching the library" test. */
+function hasLinkableQwenSlot(character: Character): boolean {
+  const qwenSlot = character.overrideTtsVoices?.qwen;
+  return (
+    typeof qwenSlot?.libraryUuid === 'string' &&
+    qwenSlot.libraryUuid.length > 0 &&
+    qwenSlot.provenance !== undefined &&
+    qwenSlot.provenance !== 'cloned'
+  );
+}
+
+/** #5766 — mirrors the server's `markLinkedCloneSlots`
+    (server/src/tts/mark-linked-clone-slots.ts): a linked copy of a cloned
+    library voice is treated as cloned. Returns the character with its qwen
+    slot relabelled `cloned` when its library entry is a clone (a copy — the
+    store's character is never mutated), else the same object. A missing entry
+    leaves the slot untouched, exactly like the server. */
+function withLinkedCloneSlot(character: Character, entries: readonly VoiceLibraryEntry[]): Character {
+  if (!hasLinkableQwenSlot(character)) return character;
+  const qwenSlot = character.overrideTtsVoices!.qwen!;
+  const entry = entries.find((e) => e.voiceUuid === qwenSlot.libraryUuid);
+  if (entry?.provenance !== 'cloned') return character;
+  return {
+    ...character,
+    overrideTtsVoices: { ...character.overrideTtsVoices, qwen: { ...qwenSlot, provenance: 'cloned' } },
+  };
+}
+
 /** Decision 5 entry condition — trap 5 above. */
 export function characterNeedsCloneCheck(character: Character): boolean {
   return characterHasClonedSlot(character) || isLegacyBareQwenSlot(character);
@@ -93,8 +128,20 @@ export function characterNeedsCloneCheck(character: Character): boolean {
 function resolveEngine(
   character: Character,
   ttsModelKey: Parameters<typeof engineForModelKey>[0],
+  book: Pick<LibraryBook, 'language' | 'eligibleTtsEngines'> | undefined,
 ): TtsEngine {
-  return character.ttsEngine ?? engineForModelKey(ttsModelKey);
+  const runEngine = engineForModelKey(ttsModelKey);
+  /* A non-English book sends EVERY character through `nonEnglishEngineFor`
+     (generation.ts:1423) before the render, so a character with no eligible
+     `ttsEngine` lands on the engine holding its cloned slot, not the session
+     default. Mirror it with the eligibility the server already computed for
+     the book (`eligibleTtsEngines`). Without the book's language or its
+     eligibility (library not loaded) fall back to the plain resolution. */
+  const primary = (book?.language ?? 'en').trim().toLowerCase().split('-')[0];
+  if (primary && primary !== 'en' && book?.eligibleTtsEngines) {
+    return nonEnglishEngineFor(character, book.eligibleTtsEngines, runEngine);
+  }
+  return character.ttsEngine ?? runEngine;
 }
 
 /** For a character with a REAL cloned slot (`characterHasClonedSlot` true),
@@ -227,13 +274,14 @@ export const selectCloneReadinessVerdicts = createSelector(
     (state: RootState) => state.ui.ttsModelKey,
     (state: RootState) => state.cast.characters,
     (state: RootState) => state.voiceLibrary.entries,
-    (_state: RootState, bookId: string) => bookId,
+    (state: RootState, bookId: string) => state.library?.books?.find((b) => b.bookId === bookId),
   ],
-  (ttsModelKey, characters, entries): CloneCharacterVerdict[] => {
+  (ttsModelKey, characters, entries, book): CloneCharacterVerdict[] => {
     const verdicts: CloneCharacterVerdict[] = [];
-    for (const character of characters) {
+    for (const original of characters) {
+      const character = withLinkedCloneSlot(original, entries);
       if (!characterNeedsCloneCheck(character)) continue;
-      const engine = resolveEngine(character, ttsModelKey);
+      const engine = resolveEngine(character, ttsModelKey, book);
       const input = buildInput(character, engine, entries);
       if (!input) continue;
       const reason = cloneReadiness(input);
@@ -259,5 +307,5 @@ export function selectCloneReadinessGateShouldFire(state: RootState, bookId: str
     it's even worth dispatching `fetchVoiceLibrary` — a plain (no cloned/
     legacy characters at all) cast has nothing this check could ever flag. */
 export function castNeedsCloneCheck(characters: readonly Character[]): boolean {
-  return characters.some(characterNeedsCloneCheck);
+  return characters.some((c) => characterNeedsCloneCheck(c) || hasLinkableQwenSlot(c));
 }

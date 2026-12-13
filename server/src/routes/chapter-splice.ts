@@ -42,6 +42,7 @@ import { decodeAudioToPcm } from '../tts/mp3.js';
 import { pcmDurationSec } from '../tts/pcm.js';
 import { applyGainToPcm } from '../tts/gain-pcm.js';
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import { synthesiseChapter, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
@@ -267,6 +268,7 @@ chapterSpliceRouter.post(
     const cast = await readJson<{ characters: CastCharacter[] }>(castJsonPath(bookDir));
     if (!cast?.characters?.length) return fail('Cast not confirmed yet — open the cast view first.');
     cast.characters = await hydrateCastReusedVoices(cast.characters);
+    await markLinkedCloneSlots(cast.characters); // #5766
 
     /* #2040 — resolve a sentence group's characterId through the book's
        retired-id history before treating it as orphaned, and honour a "not
