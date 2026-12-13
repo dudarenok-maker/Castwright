@@ -839,7 +839,7 @@ Describe 'start-app.ps1 waits on the resolved ports (#5785)' {
 Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
     BeforeAll {
         function Invoke-StartAppScratch {
-            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{})
+            param([string]$ServerEnv, [hashtable]$RootFiles = @{}, [hashtable]$ProcessEnv = @{}, [string[]]$CertFiles = @())
             $root = Join-Path ([IO.Path]::GetTempPath()) ("start-app-mismatch-" + [guid]::NewGuid().ToString('N'))
             $saved = @{}
             try {
@@ -850,7 +850,11 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
                 Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
                 [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv)
                 foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($cf in $CertFiles) {
+                    New-Item -ItemType Directory -Path (Join-Path $root '.run\certs') -Force | Out-Null
+                    [System.IO.File]::WriteAllText((Join-Path $root ".run\certs\$cf"), '')
+                }
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR', 'NODE_ENV') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
@@ -885,7 +889,7 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
     }
 
     It 'fails the LAN twin: LAN_HTTPS_PORT moved, the proxy still targets 8443' {
-        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n"
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match '\[FAIL\]'
         $r.Output | Should -Match ':8443'
@@ -928,6 +932,171 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match "reads VITE_API_PORT=''"
     }
+
+    It 'counts a trailing comment on LAN_HTTPS=1 as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv ('LAN_HTTPS=1 # phone' + "`r`nLAN_HTTPS_PORT=8453`r`n") -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'counts an export prefix and quotes on LAN_HTTPS as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "export LAN_HTTPS='1'`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'counts a process-environment LAN_HTTPS=1 with no file entry as LAN mode (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS_PORT=8453`r`n" -ProcessEnv @{ LAN_HTTPS = '1' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '\[FAIL\]'
+        $r.Output | Should -Match ':8443'
+        $r.Output | Should -Match ':8453'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'lets a process-environment LAN_HTTPS=0 beat the file (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nLAN_HTTPS_PORT=8453`r`n" -ProcessEnv @{ LAN_HTTPS = '0' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'does not treat LAN_HTTPS=10 as LAN mode: only the exact value 1 counts (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=10`r`nLAN_HTTPS_PORT=8453`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'serves HTTP on PORT and passes the gate when LAN is requested but no certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Match ':8140'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match 'VITE_HTTPS=1 \(from'
+        $r.Output | Should -Not -Match '\[LAN\]'
+        $r.Output | Should -Not -Match '\[READY\]'
+    }
+
+    It 'warns naming :8080 and skips the LAN banner on default ports with no certs (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`n"
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*:8080'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'treats a process-environment LAN request with no certs as plain HTTP (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -ProcessEnv @{ LAN_HTTPS = '1' }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'needs BOTH cert files: the cert alone is not enough (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -CertFiles 'lan-cert.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'needs BOTH cert files: the key alone is not enough (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -CertFiles 'lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+    }
+
+    It 'turns LAN on with no warning when both certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[LAN\]'
+        $r.Output | Should -Match 'server HTTPS :8443'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match 'install:cert-mobile'
+    }
+
+    It 'prints no warning when LAN was not requested and there are no certs (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+    }
+
+    It 'prints no warning and no LAN banner when LAN was not requested but certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'finds the certs under APP_RUN_DIR, not only <repo>\.run (plan 250 invariant 4, #5806)' {
+        $runDir = Join-Path ([IO.Path]::GetTempPath()) ("start-app-runroot-" + [guid]::NewGuid().ToString('N'))
+        try {
+            New-Item -ItemType Directory -Path (Join-Path $runDir 'certs') -Force | Out-Null
+            foreach ($cf in 'lan-cert.pem', 'lan-key.pem') { [System.IO.File]::WriteAllText((Join-Path $runDir "certs\$cf"), '') }
+            $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=1`r`n" -ProcessEnv @{ APP_RUN_DIR = $runDir }
+            $r.Output | Should -Match 'ffmpeg not found on PATH'
+            $r.Output | Should -Match '\[LAN\]'
+            $r.Output | Should -Match 'server HTTPS :8443'
+            $r.Output | Should -Not -Match '\[WARN\]'
+        } finally {
+            Remove-Item -Recurse -Force $runDir -ErrorAction SilentlyContinue
+        }
+    }
+
+    # The server's isLanHttpsEnabled() reads an UNSET LAN_HTTPS as NODE_ENV === 'production'.
+    It 'counts NODE_ENV=production with LAN_HTTPS unset as LAN when both certs exist (shell, #5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -ProcessEnv @{ NODE_ENV = 'production' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[LAN\]'
+        $r.Output | Should -Match 'server HTTPS :8443'
+        $r.Output | Should -Not -Match '\[WARN\]'
+    }
+
+    It 'counts NODE_ENV=production in server/.env with LAN_HTTPS unset as LAN when both certs exist (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "NODE_ENV=production`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[LAN\]'
+        $r.Output | Should -Match 'server HTTPS :8443'
+        $r.Output | Should -Not -Match '\[WARN\]'
+    }
+
+    It 'falls back to HTTP with the WARN for NODE_ENV=production, LAN_HTTPS unset and no certs (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -ProcessEnv @{ NODE_ENV = 'production' }
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
+        $r.Output | Should -Not -Match 'proxy would target'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'lets an explicit LAN_HTTPS=0 beat NODE_ENV=production (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "LAN_HTTPS=0`r`nPORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -ProcessEnv @{ NODE_ENV = 'production' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    It 'does not treat NODE_ENV=development as LAN when LAN_HTTPS is unset (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "PORT=8140`r`n" -RootFiles @{ '.env.local' = "VITE_API_PORT=8140`r`n" } -ProcessEnv @{ NODE_ENV = 'development' } -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
+
+    # The server compares NODE_ENV === 'production' case-sensitively; PowerShell's -eq does not.
+    It 'does not treat NODE_ENV=Production (wrong case) as LAN when LAN_HTTPS is unset (#5806)' {
+        $r = Invoke-StartAppScratch -ServerEnv "NODE_ENV=Production`r`n" -CertFiles 'lan-cert.pem','lan-key.pem'
+        $r.Output | Should -Match 'ffmpeg not found on PATH'
+        $r.Output | Should -Not -Match '\[WARN\]'
+        $r.Output | Should -Not -Match '\[LAN\]'
+    }
 }
 
 # The PROCEED side. Every refusal above would also be produced by a gate that
@@ -950,7 +1119,7 @@ Describe 'start-app.ps1 gets past the port gate for a matching setup (#5785)' {
                 Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"version":"0.0.0"}'
                 if ($ServerEnv) { [System.IO.File]::WriteAllText((Join-Path $root 'server\.env'), $ServerEnv) }
                 foreach ($f in $RootFiles.Keys) { [System.IO.File]::WriteAllText((Join-Path $root $f), $RootFiles[$f]) }
-                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'VITE_HTTPS', 'APP_RUN_DIR') {
+                foreach ($k in 'PORT', 'VITE_PORT', 'VITE_API_PORT', 'LAN_HTTPS_PORT', 'LAN_HTTPS', 'VITE_HTTPS', 'APP_RUN_DIR', 'NODE_ENV') {
                     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
                     [Environment]::SetEnvironmentVariable($k, $null)
                 }
@@ -1060,6 +1229,33 @@ Describe 'start-app.ps1 / stop-app.ps1 source pins (#5785 pass 2)' {
     It 'stop-app reads Vite''s whole env-file chain, not .env.local alone' {
         $script:stopSrc | Should -Match '\$viteEnvFiles\s*=\s*Get-ViteEnvFiles\b'
         $script:stopSrc | Should -Not -Match '\$viteEnvFiles\s*=\s*Join-Path'
+    }
+
+    It 'detects LAN_HTTPS through the shared env reader, not a file-only Select-String (#5806)' {
+        $script:startSrc | Should -Match "Get-ConfiguredEnvEntry\s+-Key\s+'LAN_HTTPS'"
+        $script:startSrc | Should -Not -Match "Select-String[^\r\n]*LAN_HTTPS"
+    }
+
+    It 'makes LAN effective only with both certs, and gates every LAN effect on it (#5806)' {
+        $script:startSrc | Should -Match '\$lanHttps\s*=\s*\$lanRequested\s+-and\s+\$certsPresent'
+        [regex]::Matches($script:startSrc, '\$env:VITE_HTTPS\s*=').Count | Should -Be 1
+        $m = [regex]::Match($script:startSrc, 'if \(\$lanHttps\) \{(?<between>[^}]*?)\$env:VITE_HTTPS\s*=')
+        $m.Success | Should -BeTrue
+        $m.Groups['between'].Value | Should -Not -Match '\}'
+        $m.Groups['between'].Value | Should -Not -Match 'if\s*\('
+        $script:startSrc | Should -Match '\$frontendArgs\s*=\s*if \(\$lanHttps\)'
+        $script:startSrc | Should -Not -Match '\$frontendArgs\s*=\s*if \(\$lanRequested\)'
+        # The READY scheme and the already-running server's health probe follow the EFFECTIVE flag.
+        $script:startSrc | Should -Match '\$readyProto\s*=\s*if \(\$lanHttps\)'
+        $script:startSrc | Should -Match 'Get-ServedHealth\s+\$svc\.Port\s+\$lanHttps\b'
+        # The request flag feeds only the effective flag and the warning.
+        $script:startSrc | Should -Not -Match '\$readyProto\s*=\s*if \(\$lanRequested\)'
+        $script:startSrc | Should -Not -Match 'Get-ServedHealth\s+\$svc\.Port\s+\$lanRequested'
+    }
+
+    It 'resolves the cert dir from the run dir (APP_RUN_DIR), never a hardcoded .run (#5806)' {
+        $script:startSrc | Should -Match "\`$certDir\s*=\s*Join-Path\s+\`$runDir\s+'certs'"
+        $script:startSrc | Should -Not -Match "\`$certDir\s*=\s*Join-Path\s+\`$repoRoot"
     }
 
     It 'assigns $frontendPort and $serverPort exactly once, from Resolve-AppPorts' {
