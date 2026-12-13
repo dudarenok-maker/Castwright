@@ -684,8 +684,10 @@ export function MiniPlayer({
             the row gap to 0 and keeps the 20 px column gap. On a coarse pointer
             the 44 px controls widen the right-hand column, so at `xl:` the
             blank spacer column shrinks (1fr, not 2fr) to keep the scrubber
-            column wide enough for its labels. */}
-        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 xl:gap-y-0">
+            column wide enough for its labels. From `sm` to `xl` on a coarse
+            pointer the column gap and the transport / right-hand group gaps
+            tighten too, so the chapter title and error line keep their room. */}
+        <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_minmax(0,2fr)_auto_minmax(0,3fr)_auto] xl:coarse-pointer:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,3fr)_auto] items-center gap-2 sm:gap-x-5 sm:coarse-pointer:max-xl:gap-x-3 xl:gap-y-0">
           <div className="flex items-center gap-3 min-w-0 max-sm:order-4">
             <span className="w-11 h-11 rounded-xl bg-gradient-cta shrink-0 grid place-items-center">
               <IconWaveform className="w-4 h-4 text-white/70" />
@@ -703,7 +705,7 @@ export function MiniPlayer({
           {/* #5804 — below sm (phones) the bar is three rows: this transport group
               + Close (row 1), the scrubber (row 2), cover + speed + next-issue
               (row 3). gap-1 keeps 5 x 44 px + Close inside 296 px at 320 px. */}
-          <div className="flex items-center gap-1 sm:gap-2 max-sm:order-1 max-sm:col-span-2">
+          <div className="flex items-center gap-1 sm:gap-2 sm:coarse-pointer:max-xl:gap-1 max-sm:order-1 max-sm:col-span-2">
             <button
               onClick={onPrev}
               disabled={!prevAvailable}
@@ -811,7 +813,7 @@ export function MiniPlayer({
           </div>
           {/* #5804 — `contents` below sm lifts the speed pill, issue buttons and Close
               into the phone grid so they can be placed on rows 1 and 3. */}
-          <div className="contents sm:flex sm:items-center sm:gap-2 sm:relative">
+          <div className="contents sm:flex sm:items-center sm:gap-2 sm:coarse-pointer:max-xl:gap-0.5 sm:relative">
             {/* Plan 53 — playback-speed picker. Click toggles a popover
                 with the six preset rates; the current rate sits in
                 the button label so the user can see it at a glance

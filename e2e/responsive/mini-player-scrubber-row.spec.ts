@@ -471,6 +471,34 @@ test.describe('every bar control is a 44px touch target on a coarse pointer', ()
   }
 });
 
+/* #5804 review pass 2 — the 44 px controls widen the right-hand group on a coarse
+   pointer; at tablet widths that must not squeeze the chapter title and the
+   status / error line under it down to one character ("C...", "A..."). */
+test.describe('chapter title and status line stay readable on a coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [768, 820, 834]) {
+    test(`title and status line are at least 72px wide at ${width}px`, async ({ page }) => {
+      test.setTimeout(45_000);
+      await openPlayer(page, width);
+      const coarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(coarse, `${width}px: pointer must be coarse`).toBe(true);
+      const w = await page.evaluate(() => {
+        const root = document
+          .querySelector('[data-testid="mini-player-scrubber"]')!
+          .closest<HTMLElement>('.fixed')!;
+        const title = Array.from(root.querySelectorAll<HTMLElement>('p')).find((p) =>
+          /^CH \d+ ·/.test(p.textContent ?? ''),
+        )!;
+        const status = title.nextElementSibling as HTMLElement;
+        return { title: title.getBoundingClientRect().width, status: status.getBoundingClientRect().width };
+      });
+      expect(w.title, `${width}px: chapter title width`).toBeGreaterThanOrEqual(72);
+      expect(w.status, `${width}px: status / error line width`).toBeGreaterThanOrEqual(72);
+    });
+  }
+});
+
 /* The 44 px floor is touch-only: with a mouse the controls keep their compact size. */
 test('mini-player speed pill stays compact with a fine pointer at 1024px', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'fine pointer only in the desktop project');
