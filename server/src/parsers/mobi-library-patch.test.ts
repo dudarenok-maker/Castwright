@@ -35,3 +35,14 @@ describe('ensureMobiLibraryTolerant', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('flattenTocAnchors', () => {
+  it('flattens inline markup to its text and leaves a plain anchor untouched', async () => {
+    const { flattenTocAnchors } = await import('./mobi-library-patch.js');
+    const plain = '<p><a filepos="5">The Long Tide</a></p>';
+    expect(flattenTocAnchors(plain)).toBe(plain);
+    expect(flattenTocAnchors('<p><a filepos="5" title="a>b">1. <i>The  Lamp</i>\n<br/>at <b>Dusk</b><!-- x --></a></p>')).toBe(
+      '<p><a filepos="5" title="a>b">1. The Lamp at Dusk</a></p>',
+    );
+  });
+});

@@ -10,12 +10,13 @@ import { buildMinimalMobi } from './minimal-mobi.js';
 export const TOC_MOBI_TITLES_V4 = ['Chapter 1', 'Chapter 2', 'The Lamp at Dusk', 'The Long Tide'];
 export const TOC_MOBI_TITLES_LEGACY = ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'];
 
-export function buildTocMobi(): Buffer {
+/** `anchors` is the inner markup of the two TOC anchors (default: plain text). */
+export function buildTocMobi(anchors: [string, string] = ['The Lamp at Dusk', 'The Long Tide']): Buffer {
   const PB = '<mbp:pagebreak/>';
   const W = '0000000000'; // a 10-digit placeholder, so filling the offsets in does not move anything
   const layout =
     `<html><head><guide><reference type="toc" title="Contents" filepos=${W} /></guide></head><body>Title page text.` +
-    `${PB}<p><a filepos=${W}>The Lamp at Dusk</a></p><p><a filepos=${W}>The Long Tide</a></p>` +
+    `${PB}<p><a filepos=${W}>${anchors[0]}</a></p><p><a filepos=${W}>${anchors[1]}</a></p>` +
     `${PB}<p>Chapter A body.</p>${PB}<p>Chapter B body.</p></body></html>`;
   // offsets of the three pagebreak tags, in order: before the TOC page, before chapter A, before chapter B
   const pbs: number[] = [];

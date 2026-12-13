@@ -21,6 +21,10 @@
    - a TOC anchor with no attributes at all: `parseNavMap` reads
      `a.$.filepos` off `undefined`. It gets an empty attribute bag, which is
      exactly what an anchor carrying only an `href` already gets.
+   - a TOC anchor with inline markup (`1. <i>Title</i>`): the library labels an
+     entry with the anchor's own text nodes only, so the label is truncated or
+     missing. The markup inside each anchor is flattened to its text, in
+     document order, so the label is the whole anchor text (#5734).
 
    Each patch leaves an input the library already accepts as it is: a tag that
    resolved always had a recindex; an anchor that parsed always had attributes;
@@ -244,6 +248,29 @@ export function repairTocFragment(html: string): string | undefined {
   return fixed.tooDeep || strictVerdict(fixed.out) !== 'ok' ? undefined : fixed.out;
 }
 
+/* A TOC anchor and its inner markup: attribute values may hold `>`. */
+const TOC_ANCHOR = /(<a(?=[\s>])(?:"[^"]*"|'[^']*'|[^>"'])*>)([\s\S]*?)<\/a>/gi;
+
+/** Flatten the inline markup inside each TOC anchor to its text, in document
+    order. The library labels an entry with `a._`, the anchor's own text nodes
+    only, so `1. <i>The Lamp</i>` came out as `1.` and `<b>The Lamp</b>` as no
+    label at all. Takes a chunk the library's strict parser already accepts, so
+    every tag is closed and every `<` in text is already `&lt;`. An anchor with
+    no inner markup is left byte-for-byte as it is. */
+export function flattenTocAnchors(html: string): string {
+  return html.replace(TOC_ANCHOR, (whole, open: string, inner: string) => {
+    if (!inner.includes('<')) return whole;
+    const text = inner
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_m, cdata: string) => cdata.replace(/&/g, '&amp;').replace(/</g, '&lt;'))
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return `${open}${text}</a>`;
+  });
+}
+
 let patching: Promise<void> | null = null;
 
 async function applyPatches(scratchDir: string): Promise<void> {
@@ -275,7 +302,7 @@ async function applyPatches(scratchDir: string): Promise<void> {
     const chapter = findTocChapter.call(this, referenceStr);
     if (!chapter) return chapter;
     const text = repairTocFragment(chapter.text);
-    return text === undefined ? undefined : { ...chapter, text };
+    return text === undefined ? undefined : { ...chapter, text: flattenTocAnchors(text) };
   };
   proto.parseNavMap = function (children: TocNode[] | undefined, toc: unknown[]) {
     /* A `<wrapper>` holding only text or comments parses to a string, so it has
