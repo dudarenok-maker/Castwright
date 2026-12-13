@@ -2208,6 +2208,111 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
     }
   }, 60_000);
 
+  /* #5801 pass 4 — at 8192 the 2000-char floor hides the section sizing; at 16384 a dropped prior shows up as a longer
+     section. Both routes size the section from the prior the request carries. */
+  const bigBody = Array.from({ length: 40 }, () => paragraph).join('\n\n'); // ~34k chars
+  const seedBig = async (manuscriptId: string, bookId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: bigBody.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: bigBody + '\n\n' + bigBody,
+      chapterHints: [{ id: 1, title: 'One', body: bigBody }, { id: 2, title: 'Two', body: bigBody }] as unknown as ChapterHint[],
+    });
+    return { ...((await import('../store/manuscripts.js')).getManuscript(manuscriptId) as object), bookId } as never;
+  };
+  const budgets = () => {
+    const capacity = resolveCapacity({ engine: 'local', model });
+    const seriesPrior = dedupSeriesPrior(seriesRecords(40) as never);
+    return {
+      withPrior: resolveStage1ChunkCharBudget(capacity, bigBody, [], 'stage-1', { seriesPrior }),
+      withoutPrior: resolveStage1ChunkCharBudget(capacity, bigBody, []),
+    };
+  };
+
+  it('main job: 16384 and 40 series entries → every section is sized for the prior the request carries', async () => {
+    const orig = await setup();
+    stubShow(16384);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-prior-size-main-${Date.now()}`;
+    const record = await seedBig(manuscriptId, 'book-5801-size-main');
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const job = buildStubJob(manuscriptId);
+    try {
+      await runMainAnalyzerJob(job, record, selectionFor(model), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      const { withPrior, withoutPrior } = budgets();
+      expect(withoutPrior - withPrior).toBeGreaterThan(2000); // the prior is a real part of the request at this window
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(withPrior);
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  it('subset job: 16384 and 40 series entries → every section is sized for the prior the request carries', async () => {
+    const orig = await setup();
+    stubShow(16384);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seriesScanRecords.value = seriesRecords(40);
+    const manuscriptId = `test-prior-size-subset-${Date.now()}`;
+    const record = (await seedBig(manuscriptId, 'book-5801-size-subset')) as unknown as { chapterHints: ChapterHint[] };
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selectionFor(model), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      const { withPrior, withoutPrior } = budgets();
+      expect(withoutPrior - withPrior).toBeGreaterThan(2000);
+      expect(stage1Bodies.length).toBeGreaterThan(0);
+      expect(Math.max(...stage1Bodies)).toBeLessThanOrEqual(withPrior);
+    } finally {
+      seriesScanRecords.value = [];
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
+  /* #5801 pass 4 — the route feeds the trim where the analysed chapter sits: a Retry of chapter 1 keeps the characters
+     chapter 1 introduced, not chapter 2's 70 newcomers. */
+  it('subset job: 8192, a Retry of chapter 1 keeps what chapter 1 introduced over chapter 2’s newcomers', async () => {
+    const orig = await setup();
+    stubShow(8192);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const manuscriptId = `test-recency-subset-${Date.now()}`;
+    const record = (await seed(manuscriptId)) as unknown as { chapterHints: ChapterHint[] };
+    const cast = (tag: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${tag}-${i}`, name: `Firstname Lastname ${tag} ${i}`, role: 'supporting', color: 'unset' }));
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 1: cast('early', 5), 2: cast('late', 70) },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const selection: AnalyzerSelection = {
+      ...selectionFor(model),
+      analyzer: {
+        ...buildSpyPhase0Analyzer(),
+        async runStage1Chapter(m: string, chapterId: number, p: string, call: StageCall): Promise<Stage1ChapterOutput> {
+          prompts.push(p);
+          return buildSpyPhase0Analyzer().runStage1Chapter(m, chapterId, p, call);
+        },
+      },
+    };
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1] } as unknown as AnalysisJob;
+    try {
+      await runSubsetAnalyzerJob(job, record as never, selection, buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      expect(prompts.length).toBeGreaterThan(0);
+      const lateSent = (prompts[0].match(/"id": "late-/g) ?? []).length;
+      expect(lateSent).toBeGreaterThan(0);
+      expect(lateSent).toBeLessThan(70); // trimmed
+      for (let i = 0; i < 5; i += 1) expect(prompts[0]).toContain(`"id": "early-${i}"`);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+  }, 60_000);
+
   it('subset job: 8192, 30 running characters and 40 series entries → the sent prompt carries what the shared budget sizes and fits', async () => {
     const orig = await setup();
     stubShow(8192);
