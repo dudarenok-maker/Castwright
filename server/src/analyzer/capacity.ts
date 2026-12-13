@@ -34,6 +34,11 @@ export interface EngineCapacity {
   maxOutputTokens: number | null;
   /** Request-cap family: the per-request input-token cap budgets are sized to. */
   perRequestInputCap?: number;
+  /** #5801 — set only when the served-window clamp lowered contextTokens below the configured num_ctx
+      (a short-context Ollama tag). Stage-1 sizing then reserves the fixed prompt (stage1-chunk.ts). */
+  clampedFromNative?: true;
+  /** The Ollama tag the clamp applied to; present exactly when clampedFromNative is (for the log line). */
+  clampedModel?: string;
 }
 
 /** Gemini's output cap when the model's limit is unknown (spec §7: "8192 when
@@ -70,7 +75,10 @@ function resolveEndpointCapacity(sel: { model: string; endpoint?: AnalyzerEndpoi
 function resolveEngineCapacity(sel: { engine: AnalysisEngine; model: string; endpoint?: AnalyzerEndpoint }): EngineCapacity {
   if (sel.engine === 'openai') return resolveEndpointCapacity(sel);
   if (sel.engine === 'local') {
-    return TODAY_LOCAL_CAPACITY(servedNumCtx(sel.model, configValue<number>('analyzer.ollama.numCtx')));
+    const configured = configValue<number>('analyzer.ollama.numCtx');
+    const served = servedNumCtx(sel.model, configured);
+    const capacity = TODAY_LOCAL_CAPACITY(served);
+    return served < configured ? { ...capacity, clampedFromNative: true, clampedModel: sel.model } : capacity;
   }
   const cap = resolveMaxInputTokensPerRequest();
   const listed = getCachedGeminiModelInfo(sel.model);

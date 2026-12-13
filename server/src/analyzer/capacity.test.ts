@@ -62,13 +62,21 @@ describe('resolveCapacity — Ollama served window (#5801)', () => {
   it('clamps to a short native context', async () => {
     await warm('gemma2:2b', 8192);
     await warm('phi3:3.8b-mini-4k', 4096);
-    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' })).toEqual({ family: 'context', contextTokens: 8192, maxOutputTokens: null });
+    expect(resolveCapacity({ engine: 'local', model: 'gemma2:2b' })).toEqual({
+      family: 'context',
+      contextTokens: 8192,
+      maxOutputTokens: null,
+      clampedFromNative: true,
+      clampedModel: 'gemma2:2b',
+    });
     expect(resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' }).contextTokens).toBe(4096);
   });
 
   it('never raises num_ctx: a larger native context keeps the configured ceiling; nothing cached keeps it too', async () => {
     await warm('qwen3.5:4b', 262144);
     expect(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }).contextTokens).toBe(32768);
+    expect(resolveCapacity({ engine: 'local', model: 'qwen3.5:4b' }).clampedFromNative).toBeUndefined();
+    expect(resolveCapacity({ engine: 'local', model: 'unwarmed:1b' }).clampedFromNative).toBeUndefined();
     expect(resolveCapacity({ engine: 'local', model: 'unwarmed:1b' }).contextTokens).toBe(32768);
   });
 
@@ -81,8 +89,9 @@ describe('resolveCapacity — Ollama served window (#5801)', () => {
   it('pins the stage-1 and stage-2 section sizing from a mocked /api/show context', async () => {
     await warm('gemma2:2b', 8192);
     const cap = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
-    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.floor(8192 * 0.7 * 2));
-    expect(resolveStage1ChunkCharBudget(cap)).toBe(11468);
+    /* #5801 step 3: the clamped window also reserves the fixed stage-1 prompt (2384, not 11468). */
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(Math.max(2000, Math.floor((8192 - 7000) * 2)));
+    expect(resolveStage1ChunkCharBudget(cap)).toBe(2384);
     const unclamped = resolveCapacity({ engine: 'local', model: 'unwarmed:1b' });
     expect(resolveStage1ChunkCharBudget(unclamped)).toBe(24000);
     expect(resolveStage2ChunkCharBudget(cap)).toBeLessThan(resolveStage2ChunkCharBudget(unclamped));

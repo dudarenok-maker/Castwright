@@ -9,10 +9,14 @@
      chapter,
    - the local budget derives from num_ctx. */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { warmOllamaNativeContext, _resetOllamaNativeContextForTest } from './ollama-native-context.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import {
   runStage1ChapterChunked,
   resolveStage1ChunkCharBudget,
+  stage1WindowTooSmallForPrompt,
+  _resetStage1WindowWarningForTest,
   stage1ChunkBudgetForEngine,
   STAGE1_CLOUD_RESERVED_TOKENS,
   type Stage1ChunkRunOptions,
@@ -22,7 +26,7 @@ import { buildSystemInstruction, loadSkill, estimateInputTokens } from './gemini
 import { cloudBodyCharBudget } from './token-budget.js';
 import { buildStage1ChapterInbox } from '../routes/analysis.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
-import { resolveCapacity } from './capacity.js';
+import { resolveCapacity, TODAY_LOCAL_CAPACITY } from './capacity.js';
 
 const gemini = () => resolveCapacity({ engine: 'gemini', model: 'gemma-4-31b-it' });
 
@@ -248,6 +252,80 @@ describe('#1682/#1691 — worst-case Cyrillic stage-1 request clears the Gemma T
     const budget60 = resolveStage1ChunkCharBudget(gemini(), cyr, worstCaseRoster(60));
     const budget150 = resolveStage1ChunkCharBudget(gemini(), cyr, worstCaseRoster(150));
     expect(budget150).toBeLessThan(budget60);
+  });
+});
+
+/* #5801 step 3 — the clamped (short-context) window reserves the fixed stage-1 prompt. Mocked /api/show only. */
+describe('#5801 — stage-1 sections sized for the fixed prompt on a short-context model', () => {
+  const warm = async (model: string, nativeContext: number) => {
+    const show = vi.fn(async () => new Response(JSON.stringify({ model_info: { 'arch.context_length': nativeContext } }), { status: 200 }));
+    await warmOllamaNativeContext(getResolvedOllamaUrl(), model, { fetchImpl: show as unknown as typeof fetch });
+  };
+  const reset = () => {
+    _resetOllamaNativeContextForTest();
+    _resetStage1WindowWarningForTest();
+  };
+  beforeEach(reset);
+  afterEach(() => {
+    reset();
+    vi.restoreAllMocks();
+  });
+
+  it('(a) pins the sizing from a mocked /api/show context', async () => {
+    await warm('gemma2:2b', 8192);
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(Math.max(2000, Math.floor((8192 - 7000) * 2)));
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(2384);
+    _resetOllamaNativeContextForTest();
+    await warm('gemma2:2b', 16384);
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(
+      Math.min(Math.floor(16384 * 0.7 * 2), Math.floor((16384 - 7000) * 2)),
+    );
+    _resetOllamaNativeContextForTest();
+    await warm('gemma2:2b', 262144);
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(24000);
+    _resetOllamaNativeContextForTest();
+    expect(resolveStage1ChunkCharBudget(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(24000);
+  });
+
+  it.each([
+    ['Latin', 'en', 'a'],
+    ['Cyrillic', 'ru', 'а'],
+  ])('(b) the real %s stage-1 request fits the 8192 served window', async (_name, lang, ch) => {
+    await warm('gemma2:2b', 8192);
+    const capacity = resolveCapacity({ engine: 'local', model: 'gemma2:2b' });
+    const roster: CharacterOutput[] = Array.from({ length: 20 }, (_, i) => ({
+      id: `personazh-${i}`,
+      name: `Антон Городецкий ${i}`,
+      role: 'второстепенный персонаж',
+      color: '#ffffff',
+    }));
+    const body = ch.repeat(resolveStage1ChunkCharBudget(capacity, ch.repeat(60000), roster));
+    const skill = await loadSkill('per_chapter_stage1');
+    const system = buildSystemInstruction(skill, lang, 'per_chapter_stage1');
+    const inbox = buildStage1ChapterInbox('m_5801', 'Book', { id: 1, title: 'Chapter', body }, roster, [], 'Author');
+    const estimated = estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
+    expect(estimated).toBeLessThanOrEqual(8192);
+  });
+
+  it('(c) a window smaller than the prompt keeps the floor, warns once per model, never refuses', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await warm('phi3:3.8b-mini-4k', 4096);
+    const capacity = resolveCapacity({ engine: 'local', model: 'phi3:3.8b-mini-4k' });
+    expect(resolveStage1ChunkCharBudget(capacity)).toBe(2000);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('model phi3:3.8b-mini-4k serves a 4096-token window, smaller than the stage-1 prompt');
+    expect(resolveStage1ChunkCharBudget(capacity)).toBe(2000);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    expect(stage1WindowTooSmallForPrompt(capacity)).toBe(true);
+    await warm('gemma2:2b', 8192);
+    expect(stage1WindowTooSmallForPrompt(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }))).toBe(false);
+    expect(stage1WindowTooSmallForPrompt({ ...TODAY_LOCAL_CAPACITY(32768) })).toBe(false);
+    expect(stage1WindowTooSmallForPrompt(undefined)).toBe(false);
+  });
+
+  it('(d) an unclamped capacity at 8192 keeps today’s 11468', () => {
+    expect(resolveStage1ChunkCharBudget(TODAY_LOCAL_CAPACITY(8192))).toBe(11468);
   });
 });
 

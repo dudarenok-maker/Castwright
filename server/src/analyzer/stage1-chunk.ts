@@ -93,6 +93,28 @@ function stage1RosterReservedChars(runningRoster: CharacterOutput[]): number {
   ).length;
 }
 
+/* #5801 — true when the served (clamped) window cannot hold the fixed stage-1 prompt plus a useful
+   section: Ollama will truncate the prompt. Shared by the log below and step 5's route warning. */
+export function stage1WindowTooSmallForPrompt(capacity: EngineCapacity | undefined): boolean {
+  return capacity?.clampedFromNative === true && capacity.contextTokens - STAGE1_CLOUD_RESERVED_TOKENS < 1000;
+}
+
+const warnedTooSmall = new Set<string>();
+
+/** Test-only. */
+export function _resetStage1WindowWarningForTest(): void {
+  warnedTooSmall.clear();
+}
+
+function warnWindowTooSmallOnce(capacity: EngineCapacity): void {
+  const tag = capacity.clampedModel ?? 'unknown';
+  if (warnedTooSmall.has(tag)) return;
+  warnedTooSmall.add(tag);
+  console.warn(
+    `[ollama] model ${tag} serves a ${capacity.contextTokens}-token window, smaller than the stage-1 prompt (~${STAGE1_CLOUD_RESERVED_TOKENS} tokens); Ollama will truncate the prompt and analysis is likely to fail. Use a model with a larger context.`,
+  );
+}
+
 export function resolveStage1ChunkCharBudget(
   capacity: EngineCapacity | undefined,
   body?: string,
@@ -120,12 +142,25 @@ export function resolveStage1ChunkCharBudget(
       capacity?.perRequestInputCap,
     );
   }
-  const contextBudget = stage1ChunkBudgetForEngine(
+  let contextBudget = stage1ChunkBudgetForEngine(
     configValue<number>('analyzer.stage1.chunkCharBudget'),
     capacity.contextTokens,
     'local',
     configValue<number>('analyzer.stage1.localInputFraction'),
   );
+  /* #5801 (owner decision 2026-12-13: clamp to the served window) — on a clamped, short window the
+     request is the section PLUS the fixed stage-1 prompt (skill + inbox scaffold, the same
+     STAGE1_CLOUD_RESERVED_TOKENS reserved on the cloud path), so subtract that prompt before sizing the
+     section, at the same pessimistic 2 chars/token. Only ever lowers the budget; an unclamped window
+     is byte-identical. A window too small for the prompt keeps the 2000-char floor and warns once
+     (owner follow-up: proceed with a warning, never refuse); step 5 surfaces the same predicate. */
+  if (capacity.clampedFromNative) {
+    contextBudget = Math.min(
+      contextBudget,
+      Math.max(2000, Math.floor((capacity.contextTokens - STAGE1_CLOUD_RESERVED_TOKENS) * 2)),
+    );
+    if (stage1WindowTooSmallForPrompt(capacity)) warnWindowTooSmallOnce(capacity);
+  }
   if (capacity.perRequestInputCap === undefined) return contextBudget;
   return Math.min(
     contextBudget,
