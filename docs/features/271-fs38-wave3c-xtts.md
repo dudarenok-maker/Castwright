@@ -612,6 +612,7 @@ CLAUDE.md's Before-shipping checklist step 3.
   `clearStaleLink` now carries the same `characterHasClonedSlot` guard: it
   still clears the dead link's `matchedFrom`/`matchFactors`, but preserves a
   cloned character's voice fields instead of erasing them.
+  A linked copy of a cloned library voice is treated as cloned for this guard too, via the relabel in `createWorkspaceCastLoader` (`server/src/tts/hydrate-reused-voice-workspace.ts`; #5811, owner decision 2026-12-13), so series reuse refuses to hydrate it; pinned by `hydrate-reused-voice-workspace.linked-clone.test.ts` and `series-reuse-link.linked-clone.test.ts`.
 - **(i) `spawn-sidecar.ts`'s `XTTS_VOICES_DIR`/`QWEN_VOICES_DIR` now route
   through `paths.ts`'s helpers — closed.** (`920bed07`, "route sidecar
   voice-dir env vars through the paths helpers".) They used to be literal
