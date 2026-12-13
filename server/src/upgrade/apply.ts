@@ -17,6 +17,7 @@ import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { loadCandidatePlanner, type CandidatePlanner } from './candidate-planner.js';
 import {
   classifyVenvState,
   readStamp,
@@ -24,8 +25,6 @@ import {
   overlayFileForProfile,
   type VenvStamp,
 } from '../../tts-sidecar/scripts/venv-migration.mjs';
-// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { resolveInstallProfile } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { planTorchPreinstall } from '../../tts-sidecar/scripts/install-torch.mjs';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
@@ -50,6 +49,8 @@ export interface ApplySteps {
   extract: (zipPath: string, releaseDir: string, topDir: string) => Promise<void>;
   /** npm ci in the release root + server/. */
   npmCi: (releaseDir: string) => Promise<void>;
+  /** Load the candidate release's install planner from its extracted tree; throws if it cannot. */
+  loadPlanner: (releaseDir: string) => Promise<void>;
   /** pip install -r requirements.txt into the shared venv. */
   pipInstall: (releaseDir: string) => Promise<void>;
   /** The shared venv's recorded requirements hash (null if never installed). */
@@ -69,6 +70,7 @@ export interface ApplySteps {
 export type ApplyPhase =
   | 'extract'
   | 'npm-ci'
+  | 'load-planner'
   | 'needs-reinstall'
   | 'pip-install'
   | 'flip'
@@ -102,6 +104,8 @@ const NEEDS_REINSTALL_MESSAGE =
 const STEP_FAILURE_LAN: Partial<Record<ApplyPhase, string>> = {
   'npm-ci': 'The dependency install step (npm) failed. See the server log for details.',
   'pip-install': 'The dependency install step (pip) failed. See the server log for details.',
+  // A dynamic-import failure embeds the absolute candidate path / file:// URL.
+  'load-planner': "The new version's install recipe could not be loaded. See the server log for details.",
 };
 
 /* Fail closed: a phase with no entry above (a step added later) gets this fixed
@@ -152,6 +156,14 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     phase = 'npm-ci';
     log('[upgrade] npm ci (root + server)');
     await steps.npmCi(releaseDir);
+
+    // The install recipe (profile, and in later steps the torch/ORT planners) comes from
+    // the CANDIDATE release, so its index URLs and constants match its pins. Fail loudly
+    // here; never fall back to the running release's recipe.
+    phase = 'load-planner';
+    log("[upgrade] loading the candidate's install planner");
+    await steps.loadPlanner(releaseDir);
+    phase = 'npm-ci';
 
     // Detect-and-reinstall guard (R2): compare the SHARED venv's stamp against
     // the CANDIDATE release's declared requirements (read from the extracted
@@ -345,10 +357,12 @@ export function createApplySteps(
   // the resolveRequired + pipInstall steps. Carry-forward (the shared venv's
   // stamped profile) beats detection so an existing install is never force-
   // migrated; an explicit ACCELERATOR override switches it (→ needs-reinstall).
+  let planner: CandidatePlanner | undefined;
   let cachedProfile: string | undefined;
   const effectiveProfile = (): string => {
     if (cachedProfile === undefined) {
-      const resolved: string = resolveInstallProfile({
+      if (planner === undefined) throw new Error('install planner not loaded');
+      const resolved: string = planner.resolveInstallProfile({
         envOverride: process.env.ACCELERATOR ?? null,
         stampProfile: readStamp(opts.venvDir)?.profile ?? null,
         platform: process.platform,
@@ -365,6 +379,10 @@ export function createApplySteps(
     npmCi: async (releaseDir) => {
       await runFn(npm, ['ci', '--include=dev'], releaseDir);
       await runFn(npm, ['ci', '--include=dev'], join(releaseDir, 'server'));
+    },
+    loadPlanner: async (releaseDir) => {
+      planner = await loadCandidatePlanner(releaseDir);
+      cachedProfile = undefined; // a retry with another candidate must not reuse the old memo
     },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch

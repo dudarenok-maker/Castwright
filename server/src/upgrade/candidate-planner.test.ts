@@ -2,10 +2,9 @@
    release dir, fails loudly, and never falls back to the running release. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 // Nothing may probe a GPU through execSync (#4451).
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -14,13 +13,9 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 import { loadCandidatePlanner, CandidatePlannerError } from './candidate-planner.js';
+import { installCandidatePlanner, CANDIDATE_PLANNER_FILES as FILES } from './test-support/candidate-fixture.js';
 // @ts-expect-error — standalone install scripts ship no .d.ts.
 import { planTorchPreinstall as realPlanTorch } from '../../tts-sidecar/scripts/install-torch.mjs';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const REAL_SCRIPTS = join(here, '..', '..', 'tts-sidecar', 'scripts');
-const REAL_IS_MAIN = join(here, '..', '..', '..', 'scripts', 'lib', 'is-main-module.mjs');
-const FILES = ['accelerator-profile.mjs', 'install-torch.mjs', 'install-ort.mjs'] as const;
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -30,12 +25,8 @@ afterEach(() => {
 function fakeCandidate(): { root: string; scripts: string } {
   const root = mkdtempSync(join(tmpdir(), 'cand-'));
   dirs.push(root);
-  const scripts = join(root, 'server', 'tts-sidecar', 'scripts');
-  mkdirSync(scripts, { recursive: true });
-  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
-  for (const f of FILES) copyFileSync(join(REAL_SCRIPTS, f), join(scripts, f));
-  copyFileSync(REAL_IS_MAIN, join(root, 'scripts', 'lib', 'is-main-module.mjs'));
-  return { root, scripts };
+  installCandidatePlanner(root);
+  return { root, scripts: join(root, 'server', 'tts-sidecar', 'scripts') };
 }
 
 const ORT_ALL = `export const planOrtSwap = () => ({ action: 'none' });
