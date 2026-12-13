@@ -5,7 +5,7 @@ import { GeminiAnalyzer } from './gemini.js';
 import { OpenAIAnalyzer } from './openai.js';
 import { resolveCapacity } from './capacity.js';
 import { chapterChunkBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
-import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
+import { resolveStage1ChunkCharBudget, runStage1ChapterChunked } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget, runStage2ChapterChunked } from './stage2-chunk.js';
 import { outputAwareBodyCharCap } from './token-budget.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
@@ -275,13 +275,36 @@ describe('targetInputGuard output reserve (#5625)', () => {
     }
   });
 
-  it('stage1 at 16384 is not narrowed', () => {
+  it('stage1 (cast) at 16384 gets the same reserve: a body of exactly the cap passes, one char more is split (A117 rows 1 and 8 were stage-1 chunks)', () => {
+    const { capacity, guard, cap } = small();
+    expect(resolveStage1ChunkCharBudget(capacity, a(cap + 1))).toBeGreaterThanOrEqual(cap + 1);
+    expect(() => guard('stage1', a(cap), a(cap))).not.toThrow();
+    expect(() => guard('stage1', a(cap + 1), a(cap + 1))).toThrow(TargetInputOverBudgetError);
+  });
+
+  it('the book-level and non-story passes are not split by the runner, so they keep the plain stage-1 budget', () => {
     const { capacity, guard } = small();
     const budget = resolveStage1ChunkCharBudget(capacity, 'a');
-    expect(budget).toBeGreaterThan(outputAwareBodyCharCap(16_384) as number);
-    expect(() => guard('stage1', a(budget), a(budget))).not.toThrow();
     expect(() => guard('stage1-book', a(budget), a(budget))).not.toThrow();
     expect(() => guard('non-story', a(budget), a(budget))).not.toThrow();
+  });
+
+  it('end to end: a splitting stage-1 runner over a 16384 target only ever sends bodies within the cap', async () => {
+    const { guard, cap } = small();
+    const body = Array.from({ length: 520 }, (_, i) => `Paragraph ${i + 1} has several words here.`).join('\n\n');
+    const sent: string[] = [];
+    await runStage1ChapterChunked({
+      body,
+      charBudget: 9000,
+      mergeRosters: () => undefined,
+      callForBody: async (subBody) => {
+        guard('stage1', subBody, subBody);
+        sent.push(subBody);
+        return { characters: [] };
+      },
+    });
+    expect(sent.length).toBeGreaterThan(Math.ceil(body.length / 9000));
+    for (const b of sent) expect(b.length).toBeLessThanOrEqual(cap);
   });
 
   it.each([32_768, 65_536])('at %i the stage2 budget is the unchanged pass budget', (numCtx) => {

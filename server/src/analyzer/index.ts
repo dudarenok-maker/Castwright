@@ -254,9 +254,15 @@ function withOutputReserve(capacity: EngineCapacity, budget: number): number {
    by the pass's chunk ceiling and 3c.9's per-request cap (context family), or the body the per-request
    token cap leaves (request-cap family). A pass with no chunker uses the stage it resembles. The
    output-heavy passes (stage2, escalation, script-review, emotion, stage3) also reserve output room on a
-   small context-family target (#5625); stage 1's nominal output is a small roster, so it does not. */
+   small context-family target (#5625), and so does stage 1's chunk pass: its nominal output is a small
+   roster, but a verbose model on a 16k target filled the window on the cast chunks too (A117 rows 1 and
+   8 were stage-1 chunks, 8k prompt + 8k output). The stage-1 runner splits a refused chunk, so the guard
+   is what sizes stage-1 chunks for the target. The book-level and non-story passes are never split, so
+   they keep the plain budget. */
 function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: string): number {
   switch (pass) {
+    case 'stage1':
+      return withOutputReserve(capacity, resolveStage1ChunkCharBudget(capacity, body));
     case 'stage2':
     case 'escalation':
       return withOutputReserve(capacity, resolveStage2ChunkCharBudget(capacity, body));
@@ -264,7 +270,6 @@ function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: str
     case 'emotion':
     case 'stage3':
       return withOutputReserve(capacity, chapterChunkBudget(capacity, 0, body, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS));
-    case 'stage1':
     case 'stage1-book':
     case 'non-story':
       return resolveStage1ChunkCharBudget(capacity, body);

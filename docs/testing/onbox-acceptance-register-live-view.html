@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="228" data-publish-id="0308417a66f4"></div>
+  <div hidden data-published-as="229" data-publish-id="473f84e3f6cb"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -569,7 +569,7 @@
         </ul>
         <p><strong>Re-run owed</strong> after the output-aware guard for small targets (<a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a>); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:</p>
         <ul>
-          <li><strong>Endpoint &#8594; Ollama on a 16k target.</strong> <code>qwen3.5:4b</code>, <code>num_ctx</code> 16384, <code>analyzer.stage1.chunkCharBudget</code> 48000. Expect stage-2 chunks to reach the target at &#8804; 6192 chars, fewer or no <code>done_reason: length</code> at <code>prompt_eval_count + eval_count == 16384</code>, and a run that does not end <code>analyzer-truncated</code>. A slower run is expected and accepted; a looping model may still truncate: record it, do not fail the guard for that.</li>
+          <li><strong>Endpoint &#8594; Ollama on a 16k target.</strong> <code>qwen3.5:4b</code>, <code>num_ctx</code> 16384, <code>analyzer.stage1.chunkCharBudget</code> 48000. Expect every chunk, stage-1 (cast) and stage-2 alike, to reach the target at &#8804; 6192 chars, no stage-1 chunk ending <code>done_reason: length</code> at <code>prompt_eval_count + eval_count == 16384</code> (the 2026-12-11 truncations began in stage-1 chunks), fewer or no <code>length</code> endings in the later passes, and a run that does not end <code>analyzer-truncated</code>. A slower run is expected and accepted; a looping model may still truncate a later-pass chunk: record it, do not fail the guard for that. A stage-1 <code>length</code> ending fails this bullet.</li>
           <li><strong>Ollama &#8594; llama.cpp</strong> with the endpoint started at <code>-c 16384</code>: expect the attribution to complete.</li>
         </ul>
         <p><strong>Proven so far:</strong> On 2026-12-11 on the 2-card box (Claude Sonnet; evidence <code>onbox-2026-12-11/A117.md</code> and <code>onbox-2026-12-11/A117-logs/</code>, run sheet section 8 filled in):</p>
