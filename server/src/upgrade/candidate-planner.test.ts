@@ -12,6 +12,14 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execSync: vi.fn(() => ''),
 }));
 
+// A spy over the real rmSync so a test can simulate a failed delete of the scratch copy.
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  return { ...real, rmSync: vi.fn(real.rmSync) };
+});
+
+import * as nodeFs from 'node:fs';
+const realFs = await vi.importActual<typeof import('node:fs')>('node:fs');
 import { loadCandidatePlanner, CandidatePlannerError } from './candidate-planner.js';
 import { installCandidatePlanner, CANDIDATE_PLANNER_FILES as FILES } from './test-support/candidate-fixture.js';
 // @ts-expect-error — standalone install scripts ship no .d.ts.
@@ -87,6 +95,32 @@ describe('loadCandidatePlanner', () => {
     expect(err).toBeInstanceOf(CandidatePlannerError);
     expect(err.cause).toBeDefined();
     expect(err.message).toContain('install-torch.mjs');
+  });
+
+  describe('(g) a failed delete of the scratch copy', () => {
+    const failDeleteOnce = () => {
+      vi.mocked(nodeFs.rmSync).mockImplementationOnce((p, o) => {
+        // Really remove it (no leak), then report the busy handle a Windows delete can hit.
+        realFs.rmSync(p, o);
+        throw Object.assign(new Error('EBUSY: resource busy or locked, rmdir'), { code: 'EBUSY' });
+      });
+    };
+
+    it('does not replace a good load', async () => {
+      const { root } = fakeCandidate();
+      failDeleteOnce();
+      const p = await loadCandidatePlanner(root);
+      expect(typeof p.planTorchPreinstall).toBe('function');
+    });
+
+    it('does not replace the real CandidatePlannerError', async () => {
+      const { root, scripts } = fakeCandidate();
+      rmSync(join(scripts, 'install-ort.mjs'));
+      failDeleteOnce();
+      const err = await loadCandidatePlanner(root).catch((e) => e);
+      expect(err).toBeInstanceOf(CandidatePlannerError);
+      expect(err.message).toContain('install-ort.mjs');
+    });
   });
 
   it('(f) does not hand back a stale module on a second load', async () => {

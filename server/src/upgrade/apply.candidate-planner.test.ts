@@ -350,6 +350,8 @@ describe('createApplySteps: planners come from the candidate', () => {
 
 describe('createApplySteps: a plan action this release does not understand is refused at load-planner', () => {
   const REFUSED = 'candidate planner returned a plan this release does not understand';
+  const REFUSED_NO_TORCH_PINS =
+    'candidate requirements overlay has no top-level torch/torchaudio pins this release can act on';
 
   it('(a) an unknown torch action on nvidia rejects at loadPlanner; pip never runs', async () => {
     const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
@@ -402,6 +404,28 @@ describe('createApplySteps: a plan action this release does not understand is re
     expect(res.errorLan).toBe(LAN_SENTENCE);
     expect(run).not.toHaveBeenCalled();
     expect(steps.flipPointer).not.toHaveBeenCalled();
+  });
+
+  it('(f) an install-index plan whose overlay has no top-level torch pins rejects at loadPlanner; pip never runs', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    const req = join(scriptsOf(h.rel), '..', 'requirements');
+    writeFileSync(join(req, 'nvidia-cuda.txt'), '-r base.txt\n-r torch-cuda.txt\nqwen-tts==0.1\n');
+    writeFileSync(join(req, 'torch-cuda.txt'), 'torch==2.12.0\ntorchaudio==2.12.0\n');
+    const err = await h.steps.loadPlanner(h.rel).catch((e) => e);
+    expect(err).toBeInstanceOf(CandidatePlannerError);
+    expect(err.message).toBe(REFUSED_NO_TORCH_PINS);
+    expect(err.message).not.toContain(h.rel);
+    expect(h.run).not.toHaveBeenCalled();
+  });
+
+  it('(g) only the effective profile’s plan is checked: a malformed amd plan is refused on amd, not on nvidia', async () => {
+    const bad = "(p) => (p === 'amd' ? { action: 'install-v2' } : { action: 'skip' })";
+    const amd = pipHarness('amd', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(amd.rel, 'install-torch.mjs', 'planTorchPreinstall', bad);
+    await expect(amd.steps.loadPlanner(amd.rel)).rejects.toThrow(REFUSED);
+    const nv = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(nv.rel, 'install-torch.mjs', 'planTorchPreinstall', bad);
+    await expect(nv.steps.loadPlanner(nv.rel)).resolves.toBeUndefined();
   });
 
   it('(e) the real candidate planners are accepted for every profile', async () => {
