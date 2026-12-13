@@ -47,8 +47,11 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         (`filepos:N`) and its spine ids are `'0'`, `'1'`, ..., so before this
         version the title lookup never matched and a titled chapter imported as
         "Chapter N" (or its body heading). From version 4 each `filepos` is
-        resolved to the spine chapter containing it. Books pinned to 1-3 keep
-        their titles. AZW3 (KF8) is unchanged. */
+        resolved to the spine chapter containing it. A legacy MOBI body can change
+        too: a chapter whose leading heading its new title does not contain keeps
+        that heading in its body (v3 titled it with the heading and stripped it);
+        a heading its new title contains is stripped at both versions. Books
+        pinned to 1-3 keep their titles and bodies. AZW3 (KF8) is unchanged. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 4;
 
