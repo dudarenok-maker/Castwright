@@ -27,6 +27,8 @@ import {
   buildM4b,
   buildConcatList,
   escapeConcatSingleQuotes,
+  escapeFfmetadata,
+  escapeFfmetadataLine,
   ExportIncompleteError,
   probeDurationSec,
 } from './build-m4b.js';
@@ -221,6 +223,45 @@ function findAtom(
   return null;
 }
 
+describe('FFMETADATA line-break escaping (#5854)', () => {
+  it('escapes a multi-line value as backslash + a real newline, never backslash + n', () => {
+    expect(escapeFfmetadata('Para one.\nPara two.')).toBe('Para one.\\\nPara two.');
+    expect(escapeFfmetadata('a\r\nb')).toBe('a\\\nb');
+  });
+
+  it('still escapes the control characters in a multi-line value', () => {
+    expect(escapeFfmetadata('a=b;c#d\\e')).toBe('a\\=b\\;c\\#d\\\\e');
+  });
+
+  it('folds a line break and its surrounding whitespace in a single-line value into one space', () => {
+    expect(escapeFfmetadataLine('The\nTide')).toBe('The Tide');
+    expect(escapeFfmetadataLine('The \r\n\r\n  Tide')).toBe('The Tide');
+  });
+
+  it('still escapes the control characters in a single-line value', () => {
+    expect(escapeFfmetadataLine('a=b;c#d\\e')).toBe('a\\=b\\;c\\#d\\\\e');
+  });
+
+  it("treats a lone CR as a line break, because ffmpeg's reader ends a line at one", () => {
+    expect(escapeFfmetadata('a\rb')).toBe('a\\\nb');
+    expect(escapeFfmetadata('a\r\r\nb')).toBe('a\\\n\\\nb');
+    expect(escapeFfmetadataLine('The\rTide')).toBe('The Tide');
+  });
+
+  it('strips NUL, which ends a line in the reader', () => {
+    expect(escapeFfmetadata('a\0b')).toBe('ab');
+    expect(escapeFfmetadataLine('a\0b')).toBe('ab');
+    expect(escapeFfmetadataLine('a \0\n b')).toBe('a b');
+  });
+
+  it('keeps a value from ending in a backslash byte by appending a space', () => {
+    expect(escapeFfmetadata('Foo\\')).toBe('Foo\\\\ ');
+    expect(escapeFfmetadataLine('C:\\')).toBe('C:\\\\ ');
+    expect(escapeFfmetadata('Foo\\\\')).toBe('Foo\\\\\\\\ ');
+    expect(escapeFfmetadata('Foo')).toBe('Foo');
+  });
+});
+
 /* Pure string-logic tests — no ffmpeg/ffprobe required. Locks down the
    ffmpeg concat-demuxer escaping behaviour across the #2764 refactor that
    split it out of a nested template literal (see spawn-windows-hide.test.ts
@@ -356,6 +397,94 @@ describeIfTools('buildM4b', () => {
 
     const sumChapters = probe.chapters.reduce((acc, c) => acc + (c.end - c.start), 0);
     expect(sumChapters).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('reads a chapter title with a line break back as one line, not with a literal n (#5854)', async () => {
+    const base = makeState();
+    const titledPath = join(tmpRoot, 'multiline-title.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({
+        chapters: [{ ...base.chapters[0], title: 'The\nTide' }, ...base.chapters.slice(1)],
+      }),
+      outPath: titledPath,
+    });
+    expect(ffprobeJson(titledPath).chapters[0].tags?.title).toBe('The Tide');
+  }, 30_000);
+
+  it('keeps the line break of a two-paragraph description on the round trip (#5854)', async () => {
+    const descPath = join(tmpRoot, 'multiline-desc.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({ description: 'Para one.\nPara two.' }),
+      outPath: descPath,
+    });
+    const tags = ffprobeJson(descPath).format.tags ?? {};
+    const descKey = Object.keys(tags).find((k) => k.toLowerCase() === 'description');
+    expect(descKey).toBeDefined();
+    expect(tags[descKey as string]).toBe('Para one.\nPara two.');
+    expect(tags.synopsis).toBe('Para one.\nPara two.');
+  }, 30_000);
+
+  it('folds a line break in a book-level tag into a space on the round trip (#5854)', async () => {
+    const p = join(tmpRoot, 'multiline-book-tags.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({ title: 'Top\nHalf', author: 'An\r\nAuthor', narratorCredit: null }),
+      outPath: p,
+    });
+    const tags = ffprobeJson(p).format.tags ?? {};
+    expect(tags.artist).toBe('An Author');
+    expect(tags.title).toBe('Top Half');
+    expect(tags.album).toBe('Top Half');
+    expect(tags.album_artist).toBe('An Author');
+  }, 30_000);
+
+  it('reads a lone CR in a chapter title back as a space (#5854)', async () => {
+    const base = makeState();
+    const p = join(tmpRoot, 'cr-title.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({
+        chapters: [{ ...base.chapters[0], title: 'The\rTide' }, ...base.chapters.slice(1)],
+      }),
+      outPath: p,
+    });
+    expect(ffprobeJson(p).chapters[0].tags?.title).toBe('The Tide');
+  }, 30_000);
+
+  it('keeps every line break of a CR / CRLF description and strips NUL (#5854)', async () => {
+    const p = join(tmpRoot, 'cr-desc.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({ description: 'Para one.\rPara two.\r\r\nEn\0ds' }),
+      outPath: p,
+    });
+    const tags = ffprobeJson(p).format.tags ?? {};
+    expect(tags.description).toBe('Para one.\nPara two.\n\nEnds');
+    expect(tags.synopsis).toBe('Para one.\nPara two.\n\nEnds');
+    expect(tags.comment).toContain('Castwright');
+  }, 30_000);
+
+  it('keeps the next tag when a book title ends in a backslash (#5854)', async () => {
+    const p = join(tmpRoot, 'backslash-title.m4b');
+    await buildM4b({ bookDir, state: makeState({ title: 'Foo\\' }), outPath: p });
+    const tags = ffprobeJson(p).format.tags ?? {};
+    expect(tags.title).toBe('Foo\\ ');
+    expect(tags.artist).toBe('Jane Narrator');
+  }, 30_000);
+
+  it('keeps synopsis and the brand stamp when a description ends in a backslash (#5854)', async () => {
+    const p = join(tmpRoot, 'backslash-desc.m4b');
+    await buildM4b({
+      bookDir,
+      state: makeState({ description: 'Ends with \\' }),
+      outPath: p,
+    });
+    const tags = ffprobeJson(p).format.tags ?? {};
+    expect(tags.description).toBe('Ends with \\ ');
+    expect(tags.synopsis).toBe('Ends with \\ ');
+    expect(tags.comment).toContain('Castwright');
   }, 30_000);
 
   it('refuses with ExportIncompleteError when a non-excluded chapter has no audio file', async () => {

@@ -19,7 +19,7 @@
 
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { configValue } from '../config/resolver.js';
-import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
+import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
 
 export interface SentenceChunk<S> {
@@ -133,9 +133,17 @@ export function chapterChunkBudget(
   reservedChars = 0,
   sampleText = '',
   reservedTokens = 0,
+  onFallbackTarget = false,
 ): number {
   if (capacity.family === 'context') {
-    const contextBudget = resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined });
+    /* #5625 — the output-heavy answer runs to about 3x its body's tokens, so a small FALLBACK target caps the
+       body further; the fallback guard applies the same cap, so a chunk sized here once the route runs on the
+       target always passes it. Only the route knows it has switched (`onFallbackTarget`): the primary's own
+       chunkers stay unreserved, and so does the attribution-eval harness, which sizes for the primary. */
+    const stage1Budget = resolveStage1ChunkCharBudget({ ...capacity, perRequestInputCap: undefined });
+    const contextBudget = onFallbackTarget
+      ? Math.min(stage1Budget, outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER)
+      : stage1Budget;
     if (capacity.perRequestInputCap === undefined) return contextBudget;
     return Math.min(contextBudget, cloudBodyCharBudgetForCap(capacity.perRequestInputCap, sampleText, reservedChars, reservedTokens));
   }

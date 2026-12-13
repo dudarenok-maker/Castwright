@@ -26,6 +26,11 @@ export function nodeRuntimeRefusal(
 ): string | null;
 export function loadCrashRanges(): NodeCrashRange[];
 export function loadNodeMinimum(): string;
+export function defaultLogDir(deps?: {
+  env?: Env;
+  repoRoot?: string;
+  exists?: (path: string) => boolean;
+}): string;
 export function enforceNodeRuntime(deps?: {
   version?: string;
   platform?: string;

@@ -348,22 +348,49 @@ class CompanionRuntime {
     );
   }
 
+  /// [SyncController.downloadBook], with the book listed in [_downloading] while it
+  /// runs: a half-fetched book has rows and was never played, so it would sort oldest
+  /// and a launch / auto-sync pass would evict it under the download. The post-download
+  /// [enforceStorageCap] pass runs here too, before the book leaves [_downloading], so
+  /// a concurrent pass never sees the just-finished book unprotected.
+  Future<void> downloadBook(
+    String bookId, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    _downloading.add(bookId);
+    try {
+      await sync.downloadBook(bookId, onProgress: onProgress);
+      // Belt-and-braces: the book is already in _downloading for this pass.
+      await enforceStorageCap(justDownloadedBookId: bookId);
+    } finally {
+      _downloading.remove(bookId);
+    }
+  }
+
+  final Set<String> _downloading = {};
+
   /// app-4: enforce the storage cap (auto-delete finished + LRU book eviction).
-  /// Call after a download lands, passing the book it fetched as
-  /// [justDownloadedBookId] so its audio is not auto-deleted straight away.
+  /// [downloadBook] runs it after a download lands, while the book is still in
+  /// [_downloading], so that is what keeps its audio from being auto-deleted straight
+  /// away. It also passes the book as [justDownloadedBookId], which is belt-and-braces:
+  /// redundant there, and what protects a caller that runs the pass outside
+  /// [_downloading]. Books with a [downloadBook] in flight are protected on every pass,
+  /// including one that starts after the plan is made (the apply re-reads [_downloading]
+  /// per item).
   Future<void> enforceStorageCap({String? justDownloadedBookId}) async {
     final plan = planStorageEviction(
       books: await library.bookUsages(),
       capBytes: settings.storageCapBytes,
       autoDeleteFinished: settings.autoDeleteFinished,
       keepRecentBooks: settings.keepRecentBooks,
-      protectedBookIds: {?justDownloadedBookId},
+      protectedBookIds: {..._downloading, ?justDownloadedBookId},
       heldBookIds: {?player.currentBookId},
     );
-    // heldBookIds above is a plan-time snapshot; the player can open a book while
-    // the pass runs, so the apply re-reads it per item.
-    final removed =
-        await library.applyEviction(plan, isHeld: (b) => b == player.currentBookId);
+    // heldBookIds and _downloading above are plan-time snapshots; the player can open
+    // a book, or a download can start, while the pass runs, so the apply re-reads
+    // both per item.
+    final removed = await library.applyEviction(plan,
+        isHeld: (b) => b == player.currentBookId || _downloading.contains(b));
     if (removed) _storageReclaimed.add(null);
   }
 
