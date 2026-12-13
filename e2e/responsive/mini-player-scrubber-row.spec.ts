@@ -414,3 +414,72 @@ test('mini-player speed pill stays compact with a fine pointer at 1024px', async
   const r = (await page.getByTestId('mini-player-speed-toggle').boundingBox())!;
   expect(r.height, 'speed pill height with a mouse').toBeLessThan(44);
 });
+
+/* #5804 review — the popover items are touch targets too: on a coarse pointer
+   every item of every opened popover is >= 44 px tall, fully inside the
+   viewport (the menus open upward from the bar, so the top edge is the risk) and
+   hit-testable. The sleep and volume menus only exist from md up. */
+test.describe('popover items are 44px touch targets on a coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  const menus = [
+    { name: 'speed', toggle: 'mini-player-speed-toggle', menu: 'mini-player-speed-menu', minWidth: 0 },
+    { name: 'sleep', toggle: 'mini-player-sleep-toggle', menu: 'mini-player-sleep-menu', minWidth: 768 },
+    { name: 'volume', toggle: 'mini-player-volume-toggle', menu: 'mini-player-volume-menu', minWidth: 768 },
+  ];
+
+  for (const width of [...WIDTHS, 1280]) {
+    test(`speed, sleep and volume menu items are >= 44px tall and reachable at ${width}px`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await openPlayer(page, width);
+      const coarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(coarse, `${width}px: pointer must be coarse for the 44px floor to apply`).toBe(true);
+      for (const { name, toggle, menu, minWidth } of menus) {
+        if (width < minWidth) continue;
+        if (name === 'sleep') {
+          // Arm a timer so Cancel timer is in the menu too.
+          await page.getByTestId(toggle).click();
+          await page.getByTestId('mini-player-sleep-option-end-of-chapter').click();
+        }
+        await page.getByTestId(toggle).click();
+        await expect(page.getByTestId(menu)).toBeVisible();
+        const bad = await page.evaluate(
+          ({ menuId, vw, vh }) => {
+            const m = document.querySelector<HTMLElement>(`[data-testid="${menuId}"]`)!;
+            const items = Array.from(
+              m.querySelectorAll<HTMLElement>('button, input, [role^="menuitem"]'),
+            );
+            const out: string[] = [];
+            const mr = m.getBoundingClientRect();
+            if (mr.top < -0.5 || mr.left < -0.5 || mr.right > vw + 0.5 || mr.bottom > vh + 0.5) {
+              out.push(`menu box ${mr.left.toFixed(0)},${mr.top.toFixed(0)}-${mr.right.toFixed(0)},${mr.bottom.toFixed(0)} outside ${vw}x${vh}`);
+            }
+            if (items.length === 0) out.push('no items');
+            for (const el of items) {
+              const r = el.getBoundingClientRect();
+              const id = el.getAttribute('data-testid') ?? el.tagName;
+              if (r.height < 44 - 0.5) out.push(`${id} height ${r.height.toFixed(1)}`);
+              if (r.top < -0.5 || r.bottom > vh + 0.5) out.push(`${id} outside viewport vertically`);
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              if (!(hit === el || el.contains(hit))) out.push(`${id} not reachable`);
+            }
+            return out;
+          },
+          { menuId: menu, vw: width, vh: 900 },
+        );
+        expect(bad, `${width}px: ${name} menu items`).toEqual([]);
+        await page.getByTestId(toggle).click();
+      }
+    });
+  }
+});
+
+/* A mouse keeps the compact menu rows. */
+test('mini-player speed menu items stay compact with a fine pointer at 1024px', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'fine pointer only in the desktop project');
+  test.setTimeout(45_000);
+  await openPlayer(page, 1024);
+  await page.getByTestId('mini-player-speed-toggle').click();
+  const r = (await page.getByTestId('mini-player-speed-option-1').boundingBox())!;
+  expect(r.height, 'speed option height with a mouse').toBeLessThan(44);
+});

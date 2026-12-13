@@ -845,7 +845,7 @@ export function MiniPlayer({
                       aria-checked={playbackRate === r}
                       data-testid={`mini-player-speed-option-${r}`}
                       onClick={() => onChangePlaybackRate(r)}
-                      className={`block w-full text-left px-3 py-1.5 text-xs tabular-nums hover:bg-canvas/10 ${
+                      className={`flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs tabular-nums hover:bg-canvas/10 ${
                         playbackRate === r ? 'text-canvas font-semibold' : 'text-canvas/70'
                       }`}
                     >
@@ -928,7 +928,7 @@ export function MiniPlayer({
                         setSleepTimer(sleepStartCountdown(min * 60_000));
                         setSleepMenuOpen(false);
                       }}
-                      className="block w-full text-left px-3 py-1.5 text-xs tabular-nums hover:bg-canvas/10 text-canvas/80"
+                      className="flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs tabular-nums hover:bg-canvas/10 text-canvas/80"
                     >
                       {min} min
                     </button>
@@ -941,7 +941,7 @@ export function MiniPlayer({
                       setSleepTimer(sleepStartEndOfChapter());
                       setSleepMenuOpen(false);
                     }}
-                    className="block w-full text-left px-3 py-1.5 text-xs hover:bg-canvas/10 text-canvas/80"
+                    className="flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs hover:bg-canvas/10 text-canvas/80"
                   >
                     End of chapter
                   </button>
@@ -954,7 +954,7 @@ export function MiniPlayer({
                         setSleepTimer(sleepCancel());
                         setSleepMenuOpen(false);
                       }}
-                      className="block w-full text-left px-3 py-1.5 text-xs hover:bg-canvas/10 text-rose-300 border-t border-canvas/10 mt-1 pt-1.5"
+                      className="flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs hover:bg-canvas/10 text-rose-300 border-t border-canvas/10 mt-1 pt-1.5"
                     >
                       Cancel timer
                     </button>
@@ -1016,7 +1016,7 @@ export function MiniPlayer({
                     }
                     aria-label="Volume level"
                     data-testid="mini-player-volume-slider"
-                    className="w-28 accent-magenta"
+                    className="w-28 min-h-[44px] fine-pointer:min-h-0 accent-magenta"
                   />
                   <span className="text-[11px] tabular-nums text-canvas/70 w-9 text-right">
                     {Math.round(playerVolume * 100)}%

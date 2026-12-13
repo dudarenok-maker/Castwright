@@ -12,7 +12,7 @@
 
 import type React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, waitFor, act, fireEvent, screen } from '@testing-library/react';
+import { render, waitFor, act, fireEvent, screen, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { MiniPlayer, makeSessionId } from './mini-player';
@@ -1358,6 +1358,28 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
         expect(el, `${el.getAttribute('aria-label') ?? el.getAttribute('data-testid')} ${c}`).toHaveClass(c);
       }
     }
+  });
+
+  it('gives every popover item (speed, sleep, Cancel timer, volume slider) a 44 px height floor that a mouse drops', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const pin = (el: HTMLElement) => {
+      for (const c of ['min-h-[44px]', 'fine-pointer:min-h-0']) {
+        expect(el, `${el.getAttribute('data-testid')} ${c}`).toHaveClass(c);
+      }
+    };
+    fireEvent.click(screen.getByTestId('mini-player-speed-toggle'));
+    const speed = within(screen.getByTestId('mini-player-speed-menu')).getAllByRole('menuitemradio');
+    expect(speed.length).toBeGreaterThan(0);
+    speed.forEach(pin);
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-option-end-of-chapter'));
+    fireEvent.click(screen.getByTestId('mini-player-sleep-toggle'));
+    const sleep = within(screen.getByTestId('mini-player-sleep-menu')).getAllByRole('menuitem');
+    expect(screen.getByTestId('mini-player-sleep-cancel')).toBeInTheDocument();
+    expect(sleep.length).toBeGreaterThan(2);
+    sleep.forEach(pin);
+    fireEvent.click(screen.getByTestId('mini-player-volume-toggle'));
+    pin(screen.getByTestId('mini-player-volume-slider'));
   });
 
   it('narrows the xl spacer column on coarse pointers so 44 px controls keep the scrubber labels inside', () => {
