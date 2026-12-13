@@ -17,9 +17,14 @@
   per-group counts and row IDs against the markdown's — it cannot see the
   published page, only this source.
 
-  Deliberately NOT a complete HTML document: the publisher wraps the file in its
-  own <!doctype html><head></head><body> skeleton, so a doctype/<html>/<head>/
-  <body> here would nest. Browsers still render it standalone for local preview.
+  Deliberately NOT a complete HTML document, and it opens with this comment, so
+  `publish_files` sniffs it as text/plain and refuses it ("must be HTML ...
+  ensure it begins with <!DOCTYPE html>"). Publish a copy wrapped in
+  <!doctype html><html><head></head><body> ... </body></html> with the bytes
+  otherwise unchanged; never edit this file to get past the check. The exact
+  byte-safe recipe is open-engine templates/supervise-brief.md Phase D step 3.
+  The server then stores the page inside a wrapper of its own as well.
+  Browsers still render this file standalone for local preview.
 
   Publish loop that won't clear ("not viewed" -> view fully -> "identical,
   already refused", repeating)? Do NOT retry harder and do NOT reach for
