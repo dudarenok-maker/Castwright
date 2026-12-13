@@ -240,6 +240,24 @@ describe('#1682/#1691 — worst-case Cyrillic stage-1 request clears the Gemma T
     expect(estimated).toBeLessThanOrEqual(MARGIN_CEILING);
   });
 
+  /* #5801 pass 4: the series prior rides every stage-1 request on this branch too (nothing trims it), so its rendered
+     size comes off the section like the roster's. 100 deduped entries estimated 16748 before the reservation. */
+  it('the series prior comes off the section: 100 prior entries still estimate under the guard', async () => {
+    const skill = await loadSkill('per_chapter_stage1');
+    const systemInstruction = buildSystemInstruction(skill, 'ru', 'per_chapter_stage1');
+    const prior = Array.from({ length: 100 }, (_, i) => ({
+      id: `seriya-${i}`,
+      name: `Светлана Завулон ${i}`,
+      aliases: [`Света ${i}`, `Светлана ${i}`],
+      fromBookTitles: ['Ночной дозор'],
+    }));
+    const cyr = 'а'.repeat(120000);
+    const withPrior = resolveStage1ChunkCharBudget(gemini(), cyr, [], 'stage-1', { seriesPrior: prior });
+    expect(withPrior).toBeLessThan(resolveStage1ChunkCharBudget(gemini(), cyr, []));
+    const inbox = buildStage1ChapterInbox('m_5801', 'Ночной дозор', { id: 12, title: 'Глава', body: 'а'.repeat(withPrior) }, [], prior, 'Сергей Лукьяненко');
+    expect(estimateInputTokens(systemInstruction, [{ role: 'user', parts: [{ text: inbox }] }])).toBeLessThanOrEqual(GEMMA_TPM);
+  });
+
   it('proves the reservation is load-bearing: it shrinks the body budget by the reserved tokens', () => {
     // With reservedTokens=0 (the pre-#1682 behaviour) the body alone fills the
     // full cap, leaving no room for system+scaffold+roster — which is what blew

@@ -354,10 +354,12 @@ export function resolveStage1ChunkCharBudget(
     // the roster's actual rendered size keeps the worst-case estimate under the
     // guard across the cast sizes a book realistically accumulates (cloudBody-
     // CharBudget's 2000-char floor is the practical ceiling — past ~290 all-
-    // Cyrillic cast the roster's own tokens dominate).
+    // Cyrillic cast the roster's own tokens dominate). The series prior rides
+    // every request on this branch too (nothing trims it here), so its rendered
+    // block comes off the section the same way (#5801 pass 4).
     return cloudBodyCharBudget(
       body ?? '',
-      stage1RosterReservedChars(runningRoster),
+      stage1RosterReservedChars(runningRoster) + renderSeriesPriorBlock(options.seriesPrior ?? []).length,
       STAGE1_CLOUD_RESERVED_TOKENS,
       capacity?.perRequestInputCap,
     );
