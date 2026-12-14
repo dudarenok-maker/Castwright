@@ -893,6 +893,30 @@ def test_vram_peak_sampler_failing_read_never_raises(monkeypatch) -> None:
     assert sampler.stop() == (None, None)
 
 
+def test_vram_peak_sampler_reads_the_current_device(monkeypatch) -> None:
+    # Current-device-only on purpose: the before/after `vram_alloc_mb` /
+    # `vram_reserved_mb` tokens on the same line read `_cuda_vram_mb()` (#1976),
+    # so the peak must read the same card or the line contradicts itself.
+    seen: list[int] = []
+
+    def reading(index=None):
+        seen.append(index)
+        return 1_000_000
+
+    cuda = types.SimpleNamespace(
+        is_available=lambda: True,
+        current_device=lambda: 1,
+        memory_reserved=reading,
+        memory_allocated=reading,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(main, "_VRAM_PEAK_POLL_S", 0.001)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    sampler.stop()
+    assert seen and set(seen) == {1}
+
+
 def test_fmt_vram_mb() -> None:
     assert main._fmt_vram_mb(None) == "n/a"
     assert main._fmt_vram_mb(4123.6) == "4124"

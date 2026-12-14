@@ -10721,7 +10721,13 @@ class _VramPeakSampler:
     It samples, so a spike shorter than the poll interval can be missed; it
     reports the peak over the sampler's own lifetime, not torch's global peak
     counter. It never calls `reset_peak_memory_stats` (the admission controller
-    resets and reads that device-wide counter for footprint learning, #4163)."""
+    resets and reads that device-wide counter for footprint learning, #4163).
+
+    CURRENT-DEVICE-ONLY, like `_cuda_vram_mb()` (#1976): it samples
+    `torch.cuda.current_device()`, not necessarily the card the forward runs on
+    (e.g. `QWEN_DEVICE=cuda:1` on a two-GPU box). That is deliberate: the
+    before/after `vram_alloc_mb` / `vram_reserved_mb` tokens on the same log line
+    read the current device too, so the line stays internally consistent."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
