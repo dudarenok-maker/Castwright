@@ -2357,6 +2357,143 @@ describe('a too-small served context window is surfaced as a run warning (#5801)
   }, 60_000);
 });
 
+/* #5860 step 2 — a capped cloud model (gemma-4-31b-it, 16000 TPM) trims the stage-1 cast lists; both routes send the
+   trimmed lists and say so once per model per run, with the existing frame and code. */
+describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860)", () => {
+  const CODE = 'context-window-too-small';
+  const GEMMA = 'gemma-4-31b-it';
+  const FLASH_LITE = 'gemini-3.5-flash-lite';
+  const PRIOR_SIZE = 200; // past the ~165-entry shape where the untrimmed request crosses 16000
+  const paragraph = 'The lamp guttered and the room went quiet. '.repeat(20);
+  const chapterBody = Array.from({ length: 6 }, () => paragraph).join('\n\n');
+  const hints = [
+    { id: 1, title: 'One', body: chapterBody },
+    { id: 2, title: 'Two', body: chapterBody },
+  ];
+  const seriesRecords = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      bookId: 'night-watch',
+      bookTitle: 'Night Watch',
+      character: { id: `series-regular-${i}`, name: `Svetlana Zavulon ${i}`, aliases: [`Sveta ${i}`, `Svetlana ${i}`] },
+    }));
+  const castOf = (tag: string, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `side-character-${tag}-${i}`, name: `Anton Gorodetsky ${tag} ${i}`, role: 'a supporting character', color: '#ffffff' }));
+  const countPrior = (prompt: string) => (prompt.match(/"fromBookTitles":/g) ?? []).length;
+  const requestTokens = async (prompt: string) => {
+    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), 'en', 'per_chapter_stage1');
+    return estimateStage1Tokens(system, [{ role: 'user', parts: [{ text: prompt }] }]);
+  };
+  const listen = (job: AnalysisJob) => {
+    const events: Array<{ kind: string; code?: string; message?: string }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({ send: (p: unknown) => events.push(p as (typeof events)[number]), res: { end: () => {} } as never, keepAlive });
+    return events;
+  };
+  const seed = async (manuscriptId: string, bookId: string) => {
+    putManuscript({
+      manuscriptId, format: 'plaintext', title: 'Tiny', wordCount: 1, byteSize: chapterBody.length * 2, uploadedAt: new Date().toISOString(),
+      sourceText: chapterBody + '\n\n' + chapterBody,
+      chapterHints: hints as unknown as ChapterHint[],
+    });
+    return { ...((await import('../store/manuscripts.js')).getManuscript(manuscriptId) as object), bookId } as unknown as { chapterHints: ChapterHint[] };
+  };
+  const setup = () => {
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000 } });
+    const orig = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    seriesScanRecords.value = seriesRecords(PRIOR_SIZE);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    return orig;
+  };
+  const cleanup = async (manuscriptId: string, orig: string | undefined) => {
+    seriesScanRecords.value = [];
+    removeManuscript(manuscriptId);
+    await clearAnalysisCache(manuscriptId);
+    process.env.STAGE2_COVERAGE_RETRIES = orig;
+    vi.restoreAllMocks();
+    _resetUserSettingsCache();
+  };
+  const spySelection = (model: string, prompts: string[], rosterTag: string): AnalyzerSelection => ({
+    analyzer: {
+      ...buildSpyPhase0Analyzer(),
+      async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
+        prompts.push(p);
+        return { characters: castOf(`${rosterTag}${chapterId}`, 20), chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }] } as unknown as Stage1ChapterOutput;
+      },
+    },
+    engine: 'gemini',
+    model,
+    fallbackModel: null,
+    fallbackEngine: null,
+  });
+  const runMain = async (model: string) => {
+    const orig = setup();
+    const manuscriptId = `test-cloudtrim-main-${model}-${Date.now()}`;
+    const record = await seed(manuscriptId, 'book-5860-main');
+    setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
+    const prompts: string[] = [];
+    const job = buildStubJob(manuscriptId);
+    const events = listen(job);
+    try {
+      await runMainAnalyzerJob(job, record as never, spySelection(model, prompts, 'm'), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+    return { events, prompts };
+  };
+  const runSubset = async (model: string) => {
+    const orig = setup();
+    const manuscriptId = `test-cloudtrim-subset-${model}-${Date.now()}`;
+    const record = await seed(manuscriptId, 'book-5860-subset');
+    await saveAnalysisCache(manuscriptId, {
+      version: ANALYSIS_CACHE_VERSION,
+      chapters: {},
+      chapterCast: { 2: castOf('cached', 20) },
+      stage1: { characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }], chapters: [{ id: 1, title: 'One' }, { id: 2, title: 'Two' }] },
+    } as never);
+    const prompts: string[] = [];
+    const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1, 2] } as unknown as AnalysisJob;
+    const events = listen(job);
+    try {
+      await runSubsetAnalyzerJob(job, record as never, spySelection(model, prompts, 's'), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+    } finally {
+      await cleanup(manuscriptId, orig);
+    }
+    return { events, prompts };
+  };
+  const expectTrimmedAndWarned = async ({ events, prompts }: { events: Array<{ kind: string; code?: string; message?: string }>; prompts: string[] }) => {
+    expect(prompts.length).toBeGreaterThan(1); // the stage-1 call is made for every chapter, none dropped
+    for (const p of prompts) expect(await requestTokens(p)).toBeLessThanOrEqual(16_000);
+    expect(Math.max(...prompts.map(countPrior))).toBeLessThan(PRIOR_SIZE); // the series list really was trimmed
+    /* The spy stage-2 flags every chapter attribution-incomplete; that is not a stage-1 drop. */
+    expect(events.filter((e) => e.kind === 'error' || (e.kind === 'chapter-failed' && e.code !== 'attribution-incomplete'))).toEqual([]);
+    expect(events.some((e) => /RequestExceedsTpm|exceeds/i.test(e.message ?? ''))).toBe(false);
+    const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
+    expect(warnings).toHaveLength(1); // several chapters ran, one frame per model per run
+    expect(warnings[0].message).toContain(GEMMA);
+    expect(warnings[0].message).toContain('16000');
+    expect(warnings[0].message).toContain('tokens per minute');
+  };
+
+  it('main job: gemma-4-31b-it sends trimmed lists that fit 16000 and warns exactly once', async () => {
+    await expectTrimmedAndWarned(await runMain(GEMMA));
+  }, 60_000);
+
+  it('subset job: gemma-4-31b-it sends trimmed lists that fit 16000 and warns exactly once', async () => {
+    await expectTrimmedAndWarned(await runSubset(GEMMA));
+  }, 60_000);
+
+  it('flash-lite (250000 TPM) with the same lists: no warning and every series entry is sent', async () => {
+    for (const run of [runMain, runSubset]) {
+      const { events, prompts } = await run(FLASH_LITE);
+      expect(prompts.length).toBeGreaterThan(0);
+      expect(events.filter((e) => e.kind === 'warning')).toHaveLength(0);
+      for (const p of prompts) expect(countPrior(p)).toBe(PRIOR_SIZE);
+    }
+  }, 120_000);
+});
+
 /* #5801 pass 4 — the warning texts and the empty-roster line say what is true. */
 describe('#5801 pass 4 — warning and inbox wording', () => {
   it('the too-small toast claims truncation only when the prompt itself does not fit', () => {
