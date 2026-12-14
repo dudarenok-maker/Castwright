@@ -17,6 +17,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 
 import { execSync } from 'node:child_process';
 import { createApplySteps } from './apply.js';
+import { installCandidatePlanner } from './test-support/candidate-fixture.js';
 
 const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 
@@ -47,6 +48,7 @@ function harness(profile: 'nvidia' | 'cpu') {
   // review), so give it a real one.
   const rel = mkdtempSync(join(tmpdir(), 'apply-ort-'));
   rels.push(rel);
+  installCandidatePlanner(rel);
   mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
   for (const f of ['nvidia-cuda.txt', 'cpu.txt']) {
     writeFileSync(join(rel, 'server', 'tts-sidecar', 'requirements', f), '-r base.txt\ntorch==2.11.0\ntorchaudio==2.11.0\nfoo>=1\n');
@@ -59,13 +61,14 @@ describe('pipInstall ORT marker wiring', () => {
   // so the probe is only expected off darwin.
   it('the GPU probe goes through the mocked execSync, never a real spawn', async () => {
     vi.mocked(execSync).mockClear();
-    await (() => { const h = harness('cpu'); return h.steps.pipInstall(h.rel); })();
+    await (() => { const h = harness('cpu'); return h.steps.loadPlanner(h.rel).then(() => h.steps.pipInstall(h.rel)); })();
     if (process.platform === 'darwin') expect(execSync).not.toHaveBeenCalled();
     else expect(execSync).toHaveBeenCalled();
   });
 
   it('deletes before the first pip call', async () => {
     const h = harness('cpu');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     // Positive control: the delete actually ran, not just "nothing ran first".
     expect(h.deps.markerDel).toHaveBeenCalledOnce();
@@ -74,6 +77,7 @@ describe('pipInstall ORT marker wiring', () => {
 
   it('writes after the swap on nvidia', async () => {
     const h = harness('nvidia');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     // Positive control: the write actually ran.
     expect(h.deps.markerWrite).toHaveBeenCalledOnce();
@@ -82,6 +86,7 @@ describe('pipInstall ORT marker wiring', () => {
 
   it('never writes on cpu', async () => {
     const h = harness('cpu');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     // Positive control: pipInstall did run pip work (calls isn't just empty),
     // so the absence of 'marker:write' below is a real assertion.
@@ -96,6 +101,7 @@ describe('pipInstall ORT marker wiring', () => {
       h.calls.push(`pip ${args.join(' ')}`);
       if (args.includes('--force-reinstall')) throw new Error('boom');
     });
+    await h.steps.loadPlanner(h.rel);
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
     expect(h.calls.filter((c) => c === 'marker:delete')).toHaveLength(2);
     expect(h.deps.markerWrite).not.toHaveBeenCalled();
@@ -108,6 +114,7 @@ describe('pipInstall ORT marker wiring', () => {
       h.calls.push(`pip ${args.join(' ')}`);
       if (args.includes('--force-reinstall')) throw new Error('boom');
     });
+    await h.steps.loadPlanner(h.rel);
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
     expect(h.calls.filter((c) => c.includes('uninstall'))).toHaveLength(0);
     expect(h.calls.filter((c) => c.includes('--force-reinstall'))).toHaveLength(1);
@@ -120,6 +127,7 @@ describe('pipInstall ORT marker wiring', () => {
       h.calls.push(`pip ${args.join(' ')}`);
       if (args.includes('--force-reinstall') && ++reinstalls === 2) throw new Error('relay failed');
     });
+    await h.steps.loadPlanner(h.rel);
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
     const swap = h.calls.filter((c) => c.includes('--force-reinstall') || c.includes('uninstall'));
     expect(swap.map((c) => (c.includes('uninstall') ? 'U' : 'I'))).toEqual(['I', 'U', 'I', 'I']);
@@ -138,6 +146,7 @@ describe('pipInstall ORT marker wiring', () => {
         if (reinstalls === 3) throw new Error('repair failed');
       }
     });
+    await steps.loadPlanner(h.rel);
     await expect(steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
     expect(reinstalls).toBe(3); // the repair really ran and threw
     expect(logs.some((m) => m.includes('ORT repair failed') && m.includes('repair failed'))).toBe(true);
@@ -145,6 +154,7 @@ describe('pipInstall ORT marker wiring', () => {
 
   it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {
     const h = harness('nvidia');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     const idx = h.calls.findIndex((c) => c.includes('--index-url'));
     const overlay = h.calls.findIndex((c) => c.includes('install -r '));
@@ -157,6 +167,7 @@ describe('pipInstall ORT marker wiring', () => {
 
   it('on cpu runs no index pre-install', async () => {
     const h = harness('cpu');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     expect(h.calls.length).toBeGreaterThan(0);
     expect(h.calls.some((c) => c.includes('--index-url'))).toBe(false);

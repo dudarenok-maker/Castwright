@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -10,6 +12,20 @@ function appWith(limiter: express.RequestHandler) {
   app.get('/ping', (_req, res) => res.json({ ok: true }));
   return app;
 }
+
+describe('express-rate-limit import', () => {
+  /* 8.7.6 wraps the default export in util.deprecate (WRN_ERL_DEPRECATED_DEFAULT_EXPORT),
+     which warns once per process at first call, so a runtime listener can't see it
+     after any earlier import; pin the import shape in the source instead. */
+  it.each(['middleware/rate-limit.ts', 'routes/pairing.ts'])(
+    '%s imports the named rateLimit, not the deprecated default',
+    (file) => {
+      const src = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8');
+      expect(src).toMatch(/import\s*\{[^}]*\brateLimit\b[^}]*\}\s*from\s*'express-rate-limit'/);
+      expect(src).not.toMatch(/import\s+rateLimit\b/);
+    },
+  );
+});
 
 describe('makeApiLimiter', () => {
   it('passes under cap with standard headers', async () => {

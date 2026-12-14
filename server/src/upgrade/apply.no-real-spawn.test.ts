@@ -3,6 +3,7 @@
    nothing real. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +21,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 
 import { spawn, execSync, exec, execFile } from 'node:child_process';
 import { createApplySteps } from './apply.js';
+import { installCandidatePlanner } from './test-support/candidate-fixture.js';
 
 const venvDir = join(tmpdir(), 'apply-no-real-spawn-nonexistent-venv');
 
@@ -50,8 +52,15 @@ describe('createApplySteps never reaches a real spawn under vitest', () => {
     });
 
     it(`is refused, spawns nothing, ${probes ? 'probes' : 'does not probe'} the GPU`, async () => {
-      const steps = createApplySteps({ venvDir, log: () => {} });
-      await expect(steps.pipInstall('/rel')).rejects.toThrow(/real spawn refused under vitest/);
+      const rel = mkdtempSync(join(tmpdir(), 'no-real-spawn-rel-'));
+      try {
+        installCandidatePlanner(rel);
+        const steps = createApplySteps({ venvDir, log: () => {} });
+        await steps.loadPlanner(rel);
+        await expect(steps.pipInstall(rel)).rejects.toThrow(/real spawn refused under vitest/);
+      } finally {
+        rmSync(rel, { recursive: true, force: true });
+      }
       expect(spawn).toHaveBeenCalledTimes(0);
       if (probes) {
         // The GPU probe reached the mock (proves the mock covers the .mjs
