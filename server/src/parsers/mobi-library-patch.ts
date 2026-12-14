@@ -58,18 +58,18 @@ const BARE_AMP = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi;
 const XML_ENTITY = /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/iy;
 const NUMERIC_REF = /&#(?:x([0-9a-f]+)|(\d+));/gi;
 
-/* sax 1.6.1 strict mode rejects a numeric reference to a code point outside
-   XML's `Char` production (NUL and the C0 controls other than tab / LF / CR,
-   surrogates, U+FFFE, U+FFFF), which 1.6.0 decoded to the raw character. The
-   raw character itself is accepted, so the repair writes that in its place and
-   the labels stay what they were before the bump. */
+/* sax 1.6.1 strict mode newly rejects a numeric reference to a C0 control other
+   than NUL / tab / LF / CR, a surrogate, U+FFFE or U+FFFF, which 1.6.0 decoded to
+   the raw character. The raw character itself is accepted, so the repair writes
+   that in its place and the labels stay what they were before the bump. NUL is
+   left alone: 1.6.0 already rejected `&#0;` (and its all-zero spellings), so that
+   chunk keeps failing and the TOC is dropped, exactly as on main. */
 function rawIfIllegalRef(ref: string): string {
   const m = /^&#(?:x([0-9a-f]+)|(\d+));$/i.exec(ref);
   if (!m) return ref;
   const cp = m[1] !== undefined ? parseInt(m[1], 16) : parseInt(m[2]!, 10);
   const illegal =
-    cp === 0 ||
-    (cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) ||
+    (cp > 0 && cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) ||
     (cp >= 0xd800 && cp <= 0xdfff) ||
     cp === 0xfffe ||
     cp === 0xffff;
