@@ -399,6 +399,9 @@ Design rationale:
   field-specific `epsilon` (`compare.LOUDNESS_DBFS_EPSILON` is a flat 3.0 dB
   calibrated off the measured run-to-run loudness spread (sd up to 1.12 dB per
   emotion, #5517), inside the ±`loudness_dbfs_abs` window the field is diffed against;
+  an honest unflagged bless of unchanged code still refuses ~13% of the time across
+  the five emotions (re-run it), and the guard does NOT reliably catch a 1-2 dB
+  systematic shift of every emotion — a known, accepted limit, see `compare.py`;
   `compare.IDENTITY_COSINE_EPSILON` has no equivalent window — `identity`
   feeds an absolute ceiling, not a diff — so it's calibrated instead off the
   committed baseline's own ~0.0014 run-to-run noise) is ACCEPTED WITHOUT

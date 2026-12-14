@@ -810,11 +810,19 @@ def _committed_loudness_window() -> float:
     return float(baseline["tolerances"]["loudness_dbfs_abs"])
 
 
-def test_loudness_epsilon_clears_the_measured_noise_and_stays_inside_the_window():
-    # (a) twice the largest measured per-emotion sd, and strictly inside the
-    # +/-loudness_dbfs_abs window the committed figure is the centre of.
+def test_loudness_epsilon_is_calibrated_against_the_sd_of_a_run_difference_and_inside_the_window():
+    # (a) a bless compares ONE fresh run with ONE committed run, so the noise
+    # that matters is the sd of a DIFFERENCE of two single runs, sqrt(2) x the
+    # per-emotion sd (1.58 dB for the worst emotion), not the single-run sd.
+    # 3.0 dB clears one such sd (so most honest blesses pass) but is UNDER
+    # 2 x that sd (3.17 dB): an honest bless of unchanged code still refuses
+    # ~6% of the time per worst emotion, ~13% across the five (owner re-runs
+    # it). Pinned as-is by operator decision (PR #5912); not a claim of
+    # protection against a systematic shift (see (e)).
     assert _MAX_MEASURED_SD == 1.12
-    assert LOUDNESS_DBFS_EPSILON >= 2 * _MAX_MEASURED_SD
+    diff_sd = 2**0.5 * _MAX_MEASURED_SD
+    assert LOUDNESS_DBFS_EPSILON >= diff_sd
+    assert LOUDNESS_DBFS_EPSILON < 2 * diff_sd
     assert LOUDNESS_DBFS_EPSILON < _committed_loudness_window()
 
 
@@ -841,8 +849,10 @@ def test_loudness_epsilon_refuses_a_move_just_beyond_it_on_one_emotion():
     assert _LOUDNESS_FLAG in reason
 
 
-def test_loudness_epsilon_still_refuses_the_5517_systematic_shift():
-    # (d) a LARGE all-one-direction shift is still refused. Diffs 3.43, 3.06,
+def test_loudness_epsilon_regression_replay_of_the_2026_12_10_5517_draw():
+    # (d) REGRESSION REPLAY of one noisy 2026-12-10 draw, not proof the class
+    # is guarded (angry sits only 0.06 dB over the epsilon). It pins that this
+    # exact draw refuses. Diffs 3.43, 3.06,
     # 1.58, 1.44, 0.64: the largest two exceed 3.0. This is NOT detection of
     # the #5517 class -- a 1-2 dB shift of every emotion passes (see (e));
     # only the tail beyond epsilon refuses.
