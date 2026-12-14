@@ -64,12 +64,14 @@ GOLDEN_DIR = Path(__file__).resolve().parent
 FIXTURE_PATH = GOLDEN_DIR / "expressive_passage.json"
 BASELINE_PATH = GOLDEN_DIR / "instruct-baseline.json"
 
-# The committed designed voice used for the golden (Coalfall narrator). Its .pt
-# carries a ref_code, so the 1.7B-native prompt re-derives from it (the same
-# voice instruct_smoke.py uses). Copied into a temp voices dir per-run so the
-# derived `__1.7b.pt` sibling never pollutes the committed samples tree.
+# The probe voice (Coalfall narrator). This is a PINNED COPY of the 2026-06
+# probe voice under tests/golden/probe-voice/, deliberately NOT read from
+# samples/: demo-sample edits (commit 5fafb5bc) rewrote the sample voice and
+# silently moved this golden's loudness by 0.7-2.0 dB (#5517). Its .pt carries
+# a ref_code, so the 1.7B-native prompt re-derives from it. Copied into a temp
+# voices dir per-run so the derived `__1.7b.pt` sibling never pollutes the tree.
 VOICE_ID = "qwen-8434989a52184d08be265"
-SAMPLE_VOICE_DIR = REPO_ROOT / "samples" / "the-coalfall-commission" / "voices" / "qwen"
+PROBE_VOICE_DIR = GOLDEN_DIR / "probe-voice"
 
 # A fixed identity probe line: same text under every instruct so the cosine
 # measures instruct-induced drift, not text difference.
@@ -145,8 +147,8 @@ def _make_engine(tmp_voices: Path):
     committed probe voice, skipping the module when weights are absent."""
     import main  # noqa: PLC0415
 
-    src_pt = SAMPLE_VOICE_DIR / f"{VOICE_ID}.pt"
-    src_json = SAMPLE_VOICE_DIR / f"{VOICE_ID}.json"
+    src_pt = PROBE_VOICE_DIR / f"{VOICE_ID}.pt"
+    src_json = PROBE_VOICE_DIR / f"{VOICE_ID}.json"
     if not src_pt.is_file():
         pytest.skip(f"committed probe voice .pt absent at {src_pt}")
     tmp_voices.mkdir(parents=True, exist_ok=True)
