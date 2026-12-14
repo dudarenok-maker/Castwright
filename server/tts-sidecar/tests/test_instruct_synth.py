@@ -171,6 +171,36 @@ def test_stub_empty_instruct_passes_non_none_instruct_ids(stub_engine) -> None:
     assert isinstance(wav, np.ndarray) and len(wav) > 0
 
 
+def test_stub_instruct_synth_passes_scaled_max_new_tokens(stub_engine) -> None:
+    """#5578 (c): the single raw bypass sets `max_new_tokens` in `gk`."""
+    item = types.SimpleNamespace(ref_code=None, ref_text="calibration text")
+    for text in ("Oh!", "A much longer line of narration " * 6):
+        stub_engine._icl_instruct_synth([item], text, "Calmly.", "English")
+        got = stub_engine._base17.model.last_generate["max_new_tokens"]
+        assert got == main._qwen_max_new_tokens([text])
+
+
+def test_stub_instruct_synth_warns_when_the_take_hits_the_cap(
+    stub_engine, monkeypatch, caplog
+) -> None:
+    """#5578 (e): the fake wav is 6000 samples = 250 ms; a 3-token cap (240 ms)
+    is hit, the real cap is not."""
+    import logging
+
+    item = types.SimpleNamespace(ref_code=None, ref_text="calibration text")
+    real_cap = main._qwen_max_new_tokens
+    monkeypatch.setattr(main, "_qwen_max_new_tokens", lambda texts: 3)
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        stub_engine._icl_instruct_synth([item], "Hello.", "Calmly.", "English")
+    assert [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+
+    caplog.clear()
+    monkeypatch.setattr(main, "_qwen_max_new_tokens", real_cap)
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        stub_engine._icl_instruct_synth([item], "Hello.", "Calmly.", "English")
+    assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+
+
 def test_stub_neutral_instruct_constant_flows_to_non_none_instruct_ids(stub_engine) -> None:
     """NEUTRAL_INSTRUCT (the exported constant Task 6/8 will import) flows through
     _build_instruct_text/_tokenize_texts and arrives at model.generate() as a

@@ -7840,6 +7840,9 @@ class QwenEngine(Engine):
             _os.environ.get("QWEN_INSTRUCT_SUBTALKER_TEMP", "1.8")
         )
         gk["top_p"] = float(_os.environ.get("QWEN_INSTRUCT_TOP_P", "0.90"))
+        # #5578 — cap the decode at a length scaled to the text (see the
+        # derivation above `_qwen_max_new_tokens`).
+        gk["max_new_tokens"] = _qwen_max_new_tokens([text])
 
         with torch.no_grad():
             codes, _ = m.generate(
@@ -7874,6 +7877,15 @@ class QwenEngine(Engine):
             ref_len = int(rcl[0].shape[0])
             cut = int(ref_len / total * wav.shape[0])
             wav = wav[cut:]
+
+        # #5578 — WARN when the take ran to the cap (same line as the batch).
+        if _qwen_cap_hits([_audio_duration_ms(wav, int(sr))], gk["max_new_tokens"]):
+            log.warning(
+                "qwen decode cap hit: model=%s items=%d hit=%s max_new_tokens=%d "
+                "cap_ms=%.0f text_lens=%s",
+                "1.7b", 1, [0], gk["max_new_tokens"],
+                gk["max_new_tokens"] * _QWEN_MS_PER_TOKEN, [len(text)],
+            )
 
         return wav, int(sr)
 
@@ -7972,6 +7984,8 @@ class QwenEngine(Engine):
             _os.environ.get("QWEN_INSTRUCT_SUBTALKER_TEMP", "1.8")
         )
         gk["top_p"] = float(_os.environ.get("QWEN_INSTRUCT_TOP_P", "0.90"))
+        # #5578 — one scalar for the lockstep batch: the max over its items.
+        gk["max_new_tokens"] = _qwen_max_new_tokens(texts)
 
         with torch.no_grad():
             codes, _ = m.generate(
@@ -9258,6 +9272,7 @@ class QwenEngine(Engine):
         reclaim + `ensure_loaded()` OUTSIDE it) was already compliant and is
         untouched. Returns `(audio, sr, gen_ms, audio_ms)` for the caller's perf
         log + result assembly."""
+        cap = _qwen_max_new_tokens([text])  # #5578 — once per call, same on retry
         for attempt in range(1, _QWEN_DEGEN_SYNTH_ATTEMPTS + 1):
             gen_start = time.perf_counter()
             # Re-ensure BEFORE the lock: an idle-evict/unload can free the
@@ -9282,11 +9297,19 @@ class QwenEngine(Engine):
                         "render started — reload it and retry."
                     )
                 wavs, sr = model.generate_voice_clone(
-                    text=[text], language=[lang], voice_clone_prompt=prompt
+                    text=[text], language=[lang], voice_clone_prompt=prompt,
+                    max_new_tokens=cap,
                 )
             gen_ms = (time.perf_counter() - gen_start) * 1000.0
             audio = wavs[0]
             audio_ms = _audio_duration_ms(audio, int(sr))
+            # #5578 — WARN when the take ran to the cap (same line as the batch).
+            if _qwen_cap_hits([audio_ms], cap):
+                log.warning(
+                    "qwen decode cap hit: model=%s items=%d hit=%s max_new_tokens=%d "
+                    "cap_ms=%.0f text_lens=%s",
+                    model_name, 1, [0], cap, cap * _QWEN_MS_PER_TOKEN, [len(text)],
+                )
             # Guard disabled OR output healthy → return the forward's result as-is
             # (disabled short-circuits on the first pass — behaviour identical to
             # the pre-guard single forward).
@@ -9525,6 +9548,8 @@ class QwenEngine(Engine):
                 load_ms = (time.perf_counter() - load_start) * 1000.0
 
                 gen_start = time.perf_counter()
+                # #5578 — the live_instruct bypass computes the same value itself.
+                cap = _qwen_max_new_tokens(texts)
                 # Re-ensure BEFORE the lock (plan 273 T7/T8, #1975) — same rationale
                 # as synthesize(): `_ensure_base17_loaded` can run a full cold load
                 # (unbounded — a real weights pull), and `unload_base17()` also
@@ -9557,7 +9582,8 @@ class QwenEngine(Engine):
                                 )
                             else:
                                 wavs, sr = base17.generate_voice_clone(
-                                    text=texts, language=langs, voice_clone_prompt=prompts
+                                    text=texts, language=langs, voice_clone_prompt=prompts,
+                                    max_new_tokens=cap,
                                 )
                     except Exception as e:
                         _log_batch_synth_failed(
@@ -9663,12 +9689,8 @@ class QwenEngine(Engine):
                 f"generate_voice_clone returned {len(wavs)} wavs for "
                 f"{len(items)} items — batch demux would misalign."
             )
-        # #5578 — 0.6B only (the 1.7B branch sets no cap; step 2 of the chain).
-        _cap_hit = (
-            _qwen_cap_hits([_audio_duration_ms(w, int(sr)) for w in wavs], cap)
-            if model != "1.7b"
-            else []
-        )
+        # #5578 — both batch branches (0.6B and 1.7B) share this check.
+        _cap_hit = _qwen_cap_hits([_audio_duration_ms(w, int(sr)) for w in wavs], cap)
         if _cap_hit:
             log.warning(
                 "qwen decode cap hit: model=%s items=%d hit=%s max_new_tokens=%d "

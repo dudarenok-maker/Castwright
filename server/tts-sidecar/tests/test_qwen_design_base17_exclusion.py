@@ -81,7 +81,7 @@ def test_design_voice_evicts_resident_base17(monkeypatch):
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(10, dtype="float32")], 24000
 
     qeng._design = _FakeDesign()
@@ -154,7 +154,7 @@ def test_mint_variant_evicts_resident_design(monkeypatch):
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(10, dtype="float32")], 24000
 
     qeng._base = _FakeBase()
@@ -240,7 +240,7 @@ def test_design_voice_evicts_base17_outside_kokoro_design_block(monkeypatch):
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(10, dtype="float32")], 24000
 
     qeng._design = _FakeDesign()

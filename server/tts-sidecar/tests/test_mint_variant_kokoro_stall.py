@@ -77,7 +77,7 @@ def _wire_mint_variant_internals(monkeypatch, qeng: "main.QwenEngine") -> None:
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(10, dtype="float32")], 24000
 
     qeng._base = _FakeBase()

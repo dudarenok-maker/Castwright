@@ -164,7 +164,9 @@ class _FakeQwenModel:
         # exercises the real unpack/attribute-access failure modes.
         return [_FakeVoiceClonePromptItem(ref_text)]
 
-    def generate_voice_clone(self, text: Any, language: Any, voice_clone_prompt: Any):
+    def generate_voice_clone(
+        self, text: Any, language: Any, voice_clone_prompt: Any, max_new_tokens: Any = None
+    ):
         self.clone_calls.append((text, voice_clone_prompt))
         return [np.zeros(12000, dtype=np.float32)], 24000
 
@@ -450,7 +452,7 @@ def test_unload_is_not_blocked_by_a_cold_base_load_during_design_audition(
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return "PROMPT"
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(2400, dtype=np.float32)], 24000
 
     # Warm for the design-forward phase (calls before the audition ensure) —
@@ -633,7 +635,7 @@ def test_unload_is_not_blocked_by_a_cold_base_load_during_clone_voice(
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return ["PROMPT"]
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(2400, dtype=np.float32)], 24000
 
     calls = {"n": 0}
@@ -723,7 +725,7 @@ def test_unload_is_not_blocked_by_a_cold_base_load_during_mint_variant_distil(
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return "PROMPT"
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(2400, dtype=np.float32)], 24000
 
     calls = {"n": 0}
@@ -814,7 +816,7 @@ def test_unload_is_not_blocked_by_a_cold_base_load_during_mint_variant_audition(
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return "PROMPT"
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(2400, dtype=np.float32)], 24000
 
     # Warm for the distil phase (calls before the audition ensure) — only the
@@ -2995,9 +2997,12 @@ def _spy_clone_language(monkeypatch, model) -> list:
     seen: list = []
     real = model.generate_voice_clone
 
-    def _spy(text, language, voice_clone_prompt):
+    def _spy(text, language, voice_clone_prompt, max_new_tokens=None):
         seen.append(language)
-        return real(text=text, language=language, voice_clone_prompt=voice_clone_prompt)
+        return real(
+            text=text, language=language, voice_clone_prompt=voice_clone_prompt,
+            max_new_tokens=max_new_tokens,
+        )
 
     monkeypatch.setattr(model, "generate_voice_clone", _spy)
     return seen

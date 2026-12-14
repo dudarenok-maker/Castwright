@@ -2135,3 +2135,56 @@ def test_synthesize_batch_warns_when_an_item_hits_the_cap(
         engine.synthesize_batch("0.6b", items)
     assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
     assert any("qwen batch synth:" in r.getMessage() for r in caplog.records)
+
+
+# ── #5578 step 2: the 1.7B batch + raw instruct bypass decode cap ────────────
+
+_MIXED_TEXTS = ["x" * 30, "y" * 260]
+
+
+def test_1_7b_batch_non_instruct_passes_scaled_max_new_tokens(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    """(a) the 1.7B-Base non-instruct batch passes the max-over-items cap."""
+    engine = qwen_batch_runtime["engine"]
+    _, fake17, _ = _setup_17b_engine(engine, monkeypatch, ("p",))
+    engine.synthesize_batch("1.7b", [{"voice": "p", "text": t} for t in _MIXED_TEXTS])
+    assert len(fake17.clone_calls) == 1
+    assert fake17.clone_calls[0]["max_new_tokens"] == main._qwen_max_new_tokens(_MIXED_TEXTS)
+    assert fake17.clone_calls[0]["max_new_tokens"] > main._qwen_max_new_tokens(_MIXED_TEXTS[:1])
+
+
+def test_1_7b_batch_live_instruct_passes_scaled_max_new_tokens(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    """(b) the raw instruct bypass (batched) receives the cap in its `gk`."""
+    engine = qwen_batch_runtime["engine"]
+    _, fake17, _ = _setup_17b_engine(engine, monkeypatch, ("p",))
+    engine.synthesize_batch(
+        "1.7b", [{"voice": "p", "text": t} for t in _MIXED_TEXTS], live_instruct=True
+    )
+    assert len(fake17.model.generate_calls) == 1
+    got = fake17.model.generate_calls[0]["max_new_tokens"]
+    assert got == main._qwen_max_new_tokens(_MIXED_TEXTS)
+    assert got > main._qwen_max_new_tokens(_MIXED_TEXTS[:1])  # the max, not the first
+
+
+def test_1_7b_batch_warns_when_an_item_hits_the_cap(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """(e) the 1.7B batch logs the cap-hit WARN for a capped take, not for an
+    ordinary one."""
+    engine = qwen_batch_runtime["engine"]
+    _, fake17, _ = _setup_17b_engine(engine, monkeypatch, ("p",))
+    items = [{"voice": "p", "text": "Apple."}, {"voice": "p", "text": "Banana!!"}]
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        fake17.runaway_items = (0,)
+        engine.synthesize_batch("1.7b", items)
+    hits = [r.getMessage() for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+    assert len(hits) == 1 and "model=1.7b" in hits[0] and "hit=[0]" in hits[0]
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        fake17.runaway_items = ()
+        engine.synthesize_batch("1.7b", items)
+    assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
