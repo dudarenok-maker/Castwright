@@ -887,9 +887,9 @@ describe('the raw-zip package scans stay linear on a malformed package document 
       NCX_HEAD + '<navPoint><text>a</text>' + '<content x>'.repeat(20000) + '</navMap></ncx>',
       (s) => [...ncxNavPoints(s)],
     ],
-    // not the memo: the closed-tag detector for the original NCX regex (1.8 s)
+    // not the memo: the closed-tag detector for the original NCX regex (~1.6 s)
     [
-      '`<navPoint><text>a</text><content x>` x150 after the navMap, closed with no src (1.1 s)',
+      '`<navPoint><text>a</text><content x>` x150 after the navMap, closed with no src (~1.6 s)',
       NCX_HEAD + '<navPoint><text>a</text><content x>'.repeat(150) + '</navMap></ncx>',
       (s) => [...ncxNavPoints(s)],
     ],
@@ -914,9 +914,10 @@ describe('the raw-zip package scans stay linear on a malformed package document 
    stays pinned (the describe above times the scans, not the call sites). The budget is
    wide on purpose (#5875), and per case: each budget is 10x or more its healthy parse on
    the dev box (a window like #5875's, about 7.3x slower, still passes), and the pre-#5765
-   regex at that call site takes 2.6-9.3 s, 2.6x or more over it. A healthy parse is
-   10-194 ms, so the two x40000 cases need 2.5 s and the cheap ones 0.3-0.5 s. Raw-zip scans
-   do not depend on the extractor version, so one version is run. */
+   regex at that call site takes 3.1-9.3 s, 2.4x or more over it. A healthy parse is
+   10-194 ms, so the two x40000 cases need 2.5 s, and the cheap ones need 500 ms (navPoint,
+   rootfile) or 800 ms (dc:title, dc:creator). Raw-zip scans do not depend on the extractor
+   version, so one version is run. */
 describe('parseEpub — a malformed package document stays linear in the raw-zip reader (#5765)', () => {
   const doc =
     '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
