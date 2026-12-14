@@ -1483,18 +1483,20 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
 
   /* Two chapters of one qwen character, 12 clustered lines each: an in-book centroid, so no
      sidecar call. `takeId: null` leaves both files of a chapter id-less (a legacy take). */
-  async function newBook(takeId: string | null = TAKE_A): Promise<string> {
+  async function newBook(takeId: string | null = TAKE_A, characters: string[] = ['hero']): Promise<string> {
     const dir = mkdtempSync(join(tmpdir(), 'spk-cas-'));
     mkdirSync(join(dir, 'audio'), { recursive: true });
     for (const { id, slug } of BOOK) {
-      const rows = Array.from({ length: 12 }, (_, i) => ({ characterId: 'hero', sentenceIds: [i], vec: vec(0.02 * i) }));
+      const rows = characters.flatMap((characterId, c) =>
+        Array.from({ length: 12 }, (_, i) => ({ characterId, sentenceIds: [c * 100 + i], vec: vec(0.02 * i) })),
+      );
       await writeEmbeddings(part(dir, `${slug}.embeddings.json`), rows, EMBEDDINGS_VERSION);
       writeFileSync(
         part(dir, `${slug}.segments.json`),
         JSON.stringify({
           chapterId: id,
-          segments: rows.map((r) => ({ characterId: 'hero', sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
-          characterSnapshots: { hero: { voiceEngine: 'qwen' } },
+          segments: rows.map((r) => ({ characterId: r.characterId, sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
+          characterSnapshots: Object.fromEntries(characters.map((c) => [c, { voiceEngine: 'qwen' }])),
         }),
       );
       if (takeId) {
@@ -1519,6 +1521,49 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     expect(await verdictsOf(dir, 'ch1')).toBeNull();
     expect(await verdictsOf(dir, 'ch2')).toHaveLength(12);
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    vi.restoreAllMocks();
+  });
+
+  const guardCalls = (warn: { mock: { calls: unknown[][] } }, slug: string) =>
+    warn.mock.calls.filter((c) => String(c[0]).includes(`${slug}: the take changed while it was being scored`));
+  const charsOf = async (dir: string, slug: string) =>
+    ((await verdictsOf(dir, slug)) ?? []).map((v) => v.characterId);
+
+  it('logs and refuses a mismatched chapter once across several characters (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await scoreBook(dir, BOOK, undefined, {
+      onRosterKnown: () => setTakeId(part(dir, 'ch1.segments.json'), TAKE_C),
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'villain']);
+    vi.restoreAllMocks();
+  });
+
+  it('omits a slug from later commits once its take changed between commits (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain', 'sidekick']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let changed = false;
+
+    /* The spans' writes are built inside scoreBook and handed straight to commitScoring, so
+       they are not observable through the `commit` option: the log-once and on-disk assertions
+       are the contract. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      onCharacterScored: () => {
+        if (changed) return;
+        changed = true;
+        setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+      },
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect([...new Set(await charsOf(dir, 'ch1'))]).toHaveLength(1);
+    expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'sidekick', 'villain']);
     vi.restoreAllMocks();
   });
 

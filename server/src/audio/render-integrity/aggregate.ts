@@ -1216,6 +1216,10 @@ export async function scoreBook(
     }
     // One short span per character, over that character's affected chapters (srv-36).
     const written = await commitWrites(writes);
+    // A take that mismatched stays mismatched for the rest of the pass: stop scoring/offering it (#5667).
+    for (let i = chapterData.length - 1; i >= 0; i--) {
+      if (casMismatched.has(chapterData[i].slug)) chapterData.splice(i, 1);
+    }
     return [...written].reduce((total, slug) => total + (mismatchesBySlug.get(slug) ?? 0), 0);
   }
 
