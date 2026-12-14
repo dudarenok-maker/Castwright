@@ -222,7 +222,13 @@ class _BatchFakeQwen:
         voice_marker = int(round(float(arr[0]))) if len(arr) else 0
         return [_FakePromptItem(voice_marker, ref_text)]
 
-    def generate_voice_clone(self, text: Any, language: Any, voice_clone_prompt: Any):
+    def generate_voice_clone(
+        self,
+        text: Any,
+        language: Any,
+        voice_clone_prompt: Any,
+        max_new_tokens: Any = None,
+    ):
         texts = text if isinstance(text, list) else [text]
         langs = language if isinstance(language, list) else [language]
         prompt_items = (
@@ -231,7 +237,12 @@ class _BatchFakeQwen:
             else [voice_clone_prompt]
         )
         self.clone_calls.append(
-            {"text": texts, "language": langs, "prompt": prompt_items}
+            {
+                "text": texts,
+                "language": langs,
+                "prompt": prompt_items,
+                "max_new_tokens": max_new_tokens,
+            }
         )
         # The model contract: in batch mode the list args must match length.
         assert len(texts) == len(prompt_items) == len(langs)
@@ -239,6 +250,10 @@ class _BatchFakeQwen:
         # — raises AttributeError if an item is itself a list (the list-of-lists
         # bug), so a wrong prompt shape can't pass silently.
         wavs = [_wav_for(t, p.ref_code) for t, p in zip(texts, prompt_items)]
+        # #5578 — a test can make item i run to the decode cap: its wav becomes
+        # `max_new_tokens * 80 ms` long (24000 Hz => 1920 samples per token).
+        for i in getattr(self, "runaway_items", ()):
+            wavs[i] = np.zeros(int(max_new_tokens) * 1920, dtype=np.float32)
         return wavs, 24000
 
     # ── helpers used by the raw 1.7B liveInstruct batch bypass ───────────────
@@ -1041,13 +1056,13 @@ def test_synthesize_batch_serialises_concurrent_forwards(qwen_batch_runtime, mon
     guard = threading.Lock()
     real = base.generate_voice_clone
 
-    def instrumented(text, language, voice_clone_prompt):
+    def instrumented(text, language, voice_clone_prompt, max_new_tokens=None):
         with guard:
             state["inside"] += 1
             state["max_concurrent"] = max(state["max_concurrent"], state["inside"])
         try:
             time.sleep(0.05)  # widen the overlap window so a missing lock is caught
-            return real(text, language, voice_clone_prompt)
+            return real(text, language, voice_clone_prompt, max_new_tokens)
         finally:
             with guard:
                 state["inside"] -= 1
@@ -2061,3 +2076,62 @@ def test_route_rejects_a_non_string_per_item_language(
     )
     assert resp.status_code == 400
     assert "language" in resp.json()["detail"]
+
+
+# ── #5578: the 0.6B batch decode cap ─────────────────────────────────────
+
+def test_qwen_max_new_tokens_pure_cases() -> None:
+    f = main._qwen_max_new_tokens
+    assert f(["x" * 20]) == 113
+    assert f(["x" * 100]) == 363
+    assert f(["x" * 222]) == 744
+    assert f(["x" * 429]) == 1391
+    assert f(["x" * 640]) == 2048
+    assert f(["x" * 5000]) == 2048
+    # whitespace is stripped before counting
+    assert f([" " * 50 + "x" * 20 + " " * 50]) == 113
+    # the batch scalar is the MAX over the items
+    assert f(["x" * 20, "x" * 222]) == 744
+    assert f([]) == 2048
+
+
+def test_qwen_cap_hits_threshold() -> None:
+    cap = 100
+    full = cap * 80.0
+    assert main._qwen_cap_hits([full, 0.96 * full, 0.5 * full], cap) == [0, 1]
+    assert main._qwen_cap_hits([], cap) == []
+
+
+@pytest.mark.parametrize(
+    "texts", [["Apple.", "Banana!!", "Cat"], ["x" * 30, "y" * 260]]
+)
+def test_synthesize_batch_passes_scaled_max_new_tokens(qwen_batch_runtime, texts) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    engine._base.clone_calls.clear()
+    engine.synthesize_batch("0.6b", [{"voice": "a", "text": t} for t in texts])
+    assert len(engine._base.clone_calls) == 1
+    assert engine._base.clone_calls[0]["max_new_tokens"] == main._qwen_max_new_tokens(texts)
+
+
+def test_synthesize_batch_warns_when_an_item_hits_the_cap(
+    qwen_batch_runtime, caplog
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    items = [{"voice": "a", "text": "Apple."}, {"voice": "a", "text": "Banana!!"}]
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine._base.runaway_items = (1,)
+        engine.synthesize_batch("0.6b", items)
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    hits = [m for m in msgs if "qwen decode cap hit:" in m]
+    assert len(hits) == 1
+    assert "hit=[1]" in hits[0]
+    assert any("qwen batch synth:" in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine._base.runaway_items = ()
+        engine.synthesize_batch("0.6b", items)
+    assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+    assert any("qwen batch synth:" in r.getMessage() for r in caplog.records)

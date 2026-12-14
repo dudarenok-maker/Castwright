@@ -1213,6 +1213,63 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
     return audio_ms < n * _QWEN_DEGEN_MS_PER_CHAR
 
 
+# --- Qwen 0.6B batch decode cap (#5578) ---
+# The A144 run showed a runaway decode: a batch of 2-3 near-silent re-record
+# lines never emitted end-of-sequence, so the batch (which decodes in lockstep)
+# ran to qwen_tts's default `max_new_tokens=2048` (164 s of audio), growing the
+# KV cache until reserved VRAM hit the restart limit after 21-25 minutes. The
+# owner decided (2026-12-14) to cap the decode with `max_new_tokens` scaled to
+# the input text, so a runaway ends as a short, flagged take.
+#
+# Derivation:
+#   * The 12Hz codec emits 12.5 tokens per second: `decode_upsample_rate` is
+#     1920 samples per token at 24000 Hz, so one token = 80 ms.
+#   * Per item: seconds = 4.0 + 0.25 * len(text.strip()). 0.25 s/char is 4
+#     chars/s, 3.5x slower than the Node QA's 14 chars/s (`QA_CHARS_PER_SEC`)
+#     and 4-6x slower than the measured healthy 17-25 chars/s, so a normal line
+#     is never truncated (slow dramatic reads and long German compounds fit).
+#     Raw `len(text.strip())` (not speakable chars) matches the Node QA's
+#     `trimmedChars` and only ever makes the cap larger. The fixed 4.0 s covers
+#     the leading/trailing padding that inflates short lines and floors a
+#     one-word line ("Oh!" gets 4 s = 50 tokens).
+#   * The library takes ONE scalar and the batch decodes in lockstep, so no
+#     per-item cap is expressible: the batch cap is the MAX over its items,
+#     clamped to the library ceiling of 2048 tokens.
+#   * A take that ran to the cap is >= 4 + 0.25 L seconds against an expected
+#     L / 14: a ratio >= 56 / L + 3.5, always above the QA's `maxDurationRatio`
+#     2.5 and always >= 4 s (above `minRunawaySec` 3.0), so the Node
+#     `evaluateSegmentPcm` marks it suspect ("Suspiciously long ... possible
+#     runaway synthesis") with no new response field. The sidecar only adds a
+#     WARN line (`_qwen_cap_hits`).
+# A fixed constant, not an env knob — same stance as `_QWEN_DEGEN_*` above.
+_QWEN_CODEC_TOKENS_PER_SEC = 12.5
+_QWEN_DECODE_FLOOR_SEC = 4.0
+_QWEN_DECODE_SEC_PER_CHAR = 0.25
+_QWEN_DECODE_CEILING_TOKENS = 2048
+_QWEN_MS_PER_TOKEN = 80.0
+
+
+def _qwen_max_new_tokens(texts: list[str]) -> int:
+    """`max_new_tokens` for one 0.6B batch: the max over the items of
+    `ceil((4.0 + 0.25 * len(t.strip())) * 12.5)`, clamped to the library ceiling
+    (2048). An empty list returns the ceiling. Pure and GPU-free."""
+    cap = 0
+    for t in texts:
+        seconds = _QWEN_DECODE_FLOOR_SEC + _QWEN_DECODE_SEC_PER_CHAR * len(t.strip())
+        cap = max(cap, math.ceil(seconds * _QWEN_CODEC_TOKENS_PER_SEC))
+    if not texts:
+        return _QWEN_DECODE_CEILING_TOKENS
+    return min(cap, _QWEN_DECODE_CEILING_TOKENS)
+
+
+def _qwen_cap_hits(audio_ms_per_item: list[float], max_new_tokens: int) -> list[int]:
+    """Indices of items whose audio is at least 95% of the cap's duration
+    (`max_new_tokens` x 80 ms): a capped take decodes to exactly
+    `max_new_tokens` frames once the reference prefix is trimmed. Pure."""
+    threshold = 0.95 * max_new_tokens * _QWEN_MS_PER_TOKEN
+    return [i for i, ms in enumerate(audio_ms_per_item) if ms >= threshold]
+
+
 # --- Coqui XTTS output-degeneracy guard (#2026 defect 3, mirrors the Qwen guard
 # above) ---
 # fs-38 Wave 3 on-box acceptance (issue #2026) found XTTS v2 rarely collapses a
@@ -9574,6 +9631,7 @@ class QwenEngine(Engine):
             # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
             # on shared model state → "size of tensor a (8) must match tensor b (7)".
             gen_start = time.perf_counter()
+            cap = _qwen_max_new_tokens(texts)  # #5578 — depends only on texts
             with self._synth_lock:
                 base = self._base
                 if base is None:
@@ -9586,7 +9644,8 @@ class QwenEngine(Engine):
                 try:
                     with _codec_compiled_for_batch(base):
                         wavs, sr = base.generate_voice_clone(
-                            text=texts, language=langs, voice_clone_prompt=prompts
+                            text=texts, language=langs, voice_clone_prompt=prompts,
+                            max_new_tokens=cap,
                         )
                 except Exception as e:
                     _log_batch_synth_failed(
@@ -9603,6 +9662,19 @@ class QwenEngine(Engine):
             raise RuntimeError(
                 f"generate_voice_clone returned {len(wavs)} wavs for "
                 f"{len(items)} items — batch demux would misalign."
+            )
+        # #5578 — 0.6B only (the 1.7B branch sets no cap; step 2 of the chain).
+        _cap_hit = (
+            _qwen_cap_hits([_audio_duration_ms(w, int(sr)) for w in wavs], cap)
+            if model != "1.7b"
+            else []
+        )
+        if _cap_hit:
+            log.warning(
+                "qwen decode cap hit: model=%s items=%d hit=%s max_new_tokens=%d "
+                "cap_ms=%.0f text_lens=%s",
+                model, len(items), _cap_hit, cap, cap * _QWEN_MS_PER_TOKEN,
+                [len(texts[i]) for i in _cap_hit],
             )
         # Batch-path perf log. The single /synthesize path logs a per-call
         # `qwen synth: … rtf=` line; without a batch equivalent the FAST batched

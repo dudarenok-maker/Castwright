@@ -447,7 +447,7 @@ def test_synthesize_batch_variant_path_gain_drives_real_method(monkeypatch) -> N
     fake_wav = np.full(6000, AMPLITUDE, dtype=np.float32)
 
     class _FakeBase:
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return ([fake_wav.copy() for _ in text], SR)
 
     monkeypatch.setattr(engine, "_design", None, raising=False)
