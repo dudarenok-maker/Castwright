@@ -842,9 +842,10 @@ def test_loudness_epsilon_refuses_a_move_just_beyond_it_on_one_emotion():
 
 
 def test_loudness_epsilon_still_refuses_the_5517_systematic_shift():
-    # (d) the #5517 shape replayed. Diffs 3.43, 3.06, 1.58, 1.44, 0.64: the
-    # largest two exceed 3.0, so the guard still does its job on a
-    # systematic, all-one-direction shift -- it is not noise.
+    # (d) a LARGE all-one-direction shift is still refused. Diffs 3.43, 3.06,
+    # 1.58, 1.44, 0.64: the largest two exceed 3.0. This is NOT detection of
+    # the #5517 class -- a 1-2 dB shift of every emotion passes (see (e));
+    # only the tail beyond epsilon refuses.
     committed = {"whisper": -31.17, "neutral": -21.16, "excited": -20.96, "angry": -17.3, "sad": -25.81}
     fresh = {"excited": -17.53, "angry": -14.24, "neutral": -19.58, "whisper": -29.73, "sad": -25.17}
     reason = bless_guard_thresholds(
@@ -852,3 +853,18 @@ def test_loudness_epsilon_still_refuses_the_5517_systematic_shift():
     )
     assert reason is not None
     assert _LOUDNESS_FLAG in reason
+
+
+def test_loudness_guard_does_not_catch_a_1_to_2_db_systematic_shift():
+    # (e) KNOWN, ACCEPTED LIMITATION (operator decision on PR #5912, option a):
+    # the guard compares ONE fresh run with ONE committed run, per emotion, so
+    # a 1-2 dB shift across ALL emotions -- the size #5517 found (0.7-2.0 dB)
+    # -- sits inside the per-emotion noise and is NOT reliably caught. This
+    # pins that stated limit; if a mean-shift or multi-run check is ever
+    # added, this test is the one to flip, deliberately.
+    committed = {"whisper": -31.17, "neutral": -21.16, "excited": -20.96, "angry": -17.3, "sad": -25.81}
+    fresh = {k: round(v + 2.0, 2) for k, v in committed.items()}
+    reason = bless_guard_thresholds(
+        committed, fresh, epsilon=LOUDNESS_DBFS_EPSILON, label="loudness_dbfs", flag_name=_LOUDNESS_FLAG
+    )
+    assert reason is None

@@ -74,11 +74,19 @@ FIRST_BLESS_MAX_WER = 0.35
 # 3.0 dB is 2.7x the largest sd (1.12), about 1.9 sd of the difference between
 # two single-run measurements (sqrt(2) x 1.12 = 1.58 dB; a bless compares one
 # fresh run with the one committed run), and 1.0 dB inside the 4.0 dB window.
-# Residual, stated honestly: a worst-emotion honest re-bless still refuses
-# roughly 6% of the time; the owner re-runs it rather than forcing with
-# GOLDEN_REBLESS_MEASUREMENTS. A systematic shift of the #5517 kind (0.6 to
-# 3.4 dB, all emotions one direction) stays guarded by the +/-4.0 assert and
-# the bless refusal beyond 3.0.
+# Residual, stated honestly: an honest re-bless of unchanged code still
+# refuses roughly 6% of the time on the worst emotion alone, ~13% across the
+# five emotions; the owner re-runs it rather than forcing with
+# GOLDEN_REBLESS_MEASUREMENTS.
+#
+# KNOWN LIMITATION (accepted, operator decision on PR #5912): this guard
+# will NOT reliably catch a 1-2 dB systematic shift across all emotions --
+# the size #5517 found (0.7-2.0 dB). It compares one fresh run with one
+# committed run, per emotion, and at this epsilon a uniform +2.0 dB shift is
+# still accepted silently ~36% of the time (+1.0 dB: ~74%; noise alone:
+# ~87%, simulated from the sd table above). The live test's +/-4.0 window
+# passes such a shift too. Only a shift beyond ~3.0 dB on some emotion
+# refuses. No mean-shift or multi-run check is added, by decision.
 #
 # `identity` has no such window: the assertion is `dist >
 # tol["identity_cosine_max"]`, an absolute ceiling derived from `id_max +
