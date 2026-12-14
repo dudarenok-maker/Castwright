@@ -44,8 +44,10 @@ dependencies:
   crypto: ^3.0.8
 
   # app-2 — persist the paired-server connection (url/token/fingerprint).
-  # 10.x ships 16 KB-page-aligned native libs (datastore_shared_counter).
-  flutter_secure_storage: ^10.3.1
+  # 11.x keeps the default Android storage format of 10.x (RSA-OAEP + AES-GCM,
+  # see docs/testing/android-secure-storage-10-to-11.md); the 16 KB native-lib
+  # alignment is asserted on the release APK by the app.yml CI step.
+  flutter_secure_storage: ^11.2.0
 
   path_provider: ^2.1.5
   flutter_foreground_task: ^11.0.3
