@@ -793,6 +793,10 @@ export async function scoreBook(
       return new Set();
     }
     for (const slug of result.mismatched) casMismatched.add(slug);
+    // A take that mismatched stays mismatched for the rest of the pass: stop scoring/offering it (#5667).
+    for (let i = chapterData.length - 1; i >= 0; i--) {
+      if (casMismatched.has(chapterData[i].slug)) chapterData.splice(i, 1);
+    }
     return new Set(result.written);
   }
   const mismatchedSlugs = () =>
