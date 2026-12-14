@@ -220,8 +220,9 @@ describe('MOBI TOC chunks that used to kill the import (pass-2 review)', () => {
   }, 30_000);
 
   it('drops the TOC (undefined) when the repaired chunk still fails the strict parse', () => {
-    expect(repairTocFragment('<p>Part &#0; one</p>')).toBeUndefined();
     expect(repairTocFragment('<p>Part &#1114112; one</p>')).toBeUndefined();
+    // `&#0;` is XML-illegal but repairable: the raw character is written in its place.
+    expect(repairTocFragment('<p>Part &#0; one</p>')).toBe('<p>Part \u0000 one</p>');
   });
 
   it('spaces attributes that run together', () => {

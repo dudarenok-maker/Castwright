@@ -36,6 +36,50 @@ describe('ensureMobiLibraryTolerant', () => {
   });
 });
 
+/* sax 1.6.1 strict mode rejects numeric refs to code points outside XML's Char
+   production; sax 1.6.0 decoded them to the raw character, which 1.6.1 accepts.
+   The repair must keep the TOC by writing the raw character in their place. */
+describe('repairTocFragment: XML-illegal numeric character references', () => {
+  const toc = (label: string, attr = ''): string =>
+    `<p><a filepos=0000001000${attr}>${label}</a></p><p><a filepos=0000002000><i>Two</i></a></p>`;
+  const repaired = (label: string, attr = ''): string =>
+    `<p><a filepos="0000001000"${attr}>${label}</a></p><p><a filepos="0000002000"><i>Two</i></a></p>`;
+
+  it('keeps the TOC, with the raw character, and labels survive flattening', async () => {
+    const { repairTocFragment, flattenTocAnchors } = await import('./mobi-library-patch.js');
+    const out = repairTocFragment(toc('Chapter&#x1F; One'));
+    expect(out).toBe(repaired('Chapter\u001f One'));
+    expect(flattenTocAnchors(out!)).toContain('>Chapter\u001f One<');
+    expect(flattenTocAnchors(out!)).toContain('>Two<');
+  });
+
+  it.each([
+    ['decimal control', 'a&#1;b', 'a\u0001b'],
+    ['NUL', 'a&#0;b', 'a\u0000b'],
+    ['hex vertical tab', 'a&#xB;b', 'a\u000bb'],
+    ['lone surrogate', 'a&#xD800;b', 'a\ud800b'],
+    ['U+FFFF', 'a&#xFFFF;b', 'a￿b'],
+    ['U+FFFE decimal', 'a&#65534;b', 'a￾b'],
+  ])('%s', async (_name, label, raw) => {
+    const { repairTocFragment } = await import('./mobi-library-patch.js');
+    expect(repairTocFragment(toc(label))).toBe(repaired(raw));
+  });
+
+  it('rewrites one inside an attribute value too', async () => {
+    const { repairTocFragment } = await import('./mobi-library-patch.js');
+    expect(repairTocFragment(toc('One', ' title="x&#1;y"'))).toBe(repaired('One', ' title="x\u0001y"'));
+  });
+
+  it('leaves legal references untouched', async () => {
+    const { repairTocFragment } = await import('./mobi-library-patch.js');
+    // A chunk that needs repair for another reason (bare `<`) keeps its legal refs.
+    const out = repairTocFragment(toc('A&#x41; &amp; &#9; < B'));
+    expect(out).toBe(repaired('A&#x41; &amp; &#9; &lt; B'));
+    const clean = toc('A&#x41; &amp; B').replace('filepos=0000001000', 'filepos="0000001000"');
+    expect(repairTocFragment(clean)).toBe(clean);
+  });
+});
+
 describe('flattenTocAnchors', () => {
   it('flattens inline markup to its text and leaves a plain anchor untouched', async () => {
     const { flattenTocAnchors } = await import('./mobi-library-patch.js');
