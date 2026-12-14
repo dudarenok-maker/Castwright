@@ -45,7 +45,7 @@ void main() {
     expect((await dump()).keys, contains(_pairedKey));
   });
 
-  test('a value stored by a 10.x install loads as the same PairedServer',
+  test('a value in the 10.x keys and JSON shape loads as the same PairedServer',
       () async {
     FlutterSecureStorage.setMockInitialValues(
         <String, String>{_pairedKey: _legacyJson});
