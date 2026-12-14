@@ -2339,3 +2339,119 @@ def test_route_rejects_a_non_string_per_item_language(
     )
     assert resp.status_code == 400
     assert "language" in resp.json()["detail"]
+
+
+# ── #5874: `qwen batch synth start:` line ───
+
+_START_PREFIX = "qwen batch synth start:"
+
+
+def _start_model(engine, monkeypatch, model: str):
+    """Return (forward-target fake, voice id) for `model` ('0.6b' or '1.7b')."""
+    if model == "0.6b":
+        _design(engine, "a")
+        return engine._base, "a"
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    return fake17, "p"
+
+
+def _msgs(caplog, needle: str) -> list:
+    return [r.getMessage() for r in caplog.records if needle in r.getMessage()]
+
+
+_START_ITEMS = [
+    ("Hallo.", "German"),
+    ("Hello there.", "English"),
+    ("Welt.", "German"),
+]
+
+
+def _start_items(voice: str) -> list:
+    return [{"voice": voice, "text": t, "language": lang} for t, lang in _START_ITEMS]
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_content(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _, voice = _start_model(engine, monkeypatch, model)
+    texts = [t for t, _ in _START_ITEMS]
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+
+    starts = _msgs(caplog, _START_PREFIX)
+    assert starts == [
+        f"{_START_PREFIX} model={model} items=3 text_len={sum(map(len, texts))} "
+        f"max_text_len={max(map(len, texts))} langs=English,German"
+    ]
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_is_written_before_the_forward(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    target, voice = _start_model(engine, monkeypatch, model)
+    real_forward = target.generate_voice_clone
+    seen: list = []
+
+    def forward(**kwargs: Any):
+        seen.append(len(_msgs(caplog, _START_PREFIX)))
+        return real_forward(**kwargs)
+
+    monkeypatch.setattr(target, "generate_voice_clone", forward)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+
+    assert seen == [1], "start line must already be logged when the forward runs"
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_is_distinct_from_done_and_failed(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    target, voice = _start_model(engine, monkeypatch, model)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+    done = _msgs(caplog, "qwen batch synth:")
+    assert len(done) == 1 and not done[0].startswith(_START_PREFIX)
+    assert len(_msgs(caplog, _START_PREFIX)) == 1
+
+    caplog.clear()
+    _raising_forward(monkeypatch, target, [(1500.4, 2100.9, 8586.0)])
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch(model, _start_items(voice))
+    assert len(_msgs(caplog, _START_PREFIX)) == 1
+    assert len(_msgs(caplog, "qwen batch synth failed:")) == 1
+    assert _msgs(caplog, "qwen batch synth:") == []
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_written_once_per_batch_in_order(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _, voice = _start_model(engine, monkeypatch, model)
+    first = [{"voice": voice, "text": "One.", "language": "English"}]
+    second = [{"voice": voice, "text": "Two words.", "language": "English"}] * 2
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, first)
+        engine.synthesize_batch(model, second)
+
+    starts = _msgs(caplog, _START_PREFIX)
+    assert len(starts) == 2
+    assert " items=1 " in starts[0] and " items=2 " in starts[1]

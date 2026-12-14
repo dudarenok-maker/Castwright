@@ -9486,6 +9486,8 @@ class QwenEngine(Engine):
                             "Qwen 1.7B-Base model was unloaded before this batch "
                             "render started — reload it and retry."
                         )
+                    # #5874 — start line first, so a batch a recycle kills is named.
+                    _log_batch_synth_start(model, items, texts, langs)
                     # #5578 — "before" is read here, inside the lock and past the
                     # lazy model load / prompt derivation, so the climb is the
                     # forward's own, not the weights'.
@@ -9589,6 +9591,8 @@ class QwenEngine(Engine):
                         "Qwen Base model was unloaded before this batch render "
                         "started — reload it and retry."
                     )
+                # #5874 — start line first (see the 1.7B branch).
+                _log_batch_synth_start(model, items, texts, langs)
                 # #5578 — read inside the lock, past the lazy load (see 1.7B).
                 _vram_before = _cuda_vram_mb()
                 # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
@@ -10782,6 +10786,17 @@ class _VramPeakSampler:
         with self._lock:
             self._result = (self._max_alloc, self._max_reserved)
         return self._result
+
+
+def _log_batch_synth_start(model: str, items: list, texts: list, langs: list) -> None:
+    """#5874 — the batch that never finishes. Written when the forward begins, so a
+    recycle that kills the batch (restart limit, drain-and-exit) still leaves its
+    identity in `logs/tts.err.log`; the done/failed lines are never reached then."""
+    log.info(
+        "qwen batch synth start: model=%s items=%d text_len=%d max_text_len=%d langs=%s",
+        model, len(items), sum(len(t) for t in texts),
+        max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+    )
 
 
 def _log_batch_synth_failed(
