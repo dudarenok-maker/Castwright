@@ -776,6 +776,128 @@ def test_synthesize_batch_vram_telemetry_is_read_only() -> None:
     assert "empty_cache" not in src
 
 
+# ── #5874: background VRAM peak sampler (helper only; not wired in yet) ───
+
+def _cuda_stub(
+    monkeypatch,
+    *,
+    available: bool = True,
+    reserved=None,
+    allocated=None,
+):
+    """Install a `torch` stub whose `cuda` calls go through `reserved(n)` /
+    `allocated(n)` (n = 1-based call count, bytes). Returns the shared state."""
+    state = types.SimpleNamespace(
+        reserved_calls=0, alloc_calls=0, reserved_seen=[], after_forward=False,
+        test_ident=threading.get_ident(), four_samples=threading.Event(),
+    )
+
+    def memory_reserved(index=None):
+        state.reserved_calls += 1
+        v = reserved(state)
+        state.reserved_seen.append(v)
+        if state.reserved_calls >= 4:
+            state.four_samples.set()
+        return v
+
+    def memory_allocated(index=None):
+        state.alloc_calls += 1
+        return allocated(state) if allocated else 10_000_000
+
+    cuda = types.SimpleNamespace(
+        is_available=lambda: available,
+        current_device=lambda: 0,
+        memory_reserved=memory_reserved,
+        memory_allocated=memory_allocated,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(main, "_VRAM_PEAK_POLL_S", 0.001)
+    return state
+
+
+def test_vram_peak_sampler_reports_in_loop_max(monkeypatch) -> None:
+    seq = [100e6, 300e6, 500e6, 400e6, 200e6, 100e6]
+
+    def reserved(st):
+        if st.after_forward:
+            return 50e6
+        return seq[min(st.reserved_calls - 1, len(seq) - 1)]
+
+    st = _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    st.after_forward = True
+    _alloc, peak = sampler.stop()
+
+    in_loop = [v for v in st.reserved_seen if v != 50e6]
+    assert peak == max(in_loop) / 1_000_000.0 == 500.0
+    assert peak > 50.0  # the final (post-forward) reading
+
+
+def test_vram_peak_sampler_final_reading_counts(monkeypatch) -> None:
+    def reserved(st):
+        # High only for the test thread's read after the forward flag flips.
+        if st.after_forward and threading.get_ident() == st.test_ident:
+            return 900e6
+        return 100e6
+
+    st = _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    st.after_forward = True
+    _alloc, peak = sampler.stop()
+    assert peak == 900.0
+
+
+def test_vram_peak_sampler_off_cuda_starts_no_thread(monkeypatch) -> None:
+    touched: list[str] = []
+
+    def boom(*_a, **_k):
+        touched.append("cuda")  # recorded: the sampler swallows exceptions
+        raise AssertionError("torch.cuda must not be read off CUDA")
+
+    st = _cuda_stub(monkeypatch, available=False, reserved=boom, allocated=boom)
+    monkeypatch.setattr(sys.modules["torch"].cuda, "current_device", boom)
+    before = threading.active_count()
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert threading.active_count() == before
+    assert sampler.stop() == (None, None)
+    assert threading.active_count() == before
+    assert st.reserved_calls == 0 and st.alloc_calls == 0
+    assert touched == []  # no torch.cuda read at all, even a swallowed one
+
+
+def test_vram_peak_sampler_stops_joins_and_is_idempotent(monkeypatch) -> None:
+    st = _cuda_stub(monkeypatch, reserved=lambda _st: 123e6)
+    before = threading.active_count()
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    first = sampler.stop()
+    assert threading.active_count() == before
+    calls = (st.reserved_calls, st.alloc_calls)
+    assert sampler.stop() == first
+    assert (st.reserved_calls, st.alloc_calls) == calls
+
+
+def test_vram_peak_sampler_failing_read_never_raises(monkeypatch) -> None:
+    def reserved(_st):
+        raise RuntimeError("cuda read failed")
+
+    _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert sampler.stop() == (None, None)
+
+
+def test_fmt_vram_mb() -> None:
+    assert main._fmt_vram_mb(None) == "n/a"
+    assert main._fmt_vram_mb(4123.6) == "4124"
+
+
 # ── HTTP surface: the length-prefixed binary frame ───────────────────────
 
 def _parse_frame(raw: bytes) -> tuple[dict[str, Any], list[bytes]]:

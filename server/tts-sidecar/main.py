@@ -10674,6 +10674,94 @@ def _fmt_vram_delta(before: Optional[float], after: Optional[float]) -> str:
     return f"{round(before)}->{round(after)}"
 
 
+def _fmt_vram_mb(x: Optional[float]) -> str:
+    """Whole-MB rendering of one VRAM reading for a log line; `n/a` if unknown."""
+    if x is None:
+        return "n/a"
+    return str(round(x))
+
+
+# #5874: VRAM peak sampling interval (seconds); deliberately not a config knob.
+_VRAM_PEAK_POLL_S = 0.25
+
+
+class _VramPeakSampler:
+    """Background sampler of the peak `memory_allocated` / `memory_reserved`
+    (MB, 1e6 bytes) over its own lifetime, for the in-forward peak that the
+    before/after point readings in the batch log miss (#5874).
+
+    It samples, so a spike shorter than the poll interval can be missed; it
+    reports the peak over the sampler's own lifetime, not torch's global peak
+    counter. It never calls `reset_peak_memory_stats` (the admission controller
+    resets and reads that device-wide counter for footprint learning, #4163)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._torch = None
+        self._index = 0
+        self._active = False
+        self._stopped = False
+        self._max_alloc: Optional[float] = None
+        self._max_reserved: Optional[float] = None
+        self._result: tuple[Optional[float], Optional[float]] = (None, None)
+
+    def start(self) -> None:
+        try:
+            import torch  # type: ignore
+
+            if not torch.cuda.is_available():
+                return
+            self._index = torch.cuda.current_device()
+            self._torch = torch
+            self._active = True
+            self._sample()
+            self._thread = threading.Thread(
+                target=self._run, name="vram-peak-sampler", daemon=True
+            )
+            self._thread.start()
+        except Exception:
+            self._active = False
+
+    def _run(self) -> None:
+        while not self._stop.wait(_VRAM_PEAK_POLL_S):
+            self._sample()
+
+    def _sample(self) -> None:
+        # A failed read leaves both maxima unchanged.
+        torch = self._torch
+        if torch is None:
+            return
+        try:
+            alloc = torch.cuda.memory_allocated(self._index) / 1_000_000.0
+            reserved = torch.cuda.memory_reserved(self._index) / 1_000_000.0
+        except Exception:
+            return
+        with self._lock:
+            if self._max_alloc is None or alloc > self._max_alloc:
+                self._max_alloc = alloc
+            if self._max_reserved is None or reserved > self._max_reserved:
+                self._max_reserved = reserved
+
+    def stop(self) -> tuple[Optional[float], Optional[float]]:
+        """Idempotent. Stops and joins the thread (bounded), takes one final
+        sample (the reading immediately after the forward), returns
+        `(max_alloc_mb, max_reserved_mb)`; `(None, None)` if inactive or no
+        read ever succeeded."""
+        if self._stopped:
+            return self._result
+        self._stopped = True
+        if self._active:
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join(timeout=2.0)
+            self._sample()
+        with self._lock:
+            self._result = (self._max_alloc, self._max_reserved)
+        return self._result
+
+
 def _log_batch_synth_failed(
     model: str,
     items: list,
