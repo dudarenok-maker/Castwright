@@ -608,7 +608,9 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
    raw-zip one (`htmlBodyOnly`) and epub2's `getChapter`, which `epubChapterHtml`
    now reimplements.
    Each run is sized so the quadratic form takes seconds; a linear pass takes
-   milliseconds, so the budget is wide. */
+   milliseconds, so the budget is wide. Each timed parse follows an untimed one of the
+   same book (#5875): the first parse on a cold CI runner pays module load + JIT, which
+   is not the scan this pins; a quadratic form still takes seconds on the warm run. */
 describe('parseEpub — malformed-markup runs stay linear at every extractor version (#5708)', () => {
   const BUDGET_MS = 500;
   const doc = (inner: string) =>
@@ -635,6 +637,7 @@ describe('parseEpub — malformed-markup runs stay linear at every extractor ver
   it.each(cases)('%s', async (_name, inner, versions, rawZip, bare) => {
     const buf = await buildEpub([bare ? inner : doc(inner)], rawZip ? { opfXml: PREFIXED_OPF } : {});
     for (const v of versions) {
+      await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v }); // untimed warm-up (#5875)
       const t0 = performance.now();
       const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
       const ms = performance.now() - t0;
@@ -829,7 +832,9 @@ describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
 
 /* #5765 — the raw-zip reader's package and container regexes rescanned from every
    opener of a run with no `>` (or no closer) after it: `<itemref` x20000 held the
-   import for 4.8 s. A linear pass takes milliseconds, so the budget is wide. */
+   import for 4.8 s. A linear pass takes milliseconds, so the budget is wide. Each timed
+   parse follows an untimed one (#5875): cold module load + JIT on a CI runner is not the
+   scan this pins, while a quadratic form still takes seconds on the warm run. */
 describe('parseEpub — a malformed package document stays linear in the raw-zip reader (#5765)', () => {
   const BUDGET_MS = 500;
   const doc =
@@ -880,6 +885,7 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
   it.each(cases)('%s', async (_name, opts) => {
     const buf = await buildEpub([doc], opts);
     for (const v of [1, 2, 3]) {
+      await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v }); // untimed warm-up (#5875)
       const t0 = performance.now();
       const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
       const ms = performance.now() - t0;
@@ -924,7 +930,8 @@ describe('parseEpub — the raw-zip reader keeps what the package scans must (#5
 
 /* #5765 — a package title is run through `parseSeriesFromTitle` when the book names no
    Calibre series; its regex rescanned the title from every `(`, so a 40 KB title of
-   `( ` held the import for 4.5 s on both readers. */
+   `( ` held the import for 4.5 s on both readers. Each timed parse follows an untimed
+   one (#5875), so cold-start cost is not what the budget measures. */
 describe('parseEpub — a long package title stays linear (#5765)', () => {
   const BUDGET_MS = 500;
   const doc =
@@ -941,6 +948,7 @@ describe('parseEpub — a long package title stays linear (#5765)', () => {
   ])('%s', async (_n, opfXml) => {
     const buf = await buildEpub([doc], { opfXml });
     for (const v of [1, 2, 3]) {
+      await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v }); // untimed warm-up (#5875)
       const t0 = performance.now();
       const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
       const ms = performance.now() - t0;
