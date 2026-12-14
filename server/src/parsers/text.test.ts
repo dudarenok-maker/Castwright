@@ -1,8 +1,9 @@
 // Pairs with docs/features/archive/02-upload-paste-or-file.md (plain text + Markdown layer).
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { parseText as parseTextAt, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+import { bestMs } from '../test-utils/best-ms.js';
 
 /* parseText takes the book's extractor version (#5564); these cases run at the current one. */
 const parseText = (text: string, opts: { fileName?: string; format: 'markdown' | 'plaintext' }) =>
@@ -500,24 +501,45 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
   };
 
   // none of these is a series, and the oracle itself is quadratic on them
+  // #5875: an untimed warm-up, so the first timed row is not the cold first call of the file
+  beforeAll(() => {
+    parseSeriesFromTitle('Warm Up (Series Book 1)');
+    parseSeriesFromTitle('A( b');
+  });
+
+  const BUDGET_MS = 200;
+
   it.each([
     ['`(` x20000', 'A' + '('.repeat(20000)],
     ['`( ` x20000', 'A' + '( '.repeat(20000)],
     ['`(x #` x10000', 'A' + '(x #'.repeat(10000)],
     ['an opener and 40000 spaces', 'A(' + ' '.repeat(40000) + 'B'],
-  ])('answers %s in linear time', (_n, s) => {
-    const t0 = performance.now();
-    const out = parseSeriesFromTitle(s);
-    const ms = performance.now() - t0;
+  ])('answers %s in linear time', async (_n, s) => {
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(s);
+    }, BUDGET_MS);
     expect(out).toEqual({ title: s.trim(), series: null, seriesPosition: null });
-    expect(ms).toBeLessThan(200);
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 
+  // The original is quadratic here too: from the first `(` the lazy series steps one character
+  // at a time and `\s+` takes, then gives back, the rest of the space run at every space.
+  it('answers a long space run before a valid series in linear time', async () => {
+    const s = 'A(' + ' '.repeat(40000) + 'B Book 3)';
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(s);
+    }, BUDGET_MS);
+    expect(out).toEqual({ title: 'A', series: 'B', seriesPosition: 3 });
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  // No timing assertion: on this input the original's first `(` matches straight away
+  // (the spaces after it are one-char steps, not a run), so a clock here proves nothing.
   it('keeps the series of a long title that ends in one', () => {
     const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
-    const t0 = performance.now();
     const out = parseSeriesFromTitle(s);
-    expect(performance.now() - t0).toBeLessThan(200);
     expect(out.seriesPosition).toBe(3);
     expect(out.series!.endsWith('The Hollow Tide')).toBe(true);
   });

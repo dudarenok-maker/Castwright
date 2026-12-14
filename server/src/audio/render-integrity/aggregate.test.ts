@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -1483,18 +1483,20 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
 
   /* Two chapters of one qwen character, 12 clustered lines each: an in-book centroid, so no
      sidecar call. `takeId: null` leaves both files of a chapter id-less (a legacy take). */
-  async function newBook(takeId: string | null = TAKE_A): Promise<string> {
+  async function newBook(takeId: string | null = TAKE_A, characters: string[] = ['hero']): Promise<string> {
     const dir = mkdtempSync(join(tmpdir(), 'spk-cas-'));
     mkdirSync(join(dir, 'audio'), { recursive: true });
     for (const { id, slug } of BOOK) {
-      const rows = Array.from({ length: 12 }, (_, i) => ({ characterId: 'hero', sentenceIds: [i], vec: vec(0.02 * i) }));
+      const rows = characters.flatMap((characterId, c) =>
+        Array.from({ length: 12 }, (_, i) => ({ characterId, sentenceIds: [c * 100 + i], vec: vec(0.02 * i) })),
+      );
       await writeEmbeddings(part(dir, `${slug}.embeddings.json`), rows, EMBEDDINGS_VERSION);
       writeFileSync(
         part(dir, `${slug}.segments.json`),
         JSON.stringify({
           chapterId: id,
-          segments: rows.map((r) => ({ characterId: 'hero', sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
-          characterSnapshots: { hero: { voiceEngine: 'qwen' } },
+          segments: rows.map((r) => ({ characterId: r.characterId, sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
+          characterSnapshots: Object.fromEntries(characters.map((c) => [c, { voiceEngine: 'qwen' }])),
         }),
       );
       if (takeId) {
@@ -1506,6 +1508,9 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
   }
 
   const verdictsOf = (dir: string, slug: string) => readVerdicts(part(dir, `${slug}.render-integrity.json`));
+
+  /* A failed assertion skips a test's inline restore; the count assertions below need a fresh spy. */
+  afterEach(() => vi.restoreAllMocks());
 
   it("does not write a chapter a splice replaced mid-pass, writes the others and reports it", async () => {
     const dir = await newBook();
@@ -1520,6 +1525,122 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     expect(await verdictsOf(dir, 'ch2')).toHaveLength(12);
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
     vi.restoreAllMocks();
+  });
+
+  const guardCalls = (warn: { mock: { calls: unknown[][] } }, slug: string) =>
+    warn.mock.calls.filter((c) => String(c[0]).includes(`${slug}: the take changed while it was being scored`));
+  const charsOf = async (dir: string, slug: string) =>
+    ((await verdictsOf(dir, slug)) ?? []).map((v) => v.characterId);
+
+  it('logs and refuses a mismatched chapter once across several characters (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await scoreBook(dir, BOOK, undefined, {
+      onRosterKnown: () => setTakeId(part(dir, 'ch1.segments.json'), TAKE_C),
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'villain']);
+  });
+
+  it('omits a slug from later commits once its take changed between commits (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain', 'sidekick']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let changed = false;
+
+    /* The spans' writes are built inside scoreBook and handed straight to commitScoring, so
+       they are not observable through the `commit` option: the log-once and on-disk assertions
+       are the contract. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      onCharacterScored: () => {
+        if (changed) return;
+        changed = true;
+        setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+      },
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect([...new Set(await charsOf(dir, 'ch1'))]).toHaveLength(1);
+    expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'sidekick', 'villain']);
+  });
+
+  it('logs once when the attempted-marker span is the one that refused the chapter (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+
+    /* Call 1 is the pre-read span, call 2 the attempted-marker span: the splice lands in front of it. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+  });
+
+  /* `hero` has 12 lines in ch1 and 3 in ch2, so ch1 carries the anchors an in-book centroid needs. */
+  async function thinSecondChapterBook(): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-cas-'));
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    for (const { id, slug, lines } of [{ ...BOOK[0], lines: 12 }, { ...BOOK[1], lines: 3 }]) {
+      const rows = Array.from({ length: lines }, (_, i) => ({ characterId: 'hero', sentenceIds: [i], vec: vec(0.02 * i) }));
+      await writeEmbeddings(part(dir, `${slug}.embeddings.json`), rows, EMBEDDINGS_VERSION);
+      writeFileSync(
+        part(dir, `${slug}.segments.json`),
+        JSON.stringify({
+          chapterId: id,
+          segments: rows.map((r) => ({ characterId: 'hero', sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
+          characterSnapshots: { hero: { voiceEngine: 'qwen', resolvedVoiceName: 'qwen-hero' } },
+        }),
+      );
+      setTakeId(part(dir, `${slug}.embeddings.json`), TAKE_A);
+      setTakeId(part(dir, `${slug}.segments.json`), TAKE_A);
+    }
+    return dir;
+  }
+
+  it('an untouched book builds the in-book centroid from the chapter that is later refused (#5667)', async () => {
+    const dir = await thinSecondChapterBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const synth = vi.fn(async () => { throw new Error('sidecar unreachable'); });
+
+    await scoreBook(dir, BOOK, undefined, { __testSynthFn: synth });
+
+    expect(synth).not.toHaveBeenCalled();
+    expect((await readCentroids(dir))?.hero?.referenceKind).toBe('in-book');
+    expect(await charsOf(dir, 'ch2')).toEqual(['hero', 'hero', 'hero']);
+  });
+
+  it('a character whose anchors sat only in the refused chapter auditions instead of using an in-book centroid (#5667)', async () => {
+    const dir = await thinSecondChapterBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const synth = vi.fn(async () => { throw new Error('sidecar unreachable'); });
+    let calls = 0;
+
+    /* The prune runs before Phase 2, so ch1's 12 lines leave the anchor pool; the roster still
+       names `hero`, who is now too thin and goes to the audition. The queued re-run restores the result. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      __testSynthFn: synth,
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect(synth).toHaveBeenCalled();
+    expect((await readPendingAttempts(dir))?.hero).toBe(1);
+    expect((await readCentroids(dir))?.hero).toBeUndefined();
+    expect(await verdictsOf(dir, 'ch2')).toBeNull();
   });
 
   it('skips a chapter whose take changed between its embeddings and segments reads (ABA)', async () => {

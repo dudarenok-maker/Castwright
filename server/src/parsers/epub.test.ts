@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { EPub } from 'epub2';
 import { ZipFile } from 'yazl';
 import {
@@ -13,6 +13,7 @@ import {
   PARITY_CHAPTER_XHTML,
   PARITY_NAV_LABEL,
 } from '../test-utils/empty-href-epub.js';
+import { bestMs } from '../test-utils/best-ms.js';
 import {
   parseEpub,
   UnusableEpubError,
@@ -603,6 +604,13 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
   });
 });
 
+/* Untimed warm-up: the first parse in a process pays module load, JIT and lazy regex
+   compilation, which is not the linear-scan property under test (#5875). */
+const warmParse = async (): Promise<void> => {
+  const warm = await buildSingleChapterEpub('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>warm</p></body></html>');
+  for (const v of [1, 2, 3]) await parseEpub(warm, { fileName: 'w.epub', extractorVersion: v });
+};
+
 /* #5708 — four sibling passes on the import path were quadratic on a malformed
    chapter: the first-heading regex, the v3 in-word-spacer regex, the final
    whitespace collapse (all at the chapter's last paragraph, where `</p>` and
@@ -613,6 +621,7 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
    milliseconds, so the budget is wide. */
 describe('parseEpub — malformed-markup runs stay linear at every extractor version (#5708)', () => {
   const BUDGET_MS = 500;
+  beforeAll(warmParse);
   const doc = (inner: string) =>
     `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p>${inner}</body></html>`;
   // A namespace-prefixed OPF: epub2 yields no chapters, so the raw-zip reader parses the book.
@@ -637,9 +646,10 @@ describe('parseEpub — malformed-markup runs stay linear at every extractor ver
   it.each(cases)('%s', async (_name, inner, versions, rawZip, bare) => {
     const buf = await buildEpub([bare ? inner : doc(inner)], rawZip ? { opfXml: PREFIXED_OPF } : {});
     for (const v of versions) {
-      const t0 = performance.now();
-      const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
-      const ms = performance.now() - t0;
+      let out!: Awaited<ReturnType<typeof parseEpub>>;
+      const ms = await bestMs(async () => {
+        out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
+      }, BUDGET_MS);
       expect(out.chapters.length, `v${v}`).toBe(1);
       expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
     }
@@ -895,18 +905,8 @@ describe('the raw-zip package scans stay linear on a malformed package document 
     ],
   ];
 
-  // The best of up to three attempts: a pass stops at the first one under budget.
-  const bestMs = (scan: () => unknown, budget: number): number => {
-    let best = Infinity;
-    for (let i = 0; i < 3 && best >= budget; i++) {
-      const t0 = performance.now();
-      scan();
-      best = Math.min(best, performance.now() - t0);
-    }
-    return best;
-  };
-  it.each(cases)('%s', (_name, input, scan, budget = BUDGET_MS) => {
-    expect(bestMs(() => scan(input), budget)).toBeLessThan(budget);
+  it.each(cases)('%s', async (_name, input, scan, budget = BUDGET_MS) => {
+    expect(await bestMs(() => scan(input), budget)).toBeLessThan(budget);
   });
 });
 
@@ -919,6 +919,7 @@ describe('the raw-zip package scans stay linear on a malformed package document 
    rootfile) or 800 ms (dc:title, dc:creator). Raw-zip scans do not depend on the extractor
    version, so one version is run. */
 describe('parseEpub — a malformed package document stays linear in the raw-zip reader (#5765)', () => {
+  beforeAll(warmParse);
   const doc =
     '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
   const OPF_HEAD =
@@ -951,9 +952,10 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
   ];
   it.each(cases)('%s', async (_name, opts, budget) => {
     const buf = await buildEpub([doc], opts);
-    const t0 = performance.now();
-    const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
-    const ms = performance.now() - t0;
+    let out!: Awaited<ReturnType<typeof parseEpub>>;
+    const ms = await bestMs(async () => {
+      out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
+    }, budget);
     expect(out.chapters.length).toBe(1);
     expect(ms).toBeLessThan(budget);
   });
@@ -1001,20 +1003,19 @@ describe('parseEpub — the raw-zip reader keeps what the package scans must (#5
 describe('parseSeriesFromTitle — a long title stays linear (#5765)', () => {
   const BUDGET_MS = 50;
   const title = 'A' + '( '.repeat(20000);
-  it('parses a title of `( ` x20000 inside the budget', () => {
-    let best = Infinity;
-    for (let i = 0; i < 3 && best >= BUDGET_MS; i++) {
-      const t0 = performance.now();
-      const out = parseSeriesFromTitle(title);
-      best = Math.min(best, performance.now() - t0);
-      expect(out.series).toBeNull();
-    }
-    expect(best).toBeLessThan(BUDGET_MS);
+  it('parses a title of `( ` x20000 inside the budget', async () => {
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(title);
+    }, BUDGET_MS);
+    expect(out.series).toBeNull();
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 });
 
 describe('parseEpub — a long package title stays linear (#5765)', () => {
   const BUDGET_MS = 1000;
+  beforeAll(warmParse);
   const doc =
     '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
   const title = 'A' + '( '.repeat(20000);
@@ -1028,9 +1029,10 @@ describe('parseEpub — a long package title stays linear (#5765)', () => {
     ['the raw-zip reader', prefixed],
   ])('%s', async (_n, opfXml) => {
     const buf = await buildEpub([doc], { opfXml });
-    const t0 = performance.now();
-    const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
-    const ms = performance.now() - t0;
+    let out!: Awaited<ReturnType<typeof parseEpub>>;
+    const ms = await bestMs(async () => {
+      out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
+    }, BUDGET_MS);
     expect(out.chapters.length).toBe(1);
     expect(out.series).toBeNull();
     expect(ms).toBeLessThan(BUDGET_MS);
@@ -1045,39 +1047,50 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
   const manifest: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' } };
   for (let i = 0; i < N; i++) manifest[`i${i}`] = { id: `i${i}`, href: `OEBPS/img/p ${i}.png` };
   for (let i = 0; i < N; i++) manifest[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
-  const book = Object.create(EPub.prototype) as EPub;
-  Object.assign(book, { manifest, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
+  /* The lookup maps are cached per manifest object, so a book over a fresh copy of the
+     manifest builds them on its first rewrite, as the first chapter of an import does. */
+  const bookOver = (m: typeof manifest) => {
+    const b = Object.create(EPub.prototype) as EPub;
+    Object.assign(b, { manifest: { ...m }, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
+    return b;
+  };
+  // untimed warm-up of the rewrite path on a throwaway copy, so `bookOver` stays cold (#5875)
+  beforeAll(() => {
+    const warm = bookOver(manifest);
+    epubChapterHtml(warm, 'c1', '<img src="img/p 0.png"/><a href="d0.xhtml">x</a>');
+  });
 
-  it('rewrites 4000 images against a manifest of 4000', () => {
+  it('rewrites 4000 images against a manifest of 4000', async () => {
     const raw = Array.from({ length: N }, (_, i) => `<img src="img/p ${N - 1 - i}.png"/>`).join('');
-    const t0 = performance.now();
-    const out = epubChapterHtml(book, 'c1', raw);
-    const ms = performance.now() - t0;
+    let out = '';
+    const ms = await bestMs(() => {
+      out = epubChapterHtml(bookOver(manifest), 'c1', raw);
+    }, BUDGET_MS);
     expect(out.startsWith(`<img src="/images/OEBPS/img/p%20${N - 1}.png"/>`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
   /* The lookup maps depend on the manifest alone, so a book builds them once, not once
      per chapter: 1000 chapters of one early-matching image each, in a manifest of 2000. */
-  it('rewrites 1000 chapters against one manifest of 2000 without rebuilding the lookup', () => {
+  it('rewrites 1000 chapters against one manifest of 2000 without rebuilding the lookup', async () => {
     const big: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' }, o: { id: 'o', href: 'OEBPS/img/orn.png' } };
     for (let i = 0; i < 2000; i++) big[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
-    const many = Object.create(EPub.prototype) as EPub;
-    Object.assign(many, { manifest: big, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
     const raw = '<img src="img/orn.png"/><a href="d1999.xhtml">x</a>';
-    const t0 = performance.now();
     let out = '';
-    for (let c = 0; c < 1000; c++) out = epubChapterHtml(many, 'c1', raw);
-    const ms = performance.now() - t0;
+    const ms = await bestMs(() => {
+      const many = bookOver(big);
+      for (let c = 0; c < 1000; c++) out = epubChapterHtml(many, 'c1', raw);
+    }, BUDGET_MS);
     expect(out).toBe('<img src="/images/OEBPS/img/orn.png"/><a href="/links/d1999/OEBPS/d1999.xhtml">x</a>');
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
-  it('rewrites 4000 links against a manifest of 4000', () => {
+  it('rewrites 4000 links against a manifest of 4000', async () => {
     const raw = Array.from({ length: N }, (_, i) => `<a href="d${N - 1 - i}.xhtml#f">x</a>`).join('');
-    const t0 = performance.now();
-    const out = epubChapterHtml(book, 'c1', raw);
-    const ms = performance.now() - t0;
+    let out = '';
+    const ms = await bestMs(() => {
+      out = epubChapterHtml(bookOver(manifest), 'c1', raw);
+    }, BUDGET_MS);
     expect(out.startsWith(`<a href="/links/d${N - 1}/OEBPS/d${N - 1}.xhtml#f">`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
