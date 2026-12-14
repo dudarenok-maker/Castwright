@@ -6520,7 +6520,7 @@ function warnIfWindowTooSmall(
   body = '',
   cast: { seriesPrior?: SeriesPriorCharacter[]; recency?: Stage1Recency } = {},
 ): void {
-  if ((sel.engine !== 'local' && sel.engine !== 'gemini') || warned.has(sel.model)) return;
+  if ((sel.engine !== 'local' && sel.engine !== 'gemini' && sel.engine !== 'openai') || warned.has(sel.model)) return;
   const capacity = resolveCapacity({ engine: sel.engine, model: sel.model });
   let message: string;
   const shortfall = sel.engine === 'local' ? stage1WindowShortfall(capacity, undefined, body) : undefined;
@@ -6531,7 +6531,7 @@ function warnIfWindowTooSmall(
     const sentCounts = { roster: sent.roster.length, seriesPrior: sent.seriesPrior.length };
     const totalCounts = { roster: roster.length, seriesPrior: cast.seriesPrior?.length ?? 0 };
     message =
-      sel.engine === 'gemini' && capacity.tpmLimit !== undefined
+      capacity.tpmLimit !== undefined
         ? tpmCastTrimmedWarningMessage(sel.model, capacity.tpmLimit, sentCounts, totalCounts)
         : contextWindowCastTrimmedWarningMessage(sel.model, capacity.contextTokens, sentCounts, totalCounts);
   } else {

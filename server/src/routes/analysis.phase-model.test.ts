@@ -11,7 +11,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
-import { buildNonStoryClassifier, buildStage1ChapterInbox, combineAnalysisEngines, contextWindowCastTrimmedWarningMessage, contextWindowTooSmallWarningMessage, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
+import { buildNonStoryClassifier, buildStage1ChapterInbox, combineAnalysisEngines, contextWindowCastTrimmedWarningMessage, contextWindowTooSmallWarningMessage, tpmCastTrimmedWarningMessage, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
 import type { Analyzer, AnalyzerSelection, StageCall } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -2398,8 +2398,13 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     });
     return { ...((await import('../store/manuscripts.js')).getManuscript(manuscriptId) as object), bookId } as unknown as { chapterHints: ChapterHint[] };
   };
-  const setup = () => {
-    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000 } });
+  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
+  const setup = (endpoint = false) => {
+    const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
+    _setUserSettingsCacheForTest({
+      configOverrides: { 'analyzer.stage1.chunkCharBudget': 200_000 },
+      ...(endpoint ? { analyzerEndpoints: [lab], analyzerRateLimitsByModel: { [ENDPOINT_MODEL]: { tpm: 16_000 } } } : {}),
+    });
     const orig = process.env.STAGE2_COVERAGE_RETRIES;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
     seriesScanRecords.value = seriesRecords(PRIOR_SIZE);
@@ -2414,7 +2419,7 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     vi.restoreAllMocks();
     _resetUserSettingsCache();
   };
-  const spySelection = (model: string, prompts: string[], rosterTag: string): AnalyzerSelection => ({
+  const spySelection = (model: string, prompts: string[], rosterTag: string, engine: 'gemini' | 'openai' = 'gemini'): AnalyzerSelection => ({
     analyzer: {
       ...buildSpyPhase0Analyzer(),
       async runStage1Chapter(_m: string, chapterId: number, p: string): Promise<Stage1ChapterOutput> {
@@ -2422,29 +2427,29 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
         return { characters: castOf(`${rosterTag}${chapterId}`, 20), chapters: [{ id: chapterId, title: `Chapter ${chapterId}` }] } as unknown as Stage1ChapterOutput;
       },
     },
-    engine: 'gemini',
+    engine,
     model,
     fallbackModel: null,
     fallbackEngine: null,
   });
-  const runMain = async (model: string) => {
-    const orig = setup();
-    const manuscriptId = `test-cloudtrim-main-${model}-${Date.now()}`;
+  const runMain = async (model: string, engine: 'gemini' | 'openai' = 'gemini') => {
+    const orig = setup(engine === 'openai');
+    const manuscriptId = `test-cloudtrim-main-${model.replace(/\W/g, '_')}-${Date.now()}`;
     const record = await seed(manuscriptId, 'book-5860-main');
     setPhase1Selection(buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'));
     const prompts: string[] = [];
     const job = buildStubJob(manuscriptId);
     const events = listen(job);
     try {
-      await runMainAnalyzerJob(job, record as never, spySelection(model, prompts, 'm'), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
+      await runMainAnalyzerJob(job, record as never, spySelection(model, prompts, 'm', engine), { requestedFresh: true, allowStage1Shrink: true, requestedModel: undefined });
     } finally {
       await cleanup(manuscriptId, orig);
     }
     return { events, prompts };
   };
-  const runSubset = async (model: string) => {
-    const orig = setup();
-    const manuscriptId = `test-cloudtrim-subset-${model}-${Date.now()}`;
+  const runSubset = async (model: string, engine: 'gemini' | 'openai' = 'gemini') => {
+    const orig = setup(engine === 'openai');
+    const manuscriptId = `test-cloudtrim-subset-${model.replace(/\W/g, '_')}-${Date.now()}`;
     const record = await seed(manuscriptId, 'book-5860-subset');
     await saveAnalysisCache(manuscriptId, {
       version: ANALYSIS_CACHE_VERSION,
@@ -2456,13 +2461,13 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     const job = { ...buildStubJob(manuscriptId), kind: 'subset', subsetChapterIds: [1, 2] } as unknown as AnalysisJob;
     const events = listen(job);
     try {
-      await runSubsetAnalyzerJob(job, record as never, spySelection(model, prompts, 's'), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
+      await runSubsetAnalyzerJob(job, record as never, spySelection(model, prompts, 's', engine), buildSelection(buildSpyPhase1Analyzer(), 'phase1-test-model'), record.chapterHints as never, true);
     } finally {
       await cleanup(manuscriptId, orig);
     }
     return { events, prompts };
   };
-  const expectTrimmedAndWarned = async ({ events, prompts }: { events: Array<{ kind: string; code?: string; message?: string }>; prompts: string[] }) => {
+  const expectTrimmedAndWarned = async ({ events, prompts }: { events: Array<{ kind: string; code?: string; message?: string }>; prompts: string[] }, model = GEMMA) => {
     expect(prompts.length).toBeGreaterThan(1); // the stage-1 call is made for every chapter, none dropped
     for (const p of prompts) expect(await requestTokens(p)).toBeLessThanOrEqual(16_000);
     expect(Math.max(...prompts.map(countPrior))).toBeLessThan(PRIOR_SIZE); // the series list really was trimmed
@@ -2471,7 +2476,7 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     expect(events.some((e) => /RequestExceedsTpm|exceeds/i.test(e.message ?? ''))).toBe(false);
     const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
     expect(warnings).toHaveLength(1); // several chapters ran, one frame per model per run
-    expect(warnings[0].message).toContain(GEMMA);
+    expect(warnings[0].message).toContain(model);
     expect(warnings[0].message).toContain('16000');
     expect(warnings[0].message).toContain('tokens per minute');
   };
@@ -2483,6 +2488,20 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
   it('subset job: gemma-4-31b-it sends trimmed lists that fit 16000 and warns exactly once', async () => {
     await expectTrimmedAndWarned(await runSubset(GEMMA));
   }, 60_000);
+
+  it('main and subset jobs: an endpoint with a saved 16000 TPM sends trimmed lists that fit and warns exactly once', async () => {
+    await expectTrimmedAndWarned(await runMain(ENDPOINT_MODEL, 'openai'), ENDPOINT_MODEL);
+    await expectTrimmedAndWarned(await runSubset(ENDPOINT_MODEL, 'openai'), ENDPOINT_MODEL);
+  }, 120_000);
+
+  it('the endpoint and Ollama warning texts stay distinct: the TPM one names the limit, the window one is byte-identical', () => {
+    const sent = { roster: 3, seriesPrior: 4 };
+    const total = { roster: 5, seriesPrior: 9 };
+    expect(tpmCastTrimmedWarningMessage(ENDPOINT_MODEL, 16_000, sent, total)).toContain('allows 16000 tokens per minute');
+    expect(contextWindowCastTrimmedWarningMessage('qwen3.5:4b', 4096, sent, total)).toBe(
+      'The model qwen3.5:4b serves a 4096-token context window, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried 3 of 5 characters from this book (the most frequent and most recent first) and 4 of 9 characters from earlier books in the series (the ones seen in the most books first); later chapters may carry fewer as the cast grows. On a small model, some characters may not be linked to their earlier names. Use a model with a larger context window to send every character.',
+    );
+  });
 
   it('flash-lite (250000 TPM) with the same lists: no warning and every series entry is sent', async () => {
     for (const run of [runMain, runSubset]) {

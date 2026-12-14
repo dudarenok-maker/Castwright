@@ -9,7 +9,8 @@ import { buildSystemInstruction, loadSkill, estimateInputTokens } from './gemini
 import { buildStage1ChapterInbox, type SeriesPriorCharacter } from '../routes/analysis.js';
 import { GeminiRateLimiter, RequestExceedsTpmError, resolveLimits } from './rate-limit.js';
 import { resolveCapacity } from './capacity.js';
-import { GEMINI_RETRY_POLICY } from './runner/retry-policy.js';
+import { GEMINI_RETRY_POLICY, OPENAI_RETRY_POLICY } from './runner/retry-policy.js';
+import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import type { ChatMessage } from './runner/transport.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
@@ -179,5 +180,91 @@ describe('#5860 — the validation retry clears the TPM guard too', () => {
       );
     await expect(new GeminiRateLimiter().acquire(GEMMA, tokens(first))).resolves.toBeUndefined();
     await expect(new GeminiRateLimiter().acquire(GEMMA, tokens(retry))).resolves.toBeUndefined();
+  });
+});
+
+
+/* #5860 owner extension — an OpenAI-compatible endpoint with a saved finite tokens-per-minute limit is the same
+   hazard: resolveLimits gives its `openai:<id>::<model>` id that TPM, acquire fails fast past it, and the stage-1 cast
+   lists rode every request untouched on the context family. OPENAI_RETRY_POLICY replays the first reply on a schema
+   failure exactly as GEMINI_RETRY_POLICY does, so the same retry reserve applies. */
+describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capped cloud model', () => {
+  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
+  const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
+  const saveEndpoint = (tpm: number | undefined) =>
+    _setUserSettingsCacheForTest({
+      analyzerEndpoints: [lab],
+      analyzerRateLimitsByModel: tpm === undefined ? {} : { [ENDPOINT_MODEL]: { tpm } },
+    });
+  const reply = (quote: string): string => {
+    const characters = Array.from({ length: 6 }, (_, i) => ({
+      id: `personazh-${i}`,
+      name: quote.slice(0, 18),
+      role: quote.slice(0, 40),
+      color: '#ffffff',
+      quotes: [quote.repeat(3), quote.repeat(3)],
+    }));
+    const raw = JSON.stringify({ characters }, null, 2);
+    return raw.length > 4103 ? raw.slice(0, 4103) : raw.padEnd(4103, ' ');
+  };
+
+  it.each([
+    ['en', 'a', enRoster, enPrior, 'Anton said that the night was long and the watch was over. '],
+    ['ru', 'а', ruRoster, ruPrior, 'Антон сказал, что ночь была долгой, а дозор окончен. '],
+  ] as const)('%s: attempt 1 and the replayed retry both clear acquire at the 200-entry shape', async (lang, ch, rosterFn, priorFn, quote) => {
+    saveEndpoint(16_000);
+    const tpm = resolveLimits(ENDPOINT_MODEL).tpm;
+    expect(tpm).toBe(16_000);
+    const capacity = resolveCapacity({ engine: 'openai', model: ENDPOINT_MODEL });
+    const body = ch.repeat(2000);
+    const roster = rosterFn(ROSTER_SIZE);
+    const prior = priorFn(PRIOR_SIZE);
+
+    const untrimmed = await requestTokens(lang, body, roster, prior);
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, untrimmed)).rejects.toBeInstanceOf(RequestExceedsTpmError);
+
+    const sent = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(sent.roster).toHaveLength(ROSTER_SIZE);
+    expect(sent.seriesPrior.length).toBeGreaterThan(0);
+    expect(sent.seriesPrior.length).toBeLessThan(PRIOR_SIZE);
+    expect(stage1CastTrimmed(capacity, roster, body, { seriesPrior: prior })).toBe(true);
+
+    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), lang, 'per_chapter_stage1');
+    const inbox = buildStage1ChapterInbox('m_5860', 'Book', { id: 1, title: 'Chapter', body }, sent.roster, sent.seriesPrior, 'Author');
+    const first: ChatMessage[] = [{ role: 'user', content: inbox }];
+    const failure = { ok: false as const, kind: 'schema-validation' as const, detail: [{ path: 'characters.0.role', message: 'Required' }] };
+    const retry = OPENAI_RETRY_POLICY.buildRetry({ messages: first, firstRaw: reply(quote), failure } as never).messages;
+    expect(retry).toHaveLength(3);
+    const tokens = (messages: ChatMessage[]) =>
+      estimateInputTokens(
+        system,
+        messages.map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] })),
+      );
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, tokens(first))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, tokens(retry))).resolves.toBeUndefined();
+  });
+
+  it('an endpoint with no saved TPM, or an unlimited (0) one, has no tpmLimit and sends both lists as given', () => {
+    const body = 'a'.repeat(2000);
+    for (const tpm of [undefined, 0]) {
+      saveEndpoint(tpm);
+      const capacity = resolveCapacity({ engine: 'openai', model: ENDPOINT_MODEL });
+      expect(capacity.tpmLimit).toBeUndefined();
+      const roster = enRoster(ROSTER_SIZE);
+      const prior = enPrior(PRIOR_SIZE);
+      const out = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+      expect(out.roster).toBe(roster);
+      expect(out.seriesPrior).toBe(prior);
+    }
+  });
+
+  it('a finite TPM that already fits the lists leaves them as the same arrays', () => {
+    saveEndpoint(1_000_000);
+    const capacity = resolveCapacity({ engine: 'openai', model: ENDPOINT_MODEL });
+    const roster = enRoster(ROSTER_SIZE);
+    const prior = enPrior(PRIOR_SIZE);
+    const out = trimStage1CastToFit(capacity, roster, 'a'.repeat(2000), { seriesPrior: prior });
+    expect(out.roster).toBe(roster);
+    expect(out.seriesPrior).toBe(prior);
   });
 });

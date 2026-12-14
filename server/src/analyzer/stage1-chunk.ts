@@ -117,7 +117,7 @@ export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
 export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
 
 /* #5860 — what the capped cloud path keeps for the validation retry. The limiter re-acquires the retry against the TPM
-   with the first reply replayed as an assistant turn plus buildRetryMessage's correction (GEMINI_RETRY_POLICY), so the
+   with the first reply replayed as an assistant turn plus buildRetryMessage's correction (GEMINI_RETRY_POLICY, and OPENAI_RETRY_POLICY on a schema failure), so the
    retry costs the first request plus a reply (the measured E112 one above, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) plus
    the correction: a schema-failure message with one issue is ~350 chars, ~100 tokens, rounded up to 150. */
 export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 150;
@@ -256,7 +256,7 @@ function floorSectionTokens(body: string): number {
    clamped (small) window, the part of each cast list the stage-1 request can carry: what fits after the fixed
    prompt, the minimum section (at the densest script in `body`) and the answer reserve. This book's characters
    come first (most frequent and most recent, see above), then series entries (most prior books first). Both lists
-   keep their own order. #5860: the capped cloud path (a finite model TPM) trims with the same ranking, against the
+   keep their own order. #5860: the capped cloud path (a finite model TPM, Gemini or an endpoint's saved one) trims with the same ranking, against the
    TPM. An unclamped window, an unlimited TPM, or lists that already fit, come back as given. The routes send exactly
    this and the resolver sizes from it. */
 export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry>(
@@ -272,10 +272,10 @@ export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1Ser
       capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
     return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
-  /* #5860 — the capped cloud path: the hard guard is the model's finite TPM (not the soft perRequestInputCap, which is
+  /* #5860 — the capped cloud path (and an endpoint with a saved finite TPM): the hard guard is the model's finite TPM (not the soft perRequestInputCap, which is
      12000 for every Gemini model and would trim the default flash-lite). The first attempt's guard counts no answer, but
      the validation retry replays it, so that replay is reserved (STAGE1_CLOUD_RETRY_REPLAY_TOKENS). */
-  if (capacity?.family === 'requestCap' && capacity.tpmLimit !== undefined) {
+  if (capacity?.tpmLimit !== undefined) {
     const budgetTokens = capacity.tpmLimit - STAGE1_CLOUD_RESERVED_TOKENS - STAGE1_CLOUD_RETRY_REPLAY_TOKENS - floorSectionTokens(body);
     return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
