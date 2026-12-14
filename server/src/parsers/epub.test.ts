@@ -13,6 +13,7 @@ import {
   PARITY_CHAPTER_XHTML,
   PARITY_NAV_LABEL,
 } from '../test-utils/empty-href-epub.js';
+import { bestMs } from '../test-utils/best-ms.js';
 import {
   parseEpub,
   UnusableEpubError,
@@ -603,18 +604,6 @@ describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => 
   });
 });
 
-/* Best of 3: a stalled first run (cold module/JIT, a busy runner) cannot flip a linear pass,
-   while a quadratic one takes seconds on every attempt, so its best is still seconds (#5875). */
-const bestMs = async (run: () => unknown | Promise<unknown>): Promise<number> => {
-  let best = Infinity;
-  for (let i = 0; i < 3; i++) {
-    const t0 = performance.now();
-    await run();
-    best = Math.min(best, performance.now() - t0);
-  }
-  return best;
-};
-
 /* Untimed warm-up: the first parse in a process pays module load, JIT and lazy regex
    compilation, which is not the linear-scan property under test (#5875). */
 const warmParse = async (): Promise<void> => {
@@ -660,7 +649,7 @@ describe('parseEpub — malformed-markup runs stay linear at every extractor ver
       let out!: Awaited<ReturnType<typeof parseEpub>>;
       const ms = await bestMs(async () => {
         out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
-      });
+      }, BUDGET_MS);
       expect(out.chapters.length, `v${v}`).toBe(1);
       expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
     }
@@ -916,18 +905,8 @@ describe('the raw-zip package scans stay linear on a malformed package document 
     ],
   ];
 
-  // The best of up to three attempts: a pass stops at the first one under budget.
-  const bestMs = (scan: () => unknown, budget: number): number => {
-    let best = Infinity;
-    for (let i = 0; i < 3 && best >= budget; i++) {
-      const t0 = performance.now();
-      scan();
-      best = Math.min(best, performance.now() - t0);
-    }
-    return best;
-  };
-  it.each(cases)('%s', (_name, input, scan, budget = BUDGET_MS) => {
-    expect(bestMs(() => scan(input), budget)).toBeLessThan(budget);
+  it.each(cases)('%s', async (_name, input, scan, budget = BUDGET_MS) => {
+    expect(await bestMs(() => scan(input), budget)).toBeLessThan(budget);
   });
 });
 
@@ -976,7 +955,7 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
     let out!: Awaited<ReturnType<typeof parseEpub>>;
     const ms = await bestMs(async () => {
       out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
-    });
+    }, budget);
     expect(out.chapters.length).toBe(1);
     expect(ms).toBeLessThan(budget);
   });
@@ -1024,15 +1003,13 @@ describe('parseEpub — the raw-zip reader keeps what the package scans must (#5
 describe('parseSeriesFromTitle — a long title stays linear (#5765)', () => {
   const BUDGET_MS = 50;
   const title = 'A' + '( '.repeat(20000);
-  it('parses a title of `( ` x20000 inside the budget', () => {
-    let best = Infinity;
-    for (let i = 0; i < 3 && best >= BUDGET_MS; i++) {
-      const t0 = performance.now();
-      const out = parseSeriesFromTitle(title);
-      best = Math.min(best, performance.now() - t0);
-      expect(out.series).toBeNull();
-    }
-    expect(best).toBeLessThan(BUDGET_MS);
+  it('parses a title of `( ` x20000 inside the budget', async () => {
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(title);
+    }, BUDGET_MS);
+    expect(out.series).toBeNull();
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 });
 
@@ -1055,7 +1032,7 @@ describe('parseEpub — a long package title stays linear (#5765)', () => {
     let out!: Awaited<ReturnType<typeof parseEpub>>;
     const ms = await bestMs(async () => {
       out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
-    });
+    }, BUDGET_MS);
     expect(out.chapters.length).toBe(1);
     expect(out.series).toBeNull();
     expect(ms).toBeLessThan(BUDGET_MS);
@@ -1088,7 +1065,7 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
     let out = '';
     const ms = await bestMs(() => {
       out = epubChapterHtml(bookOver(manifest), 'c1', raw);
-    });
+    }, BUDGET_MS);
     expect(out.startsWith(`<img src="/images/OEBPS/img/p%20${N - 1}.png"/>`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
@@ -1103,7 +1080,7 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
     const ms = await bestMs(() => {
       const many = bookOver(big);
       for (let c = 0; c < 1000; c++) out = epubChapterHtml(many, 'c1', raw);
-    });
+    }, BUDGET_MS);
     expect(out).toBe('<img src="/images/OEBPS/img/orn.png"/><a href="/links/d1999/OEBPS/d1999.xhtml">x</a>');
     expect(ms).toBeLessThan(BUDGET_MS);
   });
@@ -1113,7 +1090,7 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
     let out = '';
     const ms = await bestMs(() => {
       out = epubChapterHtml(bookOver(manifest), 'c1', raw);
-    });
+    }, BUDGET_MS);
     expect(out.startsWith(`<a href="/links/d${N - 1}/OEBPS/d${N - 1}.xhtml#f">`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
   });

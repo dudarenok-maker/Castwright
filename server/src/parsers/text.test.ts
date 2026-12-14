@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseText as parseTextAt, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+import { bestMs } from '../test-utils/best-ms.js';
 
 /* parseText takes the book's extractor version (#5564); these cases run at the current one. */
 const parseText = (text: string, opts: { fileName?: string; format: 'markdown' | 'plaintext' }) =>
@@ -506,33 +507,30 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
     parseSeriesFromTitle('A( b');
   });
 
-  // best of 3: a stalled first run cannot flip a linear pass; a quadratic one takes seconds every time (#5875)
-  const bestMs = (run: () => unknown): number => {
-    let best = Infinity;
-    for (let i = 0; i < 3; i++) {
-      const t0 = performance.now();
-      run();
-      best = Math.min(best, performance.now() - t0);
-    }
-    return best;
-  };
+  const BUDGET_MS = 200;
 
   it.each([
     ['`(` x20000', 'A' + '('.repeat(20000)],
     ['`( ` x20000', 'A' + '( '.repeat(20000)],
     ['`(x #` x10000', 'A' + '(x #'.repeat(10000)],
     ['an opener and 40000 spaces', 'A(' + ' '.repeat(40000) + 'B'],
-  ])('answers %s in linear time', (_n, s) => {
-    const out = parseSeriesFromTitle(s);
-    const ms = bestMs(() => parseSeriesFromTitle(s));
+  ])('answers %s in linear time', async (_n, s) => {
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(s);
+    }, BUDGET_MS);
     expect(out).toEqual({ title: s.trim(), series: null, seriesPosition: null });
-    expect(ms).toBeLessThan(200);
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 
-  it('keeps the series of a long title that ends in one', () => {
+  it('keeps the series of a long title that ends in one', async () => {
     const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
-    const out = parseSeriesFromTitle(s);
-    expect(bestMs(() => parseSeriesFromTitle(s))).toBeLessThan(200);
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    expect(
+      await bestMs(() => {
+        out = parseSeriesFromTitle(s);
+      }, BUDGET_MS),
+    ).toBeLessThan(BUDGET_MS);
     expect(out.seriesPosition).toBe(3);
     expect(out.series!.endsWith('The Hollow Tide')).toBe(true);
   });
