@@ -20,7 +20,8 @@ vi.mock('./scan.js', () => ({
 vi.mock('./state-io.js', () => ({
   readJson: (...a: unknown[]) => readJson(...a),
 }));
-vi.mock('./voice-library.js', () => ({
+vi.mock('./voice-library.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./voice-library.js')>()),
   readEntry: (...a: unknown[]) => readEntry(...a),
 }));
 
@@ -32,8 +33,12 @@ vi.mock('./paths.js', async (importOriginal) => {
 });
 afterAll(() => rmSync(ptDir, { recursive: true, force: true }));
 
-import { linkSeriesReuseAtAnalysis, type LinkableCharacter } from './series-reuse-link.js';
+import { applyStaleLinkPrune, linkSeriesReuseAtAnalysis, type LinkableCharacter } from './series-reuse-link.js';
 import type { LibraryCharacterRecord } from './library-cast-scan.js';
+import { synthesiseChapter, type CastCharacter } from '../tts/synthesise-chapter.js';
+import { UnresolvableClonedVoiceError, type ResolveChapterDeps } from '../tts/clone-voice-resolver.js';
+import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
+import type { SynthesizeInput, SynthesizeOutput, TtsProvider } from '../tts/index.js';
 
 const BOOK1 = 'book-1';
 const BOOK2 = 'book-2';
@@ -140,5 +145,127 @@ describe('series reuse link vs a linked copy of a cloned voice (#5811)', () => {
     const chars = book2Wren();
     expect(await linkSeriesReuseAtAnalysis(BOOK2, chars, options())).toBe(1);
     expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+  });
+});
+
+/* #5858 - the stale-link revert reads a linked copy of a cloned entry as cloned, so the row keeps
+   its voice fields (owner decision 2026-12-13). The relabel runs on a copy: the row stays 'designed'. */
+describe('stale-link revert vs a linked copy of a cloned voice (#5858)', () => {
+  const KEYS = new Set(['wren-new\u0000' + BOOK1]);
+  const staleRow = (): LinkableCharacter => ({
+    id: 'wren-new',
+    name: 'Wren',
+    voiceId: BOOK1,
+    voiceState: 'reused',
+    ttsEngine: 'qwen',
+    voiceStyle: 'a poised teenage girl',
+    voiceUuid: 'VOICE-UUID',
+    overrideTtsVoices: {
+      qwen: { name: 'qwen-lib-copy', libraryUuid: 'lib-copy', provenance: 'designed' },
+    },
+    matchedFrom: { bookId: BOOK1, characterId: 'wren', bookTitle: 'Book One', confidence: 0.9 },
+  });
+  const expectWiped = (c: LinkableCharacter) => {
+    expect(c.matchedFrom).toBeUndefined();
+    expect(c.voiceState).toBe('generated');
+    expect(c.overrideTtsVoices).toBeUndefined();
+    expect(c.voiceStyle).toBeUndefined();
+    expect(c.ttsEngine).toBeUndefined();
+    expect(c.voiceUuid).toBeUndefined();
+  };
+
+  it('(a) keeps the voice fields of a linked copy of a cloned entry, slot NOT relabelled', async () => {
+    readEntry.mockResolvedValue(entry('cloned'));
+    const chars = [staleRow()];
+    expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+    const c = chars[0];
+    expect(c.matchedFrom).toBeUndefined();
+    expect(c.matchFactors).toBeUndefined();
+    expect(c.voiceState).toBe('generated');
+    expect(c.voiceId).toBe('wren-new');
+    expect(c.ttsEngine).toBe('qwen');
+    expect(c.voiceStyle).toBe('a poised teenage girl');
+    expect(c.voiceUuid).toBe('VOICE-UUID');
+    expect(c.overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+    expect(c.overrideTtsVoices?.qwen?.provenance).toBe('designed');
+  });
+
+  it('(b) control: a designed entry is wiped exactly as before', async () => {
+    readEntry.mockResolvedValue(entry('designed'));
+    const chars = [staleRow()];
+    expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+    expectWiped(chars[0]);
+    expect(chars[0].voiceId).toBe('wren-new');
+  });
+
+  it('(c) fails closed: an unreadable manifest with the .pt on disk keeps the voice', async () => {
+    writeFileSync(join(ptDir, 'qwen-lib-copy.pt'), 'x');
+    for (const unreadable of [() => readEntry.mockResolvedValue(null), () => readEntry.mockRejectedValue(new Error('boom'))]) {
+      unreadable();
+      const chars = [staleRow()];
+      expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+      expect(chars[0].matchedFrom).toBeUndefined();
+      expect(chars[0].ttsEngine).toBe('qwen');
+      expect(chars[0].voiceUuid).toBe('VOICE-UUID');
+      expect(chars[0].overrideTtsVoices?.qwen?.provenance).toBe('designed');
+    }
+  });
+
+  it('(d) control: no manifest AND no .pt is wiped', async () => {
+    readEntry.mockResolvedValue(null);
+    const chars = [staleRow()];
+    expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+    expectWiped(chars[0]);
+  });
+
+  it('(e) a row already labelled cloned is still kept, with no manifest read', async () => {
+    const chars = [staleRow()];
+    chars[0].overrideTtsVoices = { qwen: { name: 'qwen-real', libraryUuid: 'lib-real', provenance: 'cloned' } };
+    expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+    expect(chars[0].ttsEngine).toBe('qwen');
+    expect(chars[0].overrideTtsVoices?.qwen?.provenance).toBe('cloned');
+    expect(readEntry).not.toHaveBeenCalled();
+  });
+
+  /* The chain composed: the prune KEEPS the linked copy, and the kept row still does not render once
+     the source clone's consent is revoked (#5789). */
+  it('(f) kept by the prune, then a revoked copy stops the chapter at render', async () => {
+    const revoked = {
+      ...entry('cloned'),
+      consent: { ...entry('cloned').consent, revokedAt: '2026-02-01T00:00:00.000Z' },
+    };
+    readEntry.mockResolvedValue(revoked);
+    const chars = [staleRow()];
+    expect(await applyStaleLinkPrune(chars, KEYS)).toBe(1);
+    expect(chars[0].matchedFrom).toBeUndefined();
+    expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('qwen-lib-copy');
+
+    const cast = chars as unknown as CastCharacter[];
+    await markLinkedCloneSlots(cast, async (u) => (u === 'lib-copy' ? (revoked as never) : null));
+    const calls: SynthesizeInput[] = [];
+    const provider: TtsProvider = {
+      async synthesize(input: SynthesizeInput): Promise<SynthesizeOutput> {
+        calls.push(input);
+        return { pcm: Buffer.alloc(4800, 0), sampleRate: 24000, mimeType: 'audio/pcm' };
+      },
+    };
+    await expect(
+      synthesiseChapter({
+        sentences: [{ id: 1, chapterId: 1, characterId: 'wren-new', text: 'Привет, это тестовое предложение.' }],
+        cast,
+        provider,
+        modelKey: 'qwen3-tts-0.6b',
+        engine: 'qwen',
+        forbidKokoroFallback: true,
+        coquiEligible: true,
+        bookLanguage: 'ru',
+        cloneResolverDepsOverride: {
+          readEntry: async (u: string) => (u === 'lib-copy' ? (revoked as never) : null),
+          writeEntry: (async () => {}) as unknown as ResolveChapterDeps['writeEntry'],
+          ptExists: async () => true,
+        },
+      }),
+    ).rejects.toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect(calls).toHaveLength(0);
   });
 });

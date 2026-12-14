@@ -14,6 +14,7 @@ const hooks = vi.hoisted(() => ({
   castDepth: 0,
   maxCastDepth: 0,
   bookLockCastDepths: [] as number[],
+  libraryProvenance: null as 'cloned' | 'designed' | null,
 }));
 
 vi.mock('./cast-lock.js', async (importOriginal) => {
@@ -32,6 +33,20 @@ vi.mock('./cast-lock.js', async (importOriginal) => {
         }
       });
     },
+  };
+});
+
+/* #5858 - the stale-link prune reads a linked copy's library manifest; `null` = no entry. */
+vi.mock('./voice-library.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./voice-library.js')>();
+  return {
+    ...actual,
+    readEntry: async (uuid: string) =>
+      hooks.libraryProvenance
+        ? ({ voiceUuid: uuid, name: 'copy', provenance: hooks.libraryProvenance } as unknown as Awaited<
+            ReturnType<typeof actual.readEntry>
+          >)
+        : null,
   };
 });
 
@@ -153,6 +168,7 @@ beforeEach(() => {
   bookDir = pathJoin(workspaceRoot, 'books', 'A', 'Standalones', 'Book');
   mkdirSync(pathJoin(bookDir, '.audiobook'), { recursive: true });
   hooks.castFault = null;
+  hooks.libraryProvenance = null;
   hooks.fingerprintFault = false;
   hooks.editsWriteFault = null;
   hooks.castDepth = 0;
@@ -246,6 +262,37 @@ describe('materialisePriorAtRunStart', () => {
     const before = readFileSync(castJsonPath(bookDir), 'utf8');
     await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
     expect(readFileSync(castJsonPath(bookDir), 'utf8')).toBe(before);
+  });
+
+  /* #5858 - a pre-#5856 row holding a linked copy of a CLONED library voice keeps its voice
+     fields when its link goes stale, and the relabel never reaches cast.json. */
+  it('#5858: a stale link on a linked copy of a cloned voice keeps the voice fields, slot still designed on disk', async () => {
+    hooks.libraryProvenance = 'cloned';
+    writeCast([
+      row('narrator', 'Narrator', {
+        voiceId: 'old',
+        voiceState: 'reused',
+        ttsEngine: 'qwen',
+        voiceUuid: 'copy-uuid',
+        voiceStyle: 'a warm voice',
+        overrideTtsVoices: { qwen: { name: 'qwen-lib-copy', libraryUuid: 'lib-copy', provenance: 'designed' } },
+        matchedFrom: { bookId: 'old-book', characterId: 'narrator' },
+      }),
+    ]);
+    await materialisePriorAtRunStart({
+      bookDir,
+      bookId: BOOK_ID,
+      ...base,
+      staleLinkKeys: new Set(['narrator\u0000old-book']),
+    });
+    const [written] = readCast();
+    expect(written.matchedFrom).toBeUndefined();
+    expect(written.voiceState).toBe('generated');
+    expect(written.voiceId).toBe('narrator');
+    expect(written.ttsEngine).toBe('qwen');
+    expect(written.voiceUuid).toBe('copy-uuid');
+    expect(written.voiceStyle).toBe('a warm voice');
+    expect((written.overrideTtsVoices as { qwen: { provenance: string } }).qwen.provenance).toBe('designed');
   });
 
   it('R1: a run-added row the stale-link prune touches is compared first, then its fingerprint refreshed', async () => {
