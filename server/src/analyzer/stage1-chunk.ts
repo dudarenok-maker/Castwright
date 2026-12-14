@@ -250,7 +250,8 @@ function floorSectionTokens(body: string): number {
    clamped (small) window, the part of each cast list the stage-1 request can carry: what fits after the fixed
    prompt, the minimum section (at the densest script in `body`) and the answer reserve. This book's characters
    come first (most frequent and most recent, see above), then series entries (most prior books first). Both lists
-   keep their own order. An unclamped window, or lists that already fit, come back as given. The routes send exactly
+   keep their own order. #5860: the capped cloud path (a finite model TPM) trims with the same ranking, against the
+   TPM. An unclamped window, an unlimited TPM, or lists that already fit, come back as given. The routes send exactly
    this and the resolver sizes from it. */
 export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry>(
   capacity: EngineCapacity | undefined,
@@ -259,12 +260,30 @@ export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1Ser
   options: Stage1CastOptions<P> = {},
 ): { roster: CharacterOutput[]; seriesPrior: P[] } {
   const seriesPrior = options.seriesPrior ?? [];
-  if (capacity?.family !== 'context' || !capacity.clampedFromNative || (roster.length === 0 && seriesPrior.length === 0)) {
-    return { roster, seriesPrior };
+  if (roster.length === 0 && seriesPrior.length === 0) return { roster, seriesPrior };
+  if (capacity?.family === 'context' && capacity.clampedFromNative) {
+    const budgetTokens =
+      capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
+    return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
-  const budgetTokens =
-    capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
-  const rosterRanked = stage1RosterPriority(roster, options.recency);
+  /* #5860 — the capped cloud path: the hard guard is the model's finite TPM (not the soft perRequestInputCap, which is
+     12000 for every Gemini model and would trim the default flash-lite). Input only: the guard counts no answer. */
+  if (capacity?.family === 'requestCap' && capacity.tpmLimit !== undefined) {
+    const budgetTokens = capacity.tpmLimit - STAGE1_CLOUD_RESERVED_TOKENS - floorSectionTokens(body);
+    return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
+  }
+  return { roster, seriesPrior };
+}
+
+/* The ONE shared-budget ranking (#5801, #5860): the longest ranked prefix of roster-then-series-prior that costs at
+   most `budgetTokens`, each list keeping its own order. Lists that already fit come back as the same arrays. */
+function fitStage1CastToBudget<P extends Stage1SeriesPriorEntry>(
+  roster: CharacterOutput[],
+  seriesPrior: P[],
+  budgetTokens: number,
+  recency?: Stage1Recency,
+): { roster: CharacterOutput[]; seriesPrior: P[] } {
+  const rosterRanked = stage1RosterPriority(roster, recency);
   const priorRanked = stage1PriorPriority(seriesPrior);
   const costOf = (k: number) =>
     stage1RosterTokens(rosterRanked.slice(0, k)) + textTokens(renderSeriesPriorBlock(priorRanked.slice(0, Math.max(0, k - rosterRanked.length))));
@@ -375,8 +394,9 @@ export function resolveStage1ChunkCharBudget(
     // guard across the cast sizes a book realistically accumulates (cloudBody-
     // CharBudget's 2000-char floor is the practical ceiling — past ~290 all-
     // Cyrillic cast the roster's own tokens dominate). The series prior rides
-    // every request on this branch too (nothing trims it here), so its rendered
-    // block comes off the section the same way (#5801 pass 4).
+    // every request on this branch too, so its rendered block comes off the
+    // section the same way (#5801 pass 4). trimStage1CastToFit trims both lists
+    // to the model's TPM first (#5860), and the section floors at 2000 chars.
     return cloudBodyCharBudget(
       body ?? '',
       stage1RosterReservedChars(runningRoster) + renderSeriesPriorBlock(options.seriesPrior ?? []).length,

@@ -1,0 +1,138 @@
+/* #5860 — the capped cloud stage-1 path (a Gemma model at 16000 TPM) trims the running roster and the series prior to
+   the model's TPM with the SAME shared-budget ranking the small Ollama window uses. Before, both lists rode every
+   request untouched and past ~165 series entries the request estimate crossed the TPM, so RequestExceedsTpmError
+   dropped the chapter. The budget is the model's finite TPM, never perRequestInputCap (12000 for every Gemini model). */
+
+import { describe, it, expect, afterEach } from 'vitest';
+import { trimStage1CastToFit, stage1CastTrimmed } from './stage1-chunk.js';
+import { buildSystemInstruction, loadSkill, estimateInputTokens } from './gemini.js';
+import { buildStage1ChapterInbox, type SeriesPriorCharacter } from '../routes/analysis.js';
+import { GeminiRateLimiter, RequestExceedsTpmError, resolveLimits } from './rate-limit.js';
+import { resolveCapacity } from './capacity.js';
+import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
+import type { CharacterOutput } from '../handoff/schemas.js';
+
+const GEMMA = 'gemma-4-31b-it';
+const FLASH_LITE = 'gemini-3.5-flash-lite';
+/* About 165 series entries is where an untrimmed request first crosses the 16000 TPM (see the precondition asserts). */
+const PRIOR_SIZE = 200;
+const ROSTER_SIZE = 20;
+
+const rosterOf = (n: number, nameOf: (i: number) => string, role: string): CharacterOutput[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `personazh-${i}`, name: nameOf(i), role, color: '#ffffff' }));
+const enRoster = (n: number) => rosterOf(n, (i) => `Anton Gorodetsky ${i}`, 'a supporting character');
+const ruRoster = (n: number) => rosterOf(n, (i) => `Антон Городецкий ${i}`, 'второстепенный персонаж');
+/* The shape dedupSeriesPrior produces: id, name, two aliases, one source-book title. */
+const enPrior = (n: number): SeriesPriorCharacter[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `series-${i}`, name: `Svetlana Zavulon ${i}`, aliases: [`Sveta ${i}`, `Svetlana ${i}`], fromBookTitles: ['Night Watch'] }));
+const ruPrior = (n: number): SeriesPriorCharacter[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `seriya-${i}`, name: `Светлана Завулон ${i}`, aliases: [`Света ${i}`, `Светлана ${i}`], fromBookTitles: ['Ночной дозор'] }));
+
+afterEach(() => {
+  _resetUserSettingsCache();
+});
+
+/* The estimate the TPM guard compares, with the real system instruction and inbox. */
+const requestTokens = async (lang: string, body: string, roster: CharacterOutput[], prior: SeriesPriorCharacter[]) => {
+  const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), lang, 'per_chapter_stage1');
+  const inbox = buildStage1ChapterInbox('m_5860', 'Book', { id: 1, title: 'Chapter', body }, roster, prior, 'Author');
+  return estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
+};
+
+describe('#5860 — the ~165-entry shape no longer drops the chapter', () => {
+  it.each([
+    ['en', 'a', enRoster, enPrior],
+    ['ru', 'а', ruRoster, ruPrior],
+  ] as const)('%s: the trimmed request fits the model TPM and clears the guard; the untrimmed one does not', async (lang, ch, rosterFn, priorFn) => {
+    const tpm = resolveLimits(GEMMA).tpm;
+    expect(tpm).toBe(16_000);
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    const body = ch.repeat(2000); // the section the resolver floors to
+    const roster = rosterFn(ROSTER_SIZE);
+    const prior = priorFn(PRIOR_SIZE);
+
+    const untrimmed = await requestTokens(lang, body, roster, prior);
+    expect(untrimmed).toBeGreaterThan(tpm); // the shape is pinned: on main this request is rejected
+    await expect(new GeminiRateLimiter().acquire(GEMMA, untrimmed)).rejects.toBeInstanceOf(RequestExceedsTpmError);
+
+    const sent = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(sent.roster).toHaveLength(ROSTER_SIZE); // this book's characters are kept whole
+    expect(sent.seriesPrior.length).toBeGreaterThan(0);
+    expect(sent.seriesPrior.length).toBeLessThan(PRIOR_SIZE);
+    expect(stage1CastTrimmed(capacity, roster, body, { seriesPrior: prior })).toBe(true);
+    const trimmed = await requestTokens(lang, body, sent.roster, sent.seriesPrior);
+    expect(trimmed).toBeLessThanOrEqual(tpm);
+    await expect(new GeminiRateLimiter().acquire(GEMMA, trimmed)).resolves.toBeUndefined();
+  });
+});
+
+describe('#5860 — the ranking is the shared one', () => {
+  const body = 'a'.repeat(2000);
+
+  it('this book’s characters come first: the prior only gets what the roster leaves', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    const small = trimStage1CastToFit(capacity, enRoster(2), body, { seriesPrior: enPrior(400) });
+    expect(small.roster).toHaveLength(2);
+    expect(small.seriesPrior.length).toBeGreaterThan(0);
+    expect(small.seriesPrior.length).toBeLessThan(400);
+    const whole = trimStage1CastToFit(capacity, enRoster(ROSTER_SIZE), body, { seriesPrior: enPrior(PRIOR_SIZE) });
+    expect(whole.roster).toHaveLength(ROSTER_SIZE); // kept whole before any series entry is dropped in its favour
+    const big = trimStage1CastToFit(capacity, enRoster(600), body, { seriesPrior: enPrior(40) });
+    expect(big.seriesPrior).toHaveLength(0); // the roster alone fills the budget
+    expect(big.roster.length).toBeGreaterThan(0);
+    expect(big.roster.length).toBeLessThan(600);
+  });
+
+  it('series entries rank by appearance count across the prior books, then by their given order', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    const prior = [...enPrior(400), { ...enPrior(1)[0], id: 'in-three-books', fromBookTitles: ['One', 'Two', 'Three'] }];
+    const kept = trimStage1CastToFit(capacity, [], body, { seriesPrior: prior }).seriesPrior;
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(prior.length);
+    expect(kept.map((p) => p.id)).toContain('in-three-books'); // last in the list, ranked first
+    expect(kept.filter((p) => p.id !== 'in-three-books').map((p) => p.id)).toEqual(prior.slice(0, kept.length - 1).map((p) => p.id));
+  });
+});
+
+describe('#5860 — untouched where it should be', () => {
+  const body = 'a'.repeat(2000);
+
+  it('lists that already fit come back as the same arrays', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    const roster = enRoster(5);
+    const prior = enPrior(5);
+    const out = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(out.roster).toBe(roster);
+    expect(out.seriesPrior).toBe(prior);
+  });
+
+  it('flash-lite (250000 TPM) keeps 200 + 200 entries: the 12000 soft cap is not the budget', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: FLASH_LITE });
+    expect(capacity.tpmLimit).toBe(250_000);
+    const roster = enRoster(200);
+    const prior = enPrior(200);
+    const out = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(out.roster).toBe(roster);
+    expect(out.seriesPrior).toBe(prior);
+  });
+
+  it('a model with an unlimited TPM has no tpmLimit and is never trimmed', () => {
+    _setUserSettingsCacheForTest({ analyzerRateLimitsByModel: { [GEMMA]: { tpm: 0 } } });
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    expect(capacity.tpmLimit).toBeUndefined();
+    const roster = enRoster(ROSTER_SIZE);
+    const prior = enPrior(PRIOR_SIZE);
+    const out = trimStage1CastToFit(capacity, roster, body, { seriesPrior: prior });
+    expect(out.roster).toBe(roster);
+    expect(out.seriesPrior).toBe(prior);
+  });
+
+  it('an omitted capacity and the local family without a clamp send both lists as given', () => {
+    const roster = enRoster(ROSTER_SIZE);
+    const prior = enPrior(PRIOR_SIZE);
+    expect(trimStage1CastToFit(undefined, roster, body, { seriesPrior: prior }).seriesPrior).toBe(prior);
+    const local = trimStage1CastToFit(resolveCapacity({ engine: 'local', model: 'gemma2:2b' }), roster, body, { seriesPrior: prior });
+    expect(local.roster).toBe(roster);
+    expect(local.seriesPrior).toBe(prior);
+  });
+});

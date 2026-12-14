@@ -35,6 +35,9 @@ export interface EngineCapacity {
   maxOutputTokens: number | null;
   /** Request-cap family: the per-request input-token cap budgets are sized to. */
   perRequestInputCap?: number;
+  /** The model's finite per-minute token limit, set only on the request-cap family (absent when unlimited); the
+      cloud stage-1 cast trim budgets against it (#5860). */
+  tpmLimit?: number;
   /** #5801 — set only when the served-window clamp lowered contextTokens below the configured num_ctx
       (a short-context Ollama tag). Stage-1 sizing then reserves the fixed prompt (stage1-chunk.ts). */
   clampedFromNative?: true;
@@ -82,6 +85,7 @@ function resolveEngineCapacity(sel: { engine: AnalysisEngine; model: string; end
     return served < configured ? { ...capacity, clampedFromNative: true, clampedModel: sel.model } : capacity;
   }
   const cap = resolveMaxInputTokensPerRequest();
+  const tpm = resolveLimits(sel.model).tpm;
   const listed = getCachedGeminiModelInfo(sel.model);
   return {
     family: 'requestCap',
@@ -91,7 +95,8 @@ function resolveEngineCapacity(sel: { engine: AnalysisEngine; model: string; end
        cap and the model's per-minute token limit, so one request never exceeds
        a TPM an operator lowered (env GEMINI_TPM_<SLUG> or a saved analyzerRateLimitsByModel
        tpm). tpm is Infinity for "unlimited", which leaves the cap. */
-    perRequestInputCap: Math.min(cap, resolveLimits(sel.model).tpm),
+    perRequestInputCap: Math.min(cap, tpm),
+    ...(Number.isFinite(tpm) ? { tpmLimit: tpm } : {}),
   };
 }
 
