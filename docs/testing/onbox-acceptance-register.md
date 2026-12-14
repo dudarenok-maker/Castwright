@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A145 -->
+<!-- next-id: A146 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -722,6 +722,23 @@ On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard 
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log lines it produced and the last bullet names the pattern. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
+
+### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; a single card is enough; quiet GPU (nothing else generating)**
+
+The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/golden/probe-voice/` instead of read from the demo samples, and `LOUDNESS_DBFS_EPSILON` is recalibrated from the measured run-to-run spread (3.0 dB, was 0.4). The automated tests prove the pinned files and the `compare.py` epsilon with fakes. They cannot show an unflagged instruct bless completing on the real GPU box. Earlier acceptance for the same bless machinery is row A20.
+
+**Owed:**
+
+- **The instruct golden passes on merged `main`.** Run `npm run test:golden-audio:sidecar` (no `--bless`). It must PASS: every emotion's loudness within +/-4.0 dB of the committed `loudness_dbfs`, identity within tolerance, `rtf` under `rtf_max`. Record the five per-emotion mean loudness figures and the instruct `rtf`.
+- **An unflagged bless completes.** Run `npm run test:golden-audio -- --bless --sidecar-only -s` with NO `GOLDEN_REBLESS_*` flag. It must complete without refusing on `loudness_dbfs` (the pinned June voice should land near the committed baseline; the epsilon is now 3.0). If `instruct-baseline.json` is rewritten, or if it still refuses, record the per-emotion diffs and which guard refused; do not force it through with a flag without reporting. A noise-sized accepted move leaves the committed reference unchanged by design ([#2060](https://github.com/dudarenok-maker/Castwright/issues/2060)).
+- **Versions recorded.** Record the torch, qwen-tts and NVIDIA driver versions (`pip show torch qwen-tts` in `server\tts-sidecar\.venv`, the `nvidia-smi` header) in the run notes and, if a bless wrote the baseline, in `instruct-baseline.json`'s `metadata.notes` / `box` fields in a follow-up commit.
+- **Demo-sample edits no longer move the golden.** Change the demo sample voice (`samples/the-coalfall-commission/voices/qwen/...`) and confirm the golden's result does not change: its probe is `server/tts-sidecar/tests/golden/probe-voice/`, already pinned by a unit test, so this is an observation, not a new test.
+
+**Proven so far:** On 2026-12-14 (RTX 5070 Ti, torch 2.11.0+cu128, qwen-tts 0.1.1) the unflagged bless refused on `loudness_dbfs`: excited 3.43, angry 3.06, neutral 1.58, whisper 1.44 and sad 0.64 dB louder than committed. The bisect found `5fafb5bc` rewrote the probe voice. Main's code with the June voice read neutral -20.88, excited -20.77 and angry -15.95 against committed neutral -21.16, excited -20.96 and angry -17.3, with run-to-run sd up to 1.12 dB per emotion (n=12 per commit). Nothing of the pinned-voice run itself.
+
+**Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
+
+**Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
 
 ## Group B — local Ollama analyzer only
 
