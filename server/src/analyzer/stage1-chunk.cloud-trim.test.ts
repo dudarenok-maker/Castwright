@@ -4,7 +4,10 @@
    dropped the chapter. The budget is the model's finite TPM, never perRequestInputCap (12000 for every Gemini model). */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { trimStage1CastToFit, stage1CastTrimmed } from './stage1-chunk.js';
+import { trimStage1CastToFit, stage1CastTrimmed, resolveStage1ChunkCharBudget } from './stage1-chunk.js';
+import { splitBodyIntoChunks } from './stage2-chunk.js';
+import { parseAndValidate } from './runner/parse.js';
+import { stage1ChapterSchema } from '../handoff/schemas.js';
 import { buildSystemInstruction, loadSkill, estimateInputTokens } from './gemini.js';
 import { buildStage1ChapterInbox, type SeriesPriorCharacter } from '../routes/analysis.js';
 import { GeminiRateLimiter, RequestExceedsTpmError, resolveLimits } from './rate-limit.js';
@@ -41,6 +44,27 @@ const requestTokens = async (lang: string, body: string, roster: CharacterOutput
   const inbox = buildStage1ChapterInbox('m_5860', 'Book', { id: 1, title: 'Chapter', body }, roster, prior, 'Author');
   return estimateInputTokens(system, [{ role: 'user', parts: [{ text: inbox }] }]);
 };
+
+/* A stage-1 reply sized like the recorded E112 one (4103 chars, 6 characters with verbatim quotes), in the book's script. */
+const replyOf = (quote: string, dropRoleOfFirst = false): string => {
+  const characters = Array.from({ length: 6 }, (_, i) => ({
+    id: `personazh-${i}`,
+    name: quote.slice(0, 18),
+    role: quote.slice(0, 40),
+    color: '#ffffff',
+    evidence: [{ quote: quote.repeat(3) }, { quote: quote.repeat(3) }],
+  }));
+  if (dropRoleOfFirst) delete (characters[0] as Partial<(typeof characters)[number]>).role;
+  const raw = JSON.stringify({ characters }, null, 2);
+  return raw.length > 4103 ? raw.slice(0, 4103) : raw.padEnd(4103, ' ');
+};
+
+/* The estimate the limiter charges a whole conversation: the real system instruction plus every message. */
+const conversationTokens = (system: string, messages: ChatMessage[]) =>
+  estimateInputTokens(
+    system,
+    messages.map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] })),
+  );
 
 describe('#5860 — the ~165-entry shape no longer drops the chapter', () => {
   it.each([
@@ -144,19 +168,6 @@ describe('#5860 — untouched where it should be', () => {
    limiter re-acquires the WHOLE replayed conversation against the TPM, so a trim sized to the first request alone leaves
    the retry over the guard and the chapter dropped. */
 describe('#5860 — the validation retry clears the TPM guard too', () => {
-  /* A stage-1 reply sized like the recorded E112 one (4103 chars, 6 characters with verbatim quotes), in the book's script. */
-  const replyOf = (quote: string): string => {
-    const characters = Array.from({ length: 6 }, (_, i) => ({
-      id: `personazh-${i}`,
-      name: quote.slice(0, 18),
-      role: quote.slice(0, 40),
-      color: '#ffffff',
-      quotes: [quote.repeat(3), quote.repeat(3)],
-    }));
-    const raw = JSON.stringify({ characters }, null, 2);
-    return raw.length > 4103 ? raw.slice(0, 4103) : raw.padEnd(4103, ' ');
-  };
-
   it.each([
     ['en', 'a', enRoster, enPrior, 'Anton said that the night was long and the watch was over. '],
     ['ru', 'а', ruRoster, ruPrior, 'Антон сказал, что ночь была долгой, а дозор окончен. '],
@@ -173,13 +184,8 @@ describe('#5860 — the validation retry clears the TPM guard too', () => {
     const retry = GEMINI_RETRY_POLICY.buildRetry({ messages: first, firstRaw: replyOf(quote), failure } as never).messages;
     expect(retry).toHaveLength(3);
 
-    const tokens = (messages: ChatMessage[]) =>
-      estimateInputTokens(
-        system,
-        messages.map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] })),
-      );
-    await expect(new GeminiRateLimiter().acquire(GEMMA, tokens(first))).resolves.toBeUndefined();
-    await expect(new GeminiRateLimiter().acquire(GEMMA, tokens(retry))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(GEMMA, conversationTokens(system, first))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(GEMMA, conversationTokens(system, retry))).resolves.toBeUndefined();
   });
 });
 
@@ -196,17 +202,6 @@ describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capp
       analyzerEndpoints: [lab],
       analyzerRateLimitsByModel: tpm === undefined ? {} : { [ENDPOINT_MODEL]: { tpm } },
     });
-  const reply = (quote: string): string => {
-    const characters = Array.from({ length: 6 }, (_, i) => ({
-      id: `personazh-${i}`,
-      name: quote.slice(0, 18),
-      role: quote.slice(0, 40),
-      color: '#ffffff',
-      quotes: [quote.repeat(3), quote.repeat(3)],
-    }));
-    const raw = JSON.stringify({ characters }, null, 2);
-    return raw.length > 4103 ? raw.slice(0, 4103) : raw.padEnd(4103, ' ');
-  };
 
   it.each([
     ['en', 'a', enRoster, enPrior, 'Anton said that the night was long and the watch was over. '],
@@ -233,15 +228,10 @@ describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capp
     const inbox = buildStage1ChapterInbox('m_5860', 'Book', { id: 1, title: 'Chapter', body }, sent.roster, sent.seriesPrior, 'Author');
     const first: ChatMessage[] = [{ role: 'user', content: inbox }];
     const failure = { ok: false as const, kind: 'schema-validation' as const, detail: [{ path: 'characters.0.role', message: 'Required' }] };
-    const retry = OPENAI_RETRY_POLICY.buildRetry({ messages: first, firstRaw: reply(quote), failure } as never).messages;
+    const retry = OPENAI_RETRY_POLICY.buildRetry({ messages: first, firstRaw: replyOf(quote), failure } as never).messages;
     expect(retry).toHaveLength(3);
-    const tokens = (messages: ChatMessage[]) =>
-      estimateInputTokens(
-        system,
-        messages.map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] })),
-      );
-    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, tokens(first))).resolves.toBeUndefined();
-    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, tokens(retry))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, conversationTokens(system, first))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, conversationTokens(system, retry))).resolves.toBeUndefined();
   });
 
   it('an endpoint with no saved TPM, or an unlimited (0) one, has no tpmLimit and sends both lists as given', () => {
@@ -266,5 +256,97 @@ describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capp
     const out = trimStage1CastToFit(capacity, roster, 'a'.repeat(2000), { seriesPrior: prior });
     expect(out.roster).toBe(roster);
     expect(out.seriesPrior).toBe(prior);
+  });
+});
+
+/* #5881 pass 2 — the retry reserve is taken out of the LIST budget only; the section sizing then spent it again on a
+   capacity whose per-request cap IS its TPM (an endpoint with a saved TPM, or Gemini at a lowered one). These drive the
+   real resolver, the real splitter and the real runner retry policy, with ONE issue from parseAndValidate on a real
+   broken reply, on chapters well past the 2000-char floor (the one length where the section cannot grow). */
+describe('#5881 — the section sizing keeps the retry reserve', () => {
+  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
+  const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
+  const paragraphs = (sentence: string, chars: number) => {
+    const para = sentence.repeat(Math.ceil(400 / sentence.length)).trim();
+    return Array.from({ length: Math.ceil(chars / (para.length + 2)) }, () => para).join('\n\n').slice(0, chars);
+  };
+  const EN_SENTENCE = 'The watch walked the long night road and said little. ';
+  const RU_SENTENCE = 'Дозор шёл по ночной дороге и почти не говорил. ';
+  const EN_QUOTE = 'Anton said that the night was long and the watch was over. ';
+  const RU_QUOTE = 'Антон сказал, что ночь была долгой, а дозор окончен. ';
+
+  const retryEstimate = async (opts: {
+    engine: 'gemini' | 'openai';
+    model: string;
+    lang: string;
+    body: string;
+    quote: string;
+    roster: CharacterOutput[];
+    prior: SeriesPriorCharacter[];
+  }) => {
+    const capacity = resolveCapacity({ engine: opts.engine, model: opts.model });
+    const charBudget = resolveStage1ChunkCharBudget(capacity, opts.body, opts.roster, 'stage-1', { seriesPrior: opts.prior });
+    const section = splitBodyIntoChunks(opts.body, charBudget)[0];
+    const sent = trimStage1CastToFit(capacity, opts.roster, opts.body, { seriesPrior: opts.prior });
+    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), opts.lang, 'per_chapter_stage1');
+    const inbox = buildStage1ChapterInbox('m_5881', 'Book', { id: 1, title: 'Chapter', body: section }, sent.roster, sent.seriesPrior, 'Author');
+    const first: ChatMessage[] = [{ role: 'user', content: inbox }];
+    const firstRaw = replyOf(opts.quote, true);
+    const failure = parseAndValidate(firstRaw, stage1ChapterSchema);
+    expect(failure.ok).toBe(false);
+    if (failure.ok) throw new Error('unreachable');
+    expect(failure.kind).toBe('schema-validation');
+    if (failure.kind === 'schema-validation') expect(failure.detail).toHaveLength(1);
+    const policy = opts.engine === 'gemini' ? GEMINI_RETRY_POLICY : OPENAI_RETRY_POLICY;
+    const retry = policy.buildRetry({ messages: first, firstRaw, failure }).messages;
+    expect(retry).toHaveLength(3);
+    return { system, first, retry, tpm: resolveLimits(opts.model).tpm, sectionChars: section.length };
+  };
+
+  it.each([
+    ['en', 6000],
+    ['en', 20000],
+    ['ru', 6000],
+    ['ru', 20000],
+  ] as const)('endpoint at a saved 16000 TPM, %s, %i-char chapter: the replayed retry clears acquire', async (lang, chars) => {
+    _setUserSettingsCacheForTest({ analyzerEndpoints: [lab], analyzerRateLimitsByModel: { [ENDPOINT_MODEL]: { tpm: 16_000 } } });
+    const en = lang === 'en';
+    const r = await retryEstimate({
+      engine: 'openai',
+      model: ENDPOINT_MODEL,
+      lang,
+      body: paragraphs(en ? EN_SENTENCE : RU_SENTENCE, chars),
+      quote: en ? EN_QUOTE : RU_QUOTE,
+      roster: (en ? enRoster : ruRoster)(ROSTER_SIZE),
+      prior: (en ? enPrior : ruPrior)(PRIOR_SIZE),
+    });
+    expect(r.tpm).toBe(16_000);
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, conversationTokens(r.system, r.first))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(ENDPOINT_MODEL, conversationTokens(r.system, r.retry))).resolves.toBeUndefined();
+  });
+
+  it('gemma at a lowered saved 12000 TPM, en, 20000-char chapter, prior 60: the replayed retry clears acquire', async () => {
+    _setUserSettingsCacheForTest({ analyzerRateLimitsByModel: { [GEMMA]: { tpm: 12_000 } } });
+    const r = await retryEstimate({
+      engine: 'gemini',
+      model: GEMMA,
+      lang: 'en',
+      body: paragraphs(EN_SENTENCE, 20000),
+      quote: EN_QUOTE,
+      roster: enRoster(ROSTER_SIZE),
+      prior: enPrior(60),
+    });
+    expect(r.tpm).toBe(12_000);
+    await expect(new GeminiRateLimiter().acquire(GEMMA, conversationTokens(r.system, r.first))).resolves.toBeUndefined();
+    await expect(new GeminiRateLimiter().acquire(GEMMA, conversationTokens(r.system, r.retry))).resolves.toBeUndefined();
+  });
+
+  it('default gemma (16000 TPM, 12000 soft cap) sizes its section exactly as before: the reserve does not bind', () => {
+    const capacity = resolveCapacity({ engine: 'gemini', model: GEMMA });
+    const body = paragraphs(EN_SENTENCE, 20000);
+    const roster = enRoster(ROSTER_SIZE);
+    const prior = enPrior(60);
+    const unchanged = 6622; // the budget on main, before the section saw the reserve
+    expect(resolveStage1ChunkCharBudget(capacity, body, roster, 'stage-1', { seriesPrior: prior })).toBe(unchanged);
   });
 });

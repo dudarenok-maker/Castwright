@@ -2467,7 +2467,7 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     }
     return { events, prompts };
   };
-  const expectTrimmedAndWarned = async ({ events, prompts }: { events: Array<{ kind: string; code?: string; message?: string }>; prompts: string[] }, model = GEMMA) => {
+  const expectTrimmedAndWarned = async ({ events, prompts }: { events: Array<{ kind: string; code?: string; message?: string }>; prompts: string[] }, label = GEMMA) => {
     expect(prompts.length).toBeGreaterThan(1); // the stage-1 call is made for every chapter, none dropped
     for (const p of prompts) expect(await requestTokens(p)).toBeLessThanOrEqual(16_000);
     expect(Math.max(...prompts.map(countPrior))).toBeLessThan(PRIOR_SIZE); // the series list really was trimmed
@@ -2476,7 +2476,9 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
     expect(events.some((e) => /RequestExceedsTpm|exceeds/i.test(e.message ?? ''))).toBe(false);
     const warnings = events.filter((e) => e.kind === 'warning' && e.code === CODE);
     expect(warnings).toHaveLength(1); // several chapters ran, one frame per model per run
-    expect(warnings[0].message).toContain(model);
+    /* The user reads the endpoint's name, never the internal composite id; Gemini keeps its model id. */
+    expect(warnings[0].message).toContain(`The model ${label} allows 16000`);
+    expect(warnings[0].message).not.toContain('openai:lab::');
     expect(warnings[0].message).toContain('16000');
     expect(warnings[0].message).toContain('tokens per minute');
   };
@@ -2490,8 +2492,8 @@ describe("a capped cloud model's trimmed cast lists are sent and surfaced (#5860
   }, 60_000);
 
   it('main and subset jobs: an endpoint with a saved 16000 TPM sends trimmed lists that fit and warns exactly once', async () => {
-    await expectTrimmedAndWarned(await runMain(ENDPOINT_MODEL, 'openai'), ENDPOINT_MODEL);
-    await expectTrimmedAndWarned(await runSubset(ENDPOINT_MODEL, 'openai'), ENDPOINT_MODEL);
+    await expectTrimmedAndWarned(await runMain(ENDPOINT_MODEL, 'openai'), 'Lab (qwen3-30b)');
+    await expectTrimmedAndWarned(await runSubset(ENDPOINT_MODEL, 'openai'), 'Lab (qwen3-30b)');
   }, 120_000);
 
   it('the endpoint and Ollama warning texts stay distinct: the TPM one names the limit, the window one is byte-identical', () => {

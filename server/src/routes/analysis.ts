@@ -6532,7 +6532,7 @@ function warnIfWindowTooSmall(
     const totalCounts = { roster: roster.length, seriesPrior: cast.seriesPrior?.length ?? 0 };
     message =
       capacity.tpmLimit !== undefined
-        ? tpmCastTrimmedWarningMessage(sel.model, capacity.tpmLimit, sentCounts, totalCounts)
+        ? tpmCastTrimmedWarningMessage(sel.engine === 'openai' ? engineLabel('openai', sel.model) : sel.model, capacity.tpmLimit, sentCounts, totalCounts)
         : contextWindowCastTrimmedWarningMessage(sel.model, capacity.contextTokens, sentCounts, totalCounts);
   } else {
     return;

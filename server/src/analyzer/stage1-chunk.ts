@@ -378,6 +378,17 @@ export interface Stage1BudgetOptions {
   recency?: Stage1Recency;
 }
 
+/* #5881 — the per-request input cap the section is sized against. The retry reserve is taken out of the list budget
+   by the trim, so the section must not spend it again: where a TPM is known the section sees at most that TPM less the
+   reserve (a capacity whose cap IS its TPM, an endpoint with a saved one or Gemini at a lowered one, would otherwise
+   grow the body into it). Unchanged wherever the cap is already below that (default gemma: 12000 < 14750). */
+function stage1SectionCapTokens(capacity: EngineCapacity | undefined): number | undefined {
+  const cap = capacity?.perRequestInputCap;
+  if (capacity?.tpmLimit === undefined) return cap;
+  const room = capacity.tpmLimit - STAGE1_CLOUD_RETRY_REPLAY_TOKENS;
+  return cap === undefined ? room : Math.min(cap, room);
+}
+
 export function resolveStage1ChunkCharBudget(
   capacity: EngineCapacity | undefined,
   body?: string,
@@ -408,7 +419,7 @@ export function resolveStage1ChunkCharBudget(
       body ?? '',
       stage1RosterReservedChars(runningRoster) + renderSeriesPriorBlock(options.seriesPrior ?? []).length,
       STAGE1_CLOUD_RESERVED_TOKENS,
-      capacity?.perRequestInputCap,
+      stage1SectionCapTokens(capacity),
     );
   }
   /* Only the cast lists this window can carry are sent (trimStage1CastToFit), so only those come off the section. */
@@ -465,11 +476,9 @@ export function resolveStage1ChunkCharBudget(
       );
     }
   }
-  if (capacity.perRequestInputCap === undefined) return contextBudget;
-  return Math.min(
-    contextBudget,
-    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS),
-  );
+  const sectionCap = stage1SectionCapTokens(capacity);
+  if (sectionCap === undefined) return contextBudget;
+  return Math.min(contextBudget, cloudBodyCharBudgetForCap(sectionCap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS));
 }
 
 export interface Stage1ChunkRunResult {
