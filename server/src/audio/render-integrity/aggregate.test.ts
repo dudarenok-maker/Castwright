@@ -1567,6 +1567,25 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     vi.restoreAllMocks();
   });
 
+  it('logs once when the attempted-marker span is the one that refused the chapter (#5667)', async () => {
+    const dir = await newBook(TAKE_A, ['hero', 'villain']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+
+    /* Call 1 is the pre-read span, call 2 the attempted-marker span: the splice lands in front of it. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+
+    expect(guardCalls(warn, 'ch1')).toHaveLength(1);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    vi.restoreAllMocks();
+  });
+
   it('skips a chapter whose take changed between its embeddings and segments reads (ABA)', async () => {
     const dir = await newBook();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
