@@ -1213,7 +1213,7 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
     return audio_ms < n * _QWEN_DEGEN_MS_PER_CHAR
 
 
-# --- Qwen 0.6B batch decode cap (#5578) ---
+# --- Qwen decode cap (#5578): 0.6B and 1.7B render batches, single synth, mint emotion take ---
 # The A144 run showed a runaway decode: a batch of 2-3 near-silent re-record
 # lines never emitted end-of-sequence, so the batch (which decodes in lockstep)
 # ran to the cached model's generation_config `max_new_tokens=8192` (655 s of
@@ -1264,7 +1264,8 @@ _QWEN_CJK_RE = re.compile(
 
 
 def _qwen_max_new_tokens(texts: list[str]) -> int:
-    """`max_new_tokens` for one 0.6B batch: the max over the items of
+    """`max_new_tokens` for one decode (a 0.6B or 1.7B batch, a single synth, or
+    the mint's 1.7B emotion-source take): the max over the items of
     `ceil((4.0 + 0.25 * n_other + 0.5 * n_cjk) * 12.5)` where `n_cjk` counts the
     CJK characters of `t.strip()` and `n_other` the rest, clamped to the hard
     limit (2048 tokens = 163.84 s). An empty list returns the limit. Pure and
@@ -7863,7 +7864,11 @@ class QwenEngine(Engine):
         )
         gk["top_p"] = float(_os.environ.get("QWEN_INSTRUCT_TOP_P", "0.90"))
         # #5578 — cap the decode at a length scaled to the text (see the
-        # derivation above `_qwen_max_new_tokens`).
+        # derivation above `_qwen_max_new_tokens`). Its only caller is the
+        # mint's 1.7B emotion-source take (`mint_variant`), which is
+        # deliberately capped: an uncapped runaway there would stall and
+        # recycle the sidecar, and a truncated take only logs the cap-hit WARN.
+        # The mint audition and the audition/clone calls stay uncapped.
         gk["max_new_tokens"] = _qwen_max_new_tokens([text])
 
         with torch.no_grad():
