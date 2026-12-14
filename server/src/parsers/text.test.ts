@@ -523,8 +523,20 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
-  // No timing assertion: the original regex is linear on any title that ends in
-  // a valid series (its first `(` always matches), so a clock here proves nothing.
+  // The original is quadratic here too: from the first `(` the lazy series steps one character
+  // at a time and `\s+` takes, then gives back, the rest of the space run at every space.
+  it('answers a long space run before a valid series in linear time', async () => {
+    const s = 'A(' + ' '.repeat(40000) + 'B Book 3)';
+    let out!: ReturnType<typeof parseSeriesFromTitle>;
+    const ms = await bestMs(() => {
+      out = parseSeriesFromTitle(s);
+    }, BUDGET_MS);
+    expect(out).toEqual({ title: 'A', series: 'B', seriesPosition: 3 });
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  // No timing assertion: on this input the original's first `(` matches straight away
+  // (the spaces after it are one-char steps, not a run), so a clock here proves nothing.
   it('keeps the series of a long title that ends in one', () => {
     const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
     const out = parseSeriesFromTitle(s);
