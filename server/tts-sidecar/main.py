@@ -9596,8 +9596,10 @@ class QwenEngine(Engine):
                 # #5578 — read inside the lock, past the lazy load (see 1.7B).
                 _vram_before = _cuda_vram_mb()
                 # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
-                # after the forward, so a spike shorter than that can be missed; on
-                # a cold op it includes whatever the load allocates inside the window.
+                # after the forward, so a spike shorter than that can be missed; it
+                # is process-wide on the current card: anything else loading or
+                # running there during the forward (a concurrent other-tier load,
+                # a QA model) is included.
                 _sampler = _VramPeakSampler()
                 _sampler.start()
                 try:
