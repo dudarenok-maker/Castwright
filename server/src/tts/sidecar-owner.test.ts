@@ -1188,9 +1188,10 @@ describe('stale owner after a hard kill (#5531)', () => {
   });
 });
 
-describe('start-time check with the production defaults (#5531, real lookup on this platform)', () => {
+describe('start-time check with real lookups (#5531; widened budget, plus Linux-only default-wiring copies)', () => {
   // The production lookup is bounded by START_TIME_TIMEOUT_MS (5 s) and PowerShell start-up is slow
-  // on Windows, so every real lookup here passes SLOW_RUNNER_LOOKUP_MS (below) instead.
+  // on Windows, so every real lookup here except the 1 ms probe and the Linux-only default-lookup
+  // copies at the end passes SLOW_RUNNER_LOOKUP_MS (below) instead.
   const spawnSleeper = () =>
     process.platform === 'win32'
       ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
@@ -1376,6 +1377,82 @@ describe('start-time check with the production defaults (#5531, real lookup on t
       child.kill();
     }
   }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
+
+  // Production calls claim/enforce with NO injected lookups, so the widened tests above never run the
+  // default wiring (readOwnStartId's own-pid branch, findConflictingOwner's and claimSidecarOwnership's
+  // getProcessStartId / getProcessStartMs defaults). These copies do. Linux-only: there the lookup reads
+  // /proc and getconf falls back to DEFAULT_CLK_TCK, never null, so #5906's slow PowerShell / ps start-up
+  // cannot reach them. The ubuntu Server CI leg runs them; Windows and macOS skip them.
+  describe.runIf(process.platform === 'linux')('default lookups (no injected startIdFn/startTimeFn)', () => {
+    const defaultOpts = () => opts({ startIdFn: undefined, startTimeFn: undefined });
+
+    it('claim records the real procStart of the calling process', () => {
+      claimSidecarOwnership({
+        runDir,
+        pid: process.pid,
+        ppid: 8,
+        port: 9000,
+        portListeningFn: async () => false,
+      });
+      expect(readSidecarOwner(runDir, 9000)?.procStart).toBe(getProcessStartId(process.pid));
+    });
+
+    it('enforce refuses a live holder whose real procStart matches, and takes over on a mismatch', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        const id = getProcessStartId(child.pid!);
+        expect(id).toBeTruthy();
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: id });
+        const refused = defaultOpts();
+        expect(enforceSingleSidecarOwner(refused)).toBe(false);
+        expect(refused.exit).toHaveBeenCalledWith(1);
+
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: `${id}0` });
+        const taken = defaultOpts();
+        expect(enforceSingleSidecarOwner(taken)).toBe(true);
+        expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+      } finally {
+        child.kill();
+      }
+    });
+
+    it('enforce takes over a note whose pid is held by a process started after the note', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() });
+        const o = defaultOpts();
+        expect(enforceSingleSidecarOwner(o)).toBe(true);
+        expect(o.exit).not.toHaveBeenCalled();
+        expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+      } finally {
+        child.kill();
+      }
+    });
+
+    it('claim removes a legacy note whose pid is held by a process started after it', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        writeFileSync(
+          legacySidecarOwnerPath(runDir),
+          JSON.stringify({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() }),
+          'utf8',
+        );
+        claimSidecarOwnership({
+          runDir,
+          pid: FAKE_OWN_PID,
+          ppid: 8,
+          port: 9000,
+          portListeningFn: async () => false,
+        });
+        expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
+      } finally {
+        child.kill();
+      }
+    });
+  });
 });
 
 describe('claim race and identity read hardening (#5531 pass 3)', () => {
