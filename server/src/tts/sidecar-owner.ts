@@ -196,10 +196,11 @@ const runCapture = (
   file: string,
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
 ): string =>
   execFileSync(file, args, {
     encoding: 'utf8',
-    timeout: START_TIME_TIMEOUT_MS,
+    timeout: timeoutMs,
     killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
@@ -285,10 +286,19 @@ export function getProcessStartId(
 }
 
 /** When the process now holding `pid` started (epoch ms; wall-clock-derived on
-    Linux), or null when it can't be told. */
-export function getProcessStartMs(pid: number): number | null {
+    Linux), or null when it can't be told. `timeoutMs` bounds the spawn (a test
+    on a loaded runner widens it; production keeps the default). */
+export function getProcessStartMs(
+  pid: number,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
+  run: typeof runCapture = runCapture,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
   try {
-    const ms = rawStartToMs(readRawStart(pid));
+    const ms = rawStartToMs(
+      readRawStart(pid, platform, (file, args, env) => run(file, args, env, timeoutMs)),
+      platform,
+    );
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   } catch {
     return null;

@@ -1206,19 +1206,34 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     ...extra,
   });
 
+  // A loaded CI runner can take longer than the 5 s production bound to start PowerShell (#5906),
+  // so the real-lookup tests widen the bound; production keeps its default.
+  const SLOW_RUNNER_LOOKUP_MS = 20_000;
+
+  it('hands the caller-supplied lookup budget to the spawn, and the 5 s default otherwise (#5906)', () => {
+    const seen: Array<number | undefined> = [];
+    const run = vi.fn((_f: string, _a: string[], _e?: NodeJS.ProcessEnv, timeoutMs?: number) => {
+      seen.push(timeoutMs);
+      return '133000000000000000';
+    });
+    getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS, run, 'win32');
+    getProcessStartMs(process.pid, undefined, run, 'win32');
+    expect(seen).toEqual([SLOW_RUNNER_LOOKUP_MS, 5000]);
+  });
+
   it('reads the start time of the current process as a moment in the past', () => {
-    const ms = getProcessStartMs(process.pid);
+    const ms = getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS);
     expect(ms).not.toBeNull();
     expect(ms!).toBeLessThan(Date.now());
     expect(ms!).toBeGreaterThan(Date.now() - 24 * 60 * 60_000);
-  }, 10_000);
+  }, 30_000);
 
   it('reads a start time that matches this process uptime (accuracy oracle)', () => {
-    const ms = getProcessStartMs(process.pid);
+    const ms = getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS);
     expect(ms).not.toBeNull();
     // Tolerance covers /proc btime truncation and ps lstart's 1 s resolution.
     expect(Math.abs(ms! - (Date.now() - process.uptime() * 1000))).toBeLessThan(2500);
-  }, 10_000);
+  }, 30_000);
 
   it('answers null for a pid that does not exist', () => {
     expect(getProcessStartMs(2_147_483_646)).toBeNull();
