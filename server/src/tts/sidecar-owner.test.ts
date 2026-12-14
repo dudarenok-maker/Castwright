@@ -1188,59 +1188,111 @@ describe('stale owner after a hard kill (#5531)', () => {
   });
 });
 
-describe('start-time check with the production defaults (#5531, real lookup on this platform)', () => {
-  // The lookup is bounded by START_TIME_TIMEOUT_MS (5 s); PowerShell start-up is slow on Windows.
+describe('start-time check with real lookups (#5531; widened budget, plus Linux-only default-wiring copies)', () => {
+  // The production lookup is bounded by START_TIME_TIMEOUT_MS (5 s) and PowerShell start-up is slow
+  // on Windows, so every real lookup here except the 1 ms probe and the Linux-only default-lookup
+  // copies at the end passes SLOW_RUNNER_LOOKUP_MS (below) instead.
   const spawnSleeper = () =>
     process.platform === 'win32'
       ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
       : spawn('sleep', ['30'], { stdio: 'ignore', windowsHide: true });
   const hourAgo = () => new Date(Date.now() - 60 * 60_000).toISOString();
+  // A loaded CI runner can take longer than the 5 s production bound to start PowerShell (#5906),
+  // so the real-lookup tests widen the bound; production keeps its default.
+  const SLOW_RUNNER_LOOKUP_MS = 20_000;
+  // The enforce tests' fake own pid. Like readOwnStartId's own-pid gate, a lookup of it answers null
+  // rather than reading whatever process happens to hold that pid.
+  const FAKE_OWN_PID = 200;
+  const slowStartId = (pid: number) =>
+    pid === FAKE_OWN_PID ? null : getProcessStartId(pid, undefined, SLOW_RUNNER_LOOKUP_MS);
+  const slowStartTime = (pid: number) => (pid === FAKE_OWN_PID ? null : getProcessStartMs(pid, SLOW_RUNNER_LOOKUP_MS));
   const opts = (extra: Partial<Parameters<typeof enforceSingleSidecarOwner>[0]> = {}) => ({
     runDir,
-    pid: 200,
+    pid: FAKE_OWN_PID,
     ppid: 8,
     port: 9000,
     portListeningFn: async () => false,
     log: vi.fn(),
     exit: vi.fn(),
+    startIdFn: slowStartId,
+    startTimeFn: slowStartTime,
     ...extra,
   });
 
+  it('hands the caller-supplied lookup budget to the spawn, and the 5 s default otherwise (#5906)', () => {
+    const seen: Array<number | undefined> = [];
+    const run = vi.fn((_f: string, _a: string[], _e?: NodeJS.ProcessEnv, timeoutMs?: number) => {
+      seen.push(timeoutMs);
+      return '133000000000000000';
+    });
+    getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS, run, 'win32');
+    getProcessStartMs(process.pid, undefined, run, 'win32');
+    expect(seen).toEqual([SLOW_RUNNER_LOOKUP_MS, 5000]);
+  });
+
   it('reads the start time of the current process as a moment in the past', () => {
-    const ms = getProcessStartMs(process.pid);
+    const ms = getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS);
     expect(ms).not.toBeNull();
     expect(ms!).toBeLessThan(Date.now());
     expect(ms!).toBeGreaterThan(Date.now() - 24 * 60 * 60_000);
-  }, 10_000);
+  }, 30_000);
 
   it('reads a start time that matches this process uptime (accuracy oracle)', () => {
-    const ms = getProcessStartMs(process.pid);
+    const ms = getProcessStartMs(process.pid, SLOW_RUNNER_LOOKUP_MS);
     expect(ms).not.toBeNull();
     // Tolerance covers /proc btime truncation and ps lstart's 1 s resolution.
     expect(Math.abs(ms! - (Date.now() - process.uptime() * 1000))).toBeLessThan(2500);
-  }, 10_000);
+  }, 30_000);
 
   it('answers null for a pid that does not exist', () => {
-    expect(getProcessStartMs(2_147_483_646)).toBeNull();
-    expect(getProcessStartId(2_147_483_646)).toBeNull();
-  }, 10_000);
+    expect(getProcessStartMs(2_147_483_646, SLOW_RUNNER_LOOKUP_MS)).toBeNull();
+    expect(getProcessStartId(2_147_483_646, undefined, SLOW_RUNNER_LOOKUP_MS)).toBeNull();
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
+
+  // Pins the last hop (#5906): the caller's budget must reach the real spawn's `timeout`, not just the
+  // `run` seam. A 1 ms budget kills the PowerShell / ps spawn; Linux reads /proc and never spawns.
+  it.skipIf(process.platform === 'linux')('a 1 ms budget kills the real spawn and answers null (#5906)', () => {
+    expect(getProcessStartMs(process.pid, 1)).toBeNull();
+    expect(getProcessStartId(process.pid, undefined, 1)).toBeNull();
+  });
 
   it('reads the same raw start identity twice for one live process', () => {
-    const id = getProcessStartId(process.pid);
+    const id = getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS);
     expect(id).toBeTruthy();
-    expect(getProcessStartId(process.pid)).toBe(id);
-  }, 20_000);
+    expect(getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS)).toBe(id);
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
+
+  it('hands the caller-supplied id-lookup budget to the spawn, and the 5 s default otherwise (#5906)', () => {
+    const seen: Array<number | undefined> = [];
+    const run = vi.fn((_f: string, _a: string[], _e?: NodeJS.ProcessEnv, timeoutMs?: number) => {
+      seen.push(timeoutMs);
+      return '133000000000000000';
+    });
+    getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS, run, 'win32');
+    getProcessStartId(process.pid, undefined, undefined, run, 'win32');
+    expect(seen).toEqual([SLOW_RUNNER_LOOKUP_MS, 5000]);
+  });
 
   it('claim records the real procStart of the calling process', () => {
-    claimSidecarOwnership({ runDir, pid: process.pid, ppid: 8, port: 9000, portListeningFn: async () => false });
-    expect(readSidecarOwner(runDir, 9000)?.procStart).toBe(getProcessStartId(process.pid));
-  }, 20_000);
+    claimSidecarOwnership({
+      runDir,
+      pid: process.pid,
+      ppid: 8,
+      port: 9000,
+      portListeningFn: async () => false,
+      startIdFn: slowStartId,
+      startTimeFn: slowStartTime,
+    });
+    expect(readSidecarOwner(runDir, 9000)?.procStart).toBe(
+      getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS),
+    );
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
 
   it('enforce refuses a live holder whose real procStart matches, and takes over on a mismatch', async () => {
     const child = spawnSleeper();
     try {
       await once(child, 'spawn');
-      const id = getProcessStartId(child.pid!);
+      const id = getProcessStartId(child.pid!, undefined, SLOW_RUNNER_LOOKUP_MS);
       expect(id).toBeTruthy();
       writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: id });
       const refused = opts();
@@ -1254,7 +1306,7 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     } finally {
       child.kill();
     }
-  }, 30_000);
+  }, 4 * SLOW_RUNNER_LOOKUP_MS + 10_000);
 
   it('enforce takes over a note whose pid is held by a process started after the note', async () => {
     const child = spawnSleeper();
@@ -1268,7 +1320,7 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     } finally {
       child.kill();
     }
-  }, 20_000);
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
 
   it('claim removes a legacy note whose pid is held by a process started after it', async () => {
     const child = spawnSleeper();
@@ -1279,12 +1331,20 @@ describe('start-time check with the production defaults (#5531, real lookup on t
         JSON.stringify({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() }),
         'utf8',
       );
-      claimSidecarOwnership({ runDir, pid: 200, ppid: 8, port: 9000, portListeningFn: async () => false });
+      claimSidecarOwnership({
+        runDir,
+        pid: FAKE_OWN_PID,
+        ppid: 8,
+        port: 9000,
+        portListeningFn: async () => false,
+        startIdFn: slowStartId,
+        startTimeFn: slowStartTime,
+      });
       expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
     } finally {
       child.kill();
     }
-  }, 20_000);
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
 
   it('enforce takes over from a node holder when the legacy note is an hour old', async () => {
     // Same executable as the new server: a name check would refuse this.
@@ -1302,7 +1362,7 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     } finally {
       child.kill();
     }
-  }, 20_000);
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
 
   it('enforce refuses a live non-node holder that started before the note, whatever it is called', async () => {
     const child = spawnSleeper();
@@ -1316,7 +1376,83 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     } finally {
       child.kill();
     }
-  }, 20_000);
+  }, 2 * SLOW_RUNNER_LOOKUP_MS + 10_000);
+
+  // Production calls claim/enforce with NO injected lookups, so the widened tests above never run the
+  // default wiring (readOwnStartId's own-pid branch, findConflictingOwner's and claimSidecarOwnership's
+  // getProcessStartId / getProcessStartMs defaults). These copies do. Linux-only: there the lookup reads
+  // /proc and getconf falls back to DEFAULT_CLK_TCK, never null, so #5906's slow PowerShell / ps start-up
+  // cannot reach them. The ubuntu Server CI leg runs them; Windows and macOS skip them.
+  describe.runIf(process.platform === 'linux')('default lookups (no injected startIdFn/startTimeFn)', () => {
+    const defaultOpts = () => opts({ startIdFn: undefined, startTimeFn: undefined });
+
+    it('claim records the real procStart of the calling process', () => {
+      claimSidecarOwnership({
+        runDir,
+        pid: process.pid,
+        ppid: 8,
+        port: 9000,
+        portListeningFn: async () => false,
+      });
+      expect(readSidecarOwner(runDir, 9000)?.procStart).toBe(getProcessStartId(process.pid));
+    });
+
+    it('enforce refuses a live holder whose real procStart matches, and takes over on a mismatch', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        const id = getProcessStartId(child.pid!);
+        expect(id).toBeTruthy();
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: id });
+        const refused = defaultOpts();
+        expect(enforceSingleSidecarOwner(refused)).toBe(false);
+        expect(refused.exit).toHaveBeenCalledWith(1);
+
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: `${id}0` });
+        const taken = defaultOpts();
+        expect(enforceSingleSidecarOwner(taken)).toBe(true);
+        expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+      } finally {
+        child.kill();
+      }
+    });
+
+    it('enforce takes over a note whose pid is held by a process started after the note', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() });
+        const o = defaultOpts();
+        expect(enforceSingleSidecarOwner(o)).toBe(true);
+        expect(o.exit).not.toHaveBeenCalled();
+        expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+      } finally {
+        child.kill();
+      }
+    });
+
+    it('claim removes a legacy note whose pid is held by a process started after it', async () => {
+      const child = spawnSleeper();
+      try {
+        await once(child, 'spawn');
+        writeFileSync(
+          legacySidecarOwnerPath(runDir),
+          JSON.stringify({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() }),
+          'utf8',
+        );
+        claimSidecarOwnership({
+          runDir,
+          pid: FAKE_OWN_PID,
+          ppid: 8,
+          port: 9000,
+          portListeningFn: async () => false,
+        });
+        expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
+      } finally {
+        child.kill();
+      }
+    });
+  });
 });
 
 describe('claim race and identity read hardening (#5531 pass 3)', () => {

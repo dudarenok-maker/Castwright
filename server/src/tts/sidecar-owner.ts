@@ -173,8 +173,16 @@ export function isProcessAlive(pid: number, killFn: typeof process.kill = proces
   }
 }
 
-/** Hard bound on the start-time lookup, so it can never hang start-up. */
+/** Hard bound on the FIRST start-time lookup attempt, so it can never hang
+    start-up. The default lookups (`getProcessStartIdWithRetry` /
+    `getProcessStartMsWithRetry`) retry once, only after a null, within
+    `START_LOOKUP_RETRY_TIMEOUT_MS`, so a refusing boot spends at most about
+    20 s per lookup. */
 const START_TIME_TIMEOUT_MS = 5000;
+
+/** Budget of the single retry taken when the first start-time lookup answered
+    null (#5908): a cold PowerShell on a loaded box can exceed the first bound. */
+export const START_LOOKUP_RETRY_TIMEOUT_MS = 15_000;
 
 /** How far after the note's `startedAt` a pid's holder must have started
     before a note WITHOUT `procStart` (written by an older version) is treated
@@ -196,10 +204,11 @@ const runCapture = (
   file: string,
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
 ): string =>
   execFileSync(file, args, {
     encoding: 'utf8',
-    timeout: START_TIME_TIMEOUT_MS,
+    timeout: timeoutMs,
     killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
@@ -274,10 +283,15 @@ export function rawStartToMs(raw: string, platform: NodeJS.Platform = process.pl
     ownership check runs synchronously at boot. */
 export function getProcessStartId(
   pid: number,
-  readRaw: (pid: number) => string = readRawStart,
+  readRaw?: (pid: number) => string,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
+  run: typeof runCapture = runCapture,
+  platform: NodeJS.Platform = process.platform,
 ): string | null {
   try {
-    const raw = readRaw(pid);
+    const raw = readRaw
+      ? readRaw(pid)
+      : readRawStart(pid, platform, (file, args, env) => run(file, args, env, timeoutMs));
     return typeof raw === 'string' && raw !== '' ? raw : null;
   } catch {
     return null;
@@ -285,21 +299,55 @@ export function getProcessStartId(
 }
 
 /** When the process now holding `pid` started (epoch ms; wall-clock-derived on
-    Linux), or null when it can't be told. */
-export function getProcessStartMs(pid: number): number | null {
+    Linux), or null when it can't be told. `timeoutMs` bounds the PowerShell /
+    `ps` spawn (a test on a loaded runner widens it; production keeps the
+    default). Linux reads /proc, and its `getconf` spawn in `rawStartToMs` keeps
+    the fixed bound and falls back to CLK_TCK=100 rather than answering null. */
+export function getProcessStartMs(
+  pid: number,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
+  run: typeof runCapture = runCapture,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
   try {
-    const ms = rawStartToMs(readRawStart(pid));
+    const ms = rawStartToMs(
+      readRawStart(pid, platform, (file, args, env) => run(file, args, env, timeoutMs)),
+      platform,
+    );
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   } catch {
     return null;
   }
 }
 
+/** `getProcessStartId` with ONE retry on a longer budget (#5908, owner
+    decision: retry once, only on the slow path). Retries on `null` alone,
+    because the underlying lookup cannot tell a timeout from any other failure;
+    that is safe since callers reach it only for a pid already known alive.
+    Costs nothing when the first lookup answers; a second null stays null, so
+    the caller still fails closed. */
+export function getProcessStartIdWithRetry(
+  pid: number,
+  read: typeof getProcessStartId = getProcessStartId,
+): string | null {
+  return read(pid) ?? read(pid, undefined, START_LOOKUP_RETRY_TIMEOUT_MS);
+}
+
+/** `getProcessStartMs` with ONE retry on a longer budget; same contract as
+    `getProcessStartIdWithRetry` (#5908). */
+export function getProcessStartMsWithRetry(
+  pid: number,
+  read: typeof getProcessStartMs = getProcessStartMs,
+): number | null {
+  return read(pid) ?? read(pid, START_LOOKUP_RETRY_TIMEOUT_MS);
+}
+
 /** True only when the live holder of `pid` PROVABLY is not the process that
     wrote the note (#5531): the OS has since handed the pid to a new process.
     Never looks at an executable name.
     - A note with `procStart`: the holder's raw start identity must DIFFER. An
-      unreadable identity leaves the pid standing as the owner.
+      unreadable identity (after the default lookup's single longer retry)
+      leaves the pid standing as the owner.
     - A legacy note (no `procStart`): the holder must have started more than
       `START_TIME_MARGIN_MS` after the note's `startedAt`. A genuine owner
       always started before it wrote its note.
@@ -447,7 +495,7 @@ export interface ClaimOpts {
 function readOwnStartId(pid: number, startIdFn?: (pid: number) => string | null): string | null {
   try {
     if (startIdFn) return startIdFn(pid);
-    return pid === process.pid ? getProcessStartId(pid) : null;
+    return pid === process.pid ? getProcessStartIdWithRetry(pid) : null;
   } catch {
     return null; // no identity: the note is written without procStart
   }
@@ -486,9 +534,9 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
     port = sidecarPort(),
     nowIso = () => new Date().toISOString(),
     aliveFn = isProcessAlive,
-    startTimeFn = getProcessStartMs,
+    startTimeFn = getProcessStartMsWithRetry,
     // Judges a legacy note's pid holder, as findConflictingOwner does.
-    startIdFn = getProcessStartId,
+    startIdFn = getProcessStartIdWithRetry,
     portListeningFn = isPortListening,
   } = opts;
   mkdirSync(runDir, { recursive: true });
@@ -577,8 +625,8 @@ export function findConflictingOwner(opts: ConflictCheckOpts): SidecarOwnerNote 
     ppid = process.ppid,
     port = sidecarPort(),
     aliveFn = isProcessAlive,
-    startTimeFn = getProcessStartMs,
-    startIdFn = getProcessStartId,
+    startTimeFn = getProcessStartMsWithRetry,
+    startIdFn = getProcessStartIdWithRetry,
   } = opts;
   const isLiveOwner = (note: SidecarOwnerNote) =>
     aliveFn(note.pid) && !isReusedPid(note, startTimeFn, startIdFn);
@@ -639,9 +687,9 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     exit = (c) => process.exit(c),
     nowIso,
   } = opts;
-  // Read our own identity BEFORE the check: the lookup is slow (a PowerShell
-  // spawn on Windows), and a rival claiming inside a check-to-write window
-  // would be overwritten. The window is now file I/O only.
+  // Read our own identity BEFORE the check: the lookup is slow (a PowerShell spawn
+  // on Windows; a null read is retried once, so up to ~20 s on a slow box), and a
+  // rival claiming inside a check-to-write window would be overwritten.
   const procStart = readOwnStartId(pid, startIdFn);
   const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, startTimeFn, startIdFn });
   if (conflict) {

@@ -792,6 +792,308 @@ def test_synthesize_batch_vram_telemetry_is_read_only() -> None:
     assert "empty_cache" not in src
 
 
+# ── #5874: background VRAM peak sampler ───
+
+def _cuda_stub(
+    monkeypatch,
+    *,
+    available: bool = True,
+    reserved=None,
+    allocated=None,
+):
+    """Install a `torch` stub whose `cuda` calls go through `reserved(n)` /
+    `allocated(n)` (n = 1-based call count, bytes). Returns the shared state."""
+    state = types.SimpleNamespace(
+        reserved_calls=0, alloc_calls=0, reserved_seen=[], after_forward=False,
+        test_ident=threading.get_ident(), four_samples=threading.Event(),
+    )
+
+    def memory_reserved(index=None):
+        state.reserved_calls += 1
+        v = reserved(state)
+        state.reserved_seen.append(v)
+        if state.reserved_calls >= 4:
+            state.four_samples.set()
+        return v
+
+    def memory_allocated(index=None):
+        state.alloc_calls += 1
+        return allocated(state) if allocated else 10_000_000
+
+    cuda = types.SimpleNamespace(
+        is_available=lambda: available,
+        current_device=lambda: 0,
+        memory_reserved=memory_reserved,
+        memory_allocated=memory_allocated,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(main, "_VRAM_PEAK_POLL_S", 0.001)
+    return state
+
+
+def test_vram_peak_sampler_reports_in_loop_max(monkeypatch) -> None:
+    seq = [100e6, 300e6, 500e6, 400e6, 200e6, 100e6]
+
+    def reserved(st):
+        if st.after_forward:
+            return 50e6
+        return seq[min(st.reserved_calls - 1, len(seq) - 1)]
+
+    st = _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    st.after_forward = True
+    _alloc, peak = sampler.stop()
+
+    in_loop = [v for v in st.reserved_seen if v != 50e6]
+    assert peak == max(in_loop) / 1_000_000.0 == 500.0
+    assert peak > 50.0  # the final (post-forward) reading
+
+
+def test_vram_peak_sampler_final_reading_counts(monkeypatch) -> None:
+    def reserved(st):
+        # High only for the test thread's read after the forward flag flips.
+        if st.after_forward and threading.get_ident() == st.test_ident:
+            return 900e6
+        return 100e6
+
+    st = _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    st.after_forward = True
+    _alloc, peak = sampler.stop()
+    assert peak == 900.0
+
+
+def test_vram_peak_sampler_off_cuda_starts_no_thread(monkeypatch) -> None:
+    touched: list[str] = []
+
+    def boom(*_a, **_k):
+        touched.append("cuda")  # recorded: the sampler swallows exceptions
+        raise AssertionError("torch.cuda must not be read off CUDA")
+
+    st = _cuda_stub(monkeypatch, available=False, reserved=boom, allocated=boom)
+    monkeypatch.setattr(sys.modules["torch"].cuda, "current_device", boom)
+    before = threading.active_count()
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert threading.active_count() == before
+    assert sampler.stop() == (None, None)
+    assert threading.active_count() == before
+    assert st.reserved_calls == 0 and st.alloc_calls == 0
+    assert touched == []  # no torch.cuda read at all, even a swallowed one
+
+
+def test_vram_peak_sampler_stops_joins_and_is_idempotent(monkeypatch) -> None:
+    st = _cuda_stub(monkeypatch, reserved=lambda _st: 123e6)
+    before = threading.active_count()
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert st.four_samples.wait(10)
+    first = sampler.stop()
+    assert threading.active_count() == before
+    calls = (st.reserved_calls, st.alloc_calls)
+    assert sampler.stop() == first
+    assert (st.reserved_calls, st.alloc_calls) == calls
+
+
+def test_vram_peak_sampler_failing_read_never_raises(monkeypatch) -> None:
+    def reserved(_st):
+        raise RuntimeError("cuda read failed")
+
+    _cuda_stub(monkeypatch, reserved=reserved)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    assert sampler.stop() == (None, None)
+
+
+def test_vram_peak_sampler_reads_the_current_device(monkeypatch) -> None:
+    # Current-device-only on purpose: the before/after `vram_alloc_mb` /
+    # `vram_reserved_mb` tokens on the same line read `_cuda_vram_mb()` (#1976),
+    # so the peak must read the same card or the line contradicts itself.
+    seen: list[int] = []
+
+    def reading(index=None):
+        seen.append(index)
+        return 1_000_000
+
+    cuda = types.SimpleNamespace(
+        is_available=lambda: True,
+        current_device=lambda: 1,
+        memory_reserved=reading,
+        memory_allocated=reading,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(main, "_VRAM_PEAK_POLL_S", 0.001)
+    sampler = main._VramPeakSampler()
+    sampler.start()
+    sampler.stop()
+    assert seen and set(seen) == {1}
+
+
+def test_fmt_vram_mb() -> None:
+    assert main._fmt_vram_mb(None) == "n/a"
+    assert main._fmt_vram_mb(4123.6) == "4124"
+
+
+# ── #5874: the sampler wired around the batch forward ─────────────────────
+
+_PEAK_LOW = 5e6  # the post-forward reading, far below every in-forward one
+
+
+def _peak_target(engine, monkeypatch, model: str):
+    """Return (model_obj, items) for `model`, ready for `synthesize_batch`."""
+    if model == "0.6b":
+        _design(engine, "a")
+        return engine._base, [{"voice": "a", "text": "Apple."}]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    return fake17, [{"voice": "p", "text": "Hello."}]
+
+
+def _rising_cuda(monkeypatch):
+    """CUDA-available torch whose readings rise while the forward runs and drop
+    to `_PEAK_LOW` once it has returned/raised. Set up AFTER the voices are
+    designed, so only the batch under test sees CUDA."""
+    state = types.SimpleNamespace(
+        after_forward=False, calls=0, reserved_seen=[], alloc_seen=[],
+        four_samples=threading.Event(),
+    )
+
+    def memory_reserved(index=None):
+        state.calls += 1
+        v = _PEAK_LOW if state.after_forward else state.calls * 100e6
+        state.reserved_seen.append(v)
+        if state.calls >= 4:
+            state.four_samples.set()
+        return v
+
+    def memory_allocated(index=None):
+        v = _PEAK_LOW if state.after_forward else (state.calls + 1) * 10e6
+        state.alloc_seen.append(v)
+        return v
+
+    torch = sys.modules["torch"]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0, raising=False)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", memory_reserved, raising=False)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", memory_allocated, raising=False)
+    monkeypatch.setattr(main, "_VRAM_PEAK_POLL_S", 0.001)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: (1500.0, 2100.0, 8586.0))
+    return state
+
+
+def _blocking_forward(monkeypatch, model_obj: Any, state, exc: BaseException | None = None):
+    """Forward that blocks until >= 4 samples were taken, flips the post-forward
+    flag, then returns the real result or raises `exc`."""
+    real = model_obj.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        assert state.four_samples.wait(10)
+        state.after_forward = True
+        if exc is not None:
+            raise exc
+        return real(**kwargs)
+
+    monkeypatch.setattr(model_obj, "generate_voice_clone", forward)
+
+
+def _expected_peaks(state) -> tuple[int, int]:
+    in_fwd_r = [v for v in state.reserved_seen if v != _PEAK_LOW]
+    in_fwd_a = [v for v in state.alloc_seen if v != _PEAK_LOW]
+    return round(max(in_fwd_a) / 1e6), round(max(in_fwd_r) / 1e6)
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_batch_log_carries_the_in_forward_peak(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    obj, items = _peak_target(engine, monkeypatch, model)
+    state = _rising_cuda(monkeypatch)
+    _blocking_forward(monkeypatch, obj, state)
+
+    line = _batch_line(engine, model, items, caplog)
+
+    peak_a, peak_r = _expected_peaks(state)
+    assert f"vram_peak_alloc_mb={peak_a} vram_peak_reserved_mb={peak_r}" in line
+    assert peak_r > round(_PEAK_LOW / 1e6)  # greater than the post-forward reading
+    assert peak_a > round(_PEAK_LOW / 1e6)
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_failed_batch_log_carries_the_in_forward_peak(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    obj, items = _peak_target(engine, monkeypatch, model)
+    state = _rising_cuda(monkeypatch)
+    _blocking_forward(monkeypatch, obj, state, MemoryError("CUDA out of memory (fake)"))
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch(model, items)
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth failed:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one failed-batch line, got {lines!r}"
+    assert _FAILED_BATCH_LOG.search(lines[0]), lines[0]
+    peak_a, peak_r = _expected_peaks(state)
+    assert lines[0].endswith(
+        f"error=MemoryError vram_peak_alloc_mb={peak_a} vram_peak_reserved_mb={peak_r}"
+    ), lines[0]
+
+
+class _Abort(BaseException):
+    """Bypasses `except Exception`, so only the outer `finally` stops the thread."""
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+@pytest.mark.parametrize("exc", [None, MemoryError("oom (fake)"), _Abort()])
+def test_batch_leaks_no_sampler_thread(qwen_batch_runtime, monkeypatch, model, exc) -> None:
+    engine = qwen_batch_runtime["engine"]
+    obj, items = _peak_target(engine, monkeypatch, model)
+    state = _rising_cuda(monkeypatch)
+    _blocking_forward(monkeypatch, obj, state, exc)
+    before = threading.active_count()
+
+    if exc is None:
+        engine.synthesize_batch(model, items)
+    else:
+        with pytest.raises(type(exc)):
+            engine.synthesize_batch(model, items)
+
+    assert threading.active_count() == before
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_batch_off_cuda_peak_is_na_and_starts_no_thread(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    obj, items = _peak_target(engine, monkeypatch, model)
+    before = threading.active_count()
+    real = obj.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        assert threading.active_count() == before  # no sampler thread off CUDA
+        return real(**kwargs)
+
+    monkeypatch.setattr(obj, "generate_voice_clone", forward)
+
+    line = _batch_line(engine, model, items, caplog)
+
+    assert "vram_peak_alloc_mb=n/a vram_peak_reserved_mb=n/a" in line
+    assert threading.active_count() == before
+
+
 # ── HTTP surface: the length-prefixed binary frame ───────────────────────
 
 def _parse_frame(raw: bytes) -> tuple[dict[str, Any], list[bytes]]:
@@ -2218,3 +2520,119 @@ def test_1_7b_batch_warns_when_an_item_hits_the_cap(
         fake17.runaway_items = ()
         engine.synthesize_batch("1.7b", items)
     assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+
+
+# ── #5874: `qwen batch synth start:` line ───
+
+_START_PREFIX = "qwen batch synth start:"
+
+
+def _start_model(engine, monkeypatch, model: str):
+    """Return (forward-target fake, voice id) for `model` ('0.6b' or '1.7b')."""
+    if model == "0.6b":
+        _design(engine, "a")
+        return engine._base, "a"
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    return fake17, "p"
+
+
+def _msgs(caplog, needle: str) -> list:
+    return [r.getMessage() for r in caplog.records if needle in r.getMessage()]
+
+
+_START_ITEMS = [
+    ("Hallo.", "German"),
+    ("Hello there.", "English"),
+    ("Welt.", "German"),
+]
+
+
+def _start_items(voice: str) -> list:
+    return [{"voice": voice, "text": t, "language": lang} for t, lang in _START_ITEMS]
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_content(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _, voice = _start_model(engine, monkeypatch, model)
+    texts = [t for t, _ in _START_ITEMS]
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+
+    starts = _msgs(caplog, _START_PREFIX)
+    assert starts == [
+        f"{_START_PREFIX} model={model} items=3 text_len={sum(map(len, texts))} "
+        f"max_text_len={max(map(len, texts))} langs=English,German"
+    ]
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_is_written_before_the_forward(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    target, voice = _start_model(engine, monkeypatch, model)
+    real_forward = target.generate_voice_clone
+    seen: list = []
+
+    def forward(**kwargs: Any):
+        seen.append(len(_msgs(caplog, _START_PREFIX)))
+        return real_forward(**kwargs)
+
+    monkeypatch.setattr(target, "generate_voice_clone", forward)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+
+    assert seen == [1], "start line must already be logged when the forward runs"
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_is_distinct_from_done_and_failed(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    target, voice = _start_model(engine, monkeypatch, model)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, _start_items(voice))
+    done = _msgs(caplog, "qwen batch synth:")
+    assert len(done) == 1 and not done[0].startswith(_START_PREFIX)
+    assert len(_msgs(caplog, _START_PREFIX)) == 1
+
+    caplog.clear()
+    _raising_forward(monkeypatch, target, [(1500.4, 2100.9, 8586.0)])
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch(model, _start_items(voice))
+    assert len(_msgs(caplog, _START_PREFIX)) == 1
+    assert len(_msgs(caplog, "qwen batch synth failed:")) == 1
+    assert _msgs(caplog, "qwen batch synth:") == []
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_synthesize_batch_start_line_written_once_per_batch_in_order(
+    qwen_batch_runtime, monkeypatch, caplog, model
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _, voice = _start_model(engine, monkeypatch, model)
+    first = [{"voice": voice, "text": "One.", "language": "English"}]
+    second = [{"voice": voice, "text": "Two words.", "language": "English"}] * 2
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, first)
+        engine.synthesize_batch(model, second)
+
+    starts = _msgs(caplog, _START_PREFIX)
+    assert len(starts) == 2
+    assert " items=1 " in starts[0] and " items=2 " in starts[1]

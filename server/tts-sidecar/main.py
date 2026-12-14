@@ -9595,31 +9595,41 @@ class QwenEngine(Engine):
                             "Qwen 1.7B-Base model was unloaded before this batch "
                             "render started — reload it and retry."
                         )
+                    # #5874 — start line first, so a batch a recycle kills is named.
+                    _log_batch_synth_start(model, items, texts, langs)
                     # #5578 — "before" is read here, inside the lock and past the
                     # lazy model load / prompt derivation, so the climb is the
                     # forward's own, not the weights'.
                     _vram_before = _cuda_vram_mb()
+                    # #5874 — in-forward peak sampler; see the 0.6B branch.
+                    _sampler = _VramPeakSampler()
+                    _sampler.start()
                     try:
-                        with _codec_compiled_for_batch(base17):
-                            if live_instruct:
-                                # P-C1: EVERY item runs the raw instruct bypass in ONE
-                                # batched forward — heterogeneous per-item instruct_ids.
-                                wavs, sr = self._icl_instruct_synth_batch(
-                                    prompt_lists, texts, instructs, langs
-                                )
-                            else:
-                                wavs, sr = base17.generate_voice_clone(
-                                    text=texts, language=langs, voice_clone_prompt=prompts,
-                                    max_new_tokens=cap,
-                                )
-                    except Exception as e:
-                        _log_batch_synth_failed(
-                            model, items, texts, langs, load_ms, gen_start, _vram_before, e
-                        )
-                        raise
-                    # "after" is read here, still inside the lock, so a batch
-                    # waiting on it cannot land its forward in this one's window.
-                    _vram_after = _cuda_vram_mb()
+                        try:
+                            with _codec_compiled_for_batch(base17):
+                                if live_instruct:
+                                    # P-C1: EVERY item runs the raw instruct bypass in ONE
+                                    # batched forward — heterogeneous per-item instruct_ids.
+                                    wavs, sr = self._icl_instruct_synth_batch(
+                                        prompt_lists, texts, instructs, langs
+                                    )
+                                else:
+                                    wavs, sr = base17.generate_voice_clone(
+                                        text=texts, language=langs, voice_clone_prompt=prompts,
+                                        max_new_tokens=cap,
+                                    )
+                        except Exception as e:
+                            _log_batch_synth_failed(
+                                model, items, texts, langs, load_ms, gen_start,
+                                _vram_before, _sampler.stop(), e
+                            )
+                            raise
+                        # "after" is read here, still inside the lock, so a batch
+                        # waiting on it cannot land its forward in this one's window.
+                        _vram_after = _cuda_vram_mb()
+                        _peak = _sampler.stop()
+                    finally:
+                        _sampler.stop()  # idempotent; covers BaseException and every other exit
                 gen_ms = (time.perf_counter() - gen_start) * 1000.0
         else:
             # ── 0.6B-Base batch path (default) ───────────────────────────────
@@ -9692,21 +9702,35 @@ class QwenEngine(Engine):
                         "Qwen Base model was unloaded before this batch render "
                         "started — reload it and retry."
                     )
+                # #5874 — start line first (see the 1.7B branch).
+                _log_batch_synth_start(model, items, texts, langs)
                 # #5578 — read inside the lock, past the lazy load (see 1.7B).
                 _vram_before = _cuda_vram_mb()
+                # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
+                # after the forward, so a spike shorter than that can be missed; it
+                # is process-wide on the current card: anything else loading or
+                # running there during the forward (a concurrent other-tier load,
+                # a QA model) is included.
+                _sampler = _VramPeakSampler()
+                _sampler.start()
                 try:
-                    with _codec_compiled_for_batch(base):
-                        wavs, sr = base.generate_voice_clone(
-                            text=texts, language=langs, voice_clone_prompt=prompts,
-                            max_new_tokens=cap,
+                    try:
+                        with _codec_compiled_for_batch(base):
+                            wavs, sr = base.generate_voice_clone(
+                                text=texts, language=langs, voice_clone_prompt=prompts,
+                                max_new_tokens=cap,
+                            )
+                    except Exception as e:
+                        _log_batch_synth_failed(
+                            model, items, texts, langs, load_ms, gen_start,
+                            _vram_before, _sampler.stop(), e
                         )
-                except Exception as e:
-                    _log_batch_synth_failed(
-                        model, items, texts, langs, load_ms, gen_start, _vram_before, e
-                    )
-                    raise
-                # Read inside the lock, right after the forward (see 1.7B).
-                _vram_after = _cuda_vram_mb()
+                        raise
+                    # Read inside the lock, right after the forward (see 1.7B).
+                    _vram_after = _cuda_vram_mb()
+                    _peak = _sampler.stop()
+                finally:
+                    _sampler.stop()  # idempotent; covers BaseException and every other exit
             gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
@@ -9736,16 +9760,20 @@ class QwenEngine(Engine):
         # `batch synth` vs `synth` distinguishes them.
         audio_ms = sum(_audio_duration_ms(w, int(sr)) for w in wavs)
         n_voices = len({item.get("voice") for item in items})
-        # The trailing tokens are the #5578 VRAM-climb evidence; append only.
+        # The trailing tokens are the #5578 VRAM-climb evidence and the #5874
+        # in-forward peak; append only.
         log.info(
             "qwen batch synth: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
             "gen_ms=%.0f audio_ms=%.0f rtf=%.2f "
-            "max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s",
+            "max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s "
+            "vram_peak_alloc_mb=%s vram_peak_reserved_mb=%s",
             model, len(items), n_voices, sum(len(t) for t in texts), load_ms,
             gen_ms, audio_ms, (gen_ms / audio_ms if audio_ms > 0 else 0.0),
             max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
             _fmt_vram_delta(_vram_before[0], _vram_after[0]),
             _fmt_vram_delta(_vram_before[1], _vram_after[1]),
+            _fmt_vram_mb(_peak[0]),
+            _fmt_vram_mb(_peak[1]),
         )
         pcms = [
             _float_audio_to_int16_le(
@@ -10795,6 +10823,111 @@ def _fmt_vram_delta(before: Optional[float], after: Optional[float]) -> str:
     return f"{round(before)}->{round(after)}"
 
 
+def _fmt_vram_mb(x: Optional[float]) -> str:
+    """Whole-MB rendering of one VRAM reading for a log line; `n/a` if unknown."""
+    if x is None:
+        return "n/a"
+    return str(round(x))
+
+
+# #5874: VRAM peak sampling interval (seconds); deliberately not a config knob.
+_VRAM_PEAK_POLL_S = 0.25
+
+
+class _VramPeakSampler:
+    """Background sampler of the peak `memory_allocated` / `memory_reserved`
+    (MB, 1e6 bytes) over its own lifetime, for the in-forward peak that the
+    before/after point readings in the batch log miss (#5874).
+
+    It samples, so a spike shorter than the poll interval can be missed; it
+    reports the peak over the sampler's own lifetime, not torch's global peak
+    counter. It never calls `reset_peak_memory_stats` (the admission controller
+    resets and reads that device-wide counter for footprint learning, #4163).
+
+    CURRENT-DEVICE-ONLY, like `_cuda_vram_mb()` (#1976): it samples
+    `torch.cuda.current_device()`, not necessarily the card the forward runs on
+    (e.g. `QWEN_DEVICE=cuda:1` on a two-GPU box). That is deliberate: the
+    before/after `vram_alloc_mb` / `vram_reserved_mb` tokens on the same log line
+    read the current device too, so the line stays internally consistent."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._torch = None
+        self._index = 0
+        self._active = False
+        self._stopped = False
+        self._max_alloc: Optional[float] = None
+        self._max_reserved: Optional[float] = None
+        self._result: tuple[Optional[float], Optional[float]] = (None, None)
+
+    def start(self) -> None:
+        try:
+            import torch  # type: ignore
+
+            if not torch.cuda.is_available():
+                return
+            self._index = torch.cuda.current_device()
+            self._torch = torch
+            self._active = True
+            self._sample()
+            self._thread = threading.Thread(
+                target=self._run, name="vram-peak-sampler", daemon=True
+            )
+            self._thread.start()
+        except Exception:
+            self._active = False
+
+    def _run(self) -> None:
+        while not self._stop.wait(_VRAM_PEAK_POLL_S):
+            self._sample()
+
+    def _sample(self) -> None:
+        # A failed read leaves both maxima unchanged.
+        torch = self._torch
+        if torch is None:
+            return
+        try:
+            alloc = torch.cuda.memory_allocated(self._index) / 1_000_000.0
+            reserved = torch.cuda.memory_reserved(self._index) / 1_000_000.0
+        except Exception:
+            return
+        with self._lock:
+            if self._max_alloc is None or alloc > self._max_alloc:
+                self._max_alloc = alloc
+            if self._max_reserved is None or reserved > self._max_reserved:
+                self._max_reserved = reserved
+
+    def stop(self) -> tuple[Optional[float], Optional[float]]:
+        """Idempotent. Stops and joins the thread (bounded), takes one final
+        sample (the reading immediately after the forward), returns
+        `(max_alloc_mb, max_reserved_mb)`; `(None, None)` if inactive or no
+        read ever succeeded."""
+        if self._stopped:
+            return self._result
+        self._stopped = True
+        if self._active:
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join(timeout=2.0)
+            self._sample()
+        with self._lock:
+            self._result = (self._max_alloc, self._max_reserved)
+        return self._result
+
+
+def _log_batch_synth_start(model: str, items: list, texts: list, langs: list) -> None:
+    """#5874 — the batch that never finishes. Written when the forward begins, so a
+    recycle that kills the batch (restart limit, drain-and-exit) still leaves its
+    identity in `logs/tts.err.log`; the done/failed lines are never reached then."""
+    log.info(
+        "qwen batch synth start: model=%s items=%d text_len=%d max_text_len=%d langs=%s",
+        model, len(items), sum(len(t) for t in texts),
+        max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+    )
+
+
 def _log_batch_synth_failed(
     model: str,
     items: list,
@@ -10803,17 +10936,18 @@ def _log_batch_synth_failed(
     load_ms: float,
     gen_start: float,
     vram_before: tuple,
+    peak: tuple,
     err: BaseException,
 ) -> None:
     """#5578 — the `qwen batch synth failed:` twin of the success line, for a batch
     whose forward raised (an OOM is the batch the telemetry is for). Same tokens as
-    `qwen batch synth:` minus `audio_ms`/`rtf` (no wavs came back), plus `error=`.
-    The caller re-raises; this only logs."""
+    `qwen batch synth:` minus `audio_ms`/`rtf` (no wavs came back), plus `error=`;
+    the #5874 peak tokens trail `error=`. The caller re-raises; this only logs."""
     vram_after = _cuda_vram_mb()
     log.warning(
         "qwen batch synth failed: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
         "gen_ms=%.0f max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s "
-        "error=%s",
+        "error=%s vram_peak_alloc_mb=%s vram_peak_reserved_mb=%s",
         model, len(items), len({item.get("voice") for item in items}),
         sum(len(t) for t in texts), load_ms,
         (time.perf_counter() - gen_start) * 1000.0,
@@ -10821,6 +10955,8 @@ def _log_batch_synth_failed(
         _fmt_vram_delta(vram_before[0], vram_after[0]),
         _fmt_vram_delta(vram_before[1], vram_after[1]),
         type(err).__name__,
+        _fmt_vram_mb(peak[0]),
+        _fmt_vram_mb(peak[1]),
     )
 
 
