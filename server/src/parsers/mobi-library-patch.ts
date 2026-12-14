@@ -56,6 +56,26 @@ const VOID_TAGS = new Set([
 ]);
 const BARE_AMP = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi;
 const XML_ENTITY = /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/iy;
+const NUMERIC_REF = /&#(?:x([0-9a-f]+)|(\d+));/gi;
+
+/* sax 1.6.1 strict mode newly rejects a numeric reference to a C0 control other
+   than NUL / tab / LF / CR, a surrogate, U+FFFE or U+FFFF, which 1.6.0 decoded to
+   the raw character. The raw character itself is accepted, so the repair writes
+   that in its place and the labels stay what they were before the bump. NUL is
+   left alone: 1.6.0 already rejected `&#0;` (and its all-zero spellings), so that
+   chunk keeps failing and the TOC is dropped, exactly as on main. */
+function rawIfIllegalRef(ref: string): string {
+  const m = /^&#(?:x([0-9a-f]+)|(\d+));$/i.exec(ref);
+  if (!m) return ref;
+  const cp = m[1] !== undefined ? parseInt(m[1], 16) : parseInt(m[2]!, 10);
+  const illegal =
+    (cp > 0 && cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) ||
+    (cp >= 0xd800 && cp <= 0xdfff) ||
+    cp === 0xfffe ||
+    cp === 0xffff;
+  return illegal ? String.fromCodePoint(cp) : ref;
+}
+const rawIllegalRefs = (text: string): string => text.replace(NUMERIC_REF, rawIfIllegalRef);
 
 /* The XML parser the library parses a TOC chunk with (its bundled xml2js fork
    drives `sax` in strict mode). Deciding "would the library reject this?" with
@@ -184,7 +204,7 @@ function scanToc(html: string, implicitP: boolean): { out: string; tooDeep: bool
     let attrText = '';
     for (const a of String(attrs).matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
       const raw = a[2] ?? a[3] ?? a[4];
-      attrText += ` ${a[1]}="${(raw ?? a[1]).replace(BARE_AMP, '&amp;').replace(/"/g, '&quot;')}"`;
+      attrText += ` ${a[1]}="${rawIllegalRefs((raw ?? a[1]).replace(BARE_AMP, '&amp;')).replace(/"/g, '&quot;')}"`;
     }
     if (selfClose) return `<${name}${attrText}/>`;
     if (VOID_TAGS.has(lower)) return `<${name}${attrText}/>`;
@@ -202,7 +222,10 @@ function scanToc(html: string, implicitP: boolean): { out: string; tooDeep: bool
   const tokenAt = (p: number): { length: number; replacement: string } | null => {
     if (html[p] === '&') {
       XML_ENTITY.lastIndex = p;
-      return XML_ENTITY.test(html) ? null : { length: 1, replacement: handle('&') };
+      const ref = XML_ENTITY.exec(html);
+      if (!ref) return { length: 1, replacement: handle('&') };
+      const raw = rawIfIllegalRef(ref[0]);
+      return raw === ref[0] ? null : { length: ref[0].length, replacement: raw };
     }
     const head = html.slice(p, p + 9).toUpperCase();
     let end = -1;

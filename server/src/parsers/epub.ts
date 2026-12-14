@@ -439,6 +439,16 @@ export function dcElementText(opf: string, name: 'title' | 'creator'): string {
   return c ? opf.slice(gt + 1, c.index) : '';
 }
 
+/* The attribute text of each `<item …>` of the package, in order. Nothing can match
+   after the last `>` (the pattern ends at one), so the scan stops there and a trailing
+   run of `<item` with no `>` is not rescanned from each (#5765). Exported so the
+   timing test can drive the scan itself rather than the whole parse (#5875). */
+export function* manifestItemAttrs(opf: string): Generator<string, undefined> {
+  for (const m of opf.slice(0, opf.lastIndexOf('>') + 1).matchAll(/<(?:\w+:)?item\b([^>]*)>/gi)) {
+    yield m[1];
+  }
+}
+
 /** Raw-zip fallback: unzip the EPUB and parse the OPF ourselves, tolerant of
     namespace-prefixed package elements that defeat epub2. */
 async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedManuscript> {
@@ -479,10 +489,7 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
   /* 2. Manifest: id → { href, media-type }. `(?:\w+:)?` tolerates an `opf:`
         (or any) namespace prefix on the element name. */
   const manifest = new Map<string, { href: string; mediaType: string }>();
-  /* Nothing can match after the last `>` (the pattern ends at one), so the scan stops
-     there and a trailing run of `<item` with no `>` is not rescanned from each (#5765). */
-  for (const m of opf.slice(0, opf.lastIndexOf('>') + 1).matchAll(/<(?:\w+:)?item\b([^>]*)>/gi)) {
-    const attrs = m[1];
+  for (const attrs of manifestItemAttrs(opf)) {
     const id = /\bid="([^"]+)"/i.exec(attrs)?.[1];
     const href = /\bhref="([^"]+)"/i.exec(attrs)?.[1];
     const mediaType = /\bmedia-type="([^"]+)"/i.exec(attrs)?.[1] ?? '';
