@@ -116,6 +116,12 @@ export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
    about est + 100 tokens of slack, not est + 500. */
 export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
 
+/* #5860 — what the capped cloud path keeps for the validation retry. The limiter re-acquires the retry against the TPM
+   with the first reply replayed as an assistant turn plus buildRetryMessage's correction (GEMINI_RETRY_POLICY), so the
+   retry costs the first request plus a reply (the measured E112 one above, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) plus
+   the correction: a schema-failure message with one issue is ~350 chars, ~100 tokens, rounded up to 150. */
+export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 150;
+
 /* Chars of section the served window leaves after the fixed prompt AND what the cast lists render, at the
    pessimistic 2 chars/token (can go negative: lists that fill the window). */
 function clampedSectionRoomChars(contextTokens: number, listChars: number, fixedPromptTokens: number): number {
@@ -267,9 +273,10 @@ export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1Ser
     return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
   /* #5860 — the capped cloud path: the hard guard is the model's finite TPM (not the soft perRequestInputCap, which is
-     12000 for every Gemini model and would trim the default flash-lite). Input only: the guard counts no answer. */
+     12000 for every Gemini model and would trim the default flash-lite). The first attempt's guard counts no answer, but
+     the validation retry replays it, so that replay is reserved (STAGE1_CLOUD_RETRY_REPLAY_TOKENS). */
   if (capacity?.family === 'requestCap' && capacity.tpmLimit !== undefined) {
-    const budgetTokens = capacity.tpmLimit - STAGE1_CLOUD_RESERVED_TOKENS - floorSectionTokens(body);
+    const budgetTokens = capacity.tpmLimit - STAGE1_CLOUD_RESERVED_TOKENS - STAGE1_CLOUD_RETRY_REPLAY_TOKENS - floorSectionTokens(body);
     return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
   return { roster, seriesPrior };
