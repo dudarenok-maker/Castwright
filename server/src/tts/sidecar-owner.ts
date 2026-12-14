@@ -291,8 +291,10 @@ export function getProcessStartId(
 }
 
 /** When the process now holding `pid` started (epoch ms; wall-clock-derived on
-    Linux), or null when it can't be told. `timeoutMs` bounds the spawn (a test
-    on a loaded runner widens it; production keeps the default). */
+    Linux), or null when it can't be told. `timeoutMs` bounds the PowerShell /
+    `ps` spawn (a test on a loaded runner widens it; production keeps the
+    default). Linux reads /proc, and its `getconf` spawn in `rawStartToMs` keeps
+    the fixed bound and falls back to CLK_TCK=100 rather than answering null. */
 export function getProcessStartMs(
   pid: number,
   timeoutMs: number = START_TIME_TIMEOUT_MS,
