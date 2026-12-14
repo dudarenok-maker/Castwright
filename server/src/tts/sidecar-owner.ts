@@ -275,10 +275,15 @@ export function rawStartToMs(raw: string, platform: NodeJS.Platform = process.pl
     ownership check runs synchronously at boot. */
 export function getProcessStartId(
   pid: number,
-  readRaw: (pid: number) => string = readRawStart,
+  readRaw?: (pid: number) => string,
+  timeoutMs: number = START_TIME_TIMEOUT_MS,
+  run: typeof runCapture = runCapture,
+  platform: NodeJS.Platform = process.platform,
 ): string | null {
   try {
-    const raw = readRaw(pid);
+    const raw = readRaw
+      ? readRaw(pid)
+      : readRawStart(pid, platform, (file, args, env) => run(file, args, env, timeoutMs));
     return typeof raw === 'string' && raw !== '' ? raw : null;
   } catch {
     return null;

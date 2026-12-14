@@ -1241,10 +1241,21 @@ describe('start-time check with the production defaults (#5531, real lookup on t
   }, 10_000);
 
   it('reads the same raw start identity twice for one live process', () => {
-    const id = getProcessStartId(process.pid);
+    const id = getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS);
     expect(id).toBeTruthy();
-    expect(getProcessStartId(process.pid)).toBe(id);
-  }, 20_000);
+    expect(getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS)).toBe(id);
+  }, 30_000);
+
+  it('hands the caller-supplied id-lookup budget to the spawn, and the 5 s default otherwise (#5906)', () => {
+    const seen: Array<number | undefined> = [];
+    const run = vi.fn((_f: string, _a: string[], _e?: NodeJS.ProcessEnv, timeoutMs?: number) => {
+      seen.push(timeoutMs);
+      return '133000000000000000';
+    });
+    getProcessStartId(process.pid, undefined, SLOW_RUNNER_LOOKUP_MS, run, 'win32');
+    getProcessStartId(process.pid, undefined, undefined, run, 'win32');
+    expect(seen).toEqual([SLOW_RUNNER_LOOKUP_MS, 5000]);
+  });
 
   it('claim records the real procStart of the calling process', () => {
     claimSidecarOwnership({ runDir, pid: process.pid, ppid: 8, port: 9000, portListeningFn: async () => false });
@@ -1255,7 +1266,7 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     const child = spawnSleeper();
     try {
       await once(child, 'spawn');
-      const id = getProcessStartId(child.pid!);
+      const id = getProcessStartId(child.pid!, undefined, SLOW_RUNNER_LOOKUP_MS);
       expect(id).toBeTruthy();
       writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: id });
       const refused = opts();
