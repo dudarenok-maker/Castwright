@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   START_LOOKUP_RETRY_TIMEOUT_MS,
   enforceSingleSidecarOwner,
+  claimSidecarOwnership,
   findConflictingOwner,
   getProcessStartIdWithRetry,
   getProcessStartMsWithRetry,
@@ -175,5 +176,86 @@ describe('default wiring on the real code path (win32, mocked spawn)', () => {
     });
     expect(findConflictingOwner(conflictOpts())?.pid).toBe(OWNER_PID);
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+});
+
+// #5908 step 2: the claiming server's OWN start-identity read gets the same single retry.
+describe('own identity read (win32, mocked spawn, no startIdFn)', () => {
+  const realPlatform = process.platform;
+  const exec = vi.mocked(execFileSync);
+  const PORT = 9000;
+  const timeoutErr = () =>
+    Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  let runDir: string;
+
+  const readNote = (): Record<string, unknown> =>
+    JSON.parse(readFileSync(sidecarOwnerPath(runDir, PORT), 'utf8'));
+  const timeouts = () => exec.mock.calls.map((c) => (c[2] as { timeout: number }).timeout);
+  const claimOpts = () => ({ runDir, ppid: 8, port: PORT, portListeningFn: async () => false });
+
+  beforeEach(() => {
+    runDir = mkdtempSync(join(tmpdir(), 'sidecar-owner-own-'));
+    exec.mockReset();
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+    expect(process.platform).toBe(realPlatform);
+    rmSync(runDir, { recursive: true, force: true });
+  });
+
+  it('(a) time out then answer: the note carries the second answer (5 s then 15 s)', async () => {
+    exec.mockImplementationOnce(() => {
+      throw timeoutErr();
+    });
+    exec.mockImplementationOnce(() => '133000000000000009\r\n');
+    await claimSidecarOwnership({ ...claimOpts(), pid: process.pid });
+    expect(readNote().procStart).toBe('133000000000000009');
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(timeouts()).toEqual([5000, 15000]);
+  });
+
+  it('(b) time out twice: the claim still writes the note, without procStart', async () => {
+    exec.mockImplementation(() => {
+      throw timeoutErr();
+    });
+    await claimSidecarOwnership({ ...claimOpts(), pid: process.pid });
+    const note = readNote();
+    expect(note.pid).toBe(process.pid);
+    expect('procStart' in note).toBe(false);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it('(c) first-try answer: one call, the note carries it', async () => {
+    exec.mockImplementationOnce(() => '133000000000000007\r\n');
+    await claimSidecarOwnership({ ...claimOpts(), pid: process.pid });
+    expect(readNote().procStart).toBe('133000000000000007');
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(timeouts()).toEqual([5000]);
+  });
+
+  it('(d) through enforceSingleSidecarOwner: time out then answer, claims, no exit', () => {
+    exec.mockImplementationOnce(() => {
+      throw timeoutErr();
+    });
+    exec.mockImplementationOnce(() => '133000000000000005\r\n');
+    const exit = vi.fn();
+    const log = vi.fn();
+    expect(
+      enforceSingleSidecarOwner({ runDir, pid: process.pid, ppid: 8, port: PORT, aliveFn: () => true, exit, log }),
+    ).toBe(true);
+    expect(readNote().procStart).toBe('133000000000000005');
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('(e) an injected startIdFn is not retried, and a foreign pid is not looked up', async () => {
+    const spy = vi.fn().mockReturnValue(null);
+    await claimSidecarOwnership({ ...claimOpts(), pid: process.pid, startIdFn: spy });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalled();
+
+    await claimSidecarOwnership({ ...claimOpts(), pid: process.pid + 1 });
+    expect(exec).not.toHaveBeenCalled();
   });
 });

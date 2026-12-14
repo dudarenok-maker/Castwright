@@ -495,7 +495,7 @@ export interface ClaimOpts {
 function readOwnStartId(pid: number, startIdFn?: (pid: number) => string | null): string | null {
   try {
     if (startIdFn) return startIdFn(pid);
-    return pid === process.pid ? getProcessStartId(pid) : null;
+    return pid === process.pid ? getProcessStartIdWithRetry(pid) : null;
   } catch {
     return null; // no identity: the note is written without procStart
   }
@@ -687,9 +687,9 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     exit = (c) => process.exit(c),
     nowIso,
   } = opts;
-  // Read our own identity BEFORE the check: the lookup is slow (a PowerShell
-  // spawn on Windows), and a rival claiming inside a check-to-write window
-  // would be overwritten. The window is now file I/O only.
+  // Read our own identity BEFORE the check: the lookup is slow (a PowerShell spawn
+  // on Windows; a null read is retried once, so up to ~20 s on a slow box), and a
+  // rival claiming inside a check-to-write window would be overwritten.
   const procStart = readOwnStartId(pid, startIdFn);
   const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, startTimeFn, startIdFn });
   if (conflict) {
