@@ -16,10 +16,13 @@ arithmetic itself needs coverage that never goes near a stub.
 """
 from __future__ import annotations
 
+import json
 import struct
+from pathlib import Path
 
 from tests.golden.compare import (
     FIRST_BLESS_MAX_WER,
+    LOUDNESS_DBFS_EPSILON,
     assert_content,
     bless_guard,
     bless_guard_thresholds,
@@ -785,3 +788,67 @@ def test_should_rewrite_reference_false_at_the_epsilon_boundary():
     # "write" side by an off-by-one in the comparison operator.
     tol = {"identity_cosine_max": 0.15, "loudness_dbfs_abs": 4.0, "rtf_max": 1.0}
     assert should_rewrite_reference(dict(tol), dict(tol), epsilon=0.0) is False
+
+
+# ── LOUDNESS_DBFS_EPSILON calibration (#5517) ──────────────────────────────
+
+# Per-emotion standard deviation (dB) of mean loudness on UNCHANGED code,
+# measured on-box 2026-12-14 (RTX 5070 Ti, torch 2.11.0+cu128, qwen-tts
+# 0.1.1), n=12 runs per commit. Source of the epsilon's calibration.
+MEASURED_LOUDNESS_SD = {
+    "main_9a8dba08": {"whisper": 1.09, "neutral": 0.40, "excited": 0.92, "angry": 1.12, "sad": 0.62},
+    "blessing_1f213e4e": {"whisper": 0.75, "neutral": 0.36, "excited": 0.74, "angry": 1.02, "sad": 0.72},
+}
+_MAX_MEASURED_SD = max(v for row in MEASURED_LOUDNESS_SD.values() for v in row.values())
+_LOUDNESS_FLAG = "GOLDEN_REBLESS_MEASUREMENTS"
+
+
+def _committed_loudness_window() -> float:
+    baseline = json.loads(
+        (Path(__file__).parent / "instruct-baseline.json").read_text(encoding="utf-8")
+    )
+    return float(baseline["tolerances"]["loudness_dbfs_abs"])
+
+
+def test_loudness_epsilon_clears_the_measured_noise_and_stays_inside_the_window():
+    # (a) twice the largest measured per-emotion sd, and strictly inside the
+    # +/-loudness_dbfs_abs window the committed figure is the centre of.
+    assert _MAX_MEASURED_SD == 1.12
+    assert LOUDNESS_DBFS_EPSILON >= 2 * _MAX_MEASURED_SD
+    assert LOUDNESS_DBFS_EPSILON < _committed_loudness_window()
+
+
+def test_loudness_epsilon_accepts_an_honest_rebless_sized_move_on_every_emotion():
+    # (b) a move of 2x the worst sd on every emotion at once -- the shape an
+    # honest re-bless of unchanged code produces -- is accepted.
+    committed = {"whisper": -31.17, "neutral": -21.16, "excited": -20.96, "angry": -17.3, "sad": -25.81}
+    fresh = {k: round(v - 2 * _MAX_MEASURED_SD, 2) for k, v in committed.items()}
+    reason = bless_guard_thresholds(
+        committed, fresh, epsilon=LOUDNESS_DBFS_EPSILON, label="loudness_dbfs", flag_name=_LOUDNESS_FLAG
+    )
+    assert reason is None
+    assert should_rewrite_reference(committed, fresh, epsilon=LOUDNESS_DBFS_EPSILON) is False
+
+
+def test_loudness_epsilon_refuses_a_move_just_beyond_it_on_one_emotion():
+    # (c) one emotion beyond epsilon refuses, naming the override flag.
+    committed = {"whisper": -31.17, "neutral": -21.16}
+    fresh = {"whisper": round(-31.17 + LOUDNESS_DBFS_EPSILON + 0.5, 2), "neutral": -21.16}
+    reason = bless_guard_thresholds(
+        committed, fresh, epsilon=LOUDNESS_DBFS_EPSILON, label="loudness_dbfs", flag_name=_LOUDNESS_FLAG
+    )
+    assert reason is not None
+    assert _LOUDNESS_FLAG in reason
+
+
+def test_loudness_epsilon_still_refuses_the_5517_systematic_shift():
+    # (d) the #5517 shape replayed. Diffs 3.43, 3.06, 1.58, 1.44, 0.64: the
+    # largest two exceed 3.0, so the guard still does its job on a
+    # systematic, all-one-direction shift -- it is not noise.
+    committed = {"whisper": -31.17, "neutral": -21.16, "excited": -20.96, "angry": -17.3, "sad": -25.81}
+    fresh = {"excited": -17.53, "angry": -14.24, "neutral": -19.58, "whisper": -29.73, "sad": -25.17}
+    reason = bless_guard_thresholds(
+        committed, fresh, epsilon=LOUDNESS_DBFS_EPSILON, label="loudness_dbfs", flag_name=_LOUDNESS_FLAG
+    )
+    assert reason is not None
+    assert _LOUDNESS_FLAG in reason

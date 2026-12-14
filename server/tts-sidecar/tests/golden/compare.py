@@ -55,14 +55,34 @@ FIRST_BLESS_MAX_WER = 0.35
 #
 # The two epsilons are derived differently, because the two fields feed the
 # assertion differently (#2045 F1 follow-up, independent review of #2045
-# itself): `LOUDNESS_DBFS_EPSILON` really is 10% of the window the field
-# feeds — `test_live_instruct_golden` diffs a fresh measurement against
-# `baseline["loudness_dbfs"][e]` at tolerance `loudness_dbfs_abs` (4.0), so
-# the committed figure genuinely IS the centre of that ±4.0 dB window, and
-# 10% of it (0.4) is a principled fraction of the thing being measured
-# against. `identity` has no such window: the assertion is `dist >
+# itself): `LOUDNESS_DBFS_EPSILON` is a flat figure calibrated off the measured
+# run-to-run loudness spread (#5517), NOT a fraction of the window. The
+# committed `loudness_dbfs[e]` is the CENTRE of the +/-4.0 dB window
+# `test_live_instruct_golden` diffs a fresh measurement against
+# (`loudness_dbfs_abs`), and the epsilon only decides when a re-bless may
+# quietly accept a different centre. It must exceed the noise between two
+# single-run measurements and stay clearly inside that window. The
+# old window-fraction figure (0.4) sat below the noise itself, so an honest unflagged
+# bless of UNCHANGED code refused (the #5517 symptom).
+#
+# Measured on-box 2026-12-14 (RTX 5070 Ti, torch 2.11.0+cu128, qwen-tts 0.1.1),
+# n=12 runs per commit on UNCHANGED code, per-emotion standard deviation of
+# mean loudness in dB (single-run ranges reach 4.5 dB):
+#   commit                       whisper neutral excited angry  sad
+#   main (9a8dba08)              1.09    0.40    0.92    1.12   0.62
+#   1f213e4e (blessing commit)   0.75    0.36    0.74    1.02   0.72
+# 3.0 dB is 2.7x the largest sd (1.12), about 1.9 sd of the difference between
+# two single-run measurements (sqrt(2) x 1.12 = 1.58 dB; a bless compares one
+# fresh run with the one committed run), and 1.0 dB inside the 4.0 dB window.
+# Residual, stated honestly: a worst-emotion honest re-bless still refuses
+# roughly 6% of the time; the owner re-runs it rather than forcing with
+# GOLDEN_REBLESS_MEASUREMENTS. A systematic shift of the #5517 kind (0.6 to
+# 3.4 dB, all emotions one direction) stays guarded by the +/-4.0 assert and
+# the bless refusal beyond 3.0.
+#
+# `identity` has no such window: the assertion is `dist >
 # tol["identity_cosine_max"]`, an absolute ceiling derived from `id_max +
-# 0.10` at bless time, not a diff against the committed `identity` block —
+# 0.10` at bless time, not a diff against the committed `identity` block --
 # `identity_cosine_max` (0.15) is the ceiling of a DIFFERENT, floored value,
 # not a window `identity` itself feeds, so "10% of 0.15" was arbitrary.
 # Calibrated instead off `instruct-baseline.json`'s own recorded run-to-run
@@ -74,7 +94,7 @@ FIRST_BLESS_MAX_WER = 0.35
 # grants no longer slides through silently the way the old 0.015 (1.2x the
 # entire committed 0.0125 value) did.
 IDENTITY_COSINE_EPSILON = 0.005  # ~3.6x the observed 0.0014 run-to-run identity noise floor
-LOUDNESS_DBFS_EPSILON = 0.4  # 10% of the committed loudness_dbfs_abs (4.0) -- the window loudness_dbfs feeds
+LOUDNESS_DBFS_EPSILON = 3.0  # 2.7x the largest measured per-emotion run-to-run sd (1.12 dB), 1.0 dB inside the 4.0 dB window
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
