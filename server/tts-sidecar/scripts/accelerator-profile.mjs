@@ -1,4 +1,12 @@
 #!/usr/bin/env node
+// CROSS-RELEASE API (#5809): the in-app upgrade loads this file from the CANDIDATE release, but
+// the OLDER running release's server/src/upgrade/apply.ts calls resolveInstallProfile (arguments and
+// string result). Renaming it or changing that shape is a breaking change to that older code; see
+// server/src/upgrade/candidate-planner.ts and its contract test.
+// IMPORT GRAPH IS FROZEN across releases: the loader copies only server/tts-sidecar/scripts/ and
+// scripts/lib/ to a temp dir, imports from there, and deletes it before any function here runs. So this
+// file may import only `node:` builtins and files under those two dirs — no npm packages, no other
+// relative path, no module-relative read and no lazy import() at call time.
 // accelerator-profile.mjs — pure resolver for the GPU accelerator profile.
 // Source of truth for: vendor detection parsing, profile precedence, per-engine
 // runtime backend, ONNX Runtime provider list, and install recipe. Plain Node

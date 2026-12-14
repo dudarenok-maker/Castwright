@@ -29,6 +29,7 @@ function fakeSteps(over: Partial<ApplySteps> = {}): ApplySteps {
     exists: vi.fn(() => false),
     extract: vi.fn(async () => {}),
     npmCi: vi.fn(async () => {}),
+    loadPlanner: vi.fn(async () => {}),
     pipInstall: vi.fn(async () => {}),
     readReqHash: vi.fn(() => 'hash-old'),
     writeReqHash: vi.fn(),

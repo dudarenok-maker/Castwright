@@ -4,7 +4,7 @@
    fakes only: no real spawn, no live sidecar. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,6 +16,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 import { applyUpgrade, createApplySteps, type ApplySteps } from './apply.js';
+import { installCandidatePlanner } from './test-support/candidate-fixture.js';
 import {
   registerActiveSupervisor,
   SidecarHoldRefusedError,
@@ -57,11 +58,25 @@ function harness(profile: 'nvidia' | 'cpu') {
   // dir must really hold one.
   const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
   mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
+  installCandidatePlanner(rel);
   writeFileSync(
     join(rel, 'server', 'tts-sidecar', 'requirements', 'nvidia-cuda.txt'),
     'torch==2.1.0\ntorchaudio==2.1.0\n',
   );
   return { calls, steps, deps, rel };
+}
+
+const releases: string[] = [];
+afterEach(() => {
+  for (const r of releases.splice(0)) rmSync(r, { recursive: true, force: true });
+});
+
+/** A fake release dir that carries the candidate planner modules. */
+function fakeRelease(): string {
+  const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
+  releases.push(rel);
+  installCandidatePlanner(rel);
+  return rel;
 }
 
 function expectAllInsideHold(calls: string[]) {
@@ -74,6 +89,7 @@ function expectAllInsideHold(calls: string[]) {
 describe('pipInstall sidecar hold (#5770)', () => {
   it('runs the marker delete and every pip call strictly inside the hold (cpu)', async () => {
     const h = harness('cpu');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     // Positive control: real work happened between enter and exit.
     expect(h.calls.length).toBeGreaterThan(2);
@@ -83,6 +99,7 @@ describe('pipInstall sidecar hold (#5770)', () => {
 
   it('runs the ORT swap and marker write inside the hold (nvidia)', async () => {
     const h = harness('nvidia');
+    await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
     expect(h.deps.markerWrite).toHaveBeenCalledOnce();
     expectAllInsideHold(h.calls);
@@ -95,6 +112,7 @@ describe('pipInstall sidecar hold (#5770)', () => {
       h.calls.push(`pip ${args.join(' ')}`);
       if (args.includes('--force-reinstall')) throw new Error('boom');
     });
+    await h.steps.loadPlanner(h.rel);
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
     expectAllInsideHold(h.calls);
     expect(h.deps.markerWrite).not.toHaveBeenCalled();
@@ -107,7 +125,9 @@ describe('pipInstall sidecar hold (#5770)', () => {
       { venvDir: '/venv', log: () => {} },
       { run, markerDel: () => {}, markerWrite: () => {} },
     );
-    await steps.pipInstall('/rel');
+    const rel = fakeRelease();
+    await steps.loadPlanner(rel);
+    await steps.pipInstall(rel);
     expect(run).toHaveBeenCalled();
   });
 });
@@ -137,7 +157,9 @@ describe('pipInstall default hold (#5770)', () => {
         markerWrite: () => {},
       },
     );
-    await steps.pipInstall('/rel');
+    const rel = fakeRelease();
+    await steps.loadPlanner(rel);
+    await steps.pipInstall(rel);
     expect(withSidecarHeld).toHaveBeenCalledOnce();
     expect(calls[0]).toBe('hold:enter');
     expect(calls[1]).toBe('marker:delete');
@@ -181,7 +203,9 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
     registerActiveSupervisor({ withSidecarHeld } as unknown as SidecarSupervisor);
     const run = vi.fn(async () => {});
     const steps = createApplySteps({ venvDir: '/venv', log: () => {} }, { run, markerDel: () => {}, markerWrite: () => {} });
-    await expect(steps.pipInstall('/rel')).rejects.toThrow('still running on its port');
+    const rel = fakeRelease();
+    await steps.loadPlanner(rel);
+    await expect(steps.pipInstall(rel)).rejects.toThrow('still running on its port');
     expect(withSidecarHeld).toHaveBeenCalledWith(expect.any(Function), { fenceIfDown: true });
     expect(run).not.toHaveBeenCalled();
   });
@@ -189,7 +213,9 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
   it.each(OTHER)('refuses without running pip, and LAN sees the refusal sentence (%s)', async (_n, msg) => {
     process.env.ACCELERATOR = 'cpu';
     const h = refusing(msg);
-    await expect(h.steps.pipInstall('/rel')).rejects.toThrow(msg);
+    const rel = fakeRelease();
+    await h.steps.loadPlanner(rel);
+    await expect(h.steps.pipInstall(rel)).rejects.toThrow(msg);
     expect(h.run).not.toHaveBeenCalled();
 
     const steps: ApplySteps = {
@@ -197,6 +223,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
       exists: () => false,
       extract: async () => {},
       npmCi: async () => {},
+      loadPlanner: async () => {},
       pipInstall: h.steps.pipInstall,
       readReqHash: () => 'old',
       writeReqHash: () => {},
