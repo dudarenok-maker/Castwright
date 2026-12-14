@@ -220,8 +220,9 @@ describe('MOBI TOC chunks that used to kill the import (pass-2 review)', () => {
   }, 30_000);
 
   it('drops the TOC (undefined) when the repaired chunk still fails the strict parse', () => {
-    expect(repairTocFragment('<p>Part &#0; one</p>')).toBeUndefined();
     expect(repairTocFragment('<p>Part &#1114112; one</p>')).toBeUndefined();
+    // NUL was already rejected by sax 1.6.0, so the TOC is dropped as on main.
+    expect(repairTocFragment('<p>Part &#0; one</p>')).toBeUndefined();
   });
 
   it('spaces attributes that run together', () => {

@@ -30,6 +30,10 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     const n = read('nvidia-cuda.txt');
     expect(n).not.toMatch(/^coqui-tts/m);   // re-tiered: Coqui is opt-in now
     expect(n).toMatch(/^qwen-tts\b/m);      // Qwen is standard on GPU profiles
+    // torch/torchaudio MUST stay top-level lines of this overlay (not moved into an `-r` include):
+    // older releases' in-app upgrade reads exactly these lines for the CUDA-index pre-install, and
+    // the upgrade's load-planner (candidate-planner.ts) refuses the candidate otherwise (#5809).
+    // Do not add comments to the requirements files either: their raw bytes feed the upgrade's req-hash.
     expect(n).toMatch(/^torch==2\.11\.0/m);
     expect(n).toMatch(/^torchaudio==2\.11\.0/m);
     expect(n).toMatch(/^kokoro-onnx\b/m);
