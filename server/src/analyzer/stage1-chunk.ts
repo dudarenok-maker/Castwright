@@ -119,8 +119,12 @@ export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
 /* #5860 — what the capped cloud path keeps for the validation retry. The limiter re-acquires the retry against the TPM
    with the first reply replayed as an assistant turn plus buildRetryMessage's correction (GEMINI_RETRY_POLICY, and OPENAI_RETRY_POLICY on a schema failure), so the
    retry costs the first request plus a reply (the measured E112 one above, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) plus
-   the correction: a schema-failure message with one issue is ~350 chars, ~100 tokens, rounded up to 150. */
-export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 150;
+   the correction. buildRetryMessage now caps that at RETRY_MESSAGE_MAX_ISSUES (3) issues of at most
+   RETRY_MESSAGE_MAX_ISSUE_CHARS (240) chars plus a count line (#5881 pass 2, owner decision 2026-12-15), so it is a
+   bound: measured with real zod issues, a capped 12-issue failure is 786 chars = ~197 tokens, and the worst the cap
+   allows (three over-bound issues made of Cyrillic keys) measures ~261 tokens, so 350 keeps a margin. It was 150,
+   sized for ONE issue, while 12 issues measured ~625 tokens and dropped the chapter on the default Gemma path. */
+export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 350;
 
 /* Chars of section the served window leaves after the fixed prompt AND what the cast lists render, at the
    pessimistic 2 chars/token (can go negative: lists that fill the window). */

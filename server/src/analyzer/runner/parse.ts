@@ -397,11 +397,33 @@ export function repairStructuralPunctuation(raw: string, maxInserts = 2): string
   return out;
 }
 
+/* #5881 pass 2 (owner decision 2026-12-15) — the schema-validation correction rides the replayed retry, and the capped
+   cloud stage-1 path reserves tokens for it (STAGE1_CLOUD_RETRY_REPLAY_TOKENS). Measured on stage1ChapterSchema, an
+   issue is ~190 chars pretty-printed and the message is ~170 chars of wording: 12 issues were 2498 chars (~625 tokens),
+   four times the reserve. So the list is capped at this many issues, then a count line, and each listed issue is
+   bounded; an issue that fits (every real one: ~190 chars) is sent untouched, so 1-3 issues read exactly as before. */
+export const RETRY_MESSAGE_MAX_ISSUES = 3;
+export const RETRY_MESSAGE_MAX_ISSUE_CHARS = 240;
+
+/* One list item, indented as JSON.stringify(array, null, 2) would; an over-bound issue is its compact text cut to the
+   bound (as raw text, not a JSON string, so escaping cannot double it). */
+function boundedIssueText(issue: unknown): string {
+  const pretty = JSON.stringify(issue, null, 2) ?? 'null';
+  const text = pretty.length <= RETRY_MESSAGE_MAX_ISSUE_CHARS ? pretty : `${(JSON.stringify(issue) ?? '').slice(0, RETRY_MESSAGE_MAX_ISSUE_CHARS - 1)}…`;
+  return `  ${text.replace(/\n/g, '\n  ')}`;
+}
+
 export function buildRetryMessage(failure: Extract<ParseResult<unknown>, { ok: false }>): string {
   if (failure.kind === 'invalid-json') {
     return `Your previous response was not valid JSON: ${failure.detail}\n\nReturn ONLY a valid JSON object matching the schema. No prose, no markdown code fences.`;
   }
-  return `Your previous response failed schema validation. Fix the following issues and resend the corrected JSON. Return ONLY the JSON object — no prose, no code fences.\n\n${JSON.stringify(failure.detail, null, 2)}`;
+  const head = 'Your previous response failed schema validation. Fix the following issues and resend the corrected JSON. Return ONLY the JSON object — no prose, no code fences.';
+  const issues: unknown = failure.detail;
+  if (!Array.isArray(issues)) return `${head}\n\n${JSON.stringify(issues, null, 2)}`;
+  const shown = issues.slice(0, RETRY_MESSAGE_MAX_ISSUES);
+  const listed = shown.length === 0 ? '[]' : `[\n${shown.map(boundedIssueText).join(',\n')}\n]`;
+  const more = issues.length - RETRY_MESSAGE_MAX_ISSUES;
+  return `${head}\n\n${listed}${more > 0 ? `\n\n…and ${more} more problems of the same kind` : ''}`;
 }
 
 export function summariseDetail(detail: unknown): string {
