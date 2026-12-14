@@ -36,9 +36,11 @@ describe('ensureMobiLibraryTolerant', () => {
   });
 });
 
-/* sax 1.6.1 strict mode rejects numeric refs to code points outside XML's Char
-   production; sax 1.6.0 decoded them to the raw character, which 1.6.1 accepts.
-   The repair must keep the TOC by writing the raw character in their place. */
+/* sax 1.6.1 strict mode newly rejects numeric refs to C0 controls other than
+   NUL / tab / LF / CR, surrogates, U+FFFE and U+FFFF; sax 1.6.0 decoded them to
+   the raw character, which 1.6.1 accepts. The repair must keep the TOC by writing
+   the raw character in their place. NUL was already rejected by 1.6.0 and stays
+   so: the TOC is dropped, as on main. */
 describe('repairTocFragment: XML-illegal numeric character references', () => {
   const toc = (label: string, attr = ''): string =>
     `<p><a filepos=0000001000${attr}>${label}</a></p><p><a filepos=0000002000><i>Two</i></a></p>`;
@@ -55,9 +57,10 @@ describe('repairTocFragment: XML-illegal numeric character references', () => {
 
   it.each([
     ['decimal control', 'a&#1;b', 'a\u0001b'],
-    ['NUL', 'a&#0;b', 'a\u0000b'],
     ['hex vertical tab', 'a&#xB;b', 'a\u000bb'],
     ['lone surrogate', 'a&#xD800;b', 'a\ud800b'],
+    ['low end of the surrogate range', 'a&#xDFFF;b', 'a\udfffb'],
+    ['a surrogate pair of refs', 'a&#xD83D;&#xDE00;b', 'a\ud83d\ude00b'],
     ['U+FFFF', 'a&#xFFFF;b', 'a￿b'],
     ['U+FFFE decimal', 'a&#65534;b', 'a￾b'],
   ])('%s', async (_name, label, raw) => {
@@ -68,6 +71,21 @@ describe('repairTocFragment: XML-illegal numeric character references', () => {
   it('rewrites one inside an attribute value too', async () => {
     const { repairTocFragment } = await import('./mobi-library-patch.js');
     expect(repairTocFragment(toc('One', ' title="x&#1;y"'))).toBe(repaired('One', ' title="x\u0001y"'));
+  });
+
+  it('rewrites an uppercase-X hex ref inside an attribute value', async () => {
+    const { repairTocFragment } = await import('./mobi-library-patch.js');
+    expect(repairTocFragment(toc('One', " title='x&#X1F;y'"))).toBe(repaired('One', ' title="x\u001fy"'));
+  });
+
+  it.each([
+    ['&#x0; in text', toc('a&#x0;b')],
+    ['&#00; in text', toc('a&#00;b')],
+    ['&#x0000; in text', toc('a&#x0000;b')],
+    ['&#0; in an attribute', toc('One', ' title="x&#0;y"')],
+  ])('keeps the 1.6.0 behaviour for an all-zero ref (%s): chunk stays rejected', async (_n, chunk) => {
+    const { repairTocFragment } = await import('./mobi-library-patch.js');
+    expect(repairTocFragment(chunk)).toBeUndefined();
   });
 
   it('leaves legal references untouched', async () => {
