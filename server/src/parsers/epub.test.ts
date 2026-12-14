@@ -837,8 +837,9 @@ describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
    already warm, was slower still). 85-90% of a healthy `parseEpub` of `<itemref` x20000
    is epub2/sax parsing the malformed OPF, so the budget was a thin margin on third-party
    work, not on the scan under test. So the scans are timed directly: each input is sized
-   until the pre-#5765 regex takes 0.5-8 s on the dev box (10x or more over the budget),
-   while the linear scan takes 0.0-2.3 ms (20x or more under it). The best of three
+   until the pre-#5765 regex takes 1-4 s per attempt on the dev box (20x or more over the budget),
+   while the linear scan takes 0.0-3.6 ms (14x or more under it). The closed `<meta content="a">`
+   guard runs 6-13 ms, so it has its own 200 ms budget (15x under it, its memo-off form 5.3 s). The best of three
    attempts counts, so one slow tick cannot fail a pass. The end-to-end cases below only
    pin that `parseEpub` still calls those scans, with a wide budget. */
 describe('the raw-zip package scans stay linear on a malformed package document (#5765)', () => {
@@ -856,7 +857,7 @@ describe('the raw-zip package scans stay linear on a malformed package document 
   const first = (s: string, opener: string, attr: string) => tagAttrValues(s, opener, attr).next().value;
 
   // [name, input, the scan]; the pre-#5765 form of each takes `~Ns` of the dev box as noted
-  const cases: [string, string, (s: string) => unknown][] = [
+  const cases: [string, string, (s: string) => unknown, number?][] = [
     ['`<itemref` x12000 after the spine (1.2 s)', OPF + '<itemref'.repeat(12000), itemref],
     // the Calibre series scans, each rescanning from every `<meta` opener
     ['`<meta` x10000 after the package (0.9 s)', OPF + '<meta'.repeat(10000), series],
@@ -879,7 +880,14 @@ describe('the raw-zip package scans stay linear on a malformed package document 
     ['`<dc:creator>` x20000 with no closer (1.0 s)', NO_META_OPF + '<dc:creator>'.repeat(20000), (s) => dcElementText(s, 'creator')],
     // closed tags without the wanted attribute: only `rememberedSearch`'s memo keeps these linear
     ['`<itemref>` x20000 after the package, closed with no idref', OPF + '<itemref>'.repeat(20000), itemref],
-    ['`<meta content="a">` x20000 after the package, closed', OPF + '<meta content="a">'.repeat(20000), series],
+    ['`<meta content="a">` x20000 after the package, closed', OPF + '<meta content="a">'.repeat(20000), series, 200],
+    // the NCX reader's own use of the memo: the original NCX regex is linear on this input
+    [
+      '`<navPoint><text>a</text><content x>`: one navPoint, `<content x>` x20000, closed with no src',
+      NCX_HEAD + '<navPoint><text>a</text>' + '<content x>'.repeat(20000) + '</navMap></ncx>',
+      (s) => [...ncxNavPoints(s)],
+    ],
+    // not the memo: the closed-tag detector for the original NCX regex (1.8 s)
     [
       '`<navPoint><text>a</text><content x>` x150 after the navMap, closed with no src (1.1 s)',
       NCX_HEAD + '<navPoint><text>a</text><content x>'.repeat(150) + '</navMap></ncx>',
@@ -888,27 +896,28 @@ describe('the raw-zip package scans stay linear on a malformed package document 
   ];
 
   // The best of up to three attempts: a pass stops at the first one under budget.
-  const bestMs = (scan: () => unknown): number => {
+  const bestMs = (scan: () => unknown, budget: number): number => {
     let best = Infinity;
-    for (let i = 0; i < 3 && best >= BUDGET_MS; i++) {
+    for (let i = 0; i < 3 && best >= budget; i++) {
       const t0 = performance.now();
       scan();
       best = Math.min(best, performance.now() - t0);
     }
     return best;
   };
-  it.each(cases)('%s', (_name, input, scan) => {
-    expect(bestMs(() => scan(input))).toBeLessThan(BUDGET_MS);
+  it.each(cases)('%s', (_name, input, scan, budget = BUDGET_MS) => {
+    expect(bestMs(() => scan(input), budget)).toBeLessThan(budget);
   });
 });
 
 /* #5765 — the same malformed packages through `parseEpub`, so the call into each scan
    stays pinned (the describe above times the scans, not the call sites). The budget is
-   wide on purpose (#5875): a healthy parse is 10-175 ms (5.8x or more under it), and each input is sized so
-   the pre-#5765 regex at that call site takes 2.6-8.4 s on the dev box. Raw-zip scans do not
-   depend on the extractor version, so one version is run. */
+   wide on purpose (#5875), and per case: each budget is 10x or more its healthy parse on
+   the dev box (a window like #5875's, about 7.3x slower, still passes), and the pre-#5765
+   regex at that call site takes 2.6-9.3 s, 2.6x or more over it. A healthy parse is
+   10-194 ms, so the two x40000 cases need 2.5 s and the cheap ones 0.3-0.5 s. Raw-zip scans
+   do not depend on the extractor version, so one version is run. */
 describe('parseEpub — a malformed package document stays linear in the raw-zip reader (#5765)', () => {
-  const BUDGET_MS = 1000;
   const doc =
     '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
   const OPF_HEAD =
@@ -919,14 +928,14 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
   const NO_META_OPF = `${OPF_HEAD}${OPF_TAIL}`;
   const NCX_HEAD =
     '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap><navPoint id="n1"><navLabel><text>One</text></navLabel><content src="c1.xhtml"/></navPoint>';
-  const cases: [string, { opfXml?: string; containerXml?: string; ncxXml?: string }][] = [
-    ['`<itemref` x20000 after the spine', { opfXml: OPF + '<itemref'.repeat(20000) }],
-    ['`<meta` x20000 after the package (readCalibreMeta)', { opfXml: OPF + '<meta'.repeat(20000) }],
-    ['`<spine` x40000 after a spine with no toc', { opfXml: OPF + '<spine'.repeat(40000) }],
-    ['`<navPoint` x20000 after the navMap', { opfXml: OPF, ncxXml: NCX_HEAD + '<navPoint'.repeat(20000) + '</navMap></ncx>' }],
-    ['`<item` x40000 after the package', { opfXml: OPF + '<item'.repeat(40000) }],
-    ['`<dc:title>` x50000 with no closer', { opfXml: NO_META_OPF + '<dc:title>'.repeat(50000) }],
-    ['`<dc:creator>` x40000 with no closer', { opfXml: NO_META_OPF + '<dc:creator>'.repeat(40000) }],
+  const cases: [string, { opfXml?: string; containerXml?: string; ncxXml?: string }, number][] = [
+    ['`<itemref` x20000 after the spine', { opfXml: OPF + '<itemref'.repeat(20000) }, 1500],
+    ['`<meta` x20000 after the package (readCalibreMeta)', { opfXml: OPF + '<meta'.repeat(20000) }, 1200],
+    ['`<spine` x40000 after a spine with no toc', { opfXml: OPF + '<spine'.repeat(40000) }, 2500],
+    ['`<navPoint` x20000 after the navMap', { opfXml: OPF, ncxXml: NCX_HEAD + '<navPoint'.repeat(20000) + '</navMap></ncx>' }, 500],
+    ['`<item` x40000 after the package', { opfXml: OPF + '<item'.repeat(40000) }, 2500],
+    ['`<dc:title>` x50000 with no closer', { opfXml: NO_META_OPF + '<dc:title>'.repeat(50000) }, 800],
+    ['`<dc:creator>` x40000 with no closer', { opfXml: NO_META_OPF + '<dc:creator>'.repeat(40000) }, 800],
     [
       '`<rootfile` x20000 in a comment of container.xml',
       {
@@ -936,15 +945,16 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
           '<rootfile'.repeat(20000) +
           ' --><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
       },
+      500,
     ],
   ];
-  it.each(cases)('%s', async (_name, opts) => {
+  it.each(cases)('%s', async (_name, opts, budget) => {
     const buf = await buildEpub([doc], opts);
     const t0 = performance.now();
     const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
     const ms = performance.now() - t0;
     expect(out.chapters.length).toBe(1);
-    expect(ms).toBeLessThan(BUDGET_MS);
+    expect(ms).toBeLessThan(budget);
   });
 });
 
