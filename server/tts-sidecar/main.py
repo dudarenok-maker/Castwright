@@ -1224,12 +1224,16 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 # Derivation:
 #   * The 12Hz codec emits 12.5 tokens per second: `decode_upsample_rate` is
 #     1920 samples per token at 24000 Hz, so one token = 80 ms.
-#   * Per item: seconds = 4.0 + 0.25 * len(text.strip()). 0.25 s/char is 4
-#     chars/s, 3.5x slower than the Node QA's 14 chars/s (`QA_CHARS_PER_SEC`)
-#     and 4-6x slower than the measured healthy 17-25 chars/s, so a normal line
-#     is never truncated (slow dramatic reads and long German compounds fit).
-#     Raw `len(text.strip())` (not speakable chars) matches the Node QA's
-#     `trimmedChars` and only ever makes the cap larger. The fixed 4.0 s covers
+#   * Per item: seconds = 4.0 + 0.25 * n_other + 0.5 * n_cjk over
+#     `text.strip()`. For Latin script 0.25 s/char is 4 chars/s, 3.5x slower
+#     than the Node QA's 14 chars/s (`QA_CHARS_PER_SEC`) and 4-6x slower than the
+#     measured healthy 17-25 chars/s, so a normal line is never truncated (slow
+#     dramatic reads and long German compounds fit). Those rates are Latin only:
+#     zh/ja are one syllable per character at ~3.5-5 syllables/s (0.2-0.29 s),
+#     so they get 0.5 s per CJK character (Han, kana, Hangul, CJK and
+#     full-width punctuation), >= 1.75x slower than a slow Mandarin read.
+#     Raw char counts (not speakable chars) match the Node QA's
+#     `trimmedChars` and only ever make the cap larger. The fixed 4.0 s covers
 #     the leading/trailing padding that inflates short lines and floors a
 #     one-word line ("Oh!" gets 4 s = 50 tokens).
 #   * The library takes ONE scalar and the batch decodes in lockstep, so no
@@ -1237,7 +1241,7 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     clamped to the library ceiling of 2048 tokens.
 #   * A take that ran to the cap is >= 4 + 0.25 L seconds against an expected
 #     L / 14: a ratio >= 56 / L + 3.5, always above the QA's `maxDurationRatio`
-#     2.5 and always >= 4 s (above `minRunawaySec` 3.0), so the Node
+#     2.5 (CJK only raises the ratio) and always >= 4 s (above `minRunawaySec` 3.0), so the Node
 #     `evaluateSegmentPcm` marks it suspect ("Suspiciously long ... possible
 #     runaway synthesis") with no new response field. The sidecar only adds a
 #     WARN line (`_qwen_cap_hits`).
@@ -1245,17 +1249,29 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 _QWEN_CODEC_TOKENS_PER_SEC = 12.5
 _QWEN_DECODE_FLOOR_SEC = 4.0
 _QWEN_DECODE_SEC_PER_CHAR = 0.25
+_QWEN_DECODE_SEC_PER_CJK_CHAR = 0.5
 _QWEN_DECODE_CEILING_TOKENS = 2048
 _QWEN_MS_PER_TOKEN = 80.0
+# Han, kana, Hangul, CJK symbols/punctuation and full-width forms.
+_QWEN_CJK_RE = re.compile(
+    "[　-ヿ㐀-䶿一-鿿가-힯豈-﫿＀-￯]"
+)
 
 
 def _qwen_max_new_tokens(texts: list[str]) -> int:
     """`max_new_tokens` for one 0.6B batch: the max over the items of
-    `ceil((4.0 + 0.25 * len(t.strip())) * 12.5)`, clamped to the library ceiling
-    (2048). An empty list returns the ceiling. Pure and GPU-free."""
+    `ceil((4.0 + 0.25 * n_other + 0.5 * n_cjk) * 12.5)` where `n_cjk` counts the
+    CJK characters of `t.strip()` and `n_other` the rest, clamped to the library
+    ceiling (2048). An empty list returns the ceiling. Pure and GPU-free."""
     cap = 0
     for t in texts:
-        seconds = _QWEN_DECODE_FLOOR_SEC + _QWEN_DECODE_SEC_PER_CHAR * len(t.strip())
+        s = t.strip()
+        n_cjk = len(_QWEN_CJK_RE.findall(s))
+        seconds = (
+            _QWEN_DECODE_FLOOR_SEC
+            + _QWEN_DECODE_SEC_PER_CHAR * (len(s) - n_cjk)
+            + _QWEN_DECODE_SEC_PER_CJK_CHAR * n_cjk
+        )
         cap = max(cap, math.ceil(seconds * _QWEN_CODEC_TOKENS_PER_SEC))
     if not texts:
         return _QWEN_DECODE_CEILING_TOKENS

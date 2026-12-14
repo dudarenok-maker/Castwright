@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -2093,6 +2094,22 @@ def test_qwen_max_new_tokens_pure_cases() -> None:
     # the batch scalar is the MAX over the items
     assert f(["x" * 20, "x" * 222]) == 744
     assert f([]) == 2048
+
+
+def test_qwen_max_new_tokens_cjk_margin() -> None:
+    """zh/ja read at ~3.5 syllables/s, one syllable per character, so CJK
+    characters get 0.5 s each (Latin stays 0.25 s). Pins the margin on a 200-char
+    Mandarin line: cap 104 s against ~56.4 s of read speech."""
+    f = main._qwen_max_new_tokens
+    zh = "你好，" * 66 + "你好"  # 200 chars: Han + full-width comma
+    assert len(zh) == 200
+    assert f([zh]) == math.ceil((4.0 + 0.5 * 200) * 12.5) == 1300
+    cap_sec = f([zh]) / 12.5
+    assert cap_sec >= 1.5 * (200 / 3.5)  # >= 1.5x slow Mandarin read time
+    assert f(["こんにちは、カタカナ。" * 10]) == math.ceil((4.0 + 0.5 * 110) * 12.5)
+    # Latin rate is unchanged, and a mixed line adds the two rates
+    assert f(["x" * 20]) == 113
+    assert f(["ab" + "你" * 10]) == math.ceil((4.0 + 0.25 * 2 + 0.5 * 10) * 12.5)
 
 
 def test_qwen_cap_hits_threshold() -> None:
