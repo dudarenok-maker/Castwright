@@ -1586,6 +1586,63 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
   });
 
+  /* `hero` has 12 lines in ch1 and 3 in ch2, so ch1 carries the anchors an in-book centroid needs. */
+  async function thinSecondChapterBook(): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-cas-'));
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    for (const { id, slug, lines } of [{ ...BOOK[0], lines: 12 }, { ...BOOK[1], lines: 3 }]) {
+      const rows = Array.from({ length: lines }, (_, i) => ({ characterId: 'hero', sentenceIds: [i], vec: vec(0.02 * i) }));
+      await writeEmbeddings(part(dir, `${slug}.embeddings.json`), rows, EMBEDDINGS_VERSION);
+      writeFileSync(
+        part(dir, `${slug}.segments.json`),
+        JSON.stringify({
+          chapterId: id,
+          segments: rows.map((r) => ({ characterId: 'hero', sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
+          characterSnapshots: { hero: { voiceEngine: 'qwen', resolvedVoiceName: 'qwen-hero' } },
+        }),
+      );
+      setTakeId(part(dir, `${slug}.embeddings.json`), TAKE_A);
+      setTakeId(part(dir, `${slug}.segments.json`), TAKE_A);
+    }
+    return dir;
+  }
+
+  it('an untouched book builds the in-book centroid from the chapter that is later refused (#5667)', async () => {
+    const dir = await thinSecondChapterBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const synth = vi.fn(async () => { throw new Error('sidecar unreachable'); });
+
+    await scoreBook(dir, BOOK, undefined, { __testSynthFn: synth });
+
+    expect(synth).not.toHaveBeenCalled();
+    expect((await readCentroids(dir))?.hero?.referenceKind).toBe('in-book');
+    expect(await charsOf(dir, 'ch2')).toEqual(['hero', 'hero', 'hero']);
+  });
+
+  it('a character whose anchors sat only in the refused chapter auditions instead of using an in-book centroid (#5667)', async () => {
+    const dir = await thinSecondChapterBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const synth = vi.fn(async () => { throw new Error('sidecar unreachable'); });
+    let calls = 0;
+
+    /* The prune runs before Phase 2, so ch1's 12 lines leave the anchor pool; the roster still
+       names `hero`, who is now too thin and goes to the audition. The queued re-run restores the result. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      __testSynthFn: synth,
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) setTakeId(part(dir, 'ch1.segments.json'), TAKE_C);
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    expect(synth).toHaveBeenCalled();
+    expect((await readPendingAttempts(dir))?.hero).toBe(1);
+    expect((await readCentroids(dir))?.hero).toBeUndefined();
+    expect(await verdictsOf(dir, 'ch2')).toBeNull();
+  });
+
   it('skips a chapter whose take changed between its embeddings and segments reads (ABA)', async () => {
     const dir = await newBook();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
