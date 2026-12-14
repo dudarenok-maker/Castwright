@@ -72,7 +72,7 @@ This is the durable regression plan for the whole #3456 lifecycle. It covers Pha
 31. **There is no `revision-op` lock.** Accept, Reject and restore-unrecorded hold `book-op` for their whole span; the order is `book-op` -> `book` -> `state-json` and `book-op` -> `revisions`, never nested.
 32. **A score pass reads each chapter's segments once**, and skips a chapter whose embeddings and segments carry different take ids.
 33. **`commitScoring` is the one writer of verdict rows and attempted markers.** Ids are minted in a pre-read span; each write is a short `book-op` span that lands only while the chapter's live segments still carry the scored id. A slug a take journal names is skipped.
-34. **A mid-pass take mismatch queues one re-run** of the mismatched chapters at the pass's own run key. That re-run asks for no further one unless a new trigger merged into it, and first-phase skips and journal skips never re-arm.
+34. **A mid-pass take mismatch queues one re-run** of the mismatched chapters at the pass's own run key. That re-run asks for no further one unless a new trigger merged into it, and first-phase skips and journal skips never re-arm. A chapter that mismatched is also dropped from the rest of that pass: `scoreBook` removes its slug from the pass's `chapterData`, so later characters' commits neither score nor write it, and the guard line `[take] <slug>: the take changed while it was being scored; nothing written` is logged once per slug per pass, while `casMismatchedSlugs` still reports it for the one queued re-run (#5667). Pinned by `logs and refuses a mismatched chapter once across several characters` and `omits a slug from later commits once its take changed between commits` in `aggregate.test.ts`.
 
 ## Invariants to preserve (Phase 4: exclude, restructure, export fence)
 
@@ -132,7 +132,7 @@ All paths are under `server/src/` unless they say otherwise, and each exists in 
 | 31 | `book-op` in place of `revision-op` | `routes/book-op.single-book-routes.test.ts`, `routes/revision-ops.test.ts`, `routes/chapter-audio.test.ts` |
 | 32 | one segments read and the take-id check | `audio/render-integrity/aggregate.test.ts`, `audio/segments-io.test.ts` |
 | 33 | `commitScoring` and the pre-read span | `workspace/chapter-take.scoring.test.ts`, `audio/render-integrity/aggregate.test.ts`, `routes/generation.scoring.test.ts` |
-| 34 | the re-run and its bound | `routes/generation.scoring.test.ts` |
+| 34 | the re-run and its bound | `routes/generation.scoring.test.ts`, `audio/render-integrity/aggregate.test.ts` |
 | 35 | `dropAllTakes` and its replay | `workspace/chapter-take.drop.test.ts`, `workspace/chapter-take.drop-replay.test.ts`, `routes/book-state.test.ts` |
 | 36 | the bundle overwrite supersedes a drop | `import/scan-import-folder.take-replace.test.ts`, `workspace/chapter-take.step0.test.ts` |
 | 37 | the chapter-start skip | `routes/generation.chapter-start.test.ts` |
