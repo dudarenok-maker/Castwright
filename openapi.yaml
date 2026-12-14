@@ -8055,11 +8055,14 @@ components:
             Stable machine-readable warning code.
             `analyzer-reasoning-overflow-nonstory` — emitted when front-matter
             detection fell back for the whole run because the model's reasoning
-            overflowed. `context-window-too-small` — emitted once per local
-            model per run when the model's served context window cannot hold
-            the stage-1 analysis prompt, or can hold it only with the running
-            character roster and the series prior trimmed (the message says
-            which); the run proceeds anyway. Replayed once
+            overflowed. `context-window-too-small` — emitted once per model per
+            run when a local model's served context window cannot hold the
+            stage-1 analysis prompt or can hold it only with the running
+            character roster and the series prior trimmed, and when a cloud
+            model with a low per-minute token limit (for example a Gemma model
+            at 16000 tokens a minute) has its running roster and series prior
+            trimmed to fit that limit (the message says which); the run
+            proceeds anyway. Replayed once
             per code on reconnect.
           enum: [analyzer-reasoning-overflow-nonstory, context-window-too-small]
         message:
