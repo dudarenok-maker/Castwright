@@ -1,4 +1,4 @@
-import rateLimit, { ipKeyGenerator, type Options } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator, type Options } from 'express-rate-limit';
 import type { Request } from '../http.js';
 import { clientAddress } from '../proxy-protocol.js';
 
