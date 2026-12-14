@@ -1070,18 +1070,24 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
   const manifest: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' } };
   for (let i = 0; i < N; i++) manifest[`i${i}`] = { id: `i${i}`, href: `OEBPS/img/p ${i}.png` };
   for (let i = 0; i < N; i++) manifest[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
-  const book = Object.create(EPub.prototype) as EPub;
-  Object.assign(book, { manifest, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
-  // untimed warm-up of the rewrite path (#5875)
+  /* The lookup maps are cached per manifest object, so a book over a fresh copy of the
+     manifest builds them on its first rewrite, as the first chapter of an import does. */
+  const bookOver = (m: typeof manifest) => {
+    const b = Object.create(EPub.prototype) as EPub;
+    Object.assign(b, { manifest: { ...m }, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
+    return b;
+  };
+  // untimed warm-up of the rewrite path on a throwaway copy, so `bookOver` stays cold (#5875)
   beforeAll(() => {
-    epubChapterHtml(book, 'c1', '<img src="img/p 0.png"/>');
+    const warm = bookOver(manifest);
+    epubChapterHtml(warm, 'c1', '<img src="img/p 0.png"/><a href="d0.xhtml">x</a>');
   });
 
   it('rewrites 4000 images against a manifest of 4000', async () => {
     const raw = Array.from({ length: N }, (_, i) => `<img src="img/p ${N - 1 - i}.png"/>`).join('');
     let out = '';
     const ms = await bestMs(() => {
-      out = epubChapterHtml(book, 'c1', raw);
+      out = epubChapterHtml(bookOver(manifest), 'c1', raw);
     });
     expect(out.startsWith(`<img src="/images/OEBPS/img/p%20${N - 1}.png"/>`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
@@ -1092,11 +1098,10 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
   it('rewrites 1000 chapters against one manifest of 2000 without rebuilding the lookup', async () => {
     const big: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' }, o: { id: 'o', href: 'OEBPS/img/orn.png' } };
     for (let i = 0; i < 2000; i++) big[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
-    const many = Object.create(EPub.prototype) as EPub;
-    Object.assign(many, { manifest: big, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
     const raw = '<img src="img/orn.png"/><a href="d1999.xhtml">x</a>';
     let out = '';
     const ms = await bestMs(() => {
+      const many = bookOver(big);
       for (let c = 0; c < 1000; c++) out = epubChapterHtml(many, 'c1', raw);
     });
     expect(out).toBe('<img src="/images/OEBPS/img/orn.png"/><a href="/links/d1999/OEBPS/d1999.xhtml">x</a>');
@@ -1107,7 +1112,7 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
     const raw = Array.from({ length: N }, (_, i) => `<a href="d${N - 1 - i}.xhtml#f">x</a>`).join('');
     let out = '';
     const ms = await bestMs(() => {
-      out = epubChapterHtml(book, 'c1', raw);
+      out = epubChapterHtml(bookOver(manifest), 'c1', raw);
     });
     expect(out.startsWith(`<a href="/links/d${N - 1}/OEBPS/d${N - 1}.xhtml#f">`)).toBe(true);
     expect(ms).toBeLessThan(BUDGET_MS);
