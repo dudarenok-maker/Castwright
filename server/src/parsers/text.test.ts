@@ -1,6 +1,6 @@
 // Pairs with docs/features/archive/02-upload-paste-or-file.md (plain text + Markdown layer).
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { parseText as parseTextAt, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 
@@ -500,24 +500,39 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
   };
 
   // none of these is a series, and the oracle itself is quadratic on them
+  // #5875: an untimed warm-up, so the first timed row is not the cold first call of the file
+  beforeAll(() => {
+    parseSeriesFromTitle('Warm Up (Series Book 1)');
+    parseSeriesFromTitle('A( b');
+  });
+
+  // best of 3: a stalled first run cannot flip a linear pass; a quadratic one takes seconds every time (#5875)
+  const bestMs = (run: () => unknown): number => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      run();
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best;
+  };
+
   it.each([
     ['`(` x20000', 'A' + '('.repeat(20000)],
     ['`( ` x20000', 'A' + '( '.repeat(20000)],
     ['`(x #` x10000', 'A' + '(x #'.repeat(10000)],
     ['an opener and 40000 spaces', 'A(' + ' '.repeat(40000) + 'B'],
   ])('answers %s in linear time', (_n, s) => {
-    const t0 = performance.now();
     const out = parseSeriesFromTitle(s);
-    const ms = performance.now() - t0;
+    const ms = bestMs(() => parseSeriesFromTitle(s));
     expect(out).toEqual({ title: s.trim(), series: null, seriesPosition: null });
     expect(ms).toBeLessThan(200);
   });
 
   it('keeps the series of a long title that ends in one', () => {
     const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
-    const t0 = performance.now();
     const out = parseSeriesFromTitle(s);
-    expect(performance.now() - t0).toBeLessThan(200);
+    expect(bestMs(() => parseSeriesFromTitle(s))).toBeLessThan(200);
     expect(out.seriesPosition).toBe(3);
     expect(out.series!.endsWith('The Hollow Tide')).toBe(true);
   });
