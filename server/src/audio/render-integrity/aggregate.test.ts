@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -1509,6 +1509,9 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
 
   const verdictsOf = (dir: string, slug: string) => readVerdicts(part(dir, `${slug}.render-integrity.json`));
 
+  /* A failed assertion skips a test's inline restore; the count assertions below need a fresh spy. */
+  afterEach(() => vi.restoreAllMocks());
+
   it("does not write a chapter a splice replaced mid-pass, writes the others and reports it", async () => {
     const dir = await newBook();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1541,7 +1544,6 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
     expect(await verdictsOf(dir, 'ch1')).toBeNull();
     expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'villain']);
-    vi.restoreAllMocks();
   });
 
   it('omits a slug from later commits once its take changed between commits (#5667)', async () => {
@@ -1564,7 +1566,6 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
     expect([...new Set(await charsOf(dir, 'ch1'))]).toHaveLength(1);
     expect([...new Set(await charsOf(dir, 'ch2'))].sort()).toEqual(['hero', 'sidekick', 'villain']);
-    vi.restoreAllMocks();
   });
 
   it('logs once when the attempted-marker span is the one that refused the chapter (#5667)', async () => {
@@ -1583,7 +1584,6 @@ describe('scoreBook commits its writes against the live take id (#4321 step 12)'
 
     expect(guardCalls(warn, 'ch1')).toHaveLength(1);
     expect(result.casMismatchedSlugs).toEqual(['ch1']);
-    vi.restoreAllMocks();
   });
 
   it('skips a chapter whose take changed between its embeddings and segments reads (ABA)', async () => {
