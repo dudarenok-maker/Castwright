@@ -17,6 +17,7 @@ import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { assertPlansUnderstood, assertTorchPinsPresent, loadCandidatePlanner, readTorchPinSpecs, type CandidatePlanner } from './candidate-planner.js';
 import {
   classifyVenvState,
   readStamp,
@@ -24,12 +25,6 @@ import {
   overlayFileForProfile,
   type VenvStamp,
 } from '../../tts-sidecar/scripts/venv-migration.mjs';
-// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { resolveInstallProfile } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
-// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { planTorchPreinstall } from '../../tts-sidecar/scripts/install-torch.mjs';
-// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 export interface ApplyContext {
   installRoot: string;
@@ -50,6 +45,8 @@ export interface ApplySteps {
   extract: (zipPath: string, releaseDir: string, topDir: string) => Promise<void>;
   /** npm ci in the release root + server/. */
   npmCi: (releaseDir: string) => Promise<void>;
+  /** Load the candidate release's install planner from its extracted tree; throws if it cannot. */
+  loadPlanner: (releaseDir: string) => Promise<void>;
   /** pip install -r requirements.txt into the shared venv. */
   pipInstall: (releaseDir: string) => Promise<void>;
   /** The shared venv's recorded requirements hash (null if never installed). */
@@ -69,6 +66,7 @@ export interface ApplySteps {
 export type ApplyPhase =
   | 'extract'
   | 'npm-ci'
+  | 'load-planner'
   | 'needs-reinstall'
   | 'pip-install'
   | 'flip'
@@ -102,6 +100,8 @@ const NEEDS_REINSTALL_MESSAGE =
 const STEP_FAILURE_LAN: Partial<Record<ApplyPhase, string>> = {
   'npm-ci': 'The dependency install step (npm) failed. See the server log for details.',
   'pip-install': 'The dependency install step (pip) failed. See the server log for details.',
+  // A dynamic-import failure embeds the absolute candidate path / file:// URL.
+  'load-planner': "The new version's install recipe could not be loaded. See the server log for details.",
 };
 
 /* Fail closed: a phase with no entry above (a step added later) gets this fixed
@@ -152,6 +152,14 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     phase = 'npm-ci';
     log('[upgrade] npm ci (root + server)');
     await steps.npmCi(releaseDir);
+
+    // The install recipe (profile, and in later steps the torch/ORT planners) comes from
+    // the CANDIDATE release, so its index URLs and constants match its pins. Fail loudly
+    // here; never fall back to the running release's recipe.
+    phase = 'load-planner';
+    log("[upgrade] loading the candidate's install planner");
+    await steps.loadPlanner(releaseDir);
+    phase = 'npm-ci';
 
     // Detect-and-reinstall guard (R2): compare the SHARED venv's stamp against
     // the CANDIDATE release's declared requirements (read from the extracted
@@ -333,8 +341,6 @@ export function createApplySteps(
   const runFn =
     deps.run ??
     refuseUnderVitest(run, 'createApplySteps: real spawn refused under vitest (#3712); inject deps.run');
-  const markerDel = deps.markerDel ?? applyOrtMarkerDelete;
-  const markerWrite = deps.markerWrite ?? applyOrtMarkerWrite;
   const npm = isWin() ? 'npm.cmd' : 'npm';
   const reqHashFile = join(opts.venvDir, '.req-hash');
   const venvPython = isWin()
@@ -345,10 +351,15 @@ export function createApplySteps(
   // the resolveRequired + pipInstall steps. Carry-forward (the shared venv's
   // stamped profile) beats detection so an existing install is never force-
   // migrated; an explicit ACCELERATOR override switches it (→ needs-reinstall).
+  let planner: CandidatePlanner | undefined;
   let cachedProfile: string | undefined;
+  const loaded = (): CandidatePlanner => {
+    if (!planner) throw new Error('install planner not loaded');
+    return planner;
+  };
   const effectiveProfile = (): string => {
     if (cachedProfile === undefined) {
-      const resolved: string = resolveInstallProfile({
+      const resolved: string = loaded().resolveInstallProfile({
         envOverride: process.env.ACCELERATOR ?? null,
         stampProfile: readStamp(opts.venvDir)?.profile ?? null,
         platform: process.platform,
@@ -366,10 +377,30 @@ export function createApplySteps(
       await runFn(npm, ['ci', '--include=dev'], releaseDir);
       await runFn(npm, ['ci', '--include=dev'], join(releaseDir, 'server'));
     },
+    loadPlanner: async (releaseDir) => {
+      planner = await loadCandidatePlanner(releaseDir);
+      cachedProfile = undefined; // a retry with another candidate must not reuse the old memo
+      try {
+        // This (older) release acts on the candidate's plans, so refuse an action it cannot
+        // act on HERE, before any pip call, instead of silently skipping the step in pipInstall.
+        const profile = effectiveProfile();
+        assertPlansUnderstood(planner, profile, process.platform);
+        assertTorchPinsPresent(
+          planner,
+          profile,
+          process.platform,
+          join(releaseDir, 'server', 'tts-sidecar', 'requirements', overlayFileForProfile(profile)),
+        );
+      } catch (err) {
+        planner = undefined;
+        cachedProfile = undefined;
+        throw err;
+      }
+    },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch
-    // constants - index URLs, wheel URLs - are the RUNNING release's, statically
-    // imported above; #5793 follow-up): torch pre-install
+    // constants - index URLs, wheel URLs, ORT markers - are the CANDIDATE release's,
+    // loaded by loadPlanner after its npm ci; #5809): torch pre-install
     // (amd: ROCm wheels; nvidia: the overlay's torch pins from the cu128 index,
     // mirroring bootstrap-venv.mjs) → the profile's requirements overlay →
     // onnxruntime swap (nvidia / amd-win). cpu/apple is just the overlay.
@@ -387,6 +418,11 @@ export function createApplySteps(
       // sentence. The hold is released on success and failure.
       return (deps.holdSidecar ?? holdForPipDefault)(async () => {
         const profile = effectiveProfile();
+        const { planOrtSwap, planTorchPreinstall } = loaded();
+        // Resolved at call time: createApplySteps runs before loadPlanner, so the
+        // defaults cannot name a function at construction. Injected seams still win.
+        const markerDel = deps.markerDel ?? loaded().applyOrtMarkerDelete;
+        const markerWrite = deps.markerWrite ?? loaded().applyOrtMarkerWrite;
         const sidecar = join(releaseDir, 'server', 'tts-sidecar');
         const plan = planOrtSwap(profile, process.platform);
         // Delete FIRST, before the first pip call: a stale marker present when the
@@ -396,19 +432,15 @@ export function createApplySteps(
 
         const torch = planTorchPreinstall(profile, process.platform);
         if (torch.action === 'install') {
-          await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
+          await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...(torch.wheels as string[])], releaseDir);
         }
         if (torch.action === 'install-index') {
           // PyPI's default torch is CPU-only on Windows; pre-install the overlay's
           // torch/torchaudio pins from the CUDA index so the overlay's `torch==X`
           // is already satisfied by the +cu128 build (same as bootstrap-venv.mjs).
-          const specs = readFileSync(join(sidecar, 'requirements', overlayFileForProfile(profile)), 'utf8')
-            .split('\n')
-            .map((l) => l.trim())
-            .filter((l) => /^(torch|torchaudio)==/.test(l));
-          if (specs.length > 0) {
-            await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url], releaseDir);
-          }
+          // loadPlanner already refused an overlay with no top-level pins (assertTorchPinsPresent).
+          const specs = readTorchPinSpecs(join(sidecar, 'requirements', overlayFileForProfile(profile)));
+          await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url as string], releaseDir);
         }
         await runFn(
           venvPython,
@@ -427,7 +459,7 @@ export function createApplySteps(
             // Past the plain uninstall the shared venv may hold no ORT at all and
             // the OLD release keeps running on it: best-effort reinstall the GPU
             // wheel, then surface the ORIGINAL failure.
-            for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
+            for (const fix of loaded().ortRepairSteps(plan, stepIndex)) {
               try {
                 await runFn(venvPython, ['-m', 'pip', ...fix], releaseDir);
               } catch (repairErr) {
