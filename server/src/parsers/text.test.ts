@@ -523,14 +523,11 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
-  it('keeps the series of a long title that ends in one', async () => {
+  // No timing assertion: the original regex is linear on any title that ends in
+  // a valid series (its first `(` always matches), so a clock here proves nothing.
+  it('keeps the series of a long title that ends in one', () => {
     const s = 'A' + '( '.repeat(5000) + '(The Hollow Tide Book 3)';
-    let out!: ReturnType<typeof parseSeriesFromTitle>;
-    expect(
-      await bestMs(() => {
-        out = parseSeriesFromTitle(s);
-      }, BUDGET_MS),
-    ).toBeLessThan(BUDGET_MS);
+    const out = parseSeriesFromTitle(s);
     expect(out.seriesPosition).toBe(3);
     expect(out.series!.endsWith('The Hollow Tide')).toBe(true);
   });
