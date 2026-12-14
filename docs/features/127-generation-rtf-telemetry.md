@@ -160,6 +160,11 @@ written only at chapter completion) looked stalled when it was fine.
 - Pytest sidecar (`…::test_route_header_carries_batch_perf`) — the
   `/synthesize-batch` frame header carries `genMs`/`audioMs` (additive to
   `sampleRate`/`lengths`).
+- Pytest sidecar (`…::test_batch_log_carries_the_in_forward_peak`, `…::test_failed_batch_log_carries_the_in_forward_peak`,
+  `…::test_batch_off_cuda_peak_is_na_and_starts_no_thread`, `…::test_vram_peak_sampler_reports_in_loop_max`,
+  `…::test_synthesize_batch_start_line_content`, `…::test_synthesize_batch_start_line_is_written_before_the_forward`) — #5874: the done and failed lines trail
+  `vram_peak_alloc_mb=` / `vram_peak_reserved_mb=` (`n/a` and no sampler thread off CUDA), the sampler keeps the in-loop max and counts the final reading,
+  and a `qwen batch synth start:` line is written before the forward.
 - Vitest server (`server/src/tts/generation-stats.test.ts`) — per-chapter rolling
   maths + window reset + idle shape, AND the live-batch window (single-batch rtf,
   multi-batch aggregate + latest, idle past `BATCH_IDLE_MS`, independence from the
@@ -216,7 +221,7 @@ crashing.
    audio=…s synth=…s rtf=… (…x realtime); run: … ch, rtf=…, … ch/hr`.
 2. **`tail -f logs/tts.err.log`** during a batched chapter → `qwen batch synth:
    items=8 voices=… … rtf=…` lines (the ~1 target), distinct from the slow
-   `qwen synth:` audition lines.
+   `qwen synth:` audition lines. The same tail also shows, per batch, a `qwen batch synth start:` line before it and `vram_peak_alloc_mb=` / `vram_peak_reserved_mb=` trailing the done line (#5874).
 3. **Frontend, top bar** → while a book renders, the Admin pill shows
    `Admin 1.1` (the LIVE per-batch RTF, magenta) updating every ~batch; once a
    chapter completes and no batch is mid-flight it shows the per-chapter figure;
