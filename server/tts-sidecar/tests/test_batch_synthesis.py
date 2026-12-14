@@ -2096,6 +2096,19 @@ def test_qwen_max_new_tokens_pure_cases() -> None:
     assert f([]) == 2048
 
 
+def test_qwen_max_new_tokens_hard_limit_boundary() -> None:
+    """2048 tokens (163.84 s) is a deliberate new hard limit, not the model
+    default (8192): it first binds at 640 Latin / 320 CJK chars (#5578)."""
+    f = main._qwen_max_new_tokens
+    assert main._QWEN_DECODE_CEILING_TOKENS == 2048
+    assert 2048 / main._QWEN_CODEC_TOKENS_PER_SEC == 163.84
+    assert f(["x" * 639]) == 2047  # last unclamped Latin line
+    assert f(["x" * 640]) == 2048  # first clamped Latin line
+    assert f(["你" * 319]) == 2044
+    assert f(["你" * 320]) == 2048
+    assert f(["x" * 8000]) == 2048  # sidecar MAX_TEXT_LENGTH: cut, not 8192
+
+
 def test_qwen_max_new_tokens_cjk_margin() -> None:
     """zh/ja read at ~3.5 syllables/s, one syllable per character, so CJK
     characters get 0.5 s each (Latin stays 0.25 s). Pins the margin on a 200-char

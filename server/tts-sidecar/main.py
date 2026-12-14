@@ -1216,8 +1216,9 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 # --- Qwen 0.6B batch decode cap (#5578) ---
 # The A144 run showed a runaway decode: a batch of 2-3 near-silent re-record
 # lines never emitted end-of-sequence, so the batch (which decodes in lockstep)
-# ran to qwen_tts's default `max_new_tokens=2048` (164 s of audio), growing the
-# KV cache until reserved VRAM hit the restart limit after 21-25 minutes. The
+# ran to the cached model's generation_config `max_new_tokens=8192` (655 s of
+# audio), growing the KV cache until reserved VRAM hit the restart limit after
+# 21-25 minutes (qwen_tts only falls back to 2048 when that file has no value). The
 # owner decided (2026-12-14) to cap the decode with `max_new_tokens` scaled to
 # the input text, so a runaway ends as a short, flagged take.
 #
@@ -1238,7 +1239,11 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     one-word line ("Oh!" gets 4 s = 50 tokens).
 #   * The library takes ONE scalar and the batch decodes in lockstep, so no
 #     per-item cap is expressible: the batch cap is the MAX over its items,
-#     clamped to the library ceiling of 2048 tokens.
+#     clamped to a deliberate hard limit of 2048 tokens (163.84 s of audio). It
+#     is a NEW limit, not a library ceiling (the model default is 8192): it only
+#     binds on lines of >= 640 Latin chars (>= 320 CJK chars), where it sits
+#     below the derivation's own rate, a take that long being a runaway, not a
+#     read. The sidecar's `MAX_TEXT_LENGTH` is larger, so such a line is cut.
 #   * A take that ran to the cap is >= 4 + 0.25 L seconds against an expected
 #     L / 14: a ratio >= 56 / L + 3.5, always above the QA's `maxDurationRatio`
 #     2.5 (CJK only raises the ratio) and always >= 4 s (above `minRunawaySec` 3.0), so the Node
@@ -1261,8 +1266,9 @@ _QWEN_CJK_RE = re.compile(
 def _qwen_max_new_tokens(texts: list[str]) -> int:
     """`max_new_tokens` for one 0.6B batch: the max over the items of
     `ceil((4.0 + 0.25 * n_other + 0.5 * n_cjk) * 12.5)` where `n_cjk` counts the
-    CJK characters of `t.strip()` and `n_other` the rest, clamped to the library
-    ceiling (2048). An empty list returns the ceiling. Pure and GPU-free."""
+    CJK characters of `t.strip()` and `n_other` the rest, clamped to the hard
+    limit (2048 tokens = 163.84 s). An empty list returns the limit. Pure and
+    GPU-free."""
     cap = 0
     for t in texts:
         s = t.strip()
