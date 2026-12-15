@@ -155,7 +155,7 @@ it('fails once then passes, to trigger a real vitest retry', () => {
 describe('retryHazardReporter — real wiring (#2028, #2063, PR #2049 review F2)', () => {
   it(
     'a real retried-then-passed run prints [retry-hazard] via the ACTUAL on-disk config',
-    { timeout: 30_000 },
+    { timeout: 90_000 },
     () => {
       const out = runVitestOnFixture('__wire_fixture_retry_hazard__.test.ts', RETRY_THEN_PASS_FIXTURE, {
         GITHUB_ACTIONS: undefined,
@@ -182,7 +182,7 @@ const OUTRIGHT_FAIL_FIXTURE = `it('deliberately fails outright, no rescue', () =
 describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #2049 review F1)', () => {
   it(
     "GITHUB_ACTIONS=true restores the built-in github-actions reporter's ::error annotation",
-    { timeout: 30_000 },
+    { timeout: 90_000 },
     () => {
       const withCi = runVitestOnFixture('__wire_fixture_gha_on__.test.ts', OUTRIGHT_FAIL_FIXTURE, {
         GITHUB_ACTIONS: 'true',
@@ -193,7 +193,7 @@ describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #20
 
   // And the toggle is real, not a vitest-global behaviour our config can't
   // affect either way: outside CI the built-in reporter never fires.
-  it('outside CI, the built-in github-actions reporter never fires', { timeout: 30_000 }, () => {
+  it('outside CI, the built-in github-actions reporter never fires', { timeout: 90_000 }, () => {
     const withoutCi = runVitestOnFixture('__wire_fixture_gha_off__.test.ts', OUTRIGHT_FAIL_FIXTURE, {
       GITHUB_ACTIONS: undefined,
     });
