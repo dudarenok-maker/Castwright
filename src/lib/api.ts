@@ -3059,18 +3059,26 @@ async function mockRemoveCover(_bookId: string): Promise<void> {
   await wait(40);
 }
 
-async function mockUploadCover(
-  _bookId: string,
+export async function mockUploadCover(
+  bookId: string,
   file: File,
 ): Promise<{ coverImageUrl: string; originalFilename: string | null }> {
   await wait(120);
-  // Mock returns a transient blob URL so the picker repaints immediately.
-  // No server round-trip — the blob lives for the session only.
-  const url =
-    typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-      ? URL.createObjectURL(file)
-      : MOCK_COVER_CANDIDATES[0].coverUrl;
-  return { coverImageUrl: url, originalFilename: file.name };
+  // #5968 — return the server-shaped cover path (safeImageSrc rejects blob: URLs).
+  // The Vite dev server's mock-cover middleware (src/mocks/vite-mock-cover-plugin.ts)
+  // keeps the bytes and serves them at that path; if the PUT fails the <img>
+  // errors and the title fallback shows, as for any cover that fails to load.
+  const id = encodeURIComponent(bookId);
+  try {
+    await fetch(`/__mock/cover/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+  } catch {
+    /* no dev server behind us (unit tests) — the path simply won't resolve */
+  }
+  return { coverImageUrl: `/api/books/${id}/cover`, originalFilename: file.name };
 }
 
 async function mockPatchCoverFraming(

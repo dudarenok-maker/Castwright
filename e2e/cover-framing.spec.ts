@@ -56,6 +56,14 @@ test.describe('cover framing + local-disk upload (plan 40)', () => {
     await expect(page.getByTestId('frame-zoom')).toBeVisible();
     await expect(page.getByTestId('tab-frame')).toHaveAttribute('aria-selected', 'true');
 
+    /* #5968 — the mock upload returns a server-style path the Vite dev
+       middleware serves, so the preview must actually decode the image. */
+    const preview = page.getByTestId('frame-preview').locator('img');
+    await expect(preview).toHaveAttribute('src', /\/api\/books\/[^/]+\/cover/);
+    await expect
+      .poll(() => preview.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+
     /* Frame zoom slider is interactive. Move to 1.5×; we don't assert
        framing persists here (mocks make that a no-op) — that lives in
        the unit tests. The interaction proves the slider is wired. */
