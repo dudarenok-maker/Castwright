@@ -118,7 +118,7 @@ function collectSourceFiles(dir: string, out: string[] = []): string[] {
     `onRefetch(`), tolerant of whitespace on either side of the paren —
     immediately followed by a string/template-literal quote that opens on
     an optional leading slash then the literal text `api/`. */
-const DIRECT_API_FETCH_RE = /(?<![\w$])fetch\s*\(\s*['"`]\/?api\//g;
+const DIRECT_API_FETCH_RE = /(?<![\w$])fetch\s*\(\s*[\u0027\u0022\u0060]\/?api\//g;
 
 function lineOf(content: string, index: number): number {
   let line = 1;
