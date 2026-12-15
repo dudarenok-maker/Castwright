@@ -40,7 +40,12 @@ vi.mock('../lib/api', () => ({
 }));
 
 const TWO_CANDIDATES: CoverCandidate[] = [
-  { id: 'openlibrary:11', source: 'openlibrary', coverUrl: 'https://covers/11-L.jpg', edition: 'Alpha · 2020' },
+  {
+    id: 'openlibrary:11',
+    source: 'openlibrary',
+    coverUrl: 'https://covers/11-L.jpg',
+    edition: 'Alpha · 2020',
+  },
   { id: 'apple:22', source: 'apple', coverUrl: 'https://covers/22-L.jpg', edition: 'Beta · 2021' },
 ];
 
