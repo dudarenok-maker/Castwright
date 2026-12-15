@@ -32,16 +32,14 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     const { api } = await import('./api');
 
     const otherChapter = await api.getChapterAudio({ bookId: 'hollow-tide-2', chapterId: 4 });
-    expect(otherChapter.segments!.filter((s) => s.suspect).map((s) => s.characterId)).toEqual([
-      'halloran',
-      'narrator',
-    ]);
+    expect(
+      otherChapter.segments!.filter((s) => s.suspect).map((s) => s.characterId),
+    ).toEqual(['halloran', 'narrator']);
 
     const otherBook = await api.getChapterAudio({ bookId: 'coalfall-commission', chapterId: 3 });
-    expect(otherBook.segments!.filter((s) => s.suspect).map((s) => s.characterId)).toEqual([
-      'halloran',
-      'narrator',
-    ]);
+    expect(
+      otherBook.segments!.filter((s) => s.suspect).map((s) => s.characterId),
+    ).toEqual(['halloran', 'narrator']);
   });
 
   it('mockGetChapterAudio: the override never fires outside DEMO_CAPTURE', async () => {
@@ -51,10 +49,9 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     const { api } = await import('./api');
 
     const audio = await api.getChapterAudio({ bookId: 'hollow-tide-2', chapterId: 7 });
-    expect(audio.segments!.filter((s) => s.suspect).map((s) => s.characterId)).toEqual([
-      'halloran',
-      'narrator',
-    ]);
+    expect(
+      audio.segments!.filter((s) => s.suspect).map((s) => s.characterId),
+    ).toEqual(['halloran', 'narrator']);
   });
 
   it('mockGetChapterAudio: the override ignores a passed duration:"00:00" (the mini-player Preview bug)', async () => {
