@@ -72,6 +72,23 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     expect(audio.segments!.filter((s) => s.suspect)).toHaveLength(2);
   });
 
+  it('mockGetChapterAudio: the flagged demo chapter serves audio long enough for the generate-view auto-seek (#5962)', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_USE_MOCKS', 'true');
+    vi.stubEnv('VITE_DEMO_CAPTURE', '1');
+    const { api } = await import('./api');
+
+    // The mini-player seeks to the first issue's seekSec (198 s) on load; the
+    // 1 s stub-b.mp3 can't be seeked that far, so the element errors with
+    // "Audio failed to load.". The flagged chapter must get the 600 s stub.
+    const flagged = await api.getChapterAudio({ bookId: 'hollow-tide-2', chapterId: 7 });
+    expect(flagged.url).toContain('stub-silence-600s.mp3');
+
+    // Every other chapter keeps the short stub — no 600 KB fetch per preview.
+    const other = await api.getChapterAudio({ bookId: 'hollow-tide-2', chapterId: 4 });
+    expect(other.url).toContain('stub-b.mp3');
+  });
+
   it('mockPollRevisions: hollow-tide-2 gets HOLLOW_TIDE_DRIFT_EVENTS and pending: [] under DEMO_CAPTURE', async () => {
     vi.resetModules();
     vi.stubEnv('VITE_USE_MOCKS', 'true');

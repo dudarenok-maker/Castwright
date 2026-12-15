@@ -140,6 +140,7 @@ import { makeSecureUuid, makeSecureRandom } from './secure-random';
    tone. Audibly distinct so a/b in mock mode tells a real story. */
 import stubAudioA from '../mocks/audio/stub-a.mp3?url';
 import stubAudioB from '../mocks/audio/stub-b.mp3?url';
+import stubAudioFlagged from '../mocks/audio/stub-silence-600s.mp3?url';
 import { buildInfo } from './build-info';
 import { firstVersionIn } from './release-notes';
 /* #3713 — every real call goes through `repairFetch`: the page-load repair epoch on each write, and a full
@@ -2174,7 +2175,16 @@ async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): 
      function's already-correct non-adjacent spacing rather than reinventing
      timings (spec's adversarial review round 2 flagged that risk explicitly). */
   return {
-    url: mockAudioExt(bookId) === 'm4a' ? `/mock-audio/${bookId}/${chapterId}/audio.m4a` : stubAudioB,
+    /* #5962 — the generate-view Preview auto-seeks to the first issue
+       (198 s here); the 1 s stub-b.mp3 can't be seeked that far and the
+       element errors ("Audio failed to load."). The flagged chapter gets a
+       silent stub as long as its forced totalSec. */
+    url:
+      mockAudioExt(bookId) === 'm4a'
+        ? `/mock-audio/${bookId}/${chapterId}/audio.m4a`
+        : isFlaggedDemoChapter
+          ? stubAudioFlagged
+          : stubAudioB,
     durationSec: totalSec,
     peaks,
     sampleRate: 44100,
