@@ -17,6 +17,13 @@ export function stripThink(raw: string): { text: string; unterminated: boolean }
   return { text: raw, unterminated: false };
 }
 
+/** True when the whole text, trimmed, is a reasoning-control token (`/no_think` or `/think`, any case).
+    #5940: the Qwen3 chat template appends ` /no_think` to the last user message when `think` is false;
+    in sentence mode that message is the chapter text, so the model can emit the token as a sentence. */
+export function isReasoningControlToken(text: string): boolean {
+  return /^\s*\/(no_)?think\s*$/i.test(text);
+}
+
 /** The candidate strings parseAndValidate tries to JSON.parse, in its order (see its comment):
     fence strip, trailing-prose trim, structural-punctuation repair, the quote walker, and the
     combinations. Exported so the Test action's marker probe (#3084 P7, `classifyMarkerProbe`)

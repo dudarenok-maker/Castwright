@@ -14,6 +14,7 @@ import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
+import { isReasoningControlToken } from '../analyzer/runner/parse.js';
 import {
   resetAnalyzerConcurrencyPeak,
   getAnalyzerConcurrencyStats,
@@ -4106,6 +4107,9 @@ export async function attributeChapterStage2(opts: {
     );
     throw new UngroundedAttributionError({ id: opts.chapter.id, title: opts.chapter.title });
   }
+  /* #5940 — the Qwen3 template appends ` /no_think` to the user turn when `think` is false, and in
+     sentence mode the model splits it out as one more sentence. Drop it before anything downstream sees it. */
+  result.sentences = result.sentences.filter((s) => !isReasoningControlToken(s.text));
   const rawSnapshot = opts.onStages ? structuredClone(result.sentences) : null;
   let detSnapshot: SentenceOutput[] | null = null;
   let detReasons: Array<{ index: number; reason: string; bucket: DecisionBucket }> = [];
