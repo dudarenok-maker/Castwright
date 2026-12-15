@@ -2180,11 +2180,14 @@ async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): 
        seekSec (198 s for a 600 s chapter); the 1 s stub-b.mp3 can't be seeked
        that far and the element errors ("Audio failed to load."). So the URL is
        silent audio generated at the chapter's mocked length (cached per
-       duration, nothing long committed). */
+       duration, nothing long committed). The `#mock` fragment is load-bearing:
+       after a repair/splice the mini player appends `?v=<audioRenderedAt>`, and
+       Chromium refuses `blob:…?v=…` (MEDIA_ERR_SRC_NOT_SUPPORTED) — behind a
+       fragment the suffix is inert and the blob still loads. */
     url:
       mockAudioExt(bookId) === 'm4a'
         ? `/mock-audio/${bookId}/${chapterId}/audio.m4a`
-        : silentMp3Url(totalSec),
+        : `${silentMp3Url(totalSec)}#mock`,
     durationSec: totalSec,
     peaks,
     sampleRate: 44100,
