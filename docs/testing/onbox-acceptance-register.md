@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -917,7 +917,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E127 -->
+<!-- next-id: E128 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1124,6 +1124,22 @@ The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show th
 **Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
 
 **Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
+
+### E127 · A companion paired under flutter_secure_storage 10 still has its pairing after the 11.x build is installed over it ([#4726](https://github.com/dudarenok-maker/Castwright/issues/4726)) · **a real Android phone or the Android emulator, a paired server on LAN HTTPS; no GPU needed**
+
+The companion's pairing (the token, and the pinned CA PEM saved under a second key) lives in the Android Keystore and encrypted preferences on disk, both native. The unit tests drive a fake store and the evidence doc reads both packages' source, but nothing automated installs the 11.x build over a real 10.x install. The Android emulator counts as acceptable for a "real phone" row (E118 to E124, run 2026-12-11).
+
+**Owed:**
+
+- **Setup.** Build the companion from `origin/main` before the #5919 chain merged (flutter_secure_storage 10.x) with `npm run apk:companion` and install it on a phone or the emulator. Pair it to a running server over LAN HTTPS (QR or pairing link), confirm the library loads, download one book, and note the paired server shown in the app's settings and the APK's `versionCode`.
+- **Install over, no uninstall.** Without uninstalling or clearing data, build the companion from the merge of this PR (flutter_secure_storage 11.x) with `npm run apk:companion` (its timestamp `versionCode` is higher, so it updates in place) and install it over the top with `adb install -r`. Note the new `versionCode`.
+- **The pairing survived.** Make the first launch of the 11.x build with the server unreachable: stop the server (preferred), or turn off both Wi-Fi and mobile data (airplane mode), never Wi-Fi alone, because the emulator's mobile data still reaches the server's LAN address through the host. An online first launch would re-fetch `/cert/root.crt` and re-save the CA PEM, hiding a lost one. Before launching, check that the server cannot be reached from the device: on the emulator `adb shell nc -w3 <server host> <port> </dev/null` (the paired server's host and port, not just the host, because ping answers for a host whose server is stopped and fails for one whose port is still open) must fail with "Connection refused" or "Network is unreachable", and on a phone the server's URL must fail to load in the device browser with a "can't be reached" error (a certificate warning means the server is reachable). If the server is reachable, the run is invalid, not a pass. Launch it offline: it opens on the library of the same paired server, not on the "Not paired yet" screen, and the settings still show that server. The book downloaded before the update plays, so the pinned CA PEM survived. The failure shapes to record: it lands on the home screen that says "Not paired yet" with a "Pair a device" button (the paired server entry is unreadable after the update), or it shows the bootstrap error (the CA PEM was lost, and the offline fetch of the certificate failed). Then reconnect (Wi-Fi and mobile data on, server running) and confirm the books list loads over the pinned-cert connection, which checks the token over the network.
+
+**Proven so far:** Not yet run. The 10 to 11 Android storage compatibility is argued from both packages' source in `docs/testing/android-secure-storage-10-to-11.md`, and a unit test pins the pairing store's keys and JSON shape (chain [#5919](https://github.com/dudarenok-maker/Castwright/issues/5919)); neither exercises a real install-over.
+
+**Setup:** The companion keystore files (`apps/android/android/key.properties` and the upload keystore, present only on the operator's box), `adb`, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.
+
+**Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
 
 ## Group G — GitHub Actions itself
 

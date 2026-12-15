@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="255" data-publish-id="47f54ef31100"></div>
+  <div hidden data-published-as="257" data-publish-id="08966b445d9e"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1041,7 +1041,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1233,6 +1233,21 @@
         <p><strong>Proven so far:</strong> Nothing yet on real books. The mechanism and the version pin are covered by <code>server/src/parsers/mobi-toc-titles.test.ts</code> and <code>server/src/store/manuscripts.extractor-pin.test.ts</code> against a synthetic legacy MOBI.</p>
         <p><strong>Setup:</strong> The operator&#39;s real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.</p>
         <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/5734">#5734</a>. Clears when each bullet&#39;s result is recorded.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E127</span><span class="iname">A companion paired under flutter_secure_storage 10 still has its pairing after the 11.x build is installed over it</span><span class="risk">a real Android phone or the Android emulator, a paired server on LAN HTTPS; no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The companion&#39;s pairing (the token, and the pinned CA PEM saved under a second key) lives in the Android Keystore and encrypted preferences on disk, both native. The unit tests drive a fake store and the evidence doc reads both packages&#39; source, but nothing automated installs the 11.x build over a real 10.x install. The Android emulator counts as acceptable for a &quot;real phone&quot; row (E118 to E124, run 2026-12-11). (<a href="https://github.com/dudarenok-maker/Castwright/issues/4726">#4726</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Setup.</strong> Build the companion from <code>origin/main</code> before the <a href="https://github.com/dudarenok-maker/Castwright/issues/5919">#5919</a> chain merged (flutter_secure_storage 10.x) with <code>npm run apk:companion</code> and install it on a phone or the emulator. Pair it to a running server over LAN HTTPS (QR or pairing link), confirm the library loads, download one book, and note the paired server shown in the app&#39;s settings and the APK&#39;s <code>versionCode</code>.</li>
+        <li><strong>Install over, no uninstall.</strong> Without uninstalling or clearing data, build the companion from the merge of this PR (flutter_secure_storage 11.x) with <code>npm run apk:companion</code> (its timestamp <code>versionCode</code> is higher, so it updates in place) and install it over the top with <code>adb install -r</code>. Note the new <code>versionCode</code>.</li>
+        <li><strong>The pairing survived.</strong> Make the first launch of the 11.x build with the server unreachable: stop the server (preferred), or turn off both Wi-Fi and mobile data (airplane mode), never Wi-Fi alone, because the emulator&#39;s mobile data still reaches the server&#39;s LAN address through the host. An online first launch would re-fetch <code>/cert/root.crt</code> and re-save the CA PEM, hiding a lost one. Before launching, check that the server cannot be reached from the device: on the emulator <code>adb shell nc -w3 &lt;server host&gt; &lt;port&gt; &lt;/dev/null</code> (the paired server&#39;s host and port, not just the host, because ping answers for a host whose server is stopped and fails for one whose port is still open) must fail with &quot;Connection refused&quot; or &quot;Network is unreachable&quot;, and on a phone the server&#39;s URL must fail to load in the device browser with a &quot;can&#39;t be reached&quot; error (a certificate warning means the server is reachable). If the server is reachable, the run is invalid, not a pass. Launch it offline: it opens on the library of the same paired server, not on the &quot;Not paired yet&quot; screen, and the settings still show that server. The book downloaded before the update plays, so the pinned CA PEM survived. The failure shapes to record: it lands on the home screen that says &quot;Not paired yet&quot; with a &quot;Pair a device&quot; button (the paired server entry is unreadable after the update), or it shows the bootstrap error (the CA PEM was lost, and the offline fetch of the certificate failed). Then reconnect (Wi-Fi and mobile data on, server running) and confirm the books list loads over the pinned-cert connection, which checks the token over the network.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run. The 10 to 11 Android storage compatibility is argued from both packages&#39; source in <code>docs/testing/android-secure-storage-10-to-11.md</code>, and a unit test pins the pairing store&#39;s keys and JSON shape (chain <a href="https://github.com/dudarenok-maker/Castwright/issues/5919">#5919</a>); neither exercises a real install-over.</p>
+        <p><strong>Setup:</strong> The companion keystore files (<code>apps/android/android/key.properties</code> and the upload keystore, present only on the operator&#39;s box), <code>adb</code>, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.</p>
+        <p><strong>Criteria:</strong> The bullets above; evidence doc <code>docs/testing/android-secure-storage-10-to-11.md</code>; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4726">#4726</a>.</p>
       </div>
     </details>
 
