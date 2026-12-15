@@ -14,7 +14,7 @@ Rig: the dual-GPU box. RTX 4070 Laptop 8 GB with the display attached (`CUDA_VIS
 | C2 (#2253) | **discharged**: the persisting re-analysis carries `analysisProvenance.report.unresolved = 2323` | [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7724423532) | none |
 | #4054 / A124 | **discharged**: the owner closed #4054 as not reproduced on 2026-12-15 | [#4054](https://github.com/dudarenok-maker/Castwright/issues/4054#issuecomment-7723252244) | none |
 
-## Row A124: silent server death evidence (#4054)
+## Row A124 (discharged here): silent server death evidence (#4054)
 
 Not run in this sitting; discharged by its own criteria. A124 cleared when the boot line was recorded under all three launchers AND either a silent death's evidence was posted on #4054 or the owner closed #4054. The boot line was proven on 2026-12-12 (`onbox-2026-12-12/A124.md`). The owner closed #4054 on 2026-12-15 as not reproduced: no silent death in the five weeks since 2026-11-08, including this sitting's long server runs. The 2026-12-14 23:25 outage during the #2254 run was a system-initiated Windows reboot (System event log: Kernel-Power 109 and 577, Kernel-General 13), not a server death. The capture stays in place, and the closing comment says how to reopen with evidence.
 
