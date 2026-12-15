@@ -43,7 +43,4 @@ export const SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS = [
   /* Appended, not inserted: force-rerun-triggers.test.ts addresses entries by
      index. The library scanner (#2254, R10-5) lives here and spawns children. */
   'server/scripts/**',
-  /* Appended for the same reason: root src/ holds the one frontend test that
-     spawns a nested vitest (src/vitest-retry-hazard-reporter.test.ts, #5979). */
-  'src/**',
 ] as const;
