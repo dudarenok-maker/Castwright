@@ -2179,12 +2179,11 @@ async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): 
        seekSec (198 s for a 600 s chapter); the 1 s stub-b.mp3 can't be seeked
        that far and the element errors ("Audio failed to load."). So the URL is
        silent audio generated at the chapter's mocked length (cached per
-       duration, nothing long committed); stub-b is the fallback where object
-       URLs don't exist (jsdom). */
+       duration, nothing long committed). */
     url:
       mockAudioExt(bookId) === 'm4a'
         ? `/mock-audio/${bookId}/${chapterId}/audio.m4a`
-        : (silentMp3Url(totalSec) ?? stubAudioB),
+        : silentMp3Url(totalSec),
     durationSec: totalSec,
     peaks,
     sampleRate: 44100,

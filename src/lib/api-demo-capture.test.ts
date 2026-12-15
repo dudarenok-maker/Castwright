@@ -77,45 +77,47 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     vi.resetModules();
     vi.stubEnv('VITE_USE_MOCKS', 'true');
     vi.stubEnv('VITE_DEMO_CAPTURE', '1');
-    // jsdom has no object URLs: capture the Blob each one is made from.
+    // Capture the Blob each object URL is made from (restored in `finally`).
     const blobs = new Map<string, Blob>();
-    URL.createObjectURL = (b: Blob | MediaSource) => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
       const u = `blob:mock/${blobs.size}`;
       blobs.set(u, b as Blob);
       return u;
-    };
-    const { api } = await import('./api');
+    });
+    try {
+      const { api } = await import('./api');
 
-    // The mini-player seeks to the first issue's seekSec (198 s) on load; a 1 s
-    // stub can't be seeked that far ("Audio failed to load."). Check the flagged
-    // chapter (600 s) and a generic 40-minute one.
-    const cases = [
-      { args: { bookId: 'hollow-tide-2', chapterId: 7 }, sec: 600 },
-      { args: { bookId: 'coalfall-commission', chapterId: 3, duration: '40:00' }, sec: 2400 },
-    ];
-    for (const { args, sec } of cases) {
-      const audio = await api.getChapterAudio(args);
-      expect(audio.durationSec).toBe(sec);
-      const blob = blobs.get(audio.url!)!;
-      const bytes = new Uint8Array(
-        await new Promise<ArrayBuffer>((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(r.result as ArrayBuffer);
-          r.onerror = () => reject(r.error);
-          r.readAsArrayBuffer(blob);
-        }),
-      );
-      const decoded = decodeSilentMp3Sec(bytes);
-      const lastSeek =
-        Math.max(...audio.segments!.filter((s) => s.suspect).map((s) => s.start!)) - 2;
-      expect(decoded).toBeGreaterThanOrEqual(sec);
-      expect(decoded).toBeGreaterThan(lastSeek);
-      // Same duration => same URL, no rebuild.
-      expect((await api.getChapterAudio(args)).url).toBe(audio.url);
+      // The mini-player seeks to the first issue's seekSec (198 s) on load; a 1 s
+      // stub can't be seeked that far ("Audio failed to load."). Check the flagged
+      // chapter (600 s) and a generic 40-minute one.
+      const cases = [
+        { args: { bookId: 'hollow-tide-2', chapterId: 7 }, sec: 600 },
+        { args: { bookId: 'coalfall-commission', chapterId: 3, duration: '40:00' }, sec: 2400 },
+      ];
+      for (const { args, sec } of cases) {
+        const audio = await api.getChapterAudio(args);
+        expect(audio.durationSec).toBe(sec);
+        const blob = blobs.get(audio.url!)!;
+        const bytes = new Uint8Array(
+          await new Promise<ArrayBuffer>((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result as ArrayBuffer);
+            r.onerror = () => reject(r.error);
+            r.readAsArrayBuffer(blob);
+          }),
+        );
+        const decoded = decodeSilentMp3Sec(bytes);
+        const lastSeek =
+          Math.max(...audio.segments!.filter((s) => s.suspect).map((s) => s.start!)) - 2;
+        expect(decoded).toBeGreaterThanOrEqual(sec);
+        expect(decoded).toBeGreaterThan(lastSeek);
+        // Same duration => same URL, no rebuild.
+        expect((await api.getChapterAudio(args)).url).toBe(audio.url);
+      }
+      expect(blobs.size).toBe(2);
+    } finally {
+      createObjectURL.mockRestore();
     }
-    expect(blobs.size).toBe(2);
-    // @ts-expect-error — restore jsdom's lack of object URLs for later tests
-    delete URL.createObjectURL;
   });
 
   it('mockPollRevisions: hollow-tide-2 gets HOLLOW_TIDE_DRIFT_EVENTS and pending: [] under DEMO_CAPTURE', async () => {

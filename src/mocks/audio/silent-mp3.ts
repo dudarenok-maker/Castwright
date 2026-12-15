@@ -45,9 +45,8 @@ export function buildSilentMp3(durationSec: number): Uint8Array<ArrayBuffer> {
 const urlCache = new Map<number, string>();
 
 /** Object URL for silent audio covering `durationSec`, cached per whole
- *  second. Returns null where Blob object URLs are unavailable (jsdom). */
-export function silentMp3Url(durationSec: number): string | null {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+ *  second. */
+export function silentMp3Url(durationSec: number): string {
   const key = Math.ceil(clampSec(durationSec));
   let url = urlCache.get(key);
   if (!url) {
