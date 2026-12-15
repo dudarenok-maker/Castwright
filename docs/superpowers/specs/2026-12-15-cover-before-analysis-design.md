@@ -426,6 +426,56 @@ fallback (glyph-to-path via a pure-JS font library) is a design change.
 - The spike passes on a working font guard and identical line breaks, not on
   pixel identity.
 
+## Revisions after plan review (2026-12-15)
+
+The Premium adversarial review of plan 302 (assumption-checker on Fable, with
+sharp 0.35.6 experiments) contradicted several mechanisms above. Each fix
+keeps the approved behaviour; plan 302 is authoritative where they differ.
+
+- **Auto never overwrites.** `backgroundFetchCover` runs only for `auto`, and
+  under its own book-op it writes nothing if a cover already exists. (As
+  first written, a picked cover would have been replaced seconds after
+  Confirm.)
+- **Designed is its own Confirm kind.** `cover: { kind: 'designed' }`: the
+  server renders from the final fields just before the path claim. There is
+  no `designed:<hash>` key, so the client hashes nothing and a stale pick
+  cannot ship an old title.
+- **Gradient seed.** No bookId exists at staging, so new books get
+  `coverGradient = deterministicGradient(tempId)`. Every designed render takes
+  the book's persisted `coverGradient`, so colours never change across
+  re-renders. One shared `deterministicGradient` replaces the two private
+  copies; there is no new palette.
+- **Pango markup.** sharp parses `text` as Pango markup. Every user string is
+  escaped, and size, weight and colour come from markup spans.
+- **Font guard.** Font registration in sharp is process-global, so the
+  "unmatched family" probe idea cannot work. The guard is a pinned sha256 and
+  magic check of each bundled file, plus a measured width probe per family
+  and weight against pinned values (±3%). The cross-OS stop condition
+  measures line count and width, since sharp exposes no line breaks: ubuntu
+  via `verify.yml`, macOS and Windows via `cross-os.yml`.
+- **Glyph check** covers title, author and series after NFC normalisation and
+  stripping default-ignorable code points; the cmap is hand-parsed (no new
+  dependency).
+- **EPUB extraction** moves out of the parse worker into `POST /import`
+  (works from the spooled path or the buffer, with a 10 s cap). This keeps
+  reparse paths and worker parity untouched, and `MAX_COVER_BYTES` moves to a
+  leaf module so no import cycle forms.
+- **Expiry.** A server restart or 30-minute expiry loses the whole staging
+  entry: that is the existing 410 path, unchanged. `cover_preview_expired`
+  (409) covers only an evicted preview, and the API client maps it before
+  its generic 409 → slug-collision rename. Staging routes answer 410
+  `staging_expired`.
+- **Cover version** is a numeric `coverImage.version` (epoch ms), so it is
+  filename-safe on the companion. The companion keeps `covers[bookId]`,
+  serves its cached file when offline, and needs no schema change.
+- **The client sees the source.** `LibraryBook.coverSource` is new, so
+  "Remove hidden when designed" has data behind it.
+- **Analysing with `auto`** polls a new `GET /books/:id/cover/meta` every 4 s
+  for up to 2 minutes, showing the gradient with "Finding a cover…" until a
+  cover lands.
+- **Standalone books** pass `series: null` to the renderer; the
+  `Standalones` sentinel is never printed.
+
 ## Follow-up ticket
 
 #5958 (fs-81) — AI-generated cover artwork, likely via the free Gemini path, as a
