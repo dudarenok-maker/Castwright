@@ -371,11 +371,11 @@ def test_bless_refuses_and_leaves_the_file_untouched_when_loudness_dbfs_would_mo
     """`baseline["loudness_dbfs"][e]` is the CENTRE of the ±`loudness_dbfs_abs`
     drift window `test_live_instruct_golden` measures a fresh run against --
     an assertion reference, not free data. A committed loudness figure that
-    differs from this run's measurement by 1.0 dB -- beyond
-    `LOUDNESS_DBFS_EPSILON` (0.4), i.e. WINDOW-sized -- must refuse. #2060
-    root cause / D1: governed by `GOLDEN_REBLESS_MEASUREMENTS`, not
-    `GOLDEN_REBLESS_THRESHOLDS`."""
-    differing_loudness = {"whisper": -29.0, "neutral": -20.0}  # measured has whisper: -30.0
+    differs from this run's measurement by `LOUDNESS_DBFS_EPSILON` + 1.0 dB
+    -- beyond the epsilon -- must refuse. #2060 root cause / D1: governed by
+    `GOLDEN_REBLESS_MEASUREMENTS`, not `GOLDEN_REBLESS_THRESHOLDS`."""
+    # measured has whisper: -30.0; the committed figure sits eps + 1.0 dB above it
+    differing_loudness = {"whisper": round(-30.0 + instruct.LOUDNESS_DBFS_EPSILON + 1.0, 2), "neutral": -20.0}
     path = _write_baseline(
         tmp_path, blessed=True, tolerances=dict(BASE_TOLERANCES), loudness_dbfs=differing_loudness
     )
@@ -392,13 +392,14 @@ def test_bless_refuses_and_leaves_the_file_untouched_when_loudness_dbfs_would_mo
 def test_bless_accepts_a_noise_sized_loudness_dbfs_move_without_rewriting_the_reference(
     monkeypatch, tmp_path, capsys
 ) -> None:
-    """A committed `whisper: -30.1` against this run's measured `-30.0` is a
-    0.1 dB move -- comfortably below `LOUDNESS_DBFS_EPSILON` (0.4), i.e.
-    noise -- so the bless must not refuse, no flag needed, and it must echo.
-    #2060 / D4: the write must NOT rewrite the reference with the fresh
-    measurement -- `written["loudness_dbfs"]["whisper"]` stays the committed
-    `-30.1`, not the fresh `-30.0`."""
-    noisy_loudness = {"whisper": -30.1, "neutral": -20.0}
+    """A committed `whisper` half an epsilon off this run's measured `-30.0`
+    is comfortably below `LOUDNESS_DBFS_EPSILON`, i.e. noise -- so the bless
+    must not refuse, no flag needed, and it must echo. #2060 / D4: the write
+    must NOT rewrite the reference with the fresh measurement --
+    `written["loudness_dbfs"]["whisper"]` stays the committed figure, not
+    the fresh `-30.0`."""
+    noisy_whisper = round(-30.0 - instruct.LOUDNESS_DBFS_EPSILON / 2, 2)
+    noisy_loudness = {"whisper": noisy_whisper, "neutral": -20.0}
     path = _write_baseline(
         tmp_path, blessed=True, tolerances=dict(BASE_TOLERANCES), loudness_dbfs=noisy_loudness
     )
@@ -408,7 +409,7 @@ def test_bless_accepts_a_noise_sized_loudness_dbfs_move_without_rewriting_the_re
     instruct._bless(_measured(rtf=0.5))  # no flag set, no raise -- must not refuse
 
     written = json.loads(path.read_text(encoding="utf-8"))
-    assert written["loudness_dbfs"]["whisper"] == -30.1, (
+    assert written["loudness_dbfs"]["whisper"] == noisy_whisper, (
         "a noise-sized move must leave the committed reference UNCHANGED, not overwrite it "
         "with the fresh measurement"
     )
@@ -422,12 +423,12 @@ def test_bless_accepts_a_noise_sized_loudness_dbfs_move_without_rewriting_the_re
 
 
 def test_bless_allows_loudness_dbfs_move_with_the_flag(monkeypatch, tmp_path, capsys) -> None:
-    """#2045 F1 defect (independent review of the shipped fix): a 1.0 dB
-    move -- beyond `LOUDNESS_DBFS_EPSILON` (0.4) -- only written because the
-    flag forced it through. Must be echoed BEYOND/FORCED, never as noise.
+    """#2045 F1 defect (independent review of the shipped fix): a move of
+    `LOUDNESS_DBFS_EPSILON` + 1.0 dB -- beyond the epsilon -- only written
+    because the flag forced it through. Must be echoed BEYOND/FORCED, never as noise.
     #2060 root cause / D1: `GOLDEN_REBLESS_MEASUREMENTS`, not
     `GOLDEN_REBLESS_THRESHOLDS`."""
-    differing_loudness = {"whisper": -29.0, "neutral": -20.0}
+    differing_loudness = {"whisper": round(-30.0 + instruct.LOUDNESS_DBFS_EPSILON + 1.0, 2), "neutral": -20.0}
     path = _write_baseline(
         tmp_path, blessed=True, tolerances=dict(BASE_TOLERANCES), loudness_dbfs=differing_loudness
     )
@@ -718,22 +719,23 @@ def test_bless_ten_successive_noise_sized_loudness_moves_leave_the_reference_unm
     every iteration, so under the pre-fix producer the reference moved
     ONCE and then stopped -- it never reproduced the reported compounding
     3.90 dB walk). Each iteration here instead reads the file's CURRENT
-    `loudness_dbfs["whisper"]` and measures 0.39 dB below THAT (just under
-    `LOUDNESS_DBFS_EPSILON` = 0.4) -- genuinely relative to the current
+    `loudness_dbfs["whisper"]` and measures `LOUDNESS_DBFS_EPSILON - 0.1` dB
+    below THAT (just under the epsilon) -- genuinely relative to the current
     reference, exactly mirroring how `_bless()` itself re-reads
     `BASELINE_PATH` fresh on every call in real life.
 
-    Pre-fix (every accepted noise move REWRITES the reference): bless 1
-    reads -30.0, measures -30.39, diff 0.39 (noise), WRITES -30.39. Bless 2
-    reads THAT -30.39 as its anchor, measures -30.78, diff 0.39 again
-    (still noise relative to the JUST-WRITTEN reference), WRITES -30.78.
-    ... bless 10 writes -33.90 -- the exact 3.90 dB walk #2060 reported,
-    with no refusal and no flag ever needed at any step.
+    Pre-fix (every accepted noise move REWRITES the reference), shown at
+    the original 0.39 dB step: bless 1 reads -30.0, measures -30.39, diff
+    0.39 (noise), WRITES -30.39. Bless 2 reads THAT -30.39 as its anchor,
+    measures -30.78, diff 0.39 again (still noise relative to the
+    JUST-WRITTEN reference), WRITES -30.78. ... bless 10 writes -33.90 --
+    the exact 3.90 dB walk #2060 reported, with no refusal and no flag ever
+    needed at any step.
 
     #2060 / D4: since a noise move keeps `existing` untouched, the file's
     reference never moves past its first committed value -- so every
     subsequent iteration reads the SAME -30.0 as 'current', and 10 repeats
-    of an identical 0.39 dB-from-anchor measurement never move it, not even
+    of an identical just-under-epsilon measurement never move it, not even
     by increments. The walk is not merely caught late; it cannot start."""
     starting_whisper = -30.0
     path = _write_baseline(
@@ -748,7 +750,8 @@ def test_bless_ten_successive_noise_sized_loudness_moves_leave_the_reference_unm
     for _ in range(10):
         current_ref = json.loads(path.read_text(encoding="utf-8"))["loudness_dbfs"]["whisper"]
         measured = _measured(rtf=0.5)
-        measured["loudness_dbfs"] = {"whisper": round(current_ref - 0.39, 2), "neutral": -20.0}
+        step = instruct.LOUDNESS_DBFS_EPSILON - 0.1
+        measured["loudness_dbfs"] = {"whisper": round(current_ref - step, 2), "neutral": -20.0}
         instruct._bless(measured)  # must not refuse -- every call is individually noise-sized
 
     written = json.loads(path.read_text(encoding="utf-8"))

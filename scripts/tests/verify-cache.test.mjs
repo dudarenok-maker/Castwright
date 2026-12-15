@@ -890,6 +890,15 @@ test('stepTouchedByDiff: server/tts-sidecar/pytest.ini is in scope for test:side
   );
 });
 
+// .gitattributes governs how the pinned probe voice bytes are checked out
+// (`probe-voice/* binary`); test_probe_voice_files_are_binary_in_gitattributes
+// reads it through `git check-attr`. A .gitattributes-only diff must therefore
+// run test:sidecar (CI via ci-scope, and the local cache), or dropping that
+// line merges green and breaks the next Windows autocrlf checkout.
+test('stepTouchedByDiff: .gitattributes is in scope for test:sidecar', () => {
+  assert.equal(stepTouchedByDiff(stepByName['test:sidecar'], ['.gitattributes']), true);
+});
+
 // --- server/package.json widening (verify-scope fix round 1) ---------------
 // A bare server/package.json edit (not yet reflected in server/package-lock.json)
 // invalidated NOTHING before this fix — stepTouchedByDiff's includeLockfiles
