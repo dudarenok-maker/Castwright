@@ -17,6 +17,49 @@ export function stripThink(raw: string): { text: string; unterminated: boolean }
   return { text: raw, unterminated: false };
 }
 
+const REASONING_CONTROL_TOKENS = ['/no_think', '/think'] as const;
+const GLUED_TRAILING_TOKEN = /\s+(\/(?:no_)?think)\s*$/;
+
+/** Remove a reasoning-control token (`/no_think`, `/think`) a model echoed into a stage-2
+    reply's sentences (#5940): a Qwen3 template appends ` /no_think` to the last user message
+    for think:false, and the model can emit it as one more sentence. A token that occurs in
+    `sourceBody` is genuine chapter text and is never touched (`undefined` = no guard). Drops
+    standalone token sentences anywhere (renumbering ids 1..N); strips a glued trailing token
+    from the last SURVIVING sentence (repeatedly, so a doubled echo is fully removed). Returns the same array when nothing changed. */
+export function stripReasoningControlTokens<S extends { id: number; text: string }>(
+  sentences: S[],
+  sourceBody: string | undefined,
+): S[] {
+  const eligible = (token: string): boolean =>
+    (REASONING_CONTROL_TOKENS as readonly string[]).includes(token) &&
+    (sourceBody === undefined || !sourceBody.includes(token));
+  let dropped = false;
+  let trimmed = false;
+  const kept: S[] = [];
+  for (const s of sentences) {
+    if (eligible(s.text.trim())) dropped = true;
+    else kept.push(s);
+  }
+  // Trim the last SURVIVING sentence, repeatedly: a doubled echo ("/no_think /no_think") trims
+  // to a bare token, which is then dropped, exposing a new last sentence to the same check.
+  for (;;) {
+    const last = kept[kept.length - 1];
+    if (!last) break;
+    const m = GLUED_TRAILING_TOKEN.exec(last.text);
+    if (!m || !eligible(m[1]) || last.text.slice(0, m.index).trim() === '') break;
+    trimmed = true;
+    const text = last.text.slice(0, m.index).trimEnd();
+    if (eligible(text.trim())) {
+      kept.pop();
+      dropped = true;
+    } else {
+      kept[kept.length - 1] = { ...last, text };
+    }
+  }
+  if (!dropped && !trimmed) return sentences;
+  return dropped ? kept.map((s, i) => ({ ...s, id: i + 1 })) : kept;
+}
+
 /** The candidate strings parseAndValidate tries to JSON.parse, in its order (see its comment):
     fence strip, trailing-prose trim, structural-punctuation repair, the quote walker, and the
     combinations. Exported so the Test action's marker probe (#3084 P7, `classifyMarkerProbe`)

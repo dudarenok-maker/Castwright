@@ -26,6 +26,7 @@ import {
 } from '../../handoff/schemas.js';
 import type { Analyzer, StageCall } from '../types.js';
 import type { StageRunner } from './stage-runner.js';
+import { stripReasoningControlTokens } from './parse.js';
 
 export class TransportAnalyzer implements Analyzer {
   constructor(readonly runner: StageRunner) {}
@@ -52,7 +53,7 @@ export class TransportAnalyzer implements Analyzer {
   }
 
   async runStage2Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2ChapterOutput> {
-    return this.runner.runStage(
+    const out = await this.runner.runStage(
       {
         manuscriptId,
         key: call.stage2Control
@@ -65,6 +66,10 @@ export class TransportAnalyzer implements Analyzer {
       },
       call,
     );
+    const sentences = stripReasoningControlTokens(out.sentences, call.inputBody);
+    if (sentences === out.sentences) return out;
+    console.warn(`[analyzer] stage2 ch=${chapterId}: dropped an echoed reasoning-control token from the reply (#5940)`);
+    return { ...out, sentences };
   }
 
   async runStage2ChapterUnits(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2UnitsOutput> {
