@@ -25,7 +25,7 @@ const GLUED_TRAILING_TOKEN = /\s+(\/(?:no_)?think)\s*$/;
     for think:false, and the model can emit it as one more sentence. A token that occurs in
     `sourceBody` is genuine chapter text and is never touched (`undefined` = no guard). Drops
     standalone token sentences anywhere (renumbering ids 1..N); strips a glued trailing token
-    from the LAST sentence only. Returns the same array when nothing changed. */
+    from the last SURVIVING sentence (repeatedly, so a doubled echo is fully removed). Returns the same array when nothing changed. */
 export function stripReasoningControlTokens<S extends { id: number; text: string }>(
   sentences: S[],
   sourceBody: string | undefined,
@@ -36,21 +36,26 @@ export function stripReasoningControlTokens<S extends { id: number; text: string
   let dropped = false;
   let trimmed = false;
   const kept: S[] = [];
-  sentences.forEach((s, i) => {
-    if (eligible(s.text.trim())) {
+  for (const s of sentences) {
+    if (eligible(s.text.trim())) dropped = true;
+    else kept.push(s);
+  }
+  // Trim the last SURVIVING sentence, repeatedly: a doubled echo ("/no_think /no_think") trims
+  // to a bare token, which is then dropped, exposing a new last sentence to the same check.
+  for (;;) {
+    const last = kept[kept.length - 1];
+    if (!last) break;
+    const m = GLUED_TRAILING_TOKEN.exec(last.text);
+    if (!m || !eligible(m[1]) || last.text.slice(0, m.index).trim() === '') break;
+    trimmed = true;
+    const text = last.text.slice(0, m.index).trimEnd();
+    if (eligible(text.trim())) {
+      kept.pop();
       dropped = true;
-      return;
+    } else {
+      kept[kept.length - 1] = { ...last, text };
     }
-    if (i === sentences.length - 1) {
-      const m = GLUED_TRAILING_TOKEN.exec(s.text);
-      if (m && eligible(m[1]) && s.text.slice(0, m.index).trim() !== '') {
-        trimmed = true;
-        kept.push({ ...s, text: s.text.slice(0, m.index).trimEnd() });
-        return;
-      }
-    }
-    kept.push(s);
-  });
+  }
   if (!dropped && !trimmed) return sentences;
   return dropped ? kept.map((s, i) => ({ ...s, id: i + 1 })) : kept;
 }

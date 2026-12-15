@@ -45,4 +45,10 @@ describe('stripReasoningControlTokens (#5940)', () => {
     strip(input, undefined);
     expect(input).toEqual(snap);
   });
+  it('(l) a doubled glued echo that trims to a bare token is dropped too', () => {
+    expect(strip(mk('A.', '/no_think /no_think'), 'A.')).toEqual(mk('A.'));
+  });
+  it('(m) a glued token on the last SURVIVING sentence is stripped after a standalone drop', () => {
+    expect(strip(mk('He left. /no_think', '/no_think'), 'He left.')).toEqual(mk('He left.'));
+  });
 });
