@@ -15,10 +15,19 @@ const FRAME_SEC = 576 / 22050;
 /* Header: sync + MPEG-2 / Layer III / no CRC, 8 kbps, 22.05 kHz, mono. */
 const FRAME_HEADER = [0xff, 0xf3, 0x10, 0xc0];
 
+/* Chromium refuses a 1-frame MP3 (DEMUXER_ERROR_COULD_NOT_OPEN); 2+ frames
+   open. A chapter hydrated without a duration reaches the mock as '00:00', so
+   a non-positive or non-finite request is floored at 1 s (~39 frames) — the
+   length of the bundled stub it replaces. */
+const MIN_SEC = 1;
+function clampSec(durationSec: number): number {
+  return Number.isFinite(durationSec) && durationSec > MIN_SEC ? durationSec : MIN_SEC;
+}
+
 /** Frames needed so both the decoded length and the file-size/bitrate
  *  estimate (1000 bytes per second at 8 kbps) cover `durationSec`. */
 export function silentMp3FrameCount(durationSec: number): number {
-  return Math.max(1, Math.ceil((Math.max(0, durationSec) * 1000) / FRAME_BYTES));
+  return Math.ceil((clampSec(durationSec) * 1000) / FRAME_BYTES);
 }
 
 /** Decoded length in seconds of `buildSilentMp3(durationSec)`. */
@@ -39,7 +48,7 @@ const urlCache = new Map<number, string>();
  *  second. Returns null where Blob object URLs are unavailable (jsdom). */
 export function silentMp3Url(durationSec: number): string | null {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
-  const key = Math.ceil(durationSec);
+  const key = Math.ceil(clampSec(durationSec));
   let url = urlCache.get(key);
   if (!url) {
     url = URL.createObjectURL(new Blob([buildSilentMp3(key)], { type: 'audio/mpeg' }));
