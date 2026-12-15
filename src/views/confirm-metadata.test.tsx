@@ -375,7 +375,7 @@ describe('ConfirmMetadataView — Task 10 language fallback (surrendered detecti
 
   it('shows the fallback note when detection surrendered', () => {
     renderFallbackCandidate();
-    expect(screen.getByText(/couldn\u0027t tell what language/i)).toBeInTheDocument();
+    expect(screen.getByText(/couldn't tell what language/i)).toBeInTheDocument();
   });
 
   it('does NOT show the auto-detected chip when detection surrendered', () => {
@@ -418,7 +418,7 @@ describe('ConfirmMetadataView — Task 10 language fallback (surrendered detecti
     /* No "Decide later" option should be present. */
     expect(within(select).queryByText('Decide later')).not.toBeInTheDocument();
     /* No fallback note should appear. */
-    expect(screen.queryByText(/couldn\u0027t tell what language/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't tell what language/i)).not.toBeInTheDocument();
   });
 });
 

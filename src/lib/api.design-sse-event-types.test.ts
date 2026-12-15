@@ -54,9 +54,9 @@ function schemaBlock(src: string, schemaName: string): string {
     first documented property on these schemas. */
 function typeUnionMembers(src: string, schemaName: string): string[] {
   const block = schemaBlock(src, schemaName);
-  const m = /\btype:\s*((?:\u0022[a-z0-9_-]+\u0022\s*\|\s*)*\u0022[a-z0-9_-]+\u0022)/i.exec(block);
+  const m = /\btype:\s*((?:"[a-z0-9_-]+"\s*\|\s*)*"[a-z0-9_-]+")/i.exec(block);
   expect(m, `no discriminant "type" union found on ${schemaName}`).not.toBeNull();
-  return [...m![1].matchAll(/\u0022([a-z0-9_-]+)\u0022/g)].map((mm) => mm[1]);
+  return [...m![1].matchAll(/"([a-z0-9_-]+)"/g)].map((mm) => mm[1]);
 }
 
 /** The text of `readCastDesignStream` in api.ts: from its own export anchor
@@ -83,7 +83,7 @@ function readCastDesignStreamSource(apiSrc: string): string {
     `extractEventTypes` for the full rationale). `default:` never matches
     this pattern, so it's correctly excluded. */
 function extractHandledCaseTypes(fnSrc: string): string[] {
-  return [...new Set([...fnSrc.matchAll(/case \u0027([a-z0-9_-]+)\u0027:/g)].map((m) => m[1]))].sort();
+  return [...new Set([...fnSrc.matchAll(/case '([a-z0-9_-]+)':/g)].map((m) => m[1]))].sort();
 }
 
 describe('readCastDesignStream covers every generated design-SSE event type (#2051)', () => {

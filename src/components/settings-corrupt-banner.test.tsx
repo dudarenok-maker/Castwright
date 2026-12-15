@@ -68,8 +68,8 @@ describe('SettingsCorruptBanner', () => {
       </Provider>,
     );
     const alert = getByRole('alert');
-    expect(alert).toHaveTextContent(/can\u0027t be read right now/i);
-    expect(alert).toHaveTextContent(/changes won\u0027t be saved/i);
+    expect(alert).toHaveTextContent(/can't be read right now/i);
+    expect(alert).toHaveTextContent(/changes won't be saved/i);
     expect(alert).toHaveTextContent(/close any program that might be locking it/i);
     expect(alert).not.toHaveTextContent(/reset to defaults/i);
   });

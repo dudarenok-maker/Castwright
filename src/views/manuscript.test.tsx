@@ -1815,7 +1815,7 @@ describe('ManuscriptView — Add character button (fs-58 Unit B Task 14)', () =>
     // Error toast surfaced.
     await waitFor(() => {
       const toasts: Toast[] = store.getState().notifications.toasts;
-      expect(toasts.some((t) => t.kind === 'error' && /couldn\u0027t create character/i.test(t.message))).toBe(
+      expect(toasts.some((t) => t.kind === 'error' && /couldn't create character/i.test(t.message))).toBe(
         true,
       );
     });
@@ -1899,7 +1899,7 @@ describe('ManuscriptView — Add character button (fs-58 Unit B Task 14)', () =>
     await waitFor(() =>
       expect(store.getState().notifications.toasts.map((t: Toast) => t.dedupeKey)).toContain('cast-read-only'),
     );
-    expect(store.getState().notifications.toasts.some((t: Toast) => /couldn\u0027t create character/i.test(t.message))).toBe(false);
+    expect(store.getState().notifications.toasts.some((t: Toast) => /couldn't create character/i.test(t.message))).toBe(false);
     expect(store.getState().cast.analysisEra?.['bk-r57']).toBeDefined();
   });
 

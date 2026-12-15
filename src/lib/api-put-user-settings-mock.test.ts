@@ -101,7 +101,7 @@ describe('mockPutUserSettings — analyzer.fallback.target refusal, as the serve
 
   it('refuses an unsaved endpoint target, accepts a saved one, and accepts an unchanged value', async () => {
     _setMockUserSettingsForTest({ analyzerEndpoints: [], configOverrides: {} });
-    await expect(put('openai:lab::m')).rejects.toThrow(/400.*no analyzer endpoint \\\u0022lab\\\u0022 is saved/);
+    await expect(put('openai:lab::m')).rejects.toThrow(/400.*no analyzer endpoint \\"lab\\" is saved/);
     _setMockUserSettingsForTest({ analyzerEndpoints: [endpoint as never] });
     await expect(put('openai:lab::m')).resolves.toBeDefined();
     /* The endpoint is deleted later; re-sending the unchanged stored target still saves. */

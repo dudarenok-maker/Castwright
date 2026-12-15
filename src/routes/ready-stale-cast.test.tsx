@@ -167,7 +167,7 @@ describe('ReadyRoute — not-found edge cases', () => {
   it('says it could not be opened, not renamed or deleted, for a book the library lists', async () => {
     renderAt('cast', 'legacy-b1', null, ['chain-b2']);
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByText(/couldn\u0027t open this book/i)).toBeTruthy();
+    expect(screen.getByText(/couldn't open this book/i)).toBeTruthy();
     expect(screen.queryByText(/renamed or deleted/i)).toBeNull();
   });
 

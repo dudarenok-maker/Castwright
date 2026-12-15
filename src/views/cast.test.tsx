@@ -1117,7 +1117,7 @@ describe('CastView Qwen status pill (plan 117)', () => {
         kind: 'info',
         message: expect.stringMatching(/Narrator/),
       });
-      expect(undoToast.message).not.toMatch(/^Undid \u0022not the same character\u0022 for \u0022mayrin\u0022\.$/);
+      expect(undoToast.message).not.toMatch(/^Undid "not the same character" for "mayrin"\.$/);
     });
 
     it('#2161 — targetNotLive names the dead alias target in the Undo toast, instead of reading identically to a full success', async () => {
@@ -1158,9 +1158,9 @@ describe('CastView Qwen status pill (plan 117)', () => {
       // from the unqualified success message.
       expect(undoToast).toMatchObject({
         kind: 'info',
-        message: expect.stringMatching(/\u0022wren\u0022.*no longer exists.*not restored/),
+        message: expect.stringMatching(/"wren".*no longer exists.*not restored/),
       });
-      expect(undoToast.message).not.toMatch(/^Undid \u0022not the same character\u0022 for \u0022mayrin\u0022\.$/);
+      expect(undoToast.message).not.toMatch(/^Undid "not the same character" for "mayrin"\.$/);
     });
 
     it('#2161 — the ordinary Undo toast carries no "no longer exists" note when targetNotLive is absent (the negative direction)', async () => {
@@ -1415,7 +1415,7 @@ describe('CastView Qwen status pill (plan 117)', () => {
       expect(undoToast.message).toMatch(/undid 2 rejected spellings/);
       // Both superseding characters' DISPLAY names, joined — not just the
       // last one a last-wins server bug (or a naive client) would report.
-      expect(undoToast.message).toMatch(/\u0022Narrator\u0022 \/ \u0022Timkin\u0022/);
+      expect(undoToast.message).toMatch(/"Narrator" \/ "Timkin"/);
     });
 
     it('F5 (fix round 5) — Undo clicked on ONE row clears the stale chip on a SIBLING row the server also named in removedFrom', async () => {
@@ -3403,7 +3403,7 @@ describe('CastView — non-English Qwen banner + auto-load (fe-16)', () => {
     renderWithLanguage('ru', ['qwen', 'coqui']);
     const banner = screen.getByTestId('cast-qwen-language-banner');
     expect(banner.textContent).toMatch(/fall back to a generic Coqui voice/);
-    expect(banner.textContent).not.toMatch(/can\u0027t be generated/);
+    expect(banner.textContent).not.toMatch(/can't be generated/);
   });
 
   /* fs-60 addendum — a book whose only installed eligible engine is Qwen (here
@@ -3416,7 +3416,7 @@ describe('CastView — non-English Qwen banner + auto-load (fe-16)', () => {
     );
     renderWithLanguage('zh', ['qwen']);
     const banner = screen.getByTestId('cast-qwen-language-banner');
-    expect(banner.textContent).toMatch(/can\u0027t be generated/);
+    expect(banner.textContent).toMatch(/can't be generated/);
     expect(banner.textContent).not.toMatch(/fall back to a generic Coqui voice/);
   });
 });

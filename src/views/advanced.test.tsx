@@ -666,7 +666,7 @@ describe('AdvancedView — analyzer GPU-split warning (#2367 Task 3)', () => {
     });
 
     const { container } = renderView();
-    const note = await screen.findByText(/Can\u0027t determine GPU split status/);
+    const note = await screen.findByText(/Can't determine GPU split status/);
     expect(note).toBeInTheDocument();
     // Verify the nvidia-smi command is present and properly formatted
     expect(note.textContent).toMatch(
@@ -692,7 +692,7 @@ describe('AdvancedView — analyzer GPU-split warning (#2367 Task 3)', () => {
 
     renderView();
     // The "Can't determine" note should appear even though split is true
-    const note = await screen.findByText(/Can\u0027t determine GPU split status/);
+    const note = await screen.findByText(/Can't determine GPU split status/);
     expect(note).toBeInTheDocument();
     // The amber avoidable-split warning must NOT appear when dataUnavailable is true
     expect(screen.queryByText(/despite fitting on one device/)).not.toBeInTheDocument();

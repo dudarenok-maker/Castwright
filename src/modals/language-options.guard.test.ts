@@ -49,7 +49,7 @@ function extractRegistryCodes(source: string): string[] {
 
     // Check if this entry has supported: true
     if (/\bsupported:\s*true\b/.test(entry)) {
-      const codeMatch = entry.match(/code:\s*\u0027(\w+)\u0027/);
+      const codeMatch = entry.match(/code:\s*'(\w+)'/);
       if (codeMatch) {
         codes.push(codeMatch[1]);
       }
@@ -68,7 +68,7 @@ function extractRegistryCodes(source: string): string[] {
 function extractLanguageOptionsCodes(source: string): string[] {
   const codes: string[] = [];
   // Match each object literal with a `code:` field
-  const entryRe = /\{\s*code:\s*\u0027(\w+)\u0027/g;
+  const entryRe = /\{\s*code:\s*'(\w+)'/g;
   let m: RegExpExecArray | null;
   while ((m = entryRe.exec(source))) {
     if (m[1]) {

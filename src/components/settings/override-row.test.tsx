@@ -1095,7 +1095,7 @@ describe('OverrideRow — save-error surfacing (#2209)', () => {
 
     const lockedEl = await screen.findByTestId('knob-save-error-tts.qwen.attnImpl');
     expect(lockedEl).toHaveTextContent(/pinned in your environment/i);
-    expect(lockedEl).not.toHaveTextContent(/couldn\u0027t save/i);
+    expect(lockedEl).not.toHaveTextContent(/couldn't save/i);
   });
 
   it('uses "couldn\'t save" wording (not the env-lock wording) for a 400', async () => {
@@ -1111,7 +1111,7 @@ describe('OverrideRow — save-error surfacing (#2209)', () => {
     fireEvent.blur(input);
 
     const el = await screen.findByTestId('knob-save-error-qa.asr.device');
-    expect(el).toHaveTextContent(/couldn\u0027t save/i);
+    expect(el).toHaveTextContent(/couldn't save/i);
     expect(el).not.toHaveTextContent(/pinned in your environment/i);
   });
 
@@ -1243,7 +1243,7 @@ describe('OverrideRow — save-error surfacing (#2209)', () => {
     // The wrong half of the original bug: a reset rejection must NEVER
     // read as an env-lock, because it structurally cannot be one.
     expect(el).not.toHaveTextContent(/pinned in your environment/i);
-    expect(el).toHaveTextContent(/couldn\u0027t save/i);
+    expect(el).toHaveTextContent(/couldn't save/i);
   });
 
   it('clears a shown Revert error once value.effective actually moves (a later successful attempt)', async () => {

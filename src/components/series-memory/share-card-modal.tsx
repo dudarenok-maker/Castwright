@@ -4,7 +4,7 @@ import { IconClose } from '../../lib/icons';
 import { SeriesShareCard } from './series-share-card';
 
 export function slugifyFilename(s: string): string {
-  return s.replace(/[\\/:*?\u0022<>|]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'series';
+  return s.replace(/[\\/:*?"<>|]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'series';
 }
 
 function downloadJson(detail: SeriesMemoryDetail, seriesName: string) {

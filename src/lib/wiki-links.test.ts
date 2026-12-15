@@ -79,7 +79,7 @@ ${heading}
 `);
     }
     expect(page).not.toMatch(/verify at implementation/i);
-    const codeBlocks = (page.match(/^\u0060\u0060\u0060/gm) ?? []).length / 2;
+    const codeBlocks = (page.match(/^```/gm) ?? []).length / 2;
     expect((page.match(/^_Checked against .+ on \d{4}-\d{2}-\d{2}\._$/gm) ?? []).length).toBeGreaterThanOrEqual(codeBlocks);
   });
 });
