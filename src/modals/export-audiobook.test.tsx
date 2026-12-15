@@ -291,7 +291,7 @@ describe('ExportAudiobookModal', () => {
     /* The poll starts the moment the job is queued, 20ms before the test can
        click Cancel on a loaded box. A poll that read the scripted answer first
        would end the job (and toast) before the click, so every poll read waits
-       on this gate; `cancelRunning` opens it once the click-time read has run. */
+       on this gate; `cancelRunning` opens it once the click-time read has been issued. */
     let openPollGate: () => void = () => {};
 
     function makePollingStore() {
