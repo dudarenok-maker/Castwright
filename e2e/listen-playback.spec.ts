@@ -76,14 +76,17 @@ test.describe('listen view + mini-player', () => {
     await expect
       .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.duration), { timeout: 5_000 })
       .toBeGreaterThan(2300);
-    await audio.evaluate((el: HTMLAudioElement) => {
-      el.currentTime = 1622;
-    });
-    await expect
-      .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.error === null), {
-        timeout: 3_000,
-      })
-      .toBe(true);
+    /* Await the seek to settle, then assert it landed: a seek past the end of a
+       too-short blob clamps without an error, so only the landed time can fail. */
+    const seekedTime = await audio.evaluate(
+      (el: HTMLAudioElement) =>
+        new Promise<number>((resolve) => {
+          el.addEventListener('seeked', () => resolve(el.currentTime), { once: true });
+          el.currentTime = 1622;
+        }),
+    );
+    expect(Math.abs(seekedTime - 1622)).toBeLessThan(1);
+    expect(await audio.evaluate((el: HTMLAudioElement) => el.error)).toBeNull();
 
     /* Chapter-switch: clicking a different chapter row's play button
        reloads the MiniPlayer's <audio> with that chapter's URL. In
