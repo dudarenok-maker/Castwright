@@ -1366,8 +1366,9 @@ recite:
     Checkable: for every fixed resource a test seeds, list what else on the host
     can hold it, and confirm the test skips in that case rather than failing.
     Test by holding the resource from a separate process and expecting
-    "skipped", then mutating the code under test back to the defect and
-    expecting the case to still go red for its own reason.
+    "skipped", then, with the resource free again, mutating the code under test
+    back to the defect and expecting the case to still go red for its own
+    reason (a holder still running would turn the mutant into a skip).
 
 ### Keeping the catalogue current
 
