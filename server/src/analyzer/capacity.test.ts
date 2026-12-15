@@ -118,6 +118,7 @@ describe('resolveCapacity — Gemini', () => {
       contextTokens: 12000,
       maxOutputTokens: GEMINI_FALLBACK_MAX_OUTPUT_TOKENS,
       perRequestInputCap: 12000,
+      tpmLimit: 250_000, // #5860: the model's finite TPM, the cloud stage-1 trim budget
     });
   });
 
@@ -240,6 +241,7 @@ describe('resolveGeminiMaxOutputTokens (#3084 wave 2b)', () => {
       contextTokens: 1_048_576,
       maxOutputTokens: 65_536,
       perRequestInputCap: 12000,
+      tpmLimit: 250_000, // #5860: the model's finite TPM, the cloud stage-1 trim budget
     });
   });
 });

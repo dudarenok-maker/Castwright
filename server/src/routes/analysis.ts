@@ -6461,15 +6461,28 @@ export function contextWindowTooSmallWarningMessage(model: string, contextTokens
     ? `The model ${model} serves a ${contextTokens}-token context window, smaller than Castwright's analysis prompt, so its prompts will be cut short and the analysis is likely to fail. Use a model with a larger context window.`
     : `The model ${model} serves a ${contextTokens}-token context window. Castwright's analysis prompt fits, but there is too little room left for the model's answer, so answers may be cut short and re-split, and the analysis may be slow or fail. Use a model with a larger context window.`;
 }
+function castTrimmedParts(sent: { roster: number; seriesPrior: number }, total: { roster: number; seriesPrior: number }): string {
+  const parts: string[] = [];
+  if (total.roster > 0) parts.push(`${sent.roster} of ${total.roster} characters from this book (the most frequent and most recent first)`);
+  if (total.seriesPrior > 0) parts.push(`${sent.seriesPrior} of ${total.seriesPrior} characters from earlier books in the series (the ones seen in the most books first)`);
+  return parts.join(' and ');
+}
+/* #5860 — the capped cloud model's per-minute token limit forced the same trim; same frame and code, message explains the TPM. */
+export function tpmCastTrimmedWarningMessage(
+  model: string,
+  tpmLimit: number,
+  sent: { roster: number; seriesPrior: number },
+  total: { roster: number; seriesPrior: number },
+): string {
+  return `The model ${model} allows ${tpmLimit} tokens per minute, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried ${castTrimmedParts(sent, total)}; later chapters may carry fewer as the cast grows. On a model with a low per-minute limit, some characters may not be linked to their earlier names. Use a model with a higher per-minute limit to send every character.`;
+}
 export function contextWindowCastTrimmedWarningMessage(
   model: string,
   contextTokens: number,
   sent: { roster: number; seriesPrior: number },
   total: { roster: number; seriesPrior: number },
 ): string {
-  const parts: string[] = [];
-  if (total.roster > 0) parts.push(`${sent.roster} of ${total.roster} characters from this book (the most frequent and most recent first)`);
-  if (total.seriesPrior > 0) parts.push(`${sent.seriesPrior} of ${total.seriesPrior} characters from earlier books in the series (the ones seen in the most books first)`);
+  const parts = [castTrimmedParts(sent, total)];
   return `The model ${model} serves a ${contextTokens}-token context window, so the character lists sent with each analysis call were trimmed to fit. When this first happened a call carried ${parts.join(' and ')}; later chapters may carry fewer as the cast grows. On a small model, some characters may not be linked to their earlier names. Use a model with a larger context window to send every character.`;
 }
 /* Where each roster character was first introduced, and where this chapter sits, so the trim's "recent" means
@@ -6507,20 +6520,20 @@ function warnIfWindowTooSmall(
   body = '',
   cast: { seriesPrior?: SeriesPriorCharacter[]; recency?: Stage1Recency } = {},
 ): void {
-  if (sel.engine !== 'local' || warned.has(sel.model)) return;
+  if ((sel.engine !== 'local' && sel.engine !== 'gemini' && sel.engine !== 'openai') || warned.has(sel.model)) return;
   const capacity = resolveCapacity({ engine: sel.engine, model: sel.model });
   let message: string;
-  const shortfall = stage1WindowShortfall(capacity, undefined, body);
+  const shortfall = sel.engine === 'local' ? stage1WindowShortfall(capacity, undefined, body) : undefined;
   if (shortfall) {
     message = contextWindowTooSmallWarningMessage(sel.model, capacity.contextTokens, shortfall.promptTruncated);
   } else if (stage1CastTrimmed(capacity, roster, body, cast)) {
     const sent = trimStage1CastToFit(capacity, roster, body, cast);
-    message = contextWindowCastTrimmedWarningMessage(
-      sel.model,
-      capacity.contextTokens,
-      { roster: sent.roster.length, seriesPrior: sent.seriesPrior.length },
-      { roster: roster.length, seriesPrior: cast.seriesPrior?.length ?? 0 },
-    );
+    const sentCounts = { roster: sent.roster.length, seriesPrior: sent.seriesPrior.length };
+    const totalCounts = { roster: roster.length, seriesPrior: cast.seriesPrior?.length ?? 0 };
+    message =
+      capacity.tpmLimit !== undefined
+        ? tpmCastTrimmedWarningMessage(sel.engine === 'openai' ? engineLabel('openai', sel.model) : sel.model, capacity.tpmLimit, sentCounts, totalCounts)
+        : contextWindowCastTrimmedWarningMessage(sel.model, capacity.contextTokens, sentCounts, totalCounts);
   } else {
     return;
   }

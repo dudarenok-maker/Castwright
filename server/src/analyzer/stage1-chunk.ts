@@ -116,6 +116,19 @@ export const STAGE1_CLAMPED_FIXED_PROMPT_TOKENS = 5900;
    about est + 100 tokens of slack, not est + 500. */
 export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
 
+/* #5860 — what the capped cloud path keeps for the validation retry. The limiter re-acquires the retry against the TPM
+   with the first reply replayed as an assistant turn plus buildRetryMessage's correction (GEMINI_RETRY_POLICY, and OPENAI_RETRY_POLICY on a schema failure), so the
+   retry costs the first request plus a reply (the measured E112 one above, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) plus
+   the correction. buildRetryMessage now caps that at RETRY_MESSAGE_MAX_ISSUES (3) issues of at most
+   RETRY_MESSAGE_MAX_ISSUE_CHARS (240) chars plus a count line (#5881 pass 2, owner decision 2026-12-15), so it is a
+   bound: measured with real zod issues, a capped 12-issue failure is 786 chars = ~197 tokens. The worst the cap
+   allows, at each script's own rate: ASCII 234, Cyrillic keys 309 and CJK keys 428 tokens (three 240-char issues).
+   Only the CJK figure is over 350, and it needs three unrecognized-key issues carrying ~200 CJK chars each: zod lists
+   a missing field before a stray key and parseAndValidate strips a stray-keys-only failure, so no real reply is
+   that shape. 350 covers every realistic one. It was 150,
+   sized for ONE issue, while 12 issues measured ~625 tokens and dropped the chapter on the default Gemma path. */
+export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 350;
+
 /* Chars of section the served window leaves after the fixed prompt AND what the cast lists render, at the
    pessimistic 2 chars/token (can go negative: lists that fill the window). */
 function clampedSectionRoomChars(contextTokens: number, listChars: number, fixedPromptTokens: number): number {
@@ -250,7 +263,8 @@ function floorSectionTokens(body: string): number {
    clamped (small) window, the part of each cast list the stage-1 request can carry: what fits after the fixed
    prompt, the minimum section (at the densest script in `body`) and the answer reserve. This book's characters
    come first (most frequent and most recent, see above), then series entries (most prior books first). Both lists
-   keep their own order. An unclamped window, or lists that already fit, come back as given. The routes send exactly
+   keep their own order. #5860: the capped cloud path (a finite model TPM, Gemini or an endpoint's saved one) trims with the same ranking, against the
+   TPM. An unclamped window, an unlimited TPM, or lists that already fit, come back as given. The routes send exactly
    this and the resolver sizes from it. */
 export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1SeriesPriorEntry>(
   capacity: EngineCapacity | undefined,
@@ -259,12 +273,31 @@ export function trimStage1CastToFit<P extends Stage1SeriesPriorEntry = Stage1Ser
   options: Stage1CastOptions<P> = {},
 ): { roster: CharacterOutput[]; seriesPrior: P[] } {
   const seriesPrior = options.seriesPrior ?? [];
-  if (capacity?.family !== 'context' || !capacity.clampedFromNative || (roster.length === 0 && seriesPrior.length === 0)) {
-    return { roster, seriesPrior };
+  if (roster.length === 0 && seriesPrior.length === 0) return { roster, seriesPrior };
+  if (capacity?.family === 'context' && capacity.clampedFromNative) {
+    const budgetTokens =
+      capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
+    return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
   }
-  const budgetTokens =
-    capacity.contextTokens - STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS - STAGE1_CLAMPED_FIXED_PROMPT_TOKENS - floorSectionTokens(body);
-  const rosterRanked = stage1RosterPriority(roster, options.recency);
+  /* #5860 — the capped cloud path (and an endpoint with a saved finite TPM): the hard guard is the model's finite TPM (not the soft perRequestInputCap, which is
+     12000 for every Gemini model and would trim the default flash-lite). The first attempt's guard counts no answer, but
+     the validation retry replays it, so that replay is reserved (STAGE1_CLOUD_RETRY_REPLAY_TOKENS). */
+  if (capacity?.tpmLimit !== undefined) {
+    const budgetTokens = capacity.tpmLimit - STAGE1_CLOUD_RESERVED_TOKENS - STAGE1_CLOUD_RETRY_REPLAY_TOKENS - floorSectionTokens(body);
+    return fitStage1CastToBudget(roster, seriesPrior, budgetTokens, options.recency);
+  }
+  return { roster, seriesPrior };
+}
+
+/* The ONE shared-budget ranking (#5801, #5860): the longest ranked prefix of roster-then-series-prior that costs at
+   most `budgetTokens`, each list keeping its own order. Lists that already fit come back as the same arrays. */
+function fitStage1CastToBudget<P extends Stage1SeriesPriorEntry>(
+  roster: CharacterOutput[],
+  seriesPrior: P[],
+  budgetTokens: number,
+  recency?: Stage1Recency,
+): { roster: CharacterOutput[]; seriesPrior: P[] } {
+  const rosterRanked = stage1RosterPriority(roster, recency);
   const priorRanked = stage1PriorPriority(seriesPrior);
   const costOf = (k: number) =>
     stage1RosterTokens(rosterRanked.slice(0, k)) + textTokens(renderSeriesPriorBlock(priorRanked.slice(0, Math.max(0, k - rosterRanked.length))));
@@ -352,6 +385,17 @@ export interface Stage1BudgetOptions {
   recency?: Stage1Recency;
 }
 
+/* #5881 — the per-request input cap the section is sized against. The retry reserve is taken out of the list budget
+   by the trim, so the section must not spend it again: where a TPM is known the section sees at most that TPM less the
+   reserve (a capacity whose cap IS its TPM, an endpoint with a saved one or Gemini at a lowered one, would otherwise
+   grow the body into it). Unchanged wherever the cap is already below that (default gemma: 12000 < 14550). */
+function stage1SectionCapTokens(capacity: EngineCapacity | undefined): number | undefined {
+  const cap = capacity?.perRequestInputCap;
+  if (capacity?.tpmLimit === undefined) return cap;
+  const room = capacity.tpmLimit - STAGE1_CLOUD_RETRY_REPLAY_TOKENS;
+  return cap === undefined ? room : Math.min(cap, room);
+}
+
 export function resolveStage1ChunkCharBudget(
   capacity: EngineCapacity | undefined,
   body?: string,
@@ -375,13 +419,14 @@ export function resolveStage1ChunkCharBudget(
     // guard across the cast sizes a book realistically accumulates (cloudBody-
     // CharBudget's 2000-char floor is the practical ceiling — past ~290 all-
     // Cyrillic cast the roster's own tokens dominate). The series prior rides
-    // every request on this branch too (nothing trims it here), so its rendered
-    // block comes off the section the same way (#5801 pass 4).
+    // every request on this branch too, so its rendered block comes off the
+    // section the same way (#5801 pass 4). trimStage1CastToFit trims both lists
+    // to the model's TPM first (#5860), and the section floors at 2000 chars.
     return cloudBodyCharBudget(
       body ?? '',
       stage1RosterReservedChars(runningRoster) + renderSeriesPriorBlock(options.seriesPrior ?? []).length,
       STAGE1_CLOUD_RESERVED_TOKENS,
-      capacity?.perRequestInputCap,
+      stage1SectionCapTokens(capacity),
     );
   }
   /* Only the cast lists this window can carry are sent (trimStage1CastToFit), so only those come off the section. */
@@ -438,11 +483,14 @@ export function resolveStage1ChunkCharBudget(
       );
     }
   }
-  if (capacity.perRequestInputCap === undefined) return contextBudget;
-  return Math.min(
-    contextBudget,
-    cloudBodyCharBudgetForCap(capacity.perRequestInputCap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS),
-  );
+  /* No per-request cap (the output-heavy chunker clears it to opt out, and a tpmLimit alone is not one): the section
+     is not sized against the TPM. The retry reserve is stage 1's own call's, so a pass that is not it (the non-story
+     guard, whose reply is one boolean: reserveOutput false) sizes against the plain cap (#5881 pass 3 C). Every
+     capacity with a tpmLimit also carries a cap, so stage 1 loses nothing. */
+  const cap = capacity.perRequestInputCap;
+  if (cap === undefined) return contextBudget;
+  const sectionCap = options.reserveOutput === false ? cap : stage1SectionCapTokens(capacity);
+  return Math.min(contextBudget, cloudBodyCharBudgetForCap(sectionCap ?? cap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS));
 }
 
 export interface Stage1ChunkRunResult {

@@ -1323,6 +1323,37 @@ recite:
     shapes the change touches, with literals recorded from main, and make the
     gate slide back to the lower version to see the pin go red.
 
+98. **A reserve taken out of one budget that a later sizing step spends
+    again** — PR #5881 pass 2 (#5860): the stage-1 trim set
+    `STAGE1_CLOUD_RETRY_REPLAY_TOKENS` aside in the cast-list budget only.
+    The section sizing then ran against `perRequestInputCap`, which on an
+    endpoint with a saved TPM IS the TPM, so the body grew into the reserve and
+    the schema-failure retry (first reply replayed) re-acquired at 16259
+    against 16000 and dropped the chapter. The tests held the body at the
+    2000-char floor, the one length where the section cannot grow. Checkable:
+    for every reserve a change introduces, list each later step that sizes
+    from the same ceiling (a resolver, a splitter, a second trim) and confirm
+    it sees the ceiling net of that reserve. Test by driving the real resolver
+    and splitter on a body well past the floor and asserting the worst
+    downstream request (the retry, not only attempt 1) clears the real guard.
+
+99. **An opt-out made by clearing one field, undone when a fix starts reading
+    a sibling field the opt-out never cleared** — PR #5881 pass 3 (#5860):
+    `chapterChunkBudget` opts out of the per-request cap with
+    `{ ...capacity, perRequestInputCap: undefined }`. The pass-2 fix then made
+    the section sizing derive a limit from `tpmLimit - reserve` when no cap
+    existed, and the spread had kept `tpmLimit`. Script review, annotate-emotion
+    and instruct-annotation chunked 8 times smaller on an endpoint with a saved
+    TPM (en 16000 to 2000 chars at 8000), and the non-story guard shrank too.
+    The test that names the invariant stayed green because its capacity fixture
+    was hand-built without `tpmLimit`, a field the real producer now emits.
+    Checkable: for every opt-out written as "clear field X", grep what else
+    derives the same limit (a sibling field, a default) and confirm the opt-out
+    still holds after the change; and diff a hand-built test fixture's keys
+    against what the real producer returns. Test by pinning the opt-out caller
+    with the producer's real output at several values of the sibling field, with
+    literals recorded from main.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape
