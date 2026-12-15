@@ -121,8 +121,11 @@ export const STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS = 1100;
    retry costs the first request plus a reply (the measured E112 one above, STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS) plus
    the correction. buildRetryMessage now caps that at RETRY_MESSAGE_MAX_ISSUES (3) issues of at most
    RETRY_MESSAGE_MAX_ISSUE_CHARS (240) chars plus a count line (#5881 pass 2, owner decision 2026-12-15), so it is a
-   bound: measured with real zod issues, a capped 12-issue failure is 786 chars = ~197 tokens, and the worst the cap
-   allows (three over-bound issues made of Cyrillic keys) measures ~261 tokens, so 350 keeps a margin. It was 150,
+   bound: measured with real zod issues, a capped 12-issue failure is 786 chars = ~197 tokens. The worst the cap
+   allows, at each script's own rate: ASCII 234, Cyrillic keys 309 and CJK keys 428 tokens (three 240-char issues).
+   Only the CJK figure is over 350, and it needs three unrecognized-key issues carrying ~200 CJK chars each: zod lists
+   a missing field before a stray key and parseAndValidate strips a stray-keys-only failure, so no real reply is
+   that shape. 350 covers every realistic one. It was 150,
    sized for ONE issue, while 12 issues measured ~625 tokens and dropped the chapter on the default Gemma path. */
 export const STAGE1_CLOUD_RETRY_REPLAY_TOKENS = STAGE1_CLAMPED_ANSWER_RESERVE_TOKENS + 350;
 
@@ -385,7 +388,7 @@ export interface Stage1BudgetOptions {
 /* #5881 — the per-request input cap the section is sized against. The retry reserve is taken out of the list budget
    by the trim, so the section must not spend it again: where a TPM is known the section sees at most that TPM less the
    reserve (a capacity whose cap IS its TPM, an endpoint with a saved one or Gemini at a lowered one, would otherwise
-   grow the body into it). Unchanged wherever the cap is already below that (default gemma: 12000 < 14750). */
+   grow the body into it). Unchanged wherever the cap is already below that (default gemma: 12000 < 14550). */
 function stage1SectionCapTokens(capacity: EngineCapacity | undefined): number | undefined {
   const cap = capacity?.perRequestInputCap;
   if (capacity?.tpmLimit === undefined) return cap;
@@ -480,9 +483,14 @@ export function resolveStage1ChunkCharBudget(
       );
     }
   }
-  const sectionCap = stage1SectionCapTokens(capacity);
-  if (sectionCap === undefined) return contextBudget;
-  return Math.min(contextBudget, cloudBodyCharBudgetForCap(sectionCap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS));
+  /* No per-request cap (the output-heavy chunker clears it to opt out, and a tpmLimit alone is not one): the section
+     is not sized against the TPM. The retry reserve is stage 1's own call's, so a pass that is not it (the non-story
+     guard, whose reply is one boolean: reserveOutput false) sizes against the plain cap (#5881 pass 3 C). Every
+     capacity with a tpmLimit also carries a cap, so stage 1 loses nothing. */
+  const cap = capacity.perRequestInputCap;
+  if (cap === undefined) return contextBudget;
+  const sectionCap = options.reserveOutput === false ? cap : stage1SectionCapTokens(capacity);
+  return Math.min(contextBudget, cloudBodyCharBudgetForCap(sectionCap ?? cap, body ?? '', listChars, STAGE1_CLOUD_RESERVED_TOKENS));
 }
 
 export interface Stage1ChunkRunResult {
