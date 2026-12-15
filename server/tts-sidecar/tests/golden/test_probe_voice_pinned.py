@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+
+import pytest
 
 from tests.golden.test_instruct_golden import (
     BASELINE_PATH,
@@ -41,6 +44,19 @@ def test_probe_voice_files_exist():
 def test_probe_voice_bytes_are_pinned():
     assert _sha256(PROBE_VOICE_DIR / f"{VOICE_ID}.pt") == PT_SHA256
     assert _sha256(PROBE_VOICE_DIR / f"{VOICE_ID}.json") == JSON_SHA256
+
+
+@pytest.mark.parametrize("suffix", ["pt", "json"])
+def test_probe_voice_files_are_binary_in_gitattributes(suffix):
+    # The pin hashes working-tree bytes; with Git for Windows' default
+    # core.autocrlf=true the .json would materialise as CRLF and break it unless
+    # .gitattributes marks it binary (`text: unset`).
+    path = (PROBE_VOICE_DIR / f"{VOICE_ID}.{suffix}").relative_to(REPO_ROOT)
+    out = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "check-attr", "text", "--", path.as_posix()],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert out.strip().endswith("text: unset"), out
 
 
 def test_baseline_voice_matches_probe_voice_id():
