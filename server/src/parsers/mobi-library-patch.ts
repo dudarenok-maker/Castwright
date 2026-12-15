@@ -107,6 +107,13 @@ interface MobiProto {
   parseNavMap: (this: unknown, children: TocNode[] | undefined, toc: unknown[]) => void;
 }
 
+/** Splits `s` into `head`, up to and including its last `>` (empty when there
+    is none), and `tail`, the rest. Same cut as `replaceUpToLastGt` in html-utils. */
+export function throughLastGt(s: string): { head: string; tail: string } {
+  const cut = s.lastIndexOf('>') + 1;
+  return { head: s.slice(0, cut), tail: s.slice(cut) };
+}
+
 /** Drop `<img>` / `<audio>` / `<video>` tags the library could not resolve. */
 export function dropUnresolvableMedia(html: string): string {
   return html
@@ -379,7 +386,17 @@ async function applyPatches(scratchDir: string): Promise<void> {
   }
   const { replace, findTocChapter, parseNavMap } = proto as MobiProto;
   proto.replace = function (html: string) {
-    return replace.call(this, dropUnresolvableMedia(html));
+    /* Every pass below (the library's three and our two drops) replaces only
+       text that ends in `>`, and a replacement never adds a `>` outside a tag it
+       already matched. So nothing after the chapter's last `>` is ever touched,
+       and no match can span the cut: running on the head and appending the tail
+       is output-identical. Without the cut, a malformed tail (a run of `<a`,
+       `<img` or `<video` openers with no `>` after it) made each pass rescan to
+       the end of the text from every opener (#5765). */
+    const { head, tail } = throughLastGt(html);
+    const result = replace.call(this, dropUnresolvableMedia(head)) as { html: string };
+    result.html += tail;
+    return result;
   };
   proto.findTocChapter = function (referenceStr: string) {
     const chapter = findTocChapter.call(this, referenceStr);
