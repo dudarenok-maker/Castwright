@@ -135,7 +135,7 @@ function runVitestOnFixture(
     return spawnSync(
       'node',
       [VITEST_BIN, 'run', '--config', WIRE_FIXTURES_CONFIG, `src/__wire-fixtures__/${fixtureName}`],
-      { cwd: REPO_ROOT, encoding: 'utf8', env },
+      { cwd: REPO_ROOT, encoding: 'utf8', env, windowsHide: true },
     );
   } finally {
     rmSync(fixturePath, { force: true });
