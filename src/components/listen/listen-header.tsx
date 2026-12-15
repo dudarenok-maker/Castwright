@@ -69,6 +69,8 @@ function CoverArt({
   narrator,
   onChangeCover,
 }: CoverArtProps) {
+  /* #5968 — gate on the sanitised URL, not the raw one. */
+  const imageSrc = safeImageSrc(imageUrl);
   const styled = gradient
     ? { background: `linear-gradient(135deg, ${gradient[0]}, ${gradient[1]})` }
     : undefined;
@@ -84,10 +86,10 @@ function CoverArt({
         <circle cx="160" cy="160" r="80" fill="none" stroke="white" strokeWidth="0.5" />
         <circle cx="160" cy="160" r="50" fill="none" stroke="white" strokeWidth="0.5" />
       </svg>
-      {imageUrl && (
+      {imageSrc && (
         <img
           data-testid="listen-cover-art-image"
-          src={safeImageSrc(imageUrl)}
+          src={imageSrc}
           alt=""
           className="absolute inset-0 w-full h-full object-cover"
           style={computeCoverStyle(framing)}
@@ -100,7 +102,7 @@ function CoverArt({
         </p>
         <IconHeadphones className="w-5 h-5 text-white/70" />
       </div>
-      {!imageUrl && (
+      {!imageSrc && (
         <div className="absolute bottom-6 left-6 right-6">
           <h2 className="font-serif text-3xl font-bold text-white leading-[1.1]">{title || ' '}</h2>
           <p className="font-serif italic text-sm text-white/80 mt-1.5">A novel</p>

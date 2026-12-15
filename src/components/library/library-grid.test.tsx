@@ -151,3 +151,24 @@ describe('LibraryGrid Add-book tile', () => {
     expect(circle.className).not.toMatch(/(^|\s)text-white(\s|$)/);
   });
 });
+
+/* #5968 — an unusable cover URL (blob: from mock upload, javascript:) must fall
+   back to the title, not render a src-less <img> that never fires `error`. */
+describe('LibraryGrid — unusable cover URL (#5968)', () => {
+  it.each(['blob:http://localhost/abc', 'javascript:alert(1)'])(
+    'renders the title fallback and no <img> for %s',
+    (coverImageUrl) => {
+      renderGrid(
+        authorsWith(undefined).map((a) => ({
+          ...a,
+          series: a.series.map((s) => ({
+            ...s,
+            books: s.books.map((b) => ({ ...b, coverImageUrl })),
+          })),
+        })),
+      );
+      expect(screen.queryByTestId('book-cover-b1')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'One' })).toBeInTheDocument();
+    },
+  );
+});
