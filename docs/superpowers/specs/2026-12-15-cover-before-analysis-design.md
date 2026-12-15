@@ -445,17 +445,18 @@ keeps the approved behaviour; plan 302 is authoritative where they differ.
   the book's persisted `coverGradient`, so colours never change across
   re-renders. One shared `deterministicGradient` replaces the two private
   copies; there is no new palette.
-- **Pango markup.** sharp parses `text` as Pango markup. Every user string is
-  escaped, and size, weight and colour come from markup spans.
-- **Font guard.** Font registration in sharp is process-global, so the
-  "unmatched family" probe idea cannot work. The guard is a pinned sha256 and
-  magic check of each bundled file, plus a measured width probe per family
-  and weight against pinned values (±3%). The cross-OS stop condition
-  measures line count and width, since sharp exposes no line breaks: ubuntu
-  via `verify.yml`, macOS and Windows via `cross-os.yml`.
+- **Letters are drawn as outlines** (owner decision 2026-12-16, after the
+  second review). sharp's text engine silently failed to load fonts from a
+  Windows install path with non-ASCII characters, and its probe could not tell
+  Lora's weights apart. So the server reads fonts from their bytes with a JS
+  font library, lays out the text itself (pure JS, identical on every OS:
+  word wrap, a character break for long words, CJK breaks between
+  ideographs), turns each glyph into an SVG path, and lets sharp only
+  rasterise. This replaces the Pango markup, the width probe, the cmap parser
+  and the cross-OS layout stop condition. Titles shrink from 140 px to 72 px
+  to fit 4 lines, then end in `…`.
 - **Glyph check** covers title, author and series after NFC normalisation and
-  stripping default-ignorable code points; the cmap is hand-parsed (no new
-  dependency).
+  stripping default-ignorable code points, using the font library's lookup.
 - **EPUB extraction** moves out of the parse worker into `POST /import`
   (works from the spooled path or the buffer, with a 10 s cap). This keeps
   reparse paths and worker parity untouched, and `MAX_COVER_BYTES` moves to a
@@ -473,13 +474,21 @@ keeps the approved behaviour; plan 302 is authoritative where they differ.
 - **Analysing with `auto`** polls a new `GET /books/:id/cover/meta` every 4 s
   for up to 2 minutes, showing the gradient with "Finding a cover…" until a
   cover lands.
-- **CJK fonts are installed, not bundled** (owner decision 2026-12-16). Lora
-  stays committed; Noto Serif SC/JP are fetched by `scripts/fetch-cover-fonts.mjs`
-  (pinned URLs and sha256s) from the Pinokio install/update scripts, the
-  INSTALL.md steps and the in-app upgrade, into a directory outside the
-  release so upgrades keep them. CI fetches them (cached). Without them only
-  `zh`/`ja` designed covers fall back to the gradient. One on-box row is owed
-  for the real install paths.
+- **CJK fonts are downloaded by the server, not bundled** (owner decisions
+  2026-12-16). Lora stays committed. On start, the server downloads any
+  missing Noto Serif SC/JP file (pinned URLs and sha256s in
+  `server/assets/fonts/cjk-manifest.json`) into `<install>/models/fonts` on a
+  versioned install, or `~/.castwright/cover-fonts` otherwise. Install scripts
+  could not do it for upgrades: the stable launcher is never replaced and the
+  previous release runs the upgrade. Pinokio also fetches them at install.
+  Until they arrive, only `zh`/`ja` designed covers fall back to the
+  gradient. Tests use committed glyph subsets, so CI downloads nothing. One
+  on-box row is owed (a real upgrade on a non-ASCII Windows path).
+- **Explicit choices are never silently replaced.** If a picked or designed
+  cover cannot be written at Confirm, the book keeps the gradient; no
+  background search starts.
+- **Analysing polls only while a search is running** (`searching` on the
+  cover meta), so coverless legacy books never show "Finding a cover…".
 - **Standalone books** pass `series: null` to the renderer; the
   `Standalones` sentinel is never printed.
 
