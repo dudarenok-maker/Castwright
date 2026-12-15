@@ -2,8 +2,9 @@
 
    Walks the library → CoverPicker → Upload tab → file upload → auto-
    switch to Frame tab → zoom interaction. Under VITE_USE_MOCKS=true the
-   mock api.uploadCover returns a session-only blob URL (no server
-   round-trip); mock api.patchCoverFraming is a no-op. We verify
+   mock api.uploadCover PUTs the file to the Vite dev server's mock-cover
+   middleware and returns the same-origin /api/books/:id/cover path (#5968);
+   mock api.patchCoverFraming is a no-op. We verify
    user-visible artifacts: tabs render, upload succeeds, Frame tab
    becomes active and shows the zoom control. */
 

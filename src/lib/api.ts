@@ -3066,15 +3066,21 @@ export async function mockUploadCover(
   await wait(120);
   // #5968 — return the server-shaped cover path (safeImageSrc rejects blob: URLs).
   // The Vite dev server's mock-cover middleware (src/mocks/vite-mock-cover-plugin.ts)
-  // keeps the bytes and serves them at that path; if the PUT fails the <img>
-  // errors and the title fallback shows, as for any cover that fails to load.
+  // keeps the bytes and serves them at that path; if the PUT does not land the
+  // path doesn't resolve, so a plain <img> of it errors and shows its own
+  // fallback (the picker's Frame preview has none — it just shows no image).
   const id = encodeURIComponent(bookId);
   try {
-    await fetch(`/__mock/cover/${id}`, {
+    const res = await fetch(`/__mock/cover/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': file.type || 'application/octet-stream' },
       body: file,
     });
+    if (!res.ok) {
+      console.warn(
+        `mock cover upload: PUT /__mock/cover/${id} answered ${res.status} — the cover won't resolve (stale dev server?)`,
+      );
+    }
   } catch {
     /* no dev server behind us (unit tests) — the path simply won't resolve */
   }

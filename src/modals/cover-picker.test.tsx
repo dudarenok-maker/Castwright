@@ -321,7 +321,7 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
     await waitFor(() => expect(onFramingChanged).toHaveBeenCalled());
   });
 
-  /* #5965 — mock mode's upload returns a blob: URL, which safeImageSrc rejects;
+  /* #5965 — a blob: cover URL (mock mode's upload used to return one) is rejected by safeImageSrc;
      the preview must omit src rather than render src="" (React 19 warns). */
   it('omits src on the frame preview image when the cover URL is not a safe image URL', async () => {
     findCoverCandidates.mockResolvedValue({ candidates: [] });

@@ -26,6 +26,14 @@ describe('mockUploadCover (#5968)', () => {
     );
   });
 
+  it('warns, naming the status, when the PUT is not ok (stale dev server)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await mockUploadCover('bk_1', new File(['x'], 'c.png', { type: 'image/png' }));
+    expect(warn.mock.calls.flat().join(' ')).toContain('404');
+    warn.mockRestore();
+  });
+
   it('still returns the path when no dev server answers the PUT', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('failed to fetch')));
     const res = await mockUploadCover('bk_1', new File(['x'], 'c.png', { type: 'image/png' }));
