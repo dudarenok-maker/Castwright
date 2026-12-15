@@ -1,5 +1,6 @@
 import { chromium, type FullConfig } from '@playwright/test';
 import { SCENES } from './scenes';
+import { warmUpTargets } from './warm-up-targets';
 
 /* Compile every view the run will capture before the first scene starts.
    The webServer check only waits for an HTTP answer; Vite compiles each lazy
@@ -16,17 +17,11 @@ import { SCENES } from './scenes';
 export default async function warmUp(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL;
   if (!baseURL) return;
-  const onlyScene = process.env.CAPTURE_SCENE;
-  const targets = new Map<string, string>();
-  for (const scene of SCENES) {
-    if (onlyScene && scene.id !== onlyScene) continue;
-    const view = scene.hash.replace(/^#\/books\/[^/]+/, '#/books/*');
-    if (!targets.has(view)) targets.set(view, `${baseURL}/${scene.search ?? ''}${scene.hash}`);
-  }
+  const targets = warmUpTargets(SCENES, baseURL, process.env.CAPTURE_SCENE);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    for (const url of targets.values()) {
+    for (const url of targets) {
       // A hash-only change is a same-document navigation that would not wait
       // for the view; start each visit from a blank page so it is a full load.
       await page.goto('about:blank');
