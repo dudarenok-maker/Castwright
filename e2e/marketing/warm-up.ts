@@ -10,11 +10,16 @@ import { warmUpTargets } from './warm-up-targets';
    desktop, on the v1.17 capture). Because the content waits are non-fatal, the
    test still passed, so neither a retry nor the report caught it.
    One visit per view (the book id is ignored: the code is per view, not per
-   book), honouring CAPTURE_SCENE. Non-fatal: a view that fails to warm is
-   compiled by its scene as before. A view that keeps polling (the library)
-   never goes network-idle, so each visit is capped at 30 s, which is ample
-   for a cold compile; that cap is the expected end of the library visit and
-   is not warned about, so a warning here is a real overrun. */
+   book), honouring CAPTURE_SCENE. CAPTURE_SCENE is what scopes this warm-up:
+   `-g` / `--project` only filter the tests, and globalSetup runs before that
+   filtering, so they do not narrow the visits. Non-fatal: a view that fails to
+   warm is compiled by its scene as before. A view that keeps polling (the
+   library, when a backend answers /api) never goes network-idle, so each visit
+   is capped at 30 s, which is ample for a cold compile. Without a backend the
+   library can go idle sooner, so the cap is not assumed to be the library's
+   end: a timeout is treated as expected only when the library's content (its
+   book covers) has rendered, which proves its code compiled. Any other
+   timeout warns, as a real overrun. */
 const isLibrary = (url: string) => /#\/$/.test(url);
 
 export default async function warmUp(config: FullConfig) {
@@ -28,10 +33,16 @@ export default async function warmUp(config: FullConfig) {
       // A hash-only change is a same-document navigation that would not wait
       // for the view; start each visit from a blank page so it is a full load.
       await page.goto('about:blank');
-      await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 }).catch((err) => {
-        /* The library polls, so it always hits the cap (a timeout); that is the expected
-           outcome (its code is compiled by then), not a failure. */
-        if (isLibrary(url) && err instanceof errors.TimeoutError) return;
+      await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 }).catch(async (err) => {
+        /* The library can poll past the cap (a timeout); that is expected only once its
+           content has rendered (its code is compiled by then), not a failure. */
+        if (isLibrary(url) && err instanceof errors.TimeoutError) {
+          const rendered = await page
+            .locator('[data-testid^="book-cover-"]')
+            .count()
+            .catch(() => 0);
+          if (rendered > 0) return;
+        }
         console.warn(`[capture] warm-up: ${url} did not settle:`, err);
       });
     }
