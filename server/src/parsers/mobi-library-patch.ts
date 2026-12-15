@@ -114,11 +114,14 @@ export function throughLastGt(s: string): { head: string; tail: string } {
   return { head: s.slice(0, cut), tail: s.slice(cut) };
 }
 
-/** Drop `<img>` / `<audio>` / `<video>` tags the library could not resolve. */
-export function dropUnresolvableMedia(html: string): string {
-  return html
-    .replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''))
-    .replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+/** Drop `<img>` tags the library could not resolve. */
+export function dropUnresolvableImages(html: string): string {
+  return html.replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+}
+
+/** Drop `<audio>` / `<video>` tags the library could not resolve. */
+export function dropUnresolvableAvMedia(html: string): string {
+  return html.replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
 }
 
 /* Deepest element nesting a repaired TOC chunk may have. The library's
@@ -399,9 +402,9 @@ async function applyPatches(scratchDir: string): Promise<void> {
        taken afresh before each pass that follows a drop: every pass sees text
        whose openers all have a `>` after them. The tails come back in reverse. */
     const cut1 = throughLastGt(html);
-    const afterImg = cut1.head.replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+    const afterImg = dropUnresolvableImages(cut1.head);
     const cut2 = throughLastGt(afterImg);
-    const afterMedia = cut2.head.replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+    const afterMedia = dropUnresolvableAvMedia(cut2.head);
     const cut3 = throughLastGt(afterMedia);
     const result = replace.call(this, cut3.head) as { html: string };
     result.html += cut3.tail + cut2.tail + cut1.tail;

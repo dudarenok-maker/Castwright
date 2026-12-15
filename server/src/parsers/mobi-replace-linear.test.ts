@@ -1,7 +1,8 @@
-/* #5765 (part 1) - the legacy `Mobi.replace` hook runs the library's three
-   passes and our `dropUnresolvableMedia` on the text up to the chapter's last
-   `>` only. A malformed tail (a run of openers with no `>` after it) made each
-   pass rescan to the end of the text from every opener. This file is a sibling
+/* #5765 (part 1) - the legacy `Mobi.replace` hook cuts the chapter at its last
+   `>` three times: before our image drop, before our audio/video drop, and
+   before the library's three passes, each pass running on the head only. A
+   malformed tail (a run of openers with no `>` after it) made each pass
+   rescan to the end of the text from every opener. This file is a sibling
    of mobi-library-patch.test.ts: that file's `vi.resetModules` / `doMock`
    structure rebuilds the module per case, and these tests want one patched
    library prototype for the whole file.
@@ -17,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { initMobiFile } from '@lingo-reader/mobi-parser';
 import { bestMs } from '../test-utils/best-ms.js';
 import { buildMinimalMobi } from './minimal-mobi.js';
-import { dropUnresolvableMedia, ensureMobiLibraryTolerant, throughLastGt } from './mobi-library-patch.js';
+import { dropUnresolvableAvMedia, dropUnresolvableImages, ensureMobiLibraryTolerant, throughLastGt } from './mobi-library-patch.js';
 import { parseMobi } from './mobi.js';
 
 /* The library's stub `this`: the three regexes are those of index.node.mjs:1175-1177,
@@ -147,8 +148,9 @@ describe('the legacy MOBI replace hook equals the original passes (#5765)', () =
     expect(throughLastGt('<a<a')).toEqual({ head: '', tail: '<a<a' });
   });
 
-  it('dropUnresolvableMedia keeps its whole-string behaviour', () => {
-    expect(dropUnresolvableMedia('<img alt=1><img recindex=1><video>')).toBe('<img recindex=1>');
+  it('the per-pass drops keep the tags the library can resolve and drop the rest', () => {
+    expect(dropUnresolvableImages('<img alt=1><img recindex=1><video>')).toBe('<img recindex=1><video>');
+    expect(dropUnresolvableAvMedia('<img alt=1><video><audio recindex=2><video>')).toBe('<img alt=1><audio recindex=2>');
   });
 
   const EDGES = [
