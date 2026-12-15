@@ -37,6 +37,20 @@ describe('mock cover middleware (#5968)', () => {
     expect(Array.from(new Uint8Array(await got.arrayBuffer()))).toEqual([1, 2, 3, 4]);
   });
 
+  it('falls through on a malformed percent-escape in a GET path instead of throwing', async () => {
+    const base = await start();
+    const got = await fetch(`${base}/api/books/%E0%A4%A/cover`);
+    expect(got.status).toBe(404);
+    expect(await got.text()).toBe('fell-through');
+  });
+
+  it('falls through on a malformed percent-escape in a PUT path instead of throwing', async () => {
+    const base = await start();
+    const put = await fetch(`${base}/__mock/cover/%E0%A4%A`, { method: 'PUT', body: 'x' });
+    expect(put.status).toBe(404);
+    expect(await put.text()).toBe('fell-through');
+  });
+
   it('falls through for a book with no mock upload', async () => {
     const base = await start();
     const got = await fetch(`${base}/api/books/other/cover`);
