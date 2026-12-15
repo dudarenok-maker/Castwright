@@ -97,7 +97,9 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
       for (const { args, sec } of cases) {
         const audio = await api.getChapterAudio(args);
         expect(audio.durationSec).toBe(sec);
-        const blob = blobs.get(audio.url!)!;
+        // The `#mock` fragment keeps the mini player's `?v=` cache-bust suffix inert.
+        expect(audio.url).toMatch(/^blob:mock\/\d+#mock$/);
+        const blob = blobs.get(audio.url!.replace(/#mock$/, ''))!;
         const bytes = new Uint8Array(
           await new Promise<ArrayBuffer>((resolve, reject) => {
             const r = new FileReader();
