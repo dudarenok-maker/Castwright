@@ -167,6 +167,15 @@ describe('the legacy MOBI replace hook equals the original passes (#5765)', () =
     `${'<video'.repeat(40)}>`,
     '<a href="a>b">c',
     '<img recindex=1 alt="a>b" recindex=2>',
+    /* the last `>` belongs to a tag a drop deletes */
+    `${'<a'.repeat(300)}<img alt=x>The end.`,
+    `${'<a '.repeat(300)}<video>The end.`,
+    `${'<video'.repeat(300)}<img alt=x>The end.`,
+    `<a filepos=1>${'<img'.repeat(50)}<audio>${'<a'.repeat(50)}<img alt=x><video>t`,
+    '<img alt=x><video>',
+    '<p>x</p><img alt=x>',
+    '<a<img alt=x>',
+    '<img recindex=1><a<img alt=x>',
   ];
 
   it.each(EDGES.map((e) => [JSON.stringify(e.length > 60 ? `${e.slice(0, 57)}...` : e), e] as const))(
@@ -180,6 +189,27 @@ describe('the legacy MOBI replace hook equals the original passes (#5765)', () =
     const rand = prng(5765);
     for (let i = 0; i < 24_000; i++) {
       const input = soup(rand);
+      const want = oracle(input);
+      const got = hook(input);
+      if (JSON.stringify(got) !== JSON.stringify(want)) {
+        expect(got, `input #${i}: ${JSON.stringify(input)}`).toEqual(want);
+      }
+    }
+  });
+
+  /* Inputs whose last `>` belongs to a droppable media tag (or to a run of them),
+     behind a run of openers: the shape the multi-cut exists for. */
+  it('matches the oracle on 8,000 seeded inputs ending in droppable media tags', () => {
+    const rand = prng(57650);
+    const DROPPABLE = ['<img>', '<img alt=x>', '<video>', '<audio alt="y">', '<video mediarecindex=4>'];
+    for (let i = 0; i < 8_000; i++) {
+      let input = soup(rand);
+      const n = 1 + Math.floor(rand() * 3);
+      for (let k = 0; k < n; k++) {
+        if (rand() < 0.5) input += RUNS[Math.floor(rand() * RUNS.length)]!.repeat(1 + Math.floor(rand() * 40));
+        input += DROPPABLE[Math.floor(rand() * DROPPABLE.length)]!;
+        if (rand() < 0.5) input += TOKENS[Math.floor(rand() * TOKENS.length)]!;
+      }
       const want = oracle(input);
       const got = hook(input);
       if (JSON.stringify(got) !== JSON.stringify(want)) {
@@ -234,6 +264,11 @@ describe('parseMobi - a malformed legacy-MOBI chapter tail stays linear at every
     ['`<img` x40000', '<img'.repeat(40000)],
     ['`<video` x30000', '<video'.repeat(30000)],
     ['140,000 characters of `<p<a ` at the end', '<p<a '.repeat(28000)],
+    /* The last `>` belongs to a tag the media drop deletes, so the cut must be
+       taken again after each drop. */
+    ['`<a` x40000 then a droppable `<img alt=x>`', '<a'.repeat(40000) + '<img alt=x>The end.'],
+    ['`<a ` x40000 then a droppable `<video>`', '<a '.repeat(40000) + '<video>The end.'],
+    ['`<video` x30000 then a droppable `<img alt=x>`', '<video'.repeat(30000) + '<img alt=x>The end.'],
   ];
 
   it.each(cases.flatMap(([name, tail]) => [1, 2, 3].map((v) => [name, v, tail] as const)))(

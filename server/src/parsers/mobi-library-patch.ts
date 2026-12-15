@@ -386,16 +386,25 @@ async function applyPatches(scratchDir: string): Promise<void> {
   }
   const { replace, findTocChapter, parseNavMap } = proto as MobiProto;
   proto.replace = function (html: string) {
-    /* Every pass below (the library's three and our two drops) replaces only
+    /* Every pass below (our two drops and the library's three) replaces only
        text that ends in `>`, and a replacement never adds a `>` outside a tag it
-       already matched. So nothing after the chapter's last `>` is ever touched,
-       and no match can span the cut: running on the head and appending the tail
-       is output-identical. Without the cut, a malformed tail (a run of `<a`,
+       already matched. So nothing after the text's last `>` is ever touched, and
+       no match can span a cut there: running a pass on the head and appending the
+       tail is output-identical. Without the cut, a malformed tail (a run of `<a`,
        `<img` or `<video` openers with no `>` after it) made each pass rescan to
-       the end of the text from every opener (#5765). */
-    const { head, tail } = throughLastGt(html);
-    const result = replace.call(this, dropUnresolvableMedia(head)) as { html: string };
-    result.html += tail;
+       the end of the text from every opener (#5765).
+       Only the drops remove a `>` (the whole tag, its `>` included), and the
+       library's passes keep the tag's. A drop can therefore leave the openers in
+       front of it with no `>` after them, which is the stall again. So the cut is
+       taken afresh before each pass that follows a drop: every pass sees text
+       whose openers all have a `>` after them. The tails come back in reverse. */
+    const cut1 = throughLastGt(html);
+    const afterImg = cut1.head.replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+    const cut2 = throughLastGt(afterImg);
+    const afterMedia = cut2.head.replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+    const cut3 = throughLastGt(afterMedia);
+    const result = replace.call(this, cut3.head) as { html: string };
+    result.html += cut3.tail + cut2.tail + cut1.tail;
     return result;
   };
   proto.findTocChapter = function (referenceStr: string) {
