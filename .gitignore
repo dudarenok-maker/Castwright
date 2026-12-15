@@ -186,11 +186,14 @@ server/repro-*.mts
 server/repro-*.txt
 server/roster.json
 
-# Throwaway fixtures runVitestOnFixture() (vitest-retry-hazard-reporter.test.ts)
-# writes live during a test run and deletes in a `finally` block — a kill
-# between write and cleanup could leave one behind. server/vitest.config.ts's
-# `exclude` already keeps this directory structurally invisible to the real
-# suite regardless; this is defense in depth against an accidental commit.
+# Throwaway fixtures runVitestOnFixture() writes live during a test run and
+# deletes in a `finally` block — a kill between write and cleanup could leave
+# one behind. The server copy (server/src/vitest-retry-hazard-reporter.test.ts)
+# writes under server/src/__wire-fixtures__/ and the frontend copy
+# (src/vitest-retry-hazard-reporter.test.ts) under src/__wire-fixtures__/.
+# server/vitest.config.ts's and the root vitest.config.ts's `exclude` already
+# keep those directories structurally invisible to the real suites
+# regardless; this is defense in depth against an accidental commit.
 server/src/__wire-fixtures__/
 src/__wire-fixtures__/
 
