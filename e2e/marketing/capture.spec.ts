@@ -29,7 +29,7 @@ const onlyScene = process.env.CAPTURE_SCENE; // optional single-scene filter
 /* Wait until every <img> on the page has decoded — the book covers are large
    PNGs and won't be painted within a fixed settle. Non-fatal (a broken image
    shouldn't abort the run). */
-async function waitForImages(page: import('@playwright/test').Page) {
+async function waitForImages(page: import('@playwright/test').Page, sceneId: string) {
   /* Force lazy images (e.g. the continue-listening rail covers) to fetch even
      below the fold. A full-page capture resizes the viewport AFTER this, which
      would otherwise trigger a deferred lazy fetch and paint the cover mid-decode
@@ -42,6 +42,7 @@ async function waitForImages(page: import('@playwright/test').Page) {
     .catch(() => {});
 
   /* Every <img> has finished loading... */
+  let loadTimedOut = false;
   await page
     .waitForFunction(
       /* An <img> with no src (a placeholder slot) never loads, so it would hold
@@ -53,25 +54,44 @@ async function waitForImages(page: import('@playwright/test').Page) {
       undefined,
       { timeout: 20_000 },
     )
-    .catch(() => {});
+    .catch(() => {
+      loadTimedOut = true;
+    });
 
   /* ...AND finished decoding. `complete` can be true before the bitmap is
      decoded/painted, so await decode() on each to guarantee a clean frame. */
-  await page
+  const decodeResult = await page
     .evaluate(() =>
       Promise.race([
         Promise.all(
           Array.from(document.images)
             .filter((img) => img.getAttribute('src'))
             .map((img) => img.decode().catch(() => {})),
-        ),
+        ).then(() => 'done' as const),
         /* Bounded like the load wait above: on a cold server a full-size cover
            can still be streaming, and an unbounded decode ran the first scene
-           past the 120 s test timeout. */
-        new Promise((done) => setTimeout(done, 20_000)),
+           past the 120 s test timeout. The timer resolves a sentinel so a cap
+           that fired is told apart from a decode that finished. */
+        new Promise<'timeout'>((done) => setTimeout(() => done('timeout'), 20_000)),
       ]),
     )
-    .catch(() => {});
+    .catch(() => 'done' as const);
+
+  /* A capped wait still screenshots (a red run on a slow cover helps nobody),
+     but it must not do so silently: name the images that were still pending. */
+  if (loadTimedOut || decodeResult === 'timeout') {
+    const pending = await page
+      .evaluate(() =>
+        Array.from(document.images)
+          .filter((img) => img.getAttribute('src') && !img.complete)
+          .map((img) => img.currentSrc),
+      )
+      .catch(() => [] as string[]);
+    console.warn(
+      `[capture] ${sceneId}: image ${loadTimedOut ? 'load' : 'decode'} wait timed out — ` +
+        `capturing anyway; still loading: ${pending.length ? pending.join(', ') : '(none incomplete)'}`,
+    );
+  }
 }
 
 for (const scene of SCENES) {
@@ -137,7 +157,7 @@ for (const scene of SCENES) {
         );
       }
     }
-    await waitForImages(page);
+    await waitForImages(page, scene.id);
 
     if (scene.action) {
       try {
