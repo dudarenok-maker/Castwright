@@ -473,6 +473,13 @@ keeps the approved behaviour; plan 302 is authoritative where they differ.
 - **Analysing with `auto`** polls a new `GET /books/:id/cover/meta` every 4 s
   for up to 2 minutes, showing the gradient with "Finding a cover…" until a
   cover lands.
+- **CJK fonts are installed, not bundled** (owner decision 2026-12-16). Lora
+  stays committed; Noto Serif SC/JP are fetched by `scripts/fetch-cover-fonts.mjs`
+  (pinned URLs and sha256s) from the Pinokio install/update scripts, the
+  INSTALL.md steps and the in-app upgrade, into a directory outside the
+  release so upgrades keep them. CI fetches them (cached). Without them only
+  `zh`/`ja` designed covers fall back to the gradient. One on-box row is owed
+  for the real install paths.
 - **Standalone books** pass `series: null` to the renderer; the
   `Standalones` sentinel is never printed.
 
