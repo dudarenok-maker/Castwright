@@ -401,15 +401,22 @@ export function repairStructuralPunctuation(raw: string, maxInserts = 2): string
    cloud stage-1 path reserves tokens for it (STAGE1_CLOUD_RETRY_REPLAY_TOKENS). Measured on stage1ChapterSchema, an
    issue is ~190 chars pretty-printed and the message is ~170 chars of wording: 12 issues were 2498 chars (~625 tokens),
    four times the reserve. So the list is capped at this many issues, then a count line, and each listed issue is
-   bounded; an issue that fits (every real one: ~190 chars) is sent untouched, so 1-3 issues read exactly as before. */
+   bounded. A missing-field issue (~190 chars pretty-printed) is sent untouched, but an invalid_value one (an emotion
+   not in the enum, an unknown ageRange) pretty-prints to 247-280 chars, so it goes as compact JSON, which fits and is
+   not marked as cut; only text actually cut ends in an ellipsis. */
 export const RETRY_MESSAGE_MAX_ISSUES = 3;
 export const RETRY_MESSAGE_MAX_ISSUE_CHARS = 240;
 
-/* One list item, indented as JSON.stringify(array, null, 2) would; an over-bound issue is its compact text cut to the
-   bound (as raw text, not a JSON string, so escaping cannot double it). */
+/* One list item, indented as JSON.stringify(array, null, 2) would; an over-bound issue is its compact text, cut to the
+   bound (as raw text, not a JSON string, so escaping cannot double it) with an ellipsis only when something was cut. */
 function boundedIssueText(issue: unknown): string {
   const pretty = JSON.stringify(issue, null, 2) ?? 'null';
-  const text = pretty.length <= RETRY_MESSAGE_MAX_ISSUE_CHARS ? pretty : `${(JSON.stringify(issue) ?? '').slice(0, RETRY_MESSAGE_MAX_ISSUE_CHARS - 1)}…`;
+  const compact = JSON.stringify(issue) ?? '';
+  const text = pretty.length <= RETRY_MESSAGE_MAX_ISSUE_CHARS
+    ? pretty
+    : compact.length <= RETRY_MESSAGE_MAX_ISSUE_CHARS
+      ? compact
+      : `${compact.slice(0, RETRY_MESSAGE_MAX_ISSUE_CHARS - 1)}…`;
   return `  ${text.replace(/\n/g, '\n  ')}`;
 }
 
@@ -423,7 +430,7 @@ export function buildRetryMessage(failure: Extract<ParseResult<unknown>, { ok: f
   const shown = issues.slice(0, RETRY_MESSAGE_MAX_ISSUES);
   const listed = shown.length === 0 ? '[]' : `[\n${shown.map(boundedIssueText).join(',\n')}\n]`;
   const more = issues.length - RETRY_MESSAGE_MAX_ISSUES;
-  return `${head}\n\n${listed}${more > 0 ? `\n\n…and ${more} more problems of the same kind` : ''}`;
+  return `${head}\n\n${listed}${more > 0 ? `\n\n…and ${more} more problem${more === 1 ? '' : 's'}` : ''}`;
 }
 
 export function summariseDetail(detail: unknown): string {
