@@ -13,13 +13,13 @@ import { warmUpTargets } from './warm-up-targets';
    book), honouring CAPTURE_SCENE. CAPTURE_SCENE is what scopes this warm-up:
    `-g` / `--project` only filter the tests, and globalSetup runs before that
    filtering, so they do not narrow the visits. Non-fatal: a view that fails to
-   warm is compiled by its scene as before. A view that keeps polling (the
-   library, when a backend answers /api) never goes network-idle, so each visit
-   is capped at 30 s, which is ample for a cold compile. Without a backend the
-   library can go idle sooner, so the cap is not assumed to be the library's
-   end: a timeout is treated as expected only when the library's content (its
-   book covers) has rendered, which proves its code compiled. Any other
-   timeout warns, as a real overrun. */
+   warm is compiled by its scene as before. Each visit is capped at 30 s, which
+   is ample for a cold compile. The library makes no /api request in marketing
+   (mock) mode, but its multi-MB cover PNGs can still be streaming from a cold
+   server at the cap, so it may not reach network-idle in time. That timeout is
+   treated as expected only when the library's content (its book covers) has
+   rendered, which proves its code compiled. Any other timeout warns, as a
+   real overrun. */
 const isLibrary = (url: string) => /#\/$/.test(url);
 
 export default async function warmUp(config: FullConfig) {
@@ -34,8 +34,8 @@ export default async function warmUp(config: FullConfig) {
       // for the view; start each visit from a blank page so it is a full load.
       await page.goto('about:blank');
       await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 }).catch(async (err) => {
-        /* The library can poll past the cap (a timeout); that is expected only once its
-           content has rendered (its code is compiled by then), not a failure. */
+        /* The library's covers can still be streaming at the cap (a timeout); that is
+           expected only once its content has rendered (its code is compiled by then). */
         if (isLibrary(url) && err instanceof errors.TimeoutError) {
           const rendered = await page
             .locator('[data-testid^="book-cover-"]')
