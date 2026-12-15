@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { decodeSilentMp3Sec } from '../mocks/audio/silent-mp3.test-util';
 
 describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screenshots)', () => {
   it('mockGetChapterAudio: hollow-tide-2 chapter 7 gets the acoustic+ASR segment override, same timings', async () => {
@@ -70,6 +71,55 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     });
     expect(audio.durationSec).toBe(600);
     expect(audio.segments!.filter((s) => s.suspect)).toHaveLength(2);
+  });
+
+  it('mockGetChapterAudio: serves silent audio at least as long as the last issue seekSec, cached per duration (#5962, #5964)', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_USE_MOCKS', 'true');
+    vi.stubEnv('VITE_DEMO_CAPTURE', '1');
+    // Capture the Blob each object URL is made from (restored in `finally`).
+    const blobs = new Map<string, Blob>();
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      const u = `blob:mock/${blobs.size}`;
+      blobs.set(u, b as Blob);
+      return u;
+    });
+    try {
+      const { api } = await import('./api');
+
+      // The mini-player seeks to the first issue's seekSec (198 s) on load; a 1 s
+      // stub can't be seeked that far ("Audio failed to load."). Check the flagged
+      // chapter (600 s) and a generic 40-minute one.
+      const cases = [
+        { args: { bookId: 'hollow-tide-2', chapterId: 7 }, sec: 600 },
+        { args: { bookId: 'coalfall-commission', chapterId: 3, duration: '40:00' }, sec: 2400 },
+      ];
+      for (const { args, sec } of cases) {
+        const audio = await api.getChapterAudio(args);
+        expect(audio.durationSec).toBe(sec);
+        // The `#mock` fragment keeps the mini player's `?v=` cache-bust suffix inert.
+        expect(audio.url).toMatch(/^blob:mock\/\d+#mock$/);
+        const blob = blobs.get(audio.url!.replace(/#mock$/, ''))!;
+        const bytes = new Uint8Array(
+          await new Promise<ArrayBuffer>((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result as ArrayBuffer);
+            r.onerror = () => reject(r.error);
+            r.readAsArrayBuffer(blob);
+          }),
+        );
+        const decoded = decodeSilentMp3Sec(bytes);
+        const lastSeek =
+          Math.max(...audio.segments!.filter((s) => s.suspect).map((s) => s.start!)) - 2;
+        expect(decoded).toBeGreaterThanOrEqual(sec);
+        expect(decoded).toBeGreaterThan(lastSeek);
+        // Same duration => same URL, no rebuild.
+        expect((await api.getChapterAudio(args)).url).toBe(audio.url);
+      }
+      expect(blobs.size).toBe(2);
+    } finally {
+      createObjectURL.mockRestore();
+    }
   });
 
   it('mockPollRevisions: hollow-tide-2 gets HOLLOW_TIDE_DRIFT_EVENTS and pending: [] under DEMO_CAPTURE', async () => {

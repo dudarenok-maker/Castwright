@@ -96,4 +96,51 @@ test.describe('Listen view → audio-QA repair', () => {
     );
     expect(stillRunning).toBeNull();
   });
+
+  /* #5962 — a repair stamps `audioRenderedAt`, and the mini player then appends
+     `?v=<stamp>` to the chapter URL. Chromium refuses a bare `blob:…?v=…`
+     (MEDIA_ERR_SRC_NOT_SUPPORTED), so the mock's chapter URL ends in a
+     fragment that swallows the suffix. */
+  test('a chapter plays after a QA repair re-stamps its audio', async ({ page }) => {
+    test.setTimeout(45_000);
+    await page.goto('/#/books/sb/listen');
+    await expect(page.getByRole('heading', { name: /Solway Bay/i, level: 1 })).toBeVisible({
+      timeout: 30_000,
+    });
+    await waitForListenViewReady(page, /Solway Bay/i);
+
+    await page.evaluate(() => {
+      const s = (window as unknown as StoreWin).__store__;
+      if (!s) throw new Error('window.__store__ not exposed (e2e gate regressed)');
+      s.dispatch({
+        type: 'chapters/setChapters',
+        payload: s.getState().chapters.chapters.map((c) =>
+          c.id === 1
+            ? {
+                ...c,
+                state: 'done',
+                progress: 1,
+                audioModelKey: 'kokoro-v1',
+                audioQa: { status: 'suspect', reasons: ['near-silent segment'] },
+              }
+            : c,
+        ),
+      });
+    });
+
+    await page.getByTestId('chapter-row-1-qa-repair').click();
+    await expect(page.getByText(/re-recorded 2 lines/i)).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole('button', { name: /Play from the start/i }).click();
+    const audio = page.locator('audio');
+    await expect(audio).toHaveCount(1, { timeout: 3_000 });
+    await expect
+      .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.currentTime), {
+        timeout: 8_000,
+        message: 'audio currentTime should advance after play()',
+      })
+      .toBeGreaterThan(0);
+    expect(await audio.evaluate((el: HTMLAudioElement) => el.error)).toBeNull();
+    await expect(page.getByText('Audio failed to load.')).toHaveCount(0);
+  });
 });

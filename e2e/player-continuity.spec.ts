@@ -91,10 +91,9 @@ test.describe('fe-24 — skip forward / back', () => {
     const before = await audio.evaluate((el: HTMLAudioElement) => el.currentTime);
     await page.getByTestId('mini-player-skip-forward').click();
     const after = await audio.evaluate((el: HTMLAudioElement) => el.currentTime);
-    /* The stub MP3 is short (~0.65 s), so the +30 s skip clamps at duration —
-       the only invariant we can assert across the tiny fixture is that the
-       playhead moved forward (and never past the end). */
-    expect(after).toBeGreaterThan(before);
+    /* The generated silent MP3 covers the chapter's mocked length (38:24), so
+       the +30 s skip never clamps at the end. */
+    expect(Math.abs(after - (before + 30))).toBeLessThan(1);
     const dur = await audio.evaluate((el: HTMLAudioElement) => el.duration);
     expect(after).toBeLessThanOrEqual(dur + 0.001);
   });

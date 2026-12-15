@@ -133,13 +133,15 @@ import { parseDuration } from './time';
    language-unset failure to the global guard modal through this bus. */
 import { emitLanguageGuard, isLanguageUnsetBody } from './language-guard-bus';
 import { makeSecureUuid, makeSecureRandom } from './secure-random';
-/* Bundled mock audio assets — two short tones so the a/b player + mini
-   player + voice samples have something audible to render under
-   VITE_USE_MOCKS. ~88 KB each. stub-a (440 Hz) is the "current/A" /
-   preserved-previous tone, stub-b (880 Hz) is the "new/B" / fresh-render
-   tone. Audibly distinct so a/b in mock mode tells a real story. */
+/* Bundled mock audio assets — two short tones so the a/b player + voice
+   samples have something audible to render under VITE_USE_MOCKS. ~88 KB each.
+   stub-a (440 Hz) is the "current/A" / preserved-previous tone; stub-b (880 Hz)
+   is the voice-design preview tone. The A/B review's B side and chapter audio
+   (the mini player) are generated silence of the mocked length instead — see
+   silent-mp3.ts. */
 import stubAudioA from '../mocks/audio/stub-a.mp3?url';
 import stubAudioB from '../mocks/audio/stub-b.mp3?url';
+import { silentMp3Url } from '../mocks/audio/silent-mp3';
 import { buildInfo } from './build-info';
 import { firstVersionIn } from './release-notes';
 /* #3713 — every real call goes through `repairFetch`: the page-load repair epoch on each write, and a full
@@ -2174,7 +2176,18 @@ async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): 
      function's already-correct non-adjacent spacing rather than reinventing
      timings (spec's adversarial review round 2 flagged that risk explicitly). */
   return {
-    url: mockAudioExt(bookId) === 'm4a' ? `/mock-audio/${bookId}/${chapterId}/audio.m4a` : stubAudioB,
+    /* #5962 / #5964 — the mini-player auto-seeks to the first issue's
+       seekSec (198 s for a 600 s chapter); the 1 s stub-b.mp3 can't be seeked
+       that far and the element errors ("Audio failed to load."). So the URL is
+       silent audio generated at the chapter's mocked length (cached per
+       duration, nothing long committed). The `#mock` fragment is load-bearing:
+       after a repair/splice the mini player appends `?v=<audioRenderedAt>`, and
+       Chromium refuses `blob:…?v=…` (MEDIA_ERR_SRC_NOT_SUPPORTED) — behind a
+       fragment the suffix is inert and the blob still loads. */
+    url:
+      mockAudioExt(bookId) === 'm4a'
+        ? `/mock-audio/${bookId}/${chapterId}/audio.m4a`
+        : `${silentMp3Url(totalSec)}#mock`,
     durationSec: totalSec,
     peaks,
     sampleRate: 44100,
