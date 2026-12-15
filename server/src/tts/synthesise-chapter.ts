@@ -3350,6 +3350,17 @@ export async function synthesiseChapter(
         if (freshClass && asrBetter(freshClass, segmentAsrByIndex.get(group.index)!)) {
           segmentAsrByIndex.set(group.index, freshClass);
           results[group.index] = f;
+          /* The installed take's QA verdict must describe the installed take, not
+             the one it replaced (#5930). Only when the signal-QA gate is on for
+             this group; gate off leaves the map empty (byte-identical to today). */
+          if (segmentQaByIndex.has(group.index)) {
+            segmentQaByIndex.set(
+              group.index,
+              evaluateSegmentPcm(f.pcm, f.sampleRate, group.text, segmentQaThresholds, {
+                decodeCapHit: f.decodeCapHit,
+              }),
+            );
+          }
         }
       }
     }
