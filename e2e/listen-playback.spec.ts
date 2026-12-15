@@ -43,10 +43,11 @@ test.describe('listen view + mini-player', () => {
 
     /* The src is set imperatively via el.src = audio.url inside the
        URL-landing effect (mini-player.tsx:52). mockGetChapterAudio
-       returns the stub-b.mp3 URL bundled at src/mocks/audio/. */
+       returns an object URL for silent audio generated at the chapter's
+       mocked length (src/mocks/audio/silent-mp3.ts, #5964). */
     await expect(audio).toHaveJSProperty('paused', false, { timeout: 3_000 });
     const srcValue = await audio.evaluate((el: HTMLAudioElement) => el.src);
-    expect(srcValue).toMatch(/stub-b\.mp3/);
+    expect(srcValue).toMatch(/^blob:/);
 
     /* Duration-tick assertion: with a real bundled MP3 driving the
        element (stub-b.mp3, ~88 KB, 880 Hz tone) the browser will
@@ -69,10 +70,25 @@ test.describe('listen view + mini-player', () => {
       })
       .toBeGreaterThan(0);
 
+    /* #5964 — the generated silence covers the chapter's mocked length
+       (Solway Bay ch.1 is 38:24), so seeking to an issue can't run past the
+       end of the file and error. */
+    await expect
+      .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.duration), { timeout: 5_000 })
+      .toBeGreaterThan(2300);
+    await audio.evaluate((el: HTMLAudioElement) => {
+      el.currentTime = 1622;
+    });
+    await expect
+      .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.error === null), {
+        timeout: 3_000,
+      })
+      .toBe(true);
+
     /* Chapter-switch: clicking a different chapter row's play button
        reloads the MiniPlayer's <audio> with that chapter's URL. In
-       mock mode both chapters resolve to stubAudioB so the src is
-       identical, but loading a fresh metadata cycle resets
+       mock mode both chapters resolve to the same cached silent-audio URL
+       when their durations match, but loading a fresh metadata cycle resets
        currentTime — assert the row's "playing" affordance flips to
        chapter 2 and the audio stays unpaused. Locator: stable
        data-testid added to ChapterListenRow for this case. */
