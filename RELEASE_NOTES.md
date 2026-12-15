@@ -71,6 +71,7 @@
 - M4A chapters made before this update keep their small timing offset until you generate them again. Nothing is damaged and they play normally.
 
 # Castwright 1.16.0
+- **A local model no longer adds a stray "/no_think" line to your book.** With thinking turned off, some local models repeated a "/no_think" note as one more sentence of the chapter. It was saved as narration and would have been read aloud. Castwright now removes it, and text that genuinely says "/think" in your book is left alone. (#5940)
 
 **What's new in 1.16.0**
 
