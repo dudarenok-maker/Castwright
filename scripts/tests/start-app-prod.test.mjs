@@ -346,7 +346,15 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
 // 65535 has no neighbour (65536 is not a port), so the neighbour bind throws
 // ERR_SOCKET_BAD_PORT, not EADDRINUSE/EACCES; any neighbour failure must retry.
 test('listenSilentlyPair: a startPort of 65535 has no neighbour and retries on a fresh startPort', async (t) => {
-  const startPort = await listenSilentlyPair(t, 65535);
+  let startPort;
+  try {
+    startPort = await listenSilentlyPair(t, 65535);
+  } catch (err) {
+    // Only 65535 itself being unbindable skips (a reserved range or a live connection holds it);
+    // ERR_SOCKET_BAD_PORT carries no syscall/port, so the regression still goes red.
+    if (err.syscall === 'listen' && err.port === 65535) return t.skip(`65535 unavailable on this host (${err.code})`);
+    throw err;
+  }
   assert.notEqual(startPort, 65535);
 });
 
