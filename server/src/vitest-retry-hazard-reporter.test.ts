@@ -122,6 +122,9 @@ describe('retryHazardReporter (#2028)', () => {
 const VITEST_BIN = resolve(SERVER_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
 const WIRE_FIXTURES_CONFIG = resolve(SERVER_ROOT, 'vitest.config.wire-fixtures.ts');
 const WIRE_FIXTURES_DIR = resolve(SERVER_ROOT, 'src', '__wire-fixtures__');
+// Just under the 30_000 each calling test is given, so spawnSync's own kill
+// fires first and the failure names the fixture.
+const SPAWN_TIMEOUT_MS = 27_000;
 
 /** Write `fixtureName` under src/__wire-fixtures__/ (creating the directory
     if needed), run the real vitest CLI — via vitest.config.wire-fixtures.ts,
@@ -143,11 +146,20 @@ function runVitestOnFixture(
       if (value === undefined) delete env[key];
       else env[key] = value;
     }
-    return spawnSync(
+    const out = spawnSync(
       'node',
       [VITEST_BIN, 'run', '--config', WIRE_FIXTURES_CONFIG, `src/__wire-fixtures__/${fixtureName}`],
-      { cwd: SERVER_ROOT, encoding: 'utf8', env, windowsHide: true },
+      { cwd: SERVER_ROOT, encoding: 'utf8', env, windowsHide: true, timeout: SPAWN_TIMEOUT_MS },
     );
+    // A hung nested run must fail loudly here, a little before the calling
+    // test's own 30s timeout, rather than wedge the worker until it fires.
+    if (out.error || out.signal) {
+      throw new Error(
+        `nested vitest for ${fixtureName} did not finish within ${SPAWN_TIMEOUT_MS}ms ` +
+          `(error=${out.error?.message ?? 'none'}, signal=${out.signal ?? 'none'})`,
+      );
+    }
+    return out;
   } finally {
     rmSync(fixturePath, { force: true });
   }
