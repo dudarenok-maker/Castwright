@@ -248,9 +248,9 @@ async function listenSilentlyPair(t, firstPort = 0) {
       await listenSilently(t, startPort + 1);
     } catch (err) {
       await new Promise((r) => first.close(r));
-      // EACCES: on Windows a neighbour inside an excluded port range (Hyper-V/WSL, #5974)
-      // refuses the bind just as a held one does.
-      if (!['EADDRINUSE', 'EACCES'].includes(err.code) || attempt >= 20) throw err;
+      // Any neighbour failure retries on a fresh startPort: EADDRINUSE, EACCES (a Windows
+      // excluded port range, #5974), ERR_SOCKET_BAD_PORT (startPort 65535 has no neighbour).
+      if (attempt >= 20) throw err;
       continue;
     }
     t.after(() => new Promise((r) => first.close(r)));
@@ -324,9 +324,9 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
     try {
       blocker = await listenSilently(t, free + 1);
       break;
-    } catch (err) {
-      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974): pick another
-      assert.ok(['EADDRINUSE', 'EACCES'].includes(err.code), err.code);
+    } catch {
+      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974;
+      // or the candidate is 65535 and has no neighbour): pick another
     }
   }
   assert.equal(blocker, free + 1);
@@ -341,6 +341,13 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
       socket.on('close', () => socket.destroy());
     });
   }
+});
+
+// 65535 has no neighbour (65536 is not a port), so the neighbour bind throws
+// ERR_SOCKET_BAD_PORT, not EADDRINUSE/EACCES; any neighbour failure must retry.
+test('listenSilentlyPair: a startPort of 65535 has no neighbour and retries on a fresh startPort', async (t) => {
+  const startPort = await listenSilentlyPair(t, 65535);
+  assert.notEqual(startPort, 65535);
 });
 
 test('scanForOwnServer: finds OUR OWN server anywhere in the range on the first pass', async (t) => {
