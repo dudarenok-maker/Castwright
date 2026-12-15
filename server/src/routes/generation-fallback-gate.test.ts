@@ -211,7 +211,7 @@ afterAll(async () => {
      harmless and must not red the suite. */
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await rm(workspaceRoot, { recursive: true, force: true });
+      await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

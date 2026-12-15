@@ -195,7 +195,7 @@ beforeEach(() => {
     events.push('synth');
     return okResult();
   };
-  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
+  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   writeFileSync(
     statePath,
     JSON.stringify({

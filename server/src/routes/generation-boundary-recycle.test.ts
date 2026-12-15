@@ -182,7 +182,7 @@ afterAll(async () => {
      on Linux. Retry briefly, then swallow — it's a tmpdir the OS reclaims. */
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await rm(workspaceRoot, { recursive: true, force: true });
+      await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 150));
