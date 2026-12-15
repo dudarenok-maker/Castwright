@@ -107,11 +107,21 @@ interface MobiProto {
   parseNavMap: (this: unknown, children: TocNode[] | undefined, toc: unknown[]) => void;
 }
 
-/** Drop `<img>` / `<audio>` / `<video>` tags the library could not resolve. */
-export function dropUnresolvableMedia(html: string): string {
-  return html
-    .replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''))
-    .replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+/** Splits `s` into `head`, up to and including its last `>` (empty when there
+    is none), and `tail`, the rest. Same cut as `replaceUpToLastGt` in html-utils. */
+export function throughLastGt(s: string): { head: string; tail: string } {
+  const cut = s.lastIndexOf('>') + 1;
+  return { head: s.slice(0, cut), tail: s.slice(cut) };
+}
+
+/** Drop `<img>` tags the library could not resolve. */
+export function dropUnresolvableImages(html: string): string {
+  return html.replace(/<img[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
+}
+
+/** Drop `<audio>` / `<video>` tags the library could not resolve. */
+export function dropUnresolvableAvMedia(html: string): string {
+  return html.replace(/<(?:video|audio)[^>]*>/g, (tag) => (HAS_RECINDEX.test(tag) ? tag : ''));
 }
 
 /* Deepest element nesting a repaired TOC chunk may have. The library's
@@ -379,7 +389,26 @@ async function applyPatches(scratchDir: string): Promise<void> {
   }
   const { replace, findTocChapter, parseNavMap } = proto as MobiProto;
   proto.replace = function (html: string) {
-    return replace.call(this, dropUnresolvableMedia(html));
+    /* Every pass below (our two drops and the library's three) replaces only
+       text that ends in `>`, and a replacement never adds a `>` outside a tag it
+       already matched. So nothing after the text's last `>` is ever touched, and
+       no match can span a cut there: running a pass on the head and appending the
+       tail is output-identical. Without the cut, a malformed tail (a run of `<a`,
+       `<img` or `<video` openers with no `>` after it) made each pass rescan to
+       the end of the text from every opener (#5765).
+       Only the drops remove a `>` (the whole tag, its `>` included), and the
+       library's passes keep the tag's. A drop can therefore leave the openers in
+       front of it with no `>` after them, which is the stall again. So the cut is
+       taken afresh before each pass that follows a drop: every pass sees text
+       whose openers all have a `>` after them. The tails come back in reverse. */
+    const cut1 = throughLastGt(html);
+    const afterImg = dropUnresolvableImages(cut1.head);
+    const cut2 = throughLastGt(afterImg);
+    const afterMedia = dropUnresolvableAvMedia(cut2.head);
+    const cut3 = throughLastGt(afterMedia);
+    const result = replace.call(this, cut3.head) as { html: string };
+    result.html += cut3.tail + cut2.tail + cut1.tail;
+    return result;
   };
   proto.findTocChapter = function (referenceStr: string) {
     const chapter = findTocChapter.call(this, referenceStr);
