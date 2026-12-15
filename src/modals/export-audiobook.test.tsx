@@ -170,7 +170,11 @@ describe('ExportAudiobookModal', () => {
         ),
       );
     });
-    expect(screen.getByText(/done/i)).toBeInTheDocument();
+    /* Await the re-render: waitFor can resolve in the window after the
+       active-job commit but before its passive effects flush (react-redux's
+       useSyncExternalStore only refreshes its snapshot reader there), so the
+       store change above can land without a synchronous render (#5969). */
+    expect(await screen.findByText(/done/i)).toBeInTheDocument();
   });
 
   it('switches the export format to MP3.ZIP and submits with that format', async () => {
