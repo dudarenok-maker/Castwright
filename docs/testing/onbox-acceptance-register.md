@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A145 -->
+<!-- next-id: A146 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -723,6 +723,22 @@ On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard 
 
 **Criteria:** This row. Clears when each bullet is recorded with the log lines it produced (including `vram_peak_*` against the watchdog peak and the killed batch's `start:` line) and the last bullet names the pattern. Issues [#5874](https://github.com/dudarenok-maker/Castwright/issues/5874), [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
+### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)**
+
+The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/golden/probe-voice/` instead of read from the demo samples, and `LOUDNESS_DBFS_EPSILON` is recalibrated from the measured run-to-run spread (3.0 dB, was 0.4). The automated tests prove the pinned files and the `compare.py` epsilon with fakes; `test_probe_voice_dir_is_inside_golden_and_not_samples` proves the golden reads its probe from `tests/golden/probe-voice/`, not the demo samples, so editing a demo sample cannot move it and no bullet below observes that. They cannot show an unflagged instruct bless completing on the real GPU box. Earlier acceptance for the same bless machinery is row A20.
+
+**Owed:**
+
+- **The instruct golden passes on merged `main`.** Run `npm run test:golden-audio:sidecar` (no `--bless`). It must PASS: every emotion's loudness within +/-4.0 dB of the committed `loudness_dbfs`, identity within tolerance, `rtf` under `rtf_max`. Record the five per-emotion mean loudness figures and the instruct `rtf`.
+- **An unflagged bless completes.** Run `npm run test:golden-audio -- --bless --sidecar-only -s` with NO `GOLDEN_REBLESS_*` flag. It must complete without refusing on `loudness_dbfs` (the pinned June voice should land near the committed baseline; the epsilon is now 3.0; an honest bless of unchanged code still refuses about 13% of the time across the five emotions, so re-run once before treating a refusal as a regression). If `instruct-baseline.json` is rewritten, or if it still refuses, record the per-emotion diffs and which guard refused; do not force it through with a flag without reporting. A noise-sized accepted move leaves the committed reference unchanged by design ([#2060](https://github.com/dudarenok-maker/Castwright/issues/2060)).
+- **Versions recorded.** Record the torch, qwen-tts and NVIDIA driver versions (`pip show torch qwen-tts` in `server\tts-sidecar\.venv`, the `nvidia-smi` header) in the run notes and, if a bless wrote the baseline, in `instruct-baseline.json`'s `metadata.notes` / `box` fields in a follow-up commit.
+
+**Proven so far:** On 2026-12-10 (a single RTX 4070, per [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)'s body) the unflagged bless refused on `loudness_dbfs`: excited 3.43, angry 3.06, neutral 1.58, whisper 1.44 and sad 0.64 dB louder than committed (evidence: `docs/testing/onbox-batch-3-results/A20/bless-2026-12-10.txt`; the log names no card, and the torch and qwen-tts versions were not recorded for that run: `RESULT.md` and `preflight.txt` in that folder describe the 2026-12-04 run, not this one). On 2026-12-14 a different card, an RTX 5070 Ti, measured the run-to-run sd (n=12 per commit, up to 1.12 dB per emotion) and bisected the refusal to `5fafb5bc` rewriting the probe voice (main's code with the June voice read neutral -20.88, excited -20.77 and angry -15.95 against committed neutral -21.16, excited -20.96 and angry -17.3). That 5070 Ti work is not committed as evidence: the sd table is in the `compare.py` comment and the PR #5912 body, and the bisect readings are in neither. So the 3.0 dB epsilon was calibrated on a different card from the one that refused, and the 4070's own noise is unmeasured. Nothing of the pinned-voice run itself.
+
+**Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
+
+**Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B113 -->
@@ -884,7 +900,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E127 -->
+<!-- next-id: E128 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1091,6 +1107,22 @@ The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show th
 **Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
 
 **Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
+
+### E127 · A companion paired under flutter_secure_storage 10 still has its pairing after the 11.x build is installed over it ([#4726](https://github.com/dudarenok-maker/Castwright/issues/4726)) · **a real Android phone or the Android emulator, a paired server on LAN HTTPS; no GPU needed**
+
+The companion's pairing (the token, and the pinned CA PEM saved under a second key) lives in the Android Keystore and encrypted preferences on disk, both native. The unit tests drive a fake store and the evidence doc reads both packages' source, but nothing automated installs the 11.x build over a real 10.x install. The Android emulator counts as acceptable for a "real phone" row (E118 to E124, run 2026-12-11).
+
+**Owed:**
+
+- **Setup.** Build the companion from `origin/main` before the #5919 chain merged (flutter_secure_storage 10.x) with `npm run apk:companion` and install it on a phone or the emulator. Pair it to a running server over LAN HTTPS (QR or pairing link), confirm the library loads, download one book, and note the paired server shown in the app's settings and the APK's `versionCode`.
+- **Install over, no uninstall.** Without uninstalling or clearing data, build the companion from the merge of this PR (flutter_secure_storage 11.x) with `npm run apk:companion` (its timestamp `versionCode` is higher, so it updates in place) and install it over the top with `adb install -r`. Note the new `versionCode`.
+- **The pairing survived.** Make the first launch of the 11.x build with the server unreachable: stop the server (preferred), or turn off both Wi-Fi and mobile data (airplane mode), never Wi-Fi alone, because the emulator's mobile data still reaches the server's LAN address through the host. An online first launch would re-fetch `/cert/root.crt` and re-save the CA PEM, hiding a lost one. Before launching, check that the server cannot be reached from the device: on the emulator `adb shell nc -w3 <server host> <port> </dev/null` (the paired server's host and port, not just the host, because ping answers for a host whose server is stopped and fails for one whose port is still open) must fail with "Connection refused" or "Network is unreachable", and on a phone the server's URL must fail to load in the device browser with a "can't be reached" error (a certificate warning means the server is reachable). If the server is reachable, the run is invalid, not a pass. Launch it offline: it opens on the library of the same paired server, not on the "Not paired yet" screen, and the settings still show that server. The book downloaded before the update plays, so the pinned CA PEM survived. The failure shapes to record: it lands on the home screen that says "Not paired yet" with a "Pair a device" button (the paired server entry is unreadable after the update), or it shows the bootstrap error (the CA PEM was lost, and the offline fetch of the certificate failed). Then reconnect (Wi-Fi and mobile data on, server running) and confirm the books list loads over the pinned-cert connection, which checks the token over the network.
+
+**Proven so far:** Not yet run. The 10 to 11 Android storage compatibility is argued from both packages' source in `docs/testing/android-secure-storage-10-to-11.md`, and a unit test pins the pairing store's keys and JSON shape (chain [#5919](https://github.com/dudarenok-maker/Castwright/issues/5919)); neither exercises a real install-over.
+
+**Setup:** The companion keystore files (`apps/android/android/key.properties` and the upload keystore, present only on the operator's box), `adb`, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.
+
+**Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
 
 ## Group G — GitHub Actions itself
 

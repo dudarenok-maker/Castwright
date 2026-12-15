@@ -75,6 +75,15 @@ server/tts-sidecar/requirements/*.txt text eol=lf
 docs/testing/onbox-acceptance-register.md text eol=lf
 docs/testing/onbox-acceptance-register-live-view.html text eol=lf
 
+# The pinned golden probe voice (#5517) is guarded by
+# server/tts-sidecar/tests/golden/test_probe_voice_pinned.py, which sha256-hashes
+# the working-tree BYTES of both files. Byte identity is the point of the pin, so
+# neither may be line-ending-converted: with Git for Windows' default
+# core.autocrlf=true the .json (otherwise `text=auto`) materialises as CRLF and
+# hashes differently from the LF blob, failing `npm run test:sidecar` on a clean
+# checkout. Mark both binary (the .pt is already covered by `*.pt binary`).
+server/tts-sidecar/tests/golden/probe-voice/* binary
+
 # Binary files we never want autocrlf to touch.
 *.png binary
 *.jpg binary
