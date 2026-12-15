@@ -1,4 +1,4 @@
-import { chromium, type FullConfig } from '@playwright/test';
+import { chromium, errors, type FullConfig } from '@playwright/test';
 import { SCENES } from './scenes';
 import { warmUpTargets } from './warm-up-targets';
 
@@ -13,7 +13,10 @@ import { warmUpTargets } from './warm-up-targets';
    book), honouring CAPTURE_SCENE. Non-fatal: a view that fails to warm is
    compiled by its scene as before. A view that keeps polling (the library)
    never goes network-idle, so each visit is capped at 30 s, which is ample
-   for a cold compile. */
+   for a cold compile; that cap is the expected end of the library visit and
+   is not warned about, so a warning here is a real overrun. */
+const isLibrary = (url: string) => /#\/$/.test(url);
+
 export default async function warmUp(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL;
   if (!baseURL) return;
@@ -25,9 +28,12 @@ export default async function warmUp(config: FullConfig) {
       // A hash-only change is a same-document navigation that would not wait
       // for the view; start each visit from a blank page so it is a full load.
       await page.goto('about:blank');
-      await page
-        .goto(url, { waitUntil: 'networkidle', timeout: 30_000 })
-        .catch((err) => console.warn(`[capture] warm-up: ${url} did not settle:`, err));
+      await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 }).catch((err) => {
+        /* The library polls, so it always hits the cap (a timeout); that is the expected
+           outcome (its code is compiled by then), not a failure. */
+        if (isLibrary(url) && err instanceof errors.TimeoutError) return;
+        console.warn(`[capture] warm-up: ${url} did not settle:`, err);
+      });
     }
   } finally {
     await browser.close();
