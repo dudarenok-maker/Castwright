@@ -71,6 +71,42 @@ const conversationTokens = (system: string, messages: ChatMessage[]) =>
     messages.map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] })),
   );
 
+const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
+const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
+const paragraphs = (sentence: string, chars: number) => {
+  const para = sentence.repeat(Math.ceil(400 / sentence.length)).trim();
+  return Array.from({ length: Math.ceil(chars / (para.length + 2)) }, () => para).join('\n\n').slice(0, chars);
+};
+
+const retryEstimate = async (opts: {
+  engine: 'gemini' | 'openai';
+  model: string;
+  lang: string;
+  body: string;
+  quote: string;
+  roster: CharacterOutput[];
+  prior: SeriesPriorCharacter[];
+  brokenCharacters?: number;
+}) => {
+  const capacity = resolveCapacity({ engine: opts.engine, model: opts.model });
+  const charBudget = resolveStage1ChunkCharBudget(capacity, opts.body, opts.roster, 'stage-1', { seriesPrior: opts.prior });
+  const section = splitBodyIntoChunks(opts.body, charBudget)[0];
+  const sent = trimStage1CastToFit(capacity, opts.roster, opts.body, { seriesPrior: opts.prior });
+  const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), opts.lang, 'per_chapter_stage1');
+  const inbox = buildStage1ChapterInbox('m_5881', 'Book', { id: 1, title: 'Chapter', body: section }, sent.roster, sent.seriesPrior, 'Author');
+  const first: ChatMessage[] = [{ role: 'user', content: inbox }];
+  const firstRaw = opts.brokenCharacters ? replyOf(opts.quote, false, opts.brokenCharacters) : replyOf(opts.quote, true);
+  const failure = parseAndValidate(firstRaw, stage1ChapterSchema);
+  expect(failure.ok).toBe(false);
+  if (failure.ok) throw new Error('unreachable');
+  expect(failure.kind).toBe('schema-validation');
+  if (failure.kind === 'schema-validation') expect(failure.detail).toHaveLength(opts.brokenCharacters ? opts.brokenCharacters * 2 : 1);
+  const policy = opts.engine === 'gemini' ? GEMINI_RETRY_POLICY : OPENAI_RETRY_POLICY;
+  const retry = policy.buildRetry({ messages: first, firstRaw, failure }).messages;
+  expect(retry).toHaveLength(3);
+  return { system, first, retry, tpm: resolveLimits(opts.model).tpm, sectionChars: section.length };
+};
+
 describe('#5860 — the ~165-entry shape no longer drops the chapter', () => {
   it.each([
     ['en', 'a', enRoster, enPrior],
@@ -200,8 +236,6 @@ describe('#5860 — the validation retry clears the TPM guard too', () => {
    lists rode every request untouched on the context family. OPENAI_RETRY_POLICY replays the first reply on a schema
    failure exactly as GEMINI_RETRY_POLICY does, so the same retry reserve applies. */
 describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capped cloud model', () => {
-  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
-  const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
   const saveEndpoint = (tpm: number | undefined) =>
     _setUserSettingsCacheForTest({
       analyzerEndpoints: [lab],
@@ -269,45 +303,10 @@ describe('#5860 — an endpoint with a saved finite TPM is trimmed like the capp
    real resolver, the real splitter and the real runner retry policy, with ONE issue from parseAndValidate on a real
    broken reply, on chapters well past the 2000-char floor (the one length where the section cannot grow). */
 describe('#5881 — the section sizing keeps the retry reserve', () => {
-  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
-  const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
-  const paragraphs = (sentence: string, chars: number) => {
-    const para = sentence.repeat(Math.ceil(400 / sentence.length)).trim();
-    return Array.from({ length: Math.ceil(chars / (para.length + 2)) }, () => para).join('\n\n').slice(0, chars);
-  };
   const EN_SENTENCE = 'The watch walked the long night road and said little. ';
   const RU_SENTENCE = 'Дозор шёл по ночной дороге и почти не говорил. ';
   const EN_QUOTE = 'Anton said that the night was long and the watch was over. ';
   const RU_QUOTE = 'Антон сказал, что ночь была долгой, а дозор окончен. ';
-
-  const retryEstimate = async (opts: {
-    engine: 'gemini' | 'openai';
-    model: string;
-    lang: string;
-    body: string;
-    quote: string;
-    roster: CharacterOutput[];
-    prior: SeriesPriorCharacter[];
-    brokenCharacters?: number;
-  }) => {
-    const capacity = resolveCapacity({ engine: opts.engine, model: opts.model });
-    const charBudget = resolveStage1ChunkCharBudget(capacity, opts.body, opts.roster, 'stage-1', { seriesPrior: opts.prior });
-    const section = splitBodyIntoChunks(opts.body, charBudget)[0];
-    const sent = trimStage1CastToFit(capacity, opts.roster, opts.body, { seriesPrior: opts.prior });
-    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), opts.lang, 'per_chapter_stage1');
-    const inbox = buildStage1ChapterInbox('m_5881', 'Book', { id: 1, title: 'Chapter', body: section }, sent.roster, sent.seriesPrior, 'Author');
-    const first: ChatMessage[] = [{ role: 'user', content: inbox }];
-    const firstRaw = opts.brokenCharacters ? replyOf(opts.quote, false, opts.brokenCharacters) : replyOf(opts.quote, true);
-    const failure = parseAndValidate(firstRaw, stage1ChapterSchema);
-    expect(failure.ok).toBe(false);
-    if (failure.ok) throw new Error('unreachable');
-    expect(failure.kind).toBe('schema-validation');
-    if (failure.kind === 'schema-validation') expect(failure.detail).toHaveLength(opts.brokenCharacters ? opts.brokenCharacters * 2 : 1);
-    const policy = opts.engine === 'gemini' ? GEMINI_RETRY_POLICY : OPENAI_RETRY_POLICY;
-    const retry = policy.buildRetry({ messages: first, firstRaw, failure }).messages;
-    expect(retry).toHaveLength(3);
-    return { system, first, retry, tpm: resolveLimits(opts.model).tpm, sectionChars: section.length };
-  };
 
   it.each([
     ['en', 6000],
@@ -361,12 +360,6 @@ describe('#5881 — the section sizing keeps the retry reserve', () => {
    + prior 200, the 4103-char E112-size reply and a REAL 12-issue failure from parseAndValidate. Uncapped, the correction
    alone was ~625 tokens and the retry was 16187 against the 16000 TPM (RequestExceedsTpmError, chapter dropped). */
 describe('#5881 — a many-issue validation failure still clears the replayed retry', () => {
-  const ENDPOINT_MODEL = 'openai:lab::qwen3-30b';
-  const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 131072 });
-  const paragraphs = (sentence: string, chars: number) => {
-    const para = sentence.repeat(Math.ceil(400 / sentence.length)).trim();
-    return Array.from({ length: Math.ceil(chars / (para.length + 2)) }, () => para).join('\n\n').slice(0, chars);
-  };
   const cases = {
     en: { sentence: 'The watch walked the long night road and said little. ', quote: 'Anton said that the night was long and the watch was over. ', roster: enRoster, prior: enPrior },
     ru: { sentence: 'Дозор шёл по ночной дороге и почти не говорил. ', quote: 'Антон сказал, что ночь была долгой, а дозор окончен. ', roster: ruRoster, prior: ruPrior },
@@ -374,22 +367,8 @@ describe('#5881 — a many-issue validation failure still clears the replayed re
 
   const retryFor = async (engine: 'gemini' | 'openai', model: string, lang: 'en' | 'ru', chars: number) => {
     const c = cases[lang];
-    const body = paragraphs(c.sentence, chars);
-    const capacity = resolveCapacity({ engine, model });
-    const charBudget = resolveStage1ChunkCharBudget(capacity, body, c.roster(ROSTER_SIZE), 'stage-1', { seriesPrior: c.prior(PRIOR_SIZE) });
-    const section = splitBodyIntoChunks(body, charBudget)[0];
-    const sent = trimStage1CastToFit(capacity, c.roster(ROSTER_SIZE), body, { seriesPrior: c.prior(PRIOR_SIZE) });
-    const system = buildSystemInstruction(await loadSkill('per_chapter_stage1'), lang, 'per_chapter_stage1');
-    const inbox = buildStage1ChapterInbox('m_5881b', 'Book', { id: 1, title: 'Chapter', body: section }, sent.roster, sent.seriesPrior, 'Author');
-    const first: ChatMessage[] = [{ role: 'user', content: inbox }];
-    const firstRaw = replyOf(c.quote, false, 6);
-    const failure = parseAndValidate(firstRaw, stage1ChapterSchema);
-    if (failure.ok || failure.kind !== 'schema-validation') throw new Error('expected a schema failure');
-    expect(failure.detail).toHaveLength(12); // the reviewer's 6 characters x (role + color)
-    const policy = engine === 'gemini' ? GEMINI_RETRY_POLICY : OPENAI_RETRY_POLICY;
-    const retry = policy.buildRetry({ messages: first, firstRaw, failure }).messages;
-    expect(retry).toHaveLength(3);
-    return { system, first, retry };
+    const r = await retryEstimate({ engine, model, lang, body: paragraphs(c.sentence, chars), quote: c.quote, roster: c.roster(ROSTER_SIZE), prior: c.prior(PRIOR_SIZE), brokenCharacters: 6 });
+    return r; // the reviewer's 6 characters x (role + color) = 12 real issues, checked inside retryEstimate
   };
 
   it.each([
