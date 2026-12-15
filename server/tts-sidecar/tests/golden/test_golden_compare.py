@@ -827,8 +827,10 @@ def test_loudness_epsilon_is_calibrated_against_the_sd_of_a_run_difference_and_i
 
 
 def test_loudness_epsilon_accepts_an_honest_rebless_sized_move_on_every_emotion():
-    # (b) a move of 2x the worst sd on every emotion at once -- the shape an
-    # honest re-bless of unchanged code produces -- is accepted.
+    # (b) a uniform move of 2x the worst sd (-2.24 dB) on every emotion at
+    # once is under epsilon, so it is accepted. That is the documented limit
+    # (see (e)), not proof the move is noise: honest noise is independent per
+    # emotion, and a same-direction move on all five is the #5517 shape.
     committed = {"whisper": -31.17, "neutral": -21.16, "excited": -20.96, "angry": -17.3, "sad": -25.81}
     fresh = {k: round(v - 2 * _MAX_MEASURED_SD, 2) for k, v in committed.items()}
     reason = bless_guard_thresholds(

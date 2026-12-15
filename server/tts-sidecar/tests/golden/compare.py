@@ -85,8 +85,10 @@ FIRST_BLESS_MAX_WER = 0.35
 # committed run, per emotion, and at this epsilon a uniform +2.0 dB shift is
 # still accepted silently ~36% of the time (+1.0 dB: ~74%; noise alone:
 # ~87%, simulated from the sd table above). The live test's +/-4.0 window
-# passes such a shift too. Only a shift beyond ~3.0 dB on some emotion
-# refuses. No mean-shift or multi-run check is added, by decision.
+# passes such a shift too. Only a measured per-emotion diff beyond 3.0 dB
+# refuses; a smaller true shift refuses only when noise pushes one emotion's
+# diff past it (+2.0 dB ~64%, +1.0 dB ~26%, noise alone ~13%). No mean-shift
+# or multi-run check is added, by decision.
 #
 # `identity` has no such window: the assertion is `dist >
 # tol["identity_cosine_max"]`, an absolute ceiling derived from `id_max +
