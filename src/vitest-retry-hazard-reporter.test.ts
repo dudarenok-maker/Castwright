@@ -243,22 +243,29 @@ describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #20
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
 
 describe('the base reporter survives the ternary (#2063, PR #2049 review F1)', () => {
-  it("vitest's own summary reporter still runs in BOTH env branches", { timeout: 90_000 }, () => {
-    for (const GITHUB_ACTIONS of [undefined, 'true'] as const) {
-      const out = runVitestOnFixture(
-        `__wire_fixture_base_reporter_${GITHUB_ACTIONS ?? 'off'}__.test.ts`,
-        OUTRIGHT_FAIL_FIXTURE,
-        { GITHUB_ACTIONS },
-      );
-      const combined = stripAnsi(`${out.stdout ?? ''}${out.stderr ?? ''}`);
-      /* Tolerant of anything between the words — see stripAnsi's note: the
-         escape sequences are the known case, but stripping is verified only
-         against uncoloured local output, so the pattern does not depend on the
-         stripping having been exhaustive. `[^\n]{0,60}?` stays on one line, so
-         it cannot drift across into an unrelated part of the output. */
-      expect(combined, `GITHUB_ACTIONS=${GITHUB_ACTIONS}`).toMatch(
-        /Test Files[^\n]{0,60}?\d+[^\n]{0,20}?(passed|failed)/,
-      );
-    }
-  });
+  // One `it` per env branch, each with its own budget: two nested spawns in
+  // one test would share a single timeout and contention on one would starve
+  // the other.
+  for (const GITHUB_ACTIONS of [undefined, 'true'] as const) {
+    it(
+      `vitest's own summary reporter still runs with GITHUB_ACTIONS=${GITHUB_ACTIONS}`,
+      { timeout: 90_000 },
+      () => {
+        const out = runVitestOnFixture(
+          `__wire_fixture_base_reporter_${GITHUB_ACTIONS ?? 'off'}__.test.ts`,
+          OUTRIGHT_FAIL_FIXTURE,
+          { GITHUB_ACTIONS },
+        );
+        const combined = stripAnsi(`${out.stdout ?? ''}${out.stderr ?? ''}`);
+        /* Tolerant of anything between the words — see stripAnsi's note: the
+           escape sequences are the known case, but stripping is verified only
+           against uncoloured local output, so the pattern does not depend on the
+           stripping having been exhaustive. `[^\n]{0,60}?` stays on one line, so
+           it cannot drift across into an unrelated part of the output. */
+        expect(combined, `GITHUB_ACTIONS=${GITHUB_ACTIONS}`).toMatch(
+          /Test Files[^\n]{0,60}?\d+[^\n]{0,20}?(passed|failed)/,
+        );
+      },
+    );
+  }
 });
