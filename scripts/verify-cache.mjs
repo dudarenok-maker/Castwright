@@ -722,6 +722,10 @@ export const STEPS = [
         // — so a pytest.ini-only diff (e.g. changing markers or addopts)
         // printed [cached] locally with nothing to invalidate the step.
         'server/tts-sidecar/pytest.ini',
+        // test_probe_voice_files_are_binary_in_gitattributes reads the
+        // `probe-voice/* binary` line through `git check-attr`, so a
+        // .gitattributes-only diff must re-run the step (CI + local cache).
+        '.gitattributes',
       ],
       includeLockfiles: [],
     },

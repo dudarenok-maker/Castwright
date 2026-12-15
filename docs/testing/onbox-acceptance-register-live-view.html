@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="254" data-publish-id="32c881cac8be"></div>
+  <div hidden data-published-as="253" data-publish-id="39e4676d41c6"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->34<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">34 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -848,6 +848,19 @@
         </ul>
         <p><strong>Proven so far:</strong> Nothing on the box. The pytest in <code>server/tts-sidecar/tests/test_batch_synthesis.py</code> proves the log fields&#39; format, the <code>start:</code> line and the peak sampler&#39;s wiring with fakes; that a real Qwen forward&#39;s peak matches the watchdog&#39;s, and that an exit-43 batch leaves its <code>start:</code> line in <code>logs/tts.err.log</code>, are not shown.</p>
         <p class="src">The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner&#39;s workspace), a freshly started sidecar. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5874">#5874</a> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5578">#5578</a> &#183; criteria: this row, clears when each bullet is recorded with the log lines it produced (including <code>vram_peak_*</code> against the watchdog peak and the killed batch&#39;s <code>start:</code> line) and the last bullet names the pattern</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A145</span><span class="iname">Golden-audio instruct bless completes unflagged with the pinned probe voice</span><span class="risk">a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The instruct golden&#39;s probe voice is now pinned under <code>server/tts-sidecar/tests/golden/probe-voice/</code> instead of read from the demo samples, and <code>LOUDNESS_DBFS_EPSILON</code> is recalibrated from the measured run-to-run spread (3.0 dB, was 0.4). The automated tests prove the pinned files and the <code>compare.py</code> epsilon with fakes; <code>test_probe_voice_dir_is_inside_golden_and_not_samples</code> proves the golden reads its probe from <code>tests/golden/probe-voice/</code>, not the demo samples, so editing a demo sample cannot move it and no bullet below observes that. They cannot show an unflagged instruct bless completing on the real GPU box. Earlier acceptance for the same bless machinery is row A20.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>The instruct golden passes on merged <code>main</code>.</strong> Run <code>npm run test:golden-audio:sidecar</code> (no <code>--bless</code>). It must PASS: every emotion&#39;s loudness within +/-4.0 dB of the committed <code>loudness_dbfs</code>, identity within tolerance, <code>rtf</code> under <code>rtf_max</code>. Record the five per-emotion mean loudness figures and the instruct <code>rtf</code>.</li>
+          <li><strong>An unflagged bless completes.</strong> Run <code>npm run test:golden-audio -- --bless --sidecar-only -s</code> with NO <code>GOLDEN_REBLESS_*</code> flag. It must complete without refusing on <code>loudness_dbfs</code> (the pinned June voice should land near the committed baseline; the epsilon is now 3.0; an honest bless of unchanged code still refuses about 13% of the time across the five emotions, so re-run once before treating a refusal as a regression). If <code>instruct-baseline.json</code> is rewritten, or if it still refuses, record the per-emotion diffs and which guard refused; do not force it through with a flag without reporting. A noise-sized accepted move leaves the committed reference unchanged by design (<a href="https://github.com/dudarenok-maker/Castwright/issues/2060">#2060</a>).</li>
+          <li><strong>Versions recorded.</strong> Record the torch, qwen-tts and NVIDIA driver versions (<code>pip show torch qwen-tts</code> in <code>server\tts-sidecar\.venv</code>, the <code>nvidia-smi</code> header) in the run notes and, if a bless wrote the baseline, in <code>instruct-baseline.json</code>&#39;s <code>metadata.notes</code> / <code>box</code> fields in a follow-up commit.</li>        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-10 (a single RTX 4070, per <a href="https://github.com/dudarenok-maker/Castwright/issues/5517">#5517</a>&#39;s body) the unflagged bless refused on <code>loudness_dbfs</code>: excited 3.43, angry 3.06, neutral 1.58, whisper 1.44 and sad 0.64 dB louder than committed (evidence: <code>docs/testing/onbox-batch-3-results/A20/bless-2026-12-10.txt</code>; the log names no card, and the torch and qwen-tts versions were not recorded for that run: <code>RESULT.md</code> and <code>preflight.txt</code> in that folder describe the 2026-12-04 run, not this one). On 2026-12-14 a different card, an RTX 5070 Ti, measured the run-to-run sd (n=12 per commit, up to 1.12 dB per emotion) and bisected the refusal to <code>5fafb5bc</code> rewriting the probe voice (main&#39;s code with the June voice read neutral -20.88, excited -20.77 and angry -15.95 against committed neutral -21.16, excited -20.96 and angry -17.3). That 5070 Ti work is not committed as evidence: the sd table is in the <code>compare.py</code> comment and the PR <a href="https://github.com/dudarenok-maker/Castwright/pull/5912">#5912</a> body, and the bisect readings are in neither. So the 3.0 dB epsilon was calibrated on a different card from the one that refused, and the 4070&#39;s own noise is unmeasured. Nothing of the pinned-voice run itself.</p>
+        <p class="src">A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on <code>main</code> after the chain&#39;s PR (<code>Closes #5517</code>) has merged. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5517">#5517</a> &#183; criteria: parent issue #5517 and <code>server/tts-sidecar/tests/golden/</code>, plus row A20; no per-feature run sheet exists, the criteria live in this row; clears when each bullet is recorded with the figures and versions it produced</p>
       </div>
     </details>
 
