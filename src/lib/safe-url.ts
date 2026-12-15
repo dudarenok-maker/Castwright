@@ -1,6 +1,7 @@
 /** Allow only http(s) and same-origin relative paths for <img src>. Covers are
-    always a server path (/api/books/:id/cover) or a remote http(s) search URL —
-    never data:/blob:. Returns undefined for anything else (notably javascript:) so
+    a server path (/api/books/:id/cover) or a remote http(s) search URL against
+    the real backend. In mock mode an upload returns a blob: URL, which this
+    rejects (#5965). Returns undefined for anything else (notably javascript:) so
     the caller omits the attribute — React 19 warns on src="" (#5965). */
 export function safeImageSrc(url: string | null | undefined): string | undefined {
   if (!url) return undefined;
