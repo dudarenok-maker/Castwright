@@ -10,6 +10,8 @@ const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: './e2e/marketing',
   testMatch: /capture\.spec\.ts$/,
+  /* Compile every captured view once before the first scene; see warm-up.ts. */
+  globalSetup: './e2e/marketing/warm-up.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

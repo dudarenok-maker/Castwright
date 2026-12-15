@@ -317,7 +317,10 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-1/listen',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: /Share clip of chapter/i }).first().click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: /Share clip of chapter/i })
+        .first()
+        .click({ timeout: 5000 });
     },
     waitForAfterAction: '[data-testid="share-clip-modal"]',
     strict: true,
@@ -345,7 +348,9 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-1/listen',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: 'Pair a device with the Castwright Companion' }).click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: 'Pair a device with the Castwright Companion' })
+        .click({ timeout: 5000 });
       // Name-first modal: generate the code so the scene captures the scannable QR, not the naming form.
       await page.getByRole('button', { name: /generate pairing code/i }).click({ timeout: 5000 });
     },
@@ -357,7 +362,10 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-1/listen',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: 'Export audiobook', exact: true }).first().click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: 'Export audiobook', exact: true })
+        .first()
+        .click({ timeout: 5000 });
       await page.getByTestId('export-tab-download').click({ timeout: 5000 });
     },
     waitForAfterAction: 'img[alt="LAN URL QR code"]',
@@ -466,7 +474,9 @@ export const SCENES: Scene[] = [
     hash: '#/books/coalfall-commission/manuscript?chapter=3',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: 'Next low-confidence sentence' }).click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: 'Next low-confidence sentence' })
+        .click({ timeout: 5000 });
     },
     waitForAfterAction: '[aria-label="Close inspector"]',
     strict: true,
@@ -714,7 +724,13 @@ export const SCENES: Scene[] = [
         });
         (globalThis as unknown as Record<string, unknown>).__SEED_ANALYZER_CATALOG__ = {
           groups: [
-            { kind: 'ollama', id: 'ollama', label: 'Local Ollama', status: 'ok', models: [entry('qwen3.5:4b', 'Qwen3.5 4B (local)', 'local', 'schema')] },
+            {
+              kind: 'ollama',
+              id: 'ollama',
+              label: 'Local Ollama',
+              status: 'ok',
+              models: [entry('qwen3.5:4b', 'Qwen3.5 4B (local)', 'local', 'schema')],
+            },
             {
               kind: 'gemini',
               id: 'gemini',
@@ -725,7 +741,13 @@ export const SCENES: Scene[] = [
                 entry('gemini-3.5-flash', 'Gemini 3.5 Flash', 'gemini', 'json'),
               ],
             },
-            { kind: 'endpoint', id: 'lan-llama', label: 'LAN llama.cpp', status: 'ok', models: [entry('openai:lan-llama::qwen3-32b', 'qwen3-32b', 'openai', 'schema')] },
+            {
+              kind: 'endpoint',
+              id: 'lan-llama',
+              label: 'LAN llama.cpp',
+              status: 'ok',
+              models: [entry('openai:lan-llama::qwen3-32b', 'qwen3-32b', 'openai', 'schema')],
+            },
           ],
         };
       });
@@ -796,7 +818,10 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-2/generate',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: 'Regenerate this chapter' }).first().click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: 'Regenerate this chapter' })
+        .first()
+        .click({ timeout: 5000 });
     },
   },
   {
@@ -807,7 +832,10 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-1/listen',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: /Audiobookshelf/i }).first().click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: /Audiobookshelf/i })
+        .first()
+        .click({ timeout: 5000 });
     },
   },
   {
@@ -941,7 +969,9 @@ export const SCENES: Scene[] = [
     hash: '#/books/hollow-tide-4/manuscript',
     viewports: ['desktop'],
     action: async (page) => {
-      await page.getByRole('button', { name: 'Approve cast & start generating' }).click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: 'Approve cast & start generating' })
+        .click({ timeout: 5000 });
     },
     waitForAfterAction: '[data-testid="voice-readiness-gate"]',
     strict: true,
@@ -1075,9 +1105,8 @@ export const SCENES: Scene[] = [
        instead of a generic Kokoro preset suggestion. */
     action: async (page) => {
       await page.evaluate(() => {
-        const s = (
-          window as unknown as { __store__?: { dispatch: (a: unknown) => void } }
-        ).__store__;
+        const s = (window as unknown as { __store__?: { dispatch: (a: unknown) => void } })
+          .__store__;
         s?.dispatch({ type: 'ui/setTtsModelKey', payload: 'qwen3-tts-0.6b' });
       });
     },
@@ -1178,7 +1207,9 @@ export const SCENES: Scene[] = [
       await page
         .getByRole('button', { name: /Regenerate .*'s lines across the book/i })
         .click({ timeout: 5000 });
-      await page.getByTestId('regen-character-preview').waitFor({ state: 'visible', timeout: 5000 });
+      await page
+        .getByTestId('regen-character-preview')
+        .waitFor({ state: 'visible', timeout: 5000 });
       await page.evaluate(() => {
         const s = (
           window as unknown as {
@@ -1291,7 +1322,9 @@ export const SCENES: Scene[] = [
        here — only the click-then-wait-for-content pattern. */
     id: 'preview-flagged',
     hash: '#/books/hollow-tide-2/generate',
-    viewports: ['desktop'],
+    /* Tablet too: below 1280 px the player bar puts the scrubber on its own
+       row (v1.17, #5804), which the desktop frame can't show. */
+    viewports: ['desktop', 'tablet'],
     waitFor: '#chapter-7',
     action: async (page) => {
       await page
@@ -1355,7 +1388,8 @@ export const SCENES: Scene[] = [
       }
       await page.locator('[data-sentence-id="107"]').scrollIntoViewIfNeeded({ timeout: 5000 });
     },
-    waitForAfterAction: '[aria-label="Delivery direction: shouted from across the yard, half-laughing — edit"]',
+    waitForAfterAction:
+      '[aria-label="Delivery direction: shouted from across the yard, half-laughing — edit"]',
     scrollTo: '[data-sentence-id="107"]',
     strict: true,
   },
@@ -1448,7 +1482,9 @@ export const SCENES: Scene[] = [
     },
     waitForAfterAction: '[data-testid="series-share-card"]',
     downloadAction: async (page) => {
-      await page.getByRole('button', { name: /download image \(\.png\)/i }).click({ timeout: 5000 });
+      await page
+        .getByRole('button', { name: /download image \(\.png\)/i })
+        .click({ timeout: 5000 });
     },
     strict: true,
   },
