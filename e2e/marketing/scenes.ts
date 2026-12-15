@@ -115,7 +115,7 @@ export const SCENES: Scene[] = [
     id: 'cast-reuse',
     hash: '#/books/hollow-tide-2/cast',
     viewports: ['desktop', 'phone', 'tablet'],
-    waitFor: '[data-testid^="cast-row-"]',
+    waitFor: ':is([data-testid^="cast-row-"], [aria-label^="Select "]):visible',
   },
   {
     id: 'generating',
@@ -454,7 +454,7 @@ export const SCENES: Scene[] = [
     id: 'help-getting-started',
     hash: '#/help',
     viewports: ['desktop'],
-    waitFor: 'text=Getting started',
+    waitFor: '#getting-started-heading',
   },
   {
     id: 'upload',
