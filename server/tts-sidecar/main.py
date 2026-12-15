@@ -1228,8 +1228,10 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #   * Per item: seconds = 4.0 + 0.25 * n_other + 0.5 * n_cjk over
 #     `text.strip()`. For Latin script 0.25 s/char is 4 chars/s, 3.5x slower
 #     than the Node QA's 14 chars/s (`QA_CHARS_PER_SEC`) and 4-6x slower than the
-#     measured healthy 17-25 chars/s, so a normal line is never truncated (slow
-#     dramatic reads and long German compounds fit). Those rates are Latin only:
+#     measured healthy 17-25 chars/s, so a normal Latin line is never truncated
+#     (slow dramatic reads and long German compounds fit; a read only reaches
+#     the hard limit below past ~1640 chars even at a slow 10 chars/s). Those
+#     rates are Latin only:
 #     zh/ja are one syllable per character at ~3.5-5 syllables/s (0.2-0.29 s),
 #     so they get 0.5 s per CJK character (Han, kana, Hangul, CJK and
 #     full-width punctuation), >= 1.75x slower than a slow Mandarin read.
@@ -1242,8 +1244,12 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     clamped to a deliberate hard limit of 2048 tokens (163.84 s of audio). It
 #     is a NEW limit, not a library ceiling (the model default is 8192): it only
 #     binds on lines of >= 640 Latin chars (>= 320 CJK chars), where it sits
-#     below the derivation's own rate, a take that long being a runaway, not a
-#     read. The sidecar's `MAX_TEXT_LENGTH` is larger, so such a line is cut.
+#     below the derivation's own rate. For Latin that is a runaway, not a read.
+#     For CJK it is not: a normal Mandarin read at a slow 3.0-3.5 syllables/s
+#     reaches 163.84 s at ~490-570 chars, so a healthy CJK line longer than that
+#     IS cut at the limit. Such a take is reported as a cap hit (below) and the
+#     Node QA flags it `suspect`, which is the intended outcome. The sidecar's
+#     `MAX_TEXT_LENGTH` is larger, so such a line is cut.
 #   * The Node duration-ratio QA cannot be relied on to flag a capped take: once
 #     the 2048 limit binds the take is a fixed 163.84 s against an expected
 #     L / 14, a ratio of 2293.8 / L that falls under `maxDurationRatio` 2.5 for
