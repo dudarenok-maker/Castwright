@@ -20,7 +20,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import type { TestCase } from 'vitest/node';
 import { retryHazardReporter } from './test/retry-hazard-reporter';
 
@@ -125,6 +125,7 @@ function runVitestOnFixture(
   fixtureName: string,
   fixtureBody: string,
   envOverrides: Record<string, string | undefined>,
+  timeoutMs: number = SPAWN_TIMEOUT_MS,
 ) {
   mkdirSync(WIRE_FIXTURES_DIR, { recursive: true });
   const fixturePath = resolve(WIRE_FIXTURES_DIR, fixtureName);
@@ -138,14 +139,14 @@ function runVitestOnFixture(
     const out = spawnSync(
       'node',
       [VITEST_BIN, 'run', '--config', WIRE_FIXTURES_CONFIG, `src/__wire-fixtures__/${fixtureName}`],
-      { cwd: REPO_ROOT, encoding: 'utf8', env, windowsHide: true, timeout: SPAWN_TIMEOUT_MS },
+      { cwd: REPO_ROOT, encoding: 'utf8', env, windowsHide: true, timeout: timeoutMs },
     );
     // A hung nested run must fail loudly here, a little before the calling
     // test's own 90s timeout, rather than wedge the worker until it fires.
     if (out.error || out.signal) {
       throw new Error(
-        `nested vitest for ${fixtureName} did not finish within ${SPAWN_TIMEOUT_MS}ms ` +
-          `(error=${out.error?.message ?? 'none'}, signal=${out.signal ?? 'none'})`,
+        `nested vitest for ${fixtureName} did not finish within ${timeoutMs}ms` +
+          ` (error=${out.error?.message ?? 'none'}, signal=${out.signal ?? 'none'})`,
       );
     }
     return out;
@@ -178,6 +179,18 @@ describe('retryHazardReporter — real wiring (#2028, #2063, PR #2049 review F2)
       expect(combined).toContain('fails once then passes, to trigger a real vitest retry');
     },
   );
+});
+
+// Pins runVitestOnFixture's own bound: a fixture that never returns must make
+// the helper throw (and still delete the fixture), not wedge the worker.
+describe('runVitestOnFixture — hung nested run (#5979)', () => {
+  it('throws once the spawn bound passes and still removes the fixture', { timeout: 30_000 }, () => {
+    const name = '__wire_fixture_spins__.test.ts';
+    expect(() =>
+      runVitestOnFixture(name, `it('spins', () => { for (;;) {} });\n`, { GITHUB_ACTIONS: undefined }, 5_000),
+    ).toThrow(/did not finish within 5000ms/);
+    expect(existsSync(resolve(WIRE_FIXTURES_DIR, name))).toBe(false);
+  });
 });
 
 /* Same "data, not wire" defect shape, for vitest's OWN built-in
