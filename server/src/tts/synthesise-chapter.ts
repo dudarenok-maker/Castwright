@@ -425,10 +425,12 @@ export interface ChapterSegment {
       gate ran (`maxSegmentRerecords > 0`); absent on the title beat and on
       legacy chapters synthesised before the gate landed. */
   qa?: SegmentQaVerdict;
-  /** True when this segment is still `suspect` after the gate exhausted its
-      re-records (the best-of-N take was kept and assembled anyway). Drives the
-      per-sentence suspect surface; undefined when the gate passed or did not
-      run. */
+  /** True when the installed take's signal-QA verdict is `suspect` — after the
+      gate exhausted its re-records (the best-of-N take was kept and assembled
+      anyway), or on a take the ASR re-record loop installed (capped or
+      near-silent, so `qaRetries` may be undefined) — or when the segment was
+      quarantined (#1083). Drives the per-sentence suspect surface; undefined
+      otherwise (gate passed or did not run). */
   suspect?: boolean;
   /** #5578 — the engine reported this take ran to its decode cap (the same flag the
       segment QA reads from `GroupResult`). Lets a caller that judges the take itself
