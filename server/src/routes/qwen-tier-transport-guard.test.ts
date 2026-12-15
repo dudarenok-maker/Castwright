@@ -206,7 +206,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  /* Guarded: a failed beforeAll leaves these unset, and a TypeError here would hide its real error. */
+  /* Guarded: a failed beforeAll leaves these unset, and a TypeError here would add a misleading "reading 'close'" error beside its real one. */
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   /* Retried: on Windows a lingering handle (a generation job's last write, AV/indexer) makes the
      recursive remove fail ENOTEMPTY at file teardown (#5973). */
