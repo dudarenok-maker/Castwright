@@ -114,12 +114,17 @@ function scanPcm(
   };
 }
 
+/** #5578 — the reason a decode-cap hit adds to a verdict. Exported so the Audio-QA
+    Repair scan can recognise one generation saved on a segment's persisted `qa`. */
+export const DECODE_CAP_REASON =
+  'Decode cap hit — the voice engine ran to its token limit without finishing the line (possible runaway synthesis).';
+
 /** Signals the engine reports about a take that the PCM itself cannot show. */
 export interface SegmentQaSignals {
   /** #5578 — the sidecar's Qwen decode ran to its `max_new_tokens` cap (a
       runaway). Marks the take suspect whatever its duration ratio: on a long line
       the capped take is a fixed 163.84 s, which the ratio check passes for any
-      line of 918+ characters, and a raised `qa.seg.maxRatio` passes more. Script-
+      Latin line of 918+ characters or CJK line of 328+, and a raised `qa.seg.maxRatio` passes more. Script-
       independent (it is the engine's own signal, not a chars/s estimate). */
   decodeCapHit?: boolean;
 }
@@ -173,11 +178,7 @@ export function evaluateSegmentPcm(
     }
   }
 
-  if (signals?.decodeCapHit) {
-    reasons.push(
-      `Decode cap hit — the voice engine ran to its token limit without finishing the line (possible runaway synthesis).`,
-    );
-  }
+  if (signals?.decodeCapHit) reasons.push(DECODE_CAP_REASON);
 
   return {
     status: reasons.length > 0 ? 'suspect' : 'ok',

@@ -1227,7 +1227,7 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     1920 samples per token at 24000 Hz, so one token = 80 ms.
 #   * Per item: seconds = 4.0 + 0.25 * n_other + 0.5 * n_cjk over
 #     `text.strip()`. For Latin script 0.25 s/char is 4 chars/s, 3.5x slower
-#     than the Node QA's 14 chars/s (`QA_CHARS_PER_SEC`) and 4-6x slower than the
+#     than the Node QA's 14 chars/s (`QA_LATIN_CHARS_PER_SEC`) and 4-6x slower than the
 #     measured healthy 17-25 chars/s, so a normal Latin line is never truncated
 #     (slow dramatic reads and long German compounds fit; a read only reaches
 #     the hard limit below past ~1640 chars even at a slow 10 chars/s). Those
@@ -1236,7 +1236,7 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     so they get 0.5 s per CJK character (Han, kana, Hangul, CJK and
 #     full-width punctuation), >= 1.75x slower than a slow Mandarin read.
 #     Raw char counts (not speakable chars) match the Node QA's
-#     `trimmedChars` and only ever make the cap larger. The fixed 4.0 s covers
+#     `trimmed` length and only ever make the cap larger. The fixed 4.0 s covers
 #     the leading/trailing padding that inflates short lines and floors a
 #     one-word line ("Oh!" gets 4 s = 50 tokens).
 #   * The library takes ONE scalar and the batch decodes in lockstep, so no
@@ -1252,8 +1252,10 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     `MAX_TEXT_LENGTH` is larger, so such a line is cut.
 #   * The Node duration-ratio QA cannot be relied on to flag a capped take: once
 #     the 2048 limit binds the take is a fixed 163.84 s against an expected
-#     L / 14, a ratio of 2293.8 / L that falls under `maxDurationRatio` 2.5 for
-#     every L >= 918, and `qa.seg.maxRatio` is a live knob up to 5. So the
+#     L / 14 for Latin, a ratio of 2293.8 / L that falls under `maxDurationRatio`
+#     2.5 for every L >= 918, and L / 5 for CJK (`QA_CJK_CHARS_PER_SEC`), a ratio
+#     of 819.2 / L that is under 2.5 for every L >= 328. `qa.seg.maxRatio` is a
+#     live knob up to 5. So the
 #     sidecar names the capped items itself (`_qwen_cap_hits`): `capHits` in the
 #     batch frame header, `X-Decode-Cap-Hit: 1` on a single synth, plus a WARN
 #     line. The Node `evaluateSegmentPcm` marks such a take suspect from that

@@ -60,7 +60,7 @@ import {
   type ChapterSegment,
 } from '../tts/synthesise-chapter.js';
 import { currentCastModelKey, currentCastVoiceName } from '../audio/render-integrity/current-voice.js';
-import { evaluateSegmentPcm, type SegmentQaVerdict } from '../tts/segment-qa.js';
+import { DECODE_CAP_REASON, evaluateSegmentPcm, type SegmentQaVerdict } from '../tts/segment-qa.js';
 import {
   verifySegmentTranscript,
   asrEnabled,
@@ -275,7 +275,13 @@ chapterQaRepairRouter.post(
         const pcmSeg = decodedPcm.subarray(start, end);
         const text = segText(seg);
         const verdict = evaluateSegmentPcm(pcmSeg, sampleRate, text);
-        if (verdict.status === 'suspect') {
+        /* #5578 — a decode-cap hit is the engine's signal and cannot be seen in the
+           PCM; generation saved it as a reason on the segment's `qa`. Carry it. */
+        const savedCapHit = seg.qa?.reasons?.includes(DECODE_CAP_REASON) === true;
+        if (savedCapHit && !verdict.reasons.includes(DECODE_CAP_REASON)) {
+          verdict.reasons.push(DECODE_CAP_REASON);
+        }
+        if (verdict.status === 'suspect' || savedCapHit) {
           flagged.push({
             segmentIndex: i,
             characterId: seg.characterId,
@@ -727,7 +733,11 @@ chapterQaRepairRouter.post(
                  book's REAL narrator row ('narrator' OR 'char-narrator',
                  whichever the cast actually has). */
             });
-            const v = evaluateSegmentPcm(r.pcm, r.sampleRate, text);
+            /* #5578 — the engine's own decode-cap signal, from the same flag
+               generation's segment QA reads (synthesise-chapter.ts GroupResult). */
+            const v = evaluateSegmentPcm(r.pcm, r.sampleRate, text, undefined, {
+              decodeCapHit: r.segments?.[0]?.decodeCapHit,
+            });
             const a = asrOn && text ? await verifyAsr(r.pcm, text) : null;
             if (a?.verdict === 'drift') asrRetryCount += 1;
             /* Edit 4 (srv-36): embed the pre-resample/pre-loudnorm PCM for the

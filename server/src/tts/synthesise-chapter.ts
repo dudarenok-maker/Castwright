@@ -430,6 +430,11 @@ export interface ChapterSegment {
       per-sentence suspect surface; undefined when the gate passed or did not
       run. */
   suspect?: boolean;
+  /** #5578 — the engine reported this take ran to its decode cap (the same flag the
+      segment QA reads from `GroupResult`). Lets a caller that judges the take itself
+      (the Audio-QA Repair route) honour it. The Repair scan reads the `qa` reason
+      instead, which every writer keeps. */
+  decodeCapHit?: boolean;
   /** fs-51 — number of times this segment was actually re-recorded by the
       signal-QA gate (not merely "still suspect" — an attempt that fixed the
       line still counts). 0/undefined on the title beat and when the gate
@@ -3446,6 +3451,7 @@ export async function synthesiseChapter(
       baseVoiceName: resolveGroup(group).baseVoiceName,
       qa,
       suspect: quarantined || qa?.status === 'suspect' ? true : undefined,
+      decodeCapHit: r.decodeCapHit ? true : undefined,
       qaRetries: qaRetryCountByIndex.get(group.index) || undefined,
       asr: asrClass,
       asrSuspect: asrClass?.verdict === 'drift' ? true : undefined,
