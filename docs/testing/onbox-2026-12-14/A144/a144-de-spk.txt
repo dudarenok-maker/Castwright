@@ -1,0 +1,52 @@
+batches: 3
+ts       items maxlen textlen  gen_ms  audio_ms  rtf   alloc        reserved     dRes
+16:37:04    32     26     530  127113     63040  2.02  1840->1850   1885->1898     +13
+16:38:22    11    222    1390   77818     92160  0.84  1850->1859   1898->1890      -8
+16:40:13    32     89    1652  110939    122800  0.90  1859->1859   1890->1890      +0
+
+peak reserved after a batch: 1898 MB at 16:37:04  (limit 8414 MB: not crossed)
+largest reserved jump: +13 MB at 16:37:04 items=32 max_text_len=26 text_len=530
+
+watchdog memory lines:
+  16:34:58.911 rss=3856MB committed=10005MB (peak 10005MB) vram_reserved=3316/8585MB (peak 3316MB)
+  16:35:58.951 rss=17847MB committed=24173MB (peak 24173MB) vram_reserved=4171/8585MB (peak 4171MB)
+  16:36:59.572 rss=31998MB committed=37296MB (peak 37296MB) vram_reserved=1898/8585MB (peak 4171MB)
+  16:37:59.958 rss=18038MB committed=23229MB (peak 37296MB) vram_reserved=2844/8585MB (peak 2844MB)
+  16:39:00.355 rss=18194MB committed=24673MB (peak 24673MB) vram_reserved=4190/8585MB (peak 4190MB)
+  16:40:01.088 rss=22465MB committed=27906MB (peak 30654MB) vram_reserved=1890/8585MB (peak 4190MB)
+  16:41:01.600 rss=21454MB committed=27431MB (peak 27906MB) vram_reserved=84/8585MB (peak 2103MB)
+  16:42:01.891 rss=21371MB committed=27897MB (peak 27897MB) vram_reserved=2298/8585MB (peak 2298MB)
+  16:43:02.297 rss=21362MB committed=28021MB (peak 28021MB) vram_reserved=2422/8585MB (peak 2422MB)
+  16:44:02.656 rss=21362MB committed=28271MB (peak 28271MB) vram_reserved=2672/8585MB (peak 2672MB)
+  16:45:03.040 rss=21364MB committed=28537MB (peak 28537MB) vram_reserved=2936/8585MB (peak 2936MB)
+  16:46:03.384 rss=21364MB committed=28858MB (peak 28858MB) vram_reserved=3257/8585MB (peak 3257MB)
+  16:47:03.827 rss=21365MB committed=29242MB (peak 29242MB) vram_reserved=3639/8585MB (peak 3639MB)
+  16:48:04.253 rss=21366MB committed=29584MB (peak 29584MB) vram_reserved=3980/8585MB (peak 3980MB)
+  16:49:04.655 rss=21366MB committed=29946MB (peak 29946MB) vram_reserved=4341/8585MB (peak 4341MB)
+  16:50:05.000 rss=21366MB committed=30137MB (peak 30137MB) vram_reserved=4532/8585MB (peak 4532MB)
+  16:51:05.323 rss=21366MB committed=30335MB (peak 30335MB) vram_reserved=4729/8585MB (peak 4729MB)
+  16:52:05.690 rss=21368MB committed=30663MB (peak 30663MB) vram_reserved=5054/8585MB (peak 5054MB)
+  16:53:06.053 rss=21368MB committed=31125MB (peak 31125MB) vram_reserved=5516/8585MB (peak 5516MB)
+  16:54:06.392 rss=21368MB committed=31071MB (peak 31125MB) vram_reserved=5461/8585MB (peak 5516MB)
+  16:55:06.730 rss=21368MB committed=31522MB (peak 31522MB) vram_reserved=5912/8585MB (peak 5912MB)
+  16:56:07.108 rss=21372MB committed=32028MB (peak 32028MB) vram_reserved=6413/8585MB (peak 6413MB)
+  16:57:07.463 rss=21375MB committed=32105MB (peak 32105MB) vram_reserved=6486/8585MB (peak 6486MB)
+  16:58:07.825 rss=21379MB committed=32353MB (peak 32353MB) vram_reserved=6730/8585MB (peak 6730MB)
+  16:59:08.206 rss=21384MB committed=32633MB (peak 32633MB) vram_reserved=7004/8585MB (peak 7004MB)
+  17:00:08.576 rss=21388MB committed=32741MB (peak 32741MB) vram_reserved=7107/8585MB (peak 7107MB)
+  17:01:08.923 rss=21393MB committed=33096MB (peak 33096MB) vram_reserved=7457/8585MB (peak 7457MB)
+  17:02:09.301 rss=21396MB committed=32989MB (peak 33096MB) vram_reserved=7346/8585MB (peak 7457MB)
+  17:03:09.697 rss=21405MB committed=33616MB (peak 33616MB) vram_reserved=7963/8585MB (peak 7963MB)
+  17:04:10.079 rss=21547MB committed=33848MB (peak 33848MB) vram_reserved=8187/8585MB (peak 8187MB)
+  17:05:10.690 rss=21488MB committed=33686MB (peak 33848MB) vram_reserved=8017/8585MB (peak 8187MB)
+
+other lifecycle lines:
+  2026-12-14 16:33:57.091 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at
+  2026-12-14 16:34:37.136 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 �
+  2026-12-14 16:40:14.553 [sidecar] Qwen models unloaded � reserved VRAM 1890\u219246MB (freed 1843MB).
+  2026-12-14 16:40:14.553 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True �
+  2026-12-14 16:40:56.642 [sidecar] Coqui model unloaded.
+  2026-12-14 16:40:56.689 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 �
+  2026-12-14 17:03:09.697 [sidecar] sidecar reserved VRAM 7963MB crossed the SOFT recycle threshold 7727MB (hard ceiling 8414MB, card 8585MB) � surfacing recycle_pending so the server recycles at the next chapter boundary 
+  2026-12-14 17:06:11.098 [sidecar] sidecar reserved VRAM 8758MB breached the restart limit 8414MB � draining 3 in-flight synth (grace 180000ms) then self-exiting (code 43) so the server respawns a fresh process. Completed
+  2026-12-14 17:09:11.233 [sidecar] sidecar recycle: drain grace 180000ms expired with 3 synth still in-flight � self-exiting anyway (the server re-renders the in-flight chapter).

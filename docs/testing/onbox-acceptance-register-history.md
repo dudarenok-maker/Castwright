@@ -4,6 +4,22 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged by the 2026-12-14 on-box sitting
+
+Run 2026-12-14 to 2026-12-15 on `main` @ a0308f05 by Claude (Opus 5.5) for the repo owner, on scratch-workspace copies only. The full notes and evidence are in [`onbox-2026-12-14/`](onbox-2026-12-14/README.md).
+
+### A144, German vs English Qwen 0.6B batch VRAM (#5578)
+
+German chapter 2 (QA off, ASR on, speaker check on) and the English chapter 3 control were run with per-batch VRAM logging. The lines show pattern (b), a runaway decode: the audio-QA re-record of a near-silent voice's lines never reached end-of-sequence, and reserved VRAM climbed for 21 to 25 minutes to exit 43. The owner picked the fix (cap `max_new_tokens`, PR #5913), and row A146 owes its on-box proof. The row's in-forward peak and `start:` line checks were added by #5874 after this run, so they moved to A146.
+
+### A124, The next silent server death leaves its evidence (#4054)
+
+The boot line was proven under all three launchers on 2026-12-12 (`onbox-2026-12-12/A124.md`). No silent death recurred: the 2026-12-14 23:25 outage was a Windows reboot (Kernel-Power 109/577, Kernel-General 13). The owner closed #4054 as not reproduced on 2026-12-15, which the row's criteria accept.
+
+### C2, Dialogue-convention invariant end to end (#2253)
+
+A 9-chapter local re-analysis of a copy of *Ночной дозор* (`qwen38-cw-iq3-80k`) persisted, and `state.json`'s `analysisProvenance.report` carries `unresolved: 2323`. `flagged` was 6 to 55 per chapter, and only 2 of 13,586 sentences were demoted, so the drift guard that blocked the 2026-09-05 run did not fire. The before/after for #2254 is in the run notes.
+
 ## Rows discharged and moved by the 2026-12-12 on-box run
 
 Run on 2026-12-12 on `main` @ d6e0dd2f by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Rows were removed only where every owed observation was run on the box; the others were edited down to what is still owed. Evidence is under [`onbox-2026-12-12/`](onbox-2026-12-12/) unless a path says otherwise.
@@ -298,7 +314,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-13 (#4163), 80 → 81.** Row **A126** (since removed from the register) (a cold model load learns its own weights, a warm op learns nothing: the per-op VRAM footprint fix) added. Group A 45 → 46. `next-id` bumped A125 → A127 in the same change; A125 is reserved for #4102's row. Row is owed; not run here.
 >
-> **Previous change: 2026-11-13 (#4054), 79 → 80.** Row **A124** (the next silent server death leaves its evidence: the boot line under each launcher, then the exit-code line, the server log tail and any diagnostic report posted on #4054) added. Group A 44 → 45. `next-id` bumped A124 → A125 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-13 (#4054), 79 → 80.** Row **A124** (since removed from the register) (the next silent server death leaves its evidence: the boot line under each launcher, then the exit-code line, the server log tail and any diagnostic report posted on #4054) added. Group A 44 → 45. `next-id` bumped A124 → A125 in the same change. Row is owed; not run here.
 
 > **Earlier change: 2026-11-12 (#4031, PR #4103 pass 5b), owed count unchanged.** Row **B109**
 > amended (plan 291 R57): the drawer's merge and downgrade are disabled mid-run, so the
