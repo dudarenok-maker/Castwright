@@ -133,11 +133,12 @@ import { parseDuration } from './time';
    language-unset failure to the global guard modal through this bus. */
 import { emitLanguageGuard, isLanguageUnsetBody } from './language-guard-bus';
 import { makeSecureUuid, makeSecureRandom } from './secure-random';
-/* Bundled mock audio assets — two short tones so the a/b player + mini
-   player + voice samples have something audible to render under
-   VITE_USE_MOCKS. ~88 KB each. stub-a (440 Hz) is the "current/A" /
-   preserved-previous tone, stub-b (880 Hz) is the "new/B" / fresh-render
-   tone. Audibly distinct so a/b in mock mode tells a real story. */
+/* Bundled mock audio assets — two short tones so the a/b player + voice
+   samples have something audible to render under VITE_USE_MOCKS. ~88 KB each.
+   stub-a (440 Hz) is the "current/A" / preserved-previous tone, stub-b
+   (880 Hz) is the "new/B" / fresh-render tone. Audibly distinct so a/b in mock
+   mode tells a real story. Chapter audio (the mini player) is generated
+   silence of the mocked length instead — see silent-mp3.ts. */
 import stubAudioA from '../mocks/audio/stub-a.mp3?url';
 import stubAudioB from '../mocks/audio/stub-b.mp3?url';
 import { silentMp3Url } from '../mocks/audio/silent-mp3';

@@ -49,10 +49,10 @@ test.describe('listen view + mini-player', () => {
     const srcValue = await audio.evaluate((el: HTMLAudioElement) => el.src);
     expect(srcValue).toMatch(/^blob:/);
 
-    /* Duration-tick assertion: with a real bundled MP3 driving the
-       element (stub-b.mp3, ~88 KB, 880 Hz tone) the browser will
+    /* Duration-tick assertion: with the generated silent MP3 (a ~2.2 MB
+       blob for the 38:24 chapter) driving the element the browser will
        advance `currentTime` once playback starts. Chromium needs
-       time to fetch the bundled MP3, parse headers, decode, and emit
+       time to parse headers, decode, and emit
        the first onTimeUpdate — empirically ~500 ms warm but up to
        several seconds when the pre-push verify shares a busy box
        with concurrent specs and stale chrome instances. 8 s budget
