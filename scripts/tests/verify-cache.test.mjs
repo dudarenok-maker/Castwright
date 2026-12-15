@@ -857,6 +857,14 @@ test('stepTouchedByDiff: any root *.config.{ts,mts} is in scope for test:hooks',
   }
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/vitest.config.ts']), false);
 });
+// marketing-warm-up-targets.test.mjs imports e2e/marketing/warm-up-targets.ts, so
+// a diff to it alone must run test:hooks (and ci-scope's step_test_hooks).
+test('stepTouchedByDiff: the marketing warm-up targets module is in scope for test:hooks', () => {
+  assert.equal(
+    stepTouchedByDiff(stepByName['test:hooks'], ['e2e/marketing/warm-up-targets.ts']),
+    true,
+  );
+});
 test('stepTouchedByDiff: the server lockfile is in scope for server legs only', () => {
   const diff = ['server/package-lock.json'];
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
@@ -1125,7 +1133,7 @@ test('test:hooks completeness guard: every producer a hooks test depends on is a
   // deliberate, reviewed decision instead of a silent one.
   assert.deepEqual(
     unparseable,
-    ['server/src/handoff/schemas.ts'],
+    ['e2e/marketing/warm-up-targets.ts', 'server/src/handoff/schemas.ts'],
     `unparseable file(s) changed — a new entry here silently shrinks the ` +
       `walked closure by everything past it; confirm this is intended:\n${unparseable.join('\n')}`,
   );
