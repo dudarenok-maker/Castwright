@@ -1,0 +1,74 @@
+[
+ {
+  "identity": {
+   "whisper": 0.0117,
+   "sad": 0.0088,
+   "excited": 0.0057,
+   "angry": 0.0059
+  },
+  "loudness_dbfs": {
+   "whisper": -31.5,
+   "neutral": -22.54,
+   "excited": -22.76,
+   "angry": -15.32,
+   "sad": -28.32
+  },
+  "rtf": 0.9622,
+  "sec": 118.8,
+  "ts": "16:36:39"
+ },
+ {
+  "identity": {
+   "whisper": 0.0107,
+   "sad": 0.0067,
+   "excited": 0.0045,
+   "angry": 0.0077
+  },
+  "loudness_dbfs": {
+   "whisper": -32.09,
+   "neutral": -23.33,
+   "excited": -20.29,
+   "angry": -16.31,
+   "sad": -28.36
+  },
+  "rtf": 0.6536,
+  "sec": 73.1,
+  "ts": "16:37:52"
+ },
+ {
+  "identity": {
+   "whisper": 0.0132,
+   "sad": 0.0074,
+   "excited": 0.0046,
+   "angry": 0.0079
+  },
+  "loudness_dbfs": {
+   "whisper": -31.91,
+   "neutral": -23.16,
+   "excited": -23.0,
+   "angry": -16.37,
+   "sad": -27.54
+  },
+  "rtf": 0.7532,
+  "sec": 79.5,
+  "ts": "16:39:11"
+ },
+ {
+  "identity": {
+   "whisper": 0.0135,
+   "sad": 0.0092,
+   "excited": 0.0075,
+   "angry": 0.0077
+  },
+  "loudness_dbfs": {
+   "whisper": -32.56,
+   "neutral": -23.46,
+   "excited": -24.22,
+   "angry": -14.57,
+   "sad": -29.58
+  },
+  "rtf": 0.6842,
+  "sec": 83.8,
+  "ts": "16:40:35"
+ }
+]

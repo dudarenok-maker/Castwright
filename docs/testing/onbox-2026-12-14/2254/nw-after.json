@@ -1,0 +1,176 @@
+{
+ "workspaceDir": "<scratch workspace>",
+ "generatedAt": "2026-12-15T05:15:06.651Z",
+ "rows": [
+  {
+   "title": "Castwright / Standalones / Der Auftrag von Coalfall",
+   "language": "de",
+   "languageSource": "declared",
+   "spokenTotal": 128,
+   "tagTotal": 49,
+   "narratorIdSpoken": 0,
+   "share": 0,
+   "modelNarrator": 0,
+   "demotedNarrator": 0,
+   "unknownOriginNarrator": 0,
+   "unattributedSpeech": 1,
+   "splitSpeech": 5,
+   "orphanSpoken": 0,
+   "tagNarratorSpan": 48,
+   "dashOnlySpoken": 0,
+   "castCount": 14,
+   "state": "ok",
+   "reason": "healthy",
+   "chapters": [
+    {
+     "chapterId": 2,
+     "spokenTotal": 30,
+     "attributableSpoken": 29,
+     "narratorIdSpoken": 0,
+     "unattributedSpeech": 1,
+     "orphanSpoken": 0
+    },
+    {
+     "chapterId": 3,
+     "spokenTotal": 98,
+     "attributableSpoken": 93,
+     "narratorIdSpoken": 0,
+     "unattributedSpeech": 0,
+     "orphanSpoken": 0
+    }
+   ]
+  },
+  {
+   "title": "Castwright / Standalones / The Coalfall Commission",
+   "language": "en",
+   "languageSource": "declared",
+   "spokenTotal": 128,
+   "tagTotal": 51,
+   "narratorIdSpoken": 0,
+   "share": 0,
+   "modelNarrator": 0,
+   "demotedNarrator": 0,
+   "unknownOriginNarrator": 0,
+   "unattributedSpeech": 2,
+   "splitSpeech": 1,
+   "orphanSpoken": 56,
+   "tagNarratorSpan": 45,
+   "dashOnlySpoken": 0,
+   "castCount": 12,
+   "state": "ok",
+   "reason": "healthy",
+   "chapters": [
+    {
+     "chapterId": 3,
+     "spokenTotal": 30,
+     "attributableSpoken": 6,
+     "narratorIdSpoken": 0,
+     "unattributedSpeech": 1,
+     "orphanSpoken": 23
+    },
+    {
+     "chapterId": 4,
+     "spokenTotal": 98,
+     "attributableSpoken": 64,
+     "narratorIdSpoken": 0,
+     "unattributedSpeech": 1,
+     "orphanSpoken": 33
+    }
+   ]
+  },
+  {
+   "title": "Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор",
+   "language": "ru",
+   "languageSource": "declared",
+   "spokenTotal": 2122,
+   "tagTotal": 605,
+   "narratorIdSpoken": 100,
+   "share": 0.05279831045406547,
+   "modelNarrator": 100,
+   "demotedNarrator": 0,
+   "unknownOriginNarrator": 0,
+   "unattributedSpeech": 15,
+   "splitSpeech": 193,
+   "orphanSpoken": 35,
+   "tagNarratorSpan": 195,
+   "dashOnlySpoken": 1940,
+   "castCount": 43,
+   "state": "ok",
+   "reason": "healthy",
+   "chapters": [
+    {
+     "chapterId": 1,
+     "spokenTotal": 464,
+     "attributableSpoken": 421,
+     "narratorIdSpoken": 17,
+     "unattributedSpeech": 2,
+     "orphanSpoken": 14
+    },
+    {
+     "chapterId": 2,
+     "spokenTotal": 458,
+     "attributableSpoken": 436,
+     "narratorIdSpoken": 6,
+     "unattributedSpeech": 3,
+     "orphanSpoken": 4
+    },
+    {
+     "chapterId": 3,
+     "spokenTotal": 196,
+     "attributableSpoken": 192,
+     "narratorIdSpoken": 7,
+     "unattributedSpeech": 3,
+     "orphanSpoken": 0
+    },
+    {
+     "chapterId": 4,
+     "spokenTotal": 144,
+     "attributableSpoken": 120,
+     "narratorIdSpoken": 7,
+     "unattributedSpeech": 3,
+     "orphanSpoken": 0
+    },
+    {
+     "chapterId": 5,
+     "spokenTotal": 154,
+     "attributableSpoken": 113,
+     "narratorIdSpoken": 8,
+     "unattributedSpeech": 0,
+     "orphanSpoken": 6
+    },
+    {
+     "chapterId": 6,
+     "spokenTotal": 128,
+     "attributableSpoken": 97,
+     "narratorIdSpoken": 6,
+     "unattributedSpeech": 0,
+     "orphanSpoken": 10
+    },
+    {
+     "chapterId": 7,
+     "spokenTotal": 163,
+     "attributableSpoken": 147,
+     "narratorIdSpoken": 23,
+     "unattributedSpeech": 1,
+     "orphanSpoken": 0
+    },
+    {
+     "chapterId": 8,
+     "spokenTotal": 170,
+     "attributableSpoken": 137,
+     "narratorIdSpoken": 17,
+     "unattributedSpeech": 3,
+     "orphanSpoken": 1
+    },
+    {
+     "chapterId": 9,
+     "spokenTotal": 245,
+     "attributableSpoken": 231,
+     "narratorIdSpoken": 9,
+     "unattributedSpeech": 0,
+     "orphanSpoken": 0
+    }
+   ]
+  }
+ ]
+}

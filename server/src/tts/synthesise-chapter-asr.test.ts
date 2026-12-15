@@ -18,6 +18,8 @@ import type {
   TtsProvider,
 } from './index.js';
 import type { TranscribeResult } from './transcribe-client.js';
+import { expectedSpeechSec } from './expected-speech.js';
+import { DEFAULT_SEGMENT_QA_THRESHOLDS } from './segment-qa.js';
 
 const TEXT = 'The quick brown fox jumped over the lazy dog in the moonlit yard.';
 const CLEAN = { language: 'en', avgLogprob: -0.2, noSpeechProb: 0.02, compressionRatio: 1.3, words: null };
@@ -624,5 +626,117 @@ describe('synthesiseChapter ASR re-records are batched (Qwen)', () => {
       expect(seg.asr?.verdict).toBe('ok');
       expect(seg.asrSuspect).toBeUndefined();
     }
+  });
+});
+
+/* #5930 — the ASR pass installs a re-recorded take; the segment's signal-QA
+   verdict (`qa` / `suspect`) must describe the INSTALLED take, not the one it
+   replaced. Providers are keyed on call count; the sequence is stated per test. */
+describe('synthesiseChapter ASR re-record re-runs segment QA (#5930)', () => {
+  const SR = 24000;
+  const DRIFT = 'totally unrelated nonsense words appear here instead now';
+  // ~4.7 s for TEXT, so a tone of this length passes the duration checks.
+  const SPEECH_SEC = expectedSpeechSec(TEXT);
+
+  function tonePcm(seconds = SPEECH_SEC, amp = 0.3): Buffer {
+    const n = Math.round(seconds * SR);
+    const buf = Buffer.alloc(n * 2);
+    for (let i = 0; i < n; i += 1) {
+      buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 200 * i) / SR) * amp * 32767), i * 2);
+    }
+    return buf;
+  }
+  const silencePcm = (seconds = SPEECH_SEC): Buffer => Buffer.alloc(Math.round(seconds * SR) * 2);
+
+  type Take = { pcm: Buffer; decodeCapHit?: boolean };
+  /** Provider returning `takes[n]` for its n-th call (last entry repeats). */
+  function makeSequenceProvider(takes: Take[]): TtsProvider & { calls: SynthesizeInput[] } {
+    const calls: SynthesizeInput[] = [];
+    return {
+      calls,
+      async synthesize(input: SynthesizeInput): Promise<SynthesizeOutput> {
+        const take = takes[Math.min(calls.length, takes.length - 1)];
+        calls.push(input);
+        return {
+          pcm: take.pcm,
+          sampleRate: SR,
+          mimeType: 'audio/pcm',
+          ...(take.decodeCapHit ? { decodeCapHit: true } : {}),
+        };
+      },
+    };
+  }
+
+  async function run(provider: TtsProvider, transcripts: string[], opts: { gate: boolean; asrBudget?: number }) {
+    const { fn } = makeTranscriber(transcripts);
+    const res = await synthesiseChapter({
+      sentences: [sentence(1)],
+      cast,
+      provider,
+      modelKey: 'gemini-2.5-flash',
+      engine: 'gemini',
+      ...(opts.gate ? { maxSegmentRerecords: 1, segmentQaThresholds: DEFAULT_SEGMENT_QA_THRESHOLDS } : {}),
+      asr: { maxRerecords: opts.asrBudget ?? 1, transcribeFn: fn },
+    });
+    return res.segments.find((s) => s.kind !== 'title');
+  }
+
+  it('(a) a re-record that hits the decode cap is marked suspect', async () => {
+    // call 1: loud ok take (drifts per ASR); call 2: loud take with the cap flag.
+    const provider = makeSequenceProvider([{ pcm: tonePcm() }, { pcm: tonePcm(), decodeCapHit: true }]);
+    const seg = await run(provider, [DRIFT, TEXT], { gate: true });
+    expect(provider.calls).toHaveLength(2);
+    expect(seg?.asr?.verdict).toBe('ok');
+    expect(seg?.asrRetries).toBe(1);
+    expect(seg?.decodeCapHit).toBe(true);
+    expect(seg?.suspect).toBe(true);
+    expect(seg?.qa?.status).toBe('suspect');
+    expect(seg?.qa?.reasons.join(' ')).toMatch(/Decode cap hit/);
+  });
+
+  it('(b) a re-record that fails signal QA gets the new verdict', async () => {
+    // call 1: loud ok take (drifts per ASR); call 2: near-silent, no cap flag.
+    const provider = makeSequenceProvider([{ pcm: tonePcm() }, { pcm: silencePcm() }]);
+    const seg = await run(provider, [DRIFT, TEXT], { gate: true });
+    expect(provider.calls).toHaveLength(2);
+    expect(seg?.asr?.verdict).toBe('ok');
+    expect(seg?.suspect).toBe(true);
+    expect(seg?.qa?.status).toBe('suspect');
+    expect(seg?.qa?.reasons.join(' ')).toMatch(/Near-silent/);
+  });
+
+  it('(c) a clean re-record clears the prior flag', async () => {
+    // call 1: near-silent (suspect); call 2: the signal-QA re-record, still
+    // near-silent so it is not better and the segment stays suspect; call 3: the
+    // ASR re-record, loud and clean.
+    const provider = makeSequenceProvider([{ pcm: silencePcm() }, { pcm: silencePcm() }, { pcm: tonePcm() }]);
+    const seg = await run(provider, [DRIFT, TEXT], { gate: true });
+    expect(provider.calls).toHaveLength(3);
+    expect(seg?.asr?.verdict).toBe('ok');
+    expect(seg?.qa?.status).toBe('ok');
+    expect(seg?.qa?.reasons).toEqual([]);
+    expect(seg?.suspect).toBeUndefined();
+  });
+
+  it('(d) a re-record that is NOT installed leaves the verdict alone', async () => {
+    // call 1: loud ok take; call 2: capped take, but persistent drift means
+    // asrBetter is false so the original stays shipped.
+    const provider = makeSequenceProvider([{ pcm: tonePcm() }, { pcm: tonePcm(), decodeCapHit: true }]);
+    const seg = await run(provider, [DRIFT], { gate: true });
+    expect(provider.calls).toHaveLength(2);
+    expect(seg?.asr?.verdict).toBe('drift');
+    expect(seg?.qa?.status).toBe('ok');
+    expect(seg?.suspect).toBeUndefined();
+    expect(seg?.decodeCapHit).toBeUndefined();
+  });
+
+  it('(e) gate off is unchanged: a capped ASR re-record installs and qa stays undefined', async () => {
+    const provider = makeSequenceProvider([{ pcm: tonePcm() }, { pcm: tonePcm(), decodeCapHit: true }]);
+    const seg = await run(provider, [DRIFT, TEXT], { gate: false });
+    expect(provider.calls).toHaveLength(2);
+    expect(seg?.asr?.verdict).toBe('ok');
+    expect(seg?.decodeCapHit).toBe(true);
+    expect(seg?.qa).toBeUndefined();
+    expect(seg?.suspect).toBeUndefined();
   });
 });

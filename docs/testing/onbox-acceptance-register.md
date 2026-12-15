@@ -58,9 +58,9 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
-| **C** | One *Ночной дозор* re-analysis session | 2 |
+| **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -534,25 +534,6 @@ The automated tests prove the lever's decisions against a mocked sidecar: what i
 
 **Criteria:** this row. Issues [#4066](https://github.com/dudarenok-maker/Castwright/issues/4066) and [#4079](https://github.com/dudarenok-maker/Castwright/issues/4079); PRs #4076 and #4093.
 
-### A124 · The next silent server death leaves its evidence ([#4054](https://github.com/dudarenok-maker/Castwright/issues/4054)) · **the GPU box (Windows), any launcher**
-
-Since #4054 the server turns on Node's diagnostic report on a fatal error as the first step of its boot. It creates `logs/node-reports/` (`<APP_LOG_DIR>/node-reports/` when that is set) and logs where it writes. Row A123, now discharged and removed from the register, owed the sidecar's exit-code line. The automated tests pin the settings and the boot wiring. Only a real silent death shows what evidence it actually leaves. A report is written only for a V8 fatal error (out of memory, a failed internal assertion), never for a native crash such as 0xC0000409 or 0xC0000005. So an empty folder after a death is evidence too: read it together with the exit code.
-
-**Owed:**
-
-- **On the next silent server death** (the server stops answering, and its log has no stack and no `[server] process exit` line), before restarting anything, post a comment on #4054 with:
-  1. the sidecar's line from `logs/tts.err.log`, `server pid=<pid> exited with code <n> = 0x<8 hex digits> (<meaning>)`, or the words "no exit-code line";
-  2. the last 50 lines of the server's output (`logs/server.log` and `logs/server.err.log`, or the `npm run dev` terminal);
-  3. every `report.*.json` in `logs/node-reports/` whose name's date and time fall within a minute of the death, or the words "no report". Every launcher starts node with `--report-exclude-env --report-exclude-network` (the dev launcher also passes both in `NODE_OPTIONS`, `scripts/dev-server.mjs`), so a report should hold no environment variables and no network interface list, `workers[]` included. Before attaching, `Select-String -SimpleMatch -Pattern environmentVariables,networkInterfaces -Path <file>` must print nothing; if it prints anything, do not attach the file and say so on #4054 instead. The report still holds `header.host` (the machine name), the `cwd` and command line (paths include the Windows username), the CPU model, and the address of every open socket. List the sockets with `Select-String -SimpleMatch -Pattern localEndpoint,remoteEndpoint -Context 0,4 -Path <file>`: every block with a `host`, `ip4` or `ip6` value must be redacted (a `null` endpoint has nothing to redact). Replace each of those values, and the other items above, with `"<redacted>"` before attaching the file to the public issue;
-  4. the launcher in use and what was in flight (the request, any other session or lane active on the box).
-- **Then keep the evidence.** Copy the files above to a folder outside any worktree before tearing anything down.
-
-**Proven so far:** On 2026-12-12 (`main` @ d6e0dd2f, worktree, scratch `USER_SETTINGS_FILE`) the boot line appeared exactly once under each of the three launchers, with no `are OFF` line, and `logs\node-reports` exists afterwards. Under `npm start` it was in `logs/server.log` (`[server] diagnostic report on a fatal error -> …\logs\node-reports`). Under `npm run dev` (both legs up, server on 8140 and Vite on 5233) it was in the terminal output. Under `npm run start:lan` it was in `logs/server.log`, followed by `listening on https://localhost:8453`; this used the box's existing LAN cert pair, copied into the worktree, and `LAN_HTTPS_PORT=8453`. Evidence: `onbox-2026-12-12/A124.md`.
-
-**Setup:** The GPU box on Windows with the real sidecar (the exit-code line comes from it). The silent-death bullet waits for a death that has not been reproduced; issue #4054 is open.
-
-**Criteria:** This row. Clears when the boot-line bullet is recorded for all three launchers AND either a silent death's evidence is posted on #4054, or the repo owner closes #4054. Issue [#4054](https://github.com/dudarenok-maker/Castwright/issues/4054).
-
 ### A125 · A model the admission is for is not evicted by its own admission ([#4102](https://github.com/dudarenok-maker/Castwright/issues/4102)) · **single 8 GB card, real Qwen sidecar with the 1.7B-Base installed; GPU speaker check**
 
 The automated tests prove the admission decisions with a fake probe and fake engines: a mint, a design, a GPU ASR op and a GPU speaker op never run the idle-evict step for the model they are about to use. They cannot show that the decisions are safe on real VRAM, in particular that a real mint (the 0.6B base plus decode beside the resident 1.7B-Base) and a real design (VoiceDesign plus the audition base) fit without a CUDA out-of-memory.
@@ -706,23 +687,6 @@ The automated tests prove, with real ffmpeg, that an AAC/M4A encode is a normal 
 
 **Criteria:** This row. Clears when the sample-count difference for a freshly rendered chapter and the lag at three times after a one-line re-record are recorded. Issue [#5666](https://github.com/dudarenok-maker/Castwright/issues/5666).
 
-### A144 · Qwen 0.6B batch VRAM on a German chapter vs an English one is measured, so the 8 GB-card recycle has a named cause ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
-
-On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard (Qwen 0.6B) drove torch reserved VRAM to 8892 MB and 8437 MB against an 8414 MB limit (exit 43), while the English book at Standard held near 6 GB (seen during an attempt at row A132, written up on [PR #5540](https://github.com/dudarenok-maker/Castwright/pull/5540)'s branch). Those runs were not clean: two overlapped another render, and none logged VRAM per batch. The automated tests cannot show what a real model does with real VRAM, so the cause is still unknown.
-
-**Owed:**
-
-- **Clean German repro, QA off.** Freshly recycled sidecar, no other render or mint, `qa.asr.enabled` and `qa.speaker.enabled` off, Standard (0.6B), the roughly 80-line chapter of the German book (*Der Auftrag von Coalfall*, a copy in a scratch workspace). Record every `qwen batch synth:` line (and any `qwen batch synth failed:` line, which a batch whose forward raised writes instead, with an `error=` token and no `audio_ms`/`rtf`) in `logs/tts.err.log` (stderr; `logs/tts.log` holds only access lines): `items`, `text_len`, `max_text_len`, `langs`, `vram_alloc_mb`, `vram_reserved_mb` (both read `before->after`), and the in-forward peaks `vram_peak_alloc_mb` / `vram_peak_reserved_mb` (a second thread's high-water mark during the forward, [#5874](https://github.com/dudarenok-maker/Castwright/issues/5874); the before/after pair cannot see it), plus the watchdog's `sidecar memory: ... vram_reserved=... (peak ...)` lines. Check each batch's `vram_peak_reserved_mb` against the watchdog's `(peak ...)` figure over the same window: the in-forward peak should land near the 4.1-4.5 GB the watchdog saw, not at the post-forward `after` value. Record the `qwen batch synth start:` line (`model`, `items`, `text_len`, `max_text_len`, `langs`; written before the forward) of the batch the recycle kills with exit 43: a killed batch writes no `synth:` line, so its `start:` line is the only trace of which batch stalled. Say whether reserved crosses the 8414 MB limit.
-- **Same chapter, QA on.** Repeat with per-sentence ASR QA on (note `qa.asr.device`, default `cpu`) and, separately, with the speaker check on. Record the change in peak reserved against the QA-off run.
-- **English control.** The comparable chapter of the English book, same settings as the QA-off run: peak reserved, largest `max_text_len`, batch sizes.
-- **Read the cause off the lines.** State which pattern they show: (a) reserved climbs with a wide or long-text batch (take the batch with the largest `vram_peak_reserved_mb`, not the largest before/after `vram_reserved_mb` jump, which cannot see the in-forward peak, and look at its `items` x `max_text_len`; for a batch the recycle killed, read those from its `start:` line); (b) one batch has `gen_ms` / `audio_ms` far above its neighbours (a runaway decode); (c) reserved climbs steadily across similar-sized batches with `vram_alloc_mb` flat (allocator fragmentation, which `empty_cache` cannot compact on Windows: see the `_cuda_vram_mb` docstring in `server/tts-sidecar/main.py`); or (d) none of these, and the climb came from something else resident (check `GET /health`: `qwen_loaded`, `qwen_base17_loaded`, `model_loaded` for Coqui, `asr_loaded`, `spk_loaded`). The pattern named here is what the owner decides the fix from.
-
-**Proven so far:** Nothing on the box. The pytest in `server/tts-sidecar/tests/test_batch_synthesis.py` proves the log fields' format, the `start:` line and the peak sampler's wiring with fakes; that a real Qwen forward's peak matches the watchdog's, and that an exit-43 batch leaves its `start:` line in `logs/tts.err.log`, are not shown.
-
-**Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
-
-**Criteria:** This row. Clears when each bullet is recorded with the log lines it produced (including `vram_peak_*` against the watchdog peak and the killed batch's `start:` line) and the last bullet names the pattern. Issues [#5874](https://github.com/dudarenok-maker/Castwright/issues/5874), [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
-
 ### A146 · The decode cap ends a runaway Qwen batch as a short flagged take instead of a stall and a recycle, and a normal chapter is not truncated ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
 
 The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudarenok-maker/Castwright/issues/5578#issuecomment-7689458120)) found a runaway decode: the audio-QA re-record of a near-silent voice's lines produced a batch of 2 to 3 items that never reached end-of-sequence, its KV cache grew until reserved VRAM hit the 8414 MB restart limit (exit 43) after 21 to 25 minutes. The sidecar now passes `max_new_tokens = ceil((4.0 + 0.25 x other chars + 0.5 x CJK chars) x 12.5)` (Han, kana, Hangul and full-width punctuation count 0.5 s each, since Mandarin and Japanese read at about 3.5 to 5 syllables per second), clamped to 2048 (the maximum over a batch's items), so such a decode ends as a short take that the Node audio QA flags. The pytest proves the value passed to the model and the WARN line with fakes. Only the real box shows that a German chapter with a near-silent voice no longer stalls and recycles, and that a normal chapter's lines are not truncated (the German and English lines are far below the limit; a normal Chinese or Japanese read past about 490 to 570 characters at a slow 3.0 to 3.5 syllables per second does reach the 2048 limit and is cut, reported as a cap hit and flagged `suspect` by the QA).
@@ -732,13 +696,14 @@ The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudareno
 - **German chapter 2 with audio QA running completes instead of exiting 43.** Freshly started sidecar (`CUDA_VISIBLE_DEVICES=0`), `force:true`, `modelKey: qwen3-tts-0.6b`, the German book *Der Auftrag von Coalfall* as a copy in a scratch workspace with Maerin given a German Qwen voice so no Coqui load intrudes, chapter 2 (about 80 lines), per-sentence ASR on with `qa.asr.device` cpu (the A144 failing shape). Record that reserved VRAM never crosses the 8414 MB restart limit (the watchdog's `sidecar memory:` samples), that the chapter finishes, and that the Oduvan lines the QA re-records come back as takes the QA flags (`Decode cap hit` from the sidecar's cap signal, `Suspiciously long ... possible runaway synthesis` and/or `Near-silent`), with the `qwen decode cap hit:` WARN lines from `logs/tts.err.log`, each naming the item and `max_new_tokens`.
 - **The English chapter 3 control renders with no cap hit.** *The Coalfall Commission*, chapter 3 (41 lines), same settings: no `qwen decode cap hit:` line and no take the QA flags as `Suspiciously short`, so no normal line is truncated. Also grep the German chapter's `qwen batch synth:` lines for a cap hit on a line that is not an Oduvan re-record, and name it if there is one.
 - **The cap numbers hold on the real model.** Take one normal long line (`max_text_len` 200 or more) from the run and record its `audio_ms` against the cap for its length (4 + 0.25 L seconds; for L = 222 that is 59.5 s or 744 tokens) to show the margin, and say if any line came within 80 % of its cap.
+- **The #5874 peak readings hold on the real model** (moved here from row A144, discharged 2026-12-14 before #5874's logging landed). On the German run, check each `qwen batch synth:` line's `vram_peak_reserved_mb` against the watchdog's `sidecar memory: ... (peak ...)` figure over the same window: the in-forward peak should land near the watchdog's peak, not at the post-forward `after` value. If any batch is killed by a recycle, record its `qwen batch synth start:` line (`model`, `items`, `text_len`, `max_text_len`, `langs`), since a killed batch writes no `synth:` line. With the cap working there may be no killed batch to observe; say so rather than forcing one.
 - **The cap holds for Chinese and Japanese.** Render one Mandarin and one Japanese chapter (or a 160 to 200 character line of each) on the 0.6B with the same settings. For the longest line record `audio_ms` against its cap (4 + 0.5 x CJK chars + 0.25 x other chars seconds; a 200-character Mandarin line is 104 s or 1300 tokens) and say if any line came within 80 % of it or logged `qwen decode cap hit:`. The pytest `test_qwen_max_new_tokens_cjk_margin` pins the formula only. The segment and chapter audio QA now expect CJK text at 5 chars/s and Latin at 14 (`server/src/tts/expected-speech.ts`), so also record that no normal Mandarin or Japanese take comes back `suspect` or is re-recorded (a flat 14 chars/s used to flag every line of 12 or more characters), while a capped one is still flagged by the sidecar's cap signal.
 
 **Proven so far:** The A144 run (2026-12-14, #5578 comment 7689458120) showed the failure on the unfixed code. The pytest in `server/tts-sidecar/tests/test_batch_synthesis.py`, `test_qwen3.py` and `test_qwen_degeneracy_guard.py` proves the value passed as `max_new_tokens` and the WARN with fakes. Nothing on the box with the fix.
 
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), on a build that contains the #5578 decode-cap PR, the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
 
-**Criteria:** This row. Clears when the four bullets are recorded with the log lines they produced. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
+**Criteria:** This row. Clears when the five bullets are recorded with the log lines they produced. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
 ### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)**
 
@@ -890,20 +855,6 @@ The limiter, the retries and the fallback have never been seen interacting over 
 **Setup:** Needs the free-tier `GEMINI_API_KEY` that is already configured in the primary checkout's `server/.env` (isolated worktrees carry no key by design). `server/.env` sets `GEMINI_MODEL=gemini-3.5-flash-lite`, which overrides the code default; it must be changed to `gemma-4-31b-it` or the pass runs on the wrong model. Run on a throwaway import with its own title, never the library book, because the analysis cache is keyed by `manuscriptId` only. **Blocked once:** on 2026-09-07 two live attempts both died in Phase 0 on Chapter 1 with `GeminiContentBlockedError (reason=PROHIBITED_CONTENT)`, `userTurnLength: 12451`, the same way each time (about 1.9 s and 23 s to failure). Google's `PROHIBITED_CONTENT` filter fires on this Chapter 1 text on `gemma-4-31b-it` too, so do not re-run as written if it recurs. It did not recur on 2026-12-11 (above), so run as written on a day `gemma-4-31b-it` is not returning 503; only if the filter fires again is a decision owed first: reshape or exclude Chapter 1's opening section before sending it to Gemini, or accept that the criteria can only be measured from Chapter 2 onward on this book. Gemini also returned 503 "high demand" on `gemma-4-*` on 2026-11-26 (see B101).
 
 **Criteria:** [`night-watch-reanalysis-onbox-acceptance.md`](night-watch-reanalysis-onbox-acceptance.md) §3.2; blocked-run evidence in [`onbox-wave11-group-c-results/step-3-c1-cloud.md`](onbox-wave11-group-c-results/step-3-c1-cloud.md); issue [#1685](https://github.com/dudarenok-maker/Castwright/issues/1685) (open).
-
-### C2 · Dialogue-convention invariant end to end ([#2253](https://github.com/dudarenok-maker/Castwright/issues/2253))
-
-The dialogue-convention invariant is proven offline over the 2026-08-06 cache. One persistence criterion needs a live end-to-end run.
-
-**Owed:**
-
-- After a re-analysis of *Ночной дозор* that persists, `.audiobook/state.json`'s `analysisProvenance.report` carries a populated `unresolved` key. It must be present, not absent, and nothing may default it to 0.
-
-**Proven so far:** A 9-chapter local re-analysis on 2026-09-05 (throwaway `mns_a_x7EBUule`, `qwen38-cw-iq3-80k`) showed `unresolved=` populated on every chapter (179 to 1166), `flagged=` at 0 to 69 per chapter, `escalated`/`escalationAccepted` firing with the new bucket split on 8 of 9 chapters (chapter 6 hit the 65% alignment floor and skipped escalation by design), and chapter 5's dash-opening sentences at 10.8% narrator against the historical 87.4%. Evidence: [`onbox-wave11-group-c-results/step-2-c2c3c4-run.md`](onbox-wave11-group-c-results/step-2-c2c3c4-run.md).
-
-**Setup:** The 2026-09-05 run never persisted: the drift guard refused to write `cast.json` and `state.json` because 1805 of 12171 sentences (about 15%, which the log reports as exceeding the guard's threshold) were demoted to `narrator` during an orphan-id cleanup pass. A re-run must either clear that guard or first look into why so many orphan-id sentences needed demoting. The earlier holds on this row, [#2306](https://github.com/dudarenok-maker/Castwright/issues/2306) and [#2288](https://github.com/dudarenok-maker/Castwright/issues/2288), are both closed. Local Ollama (`qwen38-cw-iq3-80k` or a model that fits), about 14 GB VRAM free, `DISABLE_AUTOSTART_SIDECAR=1`, `allowCloudFallback: false`, a throwaway import with a distinct title, `fresh: true`. A full run takes hours (about 4 hours on 2026-09-05). Spanish and French are not covered by this row; they ship on unit coverage only.
-
-**Criteria:** [`night-watch-reanalysis-onbox-acceptance.md`](night-watch-reanalysis-onbox-acceptance.md) §2A.5 (and §2.2 to §2.4 for setup); issue [#2253](https://github.com/dudarenok-maker/Castwright/issues/2253).
 
 ---
 
