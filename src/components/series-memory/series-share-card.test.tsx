@@ -22,7 +22,7 @@ describe('SeriesShareCard', () => {
     expect(within(card).getByText(/kept true, book after book/)).toBeInTheDocument();
     expect(within(card).getByText('12 books in. The cast carries through.')).toBeInTheDocument(); // locked claim line
     expect(within(card).getByText('castwright.ai')).toBeInTheDocument();            // non-removable branding
-    expect(within(card).getByText(/Alex's cast · kept true/)).toBeInTheDocument();
+    expect(within(card).getByText(/Alex\u0027s cast · kept true/)).toBeInTheDocument();
     expect(within(card).queryByText('✦')).toBeNull();                              // no stock sparkle separator
   });
   it('uses spanBooks (not series length) so the claim cannot overclaim', () => {

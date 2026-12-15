@@ -281,7 +281,7 @@ describe('LanAccessCard', () => {
     vi.stubGlobal('location', { hostname: 'localhost', port: '8443', assign });
     render(<LanAccessCard />);
     fireEvent.click(await screen.findByRole('button', { name: /authorize this browser/i }));
-    expect(await screen.findByText(/castwright\.local isn't reachable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/castwright\.local isn\u0027t reachable/i)).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
   });
 

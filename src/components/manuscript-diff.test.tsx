@@ -63,7 +63,7 @@ describe('ManuscriptDiffModal — render', () => {
       />,
     );
     expect(screen.getByTestId('diff-title').textContent).toMatch(/Re-uploading manuscript/);
-    expect(screen.getByTestId('diff-title').textContent).not.toMatch(/"/);
+    expect(screen.getByTestId('diff-title').textContent).not.toMatch(/\u0022/);
   });
 });
 

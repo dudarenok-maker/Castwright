@@ -854,7 +854,7 @@ describe('ConfirmCastView — Sync profile while a book analyses', () => {
     const box = screen.getByRole('checkbox', { name: /Sync profile with Book One/i });
     expect(box).toBeDisabled();
     expect(box).not.toBeChecked();
-    const reason = screen.getByText(/"Book One" is re-analysing/);
+    const reason = screen.getByText(/\u0022Book One\u0022 is re-analysing/);
     expect(reason).not.toHaveTextContent(/Book Two/);
     expect(box).toHaveAccessibleDescription(reason.textContent!);
   });
@@ -862,7 +862,7 @@ describe('ConfirmCastView — Sync profile while a book analyses', () => {
   it('names THIS book when the book on screen is analysing', () => {
     renderBusy('source');
     expect(screen.getByRole('checkbox', { name: /Sync profile with Book One/i })).toBeDisabled();
-    expect(screen.getByText(/"Book Two" is re-analysing/)).toBeInTheDocument();
+    expect(screen.getByText(/\u0022Book Two\u0022 is re-analysing/)).toBeInTheDocument();
   });
 
   it('leaves the checkbox enabled with no reason when neither book is analysing', () => {

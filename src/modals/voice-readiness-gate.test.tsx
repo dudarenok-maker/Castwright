@@ -118,7 +118,7 @@ describe('VoiceReadinessGateModal', () => {
       </Provider>,
     );
     expect(screen.queryByText(/Proceed anyway/)).not.toBeInTheDocument();
-    expect(screen.getByText(/can't fall back to a generic voice/)).toBeInTheDocument();
+    expect(screen.getByText(/can\u0027t fall back to a generic voice/)).toBeInTheDocument();
   });
 
   it('a Coqui-eligible non-English book (ru) shows Proceed anyway with Coqui-worded copy', () => {

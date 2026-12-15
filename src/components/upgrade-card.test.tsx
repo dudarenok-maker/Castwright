@@ -66,7 +66,7 @@ describe('UpgradeCard — update-check states', () => {
     );
     renderCard();
     // running version always renders; give the effect a tick to settle.
-    await waitFor(() => expect(screen.getByText(/You're running/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/You\u0027re running/)).toBeInTheDocument());
     expect(screen.queryByTestId('update-available')).toBeNull();
     expect(screen.queryByTestId('up-to-date')).toBeNull();
     expect(screen.getByRole('button')).toHaveTextContent('Apply a package manually…');
@@ -75,7 +75,7 @@ describe('UpgradeCard — update-check states', () => {
   it('does not throw when the check rejects (client-side fail-open)', async () => {
     h.getUpdateStatus.mockRejectedValue(new Error('network'));
     renderCard();
-    await waitFor(() => expect(screen.getByText(/You're running/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/You\u0027re running/)).toBeInTheDocument());
     expect(screen.queryByTestId('update-available')).toBeNull();
   });
 });

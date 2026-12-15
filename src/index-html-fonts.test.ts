@@ -21,6 +21,6 @@ describe('index.html font loading (#698)', () => {
   });
 
   it('links the self-hosted stylesheet', () => {
-    expect(indexHtml).toMatch(/<link[^>]+href="\/fonts\/fonts\.css"/);
+    expect(indexHtml).toMatch(/<link[^>]+href=\u0022\/fonts\/fonts\.css\u0022/);
   });
 });

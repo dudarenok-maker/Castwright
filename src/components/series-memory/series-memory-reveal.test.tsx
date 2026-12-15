@@ -196,7 +196,7 @@ describe('SeriesMemoryReveal', () => {
         fetcher={async () => { throw new Error('network'); }}
       />,
     );
-    await waitFor(() => screen.getByText(/Couldn't load/));
-    expect(screen.getByText(/Couldn't load/)).toBeInTheDocument();
+    await waitFor(() => screen.getByText(/Couldn\u0027t load/));
+    expect(screen.getByText(/Couldn\u0027t load/)).toBeInTheDocument();
   });
 });

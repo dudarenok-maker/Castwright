@@ -329,7 +329,7 @@ describe('AccountView â€” hydration sync', () => {
     /* The alert panel surfaces the failure verbatim so the user can see
        why their saved choice isn't showing. */
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Couldn't load your settings/i);
+    expect(alert).toHaveTextContent(/Couldn\u0027t load your settings/i);
     expect(alert).toHaveTextContent(/cd server && npm run dev/);
     expect(alert).toHaveTextContent(/Bad Gateway/);
 

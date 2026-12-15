@@ -861,7 +861,7 @@ describe('AnalysingView — analyzer Load button auto-evicts TTS', () => {
       fireEvent.click(loadBtn);
     });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't reach Ollama/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn\u0027t reach Ollama/i);
   });
 
   it('hides the analyzer pill when a cloud (Gemini) model is selected — nothing to load locally', () => {

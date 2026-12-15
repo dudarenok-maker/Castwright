@@ -104,7 +104,7 @@ describe('AnalyzerModelLimits (#3084)', () => {
     expect(screen.getByTestId('model-test-request-count')).toHaveTextContent('2');
     /* N6: the transport retries a 500/502/503/504 up to three times per request. */
     expect(screen.getByTestId('model-test-max-requests')).toHaveTextContent('6');
-    expect(screen.getByText(/count against today's Gemini quota/)).toBeInTheDocument();
+    expect(screen.getByText(/count against today\u0027s Gemini quota/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('model-test-scope-all'));
     // off-mode control + schema + json (the off check reuses the control)
     expect(screen.getByTestId('model-test-request-count')).toHaveTextContent('3');

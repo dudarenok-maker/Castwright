@@ -203,7 +203,7 @@ describe('#1534 — the three fallback consumers never disagree', () => {
       books: [{ bookId: 'b1', language: 'zh', eligibleTtsEngines: ['qwen'] }],
     });
     expect(selectHasNoFallbackEngine(s, 'b1')).toBe(true);
-    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/can't fall back to a generic voice/);
+    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/can\u0027t fall back to a generic voice/);
   });
 });
 
@@ -218,7 +218,7 @@ describe('voiceReadinessGateMessage', () => {
       characters: [qwenChar({ id: 'a', name: 'Alice', lines: 1 })],
       books: [{ bookId: 'b1', language: 'en' }],
     });
-    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/haven't been designed yet/);
+    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/haven\u0027t been designed yet/);
   });
 
   it('returns the hard-block copy when the book has no fallback engine (Qwen-only eligibility)', () => {
@@ -226,7 +226,7 @@ describe('voiceReadinessGateMessage', () => {
       characters: [qwenChar({ id: 'a', name: 'Alice', lines: 1 })],
       books: [{ bookId: 'b1', language: 'zh', eligibleTtsEngines: ['qwen'] }],
     });
-    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/can't fall back to a generic voice/);
+    expect(voiceReadinessGateMessage(s, 'b1')).toMatch(/can\u0027t fall back to a generic voice/);
   });
 
   it('returns the Coqui-worded soft-gate copy for a Coqui-eligible non-English book (ru)', () => {

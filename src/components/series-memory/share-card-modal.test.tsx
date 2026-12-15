@@ -59,7 +59,7 @@ describe('ShareCardModal', () => {
     (toPng as unknown as { mockRejectedValueOnce: (e: Error) => void }).mockRejectedValueOnce(new Error('boom'));
     render(<ShareCardModal detail={detail} seriesName="X" onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /download image \(\.png\)/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't render/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn\u0027t render/i);
   });
 
   it('is a dialog with aria-modal', () => {

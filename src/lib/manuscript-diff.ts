@@ -59,7 +59,7 @@ export function splitIntoSentences(text: string): string[] {
        whitespace, optionally including the closing quote / paren.
        Lookbehind keeps the punctuation attached to the preceding
        sentence. */
-    const parts = trimmedPara.split(/(?<=[.!?]["')\]]?)\s+(?=[A-Z"'([])/);
+    const parts = trimmedPara.split(/(?<=[.!?][\u0022\u0027)\]]?)\s+(?=[A-Z\u0022\u0027([])/);
     for (const part of parts) {
       const t = part.trim();
       if (t) out.push(t);

@@ -91,7 +91,7 @@ describe('mockPutConfig — qa.asr.device pattern validation (#2209)', () => {
      identically. */
   it('rejects an invalid device string with a 400-shaped error', async () => {
     await expect(mockPutConfig({ 'qa.asr.device': 'cuda1' })).rejects.toThrow(
-      /^Config update failed \(400\): \{"error":"qa\.asr\.device: does not match the required shape/,
+      /^Config update failed \(400\): \{\u0022error\u0022:\u0022qa\.asr\.device: does not match the required shape/,
     );
   });
 

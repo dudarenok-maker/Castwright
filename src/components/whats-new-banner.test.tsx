@@ -67,7 +67,7 @@ describe('WhatsNewBanner', () => {
       </Provider>,
     );
     expect(screen.getByTestId('whats-new-banner')).toBeInTheDocument();
-    expect(screen.getByText(/What's new in v1\.6\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/What\u0027s new in v1\.6\.0/)).toBeInTheDocument();
     expect(screen.getByText(/In-app upgrades/)).toBeInTheDocument();
   });
 

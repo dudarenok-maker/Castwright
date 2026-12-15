@@ -232,7 +232,7 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     const serverSrc = readFileSync(join(process.cwd(), 'server/src/workspace/analyzer-endpoints.ts'), 'utf8');
     const match = /export const BASE_URL_ROUTE_SUFFIXES = \[([^\]]*)\] as const;/.exec(serverSrc);
     expect(match).not.toBeNull();
-    const serverList = [...match![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    const serverList = [...match![1].matchAll(/\u0027([^\u0027]+)\u0027/g)].map((m) => m[1]);
     expect([...BASE_URL_ROUTE_SUFFIXES]).toEqual(serverList);
   });
 
@@ -388,7 +388,7 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     renderSection();
     fireEvent.click(screen.getByTestId('add-endpoint'));
     expect(screen.getByText(/input fraction \(Advanced Settings → Analyzer chunking\) × this × 2 characters per token, capped by the pass ceiling/)).toBeInTheDocument();
-    expect(screen.getByText(/or this endpoint's TPM limit, whichever is smaller/)).toBeInTheDocument();
+    expect(screen.getByText(/or this endpoint\u0027s TPM limit, whichever is smaller/)).toBeInTheDocument();
     expect(screen.getByTestId('endpoint-context-tokens')).toBeEnabled();
     expect(screen.getByTestId('endpoint-max-input-tokens')).toBeEnabled();
   });

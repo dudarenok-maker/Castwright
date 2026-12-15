@@ -230,7 +230,7 @@ describe('BlockerFixAction', () => {
       fireEvent.click(screen.getByRole('button', { name: /reset & restart voice engine/i }));
       await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument());
       expect(screen.queryByText(/sidecar restart failed/i)).toBeNull();
-      expect(screen.queryByText(/\{"ok"/)).toBeNull();
+      expect(screen.queryByText(/\{\u0022ok\u0022/)).toBeNull();
     });
   });
 });
