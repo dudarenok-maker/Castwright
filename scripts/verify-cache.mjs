@@ -418,6 +418,10 @@ export const STEPS = [
         // *.config.{ts,mts} webServer.command at RUNTIME (the marketing
         // config's clear prefix, a new config's vite launch) — same trap, so
         // it is a root glob rather than a literal.
+        // marketing-warm-up-targets.test.mjs imports this .ts module (the
+        // marketing warm-up's pure target list); it lives under e2e/, outside
+        // this step's globs, so the completeness guard flags it.
+        'e2e/marketing/warm-up-targets.ts',
       ],
       includeLockfiles: ['root'],
     },

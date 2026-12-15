@@ -670,7 +670,7 @@ Append to the `SCENES` array in `e2e/marketing/scenes.ts`, before the closing `]
 
 - [ ] **Step 2: Run the registry guard test**
 
-Run: `npx playwright test --config=playwright.marketing.config.ts --project=desktop -g "capture chapter-suspect|capture voice-drift-report|capture preview-flagged"`
+Run: `npx playwright test --config=playwright.marketing.config.ts --project=desktop -g "capture chapter-suspect|capture voice-drift-report|capture preview-flagged"` (`-g` only filters the tests; the cold-start warm-up still visits every view unless `CAPTURE_SCENE=<id>` is set, so prefix a single-scene run with it)
 Expected: 3 scenes captured (both light + dark = 6 screenshots total) into `mockups/marketing-screens/`; no "duplicate scene id" or "hash must start with #/" registry-guard errors from the top of `capture.spec.ts`.
 
 **A green run here proves nothing about correctness — read this before Step 3.** `capture.spec.ts:88-94` wraps every scene's `action` in a `try/catch` that only `console.warn`s on failure ("capturing pre-interaction"), and every `waitFor` is non-fatal too. This means: if chapter 3's row never actually expands, if the drift modal never actually opens, or if the mini-player never actually picks up an issue, **the test still passes and still writes a PNG** — just the wrong one, silently. Playwright's own exit code cannot be trusted as evidence these three screenshots are correct.

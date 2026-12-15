@@ -6,7 +6,7 @@
    Run: `npm run capture:marketing` (all desktop) or
    `CAPTURE_SCENE=<id> npm run capture:marketing` (one), or add
    `--project=phone --project=tablet` for responsive variants. */
-import { test } from '@playwright/test';
+import { errors, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SCENES, type Viewport } from './scenes';
@@ -29,31 +29,69 @@ const onlyScene = process.env.CAPTURE_SCENE; // optional single-scene filter
 /* Wait until every <img> on the page has decoded — the book covers are large
    PNGs and won't be painted within a fixed settle. Non-fatal (a broken image
    shouldn't abort the run). */
-async function waitForImages(page: import('@playwright/test').Page) {
+async function waitForImages(page: import('@playwright/test').Page, sceneId: string) {
   /* Force lazy images (e.g. the continue-listening rail covers) to fetch even
      below the fold. A full-page capture resizes the viewport AFTER this, which
      would otherwise trigger a deferred lazy fetch and paint the cover mid-decode
      (the Coalfall rail cover did exactly this). */
   await page
     .evaluate(() => {
-      for (const img of Array.from(document.images)) if (img.loading === 'lazy') img.loading = 'eager';
+      for (const img of Array.from(document.images))
+        if (img.loading === 'lazy') img.loading = 'eager';
     })
     .catch(() => {});
 
   /* Every <img> has finished loading... */
+  let loadWaitFailure: string | null = null;
   await page
     .waitForFunction(
-      () => Array.from(document.images).every((img) => img.complete && img.naturalWidth > 0),
+      /* An <img> with no src (a placeholder slot) never loads, so it would hold
+         this wait to its full timeout on every scene that has one. */
+      () =>
+        Array.from(document.images)
+          .filter((img) => img.getAttribute('src'))
+          .every((img) => img.complete && img.naturalWidth > 0),
       undefined,
       { timeout: 20_000 },
     )
-    .catch(() => {});
+    .catch((err) => {
+      loadWaitFailure = err instanceof errors.TimeoutError ? 'timed out' : `failed (${err})`;
+    });
 
   /* ...AND finished decoding. `complete` can be true before the bitmap is
      decoded/painted, so await decode() on each to guarantee a clean frame. */
-  await page
-    .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-    .catch(() => {});
+  const decodeResult = await page
+    .evaluate(() =>
+      Promise.race([
+        Promise.all(
+          Array.from(document.images)
+            .filter((img) => img.getAttribute('src'))
+            .map((img) => img.decode().catch(() => {})),
+        ).then(() => 'done' as const),
+        /* Bounded like the load wait above: on a cold server a full-size cover
+           can still be streaming, and an unbounded decode ran the first scene
+           past the 120 s test timeout. The timer resolves a sentinel so a cap
+           that fired is told apart from a decode that finished. */
+        new Promise<'timeout'>((done) => setTimeout(() => done('timeout'), 20_000)),
+      ]),
+    )
+    .catch(() => 'done' as const);
+
+  /* A capped wait still screenshots (a red run on a slow cover helps nobody),
+     but it must not do so silently: name the images that were still pending. */
+  if (loadWaitFailure || decodeResult === 'timeout') {
+    const pending = await page
+      .evaluate(() =>
+        Array.from(document.images)
+          .filter((img) => img.getAttribute('src') && !(img.complete && img.naturalWidth > 0))
+          .map((img) => img.getAttribute('src')),
+      )
+      .catch(() => [] as string[]);
+    console.warn(
+      `[capture] ${sceneId}: image ${loadWaitFailure ? `load wait ${loadWaitFailure}` : 'decode wait timed out'} — ` +
+        `capturing anyway; still loading: ${pending.length ? pending.join(', ') : '(none incomplete)'}`,
+    );
+  }
 }
 
 for (const scene of SCENES) {
@@ -114,10 +152,12 @@ for (const scene of SCENES) {
         await page.waitForSelector(scene.waitFor, { timeout: 20_000 });
       } catch (err) {
         if (scene.strict) throw err;
-        console.warn(`[capture] ${scene.id}: waitFor "${scene.waitFor}" timed out — capturing anyway`);
+        console.warn(
+          `[capture] ${scene.id}: waitFor "${scene.waitFor}" timed out — capturing anyway`,
+        );
       }
     }
-    await waitForImages(page);
+    await waitForImages(page, scene.id);
 
     if (scene.action) {
       try {
@@ -175,7 +215,9 @@ for (const scene of SCENES) {
        dev server, which is what the capture harness runs — never wanted in a
        marketing/wiki shot, and it lands in-frame on short pages (the setup
        checklist board). Hide it for every capture. */
-    await page.addStyleTag({ content: '[data-testid="build-stamp"] { display: none !important; }' });
+    await page.addStyleTag({
+      content: '[data-testid="build-stamp"] { display: none !important; }',
+    });
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForTimeout(400); // settle the theme re-render
