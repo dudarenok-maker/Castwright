@@ -135,3 +135,49 @@ describe('evaluateSegmentPcm', () => {
     expect(v.reasons.some((r) => /runaway/i.test(r))).toBe(true);
   });
 });
+
+describe('evaluateSegmentPcm — decode-cap hit (#5578)', () => {
+  /* A take as long as the 2048-token hard limit (163.84 s) on a 1000-char line
+     is a duration ratio of ~2.29: under maxDurationRatio 2.5, so the ratio check
+     alone passes a babbling runaway as `ok`. */
+  const CAP_SEC = 163.84;
+  const longLine = 'x'.repeat(1000);
+
+  it('premise: the ratio check alone passes a capped take on a 1000-char line', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, longLine, DEFAULT_SEGMENT_QA_THRESHOLDS);
+    expect(v.status).toBe('ok');
+  });
+
+  it('marks a capped take suspect on a 1000-char line, whatever its ratio', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, longLine, DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /decode cap/i.test(r) && /runaway/i.test(r))).toBe(true);
+  });
+
+  it('marks a capped CJK take suspect too (script-independent)', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, '你'.repeat(1000), DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+  });
+
+  it('marks a capped take suspect when the ratio knob is raised to its maximum', () => {
+    const v = evaluateSegmentPcm(
+      tone(CAP_SEC),
+      SR,
+      'x'.repeat(100),
+      { ...DEFAULT_SEGMENT_QA_THRESHOLDS, maxDurationRatio: 5 },
+      { decodeCapHit: true },
+    );
+    expect(v.status).toBe('suspect');
+  });
+
+  it('does not flag a healthy take when the cap was not hit', () => {
+    const v = evaluateSegmentPcm(tone(3), SR, textForSeconds(3), DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: false,
+    });
+    expect(v.status).toBe('ok');
+  });
+});

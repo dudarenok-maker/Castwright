@@ -314,6 +314,7 @@ export class SidecarTtsProvider implements TtsProvider {
         sampleRate,
         mimeType,
         ...(substitutedFrom ? { voiceSubstitutedFrom: substitutedFrom } : {}),
+        ...(response.headers.get('x-decode-cap-hit') === '1' ? { decodeCapHit: true } : {}),
       };
     } finally {
       releaseEngine();
@@ -368,7 +369,7 @@ export class SidecarTtsProvider implements TtsProvider {
         throw new Error('Local voice engine returned an empty batch body.');
       }
 
-      const { sampleRate, pcms, genMs, audioMs } = parseBatchFrame(buf);
+      const { sampleRate, pcms, genMs, audioMs, capHits } = parseBatchFrame(buf);
       /* Hard invariant — one PCM chunk per requested item. A mismatch means the
          sidecar demux drifted; fail loudly rather than scatter misaligned audio
          back onto the wrong sentences. */
@@ -377,7 +378,7 @@ export class SidecarTtsProvider implements TtsProvider {
           `Local TTS sidecar batch returned ${pcms.length} chunks for ${items.length} items.`,
         );
       }
-      return { pcms, sampleRate, genMs, audioMs };
+      return { pcms, sampleRate, genMs, audioMs, ...(capHits ? { capHits } : {}) };
     } finally {
       releaseEngine();
     }
@@ -484,12 +485,19 @@ function parseBatchFrame(buf: Buffer): {
   pcms: Buffer[];
   genMs?: number;
   audioMs?: number;
+  capHits?: number[];
 } {
   const nl = buf.indexOf(0x0a);
   if (nl < 0) {
     throw new Error('Local TTS sidecar batch frame is missing its header terminator.');
   }
-  let header: { sampleRate?: unknown; lengths?: unknown; genMs?: unknown; audioMs?: unknown };
+  let header: {
+    sampleRate?: unknown;
+    lengths?: unknown;
+    genMs?: unknown;
+    audioMs?: unknown;
+    capHits?: unknown;
+  };
   try {
     header = JSON.parse(buf.subarray(0, nl).toString('utf8'));
   } catch {
@@ -504,6 +512,11 @@ function parseBatchFrame(buf: Buffer): {
      them, so treat a non-finite value as "not reported". */
   const genMs = Number(header.genMs);
   const audioMs = Number(header.audioMs);
+  /* #5578 — items whose decode ran to the cap; absent from an older sidecar, and
+     an empty list means none, so both read as "nothing capped". */
+  const capHits = Array.isArray(header.capHits)
+    ? (header.capHits as unknown[]).filter((i): i is number => Number.isInteger(i))
+    : [];
 
   const pcms: Buffer[] = [];
   let off = nl + 1;
@@ -522,6 +535,7 @@ function parseBatchFrame(buf: Buffer): {
     pcms,
     genMs: Number.isFinite(genMs) ? genMs : undefined,
     audioMs: Number.isFinite(audioMs) ? audioMs : undefined,
+    capHits: capHits.length > 0 ? capHits : undefined,
   };
 }
 

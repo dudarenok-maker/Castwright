@@ -1244,12 +1244,14 @@ def _qwen_synth_is_degenerate(text: str, audio_ms: float) -> bool:
 #     binds on lines of >= 640 Latin chars (>= 320 CJK chars), where it sits
 #     below the derivation's own rate, a take that long being a runaway, not a
 #     read. The sidecar's `MAX_TEXT_LENGTH` is larger, so such a line is cut.
-#   * A take that ran to the cap is >= 4 + 0.25 L seconds against an expected
-#     L / 14: a ratio >= 56 / L + 3.5, always above the QA's `maxDurationRatio`
-#     2.5 (CJK only raises the ratio) and always >= 4 s (above `minRunawaySec` 3.0), so the Node
-#     `evaluateSegmentPcm` marks it suspect ("Suspiciously long ... possible
-#     runaway synthesis") with no new response field. The sidecar only adds a
-#     WARN line (`_qwen_cap_hits`).
+#   * The Node duration-ratio QA cannot be relied on to flag a capped take: once
+#     the 2048 limit binds the take is a fixed 163.84 s against an expected
+#     L / 14, a ratio of 2293.8 / L that falls under `maxDurationRatio` 2.5 for
+#     every L >= 918, and `qa.seg.maxRatio` is a live knob up to 5. So the
+#     sidecar names the capped items itself (`_qwen_cap_hits`): `capHits` in the
+#     batch frame header, `X-Decode-Cap-Hit: 1` on a single synth, plus a WARN
+#     line. The Node `evaluateSegmentPcm` marks such a take suspect from that
+#     signal, whatever the script or the ratio.
 # A fixed constant, not an env knob — same stance as `_QWEN_DEGEN_*` above.
 _QWEN_CODEC_TOKENS_PER_SEC = 12.5
 _QWEN_DECODE_FLOOR_SEC = 4.0
@@ -1587,13 +1589,21 @@ class SynthResult:
     `substituted_from` is non-None when the requested voice wasn't in the
     model's manifest and we fell back — the route forwards this in the
     X-Voice-Substituted-From header so the Node side can log a warning that
-    its voice catalog has drifted."""
-    __slots__ = ("pcm", "sample_rate", "substituted_from")
+    its voice catalog has drifted. `cap_hit` (#5578) is True when a Qwen take ran
+    to its decode cap; the route forwards it as `X-Decode-Cap-Hit: 1`."""
+    __slots__ = ("pcm", "sample_rate", "substituted_from", "cap_hit")
 
-    def __init__(self, pcm: bytes, sample_rate: int, substituted_from: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        pcm: bytes,
+        sample_rate: int,
+        substituted_from: Optional[str] = None,
+        cap_hit: bool = False,
+    ) -> None:
         self.pcm = pcm
         self.sample_rate = sample_rate
         self.substituted_from = substituted_from
+        self.cap_hit = cap_hit
 
 
 class SynthBatchResult:
@@ -1606,8 +1616,11 @@ class SynthBatchResult:
     gen_ms / audio_ms are the batch's forward-compute wall and the total audio
     it produced — the server reads them off the frame header to surface a LIVE
     per-batch RTF (gen_ms ÷ audio_ms) while a chapter renders, instead of only a
-    per-chapter summary."""
-    __slots__ = ("pcms", "sample_rate", "gen_ms", "audio_ms")
+    per-chapter summary.
+
+    cap_hits (#5578) are the indices of items whose take ran to the decode cap
+    (`_qwen_cap_hits`); the frame header carries them as `capHits`."""
+    __slots__ = ("pcms", "sample_rate", "gen_ms", "audio_ms", "cap_hits")
 
     def __init__(
         self,
@@ -1615,11 +1628,13 @@ class SynthBatchResult:
         sample_rate: int,
         gen_ms: float = 0.0,
         audio_ms: float = 0.0,
+        cap_hits: Optional[list[int]] = None,
     ) -> None:
         self.pcms = pcms
         self.sample_rate = sample_rate
         self.gen_ms = gen_ms
         self.audio_ms = audio_ms
+        self.cap_hits = cap_hits if cap_hits is not None else []
 
 
 class _VdKokoroArbiter:
@@ -9435,7 +9450,11 @@ class QwenEngine(Engine):
                 voice, len(text), "hit" if cache_hit else "miss", load_ms,
                 gen_ms, audio_ms, (gen_ms / audio_ms if audio_ms > 0 else 0.0),
             )
-            return SynthResult(pcm=_float_audio_to_int16_le(_apply_emotion_gain(audio, voice)), sample_rate=int(sr))
+            return SynthResult(
+                pcm=_float_audio_to_int16_le(_apply_emotion_gain(audio, voice)),
+                sample_rate=int(sr),
+                cap_hit=bool(_qwen_cap_hits([audio_ms], _qwen_max_new_tokens([text]))),
+            )
 
         # ── 0.6B-Base path (default) ──────────────────────────────────────────
         # Resolve the voice prompt first so an undesigned voice still fails
@@ -9469,7 +9488,11 @@ class QwenEngine(Engine):
             voice, len(text), "hit" if cache_hit else "miss", load_ms,
             gen_ms, audio_ms, (gen_ms / audio_ms if audio_ms > 0 else 0.0),
         )
-        return SynthResult(pcm=_float_audio_to_int16_le(_apply_emotion_gain(audio, voice)), sample_rate=int(sr))
+        return SynthResult(
+            pcm=_float_audio_to_int16_le(_apply_emotion_gain(audio, voice)),
+            sample_rate=int(sr),
+            cap_hit=bool(_qwen_cap_hits([audio_ms], _qwen_max_new_tokens([text]))),
+        )
 
     def synthesize_batch(
         self, model: str, items: list[dict], live_instruct: bool = False
@@ -9784,7 +9807,8 @@ class QwenEngine(Engine):
             for i, w in enumerate(wavs)
         ]
         return SynthBatchResult(
-            pcms=pcms, sample_rate=int(sr), gen_ms=gen_ms, audio_ms=audio_ms
+            pcms=pcms, sample_rate=int(sr), gen_ms=gen_ms, audio_ms=audio_ms,
+            cap_hits=_cap_hit,
         )
 
 
@@ -14009,6 +14033,10 @@ async def synthesize(req: Request) -> Response:
         # synth still completed (with a fallback voice), so this isn't a
         # failure — just a signal that the upstream catalog has drifted.
         headers["X-Voice-Substituted-From"] = result.substituted_from
+    if result.cap_hit:
+        # #5578 — the take ran to the decode cap (a runaway); the Node segment
+        # QA marks it suspect whatever its duration ratio.
+        headers["X-Decode-Cap-Hit"] = "1"
     return Response(
         content=result.pcm,
         media_type=f"audio/L16;codec=pcm;rate={result.sample_rate}",
@@ -14325,13 +14353,16 @@ async def synthesize_batch(req: Request) -> Response:
 
     # genMs/audioMs ride in the header so the server can surface a LIVE per-batch
     # RTF (gen_ms ÷ audio_ms) as each batch lands — the per-chapter rollup is too
-    # coarse to act on. Additive keys; older clients ignore them.
+    # coarse to act on. Additive keys; older clients ignore them. capHits (#5578)
+    # lists the items whose take ran to the decode cap, so the Node segment QA
+    # can mark them suspect whatever their duration ratio.
     header = _json.dumps(
         {
             "sampleRate": result.sample_rate,
             "lengths": [len(p) for p in result.pcms],
             "genMs": round(result.gen_ms, 1),
             "audioMs": round(result.audio_ms, 1),
+            "capHits": result.cap_hits,
         },
         separators=(",", ":"),
     )

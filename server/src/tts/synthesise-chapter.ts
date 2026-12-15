@@ -2356,7 +2356,13 @@ export async function synthesiseChapter(
     onTitleComplete?.({ accumulatedSec: titleEndSec });
   }
 
-  type GroupResult = { pcm: Buffer; sampleRate: number; voiceSubstitutedFrom?: string };
+  type GroupResult = {
+    pcm: Buffer;
+    sampleRate: number;
+    voiceSubstitutedFrom?: string;
+    /** #5578 — the take ran to the sidecar's decode cap; the segment QA marks it suspect. */
+    decodeCapHit?: boolean;
+  };
 
   /* Resolve a group's engine route + voice ONCE (plan 108 routing), cached by
      group index. Used by the batchability partition AND by the synth calls, so
@@ -2599,6 +2605,7 @@ export async function synthesiseChapter(
           pcm: result.pcm,
           sampleRate: result.sampleRate,
           voiceSubstitutedFrom: result.voiceSubstitutedFrom,
+          ...(result.decodeCapHit ? { decodeCapHit: true } : {}),
         })),
       ),
     ).catch((err) => {
@@ -2894,7 +2901,11 @@ export async function synthesiseChapter(
                  what keeps the index-order concat below identical to the per-call
                  path. */
               item.groups.forEach((g, k) => {
-                const r = { pcm: res.pcms[k], sampleRate: res.sampleRate };
+                const r: GroupResult = {
+                  pcm: res.pcms[k],
+                  sampleRate: res.sampleRate,
+                  ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
+                };
                 out.set(g.index, r);
                 onDone?.(g, r);
               });
@@ -3115,7 +3126,9 @@ export async function synthesiseChapter(
       best.set(group.index, r);
       segmentQaByIndex.set(
         group.index,
-        evaluateSegmentPcm(r.pcm, r.sampleRate, group.text, segmentQaThresholds),
+        evaluateSegmentPcm(r.pcm, r.sampleRate, group.text, segmentQaThresholds, {
+          decodeCapHit: r.decodeCapHit,
+        }),
       );
     }
     for (let attempt = 1; attempt <= maxSegmentRerecords; attempt++) {
@@ -3138,7 +3151,9 @@ export async function synthesiseChapter(
       for (const group of pending) {
         const f = fresh.get(group.index);
         if (!f) continue;
-        const freshVerdict = evaluateSegmentPcm(f.pcm, f.sampleRate, group.text, segmentQaThresholds);
+        const freshVerdict = evaluateSegmentPcm(f.pcm, f.sampleRate, group.text, segmentQaThresholds, {
+          decodeCapHit: f.decodeCapHit,
+        });
         if (isBetter(freshVerdict, segmentQaByIndex.get(group.index)!)) {
           best.set(group.index, f);
           segmentQaByIndex.set(group.index, freshVerdict);

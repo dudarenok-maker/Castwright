@@ -118,6 +118,16 @@ function scanPcm(
   };
 }
 
+/** Signals the engine reports about a take that the PCM itself cannot show. */
+export interface SegmentQaSignals {
+  /** #5578 — the sidecar's Qwen decode ran to its `max_new_tokens` cap (a
+      runaway). Marks the take suspect whatever its duration ratio: on a long line
+      the capped take is a fixed 163.84 s, which the ratio check passes for any
+      line of 918+ characters, and a raised `qa.seg.maxRatio` passes more. Script-
+      independent (it is the engine's own signal, not a chars/s estimate). */
+  decodeCapHit?: boolean;
+}
+
 /** Evaluate one sentence's PCM against the signal-based QA checks and return an
     advisory verdict. `text` is the sentence text (drives the expected-duration
     estimate); pass empty/whitespace to skip the duration check. */
@@ -126,6 +136,7 @@ export function evaluateSegmentPcm(
   sampleRate: number,
   text: string,
   thresholds?: SegmentQaThresholds,
+  signals?: SegmentQaSignals,
 ): SegmentQaVerdict {
   const t = resolveThresholds(thresholds);
   const reasons: string[] = [];
@@ -162,6 +173,12 @@ export function evaluateSegmentPcm(
         )}s expected (possible runaway synthesis).`,
       );
     }
+  }
+
+  if (signals?.decodeCapHit) {
+    reasons.push(
+      `Decode cap hit — the voice engine ran to its token limit without finishing the line (possible runaway synthesis).`,
+    );
   }
 
   return {

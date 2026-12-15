@@ -361,6 +361,19 @@ def test_degenerate_retry_passes_the_same_cap(degen_runtime) -> None:
     assert state["caps"] == [want, want]
 
 
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_single_synth_result_flags_a_cap_hit(degen_runtime, model) -> None:
+    engine = degen_runtime["engine"]
+    state = degen_runtime["state"]
+    cap = main._qwen_max_new_tokens([_SUBSTANTIAL])
+    state["audio_ms"] = [cap * main._QWEN_MS_PER_TOKEN]
+    assert engine.synthesize(model, "v", _SUBSTANTIAL).cap_hit is True
+
+    state["idx"] = 0
+    state["audio_ms"] = [1200.0]
+    assert engine.synthesize(model, "v", _SUBSTANTIAL).cap_hit is False
+
+
 def test_single_synth_warns_only_when_the_take_hits_the_cap(degen_runtime, caplog) -> None:
     import logging
 

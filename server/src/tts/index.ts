@@ -72,6 +72,10 @@ export interface SynthesizeOutput {
       previously the substitution was only `console.warn`'d, so it was
       unassertable. */
   voiceSubstitutedFrom?: string;
+  /** #5578 — set (true) only when the sidecar reports (`X-Decode-Cap-Hit`) that
+      a Qwen decode ran to its `max_new_tokens` cap: a runaway take. The segment
+      QA marks it suspect whatever its duration ratio. Absent otherwise. */
+  decodeCapHit?: boolean;
 }
 
 /** One sentence in a batched synth request (plan 112). Mirrors the per-call
@@ -155,6 +159,10 @@ export interface SynthesizeBatchOutput {
   genMs?: number;
   /** Total audio the batch produced, ms (the RTF denominator). */
   audioMs?: number;
+  /** #5578 — indices (into `pcms`) of items whose decode ran to the sidecar's
+      `max_new_tokens` cap. Undefined if the sidecar didn't report it (an older
+      sidecar) or nothing was capped. */
+  capHits?: number[];
 }
 
 export interface TtsProvider {

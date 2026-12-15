@@ -2945,6 +2945,116 @@ describe('synthesiseChapter pre-assembly QA gate', () => {
     expect(result.segments.some((s) => s.sentenceIds.includes(1))).toBe(true);
   });
 
+  /* #5578 — a take that ran to the sidecar's decode cap on a 1000-char line is
+     163.84 s against ~71 s expected: a ratio of 2.29, under the QA's 2.5, so the
+     duration check passes it. The sidecar's `decodeCapHit` / `capHits` is what
+     makes the gate see it. */
+  describe('decode-cap hit (#5578)', () => {
+    const LONG_LINE = 'word '.repeat(200).trim();
+    const CAP_SEC = 163.84;
+    const realThresholds = {
+      silenceRms: 0.003,
+      noiseFloor: 0.01,
+      maxInternalSilenceSec: 1.5,
+      minDurationRatio: 0.4,
+      maxDurationRatio: 2.5,
+      minRunawaySec: 3.0,
+    };
+
+    it('re-records a capped single take that the duration ratio alone would pass', async () => {
+      const calls: SynthesizeInput[] = [];
+      const provider: TtsProvider = {
+        async synthesize(input: SynthesizeInput): Promise<SynthesizeOutput> {
+          calls.push(input);
+          const capped = calls.length === 1;
+          return {
+            pcm: tonePcm(CAP_SEC),
+            sampleRate: 24000,
+            mimeType: 'audio/pcm',
+            ...(capped ? { decodeCapHit: true } : {}),
+          };
+        },
+      };
+      const result = await synthesiseChapter({
+        sentences: [sentence(1, 'narrator', LONG_LINE)],
+        cast: gateCast,
+        provider,
+        modelKey: 'gemini-2.5-flash',
+        engine: 'gemini',
+        groupHeartbeatMs: 0,
+        maxSegmentRerecords: 2,
+        segmentQaThresholds: realThresholds,
+      });
+      expect(calls).toHaveLength(2);
+      expect(result.segments[0].qa?.status).toBe('ok');
+      expect(result.segments[0].qaRetries).toBe(1);
+    });
+
+    it('flags a take that is still capped after the re-records suspect', async () => {
+      const provider: TtsProvider = {
+        async synthesize(): Promise<SynthesizeOutput> {
+          return { pcm: tonePcm(CAP_SEC), sampleRate: 24000, mimeType: 'audio/pcm', decodeCapHit: true };
+        },
+      };
+      const result = await synthesiseChapter({
+        sentences: [sentence(1, 'narrator', LONG_LINE)],
+        cast: gateCast,
+        provider,
+        modelKey: 'gemini-2.5-flash',
+        engine: 'gemini',
+        groupHeartbeatMs: 0,
+        maxSegmentRerecords: 1,
+        segmentQaThresholds: realThresholds,
+      });
+      expect(result.segments[0].qa?.status).toBe('suspect');
+      expect(result.segments[0].suspect).toBe(true);
+    });
+
+    it('marks only the capped item of a batch suspect', async () => {
+      const lines = ['The first line is perfectly ordinary here.', LONG_LINE];
+      const batchCalls: number[] = [];
+      const provider: TtsProvider = {
+        /* The re-record of the capped line runs as a single call and caps again. */
+        async synthesize(input): Promise<SynthesizeOutput> {
+          const capped = input.text.length > 500;
+          return {
+            pcm: tonePcm(capped ? CAP_SEC : 3),
+            sampleRate: 24000,
+            mimeType: 'audio/pcm',
+            ...(capped ? { decodeCapHit: true } : {}),
+          };
+        },
+        async synthesizeBatch(input): Promise<SynthesizeBatchOutput> {
+          batchCalls.push(input.items.length);
+          return {
+            pcms: input.items.map((it) => tonePcm(it.text.length > 500 ? CAP_SEC : 3)),
+            sampleRate: 24000,
+            capHits: input.items.flatMap((it, k) => (it.text.length > 500 ? [k] : [])),
+          };
+        },
+      };
+      const result = await synthesiseChapter({
+        sentences: [
+          sentence(1, 'narrator', 'The anchor line is perfectly ordinary here.'),
+          sentence(2, 'narrator', lines[0]),
+          sentence(3, 'narrator', lines[1]),
+        ],
+        cast: [{ id: 'narrator', name: 'Narrator', overrideTtsVoices: { qwen: { name: 'narrator-q' } } }],
+        provider,
+        modelKey: 'qwen3-tts-0.6b',
+        engine: 'qwen',
+        groupHeartbeatMs: 0,
+        qwenBatchSize: 8,
+        maxSegmentRerecords: 1,
+        segmentQaThresholds: realThresholds,
+      });
+      expect(batchCalls.length).toBeGreaterThan(0);
+      const byId = (id: number) => result.segments.find((s) => s.sentenceIds.includes(id));
+      expect(byId(2)?.qa?.status).toBe('ok');
+      expect(byId(3)?.qa?.status).toBe('suspect');
+    });
+  });
+
   it('stamps qaRetries counting actual re-record attempts for a segment that recovers', async () => {
     // 1-sentence chapter: first take renders silence (flagged suspect), the
     // retry renders a clean tone. Mirrors the "re-records a bad segment in

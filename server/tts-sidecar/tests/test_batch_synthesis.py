@@ -2469,6 +2469,59 @@ def test_synthesize_batch_warns_when_an_item_hits_the_cap(
     assert any("qwen batch synth:" in r.getMessage() for r in caplog.records)
 
 
+def test_synthesize_batch_reports_cap_hit_indices(qwen_batch_runtime) -> None:
+    """The Node audio QA cannot see a cap hit on a long line (a 163.84 s take
+    on a 1000-char line is a duration ratio of 2.29, under its 2.5), so the
+    sidecar names the capped items itself. Script-independent: it is the take's
+    length against the cap, not a chars/s estimate."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    items = [{"voice": "a", "text": "Apple."}, {"voice": "a", "text": "x" * 1000}]
+    engine._base.runaway_items = (1,)
+    assert engine.synthesize_batch("0.6b", items).cap_hits == [1]
+    engine._base.runaway_items = ()
+    assert engine.synthesize_batch("0.6b", items).cap_hits == []
+
+
+def test_route_frames_cap_hits_in_the_batch_header(qwen_batch_runtime) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    body = {
+        "engine": "qwen",
+        "model": "0.6b",
+        "items": [{"voice": "a", "text": "Apple."}, {"voice": "a", "text": "x" * 1000}],
+    }
+    client = TestClient(main.app)
+    engine._base.runaway_items = (1,)
+    header, _ = _parse_frame(client.post("/synthesize-batch", json=body).content)
+    assert header["capHits"] == [1]
+    engine._base.runaway_items = ()
+    header, _ = _parse_frame(client.post("/synthesize-batch", json=body).content)
+    assert header["capHits"] == []
+
+
+def test_route_sets_the_cap_hit_header_on_a_single_synth(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    result = {"cap_hit": True}
+    monkeypatch.setattr(
+        engine,
+        "synthesize",
+        lambda model, voice, text, language=None: main.SynthResult(
+            pcm=b"\x00\x00", sample_rate=24000, cap_hit=result["cap_hit"]
+        ),
+    )
+    client = TestClient(main.app)
+    body = {"engine": "qwen", "model": "0.6b", "voice": "a", "text": "Hi."}
+    resp = client.post("/synthesize", json=body)
+    assert resp.status_code == 200
+    assert resp.headers["x-decode-cap-hit"] == "1"
+    result["cap_hit"] = False
+    resp = client.post("/synthesize", json=body)
+    assert "x-decode-cap-hit" not in resp.headers
+
+
 # ── #5578 step 2: the 1.7B batch + raw instruct bypass decode cap ────────────
 
 _MIXED_TEXTS = ["x" * 30, "y" * 260]
