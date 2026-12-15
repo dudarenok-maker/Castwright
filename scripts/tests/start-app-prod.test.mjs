@@ -248,7 +248,9 @@ async function listenSilentlyPair(t, firstPort = 0) {
       await listenSilently(t, startPort + 1);
     } catch (err) {
       await new Promise((r) => first.close(r));
-      if (err.code !== 'EADDRINUSE' || attempt >= 20) throw err;
+      // EACCES: on Windows a neighbour inside an excluded port range (Hyper-V/WSL, #5974)
+      // refuses the bind just as a held one does.
+      if (!['EADDRINUSE', 'EACCES'].includes(err.code) || attempt >= 20) throw err;
       continue;
     }
     t.after(() => new Promise((r) => first.close(r)));
@@ -323,7 +325,8 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
       blocker = await listenSilently(t, free + 1);
       break;
     } catch (err) {
-      assert.equal(err.code, 'EADDRINUSE'); // the neighbour of this candidate was taken too: pick another
+      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974): pick another
+      assert.ok(['EADDRINUSE', 'EACCES'].includes(err.code), err.code);
     }
   }
   assert.equal(blocker, free + 1);
