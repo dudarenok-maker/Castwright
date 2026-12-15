@@ -1,0 +1,22 @@
+batches: 3
+ts       items maxlen textlen  gen_ms  audio_ms  rtf   alloc        reserved     dRes
+15:58:30    28    126    1731   77074    124800  0.62  1840->1850   1879->3857   +1978
+16:00:30     6    429    1343  120163     81280  1.48  1850->1859   3857->2477   -1380
+16:01:24     7     98     286   37740     21200  1.78  5718->5727   5901->6128    +227
+
+peak reserved after a batch: 6128 MB at 16:01:24  (limit 8414 MB: not crossed)
+largest reserved jump: +1978 MB at 15:58:30 items=28 max_text_len=126 text_len=1731
+
+watchdog memory lines:
+  15:53:44.677 rss=1420MB committed=3119MB (peak 3119MB) vram_reserved=0/8585MB (peak 0MB)
+  15:54:47.122 rss=1420MB committed=3119MB (peak 3119MB) vram_reserved=0/8585MB (peak 0MB)
+  15:55:49.600 rss=1420MB committed=3119MB (peak 3119MB) vram_reserved=0/8585MB (peak 0MB)
+  15:56:52.092 rss=1420MB committed=3119MB (peak 3119MB) vram_reserved=0/8585MB (peak 0MB)
+  15:57:52.117 rss=4905MB committed=11018MB (peak 11018MB) vram_reserved=3857/8585MB (peak 3857MB)
+  15:58:52.172 rss=16728MB committed=22751MB (peak 22751MB) vram_reserved=3857/8585MB (peak 3857MB)
+  15:59:52.599 rss=16726MB committed=21325MB (peak 22751MB) vram_reserved=2431/8585MB (peak 3857MB)
+  16:00:52.990 rss=18736MB committed=27172MB (peak 27172MB) vram_reserved=6153/8585MB (peak 6153MB)
+
+other lifecycle lines:
+  2026-12-14 15:56:54.602 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 �
+  2026-12-14 16:00:30.554 [sidecar] Loading Qwen 1.7B-Base model=Qwen/Qwen3-TTS-12Hz-1.7B-Base on cuda:0 �

@@ -1,0 +1,110 @@
+[
+ {
+  "identity": {
+   "whisper": 0.0106,
+   "sad": 0.0054,
+   "excited": 0.0051,
+   "angry": 0.0085
+  },
+  "loudness_dbfs": {
+   "whisper": -30.22,
+   "neutral": -20.14,
+   "excited": -19.11,
+   "angry": -14.87,
+   "sad": -24.8
+  },
+  "rtf": 0.6453,
+  "sec": 134.5,
+  "ts": "15:43:57"
+ },
+ {
+  "identity": {
+   "whisper": 0.0112,
+   "sad": 0.0076,
+   "excited": 0.0043,
+   "angry": 0.0074
+  },
+  "loudness_dbfs": {
+   "whisper": -29.9,
+   "neutral": -20.44,
+   "excited": -19.3,
+   "angry": -15.45,
+   "sad": -26.66
+  },
+  "rtf": 0.8632,
+  "sec": 83.7,
+  "ts": "15:45:20"
+ },
+ {
+  "identity": {
+   "whisper": 0.0118,
+   "sad": 0.0057,
+   "excited": 0.0045,
+   "angry": 0.01
+  },
+  "loudness_dbfs": {
+   "whisper": -30.82,
+   "neutral": -19.86,
+   "excited": -18.85,
+   "angry": -14.55,
+   "sad": -27.07
+  },
+  "rtf": 0.7828,
+  "sec": 74.9,
+  "ts": "15:46:35"
+ },
+ {
+  "identity": {
+   "whisper": 0.0107,
+   "sad": 0.0077,
+   "excited": 0.0056,
+   "angry": 0.0097
+  },
+  "loudness_dbfs": {
+   "whisper": -31.94,
+   "neutral": -20.06,
+   "excited": -19.45,
+   "angry": -13.65,
+   "sad": -26.15
+  },
+  "rtf": 0.804,
+  "sec": 78.5,
+  "ts": "15:47:54"
+ },
+ {
+  "identity": {
+   "whisper": 0.0136,
+   "sad": 0.0066,
+   "excited": 0.0052,
+   "angry": 0.0112
+  },
+  "loudness_dbfs": {
+   "whisper": -30.86,
+   "neutral": -19.96,
+   "excited": -18.51,
+   "angry": -15.07,
+   "sad": -26.82
+  },
+  "rtf": 0.942,
+  "sec": 95.7,
+  "ts": "15:49:29"
+ },
+ {
+  "identity": {
+   "whisper": 0.0126,
+   "sad": 0.0093,
+   "excited": 0.0063,
+   "angry": 0.0058
+  },
+  "loudness_dbfs": {
+   "whisper": -30.56,
+   "neutral": -20.1,
+   "excited": -19.67,
+   "angry": -14.23,
+   "sad": -28.47
+  },
+  "rtf": 0.631,
+  "sec": 65.7,
+  "ts": "15:50:35"
+ }
+]

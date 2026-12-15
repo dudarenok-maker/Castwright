@@ -1,0 +1,20 @@
+[
+ {
+  "identity": {
+   "whisper": 0.0104,
+   "sad": 0.0059,
+   "excited": 0.0051,
+   "angry": 0.0062
+  },
+  "loudness_dbfs": {
+   "whisper": -28.9,
+   "neutral": -20.02,
+   "excited": -19.75,
+   "angry": -16.06,
+   "sad": -25.81
+  },
+  "rtf": 0.5747,
+  "sec": 92.6,
+  "ts": "07:31:14"
+ }
+]
