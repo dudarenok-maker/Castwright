@@ -185,12 +185,16 @@ function listFilesRecursive(dir: string, extensions: string[]): string[] {
 
 /* Files that must stay as named manual entries — they cannot be auto-discovered
    by the glob+content-filter because they live outside the scanned directory
-   trees. e2e/global-teardown.ts is the only current entry: other files under
+   trees. e2e/global-teardown.ts: other files under
    e2e/ are Playwright specs, not prod/dev-tooling spawners, and a blanket
    e2e/** glob risks sweeping in spec-authoring helpers that spawn for
-   legitimately different reasons (test fixtures, browser launches). */
+   legitimately different reasons (test fixtures, browser launches).
+   src/vitest-retry-hazard-reporter.test.ts (#5979): the one repo-root src/
+   file that spawns a child; a src/** root would force every frontend regex
+   containing a quote to be escaped for this guard's scanner. */
 const EXTERNAL_FILES_MANUAL: string[] = [
   join(REPO_ROOT, 'e2e', 'global-teardown.ts'),
+  join(REPO_ROOT, 'src', 'vitest-retry-hazard-reporter.test.ts'),
 ];
 
 /* Repo-relative paths to subtract from the glob+content-filter result — files
@@ -517,7 +521,10 @@ describe('windowsHide invariant (no flashing console windows in prod)', () => {
     expect(toRepoRel(SRC_ROOT)).toBe(
       SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS[0].replace(/\/\*\*$/, ''),
     );
-    expect(EXTERNAL_FILES_MANUAL.map(toRepoRel)).toEqual([SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS[4]]);
+    expect(EXTERNAL_FILES_MANUAL.map(toRepoRel)).toEqual([
+      SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS[4],
+      SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS[8],
+    ]);
 
     // The two named root files are checked against the guard's own
     // dynamically-discovered floor, not re-derived here, so a rename that
