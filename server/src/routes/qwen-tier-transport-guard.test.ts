@@ -206,12 +206,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  /* Guarded: a failed beforeAll leaves these unset, and a TypeError here would hide its real error. */
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   /* Retried: on Windows a lingering handle (a generation job's last write, AV/indexer) makes the
      recursive remove fail ENOTEMPTY at file teardown (#5973). */
   const rmOpts = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
-  rmSync(workspaceRoot, rmOpts);
-  rmSync(audioDir, rmOpts);
+  if (workspaceRoot) rmSync(workspaceRoot, rmOpts);
+  if (audioDir) rmSync(audioDir, rmOpts);
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
   delete process.env.CASTWRIGHT_VRAM_SAMPLE;
