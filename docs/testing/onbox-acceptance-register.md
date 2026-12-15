@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A146 -->
+<!-- next-id: A147 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -723,7 +723,7 @@ On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard 
 
 **Criteria:** This row. Clears when each bullet is recorded with the log lines it produced (including `vram_peak_*` against the watchdog peak and the killed batch's `start:` line) and the last bullet names the pattern. Issues [#5874](https://github.com/dudarenok-maker/Castwright/issues/5874), [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
-### A145 · The decode cap ends a runaway Qwen batch as a short flagged take instead of a stall and a recycle, and a normal chapter is not truncated ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
+### A146 · The decode cap ends a runaway Qwen batch as a short flagged take instead of a stall and a recycle, and a normal chapter is not truncated ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
 
 The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudarenok-maker/Castwright/issues/5578#issuecomment-7689458120)) found a runaway decode: the audio-QA re-record of a near-silent voice's lines produced a batch of 2 to 3 items that never reached end-of-sequence, its KV cache grew until reserved VRAM hit the 8414 MB restart limit (exit 43) after 21 to 25 minutes. The sidecar now passes `max_new_tokens = ceil((4.0 + 0.25 x other chars + 0.5 x CJK chars) x 12.5)` (Han, kana, Hangul and full-width punctuation count 0.5 s each, since Mandarin and Japanese read at about 3.5 to 5 syllables per second), clamped to 2048 (the maximum over a batch's items), so such a decode ends as a short take that the Node audio QA flags. The pytest proves the value passed to the model and the WARN line with fakes. Only the real box shows that a German chapter with a near-silent voice no longer stalls and recycles, and that a normal chapter's lines are not truncated (the German and English lines are far below the limit; a normal Chinese or Japanese read past about 490 to 570 characters at a slow 3.0 to 3.5 syllables per second does reach the 2048 limit and is cut, reported as a cap hit and flagged `suspect` by the QA).
 
@@ -739,6 +739,22 @@ The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudareno
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), on a build that contains the #5578 decode-cap PR, the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
 
 **Criteria:** This row. Clears when the four bullets are recorded with the log lines they produced. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
+
+### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)**
+
+The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/golden/probe-voice/` instead of read from the demo samples, and `LOUDNESS_DBFS_EPSILON` is recalibrated from the measured run-to-run spread (3.0 dB, was 0.4). The automated tests prove the pinned files and the `compare.py` epsilon with fakes; `test_probe_voice_dir_is_inside_golden_and_not_samples` proves the golden reads its probe from `tests/golden/probe-voice/`, not the demo samples, so editing a demo sample cannot move it and no bullet below observes that. They cannot show an unflagged instruct bless completing on the real GPU box. Earlier acceptance for the same bless machinery is row A20.
+
+**Owed:**
+
+- **The instruct golden passes on merged `main`.** Run `npm run test:golden-audio:sidecar` (no `--bless`). It must PASS: every emotion's loudness within +/-4.0 dB of the committed `loudness_dbfs`, identity within tolerance, `rtf` under `rtf_max`. Record the five per-emotion mean loudness figures and the instruct `rtf`.
+- **An unflagged bless completes.** Run `npm run test:golden-audio -- --bless --sidecar-only -s` with NO `GOLDEN_REBLESS_*` flag. It must complete without refusing on `loudness_dbfs` (the pinned June voice should land near the committed baseline; the epsilon is now 3.0; an honest bless of unchanged code still refuses about 13% of the time across the five emotions, so re-run once before treating a refusal as a regression). If `instruct-baseline.json` is rewritten, or if it still refuses, record the per-emotion diffs and which guard refused; do not force it through with a flag without reporting. A noise-sized accepted move leaves the committed reference unchanged by design ([#2060](https://github.com/dudarenok-maker/Castwright/issues/2060)).
+- **Versions recorded.** Record the torch, qwen-tts and NVIDIA driver versions (`pip show torch qwen-tts` in `server\tts-sidecar\.venv`, the `nvidia-smi` header) in the run notes and, if a bless wrote the baseline, in `instruct-baseline.json`'s `metadata.notes` / `box` fields in a follow-up commit.
+
+**Proven so far:** On 2026-12-10 (a single RTX 4070, per [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)'s body) the unflagged bless refused on `loudness_dbfs`: excited 3.43, angry 3.06, neutral 1.58, whisper 1.44 and sad 0.64 dB louder than committed (evidence: `docs/testing/onbox-batch-3-results/A20/bless-2026-12-10.txt`; the log names no card, and the torch and qwen-tts versions were not recorded for that run: `RESULT.md` and `preflight.txt` in that folder describe the 2026-12-04 run, not this one). On 2026-12-14 a different card, an RTX 5070 Ti, measured the run-to-run sd (n=12 per commit, up to 1.12 dB per emotion) and bisected the refusal to `5fafb5bc` rewriting the probe voice (main's code with the June voice read neutral -20.88, excited -20.77 and angry -15.95 against committed neutral -21.16, excited -20.96 and angry -17.3). That 5070 Ti work is not committed as evidence: the sd table is in the `compare.py` comment and the PR #5912 body, and the bisect readings are in neither. So the 3.0 dB epsilon was calibrated on a different card from the one that refused, and the 4070's own noise is unmeasured. Nothing of the pinned-voice run itself.
+
+**Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
+
+**Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
 
 ## Group B — local Ollama analyzer only
 
