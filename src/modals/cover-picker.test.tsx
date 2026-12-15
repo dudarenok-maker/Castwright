@@ -316,6 +316,27 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
     await waitFor(() => expect(onFramingChanged).toHaveBeenCalled());
   });
 
+  /* #5965 — mock mode's upload returns a blob: URL, which safeImageSrc rejects;
+     the preview must omit src rather than render src="" (React 19 warns). */
+  it('omits src on the frame preview image when the cover URL is not a safe image URL', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: [] });
+    /* React drops an empty src from the DOM, so the attribute check alone can't
+       fail; the observable defect is its dev-mode console.error. */
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    renderPicker({
+      currentCoverUrl: 'blob:http://localhost/abc',
+      currentFraming: { offsetX: 0, offsetY: 0, zoom: 1 },
+    });
+
+    fireEvent.click(screen.getByTestId('tab-frame'));
+    const img = (await screen.findByTestId('frame-preview')).querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img!.hasAttribute('src')).toBe(false);
+    expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('empty string');
+    errorSpy.mockRestore();
+  });
+
   it('Reset framing button restores defaults via the same PATCH path', async () => {
     findCoverCandidates.mockResolvedValue({ candidates: [] });
     patchCoverFraming.mockResolvedValue(undefined);
