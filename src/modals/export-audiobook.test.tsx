@@ -284,7 +284,14 @@ describe('ExportAudiobookModal', () => {
      says the work has stopped. The store carries the real poll middleware, so
      these drive the whole click → poll → terminal path. */
   describe('cancel keeps the job queued until the server reports it stopped (#2303)', () => {
+    /* The poll starts the moment the job is queued, 20ms before the test can
+       click Cancel on a loaded box. A poll that read the scripted answer first
+       would end the job (and toast) before the click, so every poll read waits
+       on this gate; `cancelRunning` opens it once the click-time read has run. */
+    let openPollGate: () => void = () => {};
+
     function makePollingStore() {
+      const pollGate = new Promise<void>((resolve) => (openPollGate = resolve));
       const pushedToasts: string[] = [];
       /* Counts pushes: the toast's dedupeKey would hide a second one in state. */
       const recordToasts: Middleware = () => (next) => (action) => {
@@ -299,7 +306,16 @@ describe('ExportAudiobookModal', () => {
           notifications: notificationsSlice.reducer,
         },
         middleware: (gd) =>
-          gd().concat(recordToasts, createExportPollMiddleware({ intervalMs: 20 })),
+          gd().concat(
+            recordToasts,
+            createExportPollMiddleware({
+              intervalMs: 20,
+              getExport: async (bookId, exportId) => {
+                await pollGate;
+                return api.getBookExport(bookId, exportId);
+              },
+            }),
+          ),
       });
       return { store, pushedToasts };
     }
@@ -329,6 +345,9 @@ describe('ExportAudiobookModal', () => {
         expect(screen.queryByTestId('export-active-job')).toBeNull();
         expect(screen.getByTestId('export-submit')).toBeInTheDocument();
       });
+      /* The click-time read is the first getBookExport call (poll reads are gated). */
+      await waitFor(() => expect(mockedApi.getBookExport).toHaveBeenCalled());
+      openPollGate();
       return view;
     }
 
@@ -449,7 +468,12 @@ describe('ExportAudiobookModal', () => {
     act(() => {
       store.dispatch(
         exportsActions.exportUpdated(
-          makeJob({ id: 'exp_fail', status: 'failed', errorReason: 'ffmpeg crashed', progress: 0.4 }),
+          makeJob({
+            id: 'exp_fail',
+            status: 'failed',
+            errorReason: 'ffmpeg crashed',
+            progress: 0.4,
+          }),
         ),
       );
     });
