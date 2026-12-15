@@ -55,3 +55,45 @@ describe('TransportAnalyzer.runStage2Chapter control key', () => {
     expect((await fullSpec({ stage2CallSeq: 2 })).key).toBe('2-ch3-c2');
   });
 });
+
+/* #5940 - an echoed /no_think or /think never leaves the analyzer layer. */
+describe('TransportAnalyzer.runStage2Chapter reasoning-control tokens (#5940)', () => {
+  const sent = (id: number, text: string) => ({ id, chapterId: 1, characterId: 'narrator', text });
+  async function run(sentences: ReturnType<typeof sent>[], call: StageCall) {
+    const reply = { sentences };
+    const runStage = vi.fn().mockResolvedValue(reply);
+    const analyzer = new TransportAnalyzer({ runStage } as unknown as StageRunner);
+    const out = await analyzer.runStage2Chapter('m', 1, '# full', call);
+    return { out, reply };
+  }
+
+  it('drops a trailing standalone /no_think sentence', async () => {
+    const { out } = await run([sent(1, 'He left.'), sent(2, '/no_think')], { inputBody: 'He left.' });
+    expect(out.sentences).toEqual([sent(1, 'He left.')]);
+  });
+
+  it('returns the same object for a clean reply', async () => {
+    const { out, reply } = await run([sent(1, 'He left.')], { inputBody: 'He left.' });
+    expect(out).toBe(reply);
+  });
+
+  it('keeps a standalone token that is in the source body', async () => {
+    const { out } = await run([sent(1, 'He typed'), sent(2, '/no_think')], { inputBody: 'He typed /no_think' });
+    expect(out.sentences).toHaveLength(2);
+  });
+
+  it('still strips when inputBody is undefined', async () => {
+    const { out } = await run([sent(1, 'He left.'), sent(2, '/think')], {});
+    expect(out.sentences).toEqual([sent(1, 'He left.')]);
+  });
+
+  it('drops a mid-list token and renumbers ids 1..N', async () => {
+    const { out } = await run([sent(1, 'A.'), sent(2, '/no_think'), sent(3, 'B.')], { inputBody: 'A. B.' });
+    expect(out.sentences.map((s) => [s.id, s.text])).toEqual([[1, 'A.'], [2, 'B.']]);
+  });
+
+  it('trims a glued trailing token from the last sentence', async () => {
+    const { out } = await run([sent(1, 'He left. /no_think')], { inputBody: 'He left.' });
+    expect(out.sentences).toEqual([sent(1, 'He left.')]);
+  });
+});

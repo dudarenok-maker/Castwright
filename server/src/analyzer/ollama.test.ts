@@ -448,6 +448,33 @@ describe('OllamaAnalyzer — schema-constrained `format`', () => {
   });
 });
 
+describe('OllamaAnalyzer — echoed reasoning-control sentence (#5940)', () => {
+  const manuscriptId = 'm_ollama_5940_no_think';
+
+  afterEach(async () => {
+    const { rm: rmFile } = await import('node:fs/promises');
+    await rmFile(resolve(HANDOFF_ROOT, 'inbox', `${manuscriptId}-stage2-ch1.md`), { force: true });
+    await rmFile(resolve(HANDOFF_ROOT, 'outbox', `${manuscriptId}-stage2-ch1.json`), { force: true });
+  });
+
+  it('a stubbed stage-2 stream with a trailing /no_think sentence yields no such sentence', async () => {
+    const stage2Payload = JSON.stringify({
+      sentences: [
+        { id: 1, chapterId: 1, characterId: 'narrator', text: 'Hello.' },
+        { id: 2, chapterId: 1, characterId: 'narrator', text: 'World.' },
+        { id: 3, chapterId: 1, characterId: 'narrator', text: '/no_think' },
+      ],
+    });
+    fetchMock.mockResolvedValueOnce(okResponse(ndjsonStream(chunksOf(stage2Payload, 32))));
+
+    const { OllamaAnalyzer } = await import('./ollama.js');
+    const analyzer = new OllamaAnalyzer({ url: 'http://localhost:11434', model: 'qwen3.5:4b' });
+    const out = await analyzer.runStage2Chapter(manuscriptId, 1, '# stage2 prompt', { inputBody: 'Hello. World.' });
+
+    expect(out.sentences.map((s) => s.text)).toEqual(['Hello.', 'World.']);
+  });
+});
+
 describe('OllamaAnalyzer — stage2CallSeq reaches the handoff key (#2342 item 3)', () => {
   /* runStage2Chapter is the ONLY reader of StageCall.stage2CallSeq — the whole
      point of #2324. Nothing previously exercised the seam where the sequence
