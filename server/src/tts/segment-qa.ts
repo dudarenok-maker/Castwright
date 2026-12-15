@@ -22,14 +22,10 @@
 
 import { pcmDurationSec } from './pcm.js';
 import { configValue } from '../config/resolver.js';
+import { expectedSpeechSec } from './expected-speech.js';
 
 const BYTES_PER_SAMPLE = 2;
 const INT16_FULL_SCALE = 32768;
-
-/* Same heuristic the chapter-level duration check uses (generation.ts):
-   ~150 wpm at ~5.5 chars/word incl. spaces. Coarse on purpose — it only has to
-   separate a runaway / truncated render from a plausible one. */
-const QA_CHARS_PER_SEC = 14;
 
 export type SegmentQaStatus = 'ok' | 'suspect';
 
@@ -118,6 +114,21 @@ function scanPcm(
   };
 }
 
+/** #5578 — the reason a decode-cap hit adds to a verdict. Exported so the Audio-QA
+    Repair scan can recognise one generation saved on a segment's persisted `qa`. */
+export const DECODE_CAP_REASON =
+  'Decode cap hit — the voice engine ran to its token limit without finishing the line (possible runaway synthesis).';
+
+/** Signals the engine reports about a take that the PCM itself cannot show. */
+export interface SegmentQaSignals {
+  /** #5578 — the sidecar's Qwen decode ran to its `max_new_tokens` cap (a
+      runaway). Marks the take suspect whatever its duration ratio: on a long line
+      the capped take is a fixed 163.84 s, which the ratio check passes for any
+      Latin line of 918+ characters or CJK line of 328+, and a raised `qa.seg.maxRatio` passes more. Script-
+      independent (it is the engine's own signal, not a chars/s estimate). */
+  decodeCapHit?: boolean;
+}
+
 /** Evaluate one sentence's PCM against the signal-based QA checks and return an
     advisory verdict. `text` is the sentence text (drives the expected-duration
     estimate); pass empty/whitespace to skip the duration check. */
@@ -126,6 +137,7 @@ export function evaluateSegmentPcm(
   sampleRate: number,
   text: string,
   thresholds?: SegmentQaThresholds,
+  signals?: SegmentQaSignals,
 ): SegmentQaVerdict {
   const t = resolveThresholds(thresholds);
   const reasons: string[] = [];
@@ -145,8 +157,10 @@ export function evaluateSegmentPcm(
     );
   }
 
-  const trimmedChars = text.trim().length;
-  const expectedSec = trimmedChars > 0 ? trimmedChars / QA_CHARS_PER_SEC : null;
+  /* Same per-script heuristic the chapter-level duration check uses
+     (expected-speech.ts) — a flat Latin rate flags every normal zh/ja take. */
+  const trimmed = text.trim();
+  const expectedSec = trimmed.length > 0 ? expectedSpeechSec(trimmed) : null;
   if (expectedSec != null && expectedSec > 0) {
     const ratio = durationSec / expectedSec;
     if (ratio < t.minDurationRatio) {
@@ -163,6 +177,8 @@ export function evaluateSegmentPcm(
       );
     }
   }
+
+  if (signals?.decodeCapHit) reasons.push(DECODE_CAP_REASON);
 
   return {
     status: reasons.length > 0 ? 'suspect' : 'ok',

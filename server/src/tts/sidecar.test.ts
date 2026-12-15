@@ -639,6 +639,36 @@ describe('SidecarTtsProvider error classification', () => {
   });
 });
 
+describe('#5578 — decode-cap hit surfaced from the sidecar', () => {
+  const provider = () => new SidecarTtsProvider({ url: 'http://localhost:9000/', engine: 'qwen' });
+
+  it('surfaces x-decode-cap-hit on a single synth, and omits it otherwise', async () => {
+    const respond = (extra: Record<string, string>) =>
+      new Response(Buffer.alloc(4, 0), {
+        status: 200,
+        headers: { 'content-type': 'audio/L16;codec=pcm;rate=24000', 'x-sample-rate': '24000', ...extra },
+      });
+    stubFetch(async () => respond({ 'x-decode-cap-hit': '1' }));
+    expect((await provider().synthesize(SYNTH_INPUT)).decodeCapHit).toBe(true);
+    stubFetch(async () => respond({}));
+    expect((await provider().synthesize(SYNTH_INPUT)).decodeCapHit).toBeUndefined();
+  });
+
+  it('surfaces capHits from the batch frame header, and omits them when absent', async () => {
+    const pcms = [Buffer.alloc(4, 0), Buffer.alloc(4, 0)];
+    const frame = (header: Record<string, unknown>) =>
+      Buffer.concat([
+        Buffer.from(JSON.stringify({ sampleRate: 24000, lengths: [4, 4], ...header }) + '\n'),
+        ...pcms,
+      ]);
+    const batch = { items: [{ text: 'a', voiceName: 'v' }, { text: 'b', voiceName: 'v' }], modelKey: 'qwen3-tts-0.6b' as const };
+    stubFetch(async () => new Response(frame({ capHits: [1] }), { status: 200 }));
+    expect((await provider().synthesizeBatch(batch)).capHits).toEqual([1]);
+    stubFetch(async () => new Response(frame({}), { status: 200 }));
+    expect((await provider().synthesizeBatch(batch)).capHits).toBeUndefined();
+  });
+});
+
 describe('fs-38 Wave 3c Task 17 — substituted cloned coqui voice is fatal [EX-8]', () => {
   /* D-F: cloned ⇒ fail loud, designed ⇒ fail soft (never a NEW hard
      failure). The `xtts-` storage-key prefix is Coqui's clone-capable

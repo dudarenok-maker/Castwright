@@ -430,6 +430,11 @@ export interface ChapterSegment {
       per-sentence suspect surface; undefined when the gate passed or did not
       run. */
   suspect?: boolean;
+  /** #5578 — the engine reported this take ran to its decode cap (the same flag the
+      segment QA reads from `GroupResult`). Lets a caller that judges the take itself
+      (the Audio-QA Repair route) honour it. The Repair scan reads the `qa` reason
+      instead, which every writer keeps. */
+  decodeCapHit?: boolean;
   /** fs-51 — number of times this segment was actually re-recorded by the
       signal-QA gate (not merely "still suspect" — an attempt that fixed the
       line still counts). 0/undefined on the title beat and when the gate
@@ -2356,7 +2361,13 @@ export async function synthesiseChapter(
     onTitleComplete?.({ accumulatedSec: titleEndSec });
   }
 
-  type GroupResult = { pcm: Buffer; sampleRate: number; voiceSubstitutedFrom?: string };
+  type GroupResult = {
+    pcm: Buffer;
+    sampleRate: number;
+    voiceSubstitutedFrom?: string;
+    /** #5578 — the take ran to the sidecar's decode cap; the segment QA marks it suspect. */
+    decodeCapHit?: boolean;
+  };
 
   /* Resolve a group's engine route + voice ONCE (plan 108 routing), cached by
      group index. Used by the batchability partition AND by the synth calls, so
@@ -2599,6 +2610,7 @@ export async function synthesiseChapter(
           pcm: result.pcm,
           sampleRate: result.sampleRate,
           voiceSubstitutedFrom: result.voiceSubstitutedFrom,
+          ...(result.decodeCapHit ? { decodeCapHit: true } : {}),
         })),
       ),
     ).catch((err) => {
@@ -2894,7 +2906,11 @@ export async function synthesiseChapter(
                  what keeps the index-order concat below identical to the per-call
                  path. */
               item.groups.forEach((g, k) => {
-                const r = { pcm: res.pcms[k], sampleRate: res.sampleRate };
+                const r: GroupResult = {
+                  pcm: res.pcms[k],
+                  sampleRate: res.sampleRate,
+                  ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
+                };
                 out.set(g.index, r);
                 onDone?.(g, r);
               });
@@ -3115,7 +3131,9 @@ export async function synthesiseChapter(
       best.set(group.index, r);
       segmentQaByIndex.set(
         group.index,
-        evaluateSegmentPcm(r.pcm, r.sampleRate, group.text, segmentQaThresholds),
+        evaluateSegmentPcm(r.pcm, r.sampleRate, group.text, segmentQaThresholds, {
+          decodeCapHit: r.decodeCapHit,
+        }),
       );
     }
     for (let attempt = 1; attempt <= maxSegmentRerecords; attempt++) {
@@ -3138,7 +3156,9 @@ export async function synthesiseChapter(
       for (const group of pending) {
         const f = fresh.get(group.index);
         if (!f) continue;
-        const freshVerdict = evaluateSegmentPcm(f.pcm, f.sampleRate, group.text, segmentQaThresholds);
+        const freshVerdict = evaluateSegmentPcm(f.pcm, f.sampleRate, group.text, segmentQaThresholds, {
+          decodeCapHit: f.decodeCapHit,
+        });
         if (isBetter(freshVerdict, segmentQaByIndex.get(group.index)!)) {
           best.set(group.index, f);
           segmentQaByIndex.set(group.index, freshVerdict);
@@ -3431,6 +3451,7 @@ export async function synthesiseChapter(
       baseVoiceName: resolveGroup(group).baseVoiceName,
       qa,
       suspect: quarantined || qa?.status === 'suspect' ? true : undefined,
+      decodeCapHit: r.decodeCapHit ? true : undefined,
       qaRetries: qaRetryCountByIndex.get(group.index) || undefined,
       asr: asrClass,
       asrSuspect: asrClass?.verdict === 'drift' ? true : undefined,

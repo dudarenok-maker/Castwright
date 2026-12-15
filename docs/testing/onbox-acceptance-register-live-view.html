@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="255" data-publish-id="a33abf9f7d9b"></div>
+  <div hidden data-published-as="257" data-publish-id="08966b445d9e"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->36<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">36 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -848,6 +848,21 @@
         </ul>
         <p><strong>Proven so far:</strong> Nothing on the box. The pytest in <code>server/tts-sidecar/tests/test_batch_synthesis.py</code> proves the log fields&#39; format, the <code>start:</code> line and the peak sampler&#39;s wiring with fakes; that a real Qwen forward&#39;s peak matches the watchdog&#39;s, and that an exit-43 batch leaves its <code>start:</code> line in <code>logs/tts.err.log</code>, are not shown.</p>
         <p class="src">The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner&#39;s workspace), a freshly started sidecar. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5874">#5874</a> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5578">#5578</a> &#183; criteria: this row, clears when each bullet is recorded with the log lines it produced (including <code>vram_peak_*</code> against the watchdog peak and the killed batch&#39;s <code>start:</code> line) and the last bullet names the pattern</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A146</span><span class="iname">The decode cap ends a runaway Qwen batch as a short flagged take instead of a stall and a recycle, and a normal chapter is not truncated</span><span class="risk">single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The A144 run (2026-12-14, <a href="https://github.com/dudarenok-maker/Castwright/issues/5578#issuecomment-7689458120">#5578 comment 7689458120</a>) found a runaway decode: the audio-QA re-record of a near-silent voice&#39;s lines produced a batch of 2 to 3 items that never reached end-of-sequence, its KV cache grew until reserved VRAM hit the 8414 MB restart limit (exit 43) after 21 to 25 minutes. The sidecar now passes <code>max_new_tokens = ceil((4.0 + 0.25 x other chars + 0.5 x CJK chars) x 12.5)</code> (Han, kana, Hangul and full-width punctuation count 0.5 s each, since Mandarin and Japanese read at about 3.5 to 5 syllables per second), clamped to 2048 (the maximum over a batch&#39;s items), so such a decode ends as a short take that the Node audio QA flags. The pytest proves the value passed to the model and the WARN line with fakes. Only the real box shows that a German chapter with a near-silent voice no longer stalls and recycles, and that a normal chapter&#39;s lines are not truncated (the German and English lines are far below the limit; a normal Chinese or Japanese read past about 490 to 570 characters at a slow 3.0 to 3.5 syllables per second does reach the 2048 limit and is cut, reported as a cap hit and flagged <code>suspect</code> by the QA).</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>German chapter 2 with audio QA running completes instead of exiting 43.</strong> Freshly started sidecar (<code>CUDA_VISIBLE_DEVICES=0</code>), <code>force:true</code>, <code>modelKey: qwen3-tts-0.6b</code>, the German book <em>Der Auftrag von Coalfall</em> as a copy in a scratch workspace with Maerin given a German Qwen voice so no Coqui load intrudes, chapter 2 (about 80 lines), per-sentence ASR on with <code>qa.asr.device</code> cpu (the A144 failing shape). Record that reserved VRAM never crosses the 8414 MB restart limit (the watchdog&#39;s <code>sidecar memory:</code> samples), that the chapter finishes, and that the Oduvan lines the QA re-records come back as takes the QA flags (<code>Decode cap hit</code> from the sidecar&#39;s cap signal, <code>Suspiciously long ... possible runaway synthesis</code> and/or <code>Near-silent</code>), with the <code>qwen decode cap hit:</code> WARN lines from <code>logs/tts.err.log</code>, each naming the item and <code>max_new_tokens</code>.</li>
+          <li><strong>The English chapter 3 control renders with no cap hit.</strong> <em>The Coalfall Commission</em>, chapter 3 (41 lines), same settings: no <code>qwen decode cap hit:</code> line and no take the QA flags as <code>Suspiciously short</code>, so no normal line is truncated. Also grep the German chapter&#39;s <code>qwen batch synth:</code> lines for a cap hit on a line that is not an Oduvan re-record, and name it if there is one.</li>
+          <li><strong>The cap numbers hold on the real model.</strong> Take one normal long line (<code>max_text_len</code> 200 or more) from the run and record its <code>audio_ms</code> against the cap for its length (4 + 0.25 L seconds; for L = 222 that is 59.5 s or 744 tokens) to show the margin, and say if any line came within 80 % of its cap.</li>
+          <li><strong>The cap holds for Chinese and Japanese.</strong> Render one Mandarin and one Japanese chapter (or a 160 to 200 character line of each) on the 0.6B with the same settings. For the longest line record <code>audio_ms</code> against its cap (4 + 0.5 x CJK chars + 0.25 x other chars seconds; a 200-character Mandarin line is 104 s or 1300 tokens) and say if any line came within 80 % of it or logged <code>qwen decode cap hit:</code>. The pytest <code>test_qwen_max_new_tokens_cjk_margin</code> pins the formula only. The segment and chapter audio QA now expect CJK text at 5 chars/s and Latin at 14 (<code>server/src/tts/expected-speech.ts</code>), so also record that no normal Mandarin or Japanese take comes back <code>suspect</code> or is re-recorded (a flat 14 chars/s used to flag every line of 12 or more characters), while a capped one is still flagged by the sidecar's cap signal.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> The A144 run (2026-12-14, #5578 comment 7689458120) showed the failure on the unfixed code. The pytest in <code>server/tts-sidecar/tests/test_batch_synthesis.py</code>, <code>test_qwen3.py</code> and <code>test_qwen_degeneracy_guard.py</code> proves the value passed as <code>max_new_tokens</code> and the WARN with fakes. Nothing on the box with the fix.</p>
+        <p class="src">The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), on a build that contains the #5578 decode-cap PR, the German book and the English book as copies in a scratch workspace (never the owner&#39;s workspace), a freshly started sidecar. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5578">#5578</a> &#183; criteria: this row, clears when the four bullets are recorded with the log lines they produced</p>
       </div>
     </details>
     <details class="item">

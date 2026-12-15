@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A146 -->
+<!-- next-id: A147 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -722,6 +722,23 @@ On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard 
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log lines it produced (including `vram_peak_*` against the watchdog peak and the killed batch's `start:` line) and the last bullet names the pattern. Issues [#5874](https://github.com/dudarenok-maker/Castwright/issues/5874), [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
+
+### A146 · The decode cap ends a runaway Qwen batch as a short flagged take instead of a stall and a recycle, and a normal chapter is not truncated ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
+
+The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudarenok-maker/Castwright/issues/5578#issuecomment-7689458120)) found a runaway decode: the audio-QA re-record of a near-silent voice's lines produced a batch of 2 to 3 items that never reached end-of-sequence, its KV cache grew until reserved VRAM hit the 8414 MB restart limit (exit 43) after 21 to 25 minutes. The sidecar now passes `max_new_tokens = ceil((4.0 + 0.25 x other chars + 0.5 x CJK chars) x 12.5)` (Han, kana, Hangul and full-width punctuation count 0.5 s each, since Mandarin and Japanese read at about 3.5 to 5 syllables per second), clamped to 2048 (the maximum over a batch's items), so such a decode ends as a short take that the Node audio QA flags. The pytest proves the value passed to the model and the WARN line with fakes. Only the real box shows that a German chapter with a near-silent voice no longer stalls and recycles, and that a normal chapter's lines are not truncated (the German and English lines are far below the limit; a normal Chinese or Japanese read past about 490 to 570 characters at a slow 3.0 to 3.5 syllables per second does reach the 2048 limit and is cut, reported as a cap hit and flagged `suspect` by the QA).
+
+**Owed:**
+
+- **German chapter 2 with audio QA running completes instead of exiting 43.** Freshly started sidecar (`CUDA_VISIBLE_DEVICES=0`), `force:true`, `modelKey: qwen3-tts-0.6b`, the German book *Der Auftrag von Coalfall* as a copy in a scratch workspace with Maerin given a German Qwen voice so no Coqui load intrudes, chapter 2 (about 80 lines), per-sentence ASR on with `qa.asr.device` cpu (the A144 failing shape). Record that reserved VRAM never crosses the 8414 MB restart limit (the watchdog's `sidecar memory:` samples), that the chapter finishes, and that the Oduvan lines the QA re-records come back as takes the QA flags (`Decode cap hit` from the sidecar's cap signal, `Suspiciously long ... possible runaway synthesis` and/or `Near-silent`), with the `qwen decode cap hit:` WARN lines from `logs/tts.err.log`, each naming the item and `max_new_tokens`.
+- **The English chapter 3 control renders with no cap hit.** *The Coalfall Commission*, chapter 3 (41 lines), same settings: no `qwen decode cap hit:` line and no take the QA flags as `Suspiciously short`, so no normal line is truncated. Also grep the German chapter's `qwen batch synth:` lines for a cap hit on a line that is not an Oduvan re-record, and name it if there is one.
+- **The cap numbers hold on the real model.** Take one normal long line (`max_text_len` 200 or more) from the run and record its `audio_ms` against the cap for its length (4 + 0.25 L seconds; for L = 222 that is 59.5 s or 744 tokens) to show the margin, and say if any line came within 80 % of its cap.
+- **The cap holds for Chinese and Japanese.** Render one Mandarin and one Japanese chapter (or a 160 to 200 character line of each) on the 0.6B with the same settings. For the longest line record `audio_ms` against its cap (4 + 0.5 x CJK chars + 0.25 x other chars seconds; a 200-character Mandarin line is 104 s or 1300 tokens) and say if any line came within 80 % of it or logged `qwen decode cap hit:`. The pytest `test_qwen_max_new_tokens_cjk_margin` pins the formula only. The segment and chapter audio QA now expect CJK text at 5 chars/s and Latin at 14 (`server/src/tts/expected-speech.ts`), so also record that no normal Mandarin or Japanese take comes back `suspect` or is re-recorded (a flat 14 chars/s used to flag every line of 12 or more characters), while a capped one is still flagged by the sidecar's cap signal.
+
+**Proven so far:** The A144 run (2026-12-14, #5578 comment 7689458120) showed the failure on the unfixed code. The pytest in `server/tts-sidecar/tests/test_batch_synthesis.py`, `test_qwen3.py` and `test_qwen_degeneracy_guard.py` proves the value passed as `max_new_tokens` and the WARN with fakes. Nothing on the box with the fix.
+
+**Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), on a build that contains the #5578 decode-cap PR, the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
+
+**Criteria:** This row. Clears when the four bullets are recorded with the log lines they produced. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
 ### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)**
 

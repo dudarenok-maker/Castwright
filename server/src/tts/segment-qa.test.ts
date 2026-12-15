@@ -135,3 +135,95 @@ describe('evaluateSegmentPcm', () => {
     expect(v.reasons.some((r) => /runaway/i.test(r))).toBe(true);
   });
 });
+
+describe('evaluateSegmentPcm — decode-cap hit (#5578)', () => {
+  /* A take as long as the 2048-token hard limit (163.84 s) on a 1000-char line
+     is a duration ratio of ~2.29: under maxDurationRatio 2.5, so the ratio check
+     alone passes a babbling runaway as `ok`. */
+  const CAP_SEC = 163.84;
+  const longLine = 'x'.repeat(1000);
+
+  it('premise: the ratio check alone passes a capped take on a 1000-char line', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, longLine, DEFAULT_SEGMENT_QA_THRESHOLDS);
+    expect(v.status).toBe('ok');
+  });
+
+  it('marks a capped take suspect on a 1000-char line, whatever its ratio', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, longLine, DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /decode cap/i.test(r) && /runaway/i.test(r))).toBe(true);
+  });
+
+  it('marks a capped CJK take suspect too (script-independent)', () => {
+    const v = evaluateSegmentPcm(tone(CAP_SEC), SR, '你'.repeat(1000), DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+  });
+
+  it('marks a capped take suspect when the ratio knob is raised to its maximum', () => {
+    const v = evaluateSegmentPcm(
+      tone(CAP_SEC),
+      SR,
+      'x'.repeat(100),
+      { ...DEFAULT_SEGMENT_QA_THRESHOLDS, maxDurationRatio: 5 },
+      { decodeCapHit: true },
+    );
+    expect(v.status).toBe('suspect');
+  });
+
+  it('does not flag a healthy take when the cap was not hit', () => {
+    const v = evaluateSegmentPcm(tone(3), SR, textForSeconds(3), DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: false,
+    });
+    expect(v.status).toBe('ok');
+  });
+});
+
+describe('evaluateSegmentPcm — per-script expected duration (#5578)', () => {
+  const zh40 = '你'.repeat(40);
+  const zh12 = '你'.repeat(12);
+
+  it('passes a normal-rate 40-char zh take (4.5 chars/s) with default thresholds', () => {
+    const v = evaluateSegmentPcm(tone(40 / 4.5), SR, zh40);
+    expect(v.status).toBe('ok');
+    expect(v.reasons).toHaveLength(0);
+  });
+
+  it('passes a fast 40-char zh take (5.5 chars/s), not tripping the too-short check', () => {
+    const v = evaluateSegmentPcm(tone(40 / 5.5), SR, zh40);
+    expect(v.status).toBe('ok');
+  });
+
+  it('passes a 12-char zh take at 4 chars/s', () => {
+    const v = evaluateSegmentPcm(tone(12 / 4), SR, zh12);
+    expect(v.status).toBe('ok');
+  });
+
+  it('passes a kana-heavy ja take at 7 chars/s', () => {
+    const v = evaluateSegmentPcm(tone(35 / 7), SR, 'あ'.repeat(35));
+    expect(v.status).toBe('ok');
+  });
+
+  it('still flags a runaway zh take (no decode-cap signal)', () => {
+    const v = evaluateSegmentPcm(tone(40), SR, zh40);
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /runaway/i.test(r))).toBe(true);
+  });
+
+  it('flags a capped 40-char zh take (24 s) once the engine reports the cap hit', () => {
+    const v = evaluateSegmentPcm(tone(24), SR, zh40, DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /decode cap/i.test(r))).toBe(true);
+  });
+
+  it('Latin regression: expectedSec stays chars / 14', () => {
+    const v = evaluateSegmentPcm(tone(3), SR, 'x'.repeat(42));
+    expect(v.expectedSec).toBeCloseTo(3, 6);
+    expect(v.status).toBe('ok');
+  });
+});

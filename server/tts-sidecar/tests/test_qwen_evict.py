@@ -89,7 +89,7 @@ def test_unload_is_not_blocked_by_a_cold_base_load(monkeypatch) -> None:
     release = threading.Event()
 
     class _FakeBase:
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(2400, dtype=np.float32)], 24000
 
     def fake_load_qwen_model(model_id: str):

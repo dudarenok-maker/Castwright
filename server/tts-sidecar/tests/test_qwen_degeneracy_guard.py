@@ -90,8 +90,11 @@ class _ScriptedBase:
     def __init__(self, state: dict[str, Any]) -> None:
         self._state = state
 
-    def generate_voice_clone(self, text: Any, language: Any, voice_clone_prompt: Any):
+    def generate_voice_clone(
+        self, text: Any, language: Any, voice_clone_prompt: Any, max_new_tokens: Any = None
+    ):
         state = self._state
+        state.setdefault("caps", []).append(max_new_tokens)  # #5578
         i = state["idx"]
         state["idx"] += 1
         seq = state["audio_ms"]
@@ -336,3 +339,56 @@ def test_guard_also_covers_the_1_7b_base_path(degen_runtime) -> None:
     assert not degen_runtime["recycles"]
     healthy_frames = int(round(1200.0 / 1000.0 * state["sr"]))
     assert len(res.pcm) // 2 == healthy_frames
+
+
+# ── #5578: the single-utterance decode cap (and its retry) ───────────────────
+
+@pytest.mark.parametrize("text", ["The door creaked open.", "The door creaked open. " * 12])
+def test_single_synth_passes_scaled_max_new_tokens(degen_runtime, text) -> None:
+    engine = degen_runtime["engine"]
+    state = degen_runtime["state"]
+    state["audio_ms"] = [1200.0 + 60.0 * len(text)]  # healthy: no retry
+    engine.synthesize("0.6b", "v", text)
+    assert state["caps"] == [main._qwen_max_new_tokens([text])]
+
+
+def test_degenerate_retry_passes_the_same_cap(degen_runtime) -> None:
+    engine = degen_runtime["engine"]
+    state = degen_runtime["state"]
+    state["audio_ms"] = [160.0, 1200.0]
+    engine.synthesize("0.6b", "v", _SUBSTANTIAL)
+    want = main._qwen_max_new_tokens([_SUBSTANTIAL])
+    assert state["caps"] == [want, want]
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_single_synth_result_flags_a_cap_hit(degen_runtime, model) -> None:
+    engine = degen_runtime["engine"]
+    state = degen_runtime["state"]
+    cap = main._qwen_max_new_tokens([_SUBSTANTIAL])
+    state["audio_ms"] = [cap * main._QWEN_MS_PER_TOKEN]
+    assert engine.synthesize(model, "v", _SUBSTANTIAL).cap_hit is True
+
+    state["idx"] = 0
+    state["audio_ms"] = [1200.0]
+    assert engine.synthesize(model, "v", _SUBSTANTIAL).cap_hit is False
+
+
+def test_single_synth_warns_only_when_the_take_hits_the_cap(degen_runtime, caplog) -> None:
+    import logging
+
+    engine = degen_runtime["engine"]
+    state = degen_runtime["state"]
+    cap = main._qwen_max_new_tokens([_SUBSTANTIAL])
+    state["audio_ms"] = [cap * main._QWEN_MS_PER_TOKEN]
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize("0.6b", "v", _SUBSTANTIAL)
+    hits = [r.getMessage() for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]
+    assert len(hits) == 1 and "hit=[0]" in hits[0]
+
+    caplog.clear()
+    state["idx"] = 0
+    state["audio_ms"] = [1200.0]
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize("0.6b", "v", _SUBSTANTIAL)
+    assert not [r for r in caplog.records if "qwen decode cap hit:" in r.getMessage()]

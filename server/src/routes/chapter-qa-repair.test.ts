@@ -708,6 +708,66 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(segFile.segments[1].qaRetries).toBeGreaterThan(0);
   });
 
+  /* #5578 — a re-record the engine reports as running to its decode cap is a
+     runaway whatever its duration looks like (a capped take on a long line is a
+     fixed 163.84 s that the ratio check passes). Mutation: dropping the
+     `decodeCapHit` argument from the route's evaluateSegmentPcm call accepts it. */
+  it('#5578 — a re-record that hit the decode cap is not accepted as repaired and stays suspect', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({
+      pcm: tone(0.5, 12000), // loud and right-length: only the engine's cap signal says it is bad
+      sampleRate: SR,
+      segments: [{ decodeCapHit: true }],
+    }));
+
+    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Capped Story');
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+
+    const done = parseSse(res.text).find((e) => e.type === 'qa_repair_complete');
+    expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
+    expect((done!.repaired as number[]).includes(1), 'a capped re-record was accepted as repaired').toBe(false);
+    expect((done!.stillSuspect as number[]).includes(1), 'a capped re-record is not still-suspect').toBe(true);
+
+    const segFile = readSegmentsJson('Capped Story', chapterSlug);
+    expect(segFile.segments[1].suspect, 'the cap hit did not keep suspect:true').toBe(true);
+    expect(segFile.segments[1].qa?.reasons.some((r) => /Decode cap hit/.test(r))).toBe(true);
+  });
+
+  /* #5578 — the scan judged the on-disk PCM alone, so a take generation flagged
+     ONLY for the decode cap (healthy audio, right-looking ratio) was never offered
+     for repair. Mutation: removing the persisted-reason carry-over in the scan. */
+  it('#5578 — the scan flags a segment generation saved as decode-cap suspect', async () => {
+    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Saved Cap Story');
+    const bookDir = join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Saved Cap Story');
+    const thisAudioRoot = audioDirFn(bookDir);
+    // Healthy audio for BOTH segments, so the PCM scan alone finds nothing.
+    writeFileSync(
+      join(thisAudioRoot, `${chapterSlug}.mp3`),
+      await encodePcmToAudio(Buffer.concat([tone(1.0, 12000), tone(1.0, 12000)]), SR, { format: 'mp3', quality: 2 }),
+    );
+    const segPath = join(thisAudioRoot, `${chapterSlug}.segments.json`);
+    const segFile = JSON.parse(readFileSync(segPath, 'utf8'));
+    segFile.segments[1].suspect = true;
+    segFile.segments[1].qa = {
+      status: 'suspect',
+      reasons: ['Decode cap hit — the voice engine ran to its token limit without finishing the line (possible runaway synthesis).'],
+    };
+    writeFileSync(segPath, JSON.stringify(segFile));
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: true });
+
+    const done = parseSse(res.text).find((e) => e.type === 'qa_repair_complete');
+    expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
+    const flagged = done!.flagged as Array<{ segmentIndex: number; reasons: string[] }>;
+    expect(flagged.map((f) => f.segmentIndex), 'the saved decode-cap flag was ignored by the scan').toEqual([1]);
+    expect(flagged[0].reasons.some((r) => /Decode cap hit/.test(r))).toBe(true);
+  });
+
   /* #1888 — the repair's own synth call (synthesiseChapter) DOES compute
      voiceSubstitutedFrom correctly per segment; this test pins that the
      accepted take's value actually survives onto the persisted segment,

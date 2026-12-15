@@ -387,7 +387,7 @@ def test_qwen_base_synth_not_gated_by_vd_kokoro_arbiter(monkeypatch):
     qeng = main.QwenEngine()
 
     class _FakeBase:
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             return [np.zeros(10, dtype="float32")], 24000
 
     qeng._base = _FakeBase()
@@ -462,7 +462,7 @@ def test_design_voice_holds_arbiter_and_evicts_resident_kokoro(monkeypatch):
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             import numpy as np
             return [np.zeros(10, dtype="float32")], 24000
 
@@ -507,7 +507,7 @@ def test_design_voice_emits_phase_timing_line(monkeypatch, caplog):
         def create_voice_clone_prompt(self, ref_audio, ref_text):
             return {"prompt": True}
 
-        def generate_voice_clone(self, text, language, voice_clone_prompt):
+        def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
             import numpy as np
             return [np.zeros(10, dtype="float32")], 24000
 
