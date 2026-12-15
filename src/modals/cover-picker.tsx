@@ -233,7 +233,7 @@ export function CoverPicker(props: Props) {
   }
 
   const busy = submitting !== null || removing || uploading;
-  const hasCover = !!liveCoverUrl;
+  const hasCover = !!safeImageSrc(liveCoverUrl);
 
   return (
     <>
