@@ -6,7 +6,7 @@
    Run: `npm run capture:marketing` (all desktop) or
    `CAPTURE_SCENE=<id> npm run capture:marketing` (one), or add
    `--project=phone --project=tablet` for responsive variants. */
-import { test } from '@playwright/test';
+import { errors, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SCENES, type Viewport } from './scenes';
@@ -42,7 +42,7 @@ async function waitForImages(page: import('@playwright/test').Page, sceneId: str
     .catch(() => {});
 
   /* Every <img> has finished loading... */
-  let loadTimedOut = false;
+  let loadWaitFailure: string | null = null;
   await page
     .waitForFunction(
       /* An <img> with no src (a placeholder slot) never loads, so it would hold
@@ -54,8 +54,8 @@ async function waitForImages(page: import('@playwright/test').Page, sceneId: str
       undefined,
       { timeout: 20_000 },
     )
-    .catch(() => {
-      loadTimedOut = true;
+    .catch((err) => {
+      loadWaitFailure = err instanceof errors.TimeoutError ? 'timed out' : `failed (${err})`;
     });
 
   /* ...AND finished decoding. `complete` can be true before the bitmap is
@@ -79,16 +79,16 @@ async function waitForImages(page: import('@playwright/test').Page, sceneId: str
 
   /* A capped wait still screenshots (a red run on a slow cover helps nobody),
      but it must not do so silently: name the images that were still pending. */
-  if (loadTimedOut || decodeResult === 'timeout') {
+  if (loadWaitFailure || decodeResult === 'timeout') {
     const pending = await page
       .evaluate(() =>
         Array.from(document.images)
-          .filter((img) => img.getAttribute('src') && !img.complete)
-          .map((img) => img.currentSrc),
+          .filter((img) => img.getAttribute('src') && !(img.complete && img.naturalWidth > 0))
+          .map((img) => img.getAttribute('src')),
       )
       .catch(() => [] as string[]);
     console.warn(
-      `[capture] ${sceneId}: image ${loadTimedOut ? 'load' : 'decode'} wait timed out — ` +
+      `[capture] ${sceneId}: image ${loadWaitFailure ? `load wait ${loadWaitFailure}` : 'decode wait timed out'} — ` +
         `capturing anyway; still loading: ${pending.length ? pending.join(', ') : '(none incomplete)'}`,
     );
   }
