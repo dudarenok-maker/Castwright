@@ -1,6 +1,6 @@
 # On-box sitting, 2026-12-14 (v1.17 sweep: one GPU sitting)
 
-2026-12-14, Claude Opus 5.5, main `9a8dba08` (worktree `wt-onbox-sitting-2026-12-14`), with a second detached checkout for the #5517 bisect points. Five items: #5517, #2656 (former row A46), #2254, #5667, #5578 (row A144). Every result was posted on its issue; this file is the durable record and the evidence index.
+2026-12-14, Claude Opus 5.5, main `9a8dba08` (worktree `wt-onbox-sitting-2026-12-14`), with a second detached checkout for the #5517 bisect points. Five items: #5517, #2656 (row A46, discharged), #2254, #5667, #5578 (row A144, discharged here). Every result was posted on its issue; this file is the durable record and the evidence index.
 
 Rig: the dual-GPU box. RTX 4070 Laptop 8 GB with the display attached (`CUDA_VISIBLE_DEVICES=0`) for A144, since the row names that card; RTX 5070 Ti 16 GB (`CUDA_VISIBLE_DEVICES=1`) for #5517 and #2656. Sidecar venv torch 2.11.0+cu128, qwen-tts 0.1.1. All renders and analysis ran in scratch workspaces (`castwright-workspace-sitting-1214`, `castwright-workspace-sitting-1214-vram`) holding copies of the books, with `USER_SETTINGS_FILE` pointed at a copy of the settings in each one. `C:\AudiobookWorkspace` and the real `~/.castwright/user-settings.json` were not written. Only processes started for the sitting were stopped.
 
@@ -18,7 +18,7 @@ Rig: the dual-GPU box. RTX 4070 Laptop 8 GB with the display attached (`CUDA_VIS
 
 Not run in this sitting; discharged by its own criteria. A124 cleared when the boot line was recorded under all three launchers AND either a silent death's evidence was posted on #4054 or the owner closed #4054. The boot line was proven on 2026-12-12 (`onbox-2026-12-12/A124.md`). The owner closed #4054 on 2026-12-15 as not reproduced: no silent death in the five weeks since 2026-11-08, including this sitting's long server runs. The 2026-12-14 23:25 outage during the #2254 run was a system-initiated Windows reboot (System event log: Kernel-Power 109 and 577, Kernel-General 13), not a server death. The capture stays in place, and the closing comment says how to reopen with evidence.
 
-## #5578 / row A144: German vs English Qwen 0.6B batch VRAM
+## #5578 / row A144 (discharged here): German vs English Qwen 0.6B batch VRAM
 
 Every run used a freshly started sidecar, `force:true`, `modelKey: qwen3-tts-0.6b`, on *Der Auftrag von Coalfall* ch2 (80 lines) and *The Coalfall Commission* ch3 (41 lines). Limits: soft recycle 7727 MB, restart limit 8414 MB (exit 43), card 8585 MB.
 
@@ -45,7 +45,7 @@ Driver: each checkout's own `tests/golden/test_instruct_golden.py` (`_make_engin
 - Bisect clears #4040 (051482e5) and 5b061e5b. The shift lands at 5fafb5bc ("apply cast-data fixes to the demo samples", 2026-07-13), which rewrote the probe voice `samples/the-coalfall-commission/voices/qwen/qwen-8434989a52184d08be265.{pt,json}`. Main's code with the June voice gives roughly the blessed values.
 - `LOUDNESS_DBFS_EPSILON = 0.4` is below the measured sd on unchanged code (0.36 to 1.12 dB per emotion).
 
-## #2656 (former row A46): stranded VRAM
+## #2656 (row A46, discharged): stranded VRAM
 
 Procedure: `docs/testing/1996-stranded-vram-measurement.md` P0 to P4, plus explicit `POST /unload {"engine":"qwen"}` and the Whisper TTL lapse. *The Coalfall Commission* ch3 on the 5070 Ti, ASR QA on with `qa.asr.device=cuda`. Captures (`/debug/memory`, `/health`, nvidia-smi) in `2656/points.jsonl`.
 
