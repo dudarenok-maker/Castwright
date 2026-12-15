@@ -181,3 +181,49 @@ describe('evaluateSegmentPcm — decode-cap hit (#5578)', () => {
     expect(v.status).toBe('ok');
   });
 });
+
+describe('evaluateSegmentPcm — per-script expected duration (#5578)', () => {
+  const zh40 = '你'.repeat(40);
+  const zh12 = '你'.repeat(12);
+
+  it('passes a normal-rate 40-char zh take (4.5 chars/s) with default thresholds', () => {
+    const v = evaluateSegmentPcm(tone(40 / 4.5), SR, zh40);
+    expect(v.status).toBe('ok');
+    expect(v.reasons).toHaveLength(0);
+  });
+
+  it('passes a fast 40-char zh take (5.5 chars/s), not tripping the too-short check', () => {
+    const v = evaluateSegmentPcm(tone(40 / 5.5), SR, zh40);
+    expect(v.status).toBe('ok');
+  });
+
+  it('passes a 12-char zh take at 4 chars/s', () => {
+    const v = evaluateSegmentPcm(tone(12 / 4), SR, zh12);
+    expect(v.status).toBe('ok');
+  });
+
+  it('passes a kana-heavy ja take at 7 chars/s', () => {
+    const v = evaluateSegmentPcm(tone(35 / 7), SR, 'あ'.repeat(35));
+    expect(v.status).toBe('ok');
+  });
+
+  it('still flags a runaway zh take (no decode-cap signal)', () => {
+    const v = evaluateSegmentPcm(tone(40), SR, zh40);
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /runaway/i.test(r))).toBe(true);
+  });
+
+  it('flags a capped 40-char zh take (24 s) once the engine reports the cap hit', () => {
+    const v = evaluateSegmentPcm(tone(24), SR, zh40, DEFAULT_SEGMENT_QA_THRESHOLDS, {
+      decodeCapHit: true,
+    });
+    expect(v.status).toBe('suspect');
+    expect(v.reasons.some((r) => /decode cap/i.test(r))).toBe(true);
+  });
+
+  it('Latin regression: expectedSec stays chars / 14', () => {
+    const v = evaluateSegmentPcm(tone(3), SR, 'x'.repeat(42));
+    expect(v.expectedSec).toBeCloseTo(3, 6);
+    expect(v.status).toBe('ok');
+  });
+});

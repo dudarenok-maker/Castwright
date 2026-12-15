@@ -54,6 +54,7 @@ import {
   requireBookStateLanguage,
   type BookStateJson,
 } from '../workspace/scan.js';
+import { expectedSpeechSec } from '../tts/expected-speech.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { chapterAudioExists, commitScoring } from '../workspace/chapter-take.js';
@@ -2141,13 +2142,13 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     }
 
     const totalLines = sentences.length;
-    /* srv-27 — expected audio length for the post-synthesis QA gate. ~14 chars
-       per second is a typical narration rate (≈150 wpm at ~5.5 chars/word incl.
-       spaces); used only as a coarse band (0.5×–2.5×) to flag truncated /
-       runaway renders, so the exact constant isn't load-bearing. */
-    const QA_CHARS_PER_SEC = 14;
-    const totalChars = sentences.reduce((sum, s) => sum + (s.text?.length ?? 0), 0);
-    const expectedSec = totalChars > 0 ? totalChars / QA_CHARS_PER_SEC : null;
+    /* srv-27 — expected audio length for the post-synthesis QA gate. A per-script
+       narration rate (~14 chars/s Latin, ~5 chars/s CJK — see expected-speech.ts,
+       shared with the per-segment QA, #5578); used only as a coarse band
+       (0.5×–2.5×) to flag truncated / runaway renders, so the exact constants
+       aren't load-bearing. */
+    const totalExpectedSec = sentences.reduce((sum, s) => sum + expectedSpeechSec(s.text ?? ''), 0);
+    const expectedSec = totalExpectedSec > 0 ? totalExpectedSec : null;
 
     /* Per-chapter no-progress watchdog (2026-06-02 the drowning bell ch52). A
        chapter-scoped controller chained to the job controller: a pause /

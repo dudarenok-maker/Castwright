@@ -22,14 +22,10 @@
 
 import { pcmDurationSec } from './pcm.js';
 import { configValue } from '../config/resolver.js';
+import { expectedSpeechSec } from './expected-speech.js';
 
 const BYTES_PER_SAMPLE = 2;
 const INT16_FULL_SCALE = 32768;
-
-/* Same heuristic the chapter-level duration check uses (generation.ts):
-   ~150 wpm at ~5.5 chars/word incl. spaces. Coarse on purpose — it only has to
-   separate a runaway / truncated render from a plausible one. */
-const QA_CHARS_PER_SEC = 14;
 
 export type SegmentQaStatus = 'ok' | 'suspect';
 
@@ -156,8 +152,10 @@ export function evaluateSegmentPcm(
     );
   }
 
-  const trimmedChars = text.trim().length;
-  const expectedSec = trimmedChars > 0 ? trimmedChars / QA_CHARS_PER_SEC : null;
+  /* Same per-script heuristic the chapter-level duration check uses
+     (expected-speech.ts) — a flat Latin rate flags every normal zh/ja take. */
+  const trimmed = text.trim();
+  const expectedSec = trimmed.length > 0 ? expectedSpeechSec(trimmed) : null;
   if (expectedSec != null && expectedSec > 0) {
     const ratio = durationSec / expectedSec;
     if (ratio < t.minDurationRatio) {
