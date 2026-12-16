@@ -492,6 +492,33 @@ keeps the approved behaviour; plan 302 is authoritative where they differ.
 - **Standalone books** pass `series: null` to the renderer; the
   `Standalones` sentinel is never printed.
 
+## Revisions after the third review (2026-12-16, Tasks 1 and 12)
+
+- **Font sources are pinned to commits.** The Noto files exist as single
+  downloads only as repository files, so the manifest points at a fixed
+  noto-cjk commit (tag `Serif2.003`), with the jsDelivr mirror of the same
+  path as a fallback. Lora comes from a pinned `cyrealtype/Lora-Cyrillic`
+  commit. About 36 MB in total.
+- **The release workflow checks the manifest** against the real files
+  before publishing (owner decision). PR CI still downloads nothing.
+- **A visible reason while fonts download** (owner decision). The details
+  screen says the Chinese or Japanese cover fonts are still downloading, with
+  a Try again button. A refusal re-triggers the download, at most every
+  5 minutes.
+- **Dash variants are folded** to dashes Lora has (owner decision); other
+  missing symbols still mean no designed cover.
+- **Latin runs in a Chinese or Japanese title use Lora** (owner decision).
+- **Rendering is checked on pixels.** A mirrored, mis-scaled or blank cover
+  now fails CI.
+- **The library is chosen on measured memory** (under 200 MB with all six
+  fonts loaded); fontkit measured far lower than opentype.js.
+- **Long words shrink before they split**, and the size steps end exactly
+  at 72 px.
+- **The download is safe across processes**, uses a stall timeout rather
+  than a total one, and never fails a Pinokio install or update.
+- The on-box row now also covers a Japanese cover, an offline start that
+  recovers, memory, and the Pinokio step.
+
 ## Follow-up ticket
 
 #5958 (fs-81) — AI-generated cover artwork, likely via the free Gemini path, as a

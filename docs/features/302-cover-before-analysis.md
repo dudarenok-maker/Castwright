@@ -6,7 +6,7 @@ owner: null
 
 # Cover before analysis Implementation Plan (#4013)
 
-> Status: draft. Design approved 2026-12-15; plan revised after two Premium adversarial reviews (assumption-checker on Fable, 2026-12-15 and 2026-12-16) and two owner decisions of 2026-12-16 (letters drawn as outlines; CJK fonts fetched by the server). See the spec's "Revisions after plan review" section.
+> Status: draft. Design approved 2026-12-15; plan revised after three Premium adversarial reviews (assumption-checker on Fable: 2026-12-15, 2026-12-16, and a third on Tasks 1 and 12 on 2026-12-16) and six owner decisions of 2026-12-16 (letters drawn as outlines; CJK fonts fetched by the server; the manifest checked by the release workflow; a visible reason while fonts download; dash variants folded; Latin runs in a CJK title drawn with Lora). See the spec's "Revisions after plan review" section.
 > Key files: `server/src/cover/designed.ts`, `server/src/cover/fonts.ts`, `server/src/cover/text-layout.ts`, `server/src/cover/font-install.ts`, `server/src/cover/gradient.ts`, `server/src/cover/designed-write.ts`, `server/src/cover/cover-url.ts`, `server/src/cover/limits.ts`, `server/src/cover/staging-previews.ts` (all new), `server/src/routes/import-cover.ts` (new), `server/src/parsers/epub-cover.ts` (new), `server/src/store/import-staging.ts`, `server/src/routes/import.ts`, `server/src/routes/cover.ts`, `server/src/cover/store.ts`, `server/src/cover/upload.ts`, `server/src/routes/book-state.ts`, `server/src/workspace/scan.ts`, `server/src/routes/library-sync-manifest.ts`, `server/src/index.ts`, `openapi.yaml`, `src/lib/api.ts`, `src/modals/cover-picker.tsx`, `src/views/confirm-metadata.tsx`, `src/views/analysing.tsx`, `apps/android/lib/src/data/cover_thumbnails.dart`
 > URL surface: the upload → details ("Confirm book details") → Analysing flow; the cover picker everywhere it opens
 > OpenAPI ops: `GET /api/import/{tempId}/cover/candidates`, `GET /api/import/{tempId}/cover/preview/{choiceKey}`, `GET /api/import/{tempId}/cover/designed-preview`, `POST /api/import/{tempId}/cover/upload`, `POST /api/books` (new `cover` field, `coverImageUrl` in the response), `POST /api/books/{bookId}/cover/designed`, `DELETE /api/books/{bookId}/cover` (now 200 + URL), `GET /api/books/{bookId}/cover/meta`
@@ -17,7 +17,7 @@ owner: null
 
 **Architecture:** Cover bytes are previewed and cached on the in-memory import staging entry. `POST /books` writes exactly the previewed bytes (or a designed cover rendered from the final fields) inside the existing creation span. `auto` keeps today's detached background fetch, which now ends in a designed render and never overwrites a cover that landed meanwhile. The designed cover is drawn without any system text engine: a JS font library reads the font file's bytes, our own line-breaker lays out the text, each glyph becomes an SVG path, and sharp only rasterises paths over a gradient. Fonts are read from buffers, so install paths never matter, and layout is pure JS, so it is identical on every OS. Lora is committed; the CJK fonts are downloaded by the server on start. Cover URLs carry `?v=<numeric version>`, so every change is a new URL in the browser and on the companion.
 
-**Tech Stack:** Node/Express + TypeScript server, `sharp` 0.35.6 (SVG rasterising and JPEG only), a font-parsing library (`fontkit` or `opentype.js`, both MIT; chosen in Task 1 Step 1), yauzl/epub2 for EPUB, React 18 + RTK frontend, Flutter companion, Vitest, Playwright, flutter test.
+**Tech Stack:** Node/Express + TypeScript server, `sharp` 0.35.6 (SVG rasterising and JPEG only), a font-parsing library (`fontkit` expected, `opentype.js` the alternative, both MIT; chosen by the measured gate in Task 1 Step 1), yauzl/epub2 for EPUB, React 18 + RTK frontend, Flutter companion, Vitest, Playwright, flutter test.
 
 **Spec:** [`docs/superpowers/specs/2026-12-15-cover-before-analysis-design.md`](../superpowers/specs/2026-12-15-cover-before-analysis-design.md). Read it, including its "Revisions after plan review" section, before any task.
 
@@ -48,9 +48,18 @@ owner: null
 ## Global Constraints
 
 - Fonts: Lora (OFL) Regular + SemiBold for Latin and Cyrillic, **committed** under `server/assets/fonts/`; Noto Serif SC and Noto Serif JP (OFL) Regular + SemiBold for `zh` and `ja`, **downloaded by the server, not bundled** (owner decisions 2026-12-16). Static TTF/OTF only, never woff2 or a collection. No runtime font CDN for the web app (#698) and no General Sans in an image. The CJK files' URLs, sizes and sha256s live in `server/assets/fonts/cjk-manifest.json`, the single source the downloader and the checks read.
-- Cover-fonts directory: `COVER_FONTS_DIR` if set; else, on a versioned install (detected through `server/src/upgrade/paths.ts`), `<installRoot>/models/fonts`; else (a checkout or Pinokio install) `~/.castwright/cover-fonts`, shared by every worktree on the box. The server creates it.
-- Text is drawn as glyph outlines from font **buffers**: no sharp `text` input, no Pango, no fontconfig, no system fonts, ever. A script whose fonts are missing or fail their sha256 refuses only its own renders (`DesignedCoverError('font')`); the others keep working.
-- Designed cover: **1600×1600 JPEG**, centred type block, two-stop gradient taken from the caller (never computed inside the renderer). The title shrinks from 140 px in 8 px steps to a 72 px floor to fit at most 4 lines; past that, the 4th line ends in `…`. Author and series are one line each, ending in `…` when too long. Nothing ever draws outside the 1280 px text box. The series line is language-neutral: `<series> · <position>` (or just `<series>`), with no "Book N of". A standalone book has `series: null` (the `Standalones` sentinel never reaches the renderer).
+- Font sources are pinned to commits, never a branch or a release page:
+  - Noto: `https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/SubsetOTF/{SC,JP}/NotoSerif{SC,JP}-{Regular,SemiBold}.otf` (noto-cjk tag `Serif2.003`; about 36 MB for the four files). Each manifest entry also lists the jsDelivr mirror of the same commit path, `https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/SubsetOTF/…`, tried when the primary fails. The sha256 protects both.
+  - Lora: the static TTFs from `cyrealtype/Lora-Cyrillic` `fonts/ttf/`, at a commit SHA recorded in the Task 1 commit body and in `NOTICE`.
+  - The manifest is proven against the real bytes by `font-install-cli --verify-manifest` (Task 12), run by the maintainer when the manifest changes and by `release.yml` before publish (owner decision 2026-12-16). PR CI still downloads nothing.
+- `NOTICE` lists Lora (committed) and the Noto subsets (committed fixtures); `server/.env.example` documents `COVER_FONTS_DIR`.
+- Cover-fonts directory: `COVER_FONTS_DIR` if set; else, on a versioned install, `<installRoot>/models/fonts`; else (a checkout or Pinokio install) `~/.castwright/cover-fonts`, shared by every worktree and every server process on the box, so all writes into it are safe across processes. A versioned install is detected through `server/src/upgrade/paths.ts` **and** the `.current-version` marker `launch.mjs:116-117` requires; a checkout that merely sits under a folder named `releases` is not one. The server creates the directory. The CLI loads `server/.env` from its own file location, not the working directory, so it and the server always resolve the same directory.
+- Text is drawn as glyph outlines from font **buffers**: no sharp `text` input, no Pango, no fontconfig, no system fonts, ever. A script whose fonts are missing or fail their sha256 refuses only its own renders (`DesignedCoverError('fonts-pending')`) and re-triggers the download, at most once per 5 minutes; the others keep working.
+- In a `zh` or `ja` title, runs of Latin or Cyrillic letters (with their punctuation and digits) are measured and drawn with Lora; everything else with the Noto font (owner decision 2026-12-16).
+- Measuring and drawing use the same shaped run (the library's layout with kerning and ligatures), never a per-character sum.
+- Text normalisation, in this order: strip C0/C1 controls, U+FFFC, U+FFFD and `\p{Default_Ignorable_Code_Point}`; NFC; fold dash variants to dashes Lora has (U+2010 and U+2011 → `-`, U+2012 → `–`, U+2015 → `—`; owner decision 2026-12-16); collapse whitespace; trim. Any other character the font lacks (e.g. `★`, `→`) still refuses with `DesignedCoverError('glyphs')`.
+- Memory: the server's resident memory with all six fonts cached and one cover rendered per script stays under 200 MB above a bare Node baseline.
+- Designed cover: **1600×1600 JPEG**, centred type block, two-stop gradient taken from the caller (never computed inside the renderer). The title size steps are `140, 132, …, 76, 72` (8 px steps, the last clamped to the 72 px floor). The title takes the largest size at which it fits in at most 4 lines **without splitting any word**; only at 72 px may a word wider than the line break by grapheme cluster; past that, the 4th line ends in `…`. Author and series are one line each, ending in `…` when too long. Nothing ever draws outside the 1280 px text box. The series line is language-neutral: `<series> · <position>` (or just `<series>`), with no "Book N of". A standalone book has `series: null` (the `Standalones` sentinel never reaches the renderer).
 - No network fetch and no render inside `withBookPathClaim`. Never call `updateStateAtDir`/`patchStateCover` inside the creation span.
 - New route errors go through `requestFailureMessage` / `requestFailureMessageFs`. No raw `(e as Error).message` in a 5xx body.
 - Type shapes come from `openapi.yaml`. Run `npm run openapi:types` after every edit to it, and never hand-write `src/lib/api-types.ts`.
@@ -66,7 +75,7 @@ owner: null
 ## Review Focus
 
 1. **A picked or embedded cover replaced after Confirm.** The detached `backgroundFetchCover` runs only for `auto`, and under its own `withBookOp` it writes nothing if `coverImage` is already set. Expected: the bytes the user saw are the bytes on disk a minute later. Tests in Task 6.
-2. **Install paths and long titles.** The app installed under a folder named in Cyrillic, CJK or with accents; a 250-character title; `Fish & Chips` or `<b>x</b>` in a title. Expected: a designed cover that renders, fits the canvas and shows the characters literally. Tests in Task 1.
+2. **Install paths and long titles.** The app installed under a folder named in Cyrillic, CJK or with accents; a 250-character title; `Fish & Chips` or `<b>x</b>` in a title. Expected: a designed cover that renders, fits the canvas and shows the characters literally, checked on the decoded pixels, not on the layout's own numbers (a mirrored, mis-scaled or blank cover must fail CI). Tests in Task 1.
 3. **A preview evicted (or never cached) before Confirm.** Expected: 409 `cover_preview_expired`; the client re-previews once and re-confirms; a second 409 sends `auto` with the inline note; the title is never renamed (the 409 is not a slug collision). A server restart is the existing 410 "import expired" path, unchanged. Tests in Tasks 6, 10 and the API client test.
 4. **Renaming a book with a designed cover.** Expected: the re-rendered cover lands in the **new** folder with the new title, the version changes in the same state write as the file, and the old folder is not recreated. Test in Task 8.
 5. **A title with no spaces, or a CJK title.** Expected: it wraps by character, stays inside the margins, and lays out identically on every OS (layout is pure JS). Tests in Task 1.
@@ -78,10 +87,11 @@ owner: null
 | File | Responsibility |
 |---|---|
 | `server/assets/fonts/` (new, committed) | `Lora-Regular.ttf`, `Lora-SemiBold.ttf`, `OFL.txt`, `cjk-manifest.json` |
-| cover-fonts directory (downloaded, never committed) | `NotoSerifSC-Regular.otf`, `NotoSerifSC-SemiBold.otf`, `NotoSerifJP-Regular.otf`, `NotoSerifJP-SemiBold.otf`, `OFL.txt` |
-| `server/src/cover/__fixtures__/fonts/` (new, committed) | Test-only Noto subsets covering exactly the test strings, plus `make-subsets.md` (the exact `pyftsubset` command, run once by a maintainer) |
+| cover-fonts directory (downloaded, never committed) | `NotoSerifSC-Regular.otf`, `NotoSerifSC-SemiBold.otf`, `NotoSerifJP-Regular.otf`, `NotoSerifJP-SemiBold.otf` |
+| `server/src/cover/__fixtures__/fonts/` (new, committed, never in the release zip) | Test-only Noto subsets covering exactly the test strings, `OFL.txt`, and `make-subsets.md` (the exact `pyftsubset` command, run once by a maintainer, with `--name-IDs='*'` so the licence name records survive) |
 | `server/src/cover/fonts.ts` (new) | Font directory resolution, per-script loading from buffers (cached), sha256 checks, glyph coverage |
-| `server/src/cover/font-install.ts` (new) | `ensureCoverFonts`: downloads missing CJK fonts on start; also a CLI entry |
+| `server/src/cover/font-install.ts` (new) | `ensureCoverFonts`: downloads missing CJK fonts on start and on a `fonts-pending` refusal |
+| `server/src/cover/font-install-cli.ts` (new) | The CLI: install (`--best-effort` for install scripts) and `--verify-manifest` |
 | `server/src/cover/text-layout.ts` (new) | Line breaking, shrink-to-fit and ellipsis, in pure JS over glyph advances |
 | `server/src/cover/gradient.ts` (new) | The single `deterministicGradient(seed)`; replaces the two private copies in `import.ts:61` and `scan.ts:692` |
 | `server/src/cover/designed.ts` (new) | `renderDesignedCover` (SVG of glyph paths → sharp → JPEG), `composeSeriesLine` |
@@ -99,41 +109,49 @@ owner: null
 **Files:**
 - Create: `server/assets/fonts/{Lora-Regular.ttf,Lora-SemiBold.ttf,OFL.txt,cjk-manifest.json}`, `server/src/cover/__fixtures__/fonts/*` (Noto SC/JP subsets for the test strings, plus `make-subsets.md`), `server/src/cover/fonts.ts`, `server/src/cover/text-layout.ts`, `server/src/cover/gradient.ts`, `server/src/cover/designed.ts`
 - Test: `server/src/cover/designed.test.ts`, `fonts.test.ts`, `text-layout.test.ts`, `gradient.test.ts`
-- Modify: `server/package.json` and its lockfile (the chosen font library as a dependency); `server/src/routes/import.ts:61` and `server/src/workspace/scan.ts:692` (import `deterministicGradient` from `cover/gradient.ts`; first confirm the two copies are identical; if not, keep `scan.ts`'s and say so in the commit body); `scripts/build-release-zip.mjs` (include `server/assets/**`); `scripts/tests/release-manifest.test.mjs` (Lora and `cjk-manifest.json` are in the zip list; no `.otf` and nothing under `__fixtures__/fonts` is)
+- Modify: `server/package.json` and its lockfile (the chosen font library, pinned to an exact version); `NOTICE` (Lora entry with its source commit; Noto subsets as test fixtures); `server/.env.example` (`COVER_FONTS_DIR`); `server/src/test-setup.ts` (set `COVER_FONTS_DIR` to a per-run temp dir, as it already does for `USER_SETTINGS_FILE`, so no server test reads the real `~/.castwright/cover-fonts`); `server/src/routes/import.ts:61` and `server/src/workspace/scan.ts:692` (import `deterministicGradient` from `cover/gradient.ts`; first confirm the two copies are identical; if not, keep `scan.ts`'s and say so in the commit body); `scripts/build-release-zip.mjs` (include `server/assets/**`; exclude `server/src/cover/__fixtures__/fonts/**`, which the existing `'server/src/**'` include would otherwise ship); `scripts/tests/release-manifest.test.mjs` (Lora and `cjk-manifest.json` are in the zip list; no `.otf` and nothing under `__fixtures__/fonts` is)
 
 **Interfaces:**
 - Produces:
   - `type CoverScript = 'latin' | 'cjk-sc' | 'cjk-jp'`; `scriptForLanguage(language: string | null): CoverScript` (`zh*` → `cjk-sc`, `ja` → `cjk-jp`, else `latin`)
-  - `coverFontsDir(): string` (per Global Constraints); `setFontSourcesForTest(map)` test seam
-  - `loadScriptFonts(script): Promise<{ regular: Font; semibold: Font }>`: reads each file with `fs.readFile`, checks its sha256 (Lora against constants in `fonts.ts`, Noto against `cjk-manifest.json`), parses from the buffer and caches per script. Missing or mismatched → `DesignedCoverError('font')` for that script only, and nothing is cached, so fonts downloaded after start are picked up without a restart.
-  - `normaliseCoverText(s: string): string`: NFC, strips `\p{Default_Ignorable_Code_Point}`, collapses whitespace, trims. What is checked is what is drawn.
-  - `missingGlyphs(font: Font, text: string): string[]`
-  - `layoutLines(font, text, sizePx, maxWidth, maxLines): { lines: string[]; truncated: boolean }`: greedy. Breaks at spaces, and between any two CJK ideographs or kana (no line may start with `、。，．・：；？！）」』】〉》` or end with `（「『【〈《`). A word wider than `maxWidth` breaks by character. Kerning comes from the font when the library exposes it.
-  - `fitTitle(font, text): { sizePx: number; lines: string[] }` (140 → 72 px in 8 px steps, at most 4 lines, then `…`)
-  - `class DesignedCoverError extends Error { kind: 'font' | 'glyphs' }`
+  - `coverFontsDir(): string` (per Global Constraints); `setFontSourcesForTest(map)` test seam; `setFontsPendingHandler(fn: (script: CoverScript) => void)`, registered by `server/src/index.ts` with the rate-limited `ensureCoverFonts` (Task 12), so `fonts.ts` never imports `font-install.ts`
+  - `loadScriptFonts(script): Promise<{ regular: Font; semibold: Font }>`: reads each file with `fs.readFile`, checks its sha256 (Lora against constants in `fonts.ts`, Noto against `cjk-manifest.json`), parses from the buffer and caches per script. A missing or mismatched CJK file → `DesignedCoverError('fonts-pending')` for that script only and a call to the pending handler; a Lora or parse failure → `DesignedCoverError('font')`. Nothing is cached on failure, so fonts downloaded after start are picked up without a restart.
+  - `normaliseCoverText(s: string): string`, in the Global Constraints order (strip, then NFC, then fold dashes, then whitespace). What is checked is what is drawn.
+  - `missingGlyphs(fonts: ScriptFonts, text: string): string[]` (a character is covered by the font its run is drawn with)
+  - `layoutLines(fonts, text, sizePx, maxWidth, maxLines, opts: { splitWords: boolean }): { lines: string[]; truncated: boolean; splitWord: boolean }`: greedy over grapheme clusters (`Intl.Segmenter`). Breaks at spaces, and between any two CJK ideographs or kana. No line may start with `、。，．・：；？！）」』】〉》〕］｝”’…—`, and none may end with `（「『【〈《〔［｛“‘`. With `splitWords: false` a word wider than `maxWidth` is reported, not split. Widths come from the shaped run (kerning and ligatures).
+  - `fitTitle(fonts, text): { sizePx: number; lines: string[] }`: sizes `140, 132, …, 76, 72`; the largest size that fits in at most 4 lines with no split word; else 72 px with words split by grapheme cluster; then `…`.
+  - `class DesignedCoverError extends Error { kind: 'fonts-pending' | 'font' | 'glyphs'; script: CoverScript }`
   - `composeSeriesLine(series: string | null, position: number | null): string | null`
   - `deterministicGradient(seed: string): [string, string]`
-  - `renderDesignedCover(input: { title: string; author: string | null; series: string | null; seriesPosition: number | null; language: string | null; gradient: [string, string] }): Promise<Buffer>`, a JPEG. Any failure that is not already a `DesignedCoverError` is wrapped as `DesignedCoverError('font')`, with the cause logged, so every caller handles one class.
+  - `renderDesignedCover(input: { title: string; author: string | null; series: string | null; seriesPosition: number | null; language: string | null; gradient: [string, string] }): Promise<Buffer>`, a JPEG. Any failure that is not already a `DesignedCoverError` is wrapped as `DesignedCoverError('font')`, with the cause logged, so every caller handles one class. A test-only option `flatBackground: string` replaces the gradient with one colour, for the pixel tests.
 
-- [ ] **Step 1: Choose the library.** Measure `fontkit` and `opentype.js` on `NotoSerifSC-SemiBold.otf` (download it locally from the manifest URL): parse time, resident memory after parse, and correct outlines for `煤落委托书` and `The Coalfall Commission` (CFF and TrueType). Pick one that parses the CJK file in under 3 s and 300 MB, preferring the smaller dependency tree; it must pass `npm run audit:server`. Record the numbers in the commit body. If neither qualifies, **stop and report to the controller.**
-- [ ] **Step 2: Commit Lora, the manifest and the subsets.** The Lora static TTFs, and the Noto upstream URLs, versions and sha256s, come from the Google Fonts and notofonts GitHub releases. Build the subsets with the command in `make-subsets.md`; they cover exactly the CJK test strings below.
+- [ ] **Step 1: Choose the library.** Download the four Noto files from the pinned URLs in Global Constraints and the two Lora TTFs into a scratch dir. For each library, in a fresh `node` process, measure: parse time per file; process RSS before loading anything, and after all six fonts are loaded and one cover is laid out per script; and correct outlines, judged by the Step 3 pixel tests run against the real fonts. **Gate:** every file parses in under 3 s, the RSS increase stays under 200 MB, the pixel tests pass, and `npm run audit:server` is clean. Pin the passing library to an exact version. The third review measured fontkit 3.1.1 at +77 MB with all six fonts (opentype.js 2.0.2: +633 MB), so fontkit is expected to win. Record the numbers in the commit body. If neither passes, **stop and report to the controller.**
+- [ ] **Step 2: Commit Lora, the manifest and the subsets.** Lora's two static TTFs come from the pinned `cyrealtype/Lora-Cyrillic` commit; the manifest's URLs, mirror URLs, sizes and sha256s are measured from the files downloaded in Step 1. Build the subsets with the command in `make-subsets.md` (it keeps all name records); they cover exactly the CJK test strings below. Add `OFL.txt` beside both the committed fonts and the subsets, and the `NOTICE` entries.
 - [ ] **Step 3: Write the failing tests**
   - `renders a 1600x1600 JPEG`: `sharp(buf).metadata()` → `{ format: 'jpeg', width: 1600, height: 1600 }`.
   - `fonts load from any path`: copy the font files to `<tmp>/cover fonts ünï Шрифты 字体/` and render, on every OS (on Windows this is the round-2 failure case). Uses `setFontSourcesForTest` and a fresh module (`vi.resetModules()`), so no earlier load can mask it.
-  - `missing font refuses only its script`: CJK sources pointed at an empty dir → `zh` throws `kind: 'font'`, `en` still renders.
-  - `wrong hash refuses`: a copied-then-modified TTF → `kind: 'font'`.
-  - `a woff2 refuses` (`public/fonts/lora-400.woff2`) → `kind: 'font'`.
+  - `missing font refuses only its script`: CJK sources pointed at an empty dir → `zh` throws `kind: 'fonts-pending'` and calls the pending handler once, `en` still renders.
+  - `wrong hash refuses`: a copied-then-modified CJK file → `kind: 'fonts-pending'`; a modified Lora → `kind: 'font'`.
   - `fonts arriving later are picked up`: an empty dir refuses; after the files are copied in, the next render succeeds.
-  - `characters render literally`: `Fish & Chips`, `A < B`, `<b>x</b>` and `"Q" & 'A'` render, and the SVG handed to sharp contains no `<text` element.
+  - `characters render literally`: `Fish & Chips`, `A < B`, `<b>x</b>` and `"Q" & 'A'` render; the SVG handed to sharp contains no `<text` element; the layout's `lines.join('')` (spaces aside) equals the normalised input; and the SVG's `<path` count equals the number of non-space glyphs drawn.
+  - Pixel oracle (render with `flatBackground`, decode with `sharp(...).raw()`, count pixels that differ from the background by more than a threshold):
+    - `ink lies inside the text box and is centred`: for the six fixture titles and the 250-character title, the ink bounding box lies within the 1280 px box, and its vertical centre is within 24 px of the canvas centre.
+    - `ink amount is plausible`: the ink count for each fixture title lies within ±15% of a value recorded in the inline snapshot; a blank render (0) and a doubled render both fail.
+    - `glyphs are upright`: a cover whose title is `L` alone has its ink mass in the lower-left quadrant of its own bounding box (a font drawn y-up without the flip fails).
+  - Normalisation: `e` + U+0301 normalises to `é`; `Well‑Known` (U+2011) folds to `-` and renders; a title with `★` → `kind: 'glyphs'`; a C0 control and U+FFFD are stripped.
   - `glyph check refuses a Greek title on an en book` (`'Ἰλιάς'`), and `a Greek author on a Latin title` → `kind: 'glyphs'`. `'Tit​le­'` renders.
   - `zh uses Noto SC; ja uses Noto JP` (with the committed subsets).
+  - `Latin runs in a CJK title use Lora`: for `煤落委托书 O’Brien`, the width of the `O’Brien` run equals Lora's shaped advance at that size, not Noto SC's (whose `’` is a full em).
   - text-layout:
     - `long unbroken word breaks by character within maxWidth`
     - `CJK breaks between ideographs and never starts a line with 。`
     - `a 250-character title fits in 4 lines at ≥72 px with a trailing …`
     - `a short title stays at 140 px`
+    - `the size steps end at 72` (`…, 80, 76, 72`)
+    - `long words shrink instead of splitting`: `Kriminalgeschichten` lays out whole on one line (at 124 px or smaller), and `Достопримечательности` whole (at 100 px or smaller)
+    - `kinsoku`: no line starts with `”`, `’`, `…` or `—`, and none ends with `“` or `‘`
+    - `ligatures are measured as drawn`: the measured width of `office` in Lora equals the width of its drawn paths' advances
     - `author longer than one line ends in …`
-  - `nothing draws outside the text box`: for a 250-character title, every glyph's bounding box lies within the 1280 px box (computed from the layout, not from pixels).
   - `layout is deterministic`: the same input gives the same lines and sizes twice, and matches a committed inline snapshot for the six fixture titles `["The Coalfall Commission", "Угольная комиссия", "煤落委托书", "石炭落ちの依頼", "Supercalifragilisticexpialidociouslyunbreakable", "A Very Long Title That Certainly Needs To Wrap Onto Several Lines Of Text"]`.
   - `series line is language-neutral`: `composeSeriesLine('The Kettle Saga', 2)` → `'The Kettle Saga · 2'`; `(null, 2)` → `null`; `('X', null)` → `'X'`.
   - `empty author renders`.
@@ -141,7 +159,7 @@ owner: null
   - `deterministicGradient` is stable for one seed, and matches the value both old copies produced for a fixed seed.
 - [ ] **Step 4: Run** `cd server && npx vitest run src/cover/`. Expected: FAIL (modules not found).
 - [ ] **Step 5: Implement.** The SVG is a `linearGradient` background plus one `<path d=…>` per glyph, and nothing else. Fill colours are the existing tokens' hex values, named in a comment. sharp rasterises it and encodes the JPEG (quality 88).
-- [ ] **Step 6: Run** the same command. Then stage the new files and run the release-manifest test (it reads tracked and staged files) and `npm run audit:server`. Expected: PASS.
+- [ ] **Step 6: Run** the same command. Then stage the new files and run the release-manifest test (it reads tracked and staged files) and `npm run audit:server`. Expected: PASS. Also run the pixel tests once against the real downloaded fonts (`setFontSourcesForTest` pointed at the Step 1 scratch dir) and record the result in the commit body; CI only ever sees the subsets.
 - [ ] **Step 7: Commit** `feat(server): designed cover renderer drawing glyph outlines (#4013)`.
 - [ ] **Step 8: Cross-OS smoke.** Push and open the draft PR (`verify.yml` runs ubuntu and its Windows job). Then run `gh workflow run cross-os.yml --ref <branch>` for macOS and Windows.
   - **Pass:** the `src/cover/` tests are green on all three. Pixel identity is not required.
@@ -222,13 +240,13 @@ owner: null
   - `getPreview(entry, key): Buffer | undefined` (marks it used), `putPreview(entry, key, bytes): void` (cap and LRU eviction), `mergeCandidates(entry, list): void` (merge by id, cap 48, oldest out)
   - `GET /api/import/:tempId/cover/candidates?title=&author=` → `{ candidates: CoverCandidate[] }`, embedded first as `{ id: 'embedded', source: 'epub', coverUrl: '/api/import/<tempId>/cover/preview/embedded' }`. Results are merged into the entry's candidate map, not replacing it.
   - `GET /api/import/:tempId/cover/preview/:choiceKey` → `image/jpeg`, `Cache-Control: no-store`. A candidate is downloaded only from the server-stored URL and cached; an unknown id is 404.
-  - `GET /api/import/:tempId/cover/designed-preview?title=&author=&series=&seriesPosition=&language=` → `image/jpeg`, `no-store`, rendered with `gradient = deterministicGradient(tempId)`; never cached. Standalone arrives as `isStandalone=1` and becomes `series: null` through `designedInputFromFields` (introduced here, reused by Task 6). `DesignedCoverError` → 422 `{ error: 'designed_unavailable', code: 'designed_unavailable' }`.
+  - `GET /api/import/:tempId/cover/designed-preview?title=&author=&series=&seriesPosition=&language=` → `image/jpeg`, `no-store`, rendered with `gradient = deterministicGradient(tempId)`; never cached. Standalone arrives as `isStandalone=1` and becomes `series: null` through `designedInputFromFields` (introduced here, reused by Task 6). `DesignedCoverError` → 422: `kind: 'fonts-pending'` → `{ error: 'cover_fonts_pending', code: 'cover_fonts_pending', script: 'cjk-sc' | 'cjk-jp' }`; any other kind → `{ error: 'designed_unavailable', code: 'designed_unavailable' }`.
   - `POST /api/import/:tempId/cover/upload` (multipart) → `{ choiceKey: 'upload' }`.
   - Unknown or expired `tempId` → **410** with the `POST /books` body plus `code: 'staging_expired'` on all four.
   - Candidate searches are cached on the entry per normalised `(title, author)`, so a debounced edit back to an earlier value does not re-query the three providers.
   - Client: `findStagedCoverCandidates`, `stagedCoverPreviewUrl(tempId, key)`, `stagedDesignedPreviewUrl(tempId, fields)`, `uploadStagedCover`.
 
-- [ ] **Step 1: Failing tests:** cap and LRU (a 9th candidate evicts the least recently used, never `embedded`/`upload`; a re-read refreshes recency); a candidate from an earlier search stays previewable after a later search; never fetches a URL not stored by the candidates call (spy on `fetchCoverJpeg`); a second preview does not re-download; `no-store`; designed preview renders `Fish & Chips`; designed preview with `isStandalone=1` and `series=Standalones` draws no series line (spy on the renderer input); designed failure → 422; upload oversize → 413 through `uploadErrorStatus` (and the per-book route still answers 413); expired tempId → 410 on each route; a 5xx body never contains a path.
+- [ ] **Step 1: Failing tests:** cap and LRU (a 9th candidate evicts the least recently used, never `embedded`/`upload`; a re-read refreshes recency); a candidate from an earlier search stays previewable after a later search; never fetches a URL not stored by the candidates call (spy on `fetchCoverJpeg`); a second preview does not re-download; `no-store`; designed preview renders `Fish & Chips`; designed preview with `isStandalone=1` and `series=Standalones` draws no series line (spy on the renderer input); designed failure → 422 `designed_unavailable`, and a missing CJK font → 422 `cover_fonts_pending` with its `script`; upload oversize → 413 through `uploadErrorStatus` (and the per-book route still answers 413); expired tempId → 410 on each route; a 5xx body never contains a path.
 - [ ] **Step 2: Run** `cd server && npx vitest run src/cover/staging-previews.test.ts src/routes/import-cover.test.ts src/routes/cover.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement**, then `npm run openapi:types`.
 - [ ] **Step 4: Run** the tests, `npm run typecheck`, `npx vitest run src/workspace/raw-error-body.guard.test.ts` and `npm test`. Expected: PASS.
@@ -341,10 +359,10 @@ owner: null
   - Explicit-pick stickiness: after `pick`, field edits never change a `preview` choice. A picked `designed` choice re-fetches its preview (debounced 600 ms) on field edits, and Confirm sends `{ kind: 'designed' }`, so the server renders the final fields.
   - With no explicit pick and no embedded cover: show the designed preview as a placeholder; start the candidate search (debounced 600 ms on title/author edits). When the first candidate's preview loads (`<img onLoad>`), it becomes the default.
   - While searching with no default, `confirmCover` is `{ kind: 'auto' }`.
-- If the designed preview answers 422 (no fonts for this script yet, or missing glyphs) or fails to load, the placeholder is the book's gradient with the line `No cover yet`, and Confirm sends `auto` unless something else was picked. A 410 goes through the existing import-expired handling.
+- If the designed preview answers 422 `designed_unavailable` or fails to load, the placeholder is the book's gradient with the line `No cover yet`, and Confirm sends `auto` unless something else was picked. If it answers 422 `cover_fonts_pending`, the line reads `Chinese cover fonts are still downloading. Try again in a minute.` (`Japanese …` for `cjk-jp`), with a `Try again` button that re-requests the designed preview; Confirm still sends `auto` unless something else was picked. A 410 goes through the existing import-expired handling. (Owner decision 2026-12-16: say why.)
 - Copy (exact): provenance lines `From your EPUB`, `Found on OpenLibrary` / `Found on Apple Books` / `Found on Google Books`, `Designed cover`, `Your upload`, `Still looking…`. The button reads `Change`. The 409 fallback note reads: `That cover expired before you confirmed, so we'll find one for you after import.`
 
-- [ ] **Step 1: Failing tests:** embedded is the default when present; designed placeholder then swap-in when the first candidate loads; explicit preview pick survives title edits; picked designed re-previews on title edits and confirms as `designed`; confirm while searching sends `auto`; `CoverPreviewExpiredError` re-previews once and re-confirms, a second one sends `auto` and shows the note, and the title is never changed (Review Focus 3, client half); the optimistic library card uses the response `coverImageUrl`; a 422 designed preview shows `No cover yet` and confirms `auto`; phone tile above the fields, `sm:` to the left (class assertion).
+- [ ] **Step 1: Failing tests:** embedded is the default when present; designed placeholder then swap-in when the first candidate loads; explicit preview pick survives title edits; picked designed re-previews on title edits and confirms as `designed`; confirm while searching sends `auto`; `CoverPreviewExpiredError` re-previews once and re-confirms, a second one sends `auto` and shows the note, and the title is never changed (Review Focus 3, client half); the optimistic library card uses the response `coverImageUrl`; a 422 `designed_unavailable` shows `No cover yet` and confirms `auto`; a 422 `cover_fonts_pending` shows the downloading line for its script, and `Try again` re-requests the preview, which then shows; phone tile above the fields, `sm:` to the left (class assertion).
 - [ ] **Step 2: Run** `npx vitest run src/components/confirm-cover-tile.test.tsx src/views/confirm-metadata.test.tsx`. Expected: FAIL.
 - [ ] **Step 3: Implement**, following the sketch in spec §7.
 - [ ] **Step 4: Run** `npm test` and `npm run typecheck`. Expected: PASS.
@@ -369,34 +387,41 @@ owner: null
 ### Task 12: The server downloads the CJK cover fonts
 
 **Files:**
-- Create: `server/src/cover/font-install.ts`, `font-install.test.ts`, `server/src/cover/font-install-cli.ts`
+- Create: `server/src/cover/font-install.ts`, `font-install.test.ts`, `server/src/cover/font-install-cli.ts`, `font-install-cli.test.ts`
 - Modify:
-  - `server/src/index.ts`: start `ensureCoverFonts()` in the background after listen; it is never awaited and never throws.
-  - `server/package.json`: `"fonts:cover": "tsx src/cover/font-install-cli.ts"`.
-  - `pinokio-scripts/install.js` and `update.js`: after the build, run `node server/dist/cover/font-install-cli.js`, so the first launch already has the fonts. Update their tests (`npm run test:pinokio`).
-  - `INSTALL.md`: one line under each OS saying the server downloads about 45 MB of Chinese and Japanese cover fonts on first start, and that `npm --prefix server run fonts:cover` does it ahead of time.
+  - `server/src/index.ts`: start `ensureCoverFonts()` in the background after listen; it is never awaited and never throws. Register `setFontsPendingHandler` with a wrapper that calls it at most once per 5 minutes.
+  - `server/package.json`: `"fonts:cover": "node dist/cover/font-install-cli.js"` (the built file, which ships; `tsx` is a devDependency and absent from a release).
+  - `pinokio-scripts/install.js` and `update.js`: after the build, run `node dist/cover/font-install-cli.js --best-effort` with `server/` as the working directory, so the first launch already has the fonts and a failed download never fails an install or update (same rule as `setup-lan-certs.mjs:168-172`). Update their tests (`npm run test:pinokio`).
+  - `.github/workflows/release.yml`: before publish, after the build, run `node server/dist/cover/font-install-cli.js --verify-manifest`; a failure blocks the release (owner decision 2026-12-16).
+  - `INSTALL.md`: one line under each OS saying the server downloads about 36 MB of Chinese and Japanese cover fonts on first start, and that `npm --prefix server run fonts:cover` (after a build) does it ahead of time.
 
 **Interfaces:**
 - Produces: `ensureCoverFonts(opts?: { dir?: string; fetchImpl?: typeof fetch; manifest?: CjkManifest }): Promise<{ installed: string[]; skipped: string[]; failed: string[] }>`. For each manifest entry:
   - skip it if the file exists with the right sha256;
-  - otherwise download it (60 s timeout per file, one attempt per start), stream to `<file>.part`, verify size and sha256, and rename into place;
-  - delete a bad download.
-  - Concurrent calls share one in-flight promise, and it logs one line per outcome. It sends nothing but the GET.
-- The CLI prints the outcome and exits non-zero if any file failed.
+  - otherwise download it from the primary URL, then the mirror, each with a 30 s **stall** timeout (no bytes for 30 s aborts; a slow but moving download is never cut off), streaming to a unique `<file>.<pid>.<random>.part`; verify size and sha256 and rename into place;
+  - delete its own bad or aborted `.part`, never another's; if the rename fails, re-check the final file's sha256 and report `skipped` when another process already installed it.
+  - Concurrent calls in one process share one in-flight promise, and it logs one line per outcome. It sends nothing but the GET.
+- The CLI prints the outcome. It exits non-zero if any file failed, except with `--best-effort`, which always exits 0 and prints a warning. `--verify-manifest` downloads every entry from its primary URL into a temp dir, checks size and sha256, loads each with `loadScriptFonts` and renders one `zh` and one `ja` cover, and exits non-zero on any mismatch; it never touches the cover-fonts directory.
 - No change to `launch.mjs`, `setup-versioned-install.mjs` or `upgrade/apply.ts`. The stable launcher is never replaced and the previous release runs the upgrade, so the new release's own server fetching on its first start is what makes upgrades work.
 
 - [ ] **Step 1: Failing tests.** `font-install.test.ts` uses a local `http.createServer` serving fixture bytes, never the network:
   - downloads into an empty dir and verifies;
   - skips files that are already correct (zero requests);
   - a sha256 mismatch deletes the `.part` and reports `failed`;
-  - a timeout reports `failed` and leaves no partial file;
-  - two concurrent calls make one request per file;
-  - `coverFontsDir()` picks `COVER_FONTS_DIR`, then `<installRoot>/models/fonts` on a versioned layout (fixture dirs), then `~/.castwright/cover-fonts` (with home injected, never the real one);
+  - a stalled response (headers, then no bytes) reports `failed` after the stall timeout and leaves no partial file, while a slow response that keeps sending bytes past 30 s total succeeds (fake timers or a short injected timeout);
+  - the primary answering 404 falls back to the mirror;
+  - two concurrent calls in one process make one request per file;
+  - **two processes**: two child processes run the CLI against the same dir and the same local server at once; both exit 0 and the final files are correct;
+  - a `fonts-pending` refusal triggers a download, and a second refusal within 5 minutes does not;
+  - `coverFontsDir()` picks `COVER_FONTS_DIR`, then `<installRoot>/models/fonts` on a versioned layout with `.current-version` (fixture dirs), then `~/.castwright/cover-fonts` (with home injected, never the real one); a checkout under a folder named `releases` but without the marker gets the home dir;
+  - the CLI run from the repo root picks up `COVER_FONTS_DIR` from `server/.env`;
+  - `--best-effort` exits 0 when every download fails, and without it the exit is non-zero;
+  - `--verify-manifest` against the local server passes for correct bytes and fails for a wrong sha256;
   - after a successful install, a `zh` render succeeds without a restart (this ties to Task 1's "fonts arriving later" path).
-  - Pinokio tests: the step is present in install and update, after the build.
-- [ ] **Step 2: Run** `cd server && npx vitest run src/cover/font-install.test.ts` and `npm run test:pinokio`. Expected: FAIL.
+  - Pinokio tests: the step is present in install and update, after the build, with `--best-effort`.
+- [ ] **Step 2: Run** `cd server && npx vitest run src/cover/font-install.test.ts src/cover/font-install-cli.test.ts` and `npm run test:pinokio`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the tests, `npm run typecheck` and the release-manifest test. INSTALL.md now names `fonts:cover`, so the CLI must ship; confirm the zip list already covers `server/src/cover/**` or `server/dist/cover/**`. Expected: PASS.
+- [ ] **Step 4: Run** the tests, `npm run typecheck` and the release-manifest test. INSTALL.md now names `fonts:cover`, so the CLI must ship; confirm the zip list covers `server/dist/cover/**`. Then run `npm --prefix server run build` and `node server/dist/cover/font-install-cli.js --verify-manifest` once against the real network and paste its output in the commit body. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(server): download the CJK cover fonts on start (#4013)`.
 
 ### Task 13: E2E, release notes and ship bookkeeping
@@ -436,7 +461,13 @@ On a dev box with the real server (`npm run dev`):
 
 ## On-box acceptance
 
-One row owed, added by Task 13: **designed covers on real installs.** Prerequisites: a Windows machine (or VM) with network, and a versioned install whose path contains non-ASCII characters (e.g. a user profile folder named `Тест`). Observe: (1) after an in-app upgrade into this release, `<install>/models/fonts/` holds the four Noto files within a few minutes of the first start, and their sha256s match `cjk-manifest.json`; (2) importing `server/src/__fixtures__/the-coalfall-commission.zh.md` with cover search finding nothing shows a designed cover in Chinese type on the details screen; (3) an English book's designed cover renders on the same install. Everything else is proven in CI: layout is pure JS and the cover tests run on ubuntu, macOS and Windows; the companion change has `flutter test`.
+One row owed, added by Task 13: **designed covers on real installs.** Prerequisites: a Windows machine (or VM) with network, a versioned install whose path contains non-ASCII characters (e.g. a user profile folder named `Тест`), and a Pinokio install on any box. Observe:
+
+1. After an in-app upgrade into this release, `<install>/models/fonts/` holds the four Noto files within a few minutes of the first start, and their sha256s match `cjk-manifest.json`.
+2. Importing `server/src/__fixtures__/the-coalfall-commission.zh.md` with cover search finding nothing shows a designed cover in Chinese type on the details screen; a `ja` import shows one in Japanese type; an English book's designed cover renders on the same install.
+3. With the fonts directory emptied and the network blocked, start the server and import the `zh` fixture: the tile says the Chinese cover fonts are still downloading. Unblock the network and press `Try again` after the 5-minute window: the Chinese designed cover appears without a restart.
+4. After rendering `en`, `zh` and `ja` covers, the server's resident memory is within 200 MB of what it was before the first render (Task Manager or `Get-Process`).
+5. A Pinokio install and a Pinokio update both run the font step; with the network blocked, both still complete. Everything else is proven in CI: layout is pure JS and the cover tests run on ubuntu, macOS and Windows; the companion change has `flutter test`.
 
 ## Ship notes
 
