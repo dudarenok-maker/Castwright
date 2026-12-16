@@ -321,7 +321,7 @@ function DriftBookSection({
 
   return (
     <section className="space-y-4">
-      <header className="flex items-center gap-3 pb-2 border-b border-ink/10">
+      <div className="flex items-center gap-3 pb-2 border-b border-ink/10">
         <span className="text-[10px] uppercase tracking-widest text-ink/45 font-semibold">
           Book
         </span>
@@ -329,7 +329,7 @@ function DriftBookSection({
           {view.bookTitle}
         </h4>
         <span className="text-xs text-ink/50 tabular-nums">{totalChapters} flagged</span>
-      </header>
+      </div>
 
       {severityOrder.map((sev) => {
         const items = bySeverity[sev];

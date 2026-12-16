@@ -426,7 +426,7 @@ export function ExportAudiobookModal({
           className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden flex flex-col max-h-[calc(100dvh-3rem)]"
           data-testid="export-audiobook-modal"
         >
-          <header className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 shrink-0">
+          <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 shrink-0">
             <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-peach/15 text-magenta">
               <IconDownload className="w-4 h-4" />
             </span>
@@ -445,7 +445,7 @@ export function ExportAudiobookModal({
             >
               <IconClose className="w-4 h-4" />
             </button>
-          </header>
+          </div>
 
           {/* #5971 — the body scrolls, header and footer stay put, so a short
               phone can always reach the footer's buttons. */}
@@ -581,7 +581,7 @@ export function ExportAudiobookModal({
             </div>
           )}
 
-          <footer className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+          <div className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
             <p className="text-xs text-ink/55">
               {tileHint
                 ? tileHint.footerNote
@@ -649,7 +649,7 @@ export function ExportAudiobookModal({
                 </button>
               )}
             </div>
-          </footer>
+          </div>
         </div>
       </div>
     </>

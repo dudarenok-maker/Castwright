@@ -399,7 +399,7 @@ function SidePanel({
       aria-label={`Side ${side.toUpperCase()}: ${character.name}`}
       className="bg-white rounded-2xl border border-ink/10 p-5 space-y-4"
     >
-      <header className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-3 min-w-0">
         <Avatar name={character.name} color={character.color as CharColor} size={40} />
         <div className="min-w-0">
           <p className="font-bold text-ink truncate">{character.name}</p>
@@ -408,7 +408,7 @@ function SidePanel({
         <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/40">
           Side {side.toUpperCase()}
         </span>
-      </header>
+      </div>
 
       {propagatesAcrossSeries && (
         <p

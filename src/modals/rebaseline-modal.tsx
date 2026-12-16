@@ -639,7 +639,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         className="fixed inset-0 z-50 grid place-items-center p-0 sm:p-6 pointer-events-none"
       >
         <div className="bg-white w-full h-full sm:h-auto sm:rounded-3xl shadow-float sm:max-w-2xl pointer-events-auto fade-in overflow-hidden sm:max-h-[90vh] flex flex-col">
-          <header className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
+          <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-10 h-10 rounded-full bg-magenta/10 grid place-items-center text-magenta shrink-0">
               <IconSparkle className="w-5 h-5" />
             </span>
@@ -658,7 +658,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             >
               <IconClose className="w-4 h-4" />
             </button>
-          </header>
+          </div>
 
           <div className="p-6 overflow-y-auto scrollbar-thin flex-1">
             {loadingCast ? (
@@ -705,7 +705,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             )}
           </div>
 
-          <footer className="px-6 py-4 border-t border-ink/10 flex items-center gap-3 flex-wrap">
+          <div className="px-6 py-4 border-t border-ink/10 flex items-center gap-3 flex-wrap">
             {status === 'setup' && (
               <>
                 <span className="text-xs text-ink/55">
@@ -781,7 +781,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 </button>
               </>
             )}
-          </footer>
+          </div>
         </div>
       </div>
       {designGuardModal}
