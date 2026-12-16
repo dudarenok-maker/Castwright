@@ -64,6 +64,11 @@ vi.mock('./book-state-update.js', async (importOriginal) => {
   };
 });
 
+/* #5988: every case is a run of fsynced renames over a seeded book; on a
+   contended box they measure 12-15 s against the 15 s default (the siblings
+   chapter-take.accept/drop already carry the same raise). */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 let workspaceRoot: string;
 let take: typeof import('./chapter-take.js');
 let lock: typeof import('./book-op-lock.js');
