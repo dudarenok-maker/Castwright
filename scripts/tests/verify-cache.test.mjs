@@ -4,6 +4,7 @@
 // sibling verify-cache.*.test.mjs files (split by topic, #3701, so node:test
 // runs them in parallel).
 
+import { SCAN_GLOBS } from '../lib/rm-retries-scan.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -748,11 +749,18 @@ test('stepTouchedByDiff: a test/spec diff in any scanned tree is in scope for ch
     'src/components/foo.test.tsx',
     'e2e/foo.spec.ts',
     'scripts/tests/foo.test.mjs',
+    'scripts/tests/foo.inner.test.mts',
+    'pinokio-scripts/lib/foo.test.js',
     'server/src/test-utils/foo.ts',
+    'scripts/lib/scratch-repo.mjs',
     'scripts/lib/rm-retries-scan.mjs',
   ]) {
     assert.equal(stepTouchedByDiff(stepByName['check:rm-retries'], [f]), true, f);
   }
+});
+
+test('check:rm-retries STEPS globs are exactly the scanner SCAN_GLOBS (no drift)', () => {
+  assert.deepEqual(stepByName['check:rm-retries'].inputs.globs, [...SCAN_GLOBS]);
 });
 
 test('stepTouchedByDiff: editing the budget-poll script is in scope for its own step', () => {

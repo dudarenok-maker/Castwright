@@ -50,8 +50,8 @@ export function makeScratchRepo(realRepo, { trackedDirs = [], files = [], parent
     // store, which dominated the cost of a scratch repo (~7x slower, #3701).
     execFileSync('git', ['add', '-N', '-A'], { cwd: root, env: throwawayGitEnv(), windowsHide: true });
   } catch (err) {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     throw err;
   }
-  return { root, dispose: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) };
 }

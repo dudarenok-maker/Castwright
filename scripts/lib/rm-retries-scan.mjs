@@ -84,6 +84,18 @@ function objectConstText(code, masked, name) {
   return null;
 }
 
+/** The argument text after the first top-level comma (empty if none). */
+function afterFirstArg(args) {
+  let depth = 0;
+  for (let k = 0; k < args.length; k++) {
+    const c = args[k];
+    if (c === '(' || c === '[' || c === '{') depth += 1;
+    else if (c === ')' || c === ']' || c === '}') depth -= 1;
+    else if (c === ',' && depth === 0) return args.slice(k + 1);
+  }
+  return '';
+}
+
 /** All recursive deletes in `src` whose options lack `maxRetries`.
     Returns `{ line, start, end, text }[]` (`start`/`end` are offsets of the
     whole call expression). */
@@ -100,14 +112,22 @@ export function findBareRecursiveRm(src) {
     const args = code.slice(open + 1, end - 1);
     const argsMasked = masked.slice(open + 1, end - 1);
     // Options may come from a same-file const (`rmSync(d, RM_OPTS)` or
-    // `{ ...RM_OPTS }`): fold each referenced object const into the text.
+    // `{ ...RM_OPTS }`): fold in a const only when it appears as a bare
+    // argument or a spread, and never the first (path) argument.
+    const rest = afterFirstArg(argsMasked);
     let text = args;
-    for (const id of argsMasked.match(/[A-Za-z_$][\w$]*/g) ?? []) {
-      const def = objectConstText(code, masked, id);
-      if (def) text += ` ${def}`;
+    let optionText = args.slice(args.length - rest.length);
+    for (const id of rest.matchAll(/(?:^\s*|[,{]\s*)(?:\.\.\.)?([A-Za-z_$][\w$]*)\s*(?=[,})]|$)/g)) {
+      const def = objectConstText(code, masked, id[1]);
+      if (def) {
+        text += ` ${def}`;
+        optionText += ` ${def}`;
+      }
     }
     if (!/\brecursive\b/.test(text)) continue;
-    if (/\bmaxRetries\b/.test(text)) continue;
+    if (/\brecursive\s*:\s*false\b/.test(text)) continue;
+    // `cfg.maxRetries` is a read of someone else's field, not an option.
+    if (/(?<![.\w$])maxRetries\b/.test(optionText)) continue;
     const line = src.slice(0, m.index).split('\n').length;
     found.push({ line, start: m.index, end, text: src.slice(m.index, end).replace(/\s+/g, ' ') });
   }
@@ -116,10 +136,14 @@ export function findBareRecursiveRm(src) {
 
 /** Globs (repo-root relative) of every file the guard scans. */
 export const SCAN_GLOBS = [
-  'e2e/**/*.{ts,tsx,mjs,js}',
-  'scripts/tests/**/*.{ts,mjs,js}',
-  '{server/src,src,scripts}/**/*.{test,spec}.{ts,tsx,mjs,js}',
-  '{server/src,src,scripts}/**/test-utils/**/*.{ts,tsx,mjs,js}',
+  'e2e/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  'scripts/tests/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  '{server/src,src,scripts,pinokio-scripts}/**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  '{server/src,src,scripts,pinokio-scripts}/**/test-utils/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  /* A test-support helper outside any test-utils dir, named explicitly: it is
+     the teardown for five suites (scripts/tests/*), so a bare delete there is
+     as flaky as one in a test file. Other scripts/lib files are production. */
+  'scripts/lib/scratch-repo.mjs',
 ];
 
 /** Scan the real tree under `root`; returns `"file:line  call"` strings. */

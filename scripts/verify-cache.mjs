@@ -25,6 +25,7 @@ import {
   ownAncestryPids,
 } from './reap-stale-batteries.mjs';
 import { pidIsAlive } from './lib/pid-alive.mjs';
+import { SCAN_GLOBS } from './lib/rm-retries-scan.mjs';
 
 const SCHEMA_VERSION = 1;
 const CACHE_FILENAME = '.verify-cache.json';
@@ -449,13 +450,9 @@ export const STEPS = [
       /* Its own step, same reasoning as check:budget-poll above: it scans the
          test trees at RUNTIME (SCAN_GLOBS, scripts/lib/rm-retries-scan.mjs, #5975),
          and folding them into test:hooks would bust that cache on every
-         server test edit. The globs mirror SCAN_GLOBS. */
-      globs: [
-        'e2e/**',
-        'scripts/tests/**',
-        '{server/src,src,scripts}/**/*.{test,spec}.{ts,tsx,mjs,js}',
-        '{server/src,src,scripts}/**/test-utils/**',
-      ],
+         server test edit. The globs ARE SCAN_GLOBS (imported, not copied), so the
+         scheduled scope cannot drift from the scanned set. */
+      globs: [...SCAN_GLOBS],
       extraFiles: ['scripts/check-rm-retries.mjs', 'scripts/lib/rm-retries-scan.mjs'],
     },
   },
