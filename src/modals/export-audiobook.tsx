@@ -300,11 +300,22 @@ export function ExportAudiobookModal({
     activeJobId ? (s.exports.byBookId[bookId] ?? []).find((j) => j.id === activeJobId) : undefined,
   );
 
-  if (!open) return null;
-
   /* A job in flight: Cancel shows and Submit is disabled as "Exporting…" (#5971). */
   const running =
     !!activeJob && (activeJob.status === 'in_progress' || activeJob.status === 'queued');
+
+  /* Once a job has run, Cancel's slot and the primary button's width stay
+     reserved until the modal closes, so settling never moves a control under
+     the cursor (#5971). */
+  const [reserveSlots, setReserveSlots] = useState(false);
+  useEffect(() => {
+    if (running) setReserveSlots(true);
+    else if (!open) setReserveSlots(false);
+  }, [running, open]);
+
+  if (!open) return null;
+
+  const primaryWidth = reserveSlots ? ' w-48 shrink-0' : '';
 
   const handleSubmit = async () => {
     setMissing(null);
@@ -586,14 +597,18 @@ export function ExportAudiobookModal({
                 Close
               </button>
               {/* #5971 — Cancel has its own slot and never shares one with
-                  Submit: when a job finishes, a click aimed at Cancel must not
-                  land on a Submit that took its place. Signals the server to
-                  abort and returns the picker. */}
-              {running && (
+                  Submit. After the job settles it stays mounted but hidden
+                  and disabled, so its box stays reserved and nothing under
+                  the cursor changes role. Signals the server to abort and
+                  returns the picker. */}
+              {(running || reserveSlots) && (
                 <button
                   onClick={handleCancel}
+                  disabled={!running}
+                  aria-hidden={!running}
+                  tabIndex={running ? undefined : -1}
                   data-testid="export-cancel"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200"
+                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200${running ? '' : ' invisible'}`}
                 >
                   Cancel
                 </button>
@@ -605,7 +620,7 @@ export function ExportAudiobookModal({
                 <button
                   onClick={handleRetry}
                   data-testid="export-retry"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft"
+                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryWidth}`}
                 >
                   Retry
                 </button>
@@ -614,7 +629,7 @@ export function ExportAudiobookModal({
                   onClick={handleSubmit}
                   disabled={running || !canSubmit}
                   data-testid="export-submit"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryWidth}`}
                 >
                   {running
                     ? 'Exporting…'
@@ -985,17 +1000,11 @@ function SyncFolderControls({
       </div>
       {probe ? (
         probe.ok ? (
-          <p
-            className="text-xs text-emerald-700"
-            data-testid="sync-folder-probe-ok"
-          >
+          <p className="text-xs text-emerald-700" data-testid="sync-folder-probe-ok">
             ✓ Folder is writable.
           </p>
         ) : (
-          <p
-            className="text-xs text-rose-700"
-            data-testid="sync-folder-probe-fail"
-          >
+          <p className="text-xs text-rose-700" data-testid="sync-folder-probe-fail">
             ✗ Cannot write to this folder
             {probe.code ? ` (${probe.code})` : ''}
             {probe.message ? `: ${probe.message}` : '.'}

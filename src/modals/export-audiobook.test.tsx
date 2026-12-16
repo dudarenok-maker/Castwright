@@ -210,9 +210,14 @@ describe('ExportAudiobookModal', () => {
         ),
       );
     });
-    /* The Cancel element is removed, not re-labelled into Submit. */
-    await waitFor(() => expect(screen.queryByTestId('export-cancel')).toBeNull());
-    expect(cancel.isConnected).toBe(false);
+    /* Cancel keeps its box (so nothing reflows under the cursor) but is
+       hidden, disabled and never re-labelled into Submit. The layout itself
+       is pinned by e2e/exports-cancel-position.spec.ts (jsdom has none). */
+    await waitFor(() => expect(cancel).toBeDisabled());
+    expect(screen.getByTestId('export-cancel')).toBe(cancel);
+    expect(cancel).toHaveClass('invisible');
+    expect(cancel).toHaveAttribute('aria-hidden', 'true');
+    expect(cancel).toHaveTextContent('Cancel');
     expect(mockedApi.createBookExport).toHaveBeenCalledTimes(1);
   });
 
