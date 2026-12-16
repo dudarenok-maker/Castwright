@@ -40,6 +40,13 @@ beforeAll(async () => {
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
       const body = raw ? (JSON.parse(raw) as { think?: unknown }) : {};
+      /* Only /api/chat carries `think`. The context-length lookup POSTs /api/show once per model and caches it
+         (module state), so the first attempt saw its '<absent>' ahead of the control and a retry did not (#5972). */
+      if (!req.url?.startsWith('/api/chat')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+        return;
+      }
       thinkValues.push('think' in body ? body.think : '<absent>');
       if (body.think === true || typeof body.think === 'string') {
         res.writeHead(400, { 'Content-Type': 'application/json' });
