@@ -103,9 +103,9 @@ void main() {
         resize: (src, width) => [9, 9], // fake resize for orchestration test
       );
 
-      final path = await cache.ensureThumbnail('b1');
+      final path = await cache.ensureThumbnail('b1', coverUrl: '/api/books/b1/cover');
       expect(path, '/data/thumbs/b1.jpg');
-      expect(await fs.read(path), [9, 9]);
+      expect(await fs.read(path!), [9, 9]);
       expect(store.paths['b1'], path);
       expect(fetches, 1);
     });
@@ -125,8 +125,8 @@ void main() {
         resize: (src, width) => [9],
       );
 
-      await cache.ensureThumbnail('b1');
-      await cache.ensureThumbnail('b1');
+      await cache.ensureThumbnail('b1', coverUrl: '/api/books/b1/cover');
+      await cache.ensureThumbnail('b1', coverUrl: '/api/books/b1/cover');
       expect(fetches, 1); // second call hit the cache
     });
 
@@ -145,9 +145,112 @@ void main() {
         resize: (src, width) => [9],
       );
 
-      await cache.ensureThumbnail('b1'); // path recorded but no file on disk
+      await cache.ensureThumbnail('b1', coverUrl: '/api/books/b1/cover'); // path recorded but no file on disk
       expect(fetches, 1);
       expect(await fs.exists('/data/thumbs/b1.jpg'), isTrue);
+    });
+  });
+
+  group('ThumbnailCache cover versions', () {
+    late InMemoryFileStore fs;
+    late _FakeStore store;
+    late int fetches;
+    late bool offline;
+    late ThumbnailCache cache;
+
+    setUp(() {
+      fs = InMemoryFileStore();
+      store = _FakeStore();
+      fetches = 0;
+      offline = false;
+      cache = ThumbnailCache(
+        fs: fs,
+        store: store,
+        root: '/data',
+        fetch: (bookId) async {
+          fetches++;
+          if (offline) throw StateError('offline');
+          return [fetches];
+        },
+        resize: (src, width) => src,
+      );
+    });
+
+    String url(int v) => '/api/books/b1/cover?v=$v';
+
+    Future<void> seedLegacy() async {
+      await fs.writeBytes('/data/thumbs/b1.jpg', [7]);
+      store.paths['b1'] = '/data/thumbs/b1.jpg';
+    }
+
+    test('re-fetches when the version changes and deletes the old file', () async {
+      final first = await cache.ensureThumbnail('b1', coverUrl: url(1));
+      final second = await cache.ensureThumbnail('b1', coverUrl: url(2));
+
+      expect(first, '/data/thumbs/b1-1.jpg');
+      expect(second, '/data/thumbs/b1-2.jpg');
+      expect(fetches, 2);
+      expect(await fs.read(second!), [2]);
+      expect(await fs.exists(first!), isFalse);
+      expect(store.paths['b1'], second);
+    });
+
+    test('same version fetches once', () async {
+      final first = await cache.ensureThumbnail('b1', coverUrl: url(1));
+      final second = await cache.ensureThumbnail('b1', coverUrl: url(1));
+
+      expect(second, first);
+      expect(fetches, 1);
+    });
+
+    test('null coverUrl returns the cached file and never fetches', () async {
+      expect(await cache.ensureThumbnail('b1'), isNull);
+
+      await fs.writeBytes('/data/thumbs/b1-5.jpg', [5]);
+      store.paths['b1'] = '/data/thumbs/b1-5.jpg';
+
+      expect(await cache.ensureThumbnail('b1'), '/data/thumbs/b1-5.jpg');
+      expect(fetches, 0);
+    });
+
+    test('legacy <bookId>.jpg is served offline and replaced online', () async {
+      await seedLegacy();
+
+      expect(await cache.ensureThumbnail('b1'), '/data/thumbs/b1.jpg');
+      expect(fetches, 0);
+
+      expect(await cache.ensureThumbnail('b1', coverUrl: url(3)),
+          '/data/thumbs/b1-3.jpg');
+      expect(fetches, 1);
+      expect(await fs.exists('/data/thumbs/b1.jpg'), isFalse);
+    });
+
+    test('failed fetch returns the stale file', () async {
+      final old = await cache.ensureThumbnail('b1', coverUrl: url(1));
+      offline = true;
+
+      expect(await cache.ensureThumbnail('b1', coverUrl: url(2)), old);
+      expect(fetches, 2);
+      expect(await fs.exists(old!), isTrue);
+      expect(store.paths['b1'], old);
+    });
+
+    test('failed fetch with nothing cached throws', () async {
+      offline = true;
+
+      await expectLater(cache.ensureThumbnail('b1', coverUrl: url(1)),
+          throwsA(isA<StateError>()));
+    });
+
+    test('a coverUrl without v reuses any file and fetches only if none', () async {
+      const plain = '/api/books/b1/cover';
+
+      final first = await cache.ensureThumbnail('b1', coverUrl: plain);
+      final second = await cache.ensureThumbnail('b1', coverUrl: plain);
+
+      expect(first, '/data/thumbs/b1.jpg');
+      expect(second, first);
+      expect(fetches, 1);
     });
   });
 }

@@ -46,18 +46,48 @@ class ThumbnailCache {
   final int _targetWidth;
   final JpegResizer _resize;
 
-  /// Returns the on-disk path to the book's thumbnail, creating it (fetch →
-  /// downscale → write) if it isn't already cached.
-  Future<String> ensureThumbnail(String bookId) async {
-    final cached = await _thumbStore.coverThumbPath(bookId);
-    if (cached != null && await _fileStore.exists(cached)) return cached;
+  /// Returns the on-disk path to the book's thumbnail, fetching (then
+  /// downscaling and writing) it when the cache does not match [coverUrl].
+  ///
+  /// [coverUrl] is the manifest's cover URL; its integer `v` query changes with
+  /// every cover change. Files are `thumbs/<bookId>-<v>.jpg`; a `<bookId>.jpg`
+  /// is of unknown version.
+  ///
+  /// - null (local snapshot, offline): the cached file or null; never fetches.
+  /// - with `v`: the cached file if it is that version, else a fetch that
+  ///   replaces it. A failed fetch returns the stale file.
+  /// - without `v` (older server): any cached file, else a fetch.
+  Future<String?> ensureThumbnail(String bookId, {String? coverUrl}) async {
+    final cached = await _cachedPath(bookId);
+    if (coverUrl == null) return cached;
 
-    final src = await _fetcher(bookId);
-    final small = _resize(src, _targetWidth);
-    final path = '$_rootPath/thumbs/$bookId.jpg';
-    await _fileStore.writeBytes(path, small);
-    await _thumbStore.setCoverThumbPath(bookId, path);
+    final v = int.tryParse(Uri.tryParse(coverUrl)?.queryParameters['v'] ?? '');
+    final name = v == null ? '$bookId.jpg' : '$bookId-$v.jpg';
+    if (cached != null && (v == null || cached.endsWith('/thumbs/$name'))) {
+      return cached;
+    }
+
+    final path = '$_rootPath/thumbs/$name';
+    try {
+      final src = await _fetcher(bookId);
+      await _fileStore.writeBytes(path, _resize(src, _targetWidth));
+      await _thumbStore.setCoverThumbPath(bookId, path);
+    } catch (_) {
+      if (cached != null) return cached;
+      rethrow;
+    }
+    if (cached != null) await _fileStore.delete(cached);
     return path;
+  }
+
+  /// The recorded thumbnail, or a legacy `<bookId>.jpg`, if it is on disk.
+  /// [FileStore] cannot list a directory, so those are the only two handles.
+  Future<String?> _cachedPath(String bookId) async {
+    final recorded = await _thumbStore.coverThumbPath(bookId);
+    for (final path in [recorded, '$_rootPath/thumbs/$bookId.jpg']) {
+      if (path != null && await _fileStore.exists(path)) return path;
+    }
+    return null;
   }
 }
 

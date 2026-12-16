@@ -56,7 +56,9 @@ class _NoopProgressApi implements ListenProgressApi {
 /// throws and the screen falls back to local data — no real network needed.
 /// Pass [apiOverride] to inject a spy client (e.g. to capture setShelfStatus calls).
 Future<CompanionRuntime> _buildTestRuntime(DriftLocalLibrary library,
-    {ApiClient? apiOverride}) async {
+    {ApiClient? apiOverride,
+    SyncController? syncOverride,
+    ThumbnailCache? thumbnailsOverride}) async {
   const connection = Connection(
     server: PairedServer(
         url: 'https://studio.local:8443', token: 'demo-token', caFingerprint: 'f'),
@@ -66,7 +68,7 @@ Future<CompanionRuntime> _buildTestRuntime(DriftLocalLibrary library,
   final api = apiOverride ?? ApiClient(connection, send: demoHttpSend(offline: true));
   final fs = InMemoryFileStore();
 
-  final sync = SyncController(
+  final sync = syncOverride ?? SyncController(
     manifestApi: api.manifestApi,
     localLibrary: library,
     chapterDownloader: ChapterDownloader(
@@ -86,7 +88,7 @@ Future<CompanionRuntime> _buildTestRuntime(DriftLocalLibrary library,
 
   // ThumbnailCache with a throwing fetcher — _loadCovers in the screen catches
   // all errors, so a missing cover just shows the placeholder icon.
-  final thumbnails = ThumbnailCache(
+  final thumbnails = thumbnailsOverride ?? ThumbnailCache(
     fs: fs,
     store: library,
     fetch: (bookId) async => throw StateError('no cover in test'),
@@ -117,10 +119,91 @@ Future<CompanionRuntime> _buildTestRuntime(DriftLocalLibrary library,
   );
 }
 
+/// Serves a fixed local snapshot and a server library whose cover version the
+/// test moves.
+class _CoverSync extends SyncController {
+  _CoverSync(DriftLocalLibrary library)
+      : super(
+          manifestApi: ApiClient(
+              const Connection(server: _server, caPem: 'demo-placeholder-ca-pem'),
+              send: demoHttpSend(offline: true)).manifestApi,
+          localLibrary: library,
+          chapterDownloader: ChapterDownloader(
+              (url, headers) async => throw const DownloadException('unused'),
+              InMemoryFileStore()),
+          urlResolver: Uri.parse,
+        );
+
+  int version = 1;
+
+  LibraryBook _book(String? coverUrl) => LibraryBook(
+        bookId: 'b1',
+        title: 'Test Book',
+        author: 'Author A',
+        series: '',
+        seriesPosition: null,
+        downloadState: BookDownloadState.downloaded,
+        coverUrl: coverUrl,
+      );
+
+  @override
+  Future<List<LibraryBook>> loadLocalLibrary() async => [_book(null)];
+
+  @override
+  Future<List<LibraryBook>> loadLibrary() async =>
+      [_book('/api/books/b1/cover?v=$version')];
+}
+
+class _RecordingThumbnails extends ThumbnailCache {
+  _RecordingThumbnails(DriftLocalLibrary library)
+      : super(
+            fs: InMemoryFileStore(),
+            store: library,
+            fetch: (bookId) async => const []);
+
+  final List<String?> urls = [];
+
+  @override
+  Future<String?> ensureThumbnail(String bookId, {String? coverUrl}) async {
+    urls.add(coverUrl);
+    return '/t/thumbs/$bookId-${urls.length}.jpg';
+  }
+}
+
 const _server = PairedServer(
     url: 'https://studio.local:8443', token: 'demo-token', caFingerprint: 'f');
 
 void main() {
+  testWidgets('reloads a cover only when its coverUrl changes', (tester) async {
+    final library = DriftLocalLibrary(
+        LibraryDatabase(NativeDatabase.memory()), InMemoryFileStore(),
+        root: '/t');
+    final sync = _CoverSync(library);
+    final thumbnails = _RecordingThumbnails(library);
+    final rt = await _buildTestRuntime(library,
+        syncOverride: sync, thumbnailsOverride: thumbnails);
+    addTearDown(rt.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: LibraryHomeScreen(
+          runtime: rt, server: _server, onUnpair: () async {}),
+    ));
+    await tester.pumpAndSettle();
+    const v1 = '/api/books/b1/cover?v=1';
+    expect(thumbnails.urls, [null, v1]);
+
+    await tester.tap(find.byKey(const Key('library-sync')));
+    await tester.pumpAndSettle();
+    expect(thumbnails.urls, [null, v1]);
+
+    sync.version = 2;
+    await tester.tap(find.byKey(const Key('library-sync')));
+    await tester.pumpAndSettle();
+    expect(thumbnails.urls, [null, v1, '/api/books/b1/cover?v=2']);
+
+    await library.close();
+  });
+
   testWidgets('long-press shelf card removes the book from Continue listening',
       (tester) async {
     // Build an in-memory library seeded with one book that has lastPlayedAt set
