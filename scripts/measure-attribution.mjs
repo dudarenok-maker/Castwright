@@ -281,11 +281,16 @@ async function loadServerModules() {
   };
 }
 
+/** Whether the run asked for the narrator-read dialogue listing (`LIST_NARRATOR_SPOKEN=1`). */
+export function wantsNarratorSpoken(env) {
+  return env.LIST_NARRATOR_SPOKEN === '1';
+}
+
 async function main() {
   const workspaceDir = resolveWorkspaceDir();
   const { resolveAttributionState, attributionShare } = await loadServerModules();
   const bookDirs = collectBookDirs(workspaceDir);
-  const collectNarratorSpoken = process.env.LIST_NARRATOR_SPOKEN === '1';
+  const collectNarratorSpoken = wantsNarratorSpoken(process.env);
 
   const rows = [];
   for (const { bookDir, label } of bookDirs) {

@@ -8,6 +8,7 @@ import {
   formatShare,
   formatStateCell,
   rowsMissingNarratorSpoken,
+  wantsNarratorSpoken,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -180,4 +181,12 @@ test('buildRow carries narratorSpoken through unchanged when the measurement has
   const measurement = fakeMeasurement({ narratorSpoken });
   const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement }, 0.3);
   assert.equal(row.narratorSpoken, narratorSpoken);
+});
+
+test('wantsNarratorSpoken: only LIST_NARRATOR_SPOKEN=1 turns the listing on', () => {
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '1' }), true);
+  assert.equal(wantsNarratorSpoken({}), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '0' }), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: 'true' }), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '' }), false);
 });
