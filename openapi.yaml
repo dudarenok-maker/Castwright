@@ -1639,16 +1639,86 @@ paths:
         '502':
           description: OpenLibrary unreachable, timed out, oversized, or returned a non-image response
     delete:
-      summary: Remove the cached cover and revert to the procedural gradient
+      summary: Remove the current cover and fall back to the designed one
       operationId: deleteCover
       description: |
-        Removes `<bookDir>/.audiobook/cover.jpg` and clears the
-        `coverImage` field from state.json. Idempotent — succeeds even
-        when no cover exists.
+        Replaces `<bookDir>/.audiobook/cover.jpg` with the designed cover.
+        When none can be drawn (the script's fonts are missing, or the text has
+        glyphs they lack), removes the file and clears the `coverImage` field
+        from state.json instead. Succeeds even when no cover exists.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
-        '204': { description: Cover removed (or was never present) }
+        '200':
+          description: Cover removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl]
+                properties:
+                  coverImageUrl:
+                    type: string
+                    nullable: true
+                    format: uri-reference
+                    description: 'The designed cover URL, or null when the book is left on the gradient.'
+        '404': { description: Book not found }
+
+  /api/books/{bookId}/cover/designed:
+    post:
+      summary: Draw the designed cover and pin it as this book's cover
+      operationId: setDesignedCover
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Cover saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl]
+                properties:
+                  coverImageUrl: { type: string, format: uri-reference }
+        '404': { description: Book not found }
+        '422':
+          description: No designed cover can be drawn; the current cover is kept
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  code: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  script:
+                    type: string
+                    enum: [cjk-sc, cjk-jp]
+                    description: Present with `cover_fonts_pending`.
+
+  /api/books/{bookId}/cover/meta:
+    get:
+      summary: The book's current cover URL and source
+      operationId: getCoverMeta
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Cover metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl, source, searching]
+                properties:
+                  coverImageUrl: { type: string, nullable: true, format: uri-reference }
+                  source:
+                    type: string
+                    nullable: true
+                    enum: [openlibrary, apple, google, local, epub, designed, null]
+                  searching:
+                    type: boolean
+                    description: The import's background cover search is still running.
         '404': { description: Book not found }
 
   /api/books/{bookId}/cover/upload:

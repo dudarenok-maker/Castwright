@@ -2949,10 +2949,36 @@ async function realSetCover(
   return res.json();
 }
 
-async function realRemoveCover(bookId: string): Promise<void> {
+/** `coverImageUrl` is the designed cover that took the removed one's place, or
+    null when none can be drawn. */
+async function realRemoveCover(bookId: string): Promise<{ coverImageUrl: string | null }> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover`, { method: 'DELETE' });
   if (!res.ok)
     throw new Error(`Cover remove failed (${res.status}): ${(await res.text()) || res.statusText}`);
+  return res.json();
+}
+
+async function realSetDesignedCover(bookId: string): Promise<{ coverImageUrl: string }> {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover/designed`, {
+    method: 'POST',
+  });
+  if (!res.ok)
+    throw new Error(
+      `Designed cover save failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
+  return res.json();
+}
+
+export type CoverMeta =
+  ApiPaths['/api/books/{bookId}/cover/meta']['get']['responses'][200]['content']['application/json'];
+
+async function realGetCoverMeta(bookId: string): Promise<CoverMeta> {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover/meta`);
+  if (!res.ok)
+    throw new Error(
+      `Cover lookup failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
+  return res.json();
 }
 
 /* Plan 40 — local-disk cover upload + render-time framing. Server route
@@ -3147,8 +3173,19 @@ async function mockSetCover(
   return { coverImageUrl: hit?.coverUrl ?? MOCK_COVER_CANDIDATES[0].coverUrl };
 }
 
-async function mockRemoveCover(_bookId: string): Promise<void> {
+async function mockRemoveCover(_bookId: string): Promise<{ coverImageUrl: string | null }> {
   await wait(40);
+  return { coverImageUrl: mockStagedCover };
+}
+
+async function mockSetDesignedCover(_bookId: string): Promise<{ coverImageUrl: string }> {
+  await wait(80);
+  return { coverImageUrl: mockStagedCover };
+}
+
+async function mockGetCoverMeta(_bookId: string): Promise<CoverMeta> {
+  await wait(40);
+  return { coverImageUrl: mockStagedCover, source: 'designed', searching: false };
 }
 
 async function mockUploadCover(
@@ -11521,6 +11558,8 @@ const real = {
   findCoverCandidates: realFindCoverCandidates,
   setCover: realSetCover,
   removeCover: realRemoveCover,
+  setDesignedCover: realSetDesignedCover,
+  getCoverMeta: realGetCoverMeta,
   uploadCover: realUploadCover,
   findStagedCoverCandidates: realFindStagedCoverCandidates,
   stagedCoverPreviewUrl: realStagedCoverPreviewUrl,
@@ -11873,6 +11912,8 @@ const mock = {
   findCoverCandidates: mockFindCoverCandidates,
   setCover: mockSetCover,
   removeCover: mockRemoveCover,
+  setDesignedCover: mockSetDesignedCover,
+  getCoverMeta: mockGetCoverMeta,
   uploadCover: mockUploadCover,
   findStagedCoverCandidates: mockFindStagedCoverCandidates,
   stagedCoverPreviewUrl: mockStagedCoverPreviewUrl,

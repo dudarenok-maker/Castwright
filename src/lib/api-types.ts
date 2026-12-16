@@ -984,12 +984,47 @@ export interface paths {
          */
         post: operations["setCover"];
         /**
-         * Remove the cached cover and revert to the procedural gradient
-         * @description Removes `<bookDir>/.audiobook/cover.jpg` and clears the
-         *     `coverImage` field from state.json. Idempotent — succeeds even
-         *     when no cover exists.
+         * Remove the current cover and fall back to the designed one
+         * @description Replaces `<bookDir>/.audiobook/cover.jpg` with the designed cover.
+         *     When none can be drawn (the script's fonts are missing, or the text has
+         *     glyphs they lack), removes the file and clears the `coverImage` field
+         *     from state.json instead. Succeeds even when no cover exists.
          */
         delete: operations["deleteCover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cover/designed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draw the designed cover and pin it as this book's cover */
+        post: operations["setDesignedCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cover/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The book's current cover URL and source */
+        get: operations["getCoverMeta"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10258,12 +10293,107 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Cover removed (or was never present) */
-            204: {
+            /** @description Cover removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri-reference
+                         * @description The designed cover URL, or null when the book is left on the gradient.
+                         */
+                        coverImageUrl: string | null;
+                    };
+                };
+            };
+            /** @description Book not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    setDesignedCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri-reference */
+                        coverImageUrl: string;
+                    };
+                };
+            };
+            /** @description Book not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No designed cover can be drawn; the current cover is kept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "cover_fonts_pending" | "designed_unavailable";
+                        /** @enum {string} */
+                        code: "cover_fonts_pending" | "designed_unavailable";
+                        /**
+                         * @description Present with `cover_fonts_pending`.
+                         * @enum {string}
+                         */
+                        script?: "cjk-sc" | "cjk-jp";
+                    };
+                };
+            };
+        };
+    };
+    getCoverMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri-reference */
+                        coverImageUrl: string | null;
+                        /** @enum {string|null} */
+                        source: "openlibrary" | "apple" | "google" | "local" | "epub" | "designed" | null;
+                        /** @description The import's background cover search is still running. */
+                        searching: boolean;
+                    };
+                };
             };
             /** @description Book not found */
             404: {

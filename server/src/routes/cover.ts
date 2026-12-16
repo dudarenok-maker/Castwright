@@ -1,14 +1,19 @@
-/* /api/books/:bookId/cover{,/candidates,/upload,/framing}
+/* /api/books/:bookId/cover{,/candidates,/upload,/framing,/designed,/meta}
 
-   Six endpoints (plan 36 shipped the first four; plan 40 adds upload + framing):
+   Eight endpoints (plan 36 shipped the first four; plan 40 adds upload + framing;
+   plan 302 adds designed + meta):
    - GET  /:bookId/cover/candidates → up to 6 OpenLibrary candidates for the
      picker modal. Used by the manual "Find cover image" flow on the
      library card and the Listen header.
    - POST /:bookId/cover            → download the picked candidate and patch
      state.json. Body: `{ candidateId }`.
    - GET  /:bookId/cover            → serve the cached JPEG bytes off disk.
-   - DELETE /:bookId/cover          → remove the cached file and clear the
-     state.json metadata; UI falls back to the procedural gradient.
+   - DELETE /:bookId/cover          → replace the cover with the designed one;
+     if none can be drawn, remove the file and clear the state.json metadata
+     (UI falls back to the procedural gradient).
+   - POST /:bookId/cover/designed   → (plan 302) draw and pin the designed cover.
+   - GET  /:bookId/cover/meta       → (plan 302) URL, source and whether the
+     background search is still running.
    - POST /:bookId/cover/upload     → (plan 40) multipart upload of local
      cover JPEG/PNG (every upload re-encoded to a clean JPEG server-side),
      atomic write, patches state.json with `source: 'local'`.
@@ -24,8 +29,13 @@ import { isClientAbort } from './send-file-abort.js';
 import multer from 'multer';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { findBookByBookId } from '../workspace/scan.js';
-import { BOOK_GONE, peekBook, withBookOp } from '../workspace/book-op-lock.js';
+import { findBookByBookId, type BookStateJson } from '../workspace/scan.js';
+import {
+  BOOK_GONE,
+  peekBook,
+  readBookStateOrThrow,
+  withBookOp,
+} from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { coverImagePath } from '../workspace/paths.js';
 import { CoverSourceError } from '../cover/sources/types.js';
@@ -33,11 +43,15 @@ import { findCandidateById, aggregateCovers } from '../cover/search.js';
 import {
   CoverDownloadError,
   clearStateCover,
+  coverSearchesInFlight,
   fetchCoverJpeg,
   patchStateCover,
   writeCoverFile,
 } from '../cover/store.js';
 import { coverImageUrlFor } from '../cover/cover-url.js';
+import { renderDesignedCover, type DesignedCoverInput } from '../cover/designed.js';
+import { commitDesignedCoverLocked, designedFieldsFromState } from '../cover/designed-write.js';
+import { DesignedCoverError } from '../cover/fonts.js';
 import {
   MAX_UPLOAD_BYTES,
   UploadError,
@@ -55,6 +69,41 @@ const uploadMw = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES },
 });
+
+interface DesignedRender {
+  fields: DesignedCoverInput;
+  bytes: Buffer;
+}
+
+async function renderFromState(state: BookStateJson, bookId: string): Promise<DesignedRender> {
+  const fields = designedFieldsFromState(state, bookId);
+  return { fields, bytes: await renderDesignedCover(fields) };
+}
+
+/** The first render runs outside any lock; this re-renders, inside the book-op
+    span, only if a drawn field changed in between. */
+async function revalidate(
+  rendered: DesignedRender,
+  state: BookStateJson,
+  bookId: string,
+): Promise<DesignedRender> {
+  const current = designedFieldsFromState(state, bookId);
+  return JSON.stringify(current) === JSON.stringify(rendered.fields)
+    ? rendered
+    : renderFromState(state, bookId);
+}
+
+/** Call inside `withBookOp`. Resolves the new cover URL, or `null` when the
+    book's state.json is gone and nothing was written. */
+async function commitDesigned(
+  bookDir: string,
+  bytes: Buffer,
+  bookId: string,
+): Promise<string | null> {
+  if (!(await commitDesignedCoverLocked(bookDir, bytes, () => true))) return null;
+  const saved = await readBookStateOrThrow(bookDir);
+  return coverImageUrlFor(bookId, saved?.coverImage);
+}
 
 coverRouter.get('/:bookId/cover/candidates', async (req: Request, res: Response) => {
   try {
@@ -158,24 +207,105 @@ coverRouter.get('/:bookId/cover', async (req: Request, res: Response) => {
 
 coverRouter.delete('/:bookId/cover', async (req: Request, res: Response) => {
   try {
-    /* #3711 — book-op outermost: the removal hits the folder resolved under it. */
-    const ok = await withBookOp(req.params.bookId, async ({ bookDir }) => {
-      const path = coverImagePath(bookDir);
-      /* #3700 review pass 3 — the file removal runs inside the state-json lock,
-         and only if state.json is still there (404 otherwise, nothing touched). */
-      return clearStateCover(bookDir, () =>
-        rm(path, { force: true }).catch(() => {
-          /* best-effort */
-        }),
-      );
-    });
-    if (ok === BOOK_GONE || !ok) return res.status(404).json({ error: 'Book not found.' });
-    res.status(204).end();
+    const { bookId } = req.params;
+    const peeked = await peekBook(bookId);
+    if (!peeked) return res.status(404).json({ error: 'Book not found.' });
+
+    const noDesignedCover = (e: unknown) => {
+      console.warn(`[cover] no designed cover for ${bookId}: ${(e as Error).message}`);
+      return null;
+    };
+    const rendered = await renderFromState(peeked.state, bookId).catch(noDesignedCover);
+
+    /* #3711 — book-op outermost: the write or removal hits the folder resolved
+       under it. */
+    const removed = await withBookOp(
+      bookId,
+      async ({ bookDir, state }) => {
+        const designed =
+          rendered && (await revalidate(rendered, state, bookId).catch(noDesignedCover));
+        if (designed) {
+          /* The atomic write replaces the old file, so there is no window with
+             neither cover on disk. */
+          const coverImageUrl = await commitDesigned(bookDir, designed.bytes, bookId);
+          return coverImageUrl === null ? null : { coverImageUrl };
+        }
+        const path = coverImagePath(bookDir);
+        /* #3700 review pass 3 — the file removal runs inside the state-json lock,
+           and only if state.json is still there (404 otherwise, nothing touched). */
+        const cleared = await clearStateCover(bookDir, () =>
+          rm(path, { force: true }).catch(() => {
+            /* best-effort */
+          }),
+        );
+        return cleared ? { coverImageUrl: null } : null;
+      },
+      { hintDir: peeked.bookDir },
+    );
+    if (removed === BOOK_GONE || !removed) {
+      return res.status(404).json({ error: 'Book not found.' });
+    }
+    res.json(removed);
   } catch (e) {
     console.error('[cover] DELETE failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Cover delete failed.'),
     });
+  }
+});
+
+coverRouter.post('/:bookId/cover/designed', async (req: Request, res: Response) => {
+  try {
+    const { bookId } = req.params;
+    const peeked = await peekBook(bookId);
+    if (!peeked) return res.status(404).json({ error: 'Book not found.' });
+    const rendered = await renderFromState(peeked.state, bookId);
+
+    const coverImageUrl = await withBookOp(
+      bookId,
+      async ({ bookDir, state }) => {
+        const { bytes } = await revalidate(rendered, state, bookId);
+        return commitDesigned(bookDir, bytes, bookId);
+      },
+      { hintDir: peeked.bookDir },
+    );
+    if (coverImageUrl === BOOK_GONE || coverImageUrl === null) {
+      return res.status(404).json({ error: 'Book not found.' });
+    }
+    res.json({ coverImageUrl });
+  } catch (e) {
+    if (e instanceof DesignedCoverError) {
+      /* The same 422 body as the staging designed preview. */
+      const code = e.kind === 'fonts-pending' ? 'cover_fonts_pending' : 'designed_unavailable';
+      return res.status(422).json({
+        error: code,
+        code,
+        ...(e.kind === 'fonts-pending' ? { script: e.script } : {}),
+      });
+    }
+    console.error('[cover] designed cover failed', e);
+    res.status(500).json({ error: requestFailureMessageFs(e, 'Designed cover save failed.') });
+  }
+});
+
+coverRouter.get('/:bookId/cover/meta', async (req: Request, res: Response) => {
+  try {
+    const located = await findBookByBookId(req.params.bookId);
+    if (!located) return res.status(404).json({ error: 'Book not found.' });
+    const { coverImage } = located.state;
+    /* Same rule as the library scan: the record AND the bytes, or no cover. */
+    const present = coverImage && existsSync(coverImagePath(located.bookDir));
+    res.json({
+      coverImageUrl: present ? coverImageUrlFor(req.params.bookId, coverImage) : null,
+      /* Legacy (plan 36) records carry no `source`, only `openLibraryId`. */
+      source: present
+        ? (coverImage.source ?? (coverImage.openLibraryId ? 'openlibrary' : null))
+        : null,
+      searching: coverSearchesInFlight.has(req.params.bookId),
+    });
+  } catch (e) {
+    console.error('[cover] meta failed', e);
+    res.status(500).json({ error: requestFailureMessageFs(e, 'Cover lookup failed.') });
   }
 });
 
