@@ -64,7 +64,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import { trackInflight } from '../test-utils/inflight-requests.js';
+import { settleTogether, trackInflight } from '../test-utils/inflight-requests.js';
 import type * as ChapterTake from '../workspace/chapter-take.js';
 import type * as BookOpLock from '../workspace/book-op-lock.js';
 
@@ -362,9 +362,11 @@ beforeEach(() => {
 
 /* #5988: wait for a timed-out case's splice before the next beforeEach deletes the files it writes. */
 afterEach(async () => {
-  await inflight.settle();
-  await settleBodies();
-  generation.__setCommitRetrySleepForTests(null);
+  try {
+    await settleTogether(inflight.settle(), settleBodies());
+  } finally {
+    generation.__setCommitRetrySleepForTests(null);
+  }
 });
 
 type Frame = Record<string, unknown>;

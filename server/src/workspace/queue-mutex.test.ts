@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import { roundsUntilAborted, trackInflight } from '../test-utils/inflight-requests.js';
+import { roundsUntilAborted, settleTogether, trackInflight } from '../test-utils/inflight-requests.js';
 
 /* #5988: the round loops issue ~100 fsynced queue writes per case. Under 20 busy-loop processes on
    a 16-CPU box (2026-12-16; 3 runs) this file plus chapter-take.commit and chapter-splice had 2-14
@@ -52,11 +52,13 @@ afterAll(() => {
 });
 
 afterEach(async () => {
-  await inflight.settle();
-  await Promise.allSettled([...seeding]);
-  gate.__clearRepairedBookGateMemoryForTest();
-  rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true });
-  rmSync(paths.queueJsonPath(), { force: true });
+  try {
+    await settleTogether(inflight.settle(), ...seeding);
+  } finally {
+    gate.__clearRepairedBookGateMemoryForTest();
+    rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true });
+    rmSync(paths.queueJsonPath(), { force: true });
+  }
 });
 
 const entry = (id: string, bookId: string, status: string, order: number) => ({

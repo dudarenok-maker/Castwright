@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { roundsUntilAborted, trackInflight } from './inflight-requests.js';
+import { roundsUntilAborted, settleTogether, trackInflight } from './inflight-requests.js';
 
 describe('roundsUntilAborted', () => {
   it('runs every round when the signal never aborts', async () => {
@@ -114,5 +114,32 @@ describe('trackInflight', () => {
   it('settle() with nothing in flight resolves at once', async () => {
     const guard = trackInflight(express());
     await guard.settle();
+  });
+});
+
+describe('settleTogether', () => {
+  it('awaits a pending case body before rethrowing a hung request, so the body cannot leak into the next case', async () => {
+    const app = express();
+    const guard = trackInflight(app);
+    let started!: () => void;
+    const handlerStarted = new Promise<void>((r) => (started = r));
+    app.get('/never', () => started()); // never answers
+    void guard.request(app).get('/never').then(() => {}, () => {});
+    await handlerStarted;
+    let bodyDone = false;
+    const body = new Promise<void>((r) =>
+      setTimeout(() => {
+        bodyDone = true;
+        r();
+      }, 150),
+    );
+    // settle gives up at 50 ms; the body is still running then. The sequential form
+    // (`await settle(); await body`) would reject here with bodyDone still false.
+    await expect(settleTogether(guard.settle(50), body)).rejects.toThrow(/still in flight/);
+    expect(bodyDone).toBe(true);
+  }, 5000);
+
+  it('resolves when every settler resolves', async () => {
+    await settleTogether(Promise.resolve(), Promise.resolve(1));
   });
 });

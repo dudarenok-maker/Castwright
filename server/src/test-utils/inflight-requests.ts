@@ -88,3 +88,13 @@ export function trackInflight(app: Express): {
     },
   };
 }
+
+/* An afterEach that awaits several settlers one after another loses the later ones the moment an
+   earlier one throws (settle() throws on a hung request): the timed-out case's body is then still
+   live when the next case's beforeEach resets the shared fixtures. Start them all, wait for every
+   one, THEN surface the first failure. */
+export async function settleTogether(...settlers: Array<PromiseLike<unknown>>): Promise<void> {
+  const results = await Promise.allSettled(settlers);
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
+}
