@@ -21,6 +21,9 @@ const setCover = vi.fn();
 const removeCover = vi.fn();
 const uploadCover = vi.fn();
 const patchCoverFraming = vi.fn();
+const setDesignedCover = vi.fn();
+const findStagedCoverCandidates = vi.fn();
+const uploadStagedCover = vi.fn();
 vi.mock('../lib/api', () => ({
   api: {
     findCoverCandidates: (...args: unknown[]) => findCoverCandidates(...args),
@@ -28,6 +31,13 @@ vi.mock('../lib/api', () => ({
     removeCover: (...args: unknown[]) => removeCover(...args),
     uploadCover: (...args: unknown[]) => uploadCover(...args),
     patchCoverFraming: (...args: unknown[]) => patchCoverFraming(...args),
+    setDesignedCover: (...args: unknown[]) => setDesignedCover(...args),
+    findStagedCoverCandidates: (...args: unknown[]) => findStagedCoverCandidates(...args),
+    uploadStagedCover: (...args: unknown[]) => uploadStagedCover(...args),
+    stagedCoverPreviewUrl: (tempId: string, key: string) =>
+      `/api/import/${tempId}/cover/preview/${encodeURIComponent(key)}`,
+    stagedDesignedPreviewUrl: (tempId: string, fields: { title: string; isStandalone: boolean }) =>
+      `/api/import/${tempId}/cover/designed-preview?title=${encodeURIComponent(fields.title)}&standalone=${fields.isStandalone}`,
   },
   UploadCoverError: class extends Error {
     constructor(
@@ -50,6 +60,9 @@ beforeEach(() => {
   removeCover.mockReset();
   uploadCover.mockReset();
   patchCoverFraming.mockReset();
+  setDesignedCover.mockReset();
+  findStagedCoverCandidates.mockReset();
+  uploadStagedCover.mockReset();
 });
 
 type RenderOpts = {
@@ -77,7 +90,8 @@ function renderPicker({ defaultTab = 'search', ...overrides }: RenderOpts = {}) 
     <Provider store={store}>
       <CoverPicker
         open
-        bookId="bk_test"
+        target={{ kind: 'book', bookId: 'bk_test' }}
+        currentCoverSource={null}
         bookTitle="the Coalfall Commission"
         bookAuthor="Della Renwick"
         onClose={onClose}
@@ -106,7 +120,8 @@ describe('CoverPicker — rendering states (Search tab)', () => {
     findCoverCandidates.mockResolvedValue({ candidates: [] });
     renderPicker();
     await screen.findByText(/across openlibrary, apple books, and google books/i);
-    expect(screen.queryByTestId('cover-grid')).not.toBeInTheDocument();
+    /* The Designed tile is still offered when no provider has a match. */
+    expect(screen.getByTestId('cover-grid').children).toHaveLength(1);
   });
 
   it('renders a source badge on each candidate', async () => {
@@ -140,7 +155,7 @@ describe('CoverPicker — pick flow (Search tab)', () => {
     fireEvent.click(tile);
 
     await waitFor(() => expect(setCover).toHaveBeenCalledWith('bk_test', 'apple:22'));
-    expect(onPicked).toHaveBeenCalledWith('/api/books/bk_test/cover');
+    expect(onPicked).toHaveBeenCalledWith({ coverImageUrl: '/api/books/bk_test/cover' });
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -166,16 +181,16 @@ describe('CoverPicker — remove flow', () => {
     expect(screen.queryByRole('button', { name: /remove cover/i })).not.toBeInTheDocument();
   });
 
-  it('renders Remove cover when currentCoverUrl is set, calls api.removeCover and emits empty string on click', async () => {
+  it('renders Remove cover when currentCoverUrl is set, calls api.removeCover and passes the returned URL on click', async () => {
     findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
-    removeCover.mockResolvedValue(undefined);
+    removeCover.mockResolvedValue({ coverImageUrl: '/api/books/bk_test/cover?v=2' });
 
     const { onClose, onPicked } = renderPicker({ currentCoverUrl: '/api/books/bk_test/cover' });
     await screen.findByTestId('cover-grid');
     fireEvent.click(screen.getByRole('button', { name: /remove cover/i }));
 
     await waitFor(() => expect(removeCover).toHaveBeenCalledWith('bk_test'));
-    expect(onPicked).toHaveBeenCalledWith('');
+    expect(onPicked).toHaveBeenCalledWith({ coverImageUrl: '/api/books/bk_test/cover?v=2' });
     expect(onClose).toHaveBeenCalled();
   });
 });
@@ -187,7 +202,8 @@ describe('CoverPicker — closed state', () => {
       <Provider store={makeStore()}>
         <CoverPicker
           open={false}
-          bookId="bk_test"
+          target={{ kind: 'book', bookId: 'bk_test' }}
+          currentCoverSource={null}
           bookTitle="the Coalfall Commission"
           bookAuthor="Della Renwick"
           onClose={() => {}}
@@ -258,7 +274,7 @@ describe('CoverPicker — Upload tab (plan 40)', () => {
     });
 
     await waitFor(() => expect(uploadCover).toHaveBeenCalledWith('bk_test', file));
-    expect(onPicked).toHaveBeenCalledWith('/api/books/bk_test/cover');
+    expect(onPicked).toHaveBeenCalledWith({ coverImageUrl: '/api/books/bk_test/cover' });
     /* Auto-switch to Frame — preview should be in the DOM. */
     await screen.findByTestId('frame-preview');
   });
@@ -337,5 +353,160 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
         }),
       { timeout: 1500 },
     );
+  });
+});
+
+describe('CoverPicker — Designed tile and Remove (book mode, #4013)', () => {
+  it('puts the Designed tile first in the grid, calls setDesignedCover and passes the URL', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    setDesignedCover.mockResolvedValue({ coverImageUrl: '/api/books/bk_test/cover?v=3' });
+    const { onClose, onPicked } = renderPicker();
+    await screen.findByTestId('cover-candidate-apple:22');
+    const tile = screen.getByTestId('cover-designed');
+    expect(screen.getByTestId('cover-grid').firstElementChild).toBe(tile);
+    fireEvent.click(tile);
+
+    await waitFor(() => expect(setDesignedCover).toHaveBeenCalledWith('bk_test'));
+    expect(onPicked).toHaveBeenCalledWith({ coverImageUrl: '/api/books/bk_test/cover?v=3' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('keeps the Designed tile when the search fails', async () => {
+    findCoverCandidates.mockRejectedValue(new Error('upstream offline'));
+    renderPicker();
+    await screen.findByText(/upstream offline/i);
+    expect(screen.getByTestId('cover-designed')).toBeEnabled();
+  });
+
+  it('gives the Designed tile a 44px touch target on a coarse pointer', () => {
+    findCoverCandidates.mockResolvedValue({ candidates: [] });
+    renderPicker();
+    expect(screen.getByTestId('cover-designed')).toHaveClass(
+      'min-h-[44px]',
+      'min-w-[44px]',
+      'fine-pointer:min-h-0',
+      'fine-pointer:min-w-0',
+    );
+  });
+
+  it('hides Remove cover when the current cover is the designed one', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    renderPicker({
+      currentCoverUrl: '/api/books/bk_test/cover',
+      currentCoverSource: 'designed',
+    });
+    await screen.findByTestId('cover-candidate-apple:22');
+    expect(screen.queryByRole('button', { name: /remove cover/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('CoverPicker — staging mode (#4013)', () => {
+  const STAGING = {
+    kind: 'staging' as const,
+    tempId: 'tmp_1',
+    fields: {
+      title: 'the Coalfall Commission',
+      author: 'Della Renwick',
+      series: null,
+      seriesPosition: null,
+      language: 'en',
+    },
+  };
+  const STAGED = [
+    { id: 'embedded', source: 'epub' as const, coverUrl: '/api/import/tmp_1/cover/preview/embedded' },
+    ...TWO_CANDIDATES,
+  ];
+
+  beforeEach(() => {
+    findStagedCoverCandidates.mockResolvedValue({ candidates: STAGED });
+  });
+
+  it('lists the staged candidates and returns a preview choice', async () => {
+    const { onPicked, onClose } = renderPicker({ target: STAGING });
+    fireEvent.click(await screen.findByTestId('cover-candidate-apple:22'));
+
+    expect(findStagedCoverCandidates).toHaveBeenCalledWith('tmp_1', {
+      title: 'the Coalfall Commission',
+      author: 'Della Renwick',
+    });
+    expect(findCoverCandidates).not.toHaveBeenCalled();
+    expect(setCover).not.toHaveBeenCalled();
+    expect(onPicked).toHaveBeenCalledWith({
+      coverImageUrl: '/api/import/tmp_1/cover/preview/candidate%3Aapple%3A22',
+      cover: { kind: 'preview', choiceKey: 'candidate:apple:22' },
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('returns the embedded cover under its own key', async () => {
+    const { onPicked } = renderPicker({ target: STAGING });
+    fireEvent.click(await screen.findByTestId('cover-candidate-embedded'));
+    expect(onPicked).toHaveBeenCalledWith({
+      coverImageUrl: '/api/import/tmp_1/cover/preview/embedded',
+      cover: { kind: 'preview', choiceKey: 'embedded' },
+    });
+  });
+
+  it('previews the designed cover and returns a designed choice', async () => {
+    const { onPicked, onClose } = renderPicker({ target: STAGING });
+    await screen.findByTestId('cover-candidate-apple:22');
+    const tile = screen.getByTestId('cover-designed');
+    const url =
+      '/api/import/tmp_1/cover/designed-preview?title=the%20Coalfall%20Commission&standalone=true';
+    expect(tile.querySelector('img')).toHaveAttribute('src', url);
+    fireEvent.click(tile);
+    expect(setDesignedCover).not.toHaveBeenCalled();
+    expect(onPicked).toHaveBeenCalledWith({ coverImageUrl: url, cover: { kind: 'designed' } });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('never offers Remove cover', async () => {
+    renderPicker({ target: STAGING, currentCoverUrl: '/api/import/tmp_1/cover/preview/embedded' });
+    await screen.findByTestId('cover-candidate-apple:22');
+    expect(screen.queryByRole('button', { name: /remove cover/i })).not.toBeInTheDocument();
+  });
+
+  it("returns choiceKey 'upload' after an upload", async () => {
+    uploadStagedCover.mockResolvedValue({ choiceKey: 'upload' });
+    const { onPicked } = renderPicker({ target: STAGING, defaultTab: 'upload' });
+    const file = new File([new Uint8Array(10)], 'mine.jpg', { type: 'image/jpeg' });
+    await act(async () => {
+      fireEvent.change(await screen.findByTestId('upload-input'), { target: { files: [file] } });
+    });
+
+    expect(uploadStagedCover).toHaveBeenCalledWith('tmp_1', file);
+    expect(uploadCover).not.toHaveBeenCalled();
+    expect(onPicked).toHaveBeenCalledWith({
+      coverImageUrl: expect.stringMatching(/^\/api\/import\/tmp_1\/cover\/preview\/upload\?v=\d+$/),
+      cover: { kind: 'preview', choiceKey: 'upload' },
+    });
+    await screen.findByTestId('frame-preview');
+  });
+
+  it('keeps Frame edits local and returns them with the current choice', async () => {
+    const url = '/api/import/tmp_1/cover/preview/candidate%3Aapple%3A22';
+    const { onPicked } = renderPicker({ target: STAGING, currentCoverUrl: url });
+    fireEvent.click(screen.getByTestId('tab-frame'));
+    fireEvent.change(await screen.findByTestId('frame-zoom'), { target: { value: '1.5' } });
+
+    expect(onPicked).toHaveBeenCalledWith({
+      coverImageUrl: url,
+      cover: {
+        kind: 'preview',
+        choiceKey: 'candidate:apple:22',
+        framing: { offsetX: 0, offsetY: 0, zoom: 1.5 },
+      },
+    });
+    /* Longer than the book-mode PATCH debounce. */
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(patchCoverFraming).not.toHaveBeenCalled();
+  });
+
+  it('disables Frame while the current cover is the designed preview', () => {
+    renderPicker({
+      target: STAGING,
+      currentCoverUrl: '/api/import/tmp_1/cover/designed-preview?title=x',
+    });
+    expect(screen.getByTestId('tab-frame')).toBeDisabled();
   });
 });

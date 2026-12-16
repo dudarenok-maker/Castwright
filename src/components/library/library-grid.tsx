@@ -195,10 +195,10 @@ function BookCard({
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   /* Locally-overridden cover URL after the picker resolves. The library
      slice re-hydrates async via onCoverChanged; the picker's URL is versioned,
-     so the new bytes paint immediately. Empty
-     string means "the user just removed the cover; ignore book.coverImageUrl
-     until the slice catches up". */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
+     so the new bytes paint immediately. A null
+     `url` means "no cover (gradient); ignore book.coverImageUrl until the
+     slice catches up". */
+  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
   /* Plan 40 — local framing override mirrors coverOverride pattern so
      the BookCard repaints framing immediately after a Frame-tab gesture,
      ahead of the library slice rehydrate. */
@@ -207,8 +207,7 @@ function BookCard({
   /* Tracks <img> load failures so we can fall back to the gradient
      skeleton without leaving a stale broken image rendered on top. */
   const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const effectiveCoverUrl = coverOverride ? coverOverride.url : (book.coverImageUrl ?? null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -470,16 +469,16 @@ function BookCard({
         />
         <CoverPicker
           open={coverPickerOpen}
-          bookId={book.bookId}
+          target={{ kind: 'book', bookId: book.bookId }}
+          currentCoverSource={book.coverSource ?? null}
           bookTitle={book.title}
           bookAuthor={book.author}
           currentCoverUrl={effectiveCoverUrl ?? undefined}
           currentFraming={effectiveFraming}
           onClose={() => setCoverPickerOpen(false)}
-          onPicked={(newUrl) => {
-            /* Empty string = the user picked "Remove cover". */
+          onPicked={({ coverImageUrl }) => {
             setCoverLoadFailed(false);
-            setCoverOverride(newUrl);
+            setCoverOverride({ url: coverImageUrl });
             /* Fresh image → drop framing override so the slice's value wins. */
             setFramingOverride(null);
             void onCoverChanged?.();

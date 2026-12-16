@@ -280,10 +280,9 @@ function BookRow({
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   /* Locally-overridden cover URL after the picker resolves, painted until
      the library slice catches up. */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
+  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
   const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const effectiveCoverUrl = coverOverride ? coverOverride.url : (book.coverImageUrl ?? null);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -466,15 +465,16 @@ function BookRow({
           />
           <CoverPicker
             open={coverPickerOpen}
-            bookId={book.bookId}
+            target={{ kind: 'book', bookId: book.bookId }}
+            currentCoverSource={book.coverSource ?? null}
             bookTitle={book.title}
             bookAuthor={book.author}
             currentCoverUrl={effectiveCoverUrl ?? undefined}
             currentFraming={book.coverFraming}
             onClose={() => setCoverPickerOpen(false)}
-            onPicked={(newUrl) => {
+            onPicked={({ coverImageUrl }) => {
               setCoverLoadFailed(false);
-              setCoverOverride(newUrl);
+              setCoverOverride({ url: coverImageUrl });
               void onCoverChanged?.();
             }}
           />

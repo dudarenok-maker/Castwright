@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CoverPicker } from '../modals/cover-picker';
+import { CoverPicker, type CoverImageSource } from '../modals/cover-picker';
 import { type CoverFraming } from '../lib/cover-framing';
 import { ExportAudiobookModal } from '../modals/export-audiobook';
 import { ShareLinkModal } from '../modals/share-link';
@@ -53,6 +53,8 @@ interface Props {
   bookCoverImageUrl?: string | null;
   /** Plan 40 — render-time pan + zoom applied to bookCoverImageUrl. */
   bookCoverFraming?: CoverFraming;
+  /** Where the cover came from; the picker hides Remove for a designed one. */
+  bookCoverSource?: CoverImageSource | null;
   /** Fired by the CoverPicker after a successful save/remove so the
       parent can refresh the library slice. */
   onCoverChanged?: () => Promise<void> | void;
@@ -74,6 +76,7 @@ export function ListenView({
   bookCoverGradient,
   bookCoverImageUrl,
   bookCoverFraming,
+  bookCoverSource,
   onCoverChanged,
   onEditMetaField,
   onCommitMeta,
@@ -82,9 +85,9 @@ export function ListenView({
 }: Props) {
   /* CoverPicker modal state, plus a local override so the new image
      paints immediately after a successful pick (the prop will catch up
-     on the next library hydrate). Empty string = the user just removed
-     the cover; ignore the prop until the slice refresh resolves. Same
-     pattern as BookCard in book-library.tsx. */
+     on the next library hydrate). A null `url` = no cover (gradient);
+     ignore the prop until the slice refresh resolves. Same pattern as
+     BookCard in book-library.tsx. */
   const dispatch = useAppDispatch();
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   /* Per-open tab override. Reset when the modal closes so the next
@@ -96,14 +99,13 @@ export function ListenView({
     setCoverPickerInitialTab(tab);
     setCoverPickerOpen(true);
   };
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
+  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
   /* Local framing override mirrors coverOverride for instant feedback
      between the picker's debounced PATCH and the slice rehydrate. */
   const [framingOverride, setFramingOverride] = useState<CoverFraming | null>(null);
   const effectiveFraming = framingOverride ?? bookCoverFraming;
   const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (bookCoverImageUrl ?? null);
+  const effectiveCoverUrl = coverOverride ? coverOverride.url : (bookCoverImageUrl ?? null);
   /* Local modal state for the export flow. Entry points:
      - The "Export audiobook" pill in the cover-art row (download tab,
        generic two-tab UX, no appHint).
@@ -430,7 +432,8 @@ export function ListenView({
 
       <CoverPicker
         open={coverPickerOpen}
-        bookId={bookId}
+        target={{ kind: 'book', bookId }}
+        currentCoverSource={bookCoverSource ?? null}
         bookTitle={title}
         bookAuthor={author}
         currentCoverUrl={effectiveCoverUrl ?? undefined}
@@ -440,11 +443,10 @@ export function ListenView({
           setCoverPickerOpen(false);
           setCoverPickerInitialTab(undefined);
         }}
-        onPicked={(newUrl) => {
+        onPicked={({ coverImageUrl }) => {
           setCoverLoadFailed(false);
-          /* Empty string from a "Remove cover" pick — shadow the slice
-             with an empty override until the parent refresh hydrates. */
-          setCoverOverride(newUrl);
+          /* Shadow the slice until the parent refresh hydrates. */
+          setCoverOverride({ url: coverImageUrl });
           /* New image deserves fresh framing — clear local override so
              the prop (which the slice will refresh to default) wins. */
           setFramingOverride(null);
