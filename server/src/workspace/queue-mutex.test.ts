@@ -6,21 +6,23 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
 import { roundsUntilAborted, trackInflight } from '../test-utils/inflight-requests.js';
 
 /* #5988: the round loops issue ~100 fsynced queue writes per case. Under 20 busy-loop processes on
    a 16-CPU box (2026-12-16; 3 runs) this file plus chapter-take.commit and chapter-splice had 2-14
    cases time out at the 15 s default, and with this raise its loop cases ran 22-34 s; an idle box
    takes ~1 s a case, so the raise is for contended CI/dev boxes. A timed-out case's body keeps
-   running (vitest only aborts its `signal`), so the loops check the signal each round and afterEach
-   waits out everything the case left in flight, else the orphan's seeds and requests land in the
-   next case (the bogus `n9:queued` diff). */
+   running (vitest only aborts its `signal`). Two guards, both needed: every await that precedes a
+   request is followed by `signal.throwIfAborted()` (afterEach cannot stop a request the body has not
+   sent yet), and afterEach waits for the requests and seeds already in flight before it removes
+   the workspace. Without them the orphan's writes land in the next case (the bogus `n9:queued` diff). */
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let root: string;
 let app: Express;
 let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 const seeding = new Set<Promise<void>>();
 let paths: typeof import('./paths.js');
 let gate: typeof import('./repaired-book-gate.js');
@@ -110,6 +112,7 @@ describe('queue routes are serialised (#4029 pass 3)', () => {
   it('two concurrent /start calls both land (the dispatcher fires both claims in one tick)', async ({ signal }) => {
     await roundsUntilAborted(signal, 15, async () => {
       await seed([entry('e1', 'other', 'queued', 0), entry('e2', 'other', 'queued', 1)]);
+      signal.throwIfAborted();
       await Promise.all([request(app).post('/api/queue/e1/start'), request(app).post('/api/queue/e2/start')]);
       expect(onDisk().map((e) => `${e.id}:${e.status}`)).toEqual(['e1:in_progress', 'e2:in_progress']);
     });
@@ -118,6 +121,7 @@ describe('queue routes are serialised (#4029 pass 3)', () => {
   it('a clear and an enqueue in the same tick resolve to one of the two serial outcomes', async ({ signal }) => {
     await roundsUntilAborted(signal, 15, async () => {
       await seed([entry('e3', 'other', 'queued', 0)]);
+      signal.throwIfAborted();
       const [c, q] = await Promise.all([
         request(app).post('/api/queue/clear').send({ force: true }),
         request(app).post('/api/queue/enqueue').send(enqueueBody('n', 'other')),
@@ -131,12 +135,15 @@ describe('queue routes are serialised (#4029 pass 3)', () => {
 
   it('a fresh page\'s enqueue for a repaired book is never silently erased by a stale no-epoch clear', async ({ signal }) => {
     const epoch = await gateKept();
+    signal.throwIfAborted();
     for (let delay = 0; delay <= 4; delay++) {
       for (let round = 0; round < 6; round++) {
         signal.throwIfAborted();
         await seed([entry('e3', 'other', 'queued', 0)]);
+        signal.throwIfAborted();
         const q = request(app).post('/api/queue/enqueue').set('X-Repair-Epoch', epoch).send(enqueueBody('n', 'kept')).then((r) => r);
         await new Promise((r) => setTimeout(r, delay));
+        signal.throwIfAborted();
         const c = await request(app).post('/api/queue/clear').send({ force: true });
         const qq = await q;
         expect(qq.status).toBe(200);
@@ -168,6 +175,7 @@ describe('every serialised queue site holds its read inside the span (#4034)', (
         entry('a2', 'other', 'awaiting_confirm', 4),
         entry('d1', 'other', 'queued', 5),
       ]);
+      signal.throwIfAborted();
       const rs = await Promise.all([
         request(app).post('/api/queue/s1/start'),
         request(app).post('/api/queue/c1/complete'),
@@ -190,6 +198,7 @@ describe('every serialised queue site holds its read inside the span (#4034)', (
   it('reorder and a start in the same tick both land', async ({ signal }) => {
     await roundsUntilAborted(signal, 10, async () => {
       await seed([entry('r1', 'other', 'queued', 0), entry('r2', 'other', 'queued', 1), entry('r3', 'other', 'queued', 2)]);
+      signal.throwIfAborted();
       const rs = await Promise.all([
         request(app).post('/api/queue/reorder').send({ order: ['r3', 'r1', 'r2'] }),
         request(app).post('/api/queue/r2/start'),

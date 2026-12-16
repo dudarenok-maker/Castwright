@@ -9,7 +9,7 @@
    build-synth-replacement + splice-chapter unit tests; here we only assert it
    degrades gracefully when there's nothing to re-synthesise from. */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 
 /* #5988: real-ffmpeg cases; under 20 busy-loop processes on a 16-CPU box (2026-12-16) this file and its sibling
    had 8 of 79 cases time out at the 15 s default (an idle box runs each in about 1 s). Same raise as
@@ -19,7 +19,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
+import { trackInflight } from '../test-utils/inflight-requests.js';
 
 const AUTHOR = 'Repair Author';
 const SERIES = 'Standalones';
@@ -139,6 +139,9 @@ vi.mock('../store/analysis-cache.js', async (importOriginal) => {
 let workspaceRoot: string;
 let audioRoot: string;
 let app: Express;
+let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let bookId: string;
 
 function tone(durationSec: number, amp: number): Buffer {
@@ -220,12 +223,18 @@ beforeAll(async () => {
   );
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterQaRepairRouter);
 });
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
+});
+
+/* #5988: a timed-out case's request keeps running; wait for it so it cannot reach the next case. */
+afterEach(async () => {
+  await inflight.settle();
 });
 
 function parseSse(body: string): Array<Record<string, unknown>> {
@@ -535,7 +544,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
      discriminate M4 (passing every candidate index, including the diverged
      ones this repair left untouched) — the divergent-attribution test in
      the C2 describe block below pins that one. */
-  it('threads EXACTLY the repaired segment index to prepare, never the untouched ones (🟡1)', async () => {
+  it('threads EXACTLY the repaired segment index to prepare, never the untouched ones (🟡1)', async ({ signal }) => {
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({
       pcm: tone(0.5, 12000), // loud, healthy re-record — accepted on attempt 1
@@ -547,6 +556,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     finalizeSpy.mockClear();
 
     const { bookId: id } = await scaffoldVerdictBook('Wiring Story');
+    signal.throwIfAborted(); // a timed-out body must not send its request into the next case
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -564,7 +574,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
   /* #3362 pass-7 🟠H — the spliced take's embedding rows (synthesiseChapter's
      own embed pass) reach finalize as `reembeddedRows`, so the stale-row drop
      doesn't strand the character without a centroid. */
-  it('threads the spliced take\'s embedding rows to prepare as reembeddedRows (🟠H)', async () => {
+  it('threads the spliced take\'s embedding rows to prepare as reembeddedRows (🟠H)', async ({ signal }) => {
     const row = { characterId: 'castor', sentenceIds: [2], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) };
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({
@@ -578,6 +588,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     finalizeSpy.mockClear();
 
     const { bookId: id } = await scaffoldVerdictBook('Reembed Story');
+    signal.throwIfAborted();
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
       .send({ dryRun: false, modelKey: 'kokoro-v1' });
@@ -587,7 +598,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(finalizeSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
   });
 
-  it('plan 286 — passes review:null to the commit and threads reviewOutcome onto qa_repair_complete', async () => {
+  it('plan 286 — passes review:null to the commit and threads reviewOutcome onto qa_repair_complete', async ({ signal }) => {
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
     const takeCommit = await import('./take-commit.js');
@@ -601,6 +612,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     }));
 
     const { bookId: id } = await scaffoldVerdictBook('Review Dark Story');
+    signal.throwIfAborted();
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
       .send({ dryRun: false, modelKey: 'kokoro-v1' });

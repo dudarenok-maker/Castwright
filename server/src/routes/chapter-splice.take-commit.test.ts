@@ -30,7 +30,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
+import { trackInflight } from '../test-utils/inflight-requests.js';
 import type * as ChapterTake from '../workspace/chapter-take.js';
 import type * as BookOpLock from '../workspace/book-op-lock.js';
 
@@ -199,6 +199,9 @@ let bookDir: string;
 let audioRoot: string;
 let statePath: string;
 let app: Express;
+let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let bookId: string;
 let mp3Bytes: Buffer;
 let take: typeof ChapterTake;
@@ -269,6 +272,7 @@ beforeAll(async () => {
   });
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterSpliceRouter);
 }, 120_000); // a cold import of the route graph on a loaded box
@@ -327,7 +331,9 @@ beforeEach(() => {
   generation.__setCommitRetrySleepForTests(async () => {});
 });
 
-afterEach(() => {
+/* #5988: wait for a timed-out case's splice before the next beforeEach deletes the files it writes. */
+afterEach(async () => {
+  await inflight.settle();
   generation.__setCommitRetrySleepForTests(null);
 });
 

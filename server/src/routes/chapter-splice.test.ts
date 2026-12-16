@@ -12,7 +12,6 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
 import { trackInflight } from '../test-utils/inflight-requests.js';
 
 const AUTHOR = 'Splice Author';
@@ -32,6 +31,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 let workspaceRoot: string;
 let audioRoot: string;
 let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let app: Express;
 let bookId: string;
 let decodeAudioToPcm: (b: Buffer, sr: number) => Promise<Buffer>;
@@ -630,7 +631,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      `reembeddedRows`, or the stale-row drop leaves the re-recorded character
      with no centroid. A take with no embedding (gate off / embed failed) just
      contributes nothing — the splice still completes. */
-  it('threads the re-recorded take\'s embedding rows to prepare as reembeddedRows (🟠H); none when the embed pass produced none', async () => {
+  it('threads the re-recorded take\'s embedding rows to prepare as reembeddedRows (🟠H); none when the embed pass produced none', async ({ signal }) => {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
     const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
     const synthMod = await import('../tts/synthesise-chapter.js');
@@ -654,6 +655,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
     expect(parseSse(res.text).some((e) => e.type === 'splice_complete'), `got ${res.text}`).toBe(true);
     expect(prepareSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
 
+    signal.throwIfAborted(); // a timed-out body must not send its second splice into the next case
     prepareSpy.mockClear();
     const res2 = await request(app)
       .post(`/api/books/${encodeURIComponent(titleLedBookId)}/chapters/1/splice`)
@@ -721,7 +723,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      synth closure + buildSynthReplacements + spliceChapterSegments, AND that
      a later clean re-record CLEARS a stale prior substitution flag rather
      than preserving it (the easy bug to introduce while fixing the drop). */
-  it('threads voiceSubstitutedFrom from a re-record onto the persisted segment, and clears it on a later clean re-record (#1888)', async () => {
+  it('threads voiceSubstitutedFrom from a re-record onto the persisted segment, and clears it on a later clean re-record (#1888)', async ({ signal }) => {
     const synthMod = await import('../tts/synthesise-chapter.js');
     const synthMock = vi.mocked(synthMod.synthesiseChapter);
 
@@ -750,6 +752,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
     };
     expect(segFile.segments[1].voiceSubstitutedFrom).toBe('Requested Voice');
 
+    signal.throwIfAborted(); // as above: no second splice from a timed-out body
     synthMock.mockImplementationOnce(async () => ({
       pcm: tone(0.3, 9000),
       sampleRate: SR,

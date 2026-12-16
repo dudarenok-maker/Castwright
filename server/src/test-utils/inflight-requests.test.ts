@@ -52,6 +52,53 @@ describe('trackInflight', () => {
     expect(handlerDone).toBe(true);
   });
 
+  it('settle() keeps waiting when a second request is accepted while it is already waiting on the first', async () => {
+    const app = express();
+    const guard = trackInflight(app);
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    let firstStarted!: () => void;
+    const firstIn = new Promise<void>((r) => (firstStarted = r));
+    let secondStarted!: () => void;
+    const secondIn = new Promise<void>((r) => (secondStarted = r));
+    let secondDone = false;
+    app.get('/first', async (_req, res) => {
+      firstStarted();
+      await firstHeld;
+      res.json({ ok: 1 });
+    });
+    app.get('/second', async (_req, res) => {
+      secondStarted();
+      await new Promise((r) => setTimeout(r, 60));
+      secondDone = true;
+      res.json({ ok: 2 });
+    });
+    void request(app).get('/first').then(() => {}, () => {});
+    await firstIn;
+    const settled = guard.settle(); // already waiting on /first
+    void request(app).get('/second').then(() => {}, () => {}); // accepted while settle() waits
+    await secondIn;
+    releaseFirst();
+    await settled;
+    expect(secondDone).toBe(true);
+  });
+
+  it('settle() waits for a request the body has sent through guard.request even before the app accepts it', async () => {
+    const app = express();
+    const guard = trackInflight(app);
+    let handlerDone = false;
+    app.get('/slow', async (_req, res) => {
+      await new Promise((r) => setTimeout(r, 50));
+      handlerDone = true;
+      res.json({ ok: true });
+    });
+    // supertest connects asynchronously: at this point the app has accepted nothing yet, which is
+    // all a server-side tracker can see. A timed-out body's burst of requests is in this state.
+    void guard.request(app).get('/slow').then(() => {}, () => {});
+    await guard.settle();
+    expect(handlerDone).toBe(true);
+  });
+
   it('settle() with nothing in flight resolves at once', async () => {
     const guard = trackInflight(express());
     await guard.settle();
