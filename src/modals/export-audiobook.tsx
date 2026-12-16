@@ -312,7 +312,7 @@ export function ExportAudiobookModal({
      settles; the row itself can move vertically when the job row appears
      and labels wrap inside the primary. The invariant is that what sits
      under the cursor never changes role. */
-  const primaryBox = ' w-[7.5rem] sm:w-48 shrink-0 min-h-[44px] fine-pointer:min-h-0';
+  const primaryBox = ' w-[7.75rem] sm:w-48 shrink-0 min-h-[44px] fine-pointer:min-h-0';
 
   const handleSubmit = async () => {
     setMissing(null);
@@ -469,11 +469,11 @@ export function ExportAudiobookModal({
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
                     Format
                   </span>
-                  <div className="flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs">
+                  <div className="flex items-center gap-1 flex-wrap bg-ink/4 rounded-full p-0.5 text-xs">
                     {(
                       [
                         { id: 'm4b', label: 'M4B' },
@@ -560,22 +560,26 @@ export function ExportAudiobookModal({
                   </p>
                 </div>
               )}
-
-              {activeJob && (
-                <div
-                  className="mt-5 bg-canvas rounded-2xl border border-ink/10 overflow-hidden"
-                  data-testid="export-active-job"
-                >
-                  <ExportQueueRow
-                    item={bookExportJobToQueueItem(activeJob)}
-                    onDownload={() => {
-                      if (activeJob.downloadUrl) window.location.assign(activeJob.downloadUrl);
-                    }}
-                  />
-                </div>
-              )}
             </div>
           </div>
+
+          {/* The job row sits outside the scrolling body so a short phone
+              always shows the export's progress next to its buttons. */}
+          {activeJob && (
+            <div className="px-6 pb-4 shrink-0">
+              <div
+                className="bg-canvas rounded-2xl border border-ink/10 overflow-hidden"
+                data-testid="export-active-job"
+              >
+                <ExportQueueRow
+                  item={bookExportJobToQueueItem(activeJob)}
+                  onDownload={() => {
+                    if (activeJob.downloadUrl) window.location.assign(activeJob.downloadUrl);
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
           <footer className="px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
             <p className="text-xs text-ink/55">
@@ -622,7 +626,7 @@ export function ExportAudiobookModal({
                 <button
                   onClick={handleRetry}
                   data-testid="export-retry"
-                  className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryBox}`}
+                  className={`px-2 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryBox}`}
                 >
                   Retry
                 </button>
@@ -631,7 +635,7 @@ export function ExportAudiobookModal({
                   onClick={handleSubmit}
                   disabled={running || !canSubmit}
                   data-testid="export-submit"
-                  className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryBox}`}
+                  className={`px-2 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryBox}`}
                 >
                   {running
                     ? 'Exporting…'
@@ -764,8 +768,8 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
     );
   }
   return (
-    <div className="grid grid-cols-[1fr_180px] gap-5 items-center">
-      <div>
+    <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-5 items-center">
+      <div className="min-w-0">
         <p>
           Open the link below in Chrome on your Android phone, then tap the downloaded file and
           choose <strong>Open with PocketBook Reader</strong>. The audiobook arrives with chapter
@@ -782,7 +786,7 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
           you to it.
         </p>
       </div>
-      <div className="flex justify-end">
+      <div className="flex justify-center sm:justify-end">
         {qrDataUrl ? (
           <img
             src={qrDataUrl}

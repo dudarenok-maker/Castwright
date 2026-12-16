@@ -15,9 +15,11 @@ import { waitForListenViewReady } from './helpers';
  *    and samples across that box. It must never resolve to Submit, Retry or
  *    Close (a late click would start a new export);
  *  - fit: in idle, running and settled, the footer neither overflows nor
- *    clips (scrollWidth, the button group's left edge inside the footer's
- *    content box, the primary inside the modal) and every visible footer
- *    button is on screen (short phones must reach them).
+ *    clips (scrollWidth, the leftmost visible footer button inside the
+ *    footer's content box, the primary inside the modal, no label wider than
+ *    its button), the body does not pan sideways, every visible footer button
+ *    is on screen (short phones must reach them), and while running and
+ *    settled the job row is on screen too.
  * Coarse-pointer rows (`touch: true`) exercise the 44 px targets; 360 px
  * wide is the practical floor, below which the 44 px group cannot fit.
  *
@@ -70,7 +72,8 @@ async function expectFooterFits(page: Page, state: string) {
     const footer = modal.querySelector('footer')!;
     const primary = (modal.querySelector('[data-testid="export-submit"]') ??
       modal.querySelector('[data-testid="export-retry"]'))!;
-    const group = primary.parentElement!;
+    const cancel = modal.querySelector('[data-testid="export-cancel"]')!;
+    const scroller = modal.querySelector('.overflow-y-auto')!;
     const pad = parseFloat(getComputedStyle(footer).paddingLeft);
     const buttons = [...footer.querySelectorAll('button')].filter(
       (b) => getComputedStyle(b).visibility !== 'hidden',
@@ -80,7 +83,10 @@ async function expectFooterFits(page: Page, state: string) {
       clientWidth: footer.clientWidth,
       primaryRight: primary.getBoundingClientRect().right,
       modalRight: modal.getBoundingClientRect().right,
-      groupLeft: group.getBoundingClientRect().left,
+      leftmostButton: Math.min(...buttons.map((b) => b.getBoundingClientRect().left)),
+      labelOverflow: [primary, cancel].map((b) => b.scrollWidth - b.clientWidth),
+      bodyScrollWidth: scroller.scrollWidth,
+      bodyClientWidth: scroller.clientWidth,
       contentLeft: footer.getBoundingClientRect().left + pad,
       lowestBottom: Math.max(...buttons.map((b) => b.getBoundingClientRect().bottom)),
       innerHeight: window.innerHeight,
@@ -91,12 +97,43 @@ async function expectFooterFits(page: Page, state: string) {
     m.modalRight,
   );
   expect(
-    m.groupLeft,
-    `button group spills left of the footer when ${state}`,
+    m.leftmostButton,
+    `leftmost footer button spills left of the footer when ${state}`,
   ).toBeGreaterThanOrEqual(m.contentLeft - 0.5);
+  expect(
+    Math.max(...m.labelOverflow),
+    `a label overflows its button when ${state}`,
+  ).toBeLessThanOrEqual(0);
+  expect(m.bodyScrollWidth, `the body pans sideways when ${state}`).toBe(m.bodyClientWidth);
   expect(m.lowestBottom, `a footer button is below the screen when ${state}`).toBeLessThanOrEqual(
     m.innerHeight,
   );
+}
+
+/**
+ * The job row is really visible: inside the viewport, and its top and bottom
+ * edges are not hidden by a scroll container or the footer (a bounding box
+ * alone ignores overflow clipping, so probe with elementFromPoint).
+ */
+async function expectJobRowOnScreen(page: Page, state: string) {
+  await expect(page.getByTestId('export-active-job')).toBeVisible();
+  const r = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="export-active-job"]')!;
+    const b = row.getBoundingClientRect();
+    const cx = b.left + b.width / 2;
+    const hit = (y: number) =>
+      !!document.elementFromPoint(cx, y)?.closest('[data-testid="export-active-job"]');
+    return {
+      top: b.top,
+      bottom: b.bottom,
+      innerHeight: window.innerHeight,
+      topVisible: hit(b.top + 2),
+      bottomVisible: hit(b.bottom - 2),
+    };
+  });
+  expect(r.top, `job row starts above the screen when ${state}`).toBeGreaterThanOrEqual(0);
+  expect(r.bottom, `job row is below the screen when ${state}`).toBeLessThanOrEqual(r.innerHeight);
+  expect(r.topVisible && r.bottomVisible, `job row is clipped when ${state}`).toBe(true);
 }
 
 /** Role-changing controls under a box: the sampled hits, [] when none. */
@@ -156,12 +193,14 @@ for (const vp of VIEWPORTS) {
           [],
         );
         await expectFooterFits(page, 'running');
+        await expectJobRowOnScreen(page, 'running');
 
         await expect(page.getByTestId('export-active-job')).toContainText(/Done/, {
           timeout: 15_000,
         });
 
         await expectFooterFits(page, 'settled');
+        await expectJobRowOnScreen(page, 'settled');
         const hits = await hitsUnder(page, box!, ['export-submit', 'export-retry']);
         expect(hits, `controls found under Cancel's old box: ${hits.join(' | ')}`).toEqual([]);
       });

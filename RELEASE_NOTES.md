@@ -2,7 +2,7 @@
 
 **What's new in 1.18.0**
 
-- **The export window's Cancel button no longer turns into "Build download" under your cursor.** While a book is exporting, the main button stays where it is, greyed out and reading "Exporting…", and Cancel sits beside it in a spot the window holds for it from the moment it opens. When the export finishes, Cancel just fades out of sight and its spot stays empty, so a late click or a double tap can't land on the wrong button and start or stop an export by accident. On a phone the buttons now sit on their own row under the note, and on a short phone the window scrolls so you can always reach them. (#5971)
+- **The export window's Cancel button no longer turns into "Build download" under your cursor.** While a book is exporting, the main button stays where it is, greyed out and reading "Exporting…", and Cancel sits beside it in a spot the window holds for it from the moment it opens. When the export finishes, Cancel disappears and its spot stays empty, so a late click or a double tap can't land on the wrong button and start or stop an export by accident. On a phone the buttons now sit on their own row under the note, and on a short phone the window scrolls, with the export's progress and the buttons always in view. The Format pills (Captions included) now wrap instead of running off the side of a narrow screen. (#5971)
 
 # Castwright 1.17.0
 
