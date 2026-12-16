@@ -12,7 +12,46 @@
  * Real ffmpeg, real commit protocol; the faults below are pass-through unless a
  * test arms them. */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it as vitestIt, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+
+/* #5988: real-ffmpeg cases; under 20 busy-loop processes on a 16-CPU box (2026-12-16) this file and its sibling
+   had 8 of 79 cases time out at the 15 s default (an idle box runs each in about 1 s). Same raise as
+   chapter-splice.test.ts. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/* #5988: vitest keeps running a timed-out case's body into its retry, and every case here shares ONE book, so a
+   late seed / render / splice from the timed-out attempt would land on the retry's freshly reset chapter. The
+   afterEach waits for the case bodies themselves (bounded), so the retry's beforeEach reset runs on a quiet book. */
+const caseBodies = new Set<Promise<unknown>>();
+function trackBody<A extends unknown[]>(fn: (...args: A) => unknown) {
+  return (...args: A): Promise<void> => {
+    const p = Promise.resolve(fn(...args)).then(() => undefined);
+    caseBodies.add(p);
+    const done = () => void caseBodies.delete(p);
+    p.then(done, done);
+    return p;
+  };
+}
+const it = Object.assign((name: string, fn: () => unknown) => vitestIt(name, trackBody(fn)), {
+  each: (cases: readonly string[]) => (name: string, fn: (c: string) => unknown) =>
+    vitestIt.each(cases)(name, trackBody(fn)),
+});
+async function settleBodies(maxMs = 20_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<'expired'>((resolve) => {
+    timer = setTimeout(() => resolve('expired'), maxMs);
+  });
+  try {
+    const r = await Promise.race([Promise.allSettled([...caseBodies]).then(() => 'drained' as const), expired]);
+    if (r === 'expired') {
+      const stuck = caseBodies.size;
+      caseBodies.clear();
+      throw new Error(`settleBodies(): ${stuck} case body(ies) still running after ${maxMs} ms; dropped so later cases are not blocked`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
 import {
   existsSync,
   mkdirSync,
@@ -25,7 +64,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
+import { settleTogether, trackInflight } from '../test-utils/inflight-requests.js';
 import type * as ChapterTake from '../workspace/chapter-take.js';
 import type * as BookOpLock from '../workspace/book-op-lock.js';
 
@@ -193,6 +232,9 @@ let bookDir: string;
 let audioRoot: string;
 let statePath: string;
 let app: Express;
+let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let bookId: string;
 let mp3Bytes: Buffer;
 
@@ -259,6 +301,7 @@ beforeAll(async () => {
   });
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterSpliceRouter);
 }, 120_000); // a cold import of the route graph on a loaded box
@@ -317,8 +360,13 @@ beforeEach(() => {
   generation.__setCommitRetrySleepForTests(async () => {});
 });
 
-afterEach(() => {
-  generation.__setCommitRetrySleepForTests(null);
+/* #5988: wait for a timed-out case's splice before the next beforeEach deletes the files it writes. */
+afterEach(async () => {
+  try {
+    await settleTogether(inflight.settle(), settleBodies());
+  } finally {
+    generation.__setCommitRetrySleepForTests(null);
+  }
 });
 
 type Frame = Record<string, unknown>;

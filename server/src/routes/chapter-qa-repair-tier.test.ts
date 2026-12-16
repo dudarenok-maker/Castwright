@@ -25,7 +25,7 @@ vi.mock('../config/resolver.js', async (importOriginal) => {
     }),
   };
 });
-// Qwen must report installed or the repair skips it as engine-unavailable (as chapter-qa-repair.test.ts:65-68).
+// Qwen must report installed or the repair skips it as engine-unavailable (as chapter-qa-repair.test.ts:69-73).
 vi.mock('../workspace/user-settings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../workspace/user-settings.js')>()),
   getLastKnownQwenInstallState: () => 'ready',

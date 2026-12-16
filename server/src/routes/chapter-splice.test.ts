@@ -7,12 +7,12 @@
    Real ffmpeg throughout (encode + decode + gain) — no mocks at the audio
    boundary, matching the rest of the audio suite. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
+import { trackInflight } from '../test-utils/inflight-requests.js';
 
 const AUTHOR = 'Splice Author';
 const SERIES = 'Standalones';
@@ -20,8 +20,19 @@ const TITLE = 'Splice Story';
 const SLUG = 'chapter-one';
 const SR = 24_000;
 
+/* #5988: each splice case decodes/encodes a real mp3 through ffmpeg. Under 20 busy-loop processes
+   on a 16-CPU box (2026-12-16; 3 runs) this file plus queue-mutex and chapter-take.commit had
+   2-14 cases time out at the 15 s default, and the slowest case here took 12-28 s; an idle box
+   runs each in ~1 s, so the raise is for contended CI/dev boxes. A timed-out case's request keeps
+   running (vitest only aborts its `signal`), so afterEach waits for every request the app has
+   accepted before the next case starts (it cannot catch a body that has not sent its request yet). */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 let workspaceRoot: string;
 let audioRoot: string;
+let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let app: Express;
 let bookId: string;
 let decodeAudioToPcm: (b: Buffer, sr: number) => Promise<Buffer>;
@@ -229,8 +240,13 @@ beforeAll(async () => {
   );
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterSpliceRouter);
+});
+
+afterEach(async () => {
+  await inflight.settle();
 });
 
 afterAll(() => {
@@ -246,8 +262,9 @@ function parseSse(body: string): Array<Record<string, unknown>> {
 }
 
 describe('POST /:bookId/chapters/:chapterId/splice (remix)', () => {
-  it('boosts the target character region and preserves the chapter', async () => {
+  it('boosts the target character region and preserves the chapter', async ({ signal }) => {
     const before = await decodeAudioToPcm(readFileSync(join(audioRoot, `${SLUG}.mp3`)), SR);
+    signal.throwIfAborted(); // a timed-out attempt must not splice the retry's chapter
     const castorBefore = avgAbsRange(before, 1.05, 1.95);
     const amyBefore = avgAbsRange(before, 0.05, 0.95);
 
@@ -581,8 +598,11 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
       .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1', segmentIndices: [1] })
       .then((r) => r);
     await startedP;
-    expect(gate.isAnyGenerationActive()).toBe(true);
+    // Read, release, THEN assert: a failed assertion must not leave the held request open for the
+    // afterEach (and every later case behind it) to wait on.
+    const activeMidJob = gate.isAnyGenerationActive();
     release();
+    expect(activeMidJob).toBe(true);
     const res = await inflight;
     expect(res.text).toContain('splice_complete');
     expect(gate.isAnyGenerationActive()).toBe(false);
@@ -615,7 +635,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      `reembeddedRows`, or the stale-row drop leaves the re-recorded character
      with no centroid. A take with no embedding (gate off / embed failed) just
      contributes nothing — the splice still completes. */
-  it('threads the re-recorded take\'s embedding rows to prepare as reembeddedRows (🟠H); none when the embed pass produced none', async () => {
+  it('threads the re-recorded take\'s embedding rows to prepare as reembeddedRows (🟠H); none when the embed pass produced none', async ({ signal }) => {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
     const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
     const synthMod = await import('../tts/synthesise-chapter.js');
@@ -639,6 +659,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
     expect(parseSse(res.text).some((e) => e.type === 'splice_complete'), `got ${res.text}`).toBe(true);
     expect(prepareSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
 
+    signal.throwIfAborted(); // a timed-out body must not send its second splice into the next case
     prepareSpy.mockClear();
     const res2 = await request(app)
       .post(`/api/books/${encodeURIComponent(titleLedBookId)}/chapters/1/splice`)
@@ -706,7 +727,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      synth closure + buildSynthReplacements + spliceChapterSegments, AND that
      a later clean re-record CLEARS a stale prior substitution flag rather
      than preserving it (the easy bug to introduce while fixing the drop). */
-  it('threads voiceSubstitutedFrom from a re-record onto the persisted segment, and clears it on a later clean re-record (#1888)', async () => {
+  it('threads voiceSubstitutedFrom from a re-record onto the persisted segment, and clears it on a later clean re-record (#1888)', async ({ signal }) => {
     const synthMod = await import('../tts/synthesise-chapter.js');
     const synthMock = vi.mocked(synthMod.synthesiseChapter);
 
@@ -735,6 +756,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
     };
     expect(segFile.segments[1].voiceSubstitutedFrom).toBe('Requested Voice');
 
+    signal.throwIfAborted(); // as above: no second splice from a timed-out body
     synthMock.mockImplementationOnce(async () => ({
       pcm: tone(0.3, 9000),
       sampleRate: SR,
