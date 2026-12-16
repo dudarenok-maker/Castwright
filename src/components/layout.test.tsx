@@ -40,7 +40,12 @@ import { tourSlice } from '../store/tour-slice';
 import { listenProgressSlice } from '../store/listen-progress-slice';
 import { settingsSlice } from '../store/settings-slice';
 import { continueListeningSlice } from '../store/continue-listening-slice';
-import { persistenceMiddleware, flushBookPersistence, dropRetainedSaves } from '../store/persistence-middleware';
+import {
+  persistenceMiddleware,
+  flushBookPersistence,
+  dropRetainedSaves,
+  FLUSH_RETRY_DELAYS_MS,
+} from '../store/persistence-middleware';
 import { bookBusySlice } from '../store/book-busy-slice';
 import { castGateMiddleware } from '../store/cast-gate';
 import { notificationsSlice } from '../store/notifications-slice';
@@ -375,11 +380,14 @@ function tracked<S extends { dispatch: (action: never) => unknown }>(books: Set<
    that never settles (the #3426 stall model's deferred, `repairFetch`'s held
    request once a reload is decided in the #3713 block) can never send again:
    it is waited on for at most DRAIN_BOUND_MS, just over the longest retry gap
-   (4 s) a live flight on real timers can still be in, then left. */
-const DRAIN_BOUND_MS = 4500;
+   a live flight on real timers can still be in, then left. */
+const DRAIN_BOUND_MS = Math.max(...FLUSH_RETRY_DELAYS_MS) + 500;
 async function drainPersistenceStores() {
   const stores = persistenceStores.splice(0);
-  if (stores.length === 0) return;
+  if (stores.length === 0) {
+    vi.useRealTimers();
+    return;
+  }
   cleanup();
   putBookStateMock.mockResolvedValue(undefined);
   if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -3998,10 +4006,6 @@ describe("Layout — Confirm's voice match re-runs when the cast changes mid-mat
      answers. A cast change mid-match runs the effect cleanup, which throws
      the response away; the re-run must then match the current roster, while a
      match that already answered stays spent. Characters carry no voiceState. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
-
   const bookOf = (bookId: string) => ({
     state: { bookId, manuscriptId: 'm1', title: 'Book A', castConfirmed: false, chapters: [] },
     cast: { characters: [{ id: 'a-villain', name: 'Villain', role: 'Antagonist', color: 'magenta' }] },
@@ -6114,10 +6118,6 @@ describe('Layout — empty book-state read after another book resets the slices 
   /* Opening A when the server has no saved state resolves null. The slices
      still hold B, and #3748's gate would drop every edit made there for good,
      so the empty read resets them and stamps A's identity. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
-
   function seedBookB(store: ReturnType<typeof makeStoreWithScopeAndPersistence>) {
     store.dispatch(
       manuscriptSlice.actions.hydrateFromBookState({
