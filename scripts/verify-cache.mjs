@@ -43,7 +43,7 @@ export const STEPS = [
   {
     name: 'typecheck',
     inputs: {
-      globs: ['src/**', 'server/src/**'],
+      globs: ['src/**', 'server/src/**', 'e2e/**/*.ts'],
       /* server/package.json (bare, NOT the lockfile): stepTouchedByDiff's
          includeLockfiles branch below only special-cases the literal
          server/package-lock.json path, so a manual server dependency/types
@@ -57,6 +57,10 @@ export const STEPS = [
       extraFiles: [
         'tsconfig.json',
         'server/tsconfig.json',
+        'e2e/tsconfig.json',
+        'playwright.config.ts',
+        'playwright.marketing.config.ts',
+        'scripts/lib/playwright-port.d.mts',
         'vite.config.ts',
         'vitest.config.ts',
         'server/package.json',

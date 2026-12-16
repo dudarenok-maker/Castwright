@@ -332,3 +332,58 @@ describe('(#2537/#2540 gate) dash-dialogue language gate reaches alignSentences 
     expect(m.spokenTotal).toBeGreaterThanOrEqual(1);
   });
 });
+describe('narratorSpoken listing (#5982) — opt-in, one entry per narrator-read spoken span', () => {
+  const BODY = '— Ничего нет, — сказал Егор.\n— Значит, ищем дальше.\n';
+  const lines = (first: Partial<SentenceOutput> = {}): SentenceOutput[] => [
+    sent('narrator', 'Ничего нет,', first),
+    sent('narrator', 'сказал Егор.'),
+    sent('egor', 'Значит, ищем дальше.'),
+  ];
+
+  it('(a) lists a model-assigned narrator span with its chapter, ids and texts', () => {
+    const sentences = lines();
+    const m = compute({ body: BODY, sentences, collectNarratorSpoken: true });
+    expect(m.narratorSpoken).toStrictEqual([
+      {
+        chapterId: 1,
+        sentenceIds: [sentences[0].id],
+        origin: 'model',
+        spanText: 'Ничего нет,',
+        paragraphText: '— Ничего нет, — сказал Егор.',
+      },
+    ]);
+  });
+
+  it('(b) marks a demoted narrator sentence and carries its priorCharacterId', () => {
+    const m = compute({
+      body: BODY,
+      sentences: lines({ priorCharacterId: 'anton' }),
+      collectNarratorSpoken: true,
+    });
+    expect(m.narratorSpoken?.[0]).toMatchObject({ origin: 'demoted', priorCharacterId: 'anton' });
+  });
+
+  it('(c) has exactly narratorIdSpoken entries', () => {
+    const sentences = [
+      sent('narrator', 'Ничего нет,'),
+      sent('narrator', 'сказал Егор.'),
+      sent('narrator', 'Значит, ищем дальше.'),
+    ];
+    const m = compute({ body: BODY, sentences, collectNarratorSpoken: true });
+    expect(m.narratorIdSpoken).toBe(2);
+    expect(m.narratorSpoken).toHaveLength(m.narratorIdSpoken);
+  });
+
+  it('(d) omits the field without the flag, and the counts are unchanged', () => {
+    const sentences = lines();
+    const plain = compute({ body: BODY, sentences });
+    const { narratorSpoken, ...flaggedCounts } = compute({
+      body: BODY,
+      sentences,
+      collectNarratorSpoken: true,
+    });
+    expect(narratorSpoken).toHaveLength(1);
+    expect(plain.narratorSpoken).toBeUndefined();
+    expect(plain).toStrictEqual(flaggedCounts);
+  });
+});

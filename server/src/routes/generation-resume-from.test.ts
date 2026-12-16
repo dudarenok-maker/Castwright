@@ -43,7 +43,6 @@ const SERIES = 'Standalones';
 const TITLE = 'Queue Resume Test';
 const MANUSCRIPT_ID = 'm_queue_resume_test';
 
-let workspaceRoot: string;
 let bookDir: string;
 let app: Express;
 let bookId: string;
@@ -67,21 +66,23 @@ function parseTicks(body: string): ParsedTick[] {
     });
 }
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'queue-resume-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
+   imports here races the async vi.mock factory above (module-under-test can
+   receive the real binding instead of the mock). Measured latent for this
+   file — 0 failures in 14 runs (#2083's own survey) — not the live
+   ~2-in-5 rate, which belongs to voices.test.ts, a different file already
+   fixed under #2046. */
+const { generationRouter } = await import('./generation.js');
+const { makeBookId } = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'queue-resume-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
-     imports here races the async vi.mock factory above (module-under-test can
-     receive the real binding instead of the mock). Measured latent for this
-     file — 0 failures in 14 runs (#2083's own survey) — not the live
-     ~2-in-5 rate, which belongs to voices.test.ts, a different file already
-     fixed under #2046. */
-  const { generationRouter } = await import('./generation.js');
-  const { makeBookId } = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
