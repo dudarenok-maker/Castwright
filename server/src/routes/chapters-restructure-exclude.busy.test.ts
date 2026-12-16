@@ -65,7 +65,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -110,7 +110,7 @@ beforeEach(async () => {
       ],
     }),
   );
-  rmSync(audioRoot, { recursive: true, force: true });
+  rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(audioRoot, { recursive: true });
   for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
     writeFileSync(audioFile(slug), `audio-${slug}`);

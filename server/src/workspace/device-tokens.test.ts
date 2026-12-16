@@ -89,7 +89,7 @@ afterEach(async () => {
   // the recursive rm and intermittently fail with ENOTEMPTY (same race
   // devices.test.ts hit).
   await dt._flushPendingWritesForTests();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 it('shouldTouchLastSeen is throttled (pure)', async () => {

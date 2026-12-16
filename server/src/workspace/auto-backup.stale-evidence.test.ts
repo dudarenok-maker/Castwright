@@ -53,7 +53,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   delete process.env.WORKSPACE_DIR;
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* `restoreBackup` takes the handle its caller's `withBookOp` resolved, as the

@@ -192,8 +192,8 @@ const uuidBases = () =>
   readdirSync(qwenDir()).filter((f) => /^qwen-.+\.pt$/.test(f) && !f.startsWith('qwen-v_wren') && !f.includes('__') && !f.includes('-preview'));
 
 function reset() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 }
 /* A legacy series whose Book One designed the voice: `qwen-v_wren.pt` exists. */
@@ -272,8 +272,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('F8 — a design in a book whose cast is not confirmed stays on that row', () => {

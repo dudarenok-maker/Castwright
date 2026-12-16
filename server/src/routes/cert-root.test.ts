@@ -48,7 +48,7 @@ describe('resolveRootCaPath', () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'mkcert-test-'));
   });
   afterEach(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (origEnv === undefined) delete process.env.MKCERT_CAROOT;
     else process.env.MKCERT_CAROOT = origEnv;
   });
@@ -85,7 +85,7 @@ describe('GET /cert/root.crt', () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'mkcert-route-test-'));
   });
   afterEach(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (origEnv === undefined) delete process.env.MKCERT_CAROOT;
     else process.env.MKCERT_CAROOT = origEnv;
   });
@@ -164,7 +164,7 @@ describe('GET /cert/root.crt 404 probed block, LAN caller (#4572)', () => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    rmSync(emptyDir, { recursive: true, force: true });
+    rmSync(emptyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (origEnv === undefined) delete process.env.MKCERT_CAROOT;
     else process.env.MKCERT_CAROOT = origEnv;
   });

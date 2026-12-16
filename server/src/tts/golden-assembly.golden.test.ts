@@ -393,7 +393,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  for (const root of workspaceRoots) rmSync(root, { recursive: true, force: true });
+  for (const root of workspaceRoots) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('golden assembly (GPU-free)', () => {

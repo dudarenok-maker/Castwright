@@ -62,7 +62,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   if (originalConcurrency === undefined) delete process.env.ANALYZER_OLLAMA_CONCURRENCY;
   else process.env.ANALYZER_OLLAMA_CONCURRENCY = originalConcurrency;
@@ -103,7 +103,7 @@ async function seedBook(
   const manuscriptId = `test-daily-quota-${label}-${Date.now()}-${Math.random()}`;
   const title = `Daily Quota ${label}`;
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   const ids = [1, 2];
 

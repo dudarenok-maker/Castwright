@@ -585,7 +585,7 @@ describe('Gemini API key path guard', () => {
       expect(got).not.toContain('brand/x.md');
       expect(got).not.toContain('.github/y.md');
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -615,7 +615,7 @@ describe('Gemini API key path guard', () => {
         'server/.env.example',
       ]);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

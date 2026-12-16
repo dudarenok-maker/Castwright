@@ -77,14 +77,14 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   faulted.clear();
   scripted.clear();
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookOp.__bookDirIndexForTest().clear();
   bookOp.__duplicateBookIdsForTest().clear();
 });
@@ -351,7 +351,7 @@ describe('(e) an unlocked peekBook never moves the duplicate verdict', () => {
     const twin1 = seedBook('Dup', 'S', 'Peek1', BOOK_ID);
     const twin2 = seedBook('Dup', 'S', 'Peek2', BOOK_ID);
     await bookOp.withBookOp(BOOK_ID, async (b) => b.bookDir);
-    rmSync(twin2, { recursive: true, force: true });
+    rmSync(twin2, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await bookOp.withBookOp(BOOK_ID, async (b) => b.bookDir);
     expect(bookOp.__duplicateBookIdsForTest().has(BOOK_ID)).toBe(false);
     expect(bookOp.__bookDirIndexForTest().get(BOOK_ID)).toBe(twin1);

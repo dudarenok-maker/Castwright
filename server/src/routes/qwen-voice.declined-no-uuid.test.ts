@@ -166,8 +166,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -192,8 +192,8 @@ const stream = (preview: boolean) =>
     .send({ persona: 'a warm voice', sampleVoiceId: 'v_wren', modelKey: QWEN_KEY, preview });
 
 async function seed(): Promise<void> {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBook('Book One', 1, bookOneId, { id: 'wren', name: 'Wren', role: 'supporting', color: 'sky', voiceId: 'v_wren', voiceUuid: 'u_shared' });
   writeBook('Book Two', 2, bookTwoId, await declinedRowWithNoUuid());
 }
@@ -257,8 +257,8 @@ describe('a decline that lands during the render (#4067, pass 4 S1)', () => {
   });
 
   async function declineDuringRender(preview: boolean) {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeBook('Book One', 1, bookOneId, legacyLinked());
     writeBook(
       'Book Two',
@@ -312,8 +312,8 @@ describe('a decline that lands during the render (#4067, pass 4 S1)', () => {
    row the server kept, and the next PUT would delete its variants on disk. */
 describe('a holder that leaves before the locks (#4067, pass 4)', () => {
   it('reports separated: false and keeps the uuid, name and variants', async () => {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const wren = {
       id: 'wren',
       name: 'Wren',
@@ -357,8 +357,8 @@ describe("the decliner's first design leaves the declined book's legacy row alon
   });
 
   async function seedDeclined() {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeBook('Book One', 1, bookOneId, plain());
     writeBook(
       'Book Two',

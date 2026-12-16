@@ -47,7 +47,7 @@ beforeEach(() => {
   mkdirSync(join(dir, 'outbox'));
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 function store(name: string, prompt: string | null, reply: string) {
   if (prompt !== null) writeFileSync(join(dir, 'inbox', `${name}.md`), prompt, 'utf8');

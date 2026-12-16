@@ -35,7 +35,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'install-no-real-spawn-'));
 });
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function untilError(get: () => { status: string; error: string | null } | null) {

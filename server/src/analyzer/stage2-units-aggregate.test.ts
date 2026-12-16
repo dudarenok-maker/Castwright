@@ -346,7 +346,7 @@ describe('minimum sample', () => {
 
 describe('readShadowRecords', () => {
   let dir = '';
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it('reads every *.shadow.json and lists a malformed record in invalid', () => {
     dir = mkdtempSync(join(tmpdir(), 'shadow-'));
@@ -374,7 +374,7 @@ const timed = (n: number): ShadowRecord => {
 describe('readShadowRecords pooling', () => {
   const dirs: string[] = [];
   afterEach(() => {
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('pools several directories, keeping a same-named record from each run', () => {
@@ -458,7 +458,7 @@ describe('readShadowRecords pooling', () => {
 
 describe('checkRunCalls', () => {
   let dir = '';
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const runStart = new Date('2026-12-12T10:00:00Z');
   const touch = (name: string, fresh: boolean) => {
     const p = join(dir, name);

@@ -39,7 +39,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -48,7 +48,7 @@ beforeEach(async () => {
   const { removeManuscript } = await import('./manuscripts.js');
   removeManuscript(MANUSCRIPT_ID);
 
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.md'), `# Alpha\n\n${RU_DIALOGUE_BODY}`);
   state = {
@@ -126,7 +126,7 @@ describe('attribution measurement is read-only (#5586)', () => {
       expect(readFileSync(copyState).equals(before)).toBe(false);
       expect(existsSync(`${copyState}.bak.1`)).toBe(true);
     } finally {
-      rmSync(copyRoot, { recursive: true, force: true });
+      rmSync(copyRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

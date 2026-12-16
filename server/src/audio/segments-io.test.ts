@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('collectRenderedFallbackEngines (fe-16)', () => {
@@ -98,7 +98,7 @@ describe('collectRenderedFallbackEngines (fe-16)', () => {
   });
 
   it('returns an empty map when no audio dir / segments exist', async () => {
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(collectRenderedFallbackEngines(bookDir, chapters)).resolves.toEqual({});
   });
 
@@ -268,7 +268,7 @@ describe('collectOrphanedCharacterFallbacks (#2023 Piece 1, widened #2040 Wave 3
   });
 
   it('returns an empty map when no audio dir / segments exist', async () => {
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(
       collectOrphanedCharacterFallbacks(bookDir, chapters, liveCast, h()),
     ).resolves.toEqual({});
@@ -828,7 +828,7 @@ describe('collectRenderedSpeakerMaps (#650)', () => {
   });
 
   it('returns an empty map when no audio dir exists', async () => {
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(collectRenderedSpeakerMaps(bookDir, chapters)).resolves.toEqual({});
   });
 });
@@ -887,7 +887,7 @@ describe('collectRenderedTextHashesByChapter (#1105)', () => {
   });
 
   it('returns an empty map when no audio dir exists', async () => {
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(collectRenderedTextHashesByChapter(bookDir, chapters)).resolves.toEqual({});
   });
 });
@@ -935,7 +935,7 @@ describe('collectRenderedInstructHashesByChapter (fs-58)', () => {
   });
 
   it('returns an empty map when no audio dir exists', async () => {
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(collectRenderedInstructHashesByChapter(bookDir, chapters)).resolves.toEqual({});
   });
 });

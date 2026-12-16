@@ -74,8 +74,8 @@ const legacy = {
   ageRange: 'adult',
 };
 const reset = () => {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 };
 
@@ -94,7 +94,7 @@ beforeAll(async () => {
   app.use('/api/books', castLinkPriorRouter);
 });
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('the take follows only a row the mint re-keyed (#4037)', () => {

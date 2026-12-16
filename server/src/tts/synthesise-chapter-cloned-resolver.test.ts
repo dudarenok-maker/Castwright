@@ -1033,7 +1033,7 @@ describe('synthesiseChapter — cloned-voice resolver pre-pass, coqui generalisa
       expect(provider.calls[0].voiceName).toBe('xtts-lib-coqui-t4');
       expect(result.segments.length).toBeGreaterThan(0);
     } finally {
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -1075,7 +1075,7 @@ describe('synthesiseChapter — cloned-voice resolver pre-pass, coqui generalisa
       };
       expect(onDisk.characters[0].overrideTtsVoices?.coqui).toEqual(malformedClonedSlot);
     } finally {
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

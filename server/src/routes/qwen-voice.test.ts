@@ -314,14 +314,14 @@ beforeEach(() => {
   for (const f of readdirSync(audioDir)) rmSync(join(audioDir, f), { force: true });
   /* Wipe designed-voice sidecars between tests so the persona GET cases stay
      isolated (a sidecar written by one test must not leak into the next). */
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBookOnDisk(characters);
 });
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (audioDir) rmSync(audioDir, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (audioDir) rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -946,7 +946,7 @@ describe('#1954 — emotion variants for a CLONED voice', () => {
 
     afterEach(() => {
       while (siblingDirs.length) {
-        rmSync(siblingDirs.pop()!, { recursive: true, force: true });
+        rmSync(siblingDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -2030,8 +2030,8 @@ describe('persistEmotionVariant', () => {
 
   afterEach(async () => {
     const { rm } = await import('node:fs/promises');
-    await rm(bookDir, { recursive: true, force: true });
-    await rm(bookDirFresh, { recursive: true, force: true });
+    await rm(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(bookDirFresh, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('book-scoped: no clone — returns applied and records the variant', async () => {
@@ -2225,7 +2225,7 @@ describe('persistEmotionVariant', () => {
     afterEach(() => {
       while (createdDirs.length) {
         const dir = createdDirs.pop()!;
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -2522,7 +2522,7 @@ describe('SidecarDesignError', () => {
 
   afterEach(async () => {
     const { rm } = await import('node:fs/promises');
-    await rm(sdeBookDir, { recursive: true, force: true });
+    await rm(sdeBookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function makeVariantParams(opts: { persona?: string } = {}): import('./qwen-voice.js').DesignQwenVoiceParams {
@@ -2829,8 +2829,8 @@ describe('srv-43 mint + collision regression', () => {
 
   afterEach(async () => {
     const { rm } = await import('node:fs/promises');
-    await rm(bookDirA, { recursive: true, force: true });
-    await rm(bookDirB, { recursive: true, force: true });
+    await rm(bookDirA, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(bookDirB, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('mints a voiceUuid on the character and persists it', async () => {
@@ -2920,7 +2920,7 @@ describe('srv-43 mint + collision regression', () => {
     expect(sentA.voiceId).not.toBe(sentB.voiceId);
 
     /* Clean up the two extra books from the workspace. */
-    rmSync(join(workspaceRoot, 'books', AUTHOR, 'Standalones'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', AUTHOR, 'Standalones'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 });
 

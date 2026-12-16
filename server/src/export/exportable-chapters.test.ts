@@ -42,7 +42,7 @@ describe('exportableChapters (#3507)', () => {
     removeTakes(MANUSCRIPT_ID);
     rmSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), { force: true });
   });
-  afterAll(() => rmSync(bookDir, { recursive: true, force: true }));
+  afterAll(() => rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const ids = async (state: BookStateJson) =>
     (await exportableChapters(bookDir, state)).map((c) => c.id);

@@ -24,7 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true });
+  rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIG_ENV === undefined) delete process.env.COMPANION_APK_PATH;
   else process.env.COMPANION_APK_PATH = ORIG_ENV;
 });

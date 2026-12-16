@@ -72,13 +72,15 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
   const audio = join(bookDir, 'audio');
-  if (existsSync(audio)) rmSync(audio, { recursive: true, force: true });
+  if (existsSync(audio))
+    rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('GET /:bookId/state completedSlugs', () => {

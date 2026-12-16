@@ -42,7 +42,7 @@ beforeAll(async () => {
   fsck = await import('./fsck-orphan-audio.js');
 }, 60_000);
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 beforeEach(() => {
   faults.stamp = false;

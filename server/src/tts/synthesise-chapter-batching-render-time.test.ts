@@ -84,7 +84,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** Import the renderer FIRST (the bug's precondition), then the settings store. */

@@ -68,7 +68,7 @@ function harness(profile: 'nvidia' | 'cpu') {
 
 const releases: string[] = [];
 afterEach(() => {
-  for (const r of releases.splice(0)) rmSync(r, { recursive: true, force: true });
+  for (const r of releases.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A fake release dir that carries the candidate planner modules. */

@@ -301,7 +301,7 @@ describe('CoquiInstallBootstrap', () => {
     const roots: string[] = [];
     afterEach(() => {
       vi.unstubAllEnvs();
-      for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+      for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     function tempRepo(profile: string): { repoRoot: string; sp: string } {

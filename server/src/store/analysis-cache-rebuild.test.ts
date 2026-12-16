@@ -32,7 +32,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await clearAnalysisCache(manuscriptId);
-  if (tmp) rmSync(tmp, { recursive: true, force: true });
+  if (tmp) rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('rebuildCacheFromEdits', () => {

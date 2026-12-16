@@ -220,7 +220,7 @@ describe('server owner marker (#3264)', () => {
     return dir;
   };
   afterEach(() => {
-    for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /** A server whose `busyPort` is taken: binding it fails with EADDRINUSE. */

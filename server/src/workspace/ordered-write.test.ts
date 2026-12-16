@@ -35,7 +35,7 @@ let dir: string | undefined;
 afterEach(async () => {
   landed.length = 0;
   callNo = 0;
-  if (dir) await rm(dir, { recursive: true, force: true });
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   dir = undefined;
 });
 

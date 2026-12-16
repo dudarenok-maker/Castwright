@@ -287,7 +287,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -315,7 +315,7 @@ describe('GET /api/voices — aggregation', () => {
       expect(JSON.stringify(res.body)).not.toContain(workspaceRoot);
       expect(errSpy).toHaveBeenCalled();
     } finally {
-      rmSync(join(workspaceRoot, 'books', 'Broken Author'), { recursive: true, force: true });
+      rmSync(join(workspaceRoot, 'books', 'Broken Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -366,8 +366,8 @@ describe('GET /api/voices — aggregation', () => {
     } finally {
       await undo();
       warnSpy.mockRestore();
-      rmSync(join(workspaceRoot, 'books', 'Listing First Author'), { recursive: true, force: true });
-      rmSync(secondAuthorDir, { recursive: true, force: true });
+      rmSync(join(workspaceRoot, 'books', 'Listing First Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(secondAuthorDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -1175,7 +1175,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       const after = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
       expect(find(after.body.voices, 'narrator')?.pinned).toBe(true);
     } finally {
-      rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+      rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
     }
   });
@@ -1244,7 +1244,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
           const after = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
           expect(find(after.body.voices, 'narrator')?.pinned).toBe(true);
         } finally {
-          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           await writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
         }
       });
@@ -1322,7 +1322,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
         const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
           if (path.startsWith(gammaDir)) {
             fired = true;
-            rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+            rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           }
           return actual.readJson(path);
         });
@@ -1373,7 +1373,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
           expect(onDisk.pinned).toEqual(['narrator']);
         } finally {
           await undo();
-          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
         }
       });
@@ -1410,7 +1410,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
       if (!pruned && path.endsWith('cast.json')) {
         pruned = true;
-        rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+        rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
       return actual.readJson(path);
     });
@@ -1428,7 +1428,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       expect(onDisk.pinned).toEqual(['narrator']);
     } finally {
       spy.mockImplementation(actual.readJson);
-      rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+      rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
     }
   });
@@ -1488,12 +1488,11 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     const cleanup = async () => {
       vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
       for (const author of ['Gamma Author', 'Aaron Author']) {
-        rmSync(join(workspaceRoot, 'books', author), { recursive: true, force: true });
+        rmSync(join(workspaceRoot, 'books', author), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
       rmSync(join(workspaceRoot, 'books', ALPHA_AUTHOR, 'Standalones', 'Gamma Book'), {
         recursive: true,
-        force: true,
-      });
+        force: true, maxRetries: 5, retryDelay: 100 });
       await actual.writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
     };
     return { actual, stateIo, lock, gammaId, alphaKey, metaPath: voicesMetaPath(), moveGamma, cleanup };
@@ -1728,7 +1727,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       expect(beta).toBeDefined();
       expect(beta.sampled).toBeFalsy();
     } finally {
-      rmSync(sampleCacheDir, { recursive: true, force: true });
+      rmSync(sampleCacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.VOICE_SAMPLE_AUDIO_DIR;
     }
   });
@@ -1755,7 +1754,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       expect(alpha.sampled).toBe(true);
       expect(beta.sampled).toBeFalsy();
     } finally {
-      rmSync(sampleCacheDir, { recursive: true, force: true });
+      rmSync(sampleCacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.VOICE_SAMPLE_AUDIO_DIR;
     }
   });
@@ -2989,7 +2988,7 @@ describe('hasClonedSlotAmongMatches — fails closed on a folder it cannot list 
   });
 
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   describe.each([
@@ -3062,7 +3061,7 @@ describe('findClonedVoiceIdsAmongMatches — fails closed on a folder it cannot 
   });
 
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   describe.each([
@@ -3131,8 +3130,8 @@ describe('forEachMatchingCastCharacter — fails closed on a folder it cannot li
   });
 
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /* Runs `call` with the later author folder unlistable; asserts it rejected
@@ -3511,8 +3510,8 @@ describe('PUT /api/voices/:voiceId/override — a retryable 409 when a library f
   });
 
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it.each([
@@ -3578,7 +3577,7 @@ describe('a book folder renamed between the listing and the read fails the stric
   });
 
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'books', MOVER_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', MOVER_AUTHOR), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /* After the walk lists the series folder, rename the book folder out from

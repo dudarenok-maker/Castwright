@@ -54,7 +54,7 @@ async function hydrateMobi() {
     writeFileSync(join(dir, 'manuscript.mobi'), buildTocMobi());
     return await getOrHydrateManuscript('m_extractor_pin');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.TEST_BOOK_DIR;
   }
 }
@@ -68,7 +68,7 @@ async function hydrate() {
     const record = await getOrHydrateManuscript('m_extractor_pin');
     return { record, bytes };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.TEST_BOOK_DIR;
   }
 }

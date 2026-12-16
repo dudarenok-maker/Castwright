@@ -155,7 +155,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(tmpRoot, { recursive: true, force: true });
+  rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 import { BOOKS_ROOT } from '../workspace/paths.js';
@@ -188,7 +188,7 @@ describe('importPortableBundle', () => {
     );
 
     /* Cleanup */
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it.each(['gif', 'webp', 'png'] as const)(
@@ -202,7 +202,7 @@ describe('importPortableBundle', () => {
         const stored = readFileSync(join(dotAudiobook(target), 'cover.jpg'));
         expect((await sharp(stored).metadata()).format).toBe('jpeg');
       } finally {
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
   );
@@ -217,7 +217,7 @@ describe('importPortableBundle', () => {
       expect(existsSync(join(dotAudiobook(target), 'cover.jpg'))).toBe(false);
       expect(readFileSync(join(audioDir(target), '01-chapter-1.mp3')).toString()).toBe('mp3-bytes-1');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -241,7 +241,7 @@ describe('importPortableBundle', () => {
         expect(warn).toHaveBeenCalled();
       } finally {
         warn.mockRestore();
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
   );
@@ -280,7 +280,7 @@ describe('importPortableBundle', () => {
       expect([meta.width, meta.height]).toEqual(expected);
     } finally {
       warn.mockRestore();
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -302,7 +302,7 @@ describe('importPortableBundle', () => {
       expect(second.editEpoch).not.toBe('ep_bundle');
       expect(second.editEpoch).not.toBe(first.editEpoch);
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -374,9 +374,9 @@ describe('importPortableBundle', () => {
       expect(result.bookId).toBe(stateRead.bookId);
 
       /* Cleanup */
-      rmSync(result.targetPath, { recursive: true, force: true });
+      rmSync(result.targetPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } finally {
-      rmSync(existing, { recursive: true, force: true });
+      rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -390,7 +390,7 @@ describe('importPortableBundle', () => {
         BundleConflictError,
       );
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -400,7 +400,7 @@ describe('importPortableBundle', () => {
     const state = fixtureState({ title: 'Concurrent Fail Test' });
     const bundle = await makeBundleFixture(state, await tinyImage('jpeg'));
     const target = targetDirFor(state);
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     slowMkdir.path = target;
     try {
       const results = await Promise.allSettled([
@@ -411,7 +411,7 @@ describe('importPortableBundle', () => {
       const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
       expect(rejected.reason).toBeInstanceOf(BundleConflictError);
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -448,7 +448,7 @@ describe('importPortableBundle', () => {
       await pending;
       expect(JSON.parse(readFileSync(sp, 'utf8')).title).toBe('Overwrite Lock Test');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -468,8 +468,8 @@ describe('importPortableBundle', () => {
       expect(a.targetPath).not.toBe(b.targetPath);
       expect(a.bookId).not.toBe(b.bookId);
     } finally {
-      rmSync(target, { recursive: true, force: true });
-      for (const c of created) rmSync(c, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      for (const c of created) rmSync(c, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -495,7 +495,7 @@ describe('importPortableBundle', () => {
       /* And the bundle's bytes landed: */
       expect(readFileSync(join(target, 'manuscript.txt')).toString()).toContain('Title');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -526,7 +526,7 @@ describe('importPortableBundle', () => {
        cleans up after itself. */
     const importedTarget = targetDirFor(state);
     /* Ensure no pre-existing collision. */
-    rmSync(importedTarget, { recursive: true, force: true });
+    rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     try {
       const result = await importPortableBundle(built.buffer, { onConflict: 'fail' });
       expect(result.targetPath).toBe(importedTarget);
@@ -544,7 +544,7 @@ describe('importPortableBundle', () => {
         Buffer.compare(readFileSync(join(audioDir(importedTarget), '02-chapter-2.mp3')), audio2),
       ).toBe(0);
     } finally {
-      rmSync(importedTarget, { recursive: true, force: true });
+      rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -587,7 +587,7 @@ describe('importPortableBundle', () => {
 
       const built = await buildPortableBundle(sourceDir, state);
       const importedTarget = targetDirFor(state);
-      rmSync(importedTarget, { recursive: true, force: true });
+      rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       try {
         await importPortableBundle(built.buffer, { onConflict: 'fail' });
         expect(
@@ -597,7 +597,7 @@ describe('importPortableBundle', () => {
           ),
         ).toBe(0);
       } finally {
-        rmSync(importedTarget, { recursive: true, force: true });
+        rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -621,7 +621,7 @@ describe('importPortableBundle', () => {
 
       const built = await buildPortableBundle(sourceDir, state);
       const importedTarget = targetDirFor(state);
-      rmSync(importedTarget, { recursive: true, force: true });
+      rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       try {
         await importPortableBundle(built.buffer, { onConflict: 'fail' });
         /* findBookByManuscriptId needs the workspace scan cache, which this
@@ -639,7 +639,7 @@ describe('importPortableBundle', () => {
           ]);
         }
       } finally {
-        rmSync(importedTarget, { recursive: true, force: true });
+        rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -649,12 +649,12 @@ describe('importPortableBundle', () => {
       const built = await buildPortableBundle(sourceDir, state);
       expect(built.entries).not.toContain('manuscript-hints.json');
       const importedTarget = targetDirFor(state);
-      rmSync(importedTarget, { recursive: true, force: true });
+      rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       try {
         await importPortableBundle(built.buffer, { onConflict: 'fail' });
         expect(existsSync(manuscriptHintsJsonPath(importedTarget))).toBe(false);
       } finally {
-        rmSync(importedTarget, { recursive: true, force: true });
+        rmSync(importedTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -674,7 +674,7 @@ describe('importPortableBundle', () => {
       expect(built.entries).not.toContain('manuscript-hints.json');
 
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(audioDir(target), { recursive: true });
       mkdirSync(dotAudiobook(target), { recursive: true });
       writeFileSync(stateJsonPath(target), JSON.stringify(state, null, 2));
@@ -720,7 +720,7 @@ describe('importPortableBundle', () => {
         expect(restored).not.toEqual(moved);
       } finally {
         removeManuscript(state.manuscriptId!);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -738,7 +738,7 @@ describe('importPortableBundle', () => {
       expect(built.entries).not.toContain('manuscript-hints.json');
 
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(audioDir(target), { recursive: true });
       mkdirSync(dotAudiobook(target), { recursive: true });
       writeFileSync(stateJsonPath(target), JSON.stringify(state, null, 2));
@@ -779,7 +779,7 @@ describe('importPortableBundle', () => {
       } finally {
         failRename.path = null;
         removeManuscript(state.manuscriptId!);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -804,7 +804,7 @@ describe('importPortableBundle', () => {
       const built = await buildPortableBundle(sourceDir, state);
 
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(audioDir(target), { recursive: true });
       mkdirSync(dotAudiobook(target), { recursive: true });
       writeFileSync(stateJsonPath(target), JSON.stringify(state, null, 2));
@@ -819,7 +819,7 @@ describe('importPortableBundle', () => {
           ),
         ).toBe(0);
       } finally {
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -858,7 +858,7 @@ describe('importPortableBundle', () => {
         const state = hintsState();
         const bundle = await bundleWithHints(state);
         const original = targetDirFor(state);
-        rmSync(original, { recursive: true, force: true });
+        rmSync(original, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         const copies: string[] = [];
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
@@ -878,7 +878,7 @@ describe('importPortableBundle', () => {
             expect(readHints(d).entries.map((e: { manuscriptId: string }) => e.manuscriptId)).toEqual([ids[i]]);
           }
         } finally {
-          for (const d of [original, ...copies]) rmSync(d, { recursive: true, force: true });
+          for (const d of [original, ...copies]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -886,7 +886,7 @@ describe('importPortableBundle', () => {
         const state = hintsState();
         const bundle = await bundleWithHints(state);
         const original = targetDirFor(state);
-        rmSync(original, { recursive: true, force: true });
+        rmSync(original, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         let copy = '';
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
@@ -901,8 +901,8 @@ describe('importPortableBundle', () => {
           /* the source twin's own hints still carry the source id */
           expect(readHints(original).entries[0].manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(original, { recursive: true, force: true });
-          if (copy) rmSync(copy, { recursive: true, force: true });
+          rmSync(original, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          if (copy) rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -915,7 +915,7 @@ describe('importPortableBundle', () => {
         mkdirSync(dotAudiobook(holder), { recursive: true });
         writeFileSync(stateJsonPath(holder), JSON.stringify(state, null, 2));
         const target = targetDirFor(state);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           const r = await importPortableBundle(bundle, { onConflict: 'fail' });
           expect(r.conflict).toBeUndefined();
@@ -926,13 +926,13 @@ describe('importPortableBundle', () => {
           const res = hintsFromPersisted(file, copyState, sha256Hex(readFileSync(join(target, 'manuscript.txt'))));
           expect(res.ok).toBe(true);
           /* remove the holder: the same bundle into a clean workspace keeps its id */
-          rmSync(holder, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           await importPortableBundle(bundle, { onConflict: 'fail' });
           expect(readState(target).manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(holder, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -949,7 +949,7 @@ describe('importPortableBundle', () => {
           JSON.stringify({ ...state, bookId: 'demo__standalones__id-twin-holder' }, null, 2),
         );
         const target = targetDirFor(state);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
           const copyState = readState(target);
@@ -957,8 +957,8 @@ describe('importPortableBundle', () => {
           expect(copyState.manuscriptId).not.toBe(state.manuscriptId); // taken: fresh
           expect(readHints(target).entries[0].manuscriptId).toBe(copyState.manuscriptId);
         } finally {
-          rmSync(holder, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -971,13 +971,13 @@ describe('importPortableBundle', () => {
         mkdirSync(dotAudiobook(odd), { recursive: true });
         mkdirSync(stateJsonPath(odd)); // EISDIR on read
         const target = targetDirFor(state);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
           expect(readState(target).manuscriptId).not.toBe(state.manuscriptId);
         } finally {
-          rmSync(odd, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(odd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -994,7 +994,7 @@ describe('importPortableBundle', () => {
         writeFileSync(manuscriptHintsJsonPath(sourceDir), raw);
         const bundle = (await buildPortableBundle(sourceDir, state)).buffer;
         const original = targetDirFor(state);
-        rmSync(original, { recursive: true, force: true });
+        rmSync(original, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         let copy = '';
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
@@ -1002,8 +1002,8 @@ describe('importPortableBundle', () => {
           expect(readState(copy).manuscriptId).not.toBe(state.manuscriptId);
           expect(existsSync(manuscriptHintsJsonPath(copy))).toBe(!dropped);
         } finally {
-          rmSync(original, { recursive: true, force: true });
-          if (copy) rmSync(copy, { recursive: true, force: true });
+          rmSync(original, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          if (copy) rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1014,7 +1014,7 @@ describe('importPortableBundle', () => {
           const state = hintsState();
           const bundle = await bundleWithHints(state);
           const target = targetDirFor(state);
-          rmSync(target, { recursive: true, force: true });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           let copy = '';
           try {
             /* the user's OWN book sits where the bundle lands */
@@ -1032,8 +1032,8 @@ describe('importPortableBundle', () => {
             expect(t.manuscriptId).not.toBe(readState(copy).manuscriptId);
             expect(readHints(target).entries[0].manuscriptId).toBe(t.manuscriptId);
           } finally {
-            rmSync(target, { recursive: true, force: true });
-            if (copy) rmSync(copy, { recursive: true, force: true });
+            rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            if (copy) rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           }
         });
 
@@ -1041,7 +1041,7 @@ describe('importPortableBundle', () => {
           const state = hintsState();
           const bundle = await bundleWithHints(state);
           const target = targetDirFor(state);
-          rmSync(target, { recursive: true, force: true });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           const holder = join(BOOKS_ROOT, state.author, state.series, 'Id Holder');
           try {
             mkdirSync(dotAudiobook(holder), { recursive: true });
@@ -1057,8 +1057,8 @@ describe('importPortableBundle', () => {
             expect(readHints(target).entries[0].manuscriptId).toBe(t.manuscriptId);
             expect(readState(holder).manuscriptId).toBe(state.manuscriptId);
           } finally {
-            rmSync(holder, { recursive: true, force: true });
-            rmSync(target, { recursive: true, force: true });
+            rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           }
         });
       });
@@ -1067,14 +1067,14 @@ describe('importPortableBundle', () => {
         const state = hintsState();
         const bundle = await bundleWithHints(state);
         const target = targetDirFor(state);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
           await importPortableBundle(bundle, { onConflict: 'overwrite' });
           expect(readState(target).manuscriptId).toBe(state.manuscriptId);
           expect(readHints(target).entries[0].manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(target, { recursive: true, force: true });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1087,7 +1087,7 @@ describe('importPortableBundle', () => {
         const bundle = await bundleWithHints(state);
         const target = targetDirFor(state);
         const twin = join(BOOKS_ROOT, state.author, state.series, 'Pre Existing Twin');
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
           mkdirSync(dotAudiobook(twin), { recursive: true });
@@ -1099,8 +1099,8 @@ describe('importPortableBundle', () => {
           expect(readState(target).manuscriptId).toBe(state.manuscriptId);
           expect(readHints(target).entries[0].manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(twin, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(twin, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1109,7 +1109,7 @@ describe('importPortableBundle', () => {
         const bundle = await bundleWithHints(state);
         const target = targetDirFor(state);
         const odd = join(BOOKS_ROOT, state.author, state.series, 'Unreadable Overwrite Sibling');
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           await importPortableBundle(bundle, { onConflict: 'fail' });
           mkdirSync(dotAudiobook(odd), { recursive: true });
@@ -1117,8 +1117,8 @@ describe('importPortableBundle', () => {
           await importPortableBundle(bundle, { onConflict: 'overwrite' });
           expect(readState(target).manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(odd, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(odd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1129,7 +1129,7 @@ describe('importPortableBundle', () => {
         const bundle = await bundleWithHints(state);
         const target = targetDirFor(state);
         const holder = join(BOOKS_ROOT, state.author, state.series, 'Keep Rule Holder');
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           mkdirSync(dotAudiobook(target), { recursive: true });
           writeFileSync(stateJsonPath(target), JSON.stringify({ ...state, manuscriptId: 'mns_localT' }, null, 2));
@@ -1147,8 +1147,8 @@ describe('importPortableBundle', () => {
           expect(readHints(target).entries[0].manuscriptId).toBe(t.manuscriptId);
           expect(readState(holder).manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(holder, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1156,7 +1156,7 @@ describe('importPortableBundle', () => {
         const state = hintsState();
         const bundle = await bundleWithHints(state);
         const target = targetDirFor(state);
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           mkdirSync(dotAudiobook(target), { recursive: true });
           writeFileSync(
@@ -1170,7 +1170,7 @@ describe('importPortableBundle', () => {
           expect(t.manuscriptId).toBe(state.manuscriptId);
           expect(readHints(target).entries[0].manuscriptId).toBe(state.manuscriptId);
         } finally {
-          rmSync(target, { recursive: true, force: true });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
 
@@ -1182,12 +1182,12 @@ describe('importPortableBundle', () => {
           const probe = join(tmpRoot, 'CaseProbeDir');
           mkdirSync(probe, { recursive: true });
           const caseInsensitiveFs = existsSync(join(tmpRoot, 'caseprobedir'));
-          rmSync(probe, { recursive: true, force: true });
+          rmSync(probe, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           if (!caseInsensitiveFs) ctx.skip('case-sensitive filesystem: a case-only title is a different folder');
           const state = { ...hintsState(), title: 'Rv Case Twin', bookId: 'demo__standalones__rv-case-twin' };
           const bundle = await bundleWithHints(state);
           const existing = targetDirFor(state, 'rv case twin');
-          rmSync(existing, { recursive: true, force: true });
+          rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           try {
             mkdirSync(dotAudiobook(existing), { recursive: true });
             writeFileSync(stateJsonPath(existing), JSON.stringify(state, null, 2));
@@ -1195,7 +1195,7 @@ describe('importPortableBundle', () => {
             await importPortableBundle(bundle, { onConflict: 'overwrite' });
             expect(readState(existing).manuscriptId).toBe(state.manuscriptId);
           } finally {
-            rmSync(existing, { recursive: true, force: true });
+            rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           }
         },
       );
@@ -1211,7 +1211,7 @@ describe('importPortableBundle', () => {
         const bundle = (await buildPortableBundle(sourceDir, state)).buffer;
         const target = targetDirFor(state);
         const holder = join(BOOKS_ROOT, state.author, state.series, 'Malformed Hints Holder');
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         try {
           mkdirSync(dotAudiobook(holder), { recursive: true });
           writeFileSync(
@@ -1229,8 +1229,8 @@ describe('importPortableBundle', () => {
           expect(readState(target).manuscriptId).not.toBe(state.manuscriptId);
           expect(existsSync(manuscriptHintsJsonPath(target))).toBe(false);
         } finally {
-          rmSync(holder, { recursive: true, force: true });
-          rmSync(target, { recursive: true, force: true });
+          rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
     });
@@ -1240,14 +1240,14 @@ describe('importPortableBundle', () => {
     const state = fixtureState({ title: 'No Language Import' }); // no `language` key
     const bundle = await makeBundleFixture(state, await tinyImage('jpeg'));
     const target = targetDirFor(state);
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     try {
       await importPortableBundle(bundle, { onConflict: 'fail' });
       const onDisk = JSON.parse(readFileSync(stateJsonPath(target), 'utf8'));
       expect('language' in onDisk).toBe(true);
       expect(onDisk.language).toBeNull();
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -1255,13 +1255,13 @@ describe('importPortableBundle', () => {
     const state = fixtureState({ title: 'Language Import', language: 'fr' });
     const bundle = await makeBundleFixture(state, await tinyImage('jpeg'));
     const target = targetDirFor(state);
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     try {
       await importPortableBundle(bundle, { onConflict: 'fail' });
       const onDisk = JSON.parse(readFileSync(stateJsonPath(target), 'utf8'));
       expect(onDisk.language).toBe('fr');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -1294,7 +1294,7 @@ describe('importPortableBundle', () => {
       );
     } finally {
       release();
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

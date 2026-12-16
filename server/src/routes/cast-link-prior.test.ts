@@ -161,7 +161,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -935,7 +935,7 @@ describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811
   }
   async function removeLibraryEntry() {
     const { entryDir } = await import('../workspace/voice-library.js');
-    rmSync(entryDir('lib-copy'), { recursive: true, force: true });
+    rmSync(entryDir('lib-copy'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   const keeperPath = () => join(workspaceRoot, 'books', AUTHOR, SERIES, KEEPER_BOOK, '.audiobook', 'cast.json');
   const seedBooks = (sourceExtra: object = {}) => {

@@ -17,7 +17,7 @@ beforeEach(() => {
   bookDir = mkdtempSync(join(tmpdir(), 'script-review-ledger-'));
 });
 afterEach(() => {
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('script-review-ledger', () => {
@@ -170,8 +170,8 @@ describe('script-review-ledger', () => {
       expect(ledger2).toEqual({ nextVersion: 1, entries: {} });
       expect(ledger2.entries).not.toBe({});  // Ensure it's a fresh object, not a shared constant
     } finally {
-      rmSync(bookDir1, { recursive: true, force: true });
-      rmSync(bookDir2, { recursive: true, force: true });
+      rmSync(bookDir1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(bookDir2, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

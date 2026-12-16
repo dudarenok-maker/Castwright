@@ -74,7 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.LOCAL_TTS_PORT;
   delete process.env.LOCAL_TTS_URL;
@@ -737,7 +737,7 @@ describe('user-settings location (plan 122 — shared across checkouts)', () => 
       dir = mkdtempSync(join(tmpdir(), 'us-migrate-'));
     });
     afterEach(() => {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('copies the legacy file to the shared path when the shared file is absent', async () => {
@@ -2272,10 +2272,10 @@ describe('primeUserSettingsCacheReadOnly — fills the cache and writes nothing 
 describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a file means (#2254 runner)', () => {
   const clean = (): void => {
     for (const f of readdirSync(dirname(USER_SETTINGS_PATH))) {
-      if (f.startsWith(basename(USER_SETTINGS_PATH))) rmSync(join(dirname(USER_SETTINGS_PATH), f), { force: true, recursive: true });
+      if (f.startsWith(basename(USER_SETTINGS_PATH))) rmSync(join(dirname(USER_SETTINGS_PATH), f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
     }
-    rmSync(invalidEndpointsArchivePath(), { force: true, recursive: true });
-    rmSync(droppedEndpointEntriesAcknowledgedPath(), { force: true, recursive: true });
+    rmSync(invalidEndpointsArchivePath(), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(droppedEndpointEntriesAcknowledgedPath(), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   };
   beforeEach(() => {
     clean();

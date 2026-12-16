@@ -161,7 +161,7 @@ describe('purgeVoiceSamples', () => {
 
   afterEach(() => {
     delete process.env.VOICE_SAMPLE_AUDIO_DIR;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("fs-38 Wave 1: removes only the target scope's cached sample files, leaving other scopes untouched", () => {
@@ -180,7 +180,7 @@ describe('purgeVoiceSamples', () => {
   });
 
   it('fs-38 Wave 1: is a no-op when the audio dir does not exist', () => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     expect(() => purgeVoiceSamples('lib-uuid-1')).not.toThrow();
   });
 });

@@ -13,7 +13,7 @@ beforeEach(() => {
   audioRoot = mkdtempSync(join(tmpdir(), 'keep-take-slug-'));
 });
 afterEach(() => {
-  rmSync(audioRoot, { recursive: true, force: true });
+  rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const touch = (name: string) => writeFileSync(join(audioRoot, name), 'x');

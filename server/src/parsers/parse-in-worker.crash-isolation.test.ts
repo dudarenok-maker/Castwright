@@ -20,7 +20,7 @@ const serverDir = fileURLToPath(new URL('../..', import.meta.url));
 const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-4242-crash-'));
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* Worker cases: parseInWorker rejects, the process stays up. */
 const WORKER_CHILD = `

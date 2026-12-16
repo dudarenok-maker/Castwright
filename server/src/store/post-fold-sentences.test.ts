@@ -38,7 +38,7 @@ function writeEdits(sentences: unknown[]): void {
 
 afterEach(async () => {
   if (manuscriptId) await clearAnalysisCache(manuscriptId);
-  if (bookDir) rmSync(bookDir, { recursive: true, force: true });
+  if (bookDir) rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('loadPostFoldSentencesByChapter', () => {

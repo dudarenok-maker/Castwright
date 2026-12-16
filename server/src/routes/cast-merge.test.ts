@@ -182,7 +182,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   if (cachePath) rmSync(cachePath, { force: true });
 });
@@ -584,7 +584,7 @@ describe('cast-merge router', () => {
     );
     writeFileSync(join(bookDir, '.audiobook', 'cast.json'), JSON.stringify(cast));
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    rmSync(historyPath, { recursive: true, force: true });
+    rmSync(historyPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(historyPath, { recursive: true });
     try {
       const res = await request(app)
@@ -597,7 +597,7 @@ describe('cast-merge router', () => {
       const journal = readDisk<{ entries: Array<{ sourceId: string }> }>('cast-merges.json');
       expect(journal.entries.some((e) => e.sourceId === sourceId)).toBe(true);
     } finally {
-      rmSync(historyPath, { recursive: true, force: true });
+      rmSync(historyPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       warnSpy.mockRestore();
     }
     /* No retirement was recorded: the history is a fresh, empty one. */

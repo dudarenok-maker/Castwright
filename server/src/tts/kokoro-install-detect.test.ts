@@ -82,7 +82,8 @@ function makeVenvTree(dirs: Record<string, unknown>): string {
 const tempRoots: string[] = [];
 
 afterAll(() => {
-  for (const r of tempRoots) rmSync(r, { recursive: true, force: true });
+  for (const r of tempRoots)
+    rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function makeTemp(dirs: Record<string, unknown>): string {

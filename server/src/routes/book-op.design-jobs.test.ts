@@ -75,7 +75,7 @@ const characters = [
 ];
 
 function seedBook(): void {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(
     join(bookDir, '.audiobook', 'state.json'),
@@ -189,7 +189,7 @@ beforeEach(() => {
   personaMock.mockReset();
   personaMock.mockResolvedValue('a bright, quick-witted teenage boy');
   for (const f of readdirSync(audioDir)) rmSync(join(audioDir, f), { force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seedBook();
 });
 
@@ -199,8 +199,8 @@ afterEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (audioDir) rmSync(audioDir, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (audioDir) rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -262,7 +262,7 @@ describe('cast/design (bulk) is a registered design job (#3711)', () => {
   });
 
   it('a start for a deleted book answers 404 and registers nothing', async () => {
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const res = await request(app)
       .post(`/api/books/${bookId}/cast/design`)
       .send({ characterIds: ['aria'], modelKey: QWEN_KEY });
@@ -360,7 +360,7 @@ describe('voice-style (generate / generate-all) is a registered design job (#371
     expect((await run).status).toBe(200);
     expect(bookJobKinds(bookId)).toEqual([]);
 
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const gone = await request(app).post(`/api/books/${bookId}/cast/voice-style/generate-all`).send({});
     expect(gone.status).toBe(404);
     expect(bookJobKinds(bookId)).toEqual([]);

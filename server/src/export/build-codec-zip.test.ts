@@ -221,7 +221,7 @@ describe('buildCodecZip', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('packs aac-m4a chapters in order with 2-digit prefixes, byte-for-byte', async () => {
@@ -621,7 +621,7 @@ describe('buildCodecZip — cancel stops the source reads', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function stagingDirsFor(outPath: string): string[] {

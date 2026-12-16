@@ -614,7 +614,7 @@ describe('windowsHide invariant (no flashing console windows in prod)', () => {
       scratchDir = mkdtempSync(join(tmpdir(), 'spawn-windows-hide-test-'));
     });
     afterAll(() => {
-      rmSync(scratchDir, { recursive: true, force: true });
+      rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('scanFile resets lastIndex, so a leaked offset does not hide an early real offender', () => {
@@ -868,7 +868,7 @@ describe('windowsHide invariant (no flashing console windows in prod)', () => {
       scratchDir = mkdtempSync(join(tmpdir(), 'build-m4b-mutation-test-'));
     });
     afterAll(() => {
-      rmSync(scratchDir, { recursive: true, force: true });
+      rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('mutating windowsHide away from EITHER spawn reddens the guard — proves scanFile now actually sees both calls', () => {

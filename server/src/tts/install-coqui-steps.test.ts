@@ -189,7 +189,7 @@ describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
       writeFileSync(join(venv, ...rel), '');
       expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBe(join(venv, ...rel));
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -198,7 +198,7 @@ describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
     try {
       expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBeNull();
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

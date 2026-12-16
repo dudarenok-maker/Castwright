@@ -46,7 +46,7 @@ afterEach(() => {
 const tempRoots: string[] = [];
 
 afterAll(() => {
-  for (const r of tempRoots) rmSync(r, { recursive: true, force: true });
+  for (const r of tempRoots) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** Create a temp repoRoot with kokoro_onnx package dir present under

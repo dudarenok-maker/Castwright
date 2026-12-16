@@ -63,7 +63,7 @@ afterEach(() => {
   verifyNo = 0;
   verifyDelays = [];
   verifiedDir = '/book';
-  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const opts = { manuscriptId: 'm', candidateBookDir: '/book', mode: 'drop' as const };

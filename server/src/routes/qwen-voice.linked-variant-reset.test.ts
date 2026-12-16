@@ -138,8 +138,8 @@ const designedOn = (uuid: string) => ({
 /* A, B and C linked to u_shared; D declined the link and is on its own separated
    uuid. Every voice and variant is legacy: no json carries a rev. */
 async function seed() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
   for (const t of LINKED) writeBook(t, [designedOn('u_shared')]);
   writeBook('Book D', [{ ...designedOn('u_sep'), declinedVoiceFrom: [ids['Book A']] }]);
@@ -253,8 +253,8 @@ beforeEach(async () => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });

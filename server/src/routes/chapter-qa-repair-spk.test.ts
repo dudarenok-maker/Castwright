@@ -268,7 +268,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   delete process.env.SEG_SPK_AUTO_REPAIR;
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

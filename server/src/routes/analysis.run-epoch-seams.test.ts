@@ -23,7 +23,7 @@ const WORKSPACE = vi.hoisted(() => {
   process.env.OLLAMA_URL ??= 'http://127.0.0.1:1';
   return process.env.WORKSPACE_DIR;
 });
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* Armed by a case: runs inside `clearAffectedRefs` (Start fresh's step just before the un-confirm). */
 const seam = vi.hoisted(() => ({ duringClearRefs: null as null | (() => void) }));

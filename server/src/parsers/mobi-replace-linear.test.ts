@@ -102,7 +102,7 @@ beforeAll(async () => {
   (probe as unknown as { destroy(): void }).destroy();
 });
 afterAll(async () => {
-  await rm(scratch, { recursive: true, force: true });
+  await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const hook = (input: string): Outcome => run(patched, input);

@@ -62,7 +62,7 @@ describe('POST /api/lan/cert/regenerate', () => {
   });
 
   afterEach(() => {
-    rmSync(certDir, { recursive: true, force: true });
+    rmSync(certDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     __setCertPathsForTest(null);
     vi.mocked(execFile).mockReset();
     readFileSyncOverride = undefined;
@@ -318,7 +318,7 @@ describe('GET /api/lan/cert/status', () => {
     delete process.env.LAN_HTTPS;
   });
   afterEach(() => {
-    rmSync(certDir, { recursive: true, force: true });
+    rmSync(certDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     __setCertPathsForTest(null);
     setLanRuntime({ httpsActive: false, port: 8080 });
     delete process.env.LAN_HTTPS;

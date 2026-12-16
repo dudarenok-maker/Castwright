@@ -71,7 +71,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server.closeAllConnections();
   await new Promise<void>((r) => server.close(() => r()));
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   if (savedOllamaUrl === undefined) delete process.env.OLLAMA_URL;
   else process.env.OLLAMA_URL = savedOllamaUrl;

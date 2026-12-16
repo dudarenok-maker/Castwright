@@ -43,12 +43,12 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   sweep.__resetDuplicateBookIdRepairsForTest();
 });
 afterEach(() => sweep.__resetDuplicateBookIdRepairsForTest());
@@ -219,11 +219,11 @@ describe('a gate file that was unreadable at boot and is readable now (#4029)', 
   const file = () => paths.repairedBookGateJsonPath();
   /* A directory where the file should be: readFile fails with EISDIR -- the "exists but unreadable" shape. */
   const makeUnreadable = () => {
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(file(), { recursive: true });
   };
   const restoreFileNaming = (...ids: string[]) => {
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeFileSync(
       file(),
       JSON.stringify({ version: 2, epoch: 'ep-file', entries: ids.map((bookId) => ({ bookId, repairedAt: new Date().toISOString() })), manuscripts: [] }),
@@ -244,7 +244,7 @@ describe('a gate file that was unreadable at boot and is readable now (#4029)', 
   afterEach(() => {
     vi.useRealTimers();
     gate.__clearRepairedBookGateMemoryForTest();
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('a workspace-scope override without the epoch is refused whole and writes nothing', async () => {

@@ -149,7 +149,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('#2166 — POST fails in the recoverable direction', () => {

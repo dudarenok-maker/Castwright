@@ -195,7 +195,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -209,7 +209,7 @@ beforeEach(async () => {
   hooks.pendingCalls = 0;
   writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT_BODY);
   seedState();
-  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true });
+  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seedAudio();
   rmSync(editsJournalPath(), { force: true });
   rmSync(join(bookDir, '.audiobook', 'manuscript-hints.json'), { force: true });

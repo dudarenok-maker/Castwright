@@ -96,8 +96,8 @@ beforeAll(async () => {
 beforeEach(() => {
   failListing.path = null;
   failListing.fired = false;
-  rmSync(join(root, 'books'), { recursive: true, force: true });
-  rmSync(join(root, 'voices'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(root, 'voices', 'qwen'), { recursive: true });
   writeBook('Book One', oneId, [wren()]);
   writeBook('Book Two', twoId, [
@@ -107,7 +107,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

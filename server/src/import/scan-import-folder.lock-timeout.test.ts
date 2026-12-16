@@ -127,7 +127,7 @@ describe('importPortableBundle — lock-acquisition timeout (#3625)', () => {
       const made = await Promise.all(vi.mocked(makeStagingDir).mock.results.map((r) => r.value));
       expect(made.filter((d) => existsSync(d))).toEqual([]);
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

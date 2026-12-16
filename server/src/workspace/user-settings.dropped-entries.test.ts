@@ -17,14 +17,14 @@ const ACK = droppedEndpointEntriesAcknowledgedPath();
 
 beforeEach(() => {
   if (existsSync(USER_SETTINGS_PATH)) rmSync(USER_SETTINGS_PATH, { force: true });
-  rmSync(ARCHIVE, { force: true, recursive: true });
-  rmSync(ACK, { force: true, recursive: true });
+  rmSync(ARCHIVE, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(ACK, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   _resetUserSettingsCache();
 });
 afterAll(() => {
   if (existsSync(USER_SETTINGS_PATH)) rmSync(USER_SETTINGS_PATH, { force: true });
-  rmSync(ARCHIVE, { force: true, recursive: true });
-  rmSync(ACK, { force: true, recursive: true });
+  rmSync(ARCHIVE, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(ACK, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   _resetUserSettingsCache();
 });
 

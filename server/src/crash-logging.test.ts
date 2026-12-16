@@ -415,7 +415,7 @@ describe('enableFatalErrorReports (#4054)', () => {
       (process.report as unknown as { excludeNetwork: boolean }).excludeNetwork = saved.excludeNetwork;
       if (hadKey) process.env[sentinelKey] = savedKey;
       else delete process.env[sentinelKey];
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -517,7 +517,7 @@ for (;;) keep.push(new Array(1e5).fill(i++));
       const reports = files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
       return { stdout: res.stdout, stderr: res.stderr, reports };
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 
