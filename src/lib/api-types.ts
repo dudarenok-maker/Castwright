@@ -5254,6 +5254,8 @@ export interface components {
             /** @example imp_abc123 */
             tempId: string;
             candidate: components["schemas"]["ImportCandidate"];
+            /** @description True when the uploaded EPUB carried a usable cover image, now kept on the staging entry. Always false for other formats. */
+            hasEmbeddedCover: boolean;
         };
         ConfirmBookRequest: {
             tempId: string;

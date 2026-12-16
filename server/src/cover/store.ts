@@ -16,11 +16,11 @@ import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { coverImagePath, WORKSPACE_ROOT } from '../workspace/paths.js';
 import { assertContained } from '../util/safe-path.js';
 import type { CoverCandidate } from './sources/types.js';
+import { MAX_COVER_BYTES } from './limits.js';
 import { firstAvailableCover } from './search.js';
 import { reencodeToJpeg } from './reencode.js';
 
 const DOWNLOAD_TIMEOUT_MS = 10_000;
-const MAX_COVER_BYTES = 5 * 1024 * 1024;
 
 export type CoverDownloadErrorKind = 'timeout' | 'http' | 'invalid' | 'too_large';
 

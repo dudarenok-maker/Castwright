@@ -30,6 +30,8 @@ export interface StagedImport {
       injects audio tags into sourceText, so sourceText is NOT a
       faithful copy of the original. */
   originalBuffer: Buffer;
+  /** The EPUB's own cover as clean JPEG bytes, when it has a usable one (#4013). */
+  embeddedCover?: Buffer;
   /** The language `/import` detected from the chapter bodies, and whether the
       registry supports it. Stored — not merely returned to the client — so the
       confirm step can fall back to it when the caller omits `language`.

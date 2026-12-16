@@ -45,6 +45,7 @@ import { detectManuscriptLanguageFromChapters } from '../tts/detect-language.js'
 import { isSupportedLanguage, supportedLanguages } from '../tts/language-registry.js';
 import { CHAPTER_TITLE_PARSER_VERSION, MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { backgroundFetchCover } from '../cover/store.js';
+import { extractEpubCover } from '../parsers/epub-cover.js';
 import { deterministicGradient } from '../cover/gradient.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -130,10 +131,16 @@ importRouter.post('/import', upload.single('file'), async (req: Request, res: Re
       detectedLanguageFallback: detected.fallback,
       createdAt: Date.now(),
     };
+    /* #4013 — a cover never fails an import. */
+    if (entry.format === 'epub') {
+      const cover = await extractEpubCover(originalBuffer).catch(() => null);
+      if (cover) entry.embeddedCover = cover;
+    }
     putStaging(entry);
 
     res.json({
       tempId,
+      hasEmbeddedCover: entry.embeddedCover !== undefined,
       candidate: {
         format: entry.format,
         title: entry.title,

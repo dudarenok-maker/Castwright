@@ -8,7 +8,7 @@
        sourceText.
    This regression test pins the binary-preservation behaviour. */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,13 @@ import { detectManuscriptLanguage } from '../tts/detect-language.js';
 import { buildEmptyHrefEpub, buildEpub } from '../test-utils/empty-href-epub.js';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
+import { extractEpubCover } from '../parsers/epub-cover.js';
+import { getStaging } from '../store/import-staging.js';
+
+vi.mock('../parsers/epub-cover.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../parsers/epub-cover.js')>();
+  return { ...real, extractEpubCover: vi.fn(real.extractEpubCover) };
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_EPUB = resolve(__dirname, '..', 'parsers', '__fixtures__', 'sample.epub');
@@ -1313,5 +1320,40 @@ describe('POST /api/import — merged-paragraph flag (#2254)', () => {
     const c = await importChapters(body(prose, ru12(' ')));
     expect(c.language).toBe(lang);
     for (const ch of c.chapters) expect(ch).not.toHaveProperty('paragraphsMerged');
+  });
+});
+
+describe('POST /api/import — the EPUB embedded cover (#4013)', () => {
+  const COVER_EPUB = resolve(__dirname, '..', 'parsers', '__fixtures__', 'covers', 'epub3-cover-image.epub');
+  const upload = async () =>
+    request(app)
+      .post('/api/import')
+      .attach('file', await readFile(COVER_EPUB), {
+        filename: 'cover.epub',
+        contentType: 'application/epub+zip',
+      });
+
+  it('stages the cover and answers hasEmbeddedCover: true', async () => {
+    const res = await upload();
+    expect(res.status).toBe(200);
+    expect(res.body.hasEmbeddedCover).toBe(true);
+    const staged = getStaging(res.body.tempId)?.embeddedCover;
+    expect(staged?.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  });
+
+  it('still answers 200 with false when the extractor rejects', async () => {
+    vi.mocked(extractEpubCover).mockRejectedValueOnce(new Error('boom'));
+    const res = await upload();
+    expect(res.status).toBe(200);
+    expect(res.body.hasEmbeddedCover).toBe(false);
+    expect(getStaging(res.body.tempId)?.embeddedCover).toBeUndefined();
+  });
+
+  it('answers false for a non-EPUB import', async () => {
+    const res = await request(app)
+      .post('/api/import')
+      .send({ text: '# One\n\nSome prose.', fileName: 'plain.md' });
+    expect(res.status).toBe(200);
+    expect(res.body.hasEmbeddedCover).toBe(false);
   });
 });

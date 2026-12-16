@@ -7864,10 +7864,13 @@ components:
 
     ImportResponse:
       type: object
-      required: [tempId, candidate]
+      required: [tempId, candidate, hasEmbeddedCover]
       properties:
         tempId: { type: string, example: 'imp_abc123' }
         candidate: { $ref: '#/components/schemas/ImportCandidate' }
+        hasEmbeddedCover:
+          type: boolean
+          description: True when the uploaded EPUB carried a usable cover image, now kept on the staging entry. Always false for other formats.
 
     ConfirmBookRequest:
       type: object
