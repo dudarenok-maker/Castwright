@@ -321,12 +321,11 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
     await waitFor(() => expect(onFramingChanged).toHaveBeenCalled());
   });
 
-  /* #5965 — mock mode's upload returns a blob: URL, which safeImageSrc rejects;
-     the preview must omit src rather than render src="" (React 19 warns). */
-  it('omits src on the frame preview image when the cover URL is not a safe image URL', async () => {
+  /* #5965/#5968 — a cover URL safeImageSrc rejects (e.g. a blob: URL) is treated
+     like no cover: the Frame tab is disabled and the preview never mounts, so no
+     <img src=""> is rendered (React 19 warns on that). Remove cover stays. */
+  it('disables the Frame tab when the cover URL is not a safe image URL', () => {
     findCoverCandidates.mockResolvedValue({ candidates: [] });
-    /* React drops an empty src from the DOM, so the attribute check alone can't
-       fail; the observable defect is its dev-mode console.error. */
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     renderPicker({
@@ -334,10 +333,10 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
       currentFraming: { offsetX: 0, offsetY: 0, zoom: 1 },
     });
 
+    expect(screen.getByTestId('tab-frame')).toBeDisabled();
     fireEvent.click(screen.getByTestId('tab-frame'));
-    const img = (await screen.findByTestId('frame-preview')).querySelector('img');
-    expect(img).not.toBeNull();
-    expect(img!.hasAttribute('src')).toBe(false);
+    expect(screen.queryByTestId('frame-preview')).toBeNull();
+    expect(screen.getByText('Remove cover')).toBeInTheDocument();
     expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('empty string');
     errorSpy.mockRestore();
   });

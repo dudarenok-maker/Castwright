@@ -3072,18 +3072,32 @@ async function mockRemoveCover(_bookId: string): Promise<void> {
   await wait(40);
 }
 
-async function mockUploadCover(
-  _bookId: string,
+export async function mockUploadCover(
+  bookId: string,
   file: File,
 ): Promise<{ coverImageUrl: string; originalFilename: string | null }> {
   await wait(120);
-  // Mock returns a transient blob URL so the picker repaints immediately.
-  // No server round-trip — the blob lives for the session only.
-  const url =
-    typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-      ? URL.createObjectURL(file)
-      : MOCK_COVER_CANDIDATES[0].coverUrl;
-  return { coverImageUrl: url, originalFilename: file.name };
+  // #5968 — return the server-shaped cover path (safeImageSrc rejects blob: URLs).
+  // The Vite dev server's mock-cover middleware (src/mocks/vite-mock-cover-plugin.ts)
+  // keeps the bytes and serves them at that path; if the PUT does not land the
+  // path doesn't resolve, so a plain <img> of it errors and shows its own
+  // fallback (the picker's Frame preview has none — it just shows no image).
+  const id = encodeURIComponent(bookId);
+  try {
+    const res = await fetch(`/__mock/cover/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    if (!res.ok) {
+      console.warn(
+        `mock cover upload: PUT /__mock/cover/${id} answered ${res.status} — the cover won't resolve (stale dev server?)`,
+      );
+    }
+  } catch {
+    /* no dev server behind us (unit tests) — the path simply won't resolve */
+  }
+  return { coverImageUrl: `/api/books/${id}/cover`, originalFilename: file.name };
 }
 
 async function mockPatchCoverFraming(
