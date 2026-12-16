@@ -10,7 +10,7 @@ Rig: the dual-GPU box. RTX 4070 Laptop 8 GB with the display attached (`CUDA_VIS
 | #5517 | cause found: commit 5fafb5bc changed the golden's probe voice; the loudness epsilon was never calibrated | [1](https://github.com/dudarenok-maker/Castwright/issues/5517#issuecomment-7687817032), [2](https://github.com/dudarenok-maker/Castwright/issues/5517#issuecomment-7688996072) | decided 2026-12-15: pin a probe voice and recalibrate the epsilon; shipped in PR #5912 |
 | #2656 (A46) | resident models, not a leak | [#2656](https://github.com/dudarenok-maker/Castwright/issues/2656#issuecomment-7689600332), mirrored on [#1996](https://github.com/dudarenok-maker/Castwright/issues/1996#issuecomment-7689605363) | decided 2026-12-15: closed |
 | #5667 | no hidden take change: one score pass refuses the same stale take at each later per-character commit | [#5667](https://github.com/dudarenok-maker/Castwright/issues/5667#issuecomment-7679766901) | decided 2026-12-15: option 2; shipped in PR #5910 |
-| #2254 | partial: narrator-read dialogue 13.0% to 5.3%, but the baseline is a different model on older code, so recovery's own share is not isolated | [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7724423532) | whether to spend one more run (about 8 hours) with recovery off on the same build |
+| #2254 | partial: narrator-read dialogue 13.0% to 5.3%, but the baseline is a different model on older code, so recovery's own share is not isolated | [1](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7724423532), [2](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7756911535) | decided 2026-12-15: run recovery off on the same build. Ran 2026-12-16: recovery's own effect is 6.8% to 5.3%, mostly chapter 6 |
 | C2 (#2253) | **discharged**: the persisting re-analysis carries `analysisProvenance.report.unresolved = 2323` | [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7724423532) | none |
 | #4054 / A124 | **discharged**: the owner closed #4054 as not reproduced on 2026-12-15 | [#4054](https://github.com/dudarenok-maker/Castwright/issues/4054#issuecomment-7723252244) | none |
 
@@ -78,3 +78,27 @@ The "before" is the stored 2026-08-06 analysis: `qwen36-cw-iq4-32k`, `alignedPct
 - Merged-paragraph count correlates only weakly with narrator share: r = 0.24 before and 0.20 after (n = 9). Ch7 and ch8 stay elevated after the run, and merge count does not explain it.
 - **Row C2 discharged:** a persisting re-analysis whose `analysisProvenance.report` carries a populated `unresolved` key (2323).
 - **Found in passing:** two persisted sentences in chapter 9 are the literal `/no_think`, which the model chat template appends when `think` is false. Filed as [#5940](https://github.com/dudarenok-maker/Castwright/issues/5940).
+
+### Isolating pass: recovery off (2026-12-16)
+
+The owner chose this run on 2026-12-15. It used the same build `a0308f05` and the same model `qwen38-cw-iq3-80k`, with no cloud fallback. One uncommitted line flipped the default of `recoverMidParagraphTurns` in `parser.ts` from `true` to `false`, which turns recovery off everywhere the analysis parses the book. That line was never committed, and its worktree was removed. The run used a fresh scratch copy of the book (`castwright-workspace-2254-off`) with `fresh: true` and an empty analysis cache. It took 6h 15m with no interruption.
+
+It was measured with `scripts/measure-attribution.mjs` from an unpatched build of the same commit (`2254/nw-off.json`), so spoken lines are counted the same way as in `nw-after.json`. Result posted on [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254#issuecomment-7756911535).
+
+| ch | merged paragraphs | narrator / spoken, recovery on | recovery off | Δ lines |
+|---|---|---|---|---|
+| 1 | 87 | 17/464 (3.7%) | 22/464 (4.7%) | +5 |
+| 2 | 64 | 6/458 (1.3%) | 6/458 (1.3%) | 0 |
+| 3 | 6 | 7/196 (3.6%) | 8/196 (4.1%) | +1 |
+| 4 | 76 | 7/144 (4.9%) | 6/144 (4.2%) | −1 |
+| 5 | 116 | 8/154 (5.2%) | 10/154 (6.5%) | +2 |
+| 6 | 115 | 6/128 (4.7%) | 22/128 (17.2%) | +16 |
+| 7 | 58 | 23/163 (14.1%) | 27/163 (16.6%) | +4 |
+| 8 | 133 | 17/170 (10.0%) | 17/170 (10.0%) | 0 |
+| 9 | 61 | 9/245 (3.7%) | 9/245 (3.7%) | 0 |
+| book | | 100/2122 (5.3%) | 127/2122 (6.8%) | +27 |
+
+- **Recovery's own effect is about 1.5 points of narrator share**, and 16 of the 27 lines come from chapter 6. Each arm is a single run, so chapter differences of 1 to 5 lines are not evidence on their own. The larger 13.0% to 5.3% drop above comes mostly from the model change and #2253.
+- **Merge count does not predict where recovery helps.** Chapter 8 has the most merged paragraphs and shows no difference. Between merged paragraphs and the off-minus-on difference, r = 0.33, and r = −0.04 without chapter 6 (n = 9).
+- **Book-wide, on to off:** model-assigned narrator lines 100 → 114, engine-demoted 0 → 13 (the measurement does not split demotions by chapter), unattributed speech 15 → 27 (chapter 6: 0 → 9).
+- **The analysis report totals of the two runs cannot be compared.** The off run reports `alignedPct` 98.4%, `flagged` 1426 and `unresolved` 3232, and its per-chapter structure lines add up to the same 1426 flagged. The on run's 94 flagged almost certainly covers only the chapters it re-ran after the reboot.
