@@ -320,7 +320,7 @@ export function RevisionDiffPlayer({
             <IconAB className="w-4 h-4" />
           </span>
           <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
               {isPreview ? 'Voice preview · A/B' : 'Revision review · A/B'}
             </p>
             <h1 className="text-base font-bold text-ink leading-tight truncate">
@@ -336,7 +336,7 @@ export function RevisionDiffPlayer({
               Recovered from before the update
             </span>
           )}
-          <span className="text-xs text-ink/55 hidden md:inline-flex items-center gap-1.5">
+          <span className="text-xs text-ink/60 hidden md:inline-flex items-center gap-1.5">
             <IconClock className="w-3.5 h-3.5" />
             Triggered {revision.triggeredAgo}
           </span>
@@ -402,13 +402,13 @@ export function RevisionDiffPlayer({
               </span>
               <div>
                 <p className="text-sm font-bold text-ink">Auto-compare</p>
-                <p className="text-xs text-ink/55">
+                <p className="text-xs text-ink/60">
                   {changedSegmentsOf(revision).length > 0
                     ? 'Plays each changed segment A then B in sequence.'
                     : 'Plays the old take, then the new one, start to finish.'}
                 </p>
                 {disabledReason && (
-                  <p id={loadingReasonId} className="text-xs text-ink/55">
+                  <p id={loadingReasonId} className="text-xs text-ink/60">
                     {disabledReason}
                   </p>
                 )}
@@ -439,7 +439,7 @@ export function RevisionDiffPlayer({
             <section>
               <div className="flex items-center justify-between mb-3">
                 <SectionLabel>Per-segment review</SectionLabel>
-                <span className="text-xs text-ink/50">
+                <span className="text-xs text-ink/60">
                   {totalChanged} segments changed · {acceptedNew} taking B
                 </span>
               </div>
@@ -488,12 +488,12 @@ export function RevisionDiffPlayer({
 
         <aside className="self-start sticky top-24 space-y-4">
           <div className="bg-white rounded-3xl border border-ink/10 p-5 shadow-card">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
               Confidence
             </p>
             <p className="text-4xl font-bold text-ink tabular-nums leading-none">
               {Math.round((revision.confidence ?? 0) * 100)}
-              <span className="text-xl text-ink/50">%</span>
+              <span className="text-xl text-ink/60">%</span>
             </p>
             <p className="mt-2 text-xs text-ink/60 leading-relaxed">
               The new take aligns closely with {character?.name}'s voice profile. No anomalies
@@ -503,11 +503,11 @@ export function RevisionDiffPlayer({
             <hr className="my-4 border-ink/10" />
             <dl className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
-                <dt className="text-ink/55 text-xs">Old duration</dt>
+                <dt className="text-ink/60 text-xs">Old duration</dt>
                 <dd className="font-bold text-ink tabular-nums">{revision.oldDuration}</dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-ink/55 text-xs">New duration</dt>
+                <dt className="text-ink/60 text-xs">New duration</dt>
                 <dd className="font-bold text-ink tabular-nums">{revision.newDuration}</dd>
               </div>
               {/* A splice / re-render revision records no per-segment diff
@@ -515,7 +515,7 @@ export function RevisionDiffPlayer({
                   that did change audio (#5670). */}
               {revision.segments.length > 0 && (
                 <div className="flex items-center justify-between">
-                  <dt className="text-ink/55 text-xs">Segments changed</dt>
+                  <dt className="text-ink/60 text-xs">Segments changed</dt>
                   <dd className="font-bold text-ink tabular-nums">
                     {totalChanged} of {revision.segments.length}
                   </dd>
@@ -643,7 +643,7 @@ function ABCard({
     >
       <div className="flex items-center justify-between mb-3">
         <p
-          className={`text-[11px] uppercase tracking-wider font-bold ${isNew ? 'text-magenta' : 'text-ink/55'}`}
+          className={`text-[11px] uppercase tracking-wider font-bold ${isNew ? 'text-magenta' : 'text-ink/60'}`}
         >
           {label}
         </p>
@@ -741,7 +741,7 @@ function SegmentDiffRow({
                   )}
                 </span>
                 <span className="flex-1 min-w-0">
-                  <span className="block text-[11px] uppercase tracking-wider font-bold text-ink/50">
+                  <span className="block text-[11px] uppercase tracking-wider font-bold text-ink/60">
                     A · current
                   </span>
                   <span className="block text-[11px] tabular-nums text-ink/60">

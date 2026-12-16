@@ -1244,7 +1244,7 @@ export function ManuscriptView({
                 </button>
                 {reviewMenuOpen && (
                   <div className="absolute top-full left-0 mt-2 z-50 w-72 rounded-2xl border border-ink/10 bg-white picker-surface shadow-float p-3 space-y-2">
-                    <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/50">
+                    <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60">
                       Review scope
                     </p>
                     <button
@@ -1259,7 +1259,7 @@ export function ManuscriptView({
                           ({wholeBookUnresolvedCount} unresolved)
                         </span>
                       )}
-                      <span className="block text-xs font-normal text-ink/50">
+                      <span className="block text-xs font-normal text-ink/60">
                         {reviewableChapterCount} chapter
                         {reviewableChapterCount === 1 ? '' : 's'}
                       </span>
@@ -1320,7 +1320,7 @@ export function ManuscriptView({
             <p className="text-base font-semibold text-ink/70">
               This chapter was excluded at import.
             </p>
-            <p className="mt-2 text-sm text-ink/55 max-w-md mx-auto leading-relaxed">
+            <p className="mt-2 text-sm text-ink/60 max-w-md mx-auto leading-relaxed">
               It wasn't sent to the analyzer, so there are no sentences or speakers to review here.
               The chapter won't be voiced. To bring it back, open the{' '}
               <span className="font-semibold text-ink/70">Generate</span> view and click{' '}
@@ -1591,7 +1591,7 @@ function SidebarPanels({
               onChange={(e) => setChapterFilter(e.target.value)}
               placeholder="Filter chapters…"
               aria-label="Filter chapters"
-              className="w-full rounded-lg border border-ink/10 bg-white pl-8 pr-2 py-1.5 text-xs text-ink placeholder:text-ink/40 focus:outline-hidden focus:border-peach"
+              className="w-full rounded-lg border border-ink/10 bg-white pl-8 pr-2 py-1.5 text-xs text-ink placeholder:text-ink/60 focus:outline-hidden focus:border-peach"
             />
           </label>
         </div>
@@ -1601,7 +1601,7 @@ function SidebarPanels({
             const excluded = !!ch.excluded;
             const lowConfCount = lowConfCountsByChapter[ch.id] ?? 0;
             const titleCls = excluded
-              ? 'font-medium text-ink/40 line-through decoration-1'
+              ? 'font-medium text-ink/60 line-through decoration-1'
               : active
                 ? 'font-semibold text-ink'
                 : 'font-medium text-ink/80';
@@ -1622,7 +1622,7 @@ function SidebarPanels({
                     <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-peach" />
                   )}
                   <span
-                    className={`text-[11px] font-bold tabular-nums w-7 ${excluded ? 'text-ink/30' : active ? 'text-magenta' : 'text-ink/40'}`}
+                    className={`text-[11px] font-bold tabular-nums w-7 ${excluded ? 'text-ink/60' : active ? 'text-magenta' : 'text-ink/60'}`}
                   >
                     CH {String(ch.id).padStart(2, '0')}
                   </span>
@@ -1631,7 +1631,7 @@ function SidebarPanels({
                       {stripChapterPrefix(ch.title)}
                     </span>
                     <span
-                      className={`block text-[11px] tabular-nums ${excluded ? 'text-ink/45 italic' : 'text-ink/50'}`}
+                      className={`block text-[11px] tabular-nums ${excluded ? 'text-ink/60 italic' : 'text-ink/60'}`}
                     >
                       {excluded ? 'Excluded' : ch.duration}
                     </span>
@@ -1660,7 +1660,7 @@ function SidebarPanels({
             );
           })}
           {filteredChapters.length === 0 && (
-            <li className="px-3 py-2 text-[11px] text-ink/45 italic">
+            <li className="px-3 py-2 text-[11px] text-ink/60 italic">
               No chapters match "{chapterFilter.trim()}".
             </li>
           )}
@@ -1716,10 +1716,10 @@ function SidebarPanels({
                         >
                           {c.name}
                         </span>
-                        <span className="block text-xs text-ink/50 truncate">{c.role}</span>
+                        <span className="block text-xs text-ink/60 truncate">{c.role}</span>
                       </span>
                       <span
-                        className={`text-xs tabular-nums ${active ? 'font-semibold' : 'text-ink/50'}`}
+                        className={`text-xs tabular-nums ${active ? 'font-semibold' : 'text-ink/60'}`}
                         style={active ? { color: cc.hex } : undefined}
                       >
                         {counts[c.id] || 0}
@@ -1768,7 +1768,7 @@ function SidebarPanels({
             </div>
           )}
           <hr className="my-5 border-ink/10" />
-          <div className="text-xs text-ink/50 leading-relaxed space-y-2">
+          <div className="text-xs text-ink/60 leading-relaxed space-y-2">
             <p>
               <span className="font-semibold text-ink/70">Move a boundary:</span> drag the line
               between paragraphs and drop onto any sentence.
@@ -2093,7 +2093,7 @@ function SegmentRow({
                       dispatch(manuscriptActions.setSentenceExcluded({ chapterId: s.chapterId, sentenceId: s.id, excluded: false }));
                       markStale({ id: s.characterId, name: char?.name ?? s.characterId });
                     }}
-                    className="ml-1 align-baseline text-[10px] min-h-[44px] fine-pointer:min-h-0 text-ink/45 hover:text-ink underline"
+                    className="ml-1 align-baseline text-[10px] min-h-[44px] fine-pointer:min-h-0 text-ink/60 hover:text-ink underline"
                   >
                     include
                   </button>
@@ -2174,7 +2174,7 @@ function BoundaryHandle({
           `@media (pointer: coarse) { .... }` rule in styles.css to
           back this — see the hover-audit section there. */}
       <span
-        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-white border text-[10px] font-medium uppercase tracking-wider transition-opacity pointer-events-none ${isThisDragging ? 'opacity-100 border-peach text-magenta pulse-ring' : 'opacity-0 group-hover:opacity-100 coarse-pointer:opacity-60 border-ink/15 text-ink/50'}`}
+        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-white border text-[10px] font-medium uppercase tracking-wider transition-opacity pointer-events-none ${isThisDragging ? 'opacity-100 border-peach text-magenta pulse-ring' : 'opacity-0 group-hover:opacity-100 coarse-pointer:opacity-60 border-ink/15 text-ink/60'}`}
       >
         {isThisDragging ? 'drop on a sentence' : 'drag to move'}
       </span>
@@ -2277,7 +2277,7 @@ function SegmentInspector({
   const editsLocked = useAppSelector(selectEditsLocked);
   if (!seg)
     return (
-      <div className="bg-white rounded-3xl border border-dashed border-ink/15 p-6 text-sm text-ink/50">
+      <div className="bg-white rounded-3xl border border-dashed border-ink/15 p-6 text-sm text-ink/60">
         <p className="font-medium text-ink/70">Select a paragraph to inspect or reassign.</p>
         <p className="mt-2 leading-relaxed">
           Or <span className="font-medium text-ink/70">highlight any text</span> inside a sentence
@@ -2303,7 +2303,7 @@ function SegmentInspector({
       <div className="shrink-0 p-5 pb-0 flex items-center gap-3">
         <span className="w-1 h-8 rounded-full" style={{ background: cc.hex }} />
         <div className="flex-1 min-w-0">
-          <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+          <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
             Selected segment
           </p>
           <h3 className="text-base font-bold text-ink truncate">{c.name}</h3>
@@ -2327,7 +2327,7 @@ function SegmentInspector({
         </button>
       </div>
       <div className="shrink-0 px-5 mt-4">
-        <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+        <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
           Confidence
         </p>
         <div className="flex items-center gap-3">
@@ -2347,7 +2347,7 @@ function SegmentInspector({
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin">
         <div className="px-5 mt-5">
-          <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+          <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
             Reassign whole segment to
           </p>
           <button
@@ -2362,7 +2362,7 @@ function SegmentInspector({
             <span className="text-sm flex-1 truncate" style={{ color: cc.hex }}>
               {c.name}
             </span>
-            <span className="text-[11px] text-ink/50">Change…</span>
+            <span className="text-[11px] text-ink/60">Change…</span>
           </button>
           {segmentPickerOpen && (
             <CharacterSearchPicker
@@ -2380,7 +2380,7 @@ function SegmentInspector({
         </div>
         {seg.sentences.length > 1 && (
           <div className="px-5 mt-5">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
               Per-sentence reassign
             </p>
             <ul className="space-y-2">
@@ -2405,7 +2405,7 @@ function SegmentInspector({
         )}
         <div className="h-5" />
       </div>
-      <div className="shrink-0 p-5 border-t border-ink/10 text-xs text-ink/50 leading-relaxed space-y-1">
+      <div className="shrink-0 p-5 border-t border-ink/10 text-xs text-ink/60 leading-relaxed space-y-1">
         <p>
           <span className="font-semibold text-ink/70">Highlight text</span> inside any sentence to
           split it and assign that piece elsewhere.
@@ -2549,7 +2549,7 @@ function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) 
             we read it inside onAssign. */
       onMouseDown={(e) => e.preventDefault()}
     >
-      <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold px-2 pt-1">
+      <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold px-2 pt-1">
         Assign selection to
       </p>
       {/* Smaller-radius parent (rounded-2xl = 16px) — override the

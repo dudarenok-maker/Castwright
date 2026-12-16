@@ -362,7 +362,7 @@ export function UploadView() {
           </p>
           {/* Format list wraps to multiple lines on phone so the dropzone height
               doesn't blow out; bullet separators kept for desktop consistency. */}
-          <div className="mt-4 sm:mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-ink/50">
+          <div className="mt-4 sm:mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-ink/60">
             <span>Markdown</span>
             <span className="hidden sm:inline">·</span>
             <span>Plain text</span>
@@ -430,7 +430,7 @@ export function UploadView() {
           </div>
         )}
 
-        <p className="text-center text-xs text-ink/40 mt-6 sm:mt-8 px-2">
+        <p className="text-center text-xs text-ink/60 mt-6 sm:mt-8 px-2">
           Working on a series? Voices from previous books are available in your library — we'll
           match characters automatically.
         </p>
