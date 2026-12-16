@@ -931,6 +931,20 @@ test('stepTouchedByDiff: server/package.json is in scope for typecheck', () => {
   assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['server/package.json']), true);
 });
 
+// #5966: `npm run typecheck` also checks e2e/ (e2e/tsconfig.json), so an
+// e2e-only diff must put the typecheck step in scope.
+test('stepTouchedByDiff: e2e specs and tsconfig are in scope for typecheck', () => {
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['e2e/cast.spec.ts']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['e2e/tsconfig.json']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['playwright.config.ts']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['playwright.marketing.config.ts']), true);
+});
+
+test('package.json typecheck script runs tsc -p e2e (#5966)', () => {
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  assert.ok(pkg.scripts.typecheck.includes('tsc --noEmit -p e2e'));
+});
+
 test('stepTouchedByDiff: server/package.json is in scope for config:check', () => {
   assert.equal(stepTouchedByDiff(stepByName['config:check'], ['server/package.json']), true);
 });

@@ -333,7 +333,7 @@ Design rationale:
 
 - `npm start` — frontend + server + TTS sidecar in one shot (plan 43). Server owns the sidecar child-process lifecycle (per-user `autoStartSidecar` preference, default on); Ctrl+C tears the sidecar down via `taskkill /T /F` on Windows.
 - `npm run dev` — frontend (Vite, HMR, `:5173`) **and** server (`:8080`) together via `concurrently`; the server auto-starts the TTS sidecar same as `npm start` (per-user `autoStartSidecar`, default on) — it is not frontend-only.
-- `npm run typecheck` — `tsc --noEmit` (frontend + server).
+- `npm run typecheck` — `tsc --noEmit` (frontend + e2e specs via `e2e/tsconfig.json` + server).
 - `npm test` — Vitest single-run for the frontend.
 - `npm run test:server` — Vitest single-run for the server (parallel, excludes the 11 hot files routed to `test:server-slow`).
 - `npm run test:changed` / `npm run test:server:changed` — `vitest run --changed HEAD` for the frontend/server suites respectively, selecting only tests vitest's own dependency graph says the diff (staged + unstaged, vs `HEAD`) affects. Previously backed pre-commit's `--scope-staged` narrowing, but pre-commit now runs ESLint directly and no longer uses these commands. Retained for manual local use — a fast way to re-run only affected tests during development.
