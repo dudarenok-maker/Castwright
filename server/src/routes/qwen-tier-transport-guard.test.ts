@@ -207,13 +207,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  /* Guarded: a failed beforeAll leaves these unset, and a TypeError here would add a misleading "reading 'close'" error beside its real one. */
+  /* Guarded: a failed beforeAll leaves `server` unset, and a TypeError here would add a misleading "reading 'close'" error beside its real one. */
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   /* Retried: on Windows a lingering handle (a generation job's last write, AV/indexer) makes the
      recursive remove fail ENOTEMPTY at file teardown (#5973). */
   const rmOpts = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
-  if (workspaceRoot) rmSync(workspaceRoot, rmOpts);
-  if (audioDir) rmSync(audioDir, rmOpts);
+  rmSync(workspaceRoot, rmOpts);
+  rmSync(audioDir, rmOpts);
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
   delete process.env.CASTWRIGHT_VRAM_SAMPLE;
