@@ -90,6 +90,7 @@ async function expectFooterFits(page: Page, state: string) {
       contentLeft: footer.getBoundingClientRect().left + pad,
       lowestBottom: Math.max(...buttons.map((b) => b.getBoundingClientRect().bottom)),
       innerHeight: window.innerHeight,
+      innerWidth: window.innerWidth,
     };
   });
   expect(m.scrollWidth, `footer overflows when ${state}`).toBe(m.clientWidth);
@@ -100,6 +101,14 @@ async function expectFooterFits(page: Page, state: string) {
     m.leftmostButton,
     `leftmost footer button spills left of the footer when ${state}`,
   ).toBeGreaterThanOrEqual(m.contentLeft - 0.5);
+  /* CI (Linux, wider fonts) failed run 49786434461 on ~1px of slack that
+     Windows hid; require a real margin below `sm` so font metrics can't flip it. */
+  if (m.innerWidth < 640) {
+    expect(
+      m.leftmostButton - m.contentLeft,
+      `footer buttons have under 8px of slack when ${state}`,
+    ).toBeGreaterThanOrEqual(8);
+  }
   expect(
     Math.max(...m.labelOverflow),
     `a label overflows its button when ${state}`,

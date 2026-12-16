@@ -581,7 +581,7 @@ export function ExportAudiobookModal({
             </div>
           )}
 
-          <footer className="px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+          <footer className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
             <p className="text-xs text-ink/55">
               {tileHint
                 ? tileHint.footerNote
@@ -615,7 +615,7 @@ export function ExportAudiobookModal({
                 aria-hidden={!running}
                 tabIndex={running ? undefined : -1}
                 data-testid="export-cancel"
-                className={`px-4 sm:px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200 min-h-[44px] fine-pointer:min-h-0${running ? '' : ' invisible'}`}
+                className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200 min-h-[44px] fine-pointer:min-h-0${running ? '' : ' invisible'}`}
               >
                 Cancel
               </button>
