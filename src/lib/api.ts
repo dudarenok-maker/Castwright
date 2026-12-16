@@ -1659,6 +1659,7 @@ async function mockConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
     series: body.isStandalone ? 'Standalones' : body.series,
     seriesPosition: body.isStandalone ? null : body.seriesPosition,
     isStandalone: body.isStandalone,
+    coverImageUrl: null,
     format: 'markdown',
     wordCount: 0,
     byteSize: 0,
@@ -3179,6 +3180,9 @@ async function realConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
   });
   if (res.status === 409) {
     const err = await res.json().catch(() => ({}));
+    if ((err as { error?: string }).error === 'cover_preview_expired') {
+      throw new CoverPreviewExpiredError();
+    }
     throw new SlugCollisionError(
       (err as { suggestedTitle?: string }).suggestedTitle ?? `${body.title} (2)`,
     );
@@ -3186,6 +3190,14 @@ async function realConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
   if (!res.ok)
     throw new Error(`Confirm failed (${res.status}): ${(await res.text()) || res.statusText}`);
   return res.json();
+}
+
+/** The previewed cover chosen at Confirm is no longer cached on the server. */
+export class CoverPreviewExpiredError extends Error {
+  constructor() {
+    super('The cover preview expired.');
+    this.name = 'CoverPreviewExpiredError';
+  }
 }
 
 export class SlugCollisionError extends Error {

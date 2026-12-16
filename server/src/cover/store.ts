@@ -8,17 +8,18 @@
    patchStateCover's state-json lock (#3700). backgroundFetchCover is the
    fire-and-forget import hook. */
 
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
-import { coverImagePath, WORKSPACE_ROOT } from '../workspace/paths.js';
-import { assertContained } from '../util/safe-path.js';
+import { coverImagePath } from '../workspace/paths.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import type { CoverCandidate } from './sources/types.js';
 import { MAX_COVER_BYTES } from './limits.js';
 import { firstAvailableCover } from './search.js';
 import { reencodeToJpeg } from './reencode.js';
+import { writeDesignedCover } from './designed-write.js';
+import { writeCoverFile } from './write-file.js';
+
+export { writeCoverFile };
 
 const DOWNLOAD_TIMEOUT_MS = 10_000;
 
@@ -31,23 +32,6 @@ export class CoverDownloadError extends Error {
   ) {
     super(message);
     this.name = 'CoverDownloadError';
-  }
-}
-
-/** Atomically write already-encoded cover JPEG bytes to `destPath`. The single
-    cover-write chokepoint, so it owns the workspace-containment guard. */
-export async function writeCoverFile(destPath: string, jpegBytes: Buffer): Promise<void> {
-  assertContained(WORKSPACE_ROOT, destPath);
-  await mkdir(dirname(destPath), { recursive: true });
-  const tmp = `${destPath}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    await writeFile(tmp, jpegBytes);
-    await renameWithRetry(tmp, destPath);
-  } catch (e) {
-    await unlink(tmp).catch(() => {
-      /* best-effort */
-    });
-    throw e;
   }
 }
 
@@ -136,6 +120,34 @@ export async function patchStateCover(
   return wrote && version;
 }
 
+/** `patchStateCover`, but writes nothing (the file included) unless `when`
+    accepts the cover the book has now, read inside the state lock. */
+export async function patchStateCoverIf(
+  bookDir: string,
+  candidate: Pick<CoverCandidate, 'id' | 'source' | 'coverUrl'>,
+  when: (current: BookStateJson['coverImage']) => boolean,
+  beforeWrite?: () => Promise<void>,
+): Promise<number | false> {
+  const version = Date.now();
+  const wrote = await updateStateAtDir(
+    bookDir,
+    (state) => {
+      if (!when(state.coverImage)) return null;
+      state.coverImage = {
+        version,
+        source: candidate.source,
+        candidateId: candidate.id,
+        originalUrl: candidate.coverUrl,
+        fetchedAt: new Date().toISOString(),
+      };
+      state.updatedAt = new Date().toISOString();
+      return state;
+    },
+    { beforeWrite },
+  );
+  return wrote && version;
+}
+
 /** Inverse of patchStateCover -- DELETE reverts to the procedural gradient.
     `beforeWrite` (the cover-file removal) runs inside the lock once state.json
     is confirmed present; `false` = absent, nothing was removed or written. */
@@ -154,22 +166,34 @@ export async function clearStateCover(
   );
 }
 
-/** Fire-and-forget import hook. Priority-order first hit across all
-    sources; downloads it and patches state.json. Swallows every error —
-    a cover-source outage must never fail an import. */
+/** Books whose `backgroundFetchCover` is still running. */
+export const coverSearchesInFlight = new Set<string>();
+
+/** Fire-and-forget import hook. Priority-order first hit across all sources;
+    downloads it and patches state.json, never over a cover the book already has.
+    No match or a failed download ends in the designed cover. Swallows every
+    error — a cover-source outage must never fail an import. */
 export async function backgroundFetchCover(
   bookDir: string,
   title: string,
   author: string,
   bookId: string,
 ): Promise<void> {
+  coverSearchesInFlight.add(bookId);
   try {
-    const top = await firstAvailableCover(title, author);
-    if (!top) {
-      console.log(`[cover] no match for "${title}" by "${author}" (${bookId})`);
+    let found: { top: CoverCandidate; jpeg: Buffer } | null = null;
+    try {
+      const top = await firstAvailableCover(title, author);
+      if (top) found = { top, jpeg: await fetchCoverJpeg(top.coverUrl) };
+      else console.log(`[cover] no match for "${title}" by "${author}" (${bookId})`);
+    } catch (e) {
+      console.warn(`[cover] background fetch failed for ${bookId}: ${(e as Error).message}`);
+    }
+    if (!found) {
+      await writeDesignedCover(bookId, bookDir);
       return;
     }
-    const jpeg = await fetchCoverJpeg(top.coverUrl);
+    const { top, jpeg } = found;
     /* #3711 — the fetch above ran outside any lock (it can be slow); the WRITE runs
        under book-op, on the folder the book lives in NOW, so a rename that landed
        while the fetch was in flight gets the cover in the new folder rather than a
@@ -177,12 +201,19 @@ export async function backgroundFetchCover(
     const written = await withBookOp(
       bookId,
       ({ bookDir: current }) =>
-        patchStateCover(current, top, () => writeCoverFile(coverImagePath(current), jpeg)),
+        patchStateCoverIf(
+          current,
+          top,
+          (cover) => cover === undefined,
+          () => writeCoverFile(coverImagePath(current), jpeg),
+        ),
       { hintDir: bookDir },
     );
     if (written === BOOK_GONE || !written) return;
     console.log(`[cover] fetched ${top.id} (${top.source}) for ${bookId}`);
   } catch (e) {
     console.warn(`[cover] background fetch failed for ${bookId}: ${(e as Error).message}`);
+  } finally {
+    coverSearchesInFlight.delete(bookId);
   }
 }

@@ -956,16 +956,18 @@ paths:
         '400':
           description: Missing required fields
         '409':
-          description: A book with this slug already exists on disk
+          description: |
+            `slug_collision`: a book with this slug already exists on disk.
+            `cover_preview_expired`: the chosen preview is no longer cached;
+            nothing was created.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  error: { type: string, example: 'slug_collision' }
+                  error: { type: string, enum: [slug_collision, cover_preview_expired] }
                   suggestedTitle: { type: string }
-        '410':
-          description: Import tempId expired or already consumed
+        '410': { $ref: '#/components/responses/StagingExpired' }
 
   /api/manuscripts:
     post:
@@ -8034,14 +8036,46 @@ components:
           type: array
           items: { type: string }
           description: 'Chapter slugs to seed as excluded=true in state.json. Built client-side from the candidate.chapters[].id + title; the server re-derives the slug to match.'
+        cover:
+          $ref: '#/components/schemas/ConfirmCoverChoice'
+
+    ConfirmCoverChoice:
+      description: |
+        The cover to write as the book is created. Absent means `auto`.
+        `preview` writes exactly the bytes previewed under `choiceKey`,
+        `designed` renders the designed cover from the confirmed details, and
+        `auto` searches online after the book exists, ending in the designed
+        cover when nothing is found. An explicit choice that cannot be written
+        leaves the book without a cover; it is never replaced by a search.
+      oneOf:
+        - type: object
+          required: [kind, choiceKey]
+          properties:
+            kind: { type: string, enum: [preview] }
+            choiceKey:
+              type: string
+              description: '`embedded`, `upload`, or `candidate:<CoverCandidate.id>`.'
+            framing: { $ref: '#/components/schemas/CoverFraming' }
+        - type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [designed] }
+        - type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [auto] }
 
     ConfirmBookResponse:
       allOf:
         - $ref: '#/components/schemas/UploadResponse'
         - type: object
-          required: [bookId, author, series, isStandalone, paths]
+          required: [bookId, author, series, isStandalone, paths, coverImageUrl]
           properties:
             bookId: { type: string }
+            coverImageUrl:
+              type: string
+              nullable: true
+              description: 'Versioned URL of the cover written with the book; null when none was written yet (`auto`) or the chosen one could not be written.'
             author: { type: string }
             series: { type: string }
             seriesPosition:

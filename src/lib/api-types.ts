@@ -5358,9 +5358,33 @@ export interface components {
             language?: string | null;
             /** @description Chapter slugs to seed as excluded=true in state.json. Built client-side from the candidate.chapters[].id + title; the server re-derives the slug to match. */
             excludedSlugs?: string[];
+            cover?: components["schemas"]["ConfirmCoverChoice"];
+        };
+        /**
+         * @description The cover to write as the book is created. Absent means `auto`.
+         *     `preview` writes exactly the bytes previewed under `choiceKey`,
+         *     `designed` renders the designed cover from the confirmed details, and
+         *     `auto` searches online after the book exists, ending in the designed
+         *     cover when nothing is found. An explicit choice that cannot be written
+         *     leaves the book without a cover; it is never replaced by a search.
+         */
+        ConfirmCoverChoice: {
+            /** @enum {string} */
+            kind: "preview";
+            /** @description `embedded`, `upload`, or `candidate:<CoverCandidate.id>`. */
+            choiceKey: string;
+            framing?: components["schemas"]["CoverFraming"];
+        } | {
+            /** @enum {string} */
+            kind: "designed";
+        } | {
+            /** @enum {string} */
+            kind: "auto";
         };
         ConfirmBookResponse: components["schemas"]["UploadResponse"] & {
             bookId: string;
+            /** @description Versioned URL of the cover written with the book; null when none was written yet (`auto`) or the chosen one could not be written. */
+            coverImageUrl: string | null;
             author: string;
             series: string;
             /** @description Series position. Allows decimals for novellas (e.g. 1.5). */
@@ -9373,26 +9397,24 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A book with this slug already exists on disk */
+            /**
+             * @description `slug_collision`: a book with this slug already exists on disk.
+             *     `cover_preview_expired`: the chosen preview is no longer cached;
+             *     nothing was created.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @example slug_collision */
-                        error?: string;
+                        /** @enum {string} */
+                        error?: "slug_collision" | "cover_preview_expired";
                         suggestedTitle?: string;
                     };
                 };
             };
-            /** @description Import tempId expired or already consumed */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            410: components["responses"]["StagingExpired"];
         };
     };
     uploadManuscript: {

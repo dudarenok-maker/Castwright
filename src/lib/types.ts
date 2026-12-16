@@ -361,9 +361,12 @@ export interface ConfirmBookRequest {
      user pre-excluded from analysis at the confirm stage. The server
      re-derives the same slug from its parsed chapter list and matches. */
   excludedSlugs?: string[];
+  /* #4013 — the cover written with the book. Absent means `auto`. */
+  cover?: components['schemas']['ConfirmCoverChoice'];
 }
 
 export interface ConfirmBookResponse extends UploadResponse {
+  coverImageUrl: string | null;
   bookId: string;
   author: string;
   series: string;
