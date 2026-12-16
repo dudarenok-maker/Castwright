@@ -37,6 +37,7 @@ import {
   patchStateCover,
   writeCoverFile,
 } from '../cover/store.js';
+import { coverImageUrlFor } from '../cover/cover-url.js';
 import {
   MAX_UPLOAD_BYTES,
   UploadError,
@@ -101,7 +102,7 @@ coverRouter.post('/:bookId/cover', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Book not found.' });
     }
 
-    res.json({ coverImageUrl: `/api/books/${state.bookId}/cover` });
+    res.json({ coverImageUrl: coverImageUrlFor(state.bookId, { version: committed }) });
   } catch (e) {
     if (e instanceof CoverSourceError || e instanceof CoverDownloadError) {
       console.warn('[cover] POST failed', e);
@@ -250,7 +251,7 @@ coverRouter.post(
       }
 
       res.json({
-        coverImageUrl: `/api/books/${state.bookId}/cover`,
+        coverImageUrl: coverImageUrlFor(state.bookId, { version: committed }),
         originalFilename,
       });
     } catch (e) {

@@ -444,7 +444,7 @@ export function ListenView({
           setCoverLoadFailed(false);
           /* Empty string from a "Remove cover" pick — shadow the slice
              with an empty override until the parent refresh hydrates. */
-          setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+          setCoverOverride(newUrl);
           /* New image deserves fresh framing — clear local override so
              the prop (which the slice will refresh to default) wins. */
           setFramingOverride(null);

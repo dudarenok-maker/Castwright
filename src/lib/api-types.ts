@@ -4895,7 +4895,7 @@ export interface components {
              * @description Which catalogue this candidate came from. Drives the picker source badge.
              * @enum {string}
              */
-            source: "openlibrary" | "apple" | "google";
+            source: "openlibrary" | "apple" | "google" | "epub";
             /**
              * Format: uri
              * @description Direct cover image URL for this source.
@@ -5113,11 +5113,17 @@ export interface components {
             /**
              * Format: uri-reference
              * @description Server-relative URL for the cached cover image bytes (always
-             *     `/api/books/{bookId}/cover`). Present only when the book has
+             *     `/api/books/{bookId}/cover?v={version}`; the integer version
+             *     changes whenever the bytes do). Present only when the book has
              *     a cover cached on disk (`.audiobook/cover.jpg`). When
              *     absent, the UI falls back to `coverGradient`.
              */
             coverImageUrl?: string;
+            /**
+             * @description Where the cached cover came from. Null when there is no cover.
+             * @enum {string|null}
+             */
+            coverSource?: "openlibrary" | "apple" | "google" | "local" | "epub" | "designed" | null;
             /**
              * @description Optional pan + zoom for the cover. Absent → renderers fall
              *     back to bare `object-cover` (the default before plan 40
@@ -9920,7 +9926,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** Format: uri-reference */
+                        /**
+                         * Format: uri-reference
+                         * @description Versioned cover URL (`?v=` integer); changes with the bytes.
+                         */
                         coverImageUrl: string;
                     };
                 };
@@ -10000,7 +10009,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** Format: uri-reference */
+                        /**
+                         * Format: uri-reference
+                         * @description Versioned cover URL (`?v=` integer); changes with the bytes.
+                         */
                         coverImageUrl: string;
                         originalFilename?: string | null;
                     };

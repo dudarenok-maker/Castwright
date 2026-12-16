@@ -194,9 +194,8 @@ function BookCard({
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   /* Locally-overridden cover URL after the picker resolves. The library
-     slice re-hydrates async via onCoverChanged, but a same-URL refetch
-     (`/api/books/:bookId/cover`) is fronted by the browser's HTTP cache —
-     append a busting timestamp so the new bytes paint immediately. Empty
+     slice re-hydrates async via onCoverChanged; the picker's URL is versioned,
+     so the new bytes paint immediately. Empty
      string means "the user just removed the cover; ignore book.coverImageUrl
      until the slice catches up". */
   const [coverOverride, setCoverOverride] = useState<string | null>(null);
@@ -478,11 +477,9 @@ function BookCard({
           currentFraming={effectiveFraming}
           onClose={() => setCoverPickerOpen(false)}
           onPicked={(newUrl) => {
-            /* Empty string = the user picked "Remove cover". Bust the
-               cache when setting a fresh URL so the browser fetches the
-               new bytes from the same `/api/books/:bookId/cover` path. */
+            /* Empty string = the user picked "Remove cover". */
             setCoverLoadFailed(false);
-            setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+            setCoverOverride(newUrl);
             /* Fresh image → drop framing override so the slice's value wins. */
             setFramingOverride(null);
             void onCoverChanged?.();

@@ -713,6 +713,8 @@ export interface LibraryBook {
       disk. Undefined when no cover has been fetched/picked — the card
       and Listen header fall back to `coverGradient`. */
   coverImageUrl?: string;
+  /** Where the cover came from; null when the book has none. */
+  coverSource?: components['schemas']['LibraryBook']['coverSource'];
   /** Plan 40 — pan + zoom applied to coverImageUrl at render time.
       Absent → bare object-cover. */
   coverFraming?: components['schemas']['CoverFraming'];

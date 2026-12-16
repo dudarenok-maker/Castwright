@@ -1511,7 +1511,10 @@ paths:
                 type: object
                 required: [coverImageUrl]
                 properties:
-                  coverImageUrl: { type: string, format: uri-reference }
+                  coverImageUrl:
+                    type: string
+                    format: uri-reference
+                    description: 'Versioned cover URL (`?v=` integer); changes with the bytes.'
         '400': { description: Missing or malformed candidateId }
         '404':
           { description: Book not found OR candidate no longer in the live OpenLibrary result set }
@@ -1566,7 +1569,10 @@ paths:
                 type: object
                 required: [coverImageUrl]
                 properties:
-                  coverImageUrl: { type: string, format: uri-reference }
+                  coverImageUrl:
+                    type: string
+                    format: uri-reference
+                    description: 'Versioned cover URL (`?v=` integer); changes with the bytes.'
                   originalFilename: { type: string, nullable: true }
         '400': { description: Missing `image` field }
         '404': { description: Book not found }
@@ -7406,7 +7412,7 @@ components:
             `google:vol_AbC`).
         source:
           type: string
-          enum: [openlibrary, apple, google]
+          enum: [openlibrary, apple, google, epub]
           description: Which catalogue this candidate came from. Drives the picker source badge.
         coverUrl:
           type: string
@@ -7699,9 +7705,15 @@ components:
           format: uri-reference
           description: |
             Server-relative URL for the cached cover image bytes (always
-            `/api/books/{bookId}/cover`). Present only when the book has
+            `/api/books/{bookId}/cover?v={version}`; the integer version
+            changes whenever the bytes do). Present only when the book has
             a cover cached on disk (`.audiobook/cover.jpg`). When
             absent, the UI falls back to `coverGradient`.
+        coverSource:
+          type: string
+          nullable: true
+          enum: [openlibrary, apple, google, local, epub, designed, null]
+          description: Where the cached cover came from. Null when there is no cover.
         coverFraming:
           allOf:
             - $ref: '#/components/schemas/CoverFraming'

@@ -139,7 +139,11 @@ describe('cover router — happy path', () => {
       .set('Content-Type', 'application/json')
       .send({ candidateId: 'openlibrary:555' });
     expect(res.status).toBe(200);
-    expect(res.body.coverImageUrl).toBe(`/api/books/${bookId}/cover`);
+    const saved = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
+    expect(Number.isInteger(saved.coverImage.version)).toBe(true);
+    expect(res.body.coverImageUrl).toBe(
+      `/api/books/${bookId}/cover?v=${saved.coverImage.version}`,
+    );
 
     const onDisk = join(bookDir, '.audiobook', 'cover.jpg');
     expect(existsSync(onDisk)).toBe(true);
@@ -252,7 +256,11 @@ describe('POST /:bookId/cover/upload (plan 40)', () => {
       .attach('image', jpeg, { filename: 'mine.jpg', contentType: 'image/jpeg' });
 
     expect(res.status).toBe(200);
-    expect(res.body.coverImageUrl).toBe(`/api/books/${bookId}/cover`);
+    const saved = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
+    expect(Number.isInteger(saved.coverImage.version)).toBe(true);
+    expect(res.body.coverImageUrl).toBe(
+      `/api/books/${bookId}/cover?v=${saved.coverImage.version}`,
+    );
     expect(res.body.originalFilename).toBe('mine.jpg');
 
     const onDisk = join(bookDir, '.audiobook', 'cover.jpg');

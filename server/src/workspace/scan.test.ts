@@ -5,7 +5,7 @@
    exercised. */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1115,5 +1115,42 @@ describe('scan lazy state.json migrations take the state lock (#3625)', () => {
     expect(after.chapters[1].duration).toBe('09:09');
     expect(after.chapters[1].audioRenderedAt).toBe('2026-10-16T00:00:00.000Z');
     expect(after.chapters[0].audioModelKey).toBe('xtts_v2');
+  });
+});
+
+describe('scanLibrary cover URL and source (#4013)', () => {
+  async function scanWithCover(title: string, coverImage: Record<string, unknown> | null) {
+    const { bookDir, bookId } = bookSkeleton(title);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    if (coverImage) {
+      const state = JSON.parse(readFileSync(statePath, 'utf8'));
+      writeFileSync(statePath, JSON.stringify({ ...state, coverImage }));
+      writeFileSync(join(bookDir, '.audiobook', 'cover.jpg'), 'bytes');
+    }
+    return { bookId, book: (await flatten()).find((b) => b.bookId === bookId)! };
+  }
+
+  it('mints a versioned coverImageUrl and reports coverSource', async () => {
+    const { bookId, book } = await scanWithCover('Versioned Cover', {
+      source: 'designed',
+      version: 1700000000123,
+    });
+    expect(book.coverImageUrl).toBe(
+      `/api/books/${encodeURIComponent(bookId)}/cover?v=1700000000123`,
+    );
+    expect(book.coverSource).toBe('designed');
+  });
+
+  it('reads a legacy record as openlibrary with a numeric v', async () => {
+    const iso = '2026-01-02T03:04:05.000Z';
+    const { book } = await scanWithCover('Legacy Cover', { openLibraryId: '1', fetchedAt: iso });
+    expect(book.coverImageUrl).toMatch(new RegExp(`/cover\\?v=${Date.parse(iso)}$`));
+    expect(book.coverSource).toBe('openlibrary');
+  });
+
+  it('reports a null coverSource for a book with no cover', async () => {
+    const { book } = await scanWithCover('No Cover', null);
+    expect(book.coverImageUrl).toBeUndefined();
+    expect(book.coverSource).toBeNull();
   });
 });

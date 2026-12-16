@@ -278,9 +278,8 @@ function BookRow({
      unset-language affordance (language-focussed, must set one before Save). */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. Mirrors the
-     grid's cache-bust pattern so a fresh fetch from the same URL still
-     paints new bytes. */
+  /* Locally-overridden cover URL after the picker resolves, painted until
+     the library slice catches up. */
   const [coverOverride, setCoverOverride] = useState<string | null>(null);
   const [coverLoadFailed, setCoverLoadFailed] = useState(false);
   const effectiveCoverUrl =
@@ -475,7 +474,7 @@ function BookRow({
             onClose={() => setCoverPickerOpen(false)}
             onPicked={(newUrl) => {
               setCoverLoadFailed(false);
-              setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+              setCoverOverride(newUrl);
               void onCoverChanged?.();
             }}
           />

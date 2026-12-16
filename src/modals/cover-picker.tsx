@@ -67,6 +67,7 @@ const SOURCE_LABEL: Record<CoverCandidate['source'], string> = {
   openlibrary: 'OpenLibrary',
   apple: 'Apple',
   google: 'Google',
+  epub: 'Your EPUB',
 };
 
 export function CoverPicker(props: Props) {
@@ -110,8 +111,8 @@ export function CoverPicker(props: Props) {
 
   /* Effective cover URL — starts from prop, updated locally on upload so
      the Frame tab can render the just-uploaded image without waiting for
-     the parent to refresh. Cache-bust via ?t= on update so the browser
-     fetches new bytes from the same path. */
+     the parent to refresh. The server's URL is versioned, so new bytes
+     arrive under a new URL. */
   const [liveCoverUrl, setLiveCoverUrl] = useState<string | undefined>(currentCoverUrl);
 
   /* Frame-tab state. Initialise from prop; PATCH debounced. */
@@ -192,8 +193,7 @@ export function CoverPicker(props: Props) {
     setUploading(true);
     try {
       const { coverImageUrl } = await api.uploadCover(bookId, file);
-      const busted = `${coverImageUrl}?t=${Date.now()}`;
-      setLiveCoverUrl(busted);
+      setLiveCoverUrl(coverImageUrl);
       /* Fresh image deserves a fresh frame (server already reset
          coverImage.framing — mirror locally). */
       setFraming(DEFAULT_FRAMING);

@@ -112,14 +112,17 @@ export async function patchStateCover(
   /** Runs inside the lock once state.json is confirmed present - the cover
       file write, so nothing lands in a book folder that moved or was deleted. */
   beforeWrite?: () => Promise<void>,
-): Promise<boolean> {
+): Promise<number | false> {
+  const version = Date.now();
   /* #3400 + #3700 -- read-modify-write under the per-book lock and the
      state-json leaf lock (`updateStateAtDir`). `false` = state.json absent
-     (deleted/moved while queued): nothing was written. */
-  return updateStateAtDir(
+     (deleted/moved while queued): nothing was written. Otherwise the written
+     cover's `version`. */
+  const wrote = await updateStateAtDir(
     bookDir,
     (state) => {
       state.coverImage = {
+        version,
         source: candidate.source,
         candidateId: candidate.id,
         originalUrl: candidate.coverUrl,
@@ -130,6 +133,7 @@ export async function patchStateCover(
     },
     { beforeWrite },
   );
+  return wrote && version;
 }
 
 /** Inverse of patchStateCover -- DELETE reverts to the procedural gradient.

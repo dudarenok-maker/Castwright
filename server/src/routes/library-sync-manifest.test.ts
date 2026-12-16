@@ -260,3 +260,24 @@ describe('GET /api/library/sync-manifest?bookId= — chapter-uuid migration stat
     }
   });
 });
+
+describe('GET /api/library/sync-manifest — cover URL (#4013)', () => {
+  it('coverUrl carries the cover version', async () => {
+    const statePath = stateJsonPathFn(b1Dir);
+    const original = readFileSync(statePath, 'utf8');
+    const coverPath = join(b1Dir, '.audiobook', 'cover.jpg');
+    writeFileSync(
+      statePath,
+      JSON.stringify({ ...JSON.parse(original), coverImage: { source: 'local', version: 42 } }),
+    );
+    writeFileSync(coverPath, 'bytes');
+    try {
+      const res = await request(app).get('/api/library/sync-manifest');
+      const row = res.body.books.find((b: { bookId: string }) => b.bookId === b1);
+      expect(row.coverUrl).toBe(`/api/books/${encodeURIComponent(b1)}/cover?v=42`);
+    } finally {
+      writeFileSync(statePath, original);
+      rmSync(coverPath);
+    }
+  });
+});
