@@ -48,6 +48,8 @@
  *                 .gitignore, and the location the owner's own #1984
  *                 comments already call "scratch" for this strand's
  *                 harnesses).
+ *   LIST_NARRATOR_SPOKEN=1  also list every narrator-read dialogue line, as `narratorSpoken` on
+ *                 each book row of the JSON report (not printed in the table).
  *
  * Tests: scripts/tests/measure-attribution.test.mjs — the script's own
  * exported pure helpers (formatting, sorting, the four distinct-row
@@ -119,7 +121,17 @@ export function buildRow(label, stateResult, share) {
     state: stateResult.state,
     reason: stateResult.reason,
     chapters: m?.chapters ?? [],
+    ...(m?.narratorSpoken !== undefined && { narratorSpoken: m.narratorSpoken }),
   };
+}
+
+/** Rows that were measured (a non-null `language` means the server produced a
+    measurement, which only happens for a supported language) yet came back
+    without `narratorSpoken` — what a `LIST_NARRATOR_SPOKEN=1` run sees when
+    `server/dist` predates the option. Unmeasured rows legitimately lack the
+    field and are not returned. */
+export function rowsMissingNarratorSpoken(rows) {
+  return rows.filter((r) => r.language !== null && r.narratorSpoken === undefined);
 }
 
 /** Sorted by share descending — a `null` share (nothing to divide) sorts
@@ -269,16 +281,26 @@ async function loadServerModules() {
   };
 }
 
-async function main() {
-  const workspaceDir = resolveWorkspaceDir();
-  const { resolveAttributionState, attributionShare } = await loadServerModules();
-  const bookDirs = collectBookDirs(workspaceDir);
+/** Whether the run asked for the narrator-read dialogue listing (`LIST_NARRATOR_SPOKEN=1`). */
+export function wantsNarratorSpoken(env) {
+  return env.LIST_NARRATOR_SPOKEN === '1';
+}
+
+/** `main()`'s per-book measurement loop, with the compiled server's functions
+    injected so the `LIST_NARRATOR_SPOKEN` hand-off is unit testable without a
+    build. Throws the stale-`server/dist` error when the flag is set and a
+    measured row comes back without `narratorSpoken`. */
+export async function measureBooks(bookDirs, { resolveAttributionState, attributionShare }, env) {
+  const collectNarratorSpoken = wantsNarratorSpoken(env);
 
   const rows = [];
   for (const { bookDir, label } of bookDirs) {
     let stateResult;
     try {
-      stateResult = await resolveAttributionState(bookDir);
+      stateResult = await resolveAttributionState(
+        bookDir,
+        collectNarratorSpoken ? { collectNarratorSpoken: true } : undefined,
+      );
     } catch (err) {
       // A single book's I/O failure must not abort the whole run.
       stateResult = { state: 'unmeasurable', reason: `error: ${err.message}`, measurement: null };
@@ -286,6 +308,21 @@ async function main() {
     const share = stateResult.measurement ? attributionShare(stateResult.measurement) : null;
     rows.push(buildRow(label, stateResult, share));
   }
+
+  if (collectNarratorSpoken && rowsMissingNarratorSpoken(rows).length > 0) {
+    throw new Error(
+      `LIST_NARRATOR_SPOKEN=1 was set but ${rowsMissingNarratorSpoken(rows).length} measured book(s) came back ` +
+        `without narratorSpoken: server/dist predates the option. ` +
+        `Run "cd server && npm run build" (or the root "npm run build") first, then re-run this script.`,
+    );
+  }
+  return rows;
+}
+
+async function main() {
+  const workspaceDir = resolveWorkspaceDir();
+  const serverModules = await loadServerModules();
+  const rows = await measureBooks(collectBookDirs(workspaceDir), serverModules, process.env);
 
   printReport(rows);
 

@@ -193,7 +193,10 @@ export interface AttributionStateResult {
     and are Wave 2's. Step 5 (`drifted`) was DROPPED, not deferred (#2357);
     its slot in the sequence is kept struck so these step numbers stay
     valid. */
-export async function resolveAttributionState(bookDir: string): Promise<AttributionStateResult> {
+export async function resolveAttributionState(
+  bookDir: string,
+  opts?: { collectNarratorSpoken?: boolean },
+): Promise<AttributionStateResult> {
   const inputs = await loadMeasurementInputs(bookDir);
 
   // Step 2: cache corrupt (loadAnalysisCache threw INSIDE the load, not at
@@ -227,6 +230,7 @@ export async function resolveAttributionState(bookDir: string): Promise<Attribut
     cast: inputs.cast,
     history: inputs.history,
     cacheHasOriginField: inputs.cacheHasOriginField,
+    collectNarratorSpoken: opts?.collectNarratorSpoken,
   } satisfies AttributionMeasurementInput);
 
   // Step 4: castCount > 0 && spokenTotal === 0 && readAnalysisState() === null.
