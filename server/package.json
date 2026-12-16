@@ -7,6 +7,7 @@
     "dev": "node ../scripts/dev-server.mjs",
     "build": "tsc -p .",
     "start": "node --report-exclude-env --report-exclude-network dist/index.js",
+    "fonts:cover": "node dist/cover/font-install-cli.js",
     "typecheck": "tsc --noEmit -p .",
     "pretest": "node ../scripts/preflight-ffmpeg.cjs",
     "audit": "node ../scripts/check-audit.mjs --omit-dev",
