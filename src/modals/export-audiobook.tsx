@@ -581,7 +581,10 @@ export function ExportAudiobookModal({
             </div>
           )}
 
-          <div className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+          <div
+            data-testid="export-footer"
+            className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0"
+          >
             <p className="text-xs text-ink/60">
               {tileHint
                 ? tileHint.footerNote
