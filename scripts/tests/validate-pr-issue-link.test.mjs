@@ -117,7 +117,7 @@ test('CLI: a dependabot[bot]-authored PR with no Closes/Refs still passes the ch
       `expected exit 0, got ${result.status}\nstderr: ${result.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -143,7 +143,7 @@ test('CLI: a human-authored PR with no Closes/Refs still fails the check', () =>
       `expected exit 1, got ${result.status}\nstderr: ${result.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -164,6 +164,6 @@ test('CLI: a human-authored PR with a Closes link still passes', () => {
       `expected exit 0, got ${result.status}\nstderr: ${result.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

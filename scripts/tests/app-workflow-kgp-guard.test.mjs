@@ -100,7 +100,7 @@ function runGuard(script, props) {
     writeFileSync(join(dir, 'android', 'gradle.properties'), props);
     return spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', windowsHide: true });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

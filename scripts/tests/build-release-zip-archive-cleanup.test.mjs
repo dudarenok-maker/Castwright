@@ -124,7 +124,7 @@ test('writeReleaseZip aborts the archiver and removes the partial zip on a mid-a
     assert.equal(fake.aborted, true, 'archive.abort() must be called on a mid-archive error');
     assert.equal(existsSync(outPath), false, 'a failed build must not leave a partial zip at outPath');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -156,7 +156,7 @@ test('writeReleaseZip treats a non-ENOENT archive warning the same as an error (
     assert.equal(fake.aborted, true, 'a non-ENOENT warning must also abort the archiver');
     assert.equal(existsSync(outPath), false, 'a failed build must not leave a partial zip at outPath');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -183,6 +183,6 @@ test('writeReleaseZip ignores an ENOENT warning (no abort, resolves normally)', 
 
     assert.equal(fake.aborted, false, 'an ENOENT warning must not abort the archiver');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

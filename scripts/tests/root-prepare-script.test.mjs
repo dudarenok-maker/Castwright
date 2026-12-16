@@ -31,6 +31,6 @@ test('the prepare script exits 0 when husky is not on PATH (cmd.exe and sh)', ()
     });
     assert.equal(res.status, 0, res.stderr);
   } finally {
-    rmSync(emptyDir, { recursive: true, force: true });
+    rmSync(emptyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

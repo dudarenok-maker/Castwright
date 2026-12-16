@@ -114,7 +114,7 @@ function worksWhenRelocated(pythonExe) {
   } catch {
     return false;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -225,7 +225,7 @@ function probeLinkSupport() {
       `passing): ${err.message}`,
     ].join('\n');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -282,7 +282,7 @@ function makeFakeVenv(root, pytestSource) {
 
 function cleanup(...dirs) {
   for (const dir of dirs) {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -414,7 +414,7 @@ test('run-sidecar-tests.mjs (real CLI): invoked through a symlink/junction still
     assert.match(out.stderr, /ERROR: sidecar pytest -- venv not found/);
   } finally {
     removeLink(linkDir);
-    rmSync(linkContainer, { recursive: true, force: true });
+    rmSync(linkContainer, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     cleanup(root);
   }
 });
@@ -436,7 +436,7 @@ test('run-sidecar-tests.mjs (real CLI): invoked through a symlink/junction with 
     assert.match(out.stderr, /ERROR: sidecar pytest -- venv not found/);
   } finally {
     removeLink(linkDir);
-    rmSync(linkContainer, { recursive: true, force: true });
+    rmSync(linkContainer, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     cleanup(root);
   }
 });

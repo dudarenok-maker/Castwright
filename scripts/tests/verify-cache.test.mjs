@@ -1816,7 +1816,7 @@ test('makeStatHashMemo: an unchanged file is hashed once across repeated lookups
     for (let i = 0; i < 17; i++) assert.equal(hashOf('f.txt'), first);
     assert.equal(hashes, 1, '18 lookups of an unchanged file must read it once');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1851,7 +1851,7 @@ test('makeStatHashMemo: size, mtime, or existence changes force a re-hash; missi
     rmSync(p);
     assert.equal(hashOf('f.txt'), '__missing__', 'a deleted file is seen');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

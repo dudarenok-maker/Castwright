@@ -218,7 +218,7 @@ test('waitForOwnServer: maxPorts=1 resolves on ANY listener, even a foreign one 
 // A real run dir for real owner markers.
 function makeRunDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'start-app-prod-owner-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return dir;
 }
 

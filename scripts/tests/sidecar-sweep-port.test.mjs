@@ -35,7 +35,7 @@ function withTempRunDir(fn) {
   try {
     return fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -46,7 +46,7 @@ function withTempServerEnv(contents, fn) {
     if (contents !== null) writeFileSync(envPath, contents);
     return fn(envPath);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -392,7 +392,7 @@ function withTempServerEnvBytes(bytes, fn) {
     writeFileSync(envPath, bytes);
     return fn(envPath);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

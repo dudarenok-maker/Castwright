@@ -88,7 +88,7 @@ test('iterMp3s yields every *.mp3 (incl. .previous.mp3) and ignores sidecars + t
     assert.ok(!yielded.some((p) => p.includes('.json')), 'sidecars must not be yielded');
     assert.ok(!yielded.some((p) => p.includes('.tmp-')), 'temp droppings must not be yielded');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -97,6 +97,6 @@ test('iterMp3s returns nothing when the books root does not exist', () => {
   try {
     assert.deepEqual(Array.from(iterMp3s(join(tmp, 'books'))), []);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

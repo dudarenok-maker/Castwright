@@ -830,7 +830,7 @@ test('server/src scan detects a planted hand-rolled guard in a server/src-shaped
     );
     assert.deepEqual(usingHelper, [], 'the migrated sibling should not be flagged at all');
   } finally {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

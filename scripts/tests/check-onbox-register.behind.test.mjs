@@ -59,7 +59,7 @@ function withRepo(mainBodies, laneBody, fn) {
     }
     return fn(repo, provGit(repo, 'rev-parse', 'main'));
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -315,7 +315,7 @@ function withViews(commits, fn) {
     });
     return fn(repo, provGit(repo, 'rev-parse', 'main'));
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -472,7 +472,7 @@ test('#4105 pass 2 (M7): a --no-ff merge — a body only the merged lane\'s own 
     const [advisory] = rowCheck({ repo, head, published: 'MERGE RESULT', current: 'v4' });
     assert.ok(advisory.startsWith(BEHIND_MAIN_ADVISORY_PREFIX), advisory);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -627,6 +627,6 @@ test('#4105 pass 3 Q8: a shallow clone with no merge base fails closed, and the 
     assert.equal(errors.length, 1, JSON.stringify(errors));
     assert.match(errors[0], /fetch full history first \(the clone may be shallow/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

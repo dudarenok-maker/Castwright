@@ -249,6 +249,6 @@ test('(l) a non-ASCII basename is listed unquoted and still collides', () => {
     assert.equal(problems[0].kind, 'duplicate');
     assert.equal(problems[0].key, '296');
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -104,7 +104,7 @@ test('CLI: a temp git repo with one bad file exits non-zero and names it', () =>
     assert.match(r.stdout, /offset 1/);
     assert.doesNotMatch(r.stdout, /server\/ok\.ts/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -115,7 +115,7 @@ test('CLI: a clean temp git repo exits 0', () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /check-utf8: OK — 1 tracked text files/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -130,7 +130,7 @@ test('scanTrackedTextFiles: extension-skipped files are counted as skipped, not 
     assert.equal(r.skipped, 1);
     assert.deepEqual(r.offenders, []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -144,6 +144,6 @@ test('CLI: the OK line counts only decoded files and prints the skipped count', 
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /check-utf8: OK — 1 tracked text files are valid UTF-8 \(1 skipped by extension\)/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

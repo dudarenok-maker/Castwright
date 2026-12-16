@@ -43,7 +43,7 @@ test('dead PID -> lock deleted', { skip: winOnly }, () => {
     assert.equal(clearStaleViteLock(root), 1);
     assert.equal(existsSync(p), false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -57,7 +57,7 @@ test('live node PID -> lock kept', { skip: winOnly }, async () => {
     assert.equal(existsSync(p), true);
   } finally {
     child.kill();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -72,7 +72,7 @@ test('live non-node PID -> lock deleted', { skip: winOnly }, async () => {
     assert.equal(existsSync(p), false);
   } finally {
     child.kill();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -83,7 +83,7 @@ test('absent lock dir -> no-op', () => {
     // directory is read on Linux/macOS.
     assert.equal(clearStaleViteLock(root, undefined, 'win32'), 0);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -98,7 +98,7 @@ test('malformed or pid-less file -> kept (vite itself skips it; may be mid-write
     assert.equal(existsSync(bad), true);
     assert.equal(existsSync(nopid), true);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -112,7 +112,7 @@ test('unanswerable process lookup -> kept, never deleted on a guess', () => {
     );
     assert.equal(existsSync(p), true);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -129,7 +129,7 @@ test('CLI entry point deletes a dead-PID lock in the given root', { skip: winOnl
     assert.equal(r.status, 0);
     assert.equal(existsSync(p), false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -151,7 +151,7 @@ test('non-win32 platform -> no-op: a lock is never deleted (P3-1: ps names a liv
     );
     assert.equal(existsSync(p), false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -167,7 +167,7 @@ test('CLI entry point with no lock directory (fresh checkout) -> exit 0, silent'
     assert.equal(r.stdout, '');
     assert.equal(r.stderr, '');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 // P2-3: the call sites. Deleting the invocation from any launcher brings the

@@ -795,7 +795,7 @@ test('the CLI echoes an honoured marker in docs/release-notes-next.md on stdout'
     assert.match(out.stdout, /^\[allow\] docs\/release-notes-next\.md honoured 1 literal\(s\): "CAFÉ™"$/m);
     assert.match(out.stdout, /OK — RELEASE_NOTES\.md leads with 1\.0\.0/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -860,7 +860,7 @@ test('the CLI fails on an unresolved conflict marker in RELEASE_NOTES.md, naming
     assert.match(out.stderr, /RELEASE_NOTES\.md contains 2 unresolved git conflict marker/);
     assert.match(out.stderr, /line\(s\) 4, 8/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -876,7 +876,7 @@ test('the CLI fails on an unresolved conflict marker in docs/release-notes-next.
     assert.equal(out.status, 1);
     assert.match(out.stderr, /docs\/release-notes-next\.md contains 2 unresolved git conflict marker/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -907,7 +907,7 @@ test('the CLI echoes an honoured marker even on a run that still fails overall',
     assert.match(out.stdout, /^\[allow\] docs\/release-notes-next\.md honoured 1 literal\(s\): "CAFÉ™"$/m);
     assert.match(out.stderr, /1 double-UTF-8-encoded mojibake span/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -919,7 +919,7 @@ test('the CLI passes on a clean RELEASE_NOTES.md with no conflict markers', () =
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /OK — RELEASE_NOTES\.md leads with 1\.0\.0/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -945,7 +945,7 @@ test('an armed marker is still echoed even when a conflict marker is what fails 
     assert.match(out.stderr, /docs\/release-notes-next\.md contains 2 unresolved git conflict marker/);
     assert.match(out.stdout, /^\[allow\] docs\/release-notes-next\.md honoured 1 literal\(s\): "CAFÉ™"$/m);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1009,7 +1009,7 @@ test('the CLI fails on a real BOM-prefixed docs/release-notes-next.md, naming th
     assert.match(out.stderr, /docs\/release-notes-next\.md begins with a UTF-8 byte-order mark/);
     assert.match(out.stderr, /EF BB BF/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1026,7 +1026,7 @@ test('the CLI fails on a real BOM-prefixed RELEASE_NOTES.md, naming the file', (
     assert.equal(out.status, 1);
     assert.match(out.stderr, /RELEASE_NOTES\.md begins with a UTF-8 byte-order mark/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1046,7 +1046,7 @@ test('the CLI passes on clean, BOM-free RELEASE_NOTES.md and docs/release-notes-
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /OK — RELEASE_NOTES\.md leads with 1\.0\.0/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1117,7 +1117,7 @@ test('the CLI fails on an oversize docs/release-notes-next.md, naming the file a
     assert.match(out.stderr, /docs\/release-notes-next\.md is 125011 UTF-16 characters/);
     assert.match(out.stderr, /125000-character limit/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1132,7 +1132,7 @@ test('the CLI does NOT apply the size limit to RELEASE_NOTES.md (in-app notes)',
     const out = runGate(dir, ['v1.0.0']);
     assert.equal(out.status, 0, out.stderr);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1148,7 +1148,7 @@ test('the CLI refuses a multi-byte docs/release-notes-next.md whose bytes exceed
     assert.equal(out.status, 1);
     assert.match(out.stderr, /UTF-8 bytes/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1163,6 +1163,6 @@ test('the CLI passes a multi-byte docs/release-notes-next.md whose bytes are wit
     const out = runGate(dir, ['v1.0.0']);
     assert.equal(out.status, 0, out.stderr);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -109,7 +109,7 @@ test('would-refuse: pointer goes back, the previous release is relaunched, the r
       assert.match(text, /Install Node v24\.16\.0 or newer/);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -123,7 +123,7 @@ test('passes: the pointer stays on the new release, it launches, no error is rec
     assert.equal(launched[0].pointer, '1.16.0');
     assert.equal(existsSync(join(root, '.upgrade-staging', 'state.json')), false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -134,7 +134,7 @@ test('an affected Node off Windows is not held back', async () => {
     assert.equal(result.action, 'proceed');
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.16.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -152,7 +152,7 @@ test('the guard check itself failing fails safe to the previous release', async 
     assert.equal(launched[0].pointer, '1.15.0');
     assert.match(readState(root).error, /could not check that your Node can run the new release/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -164,7 +164,7 @@ test('with no previous release to fall back to it still launches, never leaving 
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.16.0');
     assert.equal(launched.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -174,7 +174,7 @@ test('the previous release is the highest OTHER release below the new one, numer
     await drive(root, { version: AFFECTED });
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.15.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -190,7 +190,7 @@ test('a held-back release left on disk is never the rollback target of the next 
     assert.equal(launched[0].pointer, '1.15.0');
     assert.match(readState(root).error, /still running v1\.15\.0/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -205,7 +205,7 @@ test('a partial release dir from a failed apply is skipped as a rollback target 
     assert.equal(result.to, '1.15.0');
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.15.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -220,7 +220,7 @@ test('no runnable release below: no-fallback, the pointer and the state file are
     assert.equal(existsSync(join(root, '.upgrade-staging', 'state.json')), false, 'never claims a release that will not run is running');
     assert.equal(launched.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -234,7 +234,7 @@ test('an unwritable state file still relaunches, with the rollback in place (P4-
     assert.equal(launched[0].pointer, '1.15.0');
     assert.match(out.join(''), /could not record/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -247,7 +247,7 @@ test('a pointer write failure still relaunches whatever the pointer names (P4-2)
     assert.equal(launched[0].pointer, '1.16.0');
     assert.match(out.join(''), /could not switch/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -265,7 +265,7 @@ test('runRestart spawns the launcher even if the guard itself throws (P4-2)', as
     assert.equal(called, 1, 'the injected guard ran');
     assert.equal(launched.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -291,7 +291,7 @@ test('off Windows a failing check is not a hold-back and never loads the lists (
     assert.equal(result.action, 'proceed');
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.16.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -312,7 +312,7 @@ test('a failed check stores a fixed path-free sentence, the raw message only goe
     }
     assert.match(out.join(''), /someone/, 'the raw detail is still logged');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -331,7 +331,7 @@ test('a read-only .current-version is still switched back (P5-1)', async () => {
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.15.0');
     assert.equal(launched[0].pointer, '1.15.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -339,15 +339,15 @@ test('a release whose npm ci never finished is skipped as a rollback target (P5-
   const root = fakeInstall('1.16.1', ['v1.14.0']);
   fakeRelease(root, 'v1.16.1', GUARD_RANGES);
   fakeRelease(root, 'v1.15.0');
-  rmSync(join(root, 'releases', 'v1.15.0', 'server', 'node_modules'), { recursive: true }); // root installed, server/ not
+  rmSync(join(root, 'releases', 'v1.15.0', 'server', 'node_modules'), { recursive: true, maxRetries: 5, retryDelay: 100 }); // root installed, server/ not
   fakeRelease(root, 'v1.15.5');
-  rmSync(join(root, 'releases', 'v1.15.5', 'node_modules'), { recursive: true }); // nothing installed
+  rmSync(join(root, 'releases', 'v1.15.5', 'node_modules'), { recursive: true, maxRetries: 5, retryDelay: 100 }); // nothing installed
   try {
     const { result } = await drive(root, { version: AFFECTED });
     assert.equal(result.to, '1.14.0');
     assert.equal(readFileSync(join(root, '.current-version'), 'utf8'), '1.14.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -360,7 +360,7 @@ test('a release with an unreadable package.json is skipped (P5-3)', async () => 
     const { result } = await drive(root, { version: AFFECTED });
     assert.equal(result.to, '1.14.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -372,7 +372,7 @@ test('a release whose crash-range list is not an array is skipped (P5-3)', async
     const { result } = await drive(root, { version: AFFECTED });
     assert.equal(result.to, '1.14.0');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -392,8 +392,8 @@ test('failure lines are appended to upgrade-restart.log in APP_LOG_DIR as well a
     assert.match(out.join(''), /boom/, 'stderr still gets it');
     assert.equal(launched.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(logDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -404,7 +404,7 @@ test('the guard log lines (failed pointer write) reach the file too, default <in
     await drive(root, { version: AFFECTED });
     assert.match(readFileSync(join(root, 'logs', UPGRADE_RESTART_LOG), 'utf8'), /could not switch back to v1\.15\.0/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -420,6 +420,6 @@ test('an unwritable log never stops the relaunch (P5-4)', async () => {
     });
     assert.equal(launched.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

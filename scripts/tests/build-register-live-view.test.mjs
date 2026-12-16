@@ -583,7 +583,7 @@ test('main() writes LF even when the tracked file is CRLF, and --check passes af
     const checkExit = main('register.md', 'live-view.html', { repoRoot: dir, check: true });
     assert.equal(checkExit, 0);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -614,7 +614,7 @@ test('main() reports a clean exit-1 with the new error, not an uncaught crash, f
     assert.equal(exit, 1);
     assert.match(errors.join('\n'), /Blocked row "an id-less blocked row" has no BLK ID/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -641,7 +641,7 @@ test('--check fails when a committed shell still carries the placeholder class, 
     const exit = main('register.md', 'live-view.html', { repoRoot: dir, check: true });
     assert.equal(exit, 1);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -951,7 +951,7 @@ test('a new BLK102 row with no shell gets a placeholder shell numbered BLK102, w
     assert.equal(exit, 1);
     assert.match(errors.join('\n'), /body-placeholder/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1003,7 +1003,7 @@ test('write mode names every row it left as a placeholder shell on stderr and ex
     assert.doesNotMatch(errors.join('\n'), /BLK101/);
     assert.match(readFileSync(join(dir, 'live-view.html'), 'utf8'), /class="body-placeholder"/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1027,7 +1027,7 @@ function placeholderRun(extraMd, replaceHtml = (h) => h) {
     writeFileSync(join(dir, 'live-view.html'), replaceHtml(buildLiveViewFixture()));
     return runWriteMode(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -1101,7 +1101,7 @@ test('a hand-authored block pasted into the wrong section is refused with nothin
     assert.equal(readFileSync(join(dir, 'live-view.html'), 'utf8'), html);
     assert.match(readFileSync(join(dir, 'live-view.html'), 'utf8'), /HAND-AUTHORED-SENTINEL/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1122,7 +1122,7 @@ function writeModeRun(md, html) {
     const result = runWriteMode(dir);
     return { ...result, onDisk: readFileSync(join(dir, 'live-view.html'), 'utf8'), html };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
