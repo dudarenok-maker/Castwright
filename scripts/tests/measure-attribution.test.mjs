@@ -7,6 +7,7 @@ import {
   worstChapter,
   formatShare,
   formatStateCell,
+  rowsMissingNarratorSpoken,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -158,6 +159,18 @@ const DEFAULT_ROW_KEYS = [
 test('buildRow without narratorSpoken keeps exactly the default report keys', () => {
   const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement: fakeMeasurement() }, 0.3);
   assert.deepEqual(Object.keys(row), DEFAULT_ROW_KEYS);
+});
+
+test('rowsMissingNarratorSpoken: flags measured rows without the listing, ignores unmeasured ones', () => {
+  const measured = (label, extra) =>
+    buildRow(label, { state: 'ok', reason: 'healthy', measurement: fakeMeasurement(extra) }, 0.3);
+  const unmeasured = buildRow('U', { state: 'unmeasurable', reason: 'unsupported language', measurement: null }, null);
+  const rows = [measured('has', { narratorSpoken: [] }), measured('stale'), unmeasured];
+  assert.deepEqual(
+    rowsMissingNarratorSpoken(rows).map((r) => r.title),
+    ['stale'],
+  );
+  assert.deepEqual(rowsMissingNarratorSpoken([rows[0], unmeasured]), []);
 });
 
 test('buildRow carries narratorSpoken through unchanged when the measurement has it', () => {

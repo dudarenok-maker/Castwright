@@ -125,6 +125,15 @@ export function buildRow(label, stateResult, share) {
   };
 }
 
+/** Rows that were measured (a non-null `language` means the server produced a
+    measurement, which only happens for a supported language) yet came back
+    without `narratorSpoken` — what a `LIST_NARRATOR_SPOKEN=1` run sees when
+    `server/dist` predates the option. Unmeasured rows legitimately lack the
+    field and are not returned. */
+export function rowsMissingNarratorSpoken(rows) {
+  return rows.filter((r) => r.language !== null && r.narratorSpoken === undefined);
+}
+
 /** Sorted by share descending — a `null` share (nothing to divide) sorts
     LAST, never first and never coerced to 0 (which would misplace a
     wholly-orphaned book among the healthiest rather than the least
@@ -292,6 +301,14 @@ async function main() {
     }
     const share = stateResult.measurement ? attributionShare(stateResult.measurement) : null;
     rows.push(buildRow(label, stateResult, share));
+  }
+
+  if (collectNarratorSpoken && rowsMissingNarratorSpoken(rows).length > 0) {
+    throw new Error(
+      `LIST_NARRATOR_SPOKEN=1 was set but ${rowsMissingNarratorSpoken(rows).length} measured book(s) came back ` +
+        `without narratorSpoken: server/dist predates the option. ` +
+        `Run "cd server && npm run build" (or the root "npm run build") first, then re-run this script.`,
+    );
   }
 
   printReport(rows);
