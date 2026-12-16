@@ -9,8 +9,8 @@ import { waitForRouteReady } from './helpers';
 
 const FAILED_MODEL = 'basee';
 
-function seedConfiguredModel(page: Page): Promise<void> {
-  return page.addInitScript((model) => {
+async function seedConfiguredModel(page: Page): Promise<void> {
+  await page.addInitScript((model) => {
     (window as unknown as Record<string, unknown>).__SEED_CONFIG_VALUES__ = {
       'qa.asr.model': {
         key: 'qa.asr.model',
@@ -23,8 +23,8 @@ function seedConfiguredModel(page: Page): Promise<void> {
   }, FAILED_MODEL);
 }
 
-function seedLoadFailure(page: Page): Promise<void> {
-  return page.addInitScript((model) => {
+async function seedLoadFailure(page: Page): Promise<void> {
+  await page.addInitScript((model) => {
     (window as unknown as Record<string, unknown>).__SEED_SIDECAR_HEALTH__ = {
       asrLoadFailedModel: model,
       /* Mock mode keeps Kokoro resident; see removeTtsPills(). */
