@@ -764,7 +764,7 @@ Design rationale:
   rather than reading as a disk fault; write EBUSY / ENOSPC / EPERM embed the
   absolute path too; ENOSPC / EACCES / EROFS get a sentence that does not promise
   a retry) and is what the whole-request handlers in `book-state`,
-  `chapters-restructure`, `cover`, `voice-library`, `voices`, `import`,
+  `chapters-restructure`, `cover`, `voice-library`, `voices`, `import`, `import-cover`,
   `samples`, `qwen-voice`, `single-design`, `cast-decline-voice-link`,
   `cast-merge` and `cast-merge-suggestions` (its dismiss and accept) and
   `voice-match` (and `voice-style`'s single generate and the per-item reason in
@@ -784,7 +784,7 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and sixty-five call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
+  one hundred and seventy-two call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
   `chapters-restructure` ×6, `cast-design` ×7
   (both arms of its defensive outer plus the job's two terminal `error` events
   and its per-item failure reason, plus the persona fallback's per-item reason and the
@@ -799,7 +799,7 @@ Design rationale:
   failure and the save-findings failure, which composes with `itemFailureReason`),
   `analysis` ×2,
   `revisions` ×2 (the single-book and bulk polls), `qa-report` ×2 (the GET
-  and `resume-scoring`), `import` ×2, `exports-portable`, `samples`, `upgrade` ×2 (the stage route's catch, #4236; the apply IIFE's catch, #4322), `upgrade/apply.ts` (the apply-failure `errorLan` twin, #4322), `series-cast`, `series-roster`,
+  and `resume-scoring`), `import` ×2, `import-cover` ×7 (the four staging cover routes, #4013), `exports-portable`, `samples`, `upgrade` ×2 (the stage route's catch, #4236; the apply IIFE's catch, #4322), `upgrade/apply.ts` (the apply-failure `errorLan` twin, #4322), `series-cast`, `series-roster`,
   `series-memory`, `library-sync-manifest`, `manuscripts`, `models-inventory` (the
   weight-dir removal's 500; an `ollama:` id's `execFile` message carries `ollama rm`'s stderr, so it is
   path-scrubbed line by line with `scrubChildOutput` (#3702); a spawn error is not a disk fault), `annotate-emotion` and `instruct-annotation` (their

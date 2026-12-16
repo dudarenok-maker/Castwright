@@ -44,6 +44,7 @@ import {
   encodeUploadedCover,
   patchStateFraming,
   patchStateLocalCover,
+  uploadErrorStatus,
   validateUpload,
   type UploadMimeType,
 } from '../cover/upload.js';
@@ -190,7 +191,7 @@ coverRouter.post(
            stable code. */
         if (err instanceof multer.MulterError) {
           if (err.code === 'LIMIT_FILE_SIZE') {
-            return res.status(413).json({
+            return res.status(uploadErrorStatus(err)).json({
               error: `Cover must be under ${MAX_UPLOAD_BYTES} bytes.`,
               kind: 'oversize',
             });
@@ -223,7 +224,7 @@ coverRouter.post(
         sniffedMime = validateUpload(file?.buffer, file?.mimetype);
       } catch (e) {
         if (e instanceof UploadError) {
-          const status = e.kind === 'oversize' ? 413 : e.kind === 'invalid_mime' ? 415 : 400;
+          const status = uploadErrorStatus(e);
           return res.status(status).json({ error: e.message, kind: e.kind });
         }
         throw e;

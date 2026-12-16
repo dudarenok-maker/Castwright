@@ -578,6 +578,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/import/{tempId}/cover/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List cover candidates for a staged import
+         * @description The staged EPUB's own cover first (`id: embedded`), then the
+         *     OpenLibrary, Apple Books and Google Books matches for `title` and
+         *     `author`. The matches are remembered on the staging entry, which is the
+         *     only place a preview URL comes from. An empty `title` searches nothing.
+         */
+        get: operations["getStagedCoverCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/preview/{choiceKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The image bytes of one staged cover choice */
+        get: operations["getStagedCoverPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/designed-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render the designed cover for the details as typed */
+        get: operations["getStagedDesignedCoverPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stage a local cover image (JPEG/PNG) for a book not yet confirmed */
+        post: operations["uploadStagedCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books": {
         parameters: {
             query?: never;
@@ -4897,8 +4971,8 @@ export interface components {
              */
             source: "openlibrary" | "apple" | "google" | "epub";
             /**
-             * Format: uri
-             * @description Direct cover image URL for this source.
+             * Format: uri-reference
+             * @description Direct cover image URL for this source; a same-origin path for `epub`.
              */
             coverUrl: string;
             /** @description Optional display string — `<publisher> · <year>` (best-effort). */
@@ -8188,7 +8262,21 @@ export interface components {
             updatedAt: number;
         };
     };
-    responses: never;
+    responses: {
+        /** @description The `tempId` is unknown, expired or already consumed */
+        StagingExpired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: string;
+                    /** @enum {string} */
+                    code: "staging_expired";
+                };
+            };
+        };
+    };
     parameters: {
         /**
          * @description #3713 — the `repairEpoch` `GET /api/info` served when the page loaded.
@@ -9071,6 +9159,184 @@ export interface operations {
             };
             /** @description Unsupported manuscript format */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getStagedCoverCandidates: {
+        parameters: {
+            query?: {
+                title?: string;
+                author?: string;
+            };
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Candidate list (may be empty) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        candidates: components["schemas"]["CoverCandidate"][];
+                    };
+                };
+            };
+            410: components["responses"]["StagingExpired"];
+        };
+    };
+    getStagedCoverPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tempId: string;
+                /** @description `embedded`, `upload`, or `candidate:<CoverCandidate.id>`. */
+                choiceKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG bytes, `Cache-Control no-store` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description No such choice: never listed, never uploaded, or no embedded cover */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description The candidate could not be downloaded or decoded */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getStagedDesignedCoverPreview: {
+        parameters: {
+            query?: {
+                title?: string;
+                author?: string;
+                series?: string;
+                seriesPosition?: number;
+                language?: string;
+                /** @description `1` for a standalone book: no series line is drawn. */
+                isStandalone?: "1";
+            };
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG bytes, `Cache-Control no-store` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description No designed cover can be drawn */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "cover_fonts_pending" | "designed_unavailable";
+                        /** @enum {string} */
+                        code: "cover_fonts_pending" | "designed_unavailable";
+                        /**
+                         * @description Present with `cover_fonts_pending`.
+                         * @enum {string}
+                         */
+                        script?: "cjk-sc" | "cjk-jp";
+                    };
+                };
+            };
+        };
+    };
+    uploadStagedCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    image: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Staged; preview it as `upload` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        choiceKey: "upload";
+                    };
+                };
+            };
+            /** @description Missing `image` field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description Upload exceeds 10 MB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is not a PNG or JPEG */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The image could not be decoded and re-encoded to JPEG */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

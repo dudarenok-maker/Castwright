@@ -12,6 +12,15 @@ import { initialChapters } from '../data/chapters';
 import { initialSentences } from '../data/sentences';
 import type { AnalyseResponse } from '../lib/types';
 
+/** Mock for: GET /api/import/:tempId/cover/candidates. The image is added by
+    lib/api.ts: an asset import here would break the Playwright specs that
+    import this file. */
+export const MOCK_STAGED_COVER_CANDIDATES = [
+  { id: 'embedded', source: 'epub' },
+  { id: 'openlibrary:8739161', source: 'openlibrary', edition: 'Aladdin · 2012' },
+  { id: 'apple:1444008227', source: 'apple', edition: '2013' },
+] as const;
+
 /** Mock for: GET /api/manuscripts/:id (sourceText field) — the raw upload. */
 export const SAMPLE_MANUSCRIPT_MD = `# The Northern Star
 

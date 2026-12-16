@@ -93,7 +93,8 @@ import { allKnobDescriptors } from '../../server/src/config/descriptors';
 import { GROUPS as REGISTRY_GROUPS } from '../../server/src/config/registry';
 import { initialCharacters } from '../data/characters';
 import { initialSentences } from '../data/sentences';
-import { ANALYSIS_NORTHERN_STAR } from '../mocks/canned-data';
+import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
+import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
@@ -3006,6 +3007,96 @@ async function realPatchCoverFraming(
     throw new Error(
       `Cover framing save failed (${res.status}): ${(await res.text()) || res.statusText}`,
     );
+}
+
+/* #4013 — the cover choices of a staged import (server/src/routes/import-cover.ts). */
+
+/** The details the designed cover is drawn from, as the confirm screen holds them. */
+export interface StagedDesignedFields {
+  title: string;
+  author: string;
+  series: string;
+  seriesPosition: number | null;
+  isStandalone: boolean;
+  language: string | null;
+}
+
+const stagedCoverBase = (tempId: string) => `/api/import/${encodeURIComponent(tempId)}/cover`;
+
+async function realFindStagedCoverCandidates(
+  tempId: string,
+  query: { title: string; author: string },
+): Promise<{ candidates: CoverCandidate[] }> {
+  const res = await fetch(`${stagedCoverBase(tempId)}/candidates?${new URLSearchParams(query)}`);
+  if (!res.ok)
+    throw new Error(
+      `Cover candidates fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
+  return res.json();
+}
+
+function realStagedCoverPreviewUrl(tempId: string, key: string): string {
+  return `${stagedCoverBase(tempId)}/preview/${encodeURIComponent(key)}`;
+}
+
+function realStagedDesignedPreviewUrl(tempId: string, fields: StagedDesignedFields): string {
+  const query = new URLSearchParams({ title: fields.title, author: fields.author });
+  if (fields.isStandalone) query.set('isStandalone', '1');
+  else {
+    query.set('series', fields.series);
+    if (fields.seriesPosition !== null)
+      query.set('seriesPosition', String(fields.seriesPosition));
+  }
+  if (fields.language) query.set('language', fields.language);
+  return `${stagedCoverBase(tempId)}/designed-preview?${query}`;
+}
+
+async function realUploadStagedCover(
+  tempId: string,
+  file: File,
+): Promise<{ choiceKey: 'upload' }> {
+  const form = new FormData();
+  form.append('image', file, file.name);
+  const res = await fetch(`${stagedCoverBase(tempId)}/upload`, { method: 'POST', body: form });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    const kind: UploadCoverErrorKind =
+      res.status === 415
+        ? 'invalid_mime'
+        : res.status === 413
+          ? 'oversize'
+          : res.status === 502
+            ? 'transcode_failed'
+            : 'unknown';
+    throw new UploadCoverError(kind, body.error ?? `Cover upload failed (${res.status})`);
+  }
+  return res.json();
+}
+
+async function mockFindStagedCoverCandidates(
+  _tempId: string,
+  _query: { title: string; author: string },
+): Promise<{ candidates: CoverCandidate[] }> {
+  await wait(180);
+  return {
+    candidates: MOCK_STAGED_COVER_CANDIDATES.map((c) => ({ ...c, coverUrl: mockStagedCover })),
+  };
+}
+
+function mockStagedCoverPreviewUrl(_tempId: string, _key: string): string {
+  return mockStagedCover;
+}
+
+function mockStagedDesignedPreviewUrl(_tempId: string, _fields: StagedDesignedFields): string {
+  return mockStagedCover;
+}
+
+async function mockUploadStagedCover(
+  _tempId: string,
+  _file: File,
+): Promise<{ choiceKey: 'upload' }> {
+  await wait(120);
+  return { choiceKey: 'upload' };
 }
 
 /* Mock counterparts. The fake candidates span the three real sources
@@ -11419,6 +11510,10 @@ const real = {
   setCover: realSetCover,
   removeCover: realRemoveCover,
   uploadCover: realUploadCover,
+  findStagedCoverCandidates: realFindStagedCoverCandidates,
+  stagedCoverPreviewUrl: realStagedCoverPreviewUrl,
+  stagedDesignedPreviewUrl: realStagedDesignedPreviewUrl,
+  uploadStagedCover: realUploadStagedCover,
   patchCoverFraming: realPatchCoverFraming,
   getAnalysisState: realGetAnalysisState,
   getBookBusy: realGetBookBusy,
@@ -11767,6 +11862,10 @@ const mock = {
   setCover: mockSetCover,
   removeCover: mockRemoveCover,
   uploadCover: mockUploadCover,
+  findStagedCoverCandidates: mockFindStagedCoverCandidates,
+  stagedCoverPreviewUrl: mockStagedCoverPreviewUrl,
+  stagedDesignedPreviewUrl: mockStagedDesignedPreviewUrl,
+  uploadStagedCover: mockUploadStagedCover,
   patchCoverFraming: mockPatchCoverFraming,
   getAnalysisState: mockGetAnalysisState,
   getBookBusy: mockGetBookBusy,

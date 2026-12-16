@@ -816,6 +816,122 @@ paths:
         '415':
           description: Unsupported manuscript format
 
+  /api/import/{tempId}/cover/candidates:
+    get:
+      summary: List cover candidates for a staged import
+      operationId: getStagedCoverCandidates
+      description: |
+        The staged EPUB's own cover first (`id: embedded`), then the
+        OpenLibrary, Apple Books and Google Books matches for `title` and
+        `author`. The matches are remembered on the staging entry, which is the
+        only place a preview URL comes from. An empty `title` searches nothing.
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - { in: query, name: title, schema: { type: string } }
+        - { in: query, name: author, schema: { type: string } }
+      responses:
+        '200':
+          description: Candidate list (may be empty)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidates]
+                properties:
+                  candidates:
+                    type: array
+                    items: { $ref: '#/components/schemas/CoverCandidate' }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+
+  /api/import/{tempId}/cover/preview/{choiceKey}:
+    get:
+      summary: The image bytes of one staged cover choice
+      operationId: getStagedCoverPreview
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - in: path
+          name: choiceKey
+          required: true
+          description: '`embedded`, `upload`, or `candidate:<CoverCandidate.id>`.'
+          schema: { type: string }
+      responses:
+        '200':
+          description: JPEG bytes, `Cache-Control no-store`
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '404': { description: 'No such choice: never listed, never uploaded, or no embedded cover' }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '502': { description: The candidate could not be downloaded or decoded }
+
+  /api/import/{tempId}/cover/designed-preview:
+    get:
+      summary: Render the designed cover for the details as typed
+      operationId: getStagedDesignedCoverPreview
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - { in: query, name: title, schema: { type: string } }
+        - { in: query, name: author, schema: { type: string } }
+        - { in: query, name: series, schema: { type: string } }
+        - { in: query, name: seriesPosition, schema: { type: number } }
+        - { in: query, name: language, schema: { type: string } }
+        - in: query
+          name: isStandalone
+          description: '`1` for a standalone book: no series line is drawn.'
+          schema: { type: string, enum: ['1'] }
+      responses:
+        '200':
+          description: JPEG bytes, `Cache-Control no-store`
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '422':
+          description: No designed cover can be drawn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  code: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  script:
+                    type: string
+                    enum: [cjk-sc, cjk-jp]
+                    description: Present with `cover_fonts_pending`.
+
+  /api/import/{tempId}/cover/upload:
+    post:
+      summary: Stage a local cover image (JPEG/PNG) for a book not yet confirmed
+      operationId: uploadStagedCover
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: Staged; preview it as `upload`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [choiceKey]
+                properties:
+                  choiceKey: { type: string, enum: [upload] }
+        '400': { description: Missing `image` field }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '413': { description: Upload exceeds 10 MB }
+        '415': { description: The upload is not a PNG or JPEG }
+        '502': { description: 'The image could not be decoded and re-encoded to JPEG' }
+
   /api/books:
     post:
       summary: Confirm metadata and write a book into the workspace
@@ -6216,6 +6332,17 @@ paths:
 # Schemas
 # ---------------------------------------------------------------------
 components:
+  responses:
+    StagingExpired:
+      description: The `tempId` is unknown, expired or already consumed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error: { type: string }
+              code: { type: string, enum: [staging_expired] }
   parameters:
     RepairEpoch:
       name: X-Repair-Epoch
@@ -7416,8 +7543,8 @@ components:
           description: Which catalogue this candidate came from. Drives the picker source badge.
         coverUrl:
           type: string
-          format: uri
-          description: Direct cover image URL for this source.
+          format: uri-reference
+          description: Direct cover image URL for this source; a same-origin path for `epub`.
         edition:
           type: string
           description: 'Optional display string — `<publisher> · <year>` (best-effort).'

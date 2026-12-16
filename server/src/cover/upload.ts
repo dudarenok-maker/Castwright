@@ -16,6 +16,7 @@
    - patchStateFraming(bookDir, framing): persists pan + zoom onto the
      existing coverImage record. No-op when no cover is pinned. */
 
+import multer from 'multer';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { reencodeToJpeg } from './reencode.js';
 
@@ -34,6 +35,17 @@ export class UploadError extends Error {
     super(message);
     this.name = 'UploadError';
   }
+}
+
+/** The 4xx status of a refused upload, from either multer's size limit or
+    validateUpload. */
+export function uploadErrorStatus(err: unknown): 400 | 413 | 415 {
+  if (err instanceof multer.MulterError) return err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+  if (err instanceof UploadError) {
+    if (err.kind === 'oversize') return 413;
+    if (err.kind === 'invalid_mime') return 415;
+  }
+  return 400;
 }
 
 export interface CoverFraming {
