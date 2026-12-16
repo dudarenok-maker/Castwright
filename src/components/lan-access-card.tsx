@@ -182,7 +182,7 @@ export function LanAccessCard() {
               <PrimaryButton variant="dark" onClick={authorizeThisBrowser} icon={false}>
                 Authorize this browser
               </PrimaryButton>
-              <p className="mt-1 text-xs text-ink/55">
+              <p className="mt-1 text-xs text-ink/60">
                 Re-links this computer to https://castwright.local. No QR needed.
               </p>
               {selfErr && <p className="mt-2 text-sm text-rose-700">{selfErr}</p>}
@@ -208,7 +208,7 @@ export function LanAccessCard() {
               <li key={d.id} className="py-3 flex items-center justify-between gap-3 text-sm">
                 <span className="text-ink">
                   <span className="font-medium">{d.label}</span>
-                  <span className="text-ink/55"> · added {fmt(d.createdAt)} · last seen {fmt(d.lastSeenAt)} · expires {fmt(d.expiresAt)}</span>
+                  <span className="text-ink/60"> · added {fmt(d.createdAt)} · last seen {fmt(d.lastSeenAt)} · expires {fmt(d.expiresAt)}</span>
                 </span>
                 {isLoopbackHost() && (
                   <button
@@ -227,7 +227,7 @@ export function LanAccessCard() {
             // navigates TO castwright.local and back — useless (an unbreakable loop) for
             // a caller who is already on castwright.local trying to revoke, so it needs
             // this route's own hint, not the 401/lapsed-auth one.
-            <p className="mt-2 text-xs text-ink/45">{revokeLoopbackOnlyHint}</p>
+            <p className="mt-2 text-xs text-ink/60">{revokeLoopbackOnlyHint}</p>
           )}
           <div className="mt-5">
             <LanCertStatus variant="admin" onStatus={onCertStatus} />

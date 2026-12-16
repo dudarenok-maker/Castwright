@@ -184,7 +184,7 @@ export function KokoroInstall({
             <p className="text-sm font-semibold text-ink">
               Kokoro is installed — voice weights not downloaded
             </p>
-            <p className="mt-1 text-xs text-ink/55">
+            <p className="mt-1 text-xs text-ink/60">
               The Kokoro package is ready; fetch its ~330 MB voice weights to start generating audio.
             </p>
           </div>
@@ -203,7 +203,7 @@ export function KokoroInstall({
       >
         <div>
           <p className="text-sm font-semibold text-ink">Kokoro is not installed</p>
-          <p className="mt-1 text-xs text-ink/55">
+          <p className="mt-1 text-xs text-ink/60">
             Kokoro is the default voice engine — 28 expressive English voices, fast CPU inference,
             and a compact ~330 MB footprint. Install it once and every book benefits immediately.
             Qwen (voice design) and Coqui (zero-shot cloning) are separate optional engines.

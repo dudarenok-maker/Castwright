@@ -7,7 +7,7 @@
 import type { ModelControlState } from './ModelControlPill';
 
 const TONE: Record<'idle' | 'ready' | 'unreachable', { pill: string; dot: string }> = {
-  idle: { pill: 'bg-white/70 text-ink/55 border border-ink/10', dot: 'bg-ink/30' },
+  idle: { pill: 'bg-white/70 text-ink/60 border border-ink/10', dot: 'bg-ink/30' },
   ready: { pill: 'bg-emerald-50 text-emerald-700 border border-emerald-200', dot: 'bg-emerald-500' },
   unreachable: { pill: 'bg-rose-50 text-rose-700 border border-rose-200', dot: 'bg-rose-500' },
 };

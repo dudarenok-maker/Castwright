@@ -35,7 +35,7 @@ export function FormCard({
   return (
     <section className="rounded-2xl border border-ink/10 bg-white p-6 shadow-card">
       <h2 className="text-base font-semibold text-ink">{title}</h2>
-      {hint && <p className="mt-1 text-xs text-ink/55">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-ink/60">{hint}</p>}
       <div className="mt-4 space-y-4">{children}</div>
     </section>
   );
@@ -53,7 +53,7 @@ export function FieldRow({
   return (
     <label className="block">
       <span className="block text-sm font-medium text-ink">{label}</span>
-      {sublabel && <span className="block text-xs text-ink/55 mt-0.5">{sublabel}</span>}
+      {sublabel && <span className="block text-xs text-ink/60 mt-0.5">{sublabel}</span>}
       <div className="mt-2">{children}</div>
     </label>
   );
@@ -73,7 +73,7 @@ export function ReadOnlyRow({
   return (
     <div className="block">
       <span className="block text-sm font-medium text-ink">{label}</span>
-      {sublabel && <span className="block text-xs text-ink/55 mt-0.5">{sublabel}</span>}
+      {sublabel && <span className="block text-xs text-ink/60 mt-0.5">{sublabel}</span>}
       <div className="mt-2">
         {children ?? (
           <div className="w-full px-3 py-2 rounded-xl border border-ink/10 bg-ink/3 text-sm text-ink/70 font-mono break-all">
@@ -154,7 +154,7 @@ export function GeminiKeyField({
   return (
     <div className="block">
       <span className="block text-sm font-medium text-ink">Gemini API key</span>
-      <span className="block text-xs text-ink/55 mt-0.5">
+      <span className="block text-xs text-ink/60 mt-0.5">
         Stored plaintext in server/user-settings.json (gitignored). The env-var GEMINI_API_KEY still
         wins when present (CI / power-user override).
       </span>
