@@ -171,8 +171,8 @@ const withVariants = (variants: Record<string, unknown>, extra: Record<string, u
 });
 
 function seed(oneRow: Record<string, unknown>) {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
   writeBook('Book One', [oneRow]);
   writeBook('Book Two', [{ ...legacy }]);
@@ -219,7 +219,7 @@ beforeEach(() => {
   renameSeen.fn = null;
 });
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('series mint: the re-key leaves foreign and already-keyed slots alone (#4037)', () => {
@@ -597,8 +597,8 @@ describe('series mint: a failed cast write (#4062)', () => {
 
 describe('book-scoped mint: a failed cast write (#4037)', () => {
   it('removes the copies and stamps nothing', async () => {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(qwenDir(), { recursive: true });
     writeBook('Solo', [withVariants({ angry: { name: 'qwen-v_wren__angry' } })], { standalone: true });
     plantBase();
@@ -804,8 +804,8 @@ describe('a variant recorded after the mint re-keyed the rows follows the mint (
   });
 
   it('a standalone book follows its own mint too', async () => {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(qwenDir(), { recursive: true });
     writeBook('Solo', [withVariants({})], { standalone: true });
     plantBase();

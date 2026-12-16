@@ -16,7 +16,7 @@ const WORKSPACE = vi.hoisted(() => {
   process.env.WORKSPACE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audiobook-4031-ws-'));
   return process.env.WORKSPACE_DIR;
 });
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 import {
   BODY,
@@ -2303,7 +2303,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
       for (const b of books) expect(linesById(b.bookDir).narrator ?? 0, `narrator lines (${kind})`).toBe(editLinesOrEmpty(b).narrator ?? 0);
     } finally {
       for (const b of books.splice(0)) await cleanupBook(b);
-      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true });
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2911,7 +2911,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       for (const b of books) expect(linesById(b.bookDir).narrator ?? 0, `narrator lines (${kind})`).toBe(editLinesOrEmpty(b).narrator ?? 0);
     } finally {
       for (const b of books.splice(0)) await cleanupBook(b);
-      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true });
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
   const siblings: string[] = [];

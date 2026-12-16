@@ -34,7 +34,7 @@ beforeEach(() => {
   repoRoot = mkdtempSync(join(tmpdir(), 'mi-'));
 });
 afterEach(() => {
-  rmSync(repoRoot, { recursive: true, force: true });
+  rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('kokoroIntegrity', () => {

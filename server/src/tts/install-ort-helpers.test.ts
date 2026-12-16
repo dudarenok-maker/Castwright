@@ -163,7 +163,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     try {
       expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     expect(installs).toBe(3); // the repair really ran
     expect(calls[calls.length - 1]).toEqual(ortRepairSteps(plan, 2)[0]);
@@ -196,7 +196,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
       expect(seen[seen.length - 1]).toBe(0);
       expect(markers()).toBe(0);
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -207,7 +207,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     try {
       expect(runOrtSwapSteps('python', venv, plan, (_p: string, a: string[]) => (calls.push(a), { status: 3 }))).toBe(3);
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     expect(calls).toHaveLength(1);
   });
@@ -218,7 +218,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     try {
       expect(runOrtSwapSteps('python', venv, plan, () => ({ status: 0 }))).toBe(0);
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

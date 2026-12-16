@@ -279,7 +279,7 @@ describeIfFfmpeg('buildMp3Zip', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('packs the non-excluded chapters in order with 2-digit prefixes', async () => {
@@ -464,7 +464,7 @@ describeIfFfmpeg('buildMp3Zip', () => {
       ).rejects.toThrow(/ENOENT/);
     } finally {
       process.off('uncaughtException', onUncaught);
-      rmSync(raceRoot, { recursive: true, force: true });
+      rmSync(raceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     // The real assertion: nothing escaped as a raw uncaught exception. If
     // this is non-null, the read-stream error crashed the process instead
@@ -637,7 +637,7 @@ describeIfFfmpeg('buildMp3Zip — cancel stops the source reads', () => {
   }, 60_000);
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('opens no later chapter and reads nothing after the promise settles', async () => {
@@ -754,7 +754,7 @@ describe('createZipWritePipeline', () => {
         zip.emit('error', new Error('file data stream has unexpected number of bytes')),
       ).not.toThrow();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -788,7 +788,7 @@ describe('createZipWritePipeline', () => {
         expect((e as Error).message).toBe('boom');
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -827,7 +827,7 @@ describe('createZipWritePipeline', () => {
       expect(lastWriteStream!.closed).toBe(true);
       expect(existsSync(outPath)).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -925,7 +925,7 @@ describe('createZipWritePipeline', () => {
       await expect(pipeline.donePromise).rejects.toBe(injected);
       expect(lastWriteStream!.destroyed).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -950,7 +950,7 @@ describe('createZipWritePipeline', () => {
         expect(existsSync(outPath)).toBe(false);
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

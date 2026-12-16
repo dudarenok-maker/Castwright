@@ -35,7 +35,7 @@ describe('workspace folder precedence (#2347)', () => {
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     restore('USER_SETTINGS_FILE', originalUserSettingsFile);
     restore('WORKSPACE_DIR', originalWorkspaceDir);
   });

@@ -38,7 +38,7 @@ describe('file collectors', () => {
   });
 
   afterAll(() => {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('collectSourceFiles keeps non-test .ts files and walks nested directories', () => {
@@ -335,7 +335,7 @@ describe('guards share the scanner (no private copies)', () => {
           writeFileSync(join(root, fileName), body);
           expect(privateScannerCopies(root).offenders).toHaveLength(1);
         } finally {
-          rmSync(root, { recursive: true, force: true });
+          rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
     }
@@ -347,7 +347,7 @@ describe('guards share the scanner (no private copies)', () => {
         writeFileSync(join(root, 'ok.guard.test.ts'), 'function helper() { return 1; }\n');
         expect(privateScannerCopies(root).offenders).toEqual([]);
       } finally {
-        rmSync(root, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
   });

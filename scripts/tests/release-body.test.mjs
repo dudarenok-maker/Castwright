@@ -161,7 +161,7 @@ test('annotation with a BOM blocks publish, naming the annotation', () => {
     assert.match(out.stderr, /byte-order mark/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -175,7 +175,7 @@ test('annotation with an unresolved conflict marker blocks publish, naming the a
     assert.match(out.stderr, /unresolved git conflict marker/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -193,7 +193,7 @@ test('annotation with mojibake blocks publish, naming the annotation', () => {
     assert.match(out.stderr, /double-UTF-8-encoded mojibake/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -221,7 +221,7 @@ test('annotation with both an armed mojibake marker and a conflict marker fails 
     assert.match(out.stdout, /^\[allow\] the tag annotation honoured 1 literal\(s\): "CAFÉ™"/m);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -244,7 +244,7 @@ test('docs/release-notes-next.md absent -> body is the annotation, exit 0', () =
     // published byte count, so an operator can compare without a full `cat`.
     assert.match(out.stdout, /\[release-body\] OK — wrote out\.md from the tag annotation \(\d+ bytes\)/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -271,7 +271,7 @@ test('docs/release-notes-next.md present and normalised-equal to the annotation 
       /\[release-body\] OK — wrote out\.md from docs\/release-notes-next\.md \(\d+ bytes\)/,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -290,7 +290,7 @@ test('docs/release-notes-next.md present and differing from the annotation block
     assert.match(out.stderr, /disagree/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -313,7 +313,7 @@ test('the v1.8.0 regression shape — placeholder annotation + stale present fil
     assert.match(out.stderr, /disagree/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -355,7 +355,7 @@ test('round-trip control: a tag created from a file normalises equal when read b
     assert.equal(annotation, `${fileText}\n`);
     assert.equal(normalise(annotation), normalise(fileText));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -390,8 +390,8 @@ test('readTagAnnotation resolves repoRoot even with an inherited GIT_DIR pointin
   } finally {
     delete process.env.GIT_DIR;
     for (const [k, v] of Object.entries(savedGitEnv)) process.env[k] = v;
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(decoy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(decoy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -436,7 +436,7 @@ test('annotation over the 125000-character limit blocks publish, naming the anno
     assert.match(out.stderr, /125000-character limit/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -449,7 +449,7 @@ test('multi-byte annotation whose BYTES are within 125k publishes', () => {
     assert.equal(out.status, 0, out.stderr);
     assert.equal(existsSync(resolve(dir, 'out.md')), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -462,7 +462,7 @@ test('multi-byte annotation whose bytes exceed 125k is refused even under 125k c
     assert.match(out.stderr, /UTF-8 bytes/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -479,7 +479,7 @@ test('Rule 2: a CRLF annotation is written with LF endings, within the limit', (
     assert.equal(written.includes('\r'), false);
     assert.ok(Buffer.byteLength(written, 'utf8') <= 125000);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -496,7 +496,7 @@ test('Rule 3: a notes file of exactly 125000 characters publishes', () => {
     assert.equal(out.status, 0, out.stderr);
     assert.equal(readFileSync(resolve(dir, 'out.md'), 'utf8'), file);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -511,6 +511,6 @@ test('Rule 3: a notes file of 125001 characters is refused, naming the file', ()
     assert.match(out.stderr, /docs\/release-notes-next\.md is 125001/);
     assert.equal(existsSync(resolve(dir, 'out.md')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -43,7 +43,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (audioDir) rmSync(audioDir, { recursive: true, force: true });
+  if (audioDir) rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
 

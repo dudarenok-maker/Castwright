@@ -31,7 +31,7 @@ describe('readBootOverride (#1337)', () => {
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (originalUserSettingsFile === undefined) delete process.env.USER_SETTINGS_FILE;
     else process.env.USER_SETTINGS_FILE = originalUserSettingsFile;
   });

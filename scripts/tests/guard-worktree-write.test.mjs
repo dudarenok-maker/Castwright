@@ -409,7 +409,7 @@ test('a legitimate write to the assigned worktree is ALLOWED on a realistic mult
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -430,7 +430,7 @@ test('the #3044 stray edit into the primary checkout is DENIED on that same real
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /outside the assigned worktree/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -450,7 +450,7 @@ test('a Bash command committing in the primary checkout is DENIED on that same r
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /foreign checkout root/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -467,7 +467,7 @@ test('a Bash command inside the extracted worktree is ALLOWED even though cwd re
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -485,7 +485,7 @@ test('a PowerShell command referencing a sibling worktree is still DENIED when t
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /foreign checkout root/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -516,7 +516,7 @@ test('a transcript whose only absolute paths are under the primary checkout yiel
     assert.deepEqual(withTranscript, without);
     assert.equal(withTranscript.deny, true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -536,7 +536,7 @@ test('a primary-rooted path in the NEWEST turn does not stop the scan reaching t
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -589,7 +589,7 @@ test('a wholly malformed transcript fails open to the cwd-derived root rather th
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /outside the assigned worktree/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -612,7 +612,7 @@ test('a malformed line does not discard the valid turns around it', () => {
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -632,7 +632,7 @@ test('an extracted path that resolves under NO known root is ignored, not truste
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /outside the assigned worktree/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -651,7 +651,7 @@ test('a turn with no prompt text at all is skipped rather than ending the scan',
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -684,7 +684,7 @@ test('KNOWN LIMIT: a confident pick of the WRONG known worktree inverts the guar
     });
     assert.equal(foreign.deny, false, 'a write to the mis-extracted tree is wrongly allowed');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -715,7 +715,7 @@ test('text the AGENT produced cannot name the assigned root — assistant turns 
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, new RegExp(WORKTREE.replace(/\\/g, '\\\\')));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -741,7 +741,7 @@ test('text inside a tool_result block cannot name the assigned root — only tex
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, new RegExp(WORKTREE.replace(/\\/g, '\\\\')));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -775,7 +775,7 @@ test('the scan runs NEWEST turn first — a re-assignment supersedes the origina
     });
     assert.equal(toOriginal.deny, true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -809,7 +809,7 @@ test('JSON-escape debris is skipped even when its HEAD resolves to a known root 
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -842,7 +842,7 @@ test('a brief that assigns the PRIMARY checkout and names no other root is handl
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -884,7 +884,7 @@ test('KNOWN LIMIT: a PRIMARY-assigned brief that also mentions a live worktree i
     });
     assert.equal(foreign.deny, false, 'the incidentally-mentioned tree is wrongly allowed');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -959,7 +959,7 @@ test('the derived path is one the running OS can actually open (round-trip again
     assert.ok(statSync(derived).isFile(), `derived path should exist: ${derived}`);
     assert.match(readFileSync(derived, 'utf8'), /wt-3044-worktree-write-guard/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -985,7 +985,7 @@ test('the DISPATCHING SESSION transcript is never scanned, even when the subagen
   // The session file names SIBLING_WORKTREE. If it were read, the assigned
   // root would become SIBLING_WORKTREE and this write would be allowed.
   const { dir, file } = writeTranscript([fixAgentBriefTurn(WORKTREE)]);
-  rmSync(join(dir, 'b5a1be31-7f94-4441-b986-c1cebda324f3'), { recursive: true, force: true });
+  rmSync(join(dir, 'b5a1be31-7f94-4441-b986-c1cebda324f3'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   try {
     const verdict = decideGuardVerdict({
       toolName: 'Write',
@@ -999,7 +999,7 @@ test('the DISPATCHING SESSION transcript is never scanned, even when the subagen
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /outside the assigned worktree/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1022,7 +1022,7 @@ test('a transcriptPath with no agentId scans nothing and falls back to cwd', () 
     assert.deepEqual(withoutAgentId, noSignal);
     assert.equal(withoutAgentId.deny, true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1049,7 +1049,7 @@ test('a trailing comma or paren on a path candidate is stripped, not carried int
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1073,7 +1073,7 @@ test('a turn with no promptSource is treated as a prompt turn, not as a system t
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1099,7 +1099,7 @@ test('a bare drive-root candidate is skipped and the scan reaches the real assig
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1130,7 +1130,7 @@ test('a transcript comfortably larger than any plausible shrunken bound is still
     });
     assert.equal(verdict.deny, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1156,7 +1156,7 @@ test('a transcript past the 32 MB bound is skipped and the verdict falls back to
     assert.equal(verdict.deny, true);
     assert.match(verdict.reason, /outside the assigned worktree/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

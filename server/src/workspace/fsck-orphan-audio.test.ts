@@ -32,13 +32,13 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workRoot, { recursive: true, force: true });
+  rmSync(workRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookDir = join(paths.BOOKS_ROOT, 'Fsck', 'Ser', 'Orphans');
   audioRoot = join(bookDir, 'audio');
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });

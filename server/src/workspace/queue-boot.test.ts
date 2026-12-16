@@ -25,7 +25,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const entry = (id: string, chapterId: number, status: QueueFile['entries'][number]['status']) => ({

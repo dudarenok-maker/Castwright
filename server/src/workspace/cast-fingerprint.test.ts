@@ -46,7 +46,7 @@ describe('readJsonWithStatus', () => {
       expect(got.value).toBeNull();
       expect(got.status).toBe(ABSENT);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -59,7 +59,7 @@ describe('readJsonWithStatus', () => {
       expect(got.value).toEqual({ characters: [] });
       expect(got.status).toBe(READ);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -72,7 +72,7 @@ describe('readJsonWithStatus', () => {
       expect(got.value).toBeNull();
       expect(got.status).toBe(READ);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -85,7 +85,7 @@ describe('readJsonWithStatus', () => {
       expect(got.value).toEqual({ characters: [] });
       expect(got.status).toBe(READ);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -106,7 +106,7 @@ describe('readJsonWithStatus', () => {
       expect(got.status).not.toBe(ABSENT);
     } finally {
       setReadFileImpl(null);
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -118,7 +118,7 @@ describe('readJsonWithStatus', () => {
       expect(got.value).toBeNull();
       expect(got.status).toBe(ABSENT);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

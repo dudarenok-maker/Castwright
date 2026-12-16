@@ -74,7 +74,7 @@ test('guardrail rejects a planted it.skipIf(process.env.CI)', () => {
     // eslint invocation would also produce.
     result = runEslint(['--no-ignore', f]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   assert.equal(result.exitCode, 1, `eslint should exit 1 for a lint violation (got ${result.exitCode}): ${result.output}`);
   assert.match(
@@ -107,7 +107,7 @@ test('a stale guardrail-tmp-* leftover is ignored by ESLint, not merely absent o
   try {
     result = runEslint([`${staleDir.replace(/\\/g, '/')}/**/*.ts`]);
   } finally {
-    rmSync(staleDir, { recursive: true, force: true });
+    rmSync(staleDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   assert.equal(
     result.exitCode,

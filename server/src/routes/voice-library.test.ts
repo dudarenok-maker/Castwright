@@ -357,7 +357,7 @@ beforeEach(async () => {
 afterEach(() => {
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('GET /api/voice-library', () => {

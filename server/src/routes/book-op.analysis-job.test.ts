@@ -117,7 +117,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.STAGE2_COVERAGE_RETRIES;
 });
@@ -177,7 +177,7 @@ async function seedBook(label: string, opts: { onDisk?: boolean } = {}): Promise
   const newTitle = `${title} Renamed`;
   const bookId = makeBookId(AUTHOR, SERIES, title);
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (opts.onDisk !== false) {
     mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
     writeFileSync(

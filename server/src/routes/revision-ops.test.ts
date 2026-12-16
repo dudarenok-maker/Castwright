@@ -164,7 +164,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -177,7 +177,7 @@ beforeEach(async () => {
   failMigrate.value = false;
   failStateWrite.value = false;
   failRevisionsWrite.value = false;
-  rmSync(audioRoot, { recursive: true, force: true });
+  rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(audioRoot, { recursive: true });
   rmSync(revisionsPath, { force: true });
 });

@@ -85,7 +85,7 @@ describe('units skill — loading', () => {
   let tmpDir: string | undefined;
 
   afterEach(() => {
-    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     tmpDir = undefined;
     delete process.env.USER_SETTINGS_FILE;
     delete process.env.CASTWRIGHT_PROMPTS_DIR;

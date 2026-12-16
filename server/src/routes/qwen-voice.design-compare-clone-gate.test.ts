@@ -153,14 +153,14 @@ beforeEach(() => {
   });
   vi.mocked(withCapacityRetry).mockReset();
   vi.mocked(withCapacityRetry).mockImplementation((doPost, opts) => doPost(opts.signal));
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -553,7 +553,7 @@ describe('voice-override-linked for a voice first designed before Confirm (#4109
     expect(readRow('Book Two').declinedVoiceFrom).toEqual([bookOneId]);
     confirm('Book Two');
     writeBook('Book Four', 4, bookFourId, wren({ ...fromBook(bookTwoId, 'Book Two'), voiceUuid: u2 }));
-    rmSync(bookDir('Book Two'), { recursive: true, force: true }); // the decliner leaves the scan
+    rmSync(bookDir('Book Two'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // the decliner leaves the scan
     const oneBefore = readRow('Book One');
 
     const res = await link(bookFourId, `qwen-${u2}`);
@@ -577,7 +577,7 @@ describe('voice-override-linked for a voice first designed before Confirm (#4109
     expect(um).toBeTruthy();
     confirm('Book Two');
     writeBook('Book Four', 4, bookFourId, wren({ ...fromBook(bookTwoId, 'Book Two'), voiceUuid: um }));
-    rmSync(bookDir('Book Two'), { recursive: true, force: true });
+    rmSync(bookDir('Book Two'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const oneBefore = readRow('Book One');
 
     const res = await link(bookFourId, `qwen-${um}`);

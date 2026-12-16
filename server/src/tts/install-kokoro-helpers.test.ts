@@ -15,7 +15,7 @@ describe('install-kokoro helpers', () => {
     writeFileSync(f, 'hello kokoro');
     const want = createHash('sha256').update('hello kokoro').digest('hex');
     expect(sha256File(f)).toBe(want);
-    rmSync(d, { recursive: true, force: true });
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   it('kokoroHashes exposes the two pinned weight files', () => {
     const h = kokoroHashes();

@@ -77,8 +77,8 @@ const fixtureDir = join(repoRoot, fixtureDirName);
 const scratchDir = mkdtempSync(join(tmpdir(), 'precommit-lint-e2e-'));
 
 after(() => {
-  rmSync(fixtureDir, { recursive: true, force: true });
-  rmSync(scratchDir, { recursive: true, force: true });
+  rmSync(fixtureDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** Hard bound on one harness git call. These are plumbing calls (hash-object,

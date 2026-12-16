@@ -220,7 +220,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -436,7 +436,7 @@ describe('single-design job — series-wide clone veto (#2006)', () => {
   }
 
   afterEach(() => {
-    if (siblingDir) rmSync(siblingDir, { recursive: true, force: true });
+    if (siblingDir) rmSync(siblingDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('refuses (409) up front when the character is cloned on a SIBLING book, not this one', async () => {

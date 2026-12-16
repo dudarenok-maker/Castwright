@@ -18,7 +18,7 @@ function withDir(body, fn) {
     if (body !== null) writeFileSync(join(dir, '.env.local'), body);
     return fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -112,7 +112,7 @@ test('playwright.config.ts resolves the port from its own directory, not the cwd
     assert.match(config.webServer.url, /:5391$/);
     assert.match(config.webServer.command, /--port 5391\b/);
   } finally {
-    rmSync(a, { recursive: true, force: true });
-    rmSync(b, { recursive: true, force: true });
+    rmSync(a, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(b, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -330,7 +330,7 @@ describe('runMainAnalyzerJob persist block — degraded cast-id-history.json (#2
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         // #2228 fix round 1, F5 — an unset var restored via bare assignment
         // writes the STRING 'undefined' into the worker's env, leaking into
         // every later test in this fork. Guarded shape matches the existing
@@ -496,7 +496,7 @@ describe('runMainAnalyzerJob persist block — degraded cast-id-history.json (#2
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -692,7 +692,7 @@ describe('runMainAnalyzerJob persist block — degraded cast-id-history.json (#2
         spy.mockImplementation(actualStateIo.readJson);
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }

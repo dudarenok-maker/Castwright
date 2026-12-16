@@ -132,7 +132,7 @@ afterEach(() => {
   hooks.hold = undefined;
   hooks.afterParse = undefined;
   hooks.resetSettled = undefined;
-  rmSync(ws, { recursive: true, force: true });
+  rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -323,7 +323,7 @@ describe('backstop: book deleted on disk during the arms', () => {
     '%s: answers 404 (the book is truly gone)',
     async (route) => {
       hooks.hold = async () => {
-        rmSync(oldDir, { recursive: true, force: true });
+        rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       };
       const req = request(app).post(`/api/books/${bookId}/${route}`);
       const res =
@@ -358,7 +358,7 @@ describe('book moved or deleted between the parse and the commit (#3711 two-span
   it.each(['reparse', 'replace-manuscript'] as const)(
     '%s: a book deleted after the parse answers 404',
     async (route) => {
-      hooks.afterParse = () => rmSync(oldDir, { recursive: true, force: true });
+      hooks.afterParse = () => rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       const req = request(app).post(`/api/books/${bookId}/${route}`);
       const res =
         route === 'reparse' ? await req.send({}) : await req.attach('file', UPLOAD, 'revised.md');

@@ -32,7 +32,7 @@ beforeEach(() => {
   delete process.env.LOCAL_TTS_PORT;
 });
 afterEach(() => {
-  rmSync(runDir, { recursive: true, force: true });
+  rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.LOCAL_TTS_PORT;
 });
 

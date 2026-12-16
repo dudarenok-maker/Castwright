@@ -43,6 +43,6 @@ test('makeScratchRepo leaves an inherited GIT_INDEX_FILE untouched', () => {
   } finally {
     if (savedIdx === undefined) delete process.env.GIT_INDEX_FILE;
     else process.env.GIT_INDEX_FILE = savedIdx;
-    rmSync(work, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

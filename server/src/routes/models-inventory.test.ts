@@ -59,10 +59,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repoRoot, { recursive: true, force: true });
+  rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   vi.unstubAllEnvs();
-  rmSync(hfCache, { recursive: true, force: true });
-  rmSync(ttsHome, { recursive: true, force: true });
+  rmSync(hfCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(ttsHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (savedHfHubCache === undefined) delete process.env.HF_HUB_CACHE;
   else process.env.HF_HUB_CACHE = savedHfHubCache;
   if (savedHfHome === undefined) delete process.env.HF_HOME;

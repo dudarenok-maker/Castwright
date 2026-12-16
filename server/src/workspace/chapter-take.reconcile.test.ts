@@ -94,11 +94,11 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

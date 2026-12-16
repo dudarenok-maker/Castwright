@@ -234,7 +234,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** Pull the `data:` JSON frames out of an SSE response body. */
@@ -1635,7 +1635,7 @@ describe('POST /:bookId/chapters/:chapterId/splice — per-segment rendered mode
     const bookDir = join(workspaceRoot, 'books', author, series, title);
     const stampAudioRoot = join(bookDir, 'audio');
     segPath = join(stampAudioRoot, `${SLUG}.segments.json`);
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(stampAudioRoot, { recursive: true });
     mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
     writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');

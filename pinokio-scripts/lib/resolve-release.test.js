@@ -85,7 +85,7 @@ test('renormalizeRequirementsCrlf rewrites a stale on-disk CRLF requirements fil
   assert.doesNotMatch(after, /\r/, 'requirements file must be LF on disk after renormalization');
   assert.equal(after, 'torch==2.4.0\nnumpy==1.26.0\n');
 
-  fs.rmSync(repo, { recursive: true, force: true });
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('renormalizeRequirementsCrlf recovers from git checkout failure via backup restore', () => {
@@ -145,7 +145,7 @@ test('renormalizeRequirementsCrlf recovers from git checkout failure via backup 
     'backed-up file content must be intact after recovery'
   );
 
-  fs.rmSync(repo, { recursive: true, force: true });
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('renormalizeRequirementsCrlf restores only unrestorable files, not all backup on verification failure', () => {
@@ -237,7 +237,7 @@ test('renormalizeRequirementsCrlf restores only unrestorable files, not all back
     'tracked file 2 content must not be overwritten by stale backup'
   );
 
-  fs.rmSync(repo, { recursive: true, force: true });
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('renormalizeRequirementsCrlf restores all missing files when multiple are unrestorable', () => {
@@ -324,5 +324,5 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
     'untracked file 2 content must be intact after restore'
   );
 
-  fs.rmSync(repo, { recursive: true, force: true });
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

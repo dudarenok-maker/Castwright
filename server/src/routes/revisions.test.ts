@@ -120,7 +120,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -149,7 +149,7 @@ beforeEach(() => {
     const p = join(bookDir, '.audiobook', f);
     if (existsSync(p)) rmSync(p, { force: true });
   }
-  rmSync(audioRoot, { recursive: true, force: true });
+  rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(audioRoot, { recursive: true });
 });
 

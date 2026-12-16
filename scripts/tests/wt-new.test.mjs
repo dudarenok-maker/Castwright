@@ -407,7 +407,7 @@ test('buildInstallCommands returns root + server when both package.json exist', 
     assert.equal(cmds[1].cwd, dir);
     assert.equal(cmds[1].label, 'server');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -418,7 +418,7 @@ test('buildInstallCommands skips server when server/package.json is missing', ()
     assert.equal(cmds.length, 1);
     assert.equal(cmds[0].label, 'root');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -523,7 +523,7 @@ test('extractSlotFromEnvLocal round-trips every slot renderEnvLocal writes', () 
 // string value is written verbatim as the file's contents.
 function makeWorktreeFixture(t, specs) {
   const root = mkdtempSync(join(tmpdir(), 'wt-slots-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return specs.map((spec, i) => {
     const treePath = join(root, `tree-${i}`);
     mkdirSync(treePath, { recursive: true });
@@ -677,7 +677,7 @@ test('extractSlotFromEnvLocal finds the marker under a leading blank line', () =
 // and an omitted key meaning the file is absent.
 function makeClaimFixture(t, specs) {
   const root = mkdtempSync(join(tmpdir(), 'wt-claims-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return specs.map((spec, i) => {
     const treePath = join(root, `tree-${i}`);
     mkdirSync(join(treePath, 'server'), { recursive: true });
@@ -722,7 +722,7 @@ test('wt-list port columns read server/.env when both claim files carry differen
   // sidecar actually read server/.env, not .env.local — a collision must not
   // hand them different ports than wt-list reports.
   const root = mkdtempSync(join(tmpdir(), 'wt-merge-test-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   mkdirSync(join(root, 'server'), { recursive: true });
   // .env.local claims slot 3
   writeFileSync(
@@ -819,7 +819,7 @@ function gitAt(cwd, args) {
 // the repo root, since main() resolves `<repoRoot>/../wt-<slug>`.
 function makeRealWorktreeRepo(t, slots, { markerless = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'wt-live-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const repo = join(root, 'repo');
   mkdirSync(join(repo, 'server'), { recursive: true });
   // main() only writes server/.env for a worktree that carries a

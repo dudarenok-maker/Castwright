@@ -87,7 +87,7 @@ beforeEach(async () => {
   await awaitInFlightJobs?.();
   resetJobs?.();
   for (const dir of [join(bookDir, 'exports'), join(bookDir, '.audiobook', 'export-manifests')]) {
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   gate = new Promise<void>((r) => (release = r));
   progressSeen = new Promise<void>((r) => (progressed = r));
@@ -96,7 +96,7 @@ beforeEach(async () => {
 afterAll(async () => {
   release();
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

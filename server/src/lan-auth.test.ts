@@ -441,7 +441,7 @@ describe('ensureLanAuthToken (auto-provisioned LAN secret)', () => {
     tokenFile = join(dir, 'lan-auth.token');
   });
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     for (const [k, v] of [
       ['LAN_HTTPS', saved.lan],
       ['LAN_AUTH_TOKEN', saved.tok],

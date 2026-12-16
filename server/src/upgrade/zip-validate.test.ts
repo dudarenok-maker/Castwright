@@ -135,7 +135,7 @@ describe('validateUpgradeZip reqHash (resolved overlay + base + speaker-qa, not 
     dir = mkdtempSync(join(tmpdir(), 'zipvalidate-'));
   });
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /** Build a minimal-but-valid release zip on disk; returns its path. Pass null
@@ -321,7 +321,7 @@ describe('validateUpgradeZip reqHash vs. resolveRequired — the two producers c
     writeFileSync(join(sidecarDir, 'requirements', 'speaker-qa.txt'), SPEAKER_QA, 'utf8');
   });
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function buildMatchingZip(): Promise<string> {

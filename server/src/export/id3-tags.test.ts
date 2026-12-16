@@ -122,7 +122,7 @@ describeIf('applyId3v24Tags', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('writes the expected ID3v2 frames without re-encoding audio', async () => {

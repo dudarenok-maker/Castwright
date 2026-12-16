@@ -51,13 +51,13 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   failManifestWrite.clear();
-  rmSync(join(root, 'books'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   lock.__bookDirIndexForTest().clear();
   lock.__duplicateBookIdsForTest().clear();
   sweep.__resetDuplicateBookIdRepairsForTest();

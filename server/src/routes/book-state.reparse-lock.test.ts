@@ -132,7 +132,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -176,7 +176,7 @@ beforeEach(async () => {
   for (const f of ['cast.json', 'cast-reuse-carryover.json', 'change-log.json', 'revisions.json']) {
     rmSync(join(bookDir, '.audiobook', f), { force: true });
   }
-  rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+  rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(cachePath, { force: true });
   const { removeManuscript } = await import('../store/manuscripts.js');
   removeManuscript(MANUSCRIPT_ID);

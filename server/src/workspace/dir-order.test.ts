@@ -49,7 +49,7 @@ describe('walk order is sorted regardless of readdirSync order', () => {
   });
   afterAll(() => {
     rev.on = false;
-    rmSync(workspaceRoot, { recursive: true, force: true });
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function seed(title: string, bookId: string): string {

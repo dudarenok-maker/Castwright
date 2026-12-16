@@ -68,7 +68,7 @@ function probeLinkSupport() {
   } catch (err) {
     return `cannot create a ${IS_WIN ? 'junction' : 'directory symlink'} on this filesystem (the #2291 guard is untested on this run, not confirmed passing): ${err.message}`;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -86,7 +86,7 @@ function withLinkTo(realRoot, fn) {
     return fn(linkPath);
   } finally {
     removeLink(linkPath);
-    rmSync(container, { recursive: true, force: true });
+    rmSync(container, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -124,7 +124,7 @@ test('ci-scope.mjs imported as a module does not execute main() (no argv[1] matc
     assert.doesNotMatch(r.stdout, /^scopes=/m);
     assert.match(r.stdout, /IMPORT-OK/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -165,7 +165,7 @@ test('check-import-cycles.mjs imported as a module does not execute main() (no a
     assert.doesNotMatch(r.stdout, /direct-invocation guard resolved TRUE/);
     assert.match(r.stdout, /IMPORT-OK/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -202,7 +202,7 @@ test('build-release-zip.mjs imported as a module does not execute main() (no arg
     assert.doesNotMatch(r.stdout, /\[SCAN\]/);
     assert.match(r.stdout, /IMPORT-OK/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -272,12 +272,12 @@ test(
           assert.notEqual(r.stderr.length, 0, 'expected non-empty stderr; got 0 bytes (the #2291 silent no-op)');
           assert.match(r.stderr, /\[FAIL\] Frontend bundle missing at dist\/index\.html/);
         } finally {
-          rmSync(runDir, { recursive: true, force: true });
-          rmSync(logDir, { recursive: true, force: true });
+          rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       });
     } finally {
-      rmSync(fixtureRoot, { recursive: true, force: true });
+      rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -296,6 +296,6 @@ test('start-app-prod.mjs imported as a module does not execute main() (no argv[1
     assert.doesNotMatch(r.stderr, /\[FAIL\]/);
     assert.match(r.stdout, /IMPORT-OK/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

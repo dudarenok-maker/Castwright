@@ -144,7 +144,7 @@ beforeEach(() => {
   vi.mocked(generation.abortInFlightChapterJob).mockClear();
 });
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const events = (body: string) =>

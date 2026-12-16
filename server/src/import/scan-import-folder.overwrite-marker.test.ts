@@ -161,7 +161,7 @@ async function overwriteWithLocalEdits(
   const state = fixtureState(title);
   const bundle = await makeBundle(state);
   const target = targetDirFor(state);
-  rmSync(target, { recursive: true, force: true });
+  rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   await importPortableBundle(bundle, { onConflict: 'fail' });
   expect(readState(target).sentencesPredateChapters).toBeUndefined();
   if (localState) {
@@ -204,7 +204,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
         expect(readState(target).sentencesPredateChapters).toBe(true);
         expect(readFileSync(manuscriptEditsJsonPath(target), 'utf8')).toBe(EDITS_WITH_SENTENCES);
       } finally {
-        if (target) rmSync(target, { recursive: true, force: true });
+        if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
   );
@@ -216,7 +216,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
       expect(readFileSync(manuscriptEditsJsonPath(target), 'utf8')).toBe(EDITS_WITH_SENTENCES);
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -230,7 +230,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       });
       expect(readState(target).sentencesPredateChapters).toBe(true);
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -238,13 +238,13 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
     const state = fixtureState('Marker Overwrite Stamp Bundle', { manuscriptExtractorVersion: 2 });
     const target = targetDirFor(state);
     try {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await importPortableBundle(await makeBundle(fixtureState('Marker Overwrite Stamp Bundle')), { onConflict: 'fail' });
       writeFileSync(manuscriptEditsJsonPath(target), EDITS_WITH_SENTENCES, 'utf8');
       await importPortableBundle(await makeBundle(state), { onConflict: 'overwrite' });
       expect(readState(target).sentencesPredateChapters).toBe(true);
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -252,14 +252,14 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
     const state = fixtureState('Marker Overwrite Stamp Same', { manuscriptExtractorVersion: 2 });
     const target = targetDirFor(state);
     try {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       const bundle = await makeBundle(state);
       await importPortableBundle(bundle, { onConflict: 'fail' });
       writeFileSync(manuscriptEditsJsonPath(target), EDITS_WITH_SENTENCES, 'utf8');
       await importPortableBundle(bundle, { onConflict: 'overwrite' });
       expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -269,7 +269,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       target = await overwriteWithLocalEdits('Marker Overwrite Marked', EDITS_WITH_SENTENCES, alreadyMarked);
       expect(readState(target).sentencesPredateChapters).toBe(true);
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -279,7 +279,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       target = await overwriteWithLocalEdits('Marker Overwrite Corrupt', '{ not json', retitleChapter2);
       expect(readState(target).sentencesPredateChapters).toBe(true);
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -290,7 +290,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       expect(existsSync(manuscriptEditsJsonPath(target))).toBe(false);
       expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -300,7 +300,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       target = await overwriteWithLocalEdits('Marker Overwrite Empty', JSON.stringify({ sentences: [] }), retitleChapter2);
       expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
     } finally {
-      if (target) rmSync(target, { recursive: true, force: true });
+      if (target) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -308,7 +308,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
     const state = fixtureState('Marker Rename');
     const bundle = await makeBundle(state);
     const existing = targetDirFor(state);
-    rmSync(existing, { recursive: true, force: true });
+    rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     let renamed = '';
     try {
       await importPortableBundle(bundle, { onConflict: 'fail' });
@@ -320,20 +320,20 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       /* The existing book is not touched by a rename import. */
       expect(readState(existing)).not.toHaveProperty('sentencesPredateChapters');
     } finally {
-      rmSync(existing, { recursive: true, force: true });
-      if (renamed) rmSync(renamed, { recursive: true, force: true });
+      rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (renamed) rmSync(renamed, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
   it('an import into a fresh folder stamps nothing', async () => {
     const state = fixtureState('Marker Fresh Folder');
     const target = targetDirFor(state);
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     try {
       await importPortableBundle(await makeBundle(state), { onConflict: 'overwrite' });
       expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -354,7 +354,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
     };
     const bundle = await makeBundle(state, `# Alpha\n\n${line('Amber')}\n\n# Beta\n\n${line('Cobalt')}\n`);
     const target = targetDirFor(state);
-    rmSync(target, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     try {
       await importPortableBundle(bundle, { onConflict: 'fail' });
       const live = readState(target);
@@ -385,7 +385,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       expect(res.body?.code).not.toBe('hints_out_of_sync');
       expect(res.status).toBe(200);
     } finally {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 60_000);
 
@@ -405,7 +405,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       const state = fixtureState(title);
       const bundle = await makeBundle(state);
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await importPortableBundle(bundle, { onConflict: 'fail' });
       if (localState) {
         const live = readState(target);
@@ -436,7 +436,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
         expect(existsSync(paths.cacheFile)).toBe(false);
       } finally {
         if (paths) {
-          rmSync(paths.target, { recursive: true, force: true });
+          rmSync(paths.target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           rmSync(paths.cacheFile, { force: true });
         }
       }
@@ -455,7 +455,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
         expect(readFileSync(paths.cacheFile, 'utf8')).toBe(CACHE_BYTES);
       } finally {
         if (paths) {
-          rmSync(paths.target, { recursive: true, force: true });
+          rmSync(paths.target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           rmSync(paths.cacheFile, { force: true });
         }
       }
@@ -473,7 +473,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       } finally {
         failRm.path = null;
         if (paths) {
-          rmSync(paths.target, { recursive: true, force: true });
+          rmSync(paths.target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           rmSync(paths.cacheFile, { force: true });
         }
       }
@@ -487,7 +487,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
         expect(readFileSync(paths.cacheFile, 'utf8')).toBe(CACHE_BYTES);
       } finally {
         if (paths) {
-          rmSync(paths.target, { recursive: true, force: true });
+          rmSync(paths.target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           rmSync(paths.cacheFile, { force: true });
         }
       }
@@ -500,12 +500,12 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
     it('fresh import', async () => {
       const state = carried('Marker Carried Fresh');
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       try {
         await importPortableBundle(await makeBundle(state), { onConflict: 'fail' });
         expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
       } finally {
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -513,7 +513,7 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       const state = carried('Marker Carried Rename');
       const bundle = await makeBundle(state);
       const existing = targetDirFor(state);
-      rmSync(existing, { recursive: true, force: true });
+      rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       let renamed = '';
       try {
         await importPortableBundle(bundle, { onConflict: 'fail' });
@@ -522,8 +522,8 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
         expect(renamed).not.toBe(existing);
         expect(readState(renamed)).not.toHaveProperty('sentencesPredateChapters');
       } finally {
-        rmSync(existing, { recursive: true, force: true });
-        if (renamed) rmSync(renamed, { recursive: true, force: true });
+        rmSync(existing, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        if (renamed) rmSync(renamed, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 
@@ -531,14 +531,14 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       const state = carried('Marker Carried Overwrite Empty');
       const bundle = await makeBundle(state);
       const target = targetDirFor(state);
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       try {
         await importPortableBundle(bundle, { onConflict: 'fail' });
         writeFileSync(manuscriptEditsJsonPath(target), JSON.stringify({ sentences: [] }), 'utf8');
         await importPortableBundle(bundle, { onConflict: 'overwrite' });
         expect(readState(target)).not.toHaveProperty('sentencesPredateChapters');
       } finally {
-        rmSync(target, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
   });

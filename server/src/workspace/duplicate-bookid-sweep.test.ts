@@ -57,7 +57,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -65,7 +65,7 @@ afterEach(() => {
   faultedState.clear();
   faultedCast.clear();
   warn.mockClear();
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   lock.__bookDirIndexForTest().clear();
   lock.__duplicateBookIdsForTest().clear();
   sweep.__resetDuplicateBookIdRepairsForTest();

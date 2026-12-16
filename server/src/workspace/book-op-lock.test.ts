@@ -145,7 +145,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('withBookOp', () => {
@@ -739,7 +739,7 @@ describe('sanctioned movers', () => {
         out = await lock.removeBookFolder(b);
       });
       await until(() => fileLock.__stateJsonWaitersForTest(statePath) === 1);
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
     await removal;
     expect(out).toBe('gone');

@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const base = { voiceUuid: 'u1', name: 'Mum', tags: [], pinned: false, engines: {}, createdAt: 'x', updatedAt: 'x' };

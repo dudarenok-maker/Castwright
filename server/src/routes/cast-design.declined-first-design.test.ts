@@ -105,8 +105,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -124,8 +124,8 @@ const wren = (extra: Record<string, unknown> = {}) => ({
 
 describe("bulk design of a decliner's row leaves the declined book alone (#4067, pass 4 S2)", () => {
   it('Book One keeps its undesigned legacy row; Book Two gets the designed slot', async () => {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeBook('Book One', 1, bookOneId, wren());
     writeBook(
       'Book Two',
@@ -151,8 +151,8 @@ describe("bulk design of a decliner's row leaves the declined book alone (#4067,
   });
 
   it('Book One keeps a library-assigned qwen slot (libraryUuid and provenance) intact', async () => {
-    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeBook(
       'Book One',
       1,

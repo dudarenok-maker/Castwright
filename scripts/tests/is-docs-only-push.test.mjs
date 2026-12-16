@@ -108,7 +108,7 @@ test('gitChangedFiles lists both paths of a rename (a move out of src into docs 
     assert.deepEqual([...files].sort(), ['docs/a.md', 'src/a.md']);
     assert.equal(isDocsOnlyDiff(files), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

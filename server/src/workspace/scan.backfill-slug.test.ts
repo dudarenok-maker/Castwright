@@ -53,7 +53,7 @@ describe('backfillAudioModelKeysFromSegments — slug-matched patch (#3700)', ()
       expect(after.chapters[0].duration).toBe('00:00');
       expect(after.chapters[0].audioModelKey).toBeUndefined();
     } finally {
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -88,7 +88,7 @@ describe('backfillAudioModelKeysFromSegments — excluded chapters (#3919)', () 
         expect(ch.excluded).toBe(true);
       }
     } finally {
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -116,7 +116,7 @@ describe('backfillAudioModelKeysFromSegments — excluded chapters (#3919)', () 
       const res = await backfillAudioModelKeysFromSegments(bookDir, st as unknown as BookStateJson);
       expect(res.totalSec).toBe(100);
     } finally {
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

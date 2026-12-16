@@ -32,13 +32,13 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   gate.__clearRepairedBookGateMemoryForTest();
-  rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true });
+  rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(paths.queueJsonPath(), { force: true });
 });
 

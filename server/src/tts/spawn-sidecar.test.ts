@@ -67,7 +67,7 @@ describe('spawnSidecar', () => {
   });
 
   afterEach(() => {
-    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.LOCAL_TTS_PORT;
   });
 
@@ -989,8 +989,8 @@ describe('spawnSidecar', () => {
       else process.env.APP_RUN_DIR = prevRun;
       if (prevLog === undefined) delete process.env.APP_LOG_DIR;
       else process.env.APP_LOG_DIR = prevLog;
-      rmSync(sharedRun, { recursive: true, force: true });
-      rmSync(sharedLog, { recursive: true, force: true });
+      rmSync(sharedRun, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(sharedLog, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

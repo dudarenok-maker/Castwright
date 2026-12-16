@@ -187,7 +187,7 @@ describe('node-runtime-guard-boot.ts', () => {
       expect(readFileSync(join(logDir, 'node-refused.log'), 'utf8')).toContain('Install Node v24.16.0 or newer');
       expect(snapshotRealLog()).toBe(before);
     } finally {
-      rmSync(logDir, { recursive: true, force: true });
+      rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

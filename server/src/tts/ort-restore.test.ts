@@ -13,7 +13,7 @@ import { writeOrtMarker, isOurMarker } from '../../tts-sidecar/scripts/install-o
 
 const roots: string[] = [];
 afterEach(() => {
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A venv whose site-packages is owned by `owner`: 'swap' = onnxruntime-gpu's
@@ -82,7 +82,7 @@ describe('restoreOrtRuntime', () => {
       if (seen.length === 1) await gate; // hold the FIRST step open
       if (a[0] === 'install' && a.includes('--force-reinstall')) {
         // Simulate the GPU wheel landing: the namespace flips to the swap build.
-        rmSync(join(sp, 'onnxruntime-1.29.0.dist-info'), { recursive: true, force: true });
+        rmSync(join(sp, 'onnxruntime-1.29.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         writeFileSync(join(sp, 'onnxruntime', 'capi', 'build_and_package_info.py'), "package_name = 'onnxruntime-gpu'\n");
         mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
         writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.0\n');
@@ -194,7 +194,7 @@ describe('restoreOrtRuntime', () => {
 
   it('owner reads swap (importable core) but the GPU dist-info is gone (a kill mid-write): NOT already-in-place, the swap re-runs', async () => {
     const { venvDir, sp } = fakeVenv('swap');
-    rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true });
+    rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
       venvDir, profile: 'nvidia', platform: 'win32',

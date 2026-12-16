@@ -198,7 +198,7 @@ test('bump-version --dry-run prints the plan and does not mutate', () => {
     const tags = gitExec( ['tag', '--list'], { cwd: dir, encoding: 'utf8' });
     assert.equal(tags.trim(), '');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -227,7 +227,7 @@ test('bump-version --level patch advances both versions, commits, tags', () => {
     });
     assert.match(annotation, /v1\.2\.4/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -248,7 +248,7 @@ test('bump-version placeholder-tag fallback hint includes --cleanup=verbatim and
     assert.match(out.stdout, /git tag -a v1\.2\.4 --cleanup=verbatim -F <path-to-notes\.md>/);
     assert.match(out.stdout, /must not carry a UTF-8 BOM/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -260,7 +260,7 @@ test('bump-version --level minor zeros the patch field', () => {
     assert.equal(readVersion(dir, 'package.json'), '2.5.0');
     assert.equal(readVersion(dir, 'server/package.json'), '2.5.0');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -272,7 +272,7 @@ test('bump-version --level major zeros minor + patch', () => {
     assert.equal(readVersion(dir, 'package.json'), '4.0.0');
     assert.equal(readVersion(dir, 'server/package.json'), '4.0.0');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -292,7 +292,7 @@ test('bump-version refuses lockstep drift', () => {
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /Lockstep invariant violated/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -316,7 +316,7 @@ test('bump-version --notes-file uses file content as the tag annotation', () => 
     assert.match(annotation, /Fixes:/);
     assert.match(annotation, /the bug/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -349,7 +349,7 @@ test('bump-version refuses at cut time when --notes-file genuinely diverges from
     // check) even run — no working-tree mutation, no [PLAN] output at all.
     assert.doesNotMatch(out.stdout, /\[PLAN\]/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -377,7 +377,7 @@ test('bump-version does not refuse when --notes-file normalise-equals the defaul
     assert.equal(out.status, 0, out.stderr);
     assert.doesNotMatch(out.stderr, /disagree after normalising/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -407,7 +407,7 @@ test('bump-version --allow-notes-divergence permits a genuine divergence, with a
     assert.match(out.stdout, /\[WARN\] --allow-notes-divergence:.*disagree after normalising/);
     assert.equal(readVersion(dir, 'package.json'), '1.0.1');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -442,7 +442,7 @@ test('bump-version resolves DEFAULT_NOTES_FILE against repoRoot, not the invocat
     assert.notEqual(out.status, 0, out.stdout + out.stderr);
     assert.match(out.stderr, /--notes-file .* and docs\/release-notes-next\.md disagree after normalising/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -474,7 +474,7 @@ test('bump-version --dry-run reports a notes-file divergence instead of refusing
     assert.match(out.stdout, /--allow-notes-divergence/);
     assert.match(out.stdout, /\[PLAN\]/, 'the run must continue past the refusal under --dry-run');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -507,7 +507,7 @@ test('bump-version divergence check compares the BOM-stripped explicit text, not
     assert.doesNotMatch(out.stderr, /disagree after normalising/);
     assert.match(out.stderr, /BOM/i);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -526,7 +526,7 @@ test('bump-version does not warn on the default path (no --notes-file given)', (
     assert.equal(out.status, 0, out.stderr);
     assert.doesNotMatch(out.stdout, /\[WARN\] --notes-file/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -537,7 +537,7 @@ test('bump-version rejects an unknown --level', () => {
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /--level must be patch \| minor \| major/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -549,7 +549,7 @@ test('bump-version refuses a dirty tree (unless --dry-run)', () => {
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /Working tree is not clean/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -591,7 +591,7 @@ test('polluted GIT_* env cannot misdirect subprocess from throwaway repo', () =>
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -711,7 +711,7 @@ test('execGit merges a caller-supplied env with the scrub rather than discarding
     }).trim();
     assert.equal(authorDate, customDate);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -772,8 +772,8 @@ test('createAnnotatedTag resolves repoRoot even with an inherited GIT_DIR pointi
     delete process.env.GIT_DIR;
     for (const [k, v] of Object.entries(savedGitEnv)) process.env[k] = v;
     rmSync(notes, { force: true });
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(decoy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(decoy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -806,8 +806,8 @@ test('bump-version resolves the working tree from repoRoot even with an inherite
     const tags = gitExec(['tag', '--list'], { cwd: dir, encoding: 'utf8' }).trim();
     assert.equal(tags, 'v1.0.1');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(decoy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(decoy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -842,8 +842,8 @@ test('bump-version resolves the repository from repoRoot even with an inherited 
     const decoyTags = gitExec(['tag', '--list'], { cwd: decoy, encoding: 'utf8' }).trim();
     assert.equal(decoyTags, '', 'the tag must NOT land in the decoy repo GIT_DIR pointed at');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(decoy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(decoy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -882,7 +882,7 @@ test('bump-version preserves ## section headers in the tag annotation', () => {
     assert.match(annotation, /^## Fixes$/m, 'expected ## Fixes header to survive');
     assert.match(annotation, /^## Engineering$/m, 'expected ## Engineering header to survive');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -907,7 +907,7 @@ test('bump-version echoes an honoured marker in --notes-file on stdout', () => {
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /^\[allow\] .*honoured 1 literal\(s\): "CAFÉ™"$/m);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -936,7 +936,7 @@ test('bump-version echoes an honoured --notes-file marker even when the gate sti
     assert.match(out.stdout, /^\[allow\] .*honoured 1 literal\(s\): "CAFÉ™"$/m);
     assert.match(out.stderr, /Mojibake gate.*1 double-UTF-8-encoded mojibake span/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -966,7 +966,7 @@ test('bump-version never echoes a RELEASE_NOTES.md marker — it is refused inst
     assert.doesNotMatch(out.stdout, /^\[allow\]/m);
     assert.match(out.stdout, /mojibake gate \(--force\).*refused in RELEASE_NOTES\.md \(#1985\)/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -998,7 +998,7 @@ test('bump-version refuses on a conflict marker in RELEASE_NOTES.md, even with -
     assert.match(out.stderr, /line\(s\) 4, 8/);
     assert.match(out.stderr, /no allowlist/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1014,7 +1014,7 @@ test('bump-version refuses on a conflict marker in RELEASE_NOTES.md even with --
     assert.doesNotMatch(out.stdout, /DRY-RUN.*conflict/i);
     assert.match(out.stderr, /unresolved git conflict marker/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1036,7 +1036,7 @@ test('bump-version refuses on a conflict marker in --notes-file, even with --for
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /unresolved git conflict marker/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1061,7 +1061,7 @@ test('bump-version echoes an armed marker even when a conflict marker is what fa
     assert.match(out.stderr, /unresolved git conflict marker/);
     assert.match(out.stdout, /^\[allow\] .*honoured 1 literal\(s\): "CAFÉ™"$/m);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1071,7 +1071,7 @@ test('bump-version does not false-positive on a RELEASE_NOTES.md with no conflic
     const out = runBump(dir, ['--level', 'patch', '--dry-run', '--allow-placeholder']);
     assert.equal(out.status, 0, out.stderr);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1107,7 +1107,7 @@ test('bump-version refuses on a BOM in RELEASE_NOTES.md, even with --force', () 
     assert.match(out.stderr, /EF BB BF/);
     assert.match(out.stderr, /no allowlist or --force/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1124,7 +1124,7 @@ test('bump-version refuses on a BOM in RELEASE_NOTES.md even with --dry-run', ()
     assert.doesNotMatch(out.stdout, /DRY-RUN.*byte-order mark/i);
     assert.match(out.stderr, /byte-order mark/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1146,7 +1146,7 @@ test('bump-version refuses on a BOM in --notes-file, even with --force', () => {
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /begins with a UTF-8 byte-order mark/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1216,7 +1216,7 @@ test('createAnnotatedTag strips a BOM even when called directly, bypassing pre-f
       rmSync(notes, { force: true });
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1234,7 +1234,7 @@ test('bump-version --skip-cross-os skips the gate and still bumps + tags', () =>
     const tags = gitExec(['tag', '--list'], { cwd: dir, encoding: 'utf8' }).trim();
     assert.equal(tags, 'v1.0.1');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1250,7 +1250,7 @@ test('bump-version reports code-stats skipped in --dry-run when the script is ab
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /\[PLAN\] refresh code stats: skipped \(scripts\/code-stats\.mjs absent\)/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1264,7 +1264,7 @@ test('bump-version skips the code-stats refresh (script absent) but still bumps 
     const tags = gitExec(['tag', '--list'], { cwd: dir, encoding: 'utf8' }).trim();
     assert.equal(tags, 'v1.0.1');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1339,7 +1339,7 @@ test('readSidecarVersion / writeSidecarVersion round-trip and preserve the docst
     // The docstring above the version line survives the rewrite.
     assert.match(readFileSync(py, 'utf8'), /"""docstring\."""/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1348,7 +1348,7 @@ test('readSidecarVersion returns null when version.py is absent', () => {
   try {
     assert.equal(readSidecarVersion(dir), null);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1373,7 +1373,7 @@ test('pubspec version helpers round-trip with a monotonic build number', () => {
     assert.match(readFileSync(p, 'utf8'), /^version: 1\.6\.0\+10600000$/m);
     assert.match(readFileSync(p, 'utf8'), /sdk: \^3\.0\.0/); // other lines survive
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1382,7 +1382,7 @@ test('readPubspecVersion returns null when pubspec is absent', () => {
   try {
     assert.equal(readPubspecVersion(dir), null);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1438,7 +1438,7 @@ test('bump-version refuses to cut without notes (no placeholder by default)', ()
     assert.notEqual(out.status, 0);
     assert.match(out.stderr, /No release notes/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1471,7 +1471,7 @@ test('bump-version refuses an over-limit --notes-file, even with --force, before
     assert.equal(readVersion(dir, 'package-lock.json'), '1.0.0');
     assert.equal(readVersion(dir, 'server/package-lock.json'), '1.0.0');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1495,7 +1495,7 @@ test('bump-version run from a subdirectory finds the default notes file (no cras
     // The operator-facing label stays repo-relative, not an absolute path.
     assert.match(out.stdout, /\(annotation from docs\/release-notes-next\.md\)/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1525,7 +1525,7 @@ test('bump-version: explicit --notes-file docs/release-notes-next.md from a subd
     assert.equal(out.status, 0, out.stdout + out.stderr);
     assert.match(out.stdout, /\[DRY-RUN\]\[WARN\].*disagree after normalising/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

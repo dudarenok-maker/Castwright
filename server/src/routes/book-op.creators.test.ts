@@ -70,14 +70,14 @@ beforeAll(async () => {
 
 afterAll(() => {
   samples._resetSamplesRoot();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (samplesRoot) rmSync(samplesRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (samplesRoot) rmSync(samplesRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, '.staging'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, '.staging'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterEach(() => {

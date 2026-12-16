@@ -19,7 +19,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(bookDir, { recursive: true, force: true });
+  await rm(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');

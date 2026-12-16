@@ -64,7 +64,7 @@ async function stopFrom(pidRunDir, { backdateMs = 0, extra, after } = {}) {
     return { stdout, child, alive: pidIsAlive(child.pid), afterValue };
   } finally {
     if (pidIsAlive(child.pid)) spawnSync(process.execPath, ['-e', `process.kill(${child.pid})`], { windowsHide: true });
-    rmSync(install, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

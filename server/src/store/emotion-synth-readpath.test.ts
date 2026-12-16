@@ -53,7 +53,7 @@ describe('fs-33 — emotion survives the edits→cache→synth read path', () =>
       const picked = pickEmotionVariantVoice('qwen', variants, tagged?.emotion, 'qwen-v_wren');
       expect(picked).toBe('qwen-v_wren__angry');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

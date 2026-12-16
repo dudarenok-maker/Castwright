@@ -236,8 +236,8 @@ beforeEach(async () => {
   seam.failRenames.length = 0;
   seam.failRm.length = 0;
   seam.rmAttempts.length = 0;
-  rmSync(join(bookDir, 'exports'), { recursive: true, force: true });
-  rmSync(join(bookDir, '.audiobook', 'export-manifests'), { recursive: true, force: true });
+  rmSync(join(bookDir, 'exports'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(bookDir, '.audiobook', 'export-manifests'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterEach(() => {
@@ -247,7 +247,7 @@ afterEach(() => {
 afterAll(async () => {
   seam.releaseAll();
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -322,7 +322,7 @@ describe('cancel seams (#4223)', () => {
       expect(ls(exportsDir()).filter((n) => n.includes('.partial-'))).toEqual([]);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -356,7 +356,7 @@ describe('cancel seams (#4223)', () => {
       expect(ls(exportsDir()).filter((n) => n.includes('.partial-'))).toEqual([]);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -397,7 +397,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -426,7 +426,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -526,7 +526,7 @@ describe('cancel seams (#4223)', () => {
       expect((await request(app).get(`/api/books/${bookId}/exports/${job.id}`)).body.status).toBe('cancelled');
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -556,7 +556,7 @@ describe('cancel seams (#4223)', () => {
       expect(droppings()).toEqual([]);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -588,7 +588,7 @@ describe('cancel seams (#4223)', () => {
       expect(manifestOf(second.id).errorReason).toBe(SYNC_SENTENCE);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -607,7 +607,7 @@ describe('cancel seams (#4223)', () => {
       expect(droppings()).toEqual([]);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -638,7 +638,7 @@ describe('cancel seams (#4223)', () => {
       expect(droppings()).toEqual([]);
     } finally {
       await awaitInFlightJobs();
-      if (syncRoot) rmSync(syncRoot, { recursive: true, force: true });
+      if (syncRoot) rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -660,7 +660,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       errSpy.mockRestore();
       await awaitInFlightJobs();
-      if (syncRoot) rmSync(syncRoot, { recursive: true, force: true });
+      if (syncRoot) rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -678,7 +678,7 @@ describe('cancel seams (#4223)', () => {
       expect(existsSync(join(bookDir, '.audiobook', 'export-manifests', `${first.id}.json`))).toBe(true);
     } finally {
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -706,7 +706,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -727,7 +727,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -751,7 +751,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       errSpy.mockRestore();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -781,7 +781,7 @@ describe('cancel seams (#4223)', () => {
       expect(readFileSync(join(exportsDir(), first.filename, '01.mp3')).toString()).toBe('id3-3');
 
       /* With the leftover gone, a deleted flat folder drops the row on restart, as on main. */
-      rmSync(join(exportsDir(), first.filename), { recursive: true, force: true });
+      rmSync(join(exportsDir(), first.filename), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       resetJobs();
       const list = (await request(app).get(`/api/books/${bookId}/exports`)).body as Array<{ id: string }>;
       expect(list.map((j) => j.id)).not.toContain(third.id);
@@ -789,7 +789,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       errSpy.mockRestore();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -810,7 +810,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -831,7 +831,7 @@ describe('cancel seams (#4223)', () => {
       errSpy.mockRestore();
       seam.state.failCopy = false;
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -851,7 +851,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       errSpy.mockRestore();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -877,7 +877,7 @@ describe('cancel seams (#4223)', () => {
       errSpy.mockRestore();
       seam.state.failCopy = false;
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -901,7 +901,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       errSpy.mockRestore();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });
@@ -929,7 +929,7 @@ describe('cancel seams (#4223)', () => {
     } finally {
       seam.releaseAll();
       await awaitInFlightJobs();
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   });

@@ -230,7 +230,7 @@ test('main --apply writes cast.json + manuscript-edits.json + change-log.json ag
     assert.equal(changeLog.events[0].type, 'character_manually_added');
     assert.match(changeLog.events[0].note, /2 dialogue/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -255,7 +255,7 @@ test('main dry-run does NOT touch any file', async () => {
     assert.equal(cast.characters.length, 1, 'cast.json must not be modified in dry-run');
     assert.equal(existsSync(join(audioDir, 'change-log.json')), false, 'change-log.json must not be created in dry-run');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -296,6 +296,6 @@ test('main refuses to double-add an existing id', async () => {
     assert.equal(exitCode, 1);
     assert.match(captured, /already exists/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

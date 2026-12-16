@@ -115,8 +115,8 @@ function seedLegacyFiles() {
 }
 
 function seedSeries() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seedLegacyFiles();
   TITLES.forEach((t, i) => {
     writeState(bookDir(t), { bookId: ids[t], title: t, series: SERIES, position: i + 1 });
@@ -126,8 +126,8 @@ function seedSeries() {
 }
 
 function seedStandalone() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seedLegacyFiles();
   writeState(standaloneDir(), { bookId: standaloneId, title: 'Solo' });
   writeFileSync(join(standaloneDir(), '.audiobook', 'cast.json'), JSON.stringify({ characters: [{ ...legacy }] }));
@@ -195,8 +195,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('#4037 — the design route carries a legacy voice’s emotion variant to qwen-<uuid>', () => {
