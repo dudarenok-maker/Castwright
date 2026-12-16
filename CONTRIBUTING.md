@@ -658,6 +658,10 @@ The compact version:
    no `page.waitForTimeout` in new e2e (use state-based waits); no oversized
    inline test timeouts. (`scripts/check-no-budget-poll.mjs` is the automated
    gate; run it locally with `node scripts/check-no-budget-poll.mjs`.)
+8. Every recursive delete in test teardown (`rmSync` / `rm` / `rmdir` with
+   `recursive`) passes `maxRetries: 5, retryDelay: 100`, or it flakes on Windows
+   with EBUSY / EPERM / ENOTEMPTY. (`scripts/check-rm-retries.mjs` is the
+   automated gate; run it locally with `npm run check:rm-retries`.)
 
 **Mutation-verifying a server or frontend test against module-level state
 (#2028, #2063).** Both `server/vitest.config.ts` and the root
