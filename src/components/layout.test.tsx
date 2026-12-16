@@ -4113,6 +4113,31 @@ describe("Layout — Confirm's voice match re-runs when the cast changes mid-mat
 describe('Layout — a failed save on leaving a book is re-sent before the re-read (#3421)', () => {
   const elizaOf = (name: string) => ({ id: 'eliza', name, role: '', color: 'narrator' }) as Character;
 
+  /* #5987 — every test here shares `putBookStateMock`, and `castPutsForA` counts
+     all of its calls. A store whose save is still on a debounce or retry timer
+     when its test ends PUTs into the NEXT test's disk model, which (exhausted)
+     fails every cast PUT for A: under CPU load the repro's pending save fired
+     inside the exhausted test and added a second 4-PUT chain to its count. So
+     each test's store is drained before the next one starts: unmount Layout
+     (it queues nothing more), let the server answer, run the store's timers
+     out (fake ones by advancing, while they are still installed), then send
+     and await whatever is left. */
+  const stores: ReturnType<typeof makeStoreWithScopeAndPersistence>[] = [];
+  const newStore = () => {
+    const store = makeStoreWithScopeAndPersistence();
+    stores.push(store);
+    return store;
+  };
+  afterEach(async () => {
+    cleanup();
+    putBookStateMock.mockResolvedValue(undefined);
+    if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    vi.useRealTimers();
+    for (const store of stores.splice(0)) {
+      for (const id of ['A', 'B']) await act(async () => { await store.dispatch(flushBookPersistence(id) as never); });
+    }
+  });
+
   /* A disk model behind the mocked api: `disk` is what getBookState reads and
      what a successful cast PUT overwrites; `calls` is the ordered log the
      assertions read. The failure is armed by the test AFTER the edit, so a cast
@@ -4163,7 +4188,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
     store.getState().cast.characters.find((c) => c.id === 'eliza')?.name;
 
   it('repro: the save sent on leaving fails once, the retry lands, and the edit survives the return', async () => {
-    const store = makeStoreWithScopeAndPersistence();
+    const store = newStore();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4189,7 +4214,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
 
   it('exhausted: every retry fails, a toast is shown, and only then is the book re-read', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const store = makeStoreWithScopeAndPersistence();
+    const store = newStore();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4214,7 +4239,6 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
       expect(m.disk.A[0].name).toBe('Eliza');
     } finally {
       m.unsubscribe();
-      vi.useRealTimers();
     }
   });
 
@@ -4224,7 +4248,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
        edit would itself replace the kept save. Hold it back so the kept save
        is the only thing that could reach disk. */
     matchVoicesMock.mockReturnValue(new Promise(() => {}));
-    const store = makeStoreWithScopeAndPersistence();
+    const store = newStore();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4258,12 +4282,11 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
       expect(m.disk.A[0].name).toBe('Eliza');
     } finally {
       m.unsubscribe();
-      vi.useRealTimers();
     }
   });
 
   it('control: staying on the book, the retry heals a failed save with no toast', async () => {
-    const store = makeStoreWithScopeAndPersistence();
+    const store = newStore();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
