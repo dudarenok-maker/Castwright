@@ -3078,6 +3078,26 @@ function realStagedDesignedPreviewUrl(tempId: string, fields: StagedDesignedFiel
   return `${stagedCoverBase(tempId)}/designed-preview?${query}`;
 }
 
+export type StagedPreviewProbe =
+  | { ok: true }
+  | { ok: false; status: number; code?: string; script?: 'cjk-sc' | 'cjk-jp' };
+
+/** Ask for a staged preview and say why it was refused, which `<img>` cannot.
+    Status 0 means the request itself failed. */
+async function realProbeStagedPreview(url: string): Promise<StagedPreviewProbe> {
+  try {
+    const res = await fetch(url);
+    if (res.ok) return { ok: true };
+    const body = (await res.json().catch(() => ({}))) as {
+      code?: string;
+      script?: 'cjk-sc' | 'cjk-jp';
+    };
+    return { ok: false, status: res.status, code: body.code, script: body.script };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 async function realUploadStagedCover(
   tempId: string,
   file: File,
@@ -3116,6 +3136,10 @@ function mockStagedCoverPreviewUrl(_tempId: string, _key: string): string {
 
 function mockStagedDesignedPreviewUrl(_tempId: string, _fields: StagedDesignedFields): string {
   return mockStagedCover;
+}
+
+async function mockProbeStagedPreview(_url: string): Promise<StagedPreviewProbe> {
+  return { ok: true };
 }
 
 async function mockUploadStagedCover(
@@ -11565,6 +11589,7 @@ const real = {
   stagedCoverPreviewUrl: realStagedCoverPreviewUrl,
   stagedDesignedPreviewUrl: realStagedDesignedPreviewUrl,
   uploadStagedCover: realUploadStagedCover,
+  probeStagedPreview: realProbeStagedPreview,
   patchCoverFraming: realPatchCoverFraming,
   getAnalysisState: realGetAnalysisState,
   getBookBusy: realGetBookBusy,
@@ -11919,6 +11944,7 @@ const mock = {
   stagedCoverPreviewUrl: mockStagedCoverPreviewUrl,
   stagedDesignedPreviewUrl: mockStagedDesignedPreviewUrl,
   uploadStagedCover: mockUploadStagedCover,
+  probeStagedPreview: mockProbeStagedPreview,
   patchCoverFraming: mockPatchCoverFraming,
   getAnalysisState: mockGetAnalysisState,
   getBookBusy: mockGetBookBusy,

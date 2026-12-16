@@ -214,6 +214,8 @@ export interface ImportCandidate {
      title — verify" chip on the confirm screen. Optional because older
      server builds (pre-Bug-B) don't emit it. */
   seriesFromTitle?: boolean;
+  /* #4013 — the EPUB carries its own cover, staged as the `embedded` preview. */
+  hasEmbeddedCover?: boolean;
   sourceText: string;
   wordCount: number;
   byteSize: number;
