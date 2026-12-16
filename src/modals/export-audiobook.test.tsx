@@ -317,8 +317,9 @@ describe('ExportAudiobookModal', () => {
     });
     fireEvent.click(submit);
 
-    /* Wait for the EXPORTING state to render the Cancel button. */
-    const cancelBtn = await screen.findByTestId('export-cancel');
+    /* Cancel is always mounted; wait for the EXPORTING state to enable it. */
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancelBtn = screen.getByTestId('export-cancel');
     fireEvent.click(cancelBtn);
 
     await waitFor(() => {
@@ -391,7 +392,8 @@ describe('ExportAudiobookModal', () => {
         return btn;
       });
       fireEvent.click(submit);
-      fireEvent.click(await screen.findByTestId('export-cancel'));
+      await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('export-cancel'));
       await waitFor(() => {
         expect(screen.queryByTestId('export-active-job')).toBeNull();
         expect(screen.getByTestId('export-submit')).toBeInTheDocument();

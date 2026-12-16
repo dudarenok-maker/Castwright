@@ -2,16 +2,24 @@ import { test, expect, type Page } from '@playwright/test';
 import { waitForListenViewReady } from './helpers';
 
 /**
- * #5971 — a late click aimed at the export modal's Cancel must never land on
- * a control that does something else once the job has settled.
+ * #5971 — the export modal's footer keeps its controls in fixed places, so
+ * what sits under the cursor never changes role when a job starts or settles.
  *
- * Owner decision: Cancel and Submit get fixed positions, so what sits under
- * the cursor never changes role when a job finishes. Separate DOM nodes are
- * not enough: unmounting Cancel reflowed the right-aligned footer group, and
- * the primary's label going from "Exporting…" to a wider idle label grew it
- * leftward over Cancel's old box. This spec measures the layout itself:
- * record Cancel's box while the job runs, let the job settle, then sample
- * `document.elementFromPoint` across that box.
+ * Owner decision: Cancel and Submit get fixed positions. Separate DOM nodes
+ * are not enough, so this spec measures the layout itself. For each entry
+ * point and viewport it:
+ *  - start: records the idle Submit's box, clicks it, and samples
+ *    `document.elementFromPoint` across that box once the job runs. It must
+ *    never resolve to Cancel or Close (a second tap would abort the export);
+ *  - settle: records Cancel's box while the job runs, lets the job settle,
+ *    and samples across that box. It must never resolve to Submit, Retry or
+ *    Close (a late click would start a new export);
+ *  - fit: in idle, running and settled, the footer neither overflows nor
+ *    clips (scrollWidth, the button group's left edge inside the footer's
+ *    content box, the primary inside the modal) and every visible footer
+ *    button is on screen (short phones must reach them).
+ * Coarse-pointer rows (`touch: true`) exercise the 44 px targets; 360 px
+ * wide is the practical floor, below which the 44 px group cannot fit.
  *
  * Mock mode: the job ticks to `done` in ~2.4 s.
  */
@@ -20,16 +28,26 @@ const ENTRY_POINTS = [
   { name: 'Voice tile', open: (p: Page) => openTile(p, 'voice') },
   { name: 'Audiobookshelf tile', open: (p: Page) => openTile(p, 'audiobookshelf') },
   { name: 'Smart AudioBook tile', open: (p: Page) => openTile(p, 'smart_audiobook') },
+  { name: 'Captions tile', open: openCaptions },
 ];
-const VIEWPORTS = [
+const VIEWPORTS: Array<{ name: string; width: number; height: number; touch?: boolean }> = [
   { name: 'phone', width: 375, height: 812 },
   { name: 'phone', width: 412, height: 915 },
+  { name: 'coarse Moto G4', width: 360, height: 640, touch: true },
+  { name: 'coarse iPhone 13', width: 390, height: 664, touch: true },
   { name: 'desktop', width: 1280, height: 900 },
 ];
 
 async function openGeneric(page: Page) {
   await page
     .getByTestId('download-tile-m4b')
+    .getByRole('button', { name: /Download/i })
+    .click();
+}
+
+async function openCaptions(page: Page) {
+  await page
+    .getByTestId('download-tile-captions')
     .getByRole('button', { name: /Download/i })
     .click();
 }
@@ -45,23 +63,39 @@ async function openTile(page: Page, id: string) {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/** Footer fits its box and the primary stays inside the modal (no clipping). */
+/** Footer fits its box, the group stays inside it, nothing is clipped or off screen. */
 async function expectFooterFits(page: Page, state: string) {
   const m = await page.evaluate(() => {
     const modal = document.querySelector('[data-testid="export-audiobook-modal"]')!;
     const footer = modal.querySelector('footer')!;
     const primary = (modal.querySelector('[data-testid="export-submit"]') ??
       modal.querySelector('[data-testid="export-retry"]'))!;
+    const group = primary.parentElement!;
+    const pad = parseFloat(getComputedStyle(footer).paddingLeft);
+    const buttons = [...footer.querySelectorAll('button')].filter(
+      (b) => getComputedStyle(b).visibility !== 'hidden',
+    );
     return {
       scrollWidth: footer.scrollWidth,
       clientWidth: footer.clientWidth,
       primaryRight: primary.getBoundingClientRect().right,
       modalRight: modal.getBoundingClientRect().right,
+      groupLeft: group.getBoundingClientRect().left,
+      contentLeft: footer.getBoundingClientRect().left + pad,
+      lowestBottom: Math.max(...buttons.map((b) => b.getBoundingClientRect().bottom)),
+      innerHeight: window.innerHeight,
     };
   });
   expect(m.scrollWidth, `footer overflows when ${state}`).toBe(m.clientWidth);
   expect(m.primaryRight, `primary clipped by the modal when ${state}`).toBeLessThanOrEqual(
     m.modalRight,
+  );
+  expect(
+    m.groupLeft,
+    `button group spills left of the footer when ${state}`,
+  ).toBeGreaterThanOrEqual(m.contentLeft - 0.5);
+  expect(m.lowestBottom, `a footer button is below the screen when ${state}`).toBeLessThanOrEqual(
+    m.innerHeight,
   );
 }
 
@@ -93,7 +127,10 @@ async function hitsUnder(page: Page, box: Box, forbidden: string[]) {
 
 for (const vp of VIEWPORTS) {
   test.describe(`export modal footer positions — ${vp.name} ${vp.width}x${vp.height}`, () => {
-    test.use({ viewport: { width: vp.width, height: vp.height } });
+    test.use({
+      viewport: { width: vp.width, height: vp.height },
+      ...(vp.touch ? { hasTouch: true, isMobile: true } : {}),
+    });
 
     for (const entry of ENTRY_POINTS) {
       test(`${entry.name}: nothing role-changing sits where Cancel was`, async ({ page }) => {
