@@ -400,7 +400,13 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       audio/segments files) with segment 0 healthy ('amy') and segment 1
       dead-silent ('castor') — the silent one is what the signal scan flags
       and the repair loop re-records. */
-  async function scaffoldVerdictBook(bookTitle: string): Promise<{ bookId: string; chapterSlug: string }> {
+  let scaffoldSeq = 0;
+  async function scaffoldVerdictBook(
+    baseTitle: string,
+  ): Promise<{ bookId: string; chapterSlug: string; bookTitle: string }> {
+    /* Unique per call (#5988): a timed-out attempt's late fixture writes (after its ffmpeg encode) go to ITS
+       directory, never onto the retry's book. */
+    const bookTitle = `${baseTitle} ${++scaffoldSeq}`;
     const author = 'Verdict Author';
     const series = 'Standalones';
     const slug = 'chapter-one';
@@ -463,7 +469,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       }),
     );
 
-    return { bookId: id, chapterSlug: slug };
+    return { bookId: id, chapterSlug: slug, bookTitle };
   }
 
   function readSegmentsJson(bookTitle: string, chapterSlug: string): {
@@ -486,7 +492,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       sampleRate: SR,
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Accepted Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Accepted Story');
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -497,7 +503,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
 
-    const segFile = readSegmentsJson('Accepted Story', chapterSlug);
+    const segFile = readSegmentsJson(bookTitle, chapterSlug);
     expect(segFile.segments[1].suspect).toBeUndefined();
     expect(segFile.segments[1].qa?.status).toBe('ok');
     expect(segFile.segments[1].qaRetries).toBeGreaterThan(0);
@@ -529,8 +535,11 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       .send({ dryRun: false, modelKey: 'kokoro-v1' })
       .then((r) => r);
     await startedP;
-    expect(gate.isAnyGenerationActive()).toBe(true);
+    // Read, release, THEN assert: a failed assertion must not leave the held request open for the
+    // afterEach (and every later case behind it) to wait on.
+    const activeMidJob = gate.isAnyGenerationActive();
     release();
+    expect(activeMidJob).toBe(true);
     const res = await inflight;
     expect(res.text).toContain('qa_repair_complete');
     expect(gate.isAnyGenerationActive()).toBe(false);
@@ -668,8 +677,8 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
     const mp3 = await import('../tts/mp3.js');
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Short Decode Story');
-    const thisAudioRoot = audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Short Decode Story'));
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Short Decode Story');
+    const thisAudioRoot = audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle));
     const audioPath = join(thisAudioRoot, `${chapterSlug}.mp3`);
     const segPath = join(thisAudioRoot, `${chapterSlug}.segments.json`);
     const segFile = JSON.parse(readFileSync(segPath, 'utf8'));
@@ -704,7 +713,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       sampleRate: SR,
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Failed Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Failed Story');
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -719,7 +728,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     // The regression this closes: a still-bad repair must persist suspect:true,
     // not leave the field cleared to undefined by buildSynthReplacements's
     // unconditional freshVerdict construction (fs-51 Task 3 review finding).
-    const segFile = readSegmentsJson('Failed Story', chapterSlug);
+    const segFile = readSegmentsJson(bookTitle, chapterSlug);
     expect(segFile.segments[1].suspect).toBe(true);
     expect(segFile.segments[1].qa?.status).toBe('suspect');
     expect(segFile.segments[1].qaRetries).toBeGreaterThan(0);
@@ -737,7 +746,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       segments: [{ decodeCapHit: true }],
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Capped Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Capped Story');
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -748,7 +757,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect((done!.repaired as number[]).includes(1), 'a capped re-record was accepted as repaired').toBe(false);
     expect((done!.stillSuspect as number[]).includes(1), 'a capped re-record is not still-suspect').toBe(true);
 
-    const segFile = readSegmentsJson('Capped Story', chapterSlug);
+    const segFile = readSegmentsJson(bookTitle, chapterSlug);
     expect(segFile.segments[1].suspect, 'the cap hit did not keep suspect:true').toBe(true);
     expect(segFile.segments[1].qa?.reasons.some((r) => /Decode cap hit/.test(r))).toBe(true);
   });
@@ -757,8 +766,8 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
      ONLY for the decode cap (healthy audio, right-looking ratio) was never offered
      for repair. Mutation: removing the persisted-reason carry-over in the scan. */
   it('#5578 — the scan flags a segment generation saved as decode-cap suspect', async () => {
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Saved Cap Story');
-    const bookDir = join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Saved Cap Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Saved Cap Story');
+    const bookDir = join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle);
     const thisAudioRoot = audioDirFn(bookDir);
     // Healthy audio for BOTH segments, so the PCM scan alone finds nothing.
     writeFileSync(
@@ -801,7 +810,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       ],
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Substituted Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Substituted Story');
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -812,7 +821,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
 
-    const segFile = readSegmentsJson('Substituted Story', chapterSlug);
+    const segFile = readSegmentsJson(bookTitle, chapterSlug);
     expect(segFile.segments[1].voiceSubstitutedFrom).toBe('Requested Voice');
   });
 
@@ -827,11 +836,11 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       segments: [{ groupIndex: 1, characterId: 'castor', sentenceIds: [2], startSec: 0, endSec: 0.5 }], // clean — no substitution this time
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Cleared Substitution Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Cleared Substitution Story');
     // Inject a stale voiceSubstitutedFrom onto the pre-repair segment,
     // simulating a prior render that DID substitute.
     const segPath = join(
-      audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Cleared Substitution Story')),
+      audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle)),
       `${chapterSlug}.segments.json`,
     );
     const segFileBefore = JSON.parse(readFileSync(segPath, 'utf8'));
@@ -847,7 +856,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
 
-    const segFile = readSegmentsJson('Cleared Substitution Story', chapterSlug);
+    const segFile = readSegmentsJson(bookTitle, chapterSlug);
     expect(segFile.segments[1].voiceSubstitutedFrom).toBeUndefined();
   });
 
@@ -861,9 +870,9 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       segments: [{ groupIndex: 1, characterId: 'castor', sentenceIds: [2], startSec: 0, endSec: 0.5 }],
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Cleared Fallback Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Cleared Fallback Story');
     const segPath = join(
-      audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Cleared Fallback Story')),
+      audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle)),
       `${chapterSlug}.segments.json`,
     );
     const segFileBefore = JSON.parse(readFileSync(segPath, 'utf8'));
@@ -878,7 +887,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
 
-    const seg = readSegmentsJson('Cleared Fallback Story', chapterSlug).segments[1] as Record<string, unknown>;
+    const seg = readSegmentsJson(bookTitle, chapterSlug).segments[1] as Record<string, unknown>;
     expect('renderedFallbackEngine' in seg).toBe(false);
     expect('renderedFallbackCharacterId' in seg).toBe(false);
   });
@@ -901,7 +910,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       ],
     }));
 
-    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Stamped Fallback Story');
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Stamped Fallback Story');
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
       .send({ dryRun: false, modelKey: 'kokoro-v1' });
@@ -909,7 +918,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
 
-    const seg = readSegmentsJson('Stamped Fallback Story', chapterSlug).segments[1] as Record<string, unknown>;
+    const seg = readSegmentsJson(bookTitle, chapterSlug).segments[1] as Record<string, unknown>;
     expect(seg.renderedFallbackEngine).toBe('kokoro');
     expect(seg.renderedFallbackCharacterId).toBe('narrator');
   });

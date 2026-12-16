@@ -262,8 +262,9 @@ function parseSse(body: string): Array<Record<string, unknown>> {
 }
 
 describe('POST /:bookId/chapters/:chapterId/splice (remix)', () => {
-  it('boosts the target character region and preserves the chapter', async () => {
+  it('boosts the target character region and preserves the chapter', async ({ signal }) => {
     const before = await decodeAudioToPcm(readFileSync(join(audioRoot, `${SLUG}.mp3`)), SR);
+    signal.throwIfAborted(); // a timed-out attempt must not splice the retry's chapter
     const castorBefore = avgAbsRange(before, 1.05, 1.95);
     const amyBefore = avgAbsRange(before, 0.05, 0.95);
 
@@ -597,8 +598,11 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
       .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1', segmentIndices: [1] })
       .then((r) => r);
     await startedP;
-    expect(gate.isAnyGenerationActive()).toBe(true);
+    // Read, release, THEN assert: a failed assertion must not leave the held request open for the
+    // afterEach (and every later case behind it) to wait on.
+    const activeMidJob = gate.isAnyGenerationActive();
     release();
+    expect(activeMidJob).toBe(true);
     const res = await inflight;
     expect(res.text).toContain('splice_complete');
     expect(gate.isAnyGenerationActive()).toBe(false);

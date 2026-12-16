@@ -29,7 +29,7 @@ const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete']);
 const noop = (): void => {};
 
 export function trackInflight(app: Express): {
-  settle: () => Promise<void>;
+  settle: (maxMs?: number) => Promise<void>;
   request: (target: Express) => ReturnType<typeof supertest>;
 } {
   const pending = new Set<PromiseLike<unknown>>();
@@ -65,8 +65,26 @@ export function trackInflight(app: Express): {
         },
       });
     },
-    async settle() {
-      while (pending.size > 0) await Promise.allSettled([...pending].map((p) => Promise.resolve(p)));
+    /* Bounded (default 20 s, under the files' 60 s hook budget): a request that never ends (a held
+       mock whose release was skipped by a failed assertion) must cost ONE case, with a message naming
+       it, not time out the afterEach of every later case. The stuck requests are dropped. */
+    async settle(maxMs = 20_000) {
+      const drained = (async () => {
+        while (pending.size > 0) await Promise.allSettled([...pending].map((p) => Promise.resolve(p)));
+      })();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const expired = new Promise<'expired'>((resolve) => {
+        timer = setTimeout(() => resolve('expired'), maxMs);
+      });
+      try {
+        if ((await Promise.race([drained.then(() => 'done' as const), expired])) === 'expired') {
+          const stuck = pending.size;
+          pending.clear();
+          throw new Error(`settle(): ${stuck} request(s) (counting each request once client-side and once server-side) still in flight after ${maxMs} ms; dropped so later cases are not blocked`);
+        }
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }

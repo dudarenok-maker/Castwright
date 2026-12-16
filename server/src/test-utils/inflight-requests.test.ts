@@ -99,6 +99,18 @@ describe('trackInflight', () => {
     expect(handlerDone).toBe(true);
   });
 
+  it('settle(maxMs) gives up on a request that never ends: names the stuck records and does not block the next settle()', async () => {
+    const app = express();
+    const guard = trackInflight(app);
+    let started!: () => void;
+    const handlerStarted = new Promise<void>((r) => (started = r));
+    app.get('/never', () => started()); // never answers
+    void guard.request(app).get('/never').then(() => {}, () => {});
+    await handlerStarted;
+    await expect(guard.settle(100)).rejects.toThrow(/request\(s\).*still in flight/);
+    await guard.settle(100); // the stuck request was dropped: one hung case costs one case
+  }, 5000);
+
   it('settle() with nothing in flight resolves at once', async () => {
     const guard = trackInflight(express());
     await guard.settle();
