@@ -10,6 +10,11 @@
    degrades gracefully when there's nothing to re-synthesise from. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+
+/* #5988: real-ffmpeg cases; under 20 busy-loop processes on a 16-CPU box (2026-12-16) this file and its sibling
+   had 8 of 79 cases time out at the 15 s default (an idle box runs each in about 1 s). Same raise as
+   chapter-splice.test.ts. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

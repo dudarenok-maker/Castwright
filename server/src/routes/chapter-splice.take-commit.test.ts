@@ -13,6 +13,11 @@
  * test arms them. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+
+/* #5988: real-ffmpeg cases; under 20 busy-loop processes on a 16-CPU box (2026-12-16) this file and its sibling
+   had 8 of 79 cases time out at the 15 s default (an idle box runs each in about 1 s). Same raise as
+   chapter-splice.test.ts. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 import {
   existsSync,
   mkdirSync,
