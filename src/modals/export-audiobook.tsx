@@ -302,6 +302,10 @@ export function ExportAudiobookModal({
 
   if (!open) return null;
 
+  /* A job in flight: Cancel shows and Submit is disabled as "Exporting…" (#5971). */
+  const running =
+    !!activeJob && (activeJob.status === 'in_progress' || activeJob.status === 'queued');
+
   const handleSubmit = async () => {
     setMissing(null);
     setSubmitting(true);
@@ -581,11 +585,11 @@ export function ExportAudiobookModal({
               <button onClick={onClose} className="text-sm font-medium text-ink/60 hover:text-ink">
                 Close
               </button>
-              {activeJob &&
-              (activeJob.status === 'in_progress' || activeJob.status === 'queued') ? (
-                /* EXPORTING — Cancel signals the server to abort and
-                   returns the picker. Building copy stays as "Starting…"
-                   for the brief window before the first poll lands. */
+              {/* #5971 — Cancel has its own slot and never shares one with
+                  Submit: when a job finishes, a click aimed at Cancel must not
+                  land on a Submit that took its place. Signals the server to
+                  abort and returns the picker. */}
+              {running && (
                 <button
                   onClick={handleCancel}
                   data-testid="export-cancel"
@@ -593,9 +597,11 @@ export function ExportAudiobookModal({
                 >
                   Cancel
                 </button>
-              ) : activeJob && activeJob.status === 'failed' ? (
+              )}
+              {activeJob && activeJob.status === 'failed' ? (
                 /* FAILED — Retry re-POSTs the same format/destination
-                   without re-opening the picker. */
+                   without re-opening the picker. Same intent as Submit, so
+                   it keeps the primary slot. */
                 <button
                   onClick={handleRetry}
                   data-testid="export-retry"
@@ -606,17 +612,19 @@ export function ExportAudiobookModal({
               ) : (
                 <button
                   onClick={handleSubmit}
-                  disabled={!canSubmit}
+                  disabled={running || !canSubmit}
                   data-testid="export-submit"
                   className="px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {submitting
-                    ? 'Starting…'
-                    : tileHint
-                      ? tileHint.submitLabel
-                      : tab === 'download'
-                        ? 'Build download'
-                        : 'Build and save'}
+                  {running
+                    ? 'Exporting…'
+                    : submitting
+                      ? 'Starting…'
+                      : tileHint
+                        ? tileHint.submitLabel
+                        : tab === 'download'
+                          ? 'Build download'
+                          : 'Build and save'}
                 </button>
               )}
             </div>

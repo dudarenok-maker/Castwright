@@ -177,6 +177,45 @@ describe('ExportAudiobookModal', () => {
     expect(await screen.findByText(/done/i)).toBeInTheDocument();
   });
 
+  /* #5971 — Cancel used to share the primary slot with Submit, so the click a
+     user aimed at Cancel could land on Submit the instant the job finished and
+     start a new export. Cancel now has its own element; the primary slot stays
+     a disabled Submit for the whole run. */
+  it('keeps Cancel and Submit as distinct elements while a job runs (#5971)', async () => {
+    const started = makeJob({ id: 'exp_split', status: 'in_progress', progress: 0 });
+    mockedApi.createBookExport.mockResolvedValue(started);
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ExportAudiobookModal open={true} bookId="demo__sa__test" onClose={vi.fn()} />
+      </Provider>,
+    );
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    fireEvent.click(submit);
+
+    const cancel = await screen.findByTestId('export-cancel');
+    const runningSubmit = screen.getByTestId('export-submit') as HTMLButtonElement;
+    expect(cancel).not.toBe(runningSubmit);
+    expect(runningSubmit).toBeDisabled();
+    expect(runningSubmit).toHaveTextContent('Exporting…');
+
+    act(() => {
+      store.dispatch(
+        exportsActions.exportUpdated(
+          makeJob({ id: 'exp_split', status: 'done', progress: 1, downloadUrl: 'blob:demo' }),
+        ),
+      );
+    });
+    /* The Cancel element is removed, not re-labelled into Submit. */
+    await waitFor(() => expect(screen.queryByTestId('export-cancel')).toBeNull());
+    expect(cancel.isConnected).toBe(false);
+    expect(mockedApi.createBookExport).toHaveBeenCalledTimes(1);
+  });
+
   it('switches the export format to MP3.ZIP and submits with that format', async () => {
     mockedApi.createBookExport.mockResolvedValue(makeJob({ status: 'in_progress', progress: 0 }));
 
