@@ -8,6 +8,11 @@ import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
+/* #5988: the round loops issue ~100 fsynced queue writes per test (30 requests
+   measured 13.9 s on a contended box against the 15 s default). A timeout also
+   strands requests that land in the NEXT test and fail it with a bogus diff. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 let root: string;
 let app: Express;
 let paths: typeof import('./paths.js');
