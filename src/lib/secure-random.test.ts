@@ -206,6 +206,31 @@ describe('makeSecureRandom — CodeQL js/insecure-randomness guard for custom al
     expect(slugs.size).toBe(1000);
   });
 
+  it('fallback stays distinct when the clock ticks mid-run (#5987)', () => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: undefined,
+      configurable: true,
+    });
+    /* Deterministic stand-in for the real-clock tick that made the 1000-call
+       test flaky: sweep tick periods with a fixed base timestamp. */
+    let calls = 0;
+    let per = 1;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => 1_765_000_000_000 + Math.floor(calls / per));
+    try {
+      const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+      for (per = 1; per <= 300; per += 1) {
+        const slugs = new Set<string>();
+        for (let i = 0; i < 1000; i += 1) {
+          calls = i;
+          slugs.add(makeSecureRandom(alphabet, 12));
+        }
+        expect(slugs.size, `tick every ${per} calls`).toBe(1000);
+      }
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('falls back when getRandomValues throws', () => {
     Object.defineProperty(globalThis, 'crypto', {
       value: {

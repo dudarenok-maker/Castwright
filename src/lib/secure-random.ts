@@ -73,12 +73,21 @@ export function makeSecureRandom(
      This ensures each of 1000 rapid calls produces a distinct output. */
   fallbackCounter = (fallbackCounter + 1) % 0x100000000;
   const timestamp = Date.now();
-  const counterVal = fallbackCounter;
+  let counterVal = fallbackCounter;
+  /* Fixed-width digit count covering the 32-bit counter range. */
+  const counterDigits = Math.ceil(32 / Math.log2(alphabet.length));
   let result = '';
   for (let i = 0; i < length; i += 1) {
-    /* Mix timestamp, counter, and position index using a simple XOR-based
-       mixing to ensure entropy varies across positions and calls. */
-    const mixed = (timestamp ^ (counterVal * 33)) + i * 73;
+    if (i < counterDigits) {
+      /* Leading positions carry the counter as base-|alphabet| digits, so two
+         calls never collide even when the timestamp ticks between them (the
+         XOR mix below is not injective across differing timestamps). */
+      result += alphabet[counterVal % alphabet.length];
+      counterVal = Math.floor(counterVal / alphabet.length);
+      continue;
+    }
+    /* Remaining positions: mix timestamp and position index. */
+    const mixed = (timestamp ^ (fallbackCounter * 33)) + i * 73;
     result += alphabet[((mixed >>> (i % 16)) & 0xFF) % alphabet.length];
   }
   return result;
