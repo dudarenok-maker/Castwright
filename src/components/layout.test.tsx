@@ -38,7 +38,7 @@ import { castDesignSlice } from '../store/cast-design-slice';
 import { queueSlice } from '../store/queue-slice';
 import { tourSlice } from '../store/tour-slice';
 import { listenProgressSlice } from '../store/listen-progress-slice';
-import { settingsSlice } from '../store/settings-slice';
+import { settingsSlice, DEFAULT_AUTOSAVE_DEBOUNCE_MS } from '../store/settings-slice';
 import { continueListeningSlice } from '../store/continue-listening-slice';
 import {
   persistenceMiddleware,
@@ -380,8 +380,13 @@ function tracked<S extends { dispatch: (action: never) => unknown }>(books: Set<
    that never settles (the #3426 stall model's deferred, `repairFetch`'s held
    request once a reload is decided in the #3713 block) can never send again:
    it is waited on for at most DRAIN_BOUND_MS, just over the longest retry gap
-   a live flight on real timers can still be in, then left. */
-const DRAIN_BOUND_MS = Math.max(...FLUSH_RETRY_DELAYS_MS) + 500;
+   a live flight on real timers can still be in, then left. Fake timers are
+   advanced past a whole chain: the save debounce (the settings slice's
+   default, which every store here keeps) plus every retry gap. */
+const DRAIN_MARGIN_MS = 500;
+const DRAIN_BOUND_MS = Math.max(...FLUSH_RETRY_DELAYS_MS) + DRAIN_MARGIN_MS;
+const DRAIN_FAKE_ADVANCE_MS =
+  DEFAULT_AUTOSAVE_DEBOUNCE_MS + FLUSH_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) + DRAIN_MARGIN_MS;
 async function drainPersistenceStores() {
   const stores = persistenceStores.splice(0);
   if (stores.length === 0) {
@@ -390,7 +395,7 @@ async function drainPersistenceStores() {
   }
   cleanup();
   putBookStateMock.mockResolvedValue(undefined);
-  if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(DRAIN_FAKE_ADVANCE_MS); });
   vi.useRealTimers();
   for (const { store, books } of stores) {
     const waits = Array.from(books, (id) => store.dispatch(flushBookPersistence(id)) as Promise<unknown> | null);
