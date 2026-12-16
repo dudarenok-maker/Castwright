@@ -41,15 +41,10 @@ const TITLE = 'Render Job Book';
 const NEW_TITLE = 'Render Job Book Renamed';
 const MANUSCRIPT_ID = 'm_render_job_test';
 
-let workspaceRoot: string;
 let bookDir: string;
 let newDir: string;
 let app: Express;
 let bookId: string;
-let bookJobKinds: typeof import('../workspace/book-op-lock.js').bookJobKinds;
-let __awaitScoringSettled: typeof import('./generation.js').__awaitScoringSettled;
-let configModule: typeof import('../config/resolver.js');
-let aggregateModule: typeof import('../audio/render-integrity/aggregate.js');
 
 const goodSynth = async () => ({
   pcm: Buffer.alloc(2),
@@ -109,17 +104,19 @@ function seedBook(): void {
   );
 }
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'audiobook-render-job-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+const { generationRouter, __awaitScoringSettled } = await import('./generation.js');
+const { bookStateRouter } = await import('./book-state.js');
+const paths = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const { bookJobKinds } = await import('../workspace/book-op-lock.js');
+const configModule = await import('../config/resolver.js');
+const aggregateModule = await import('../audio/render-integrity/aggregate.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'audiobook-render-job-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  const { generationRouter, __awaitScoringSettled: settled } = await import('./generation.js');
-  __awaitScoringSettled = settled;
-  const { bookStateRouter } = await import('./book-state.js');
-  const paths = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  bookJobKinds = (await import('../workspace/book-op-lock.js')).bookJobKinds;
-  configModule = await import('../config/resolver.js');
-  aggregateModule = await import('../audio/render-integrity/aggregate.js');
   bookId = paths.makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   newDir = join(workspaceRoot, 'books', AUTHOR, SERIES, NEW_TITLE);
@@ -135,7 +132,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const cacheModule = await import('../store/analysis-cache.js');
   await cacheModule.clearAnalysisCache(MANUSCRIPT_ID);
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

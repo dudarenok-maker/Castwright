@@ -189,19 +189,12 @@ vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => ({
   }),
 }));
 
-let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let statePath: string;
 let app: Express;
 let bookId: string;
 let mp3Bytes: Buffer;
-let take: typeof ChapterTake;
-let lock: typeof BookOpLock;
-let generation: typeof import('./generation.js');
-let coordination: typeof import('./chapter-job-coordination.js');
-let fileLock: typeof import('../workspace/file-lock.js');
-let verdictsIo: typeof import('../audio/render-integrity/verdicts-io.js');
 
 function tone(durationSec: number, amp: number): Buffer {
   const n = Math.round(durationSec * SR);
@@ -227,21 +220,23 @@ const segmentsFile = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'splice-take-commit-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const { chapterSpliceRouter } = await import('./chapter-splice.js');
+const generation = await import('./generation.js');
+const coordination = await import('./chapter-job-coordination.js');
+const paths = await import('../workspace/paths.js');
+const mp3 = await import('../tts/mp3.js');
+const take: typeof ChapterTake = await import('../workspace/chapter-take.js');
+const lock: typeof BookOpLock = await import('../workspace/book-op-lock.js');
+const fileLock = await import('../workspace/file-lock.js');
+const verdictsIo = await import('../audio/render-integrity/verdicts-io.js');
+
 beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'splice-take-commit-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  const { chapterSpliceRouter } = await import('./chapter-splice.js');
-  generation = await import('./generation.js');
-  coordination = await import('./chapter-job-coordination.js');
-  const paths = await import('../workspace/paths.js');
-  const mp3 = await import('../tts/mp3.js');
-  take = await import('../workspace/chapter-take.js');
-  lock = await import('../workspace/book-op-lock.js');
-  fileLock = await import('../workspace/file-lock.js');
-  verdictsIo = await import('../audio/render-integrity/verdicts-io.js');
-
   bookId = paths.makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   audioRoot = join(bookDir, 'audio');
