@@ -30,7 +30,7 @@ const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 const dirs: string[] = [];
 
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   vi.mocked(resolveRequired).mockClear();
   if (ORIGINAL_ACCELERATOR === undefined) delete process.env.ACCELERATOR;
   else process.env.ACCELERATOR = ORIGINAL_ACCELERATOR;

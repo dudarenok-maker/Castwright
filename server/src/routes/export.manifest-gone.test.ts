@@ -149,7 +149,7 @@ beforeEach(async () => {
   writer.onNth = 0;
   writer.calls = 0;
   writer.hold = null;
-  for (const t of [TITLE, TITLE_B]) rmSync(dirOf(t), { recursive: true, force: true });
+  for (const t of [TITLE, TITLE_B]) rmSync(dirOf(t), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   gate = new Promise<void>((r) => (release = r));
   progressSeen = new Promise<void>((r) => (progressed = r));
 });
@@ -157,7 +157,7 @@ beforeEach(async () => {
 afterAll(async () => {
   release();
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -171,7 +171,7 @@ describe('rehydrateBook drops a row whose manifest is gone, whatever its status 
     scaffold(TITLE, bookId, { manifestsDir: true, withExport: true });
     expect((await list()).body).toMatchObject([{ id: EXPORT_ID, bookId }]);
 
-    rmSync(dirOf(TITLE), { recursive: true, force: true });
+    rmSync(dirOf(TITLE), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     scaffold(TITLE, bookId, { manifestsDir: false, withExport: false });
     const after = await list();
     expect(after.status).toBe(200);
@@ -201,7 +201,7 @@ describe('rehydrateBook drops a row whose manifest is gone, whatever its status 
     );
     expect((await list()).body).toMatchObject([{ id: 'exp_orphan', status: 'in_progress' }]);
 
-    rmSync(dirOf(TITLE), { recursive: true, force: true });
+    rmSync(dirOf(TITLE), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     scaffold(TITLE, bookId, { manifestsDir: false, withExport: false });
     expect((await list()).body).toEqual([]);
   });
@@ -210,7 +210,7 @@ describe('rehydrateBook drops a row whose manifest is gone, whatever its status 
     scaffold(TITLE, bookId, { manifestsDir: true, withExport: true });
     expect((await list()).body).toMatchObject([{ id: EXPORT_ID, bookId }]);
 
-    rmSync(dirOf(TITLE), { recursive: true, force: true });
+    rmSync(dirOf(TITLE), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     scaffold(TITLE, bookId, { manifestsDir: true, withExport: false });
     expect((await list()).body).toEqual([]);
   });
@@ -332,7 +332,7 @@ describe('rehydrateBook drops a row whose manifest is gone, whatever its status 
     expect((await list(bookId)).body).toHaveLength(1);
     expect((await list(bookIdB)).body).toHaveLength(1);
 
-    rmSync(dirOf(TITLE), { recursive: true, force: true });
+    rmSync(dirOf(TITLE), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     scaffold(TITLE, bookId, { manifestsDir: false, withExport: false });
     expect((await list(bookId)).body).toEqual([]);
     expect(ids((await list(bookIdB)).body)).toEqual([EXPORT_ID]);

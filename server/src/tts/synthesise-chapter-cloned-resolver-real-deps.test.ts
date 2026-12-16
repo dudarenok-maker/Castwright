@@ -114,7 +114,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('synthesise-chapter cloned-voice resolver pre-pass — REAL production deps (fs-38 Wave 3b2, Task 6 review IMPORTANT-3)', () => {

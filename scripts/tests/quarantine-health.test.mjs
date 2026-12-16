@@ -1245,7 +1245,7 @@ test('boundedVitestSpawn: a timed-out run kills its whole process tree, not just
     assert.ok(!alive(pid), `grandchild pid ${pid} survived the timeout`);
   } finally {
     if (pid && alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
-    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   }
 });
 
@@ -1405,7 +1405,7 @@ test('buildParseFailureMessage and reportParseFailure reach $GITHUB_STEP_SUMMARY
     try {
       const { rmSync } = await import('node:fs');
       rmSync(summaryPath, { force: true });
-      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {}
   }
 });
@@ -1520,7 +1520,7 @@ test('main() end-to-end: parse-failure dispatch reaches $GITHUB_STEP_SUMMARY (Fi
     try {
       rmSync(summaryPath, { force: true });
       rmSync(registerPath, { force: true });
-      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {}
   }
 });
@@ -1594,7 +1594,7 @@ for (const [label, stdout] of [
       if (originalActions === undefined) delete process.env.GITHUB_ACTIONS;
       else process.env.GITHUB_ACTIONS = originalActions;
       process.exitCode = originalExitCode;
-      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 }
@@ -1630,7 +1630,7 @@ test('main() end-to-end: a NON-empty register report also names RUNNER_OS in its
     if (originalRunnerOs === undefined) delete process.env.RUNNER_OS;
     else process.env.RUNNER_OS = originalRunnerOs;
     process.exitCode = originalExitCode;
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1761,7 +1761,7 @@ _Empty — no tests are currently quarantined._
     try {
       rmSync(summaryPath, { force: true });
       rmSync(registerPath, { force: true });
-      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {}
   }
 });
@@ -1867,7 +1867,7 @@ async function driveMainWithLoad(loadEnv, { shape = () => ({}), passMs, proc, fa
     if (saved.s === undefined) delete process.env.GITHUB_STEP_SUMMARY; else process.env.GITHUB_STEP_SUMMARY = saved.s;
     if (saved.l === undefined) delete process.env.QUARANTINE_HEALTH_LOAD; else process.env.QUARANTINE_HEALTH_LOAD = saved.l;
     process.exitCode = saved.x;
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return seen;
 }
@@ -2441,7 +2441,7 @@ async function runInterruptedHost(how, { syncKill = false } = {}) {
   } finally {
     if (loadPid && pidIsAlive(loadPid)) { try { process.kill(loadPid, 'SIGKILL'); } catch { /* already gone */ } }
     host.kill('SIGKILL');
-    if (ex(dir)) rmSync(dir, { recursive: true, force: true });
+    if (ex(dir)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

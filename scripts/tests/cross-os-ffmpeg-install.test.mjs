@@ -193,7 +193,7 @@ function probePowerShell(exe) {
   try {
     return spawnSync(exe, args, { encoding: 'utf8', windowsHide: true, cwd: dir });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -322,7 +322,7 @@ function parsePowerShellSyntaxErrors(scriptText, observed = {}) {
     const parsed = JSON.parse(stdout);
     return Array.isArray(parsed) ? parsed : [parsed];
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -383,7 +383,7 @@ function runStubbedFfmpegScript(scriptBody, stubPreamble, { withLocalAppData = t
     }
     return { ...proc, githubPathContents, localAppDataDir };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

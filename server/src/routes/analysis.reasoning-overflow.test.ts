@@ -122,7 +122,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   restoreEnv('ANALYZER_OLLAMA_CONCURRENCY', originalConcurrency);
   restoreEnv('STAGE2_COVERAGE_RETRIES', originalCoverageRetries);
@@ -188,7 +188,7 @@ async function seedBook(
   const manuscriptId = `test-overflow-spend-${label}-${Date.now()}-${Math.random()}`;
   const title = `Overflow Spend ${label}`;
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
 
   const { makeBookId } = await import('../workspace/paths.js');

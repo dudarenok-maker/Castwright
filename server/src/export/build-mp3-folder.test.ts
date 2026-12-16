@@ -124,7 +124,7 @@ describeIfFfmpeg('buildMp3Folder', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('writes one tagged MP3 per non-excluded chapter, ordered by id, with NN- filenames', async () => {

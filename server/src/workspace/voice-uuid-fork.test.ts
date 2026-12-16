@@ -72,7 +72,7 @@ function book(title: string, bookId: string, chars: object[]): string {
 const tornCast = (dir: string) => writeFileSync(join(dir, '.audiobook', 'cast.json'), '{"characters":[');
 
 function reset() {
-  rmSync(join(root, 'books'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(root, 'books'), { recursive: true });
 }
 const empty = { followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
@@ -94,7 +94,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   delete process.env.WORKSPACE_DIR;
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('scanVoiceHolders (#3992)', () => {
@@ -346,7 +346,7 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
       const names = real.readdirSync(p, o) as unknown[];
       if (resolve(String(p)) === resolve(join(root, 'books', 'Author'))) {
-        rmSync(join(root, 'books', 'Author', 'Series'), { recursive: true, force: true });
+        rmSync(join(root, 'books', 'Author', 'Series'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
       return names;
     }) as unknown as typeof fs.readdirSync);
@@ -355,7 +355,7 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     } finally {
       vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
     }
-    rmSync(join(root, 'books'), { recursive: true, force: true });
+    rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     expect(await namedQwenVoices()).toEqual(new Set());
     reset();
   });

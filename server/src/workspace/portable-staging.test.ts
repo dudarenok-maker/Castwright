@@ -15,12 +15,12 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
-  rmSync(staging.STAGING_ROOT, { recursive: true, force: true });
+  rmSync(staging.STAGING_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const HOUR = 60 * 60 * 1000;

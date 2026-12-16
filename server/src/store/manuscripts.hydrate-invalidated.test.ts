@@ -58,7 +58,7 @@ describe('getOrHydrateManuscript -- invalidated while reading', () => {
       expect(record?.chapterHints.length).toBe(1);
       expect(getManuscript('m_hydrate_inval')).toBeDefined();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.TEST_BOOK_DIR;
     }
   });
@@ -91,7 +91,7 @@ describe('getOrHydrateManuscript -- invalidated while reading', () => {
       expect(next?.chapterHints[0]?.excluded).toBe(true);
       expect(getManuscript('m_hydrate_inval')).toBe(next);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.TEST_BOOK_DIR;
     }
   });

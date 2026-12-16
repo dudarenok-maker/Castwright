@@ -33,12 +33,12 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   sweep.__resetDuplicateBookIdRepairsForTest();
 });
 afterEach(() => {
@@ -264,16 +264,16 @@ describe('an unreadable gate file at boot fails closed (#3713)', () => {
   const entry = (bookId: string) => ({ bookId, repairedAt: new Date().toISOString() });
   /* A directory where the file should be: readFile fails with EISDIR, not ENOENT -- the "exists but unreadable" shape. */
   const makeUnreadable = () => {
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(file(), { recursive: true });
   };
   const makeReadable = (...ids: string[]) => {
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeFileSync(file(), JSON.stringify({ version: 2, epoch: 'ep-file', entries: ids.map(entry), manuscripts: [] }));
   };
   afterEach(() => {
     vi.useRealTimers();
-    rmSync(file(), { recursive: true, force: true });
+    rmSync(file(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('is never overwritten by a fresh file: a repair in the same boot persists nothing over it', async () => {

@@ -114,7 +114,7 @@ describe('loadDroppedQuotes / saveDroppedQuotes', () => {
   });
 
   afterEach(async () => {
-    await rm(workDir, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('loadDroppedQuotes returns an empty envelope when the file does not exist', async () => {

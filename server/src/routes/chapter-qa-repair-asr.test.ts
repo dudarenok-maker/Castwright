@@ -117,7 +117,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   delete process.env.SEG_ASR_ENABLED;
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function parseSse(body: string): Array<Record<string, unknown>> {

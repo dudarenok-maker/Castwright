@@ -54,7 +54,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(() => {
@@ -97,7 +97,7 @@ function seed(onDisk: Record<string, string>, chapter: { excluded?: boolean } = 
   seq += 1;
   const title = `Promotion Book ${seq}`;
   /* One book at a time: a lookup scans the whole library. */
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   const bookId = paths.makeBookId('Promoter', 'Ser', title);
   const bookDir = join(paths.BOOKS_ROOT, 'Promoter', 'Ser', title);
   const audio = join(bookDir, 'audio');
@@ -199,7 +199,7 @@ describe('reconcileSlug step 6: R3-5 promotion', () => {
 
   it('does nothing for a book with no audio folder at all', async () => {
     const book = seed({});
-    rmSync(book.audio, { recursive: true, force: true });
+    rmSync(book.audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
     await expect(reconcile(book)).resolves.toBeUndefined();
 

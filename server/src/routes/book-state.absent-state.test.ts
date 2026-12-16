@@ -80,7 +80,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.txt'), 'Chapter 1\n\nSome text here.\n');
   writeFileSync(
@@ -109,7 +109,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -132,7 +132,7 @@ const moveBook = () => {
   mkdirSync(join(workspaceRoot, 'books', AUTHOR, SERIES), { recursive: true });
   renameSync(bookDir, movedDir());
 };
-const deleteBook = () => rmSync(bookDir, { recursive: true, force: true });
+const deleteBook = () => rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
 describe('absent state.json after queueing on the old-path lock (#3700)', () => {
   it('P1: exclude toggle -> 404, chapter not excluded, no in-memory change', async () => {

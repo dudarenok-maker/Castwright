@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** Seed <venv>/Lib/site-packages/<pkg>. */

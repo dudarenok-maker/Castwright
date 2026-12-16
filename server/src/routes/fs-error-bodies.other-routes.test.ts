@@ -116,8 +116,8 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (samplesRoot) rmSync(samplesRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (samplesRoot) rmSync(samplesRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

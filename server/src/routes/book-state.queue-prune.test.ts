@@ -59,7 +59,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const { rm } = await import('node:fs/promises');
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('DELETE /api/books/:bookId prunes queue entries', () => {

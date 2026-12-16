@@ -63,7 +63,7 @@ function probeLinkSupport() {
   } catch (err) {
     return `cannot create a ${IS_WIN ? 'junction' : 'directory symlink'} on this filesystem (launch.mjs's junction guard is untested on this run, not confirmed passing): ${err.message}`;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -97,8 +97,8 @@ function runThroughJunction(nodeArgs = []) {
     return spawnSync(process.execPath, [...nodeArgs, target], { encoding: 'utf8', windowsHide: true });
   } finally {
     removeLink(linkPath);
-    rmSync(container, { recursive: true, force: true });
-    rmSync(fixtureRoot, { recursive: true, force: true });
+    rmSync(container, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

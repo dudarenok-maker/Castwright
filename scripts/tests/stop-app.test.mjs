@@ -206,7 +206,7 @@ async function runMain({ server, tts }) {
       },
     });
   } finally {
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return { out: lines.join('\n'), exitCode };
 }
@@ -247,7 +247,7 @@ async function pruneCalls({ server, tts }) {
       pruneOwners: (d) => calls.push(d),
     });
   } finally {
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return { calls, runDir };
 }
@@ -330,8 +330,8 @@ test('main: stops pid files found in every run dir it is given', async () => {
       pruneOwners: () => {},
     });
   } finally {
-    rmSync(a, { recursive: true, force: true });
-    rmSync(b, { recursive: true, force: true });
+    rmSync(a, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(b, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   assert.deepEqual(killed, [1111, 2222]);
 });
@@ -359,7 +359,7 @@ async function reuseGuard(startTimeOf) {
       startTimeOf: () => startTimeOf(writtenMs),
     });
   } finally {
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return { killed, out: lines.join('\n') };
 }

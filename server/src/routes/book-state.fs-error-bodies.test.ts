@@ -78,7 +78,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -86,7 +86,7 @@ afterEach(async () => {
   faultedWrites.clear();
   fault.armOnProgressRead = false;
   fault.stateReadsFail = false;
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookOp.__bookDirIndexForTest().clear();
   const { removeManuscript } = await import('../store/manuscripts.js');
   removeManuscript('m_fs_bodies');

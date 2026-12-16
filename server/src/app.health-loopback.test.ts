@@ -31,7 +31,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise((r) => server.close(r));
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function getHealth(host: string, headers: Record<string, string> = {}) {

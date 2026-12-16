@@ -78,7 +78,7 @@ describe('stamp I/O', () => {
         builtVersion: '1.8.0',
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
   it('returns null for a missing stamp (M2)', () => {
@@ -86,7 +86,7 @@ describe('stamp I/O', () => {
     try {
       expect(readStamp(dir)).toBeNull();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
   it('returns null for a corrupt stamp rather than throwing', () => {
@@ -95,7 +95,7 @@ describe('stamp I/O', () => {
       writeFileSync(stampPath(dir), '{not json', 'utf8');
       expect(readStamp(dir)).toBeNull();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

@@ -84,7 +84,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const { clearAnalysisCache } = await import('../store/analysis-cache.js');
   await clearAnalysisCache(STAMP_MANUSCRIPT_ID);
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(async () => {

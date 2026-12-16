@@ -86,7 +86,7 @@ describe('importPortableBundle containment', () => {
     try {
       expect(readdirSync(r.targetPath)).toContain('manuscript.txt');
     } finally {
-      rmSync(r.targetPath, { recursive: true, force: true });
+      rmSync(r.targetPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

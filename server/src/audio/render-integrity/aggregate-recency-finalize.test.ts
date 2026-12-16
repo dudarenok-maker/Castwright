@@ -93,7 +93,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const readSegs = (slug: string) => JSON.parse(readFileSync(join(bookDir, 'audio', `${slug}.segments.json`), 'utf8'));

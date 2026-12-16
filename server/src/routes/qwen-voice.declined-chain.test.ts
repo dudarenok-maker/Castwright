@@ -150,8 +150,8 @@ const linkTo = (title: Title, characterId = 'wren') => ({
 
 /* One / Two (declined One) / Three (links Two) [/ Four (links Three)] */
 function seedChain(opts: { four?: boolean } = {}) {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBook('Book One', [{ ...baseRow }]);
   writeBook('Book Two', [{ ...baseRow, declinedVoiceFrom: [ids['Book One']] }]);
   writeBook('Book Three', [{ ...baseRow, ...linkTo('Book Two') }]);
@@ -215,8 +215,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });

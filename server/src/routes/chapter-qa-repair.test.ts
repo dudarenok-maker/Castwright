@@ -229,7 +229,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* #5988: a timed-out case's request keeps running; wait for it so it cannot reach the next case. */

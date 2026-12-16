@@ -427,7 +427,7 @@ describe('every .queue.json write sits in a serializeQueueMutation span that hol
   describe('negative controls: each failing shape is caught in a temp tree', () => {
     const dirs: string[] = [];
     afterEach(() => {
-      for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+      for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
     function tree(files: Record<string, string>): string {
       const root = mkdtempSync(join(tmpdir(), 'queue-span-guard-'));

@@ -129,8 +129,8 @@ const promote = (t: Title, previewVoiceId: string) =>
 /* One, Two, Three never designed; Two and Three both linked to One (the linker's
    output for a fresh series). */
 function seedNeverDesigned() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
   writeBook('Book One', [{ ...legacy }]);
   writeBook('Book Two', [{ ...legacy, ...linkTo('Book One') }]);
@@ -187,8 +187,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("P12-1 — a decliner's kept first design is never shared", () => {
@@ -344,7 +344,7 @@ describe('Y1 — the holder scan stays in the series', () => {
     await seedUnrelated();
     beforeShareLanding.bookId = ids['Book Two'];
     beforeShareLanding.fn = async () => {
-      rmSync(otherDir(), { recursive: true, force: true }); // the user deletes an unrelated book
+      rmSync(otherDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // the user deletes an unrelated book
     };
     const res = await design('Book Two');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -360,7 +360,7 @@ describe('Y1 — the holder scan stays in the series', () => {
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
     beforeShareLanding.bookId = ids['Book Two'];
     beforeShareLanding.fn = async () => {
-      rmSync(otherDir(), { recursive: true, force: true });
+      rmSync(otherDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     };
     const kept = await promote('Book Two', preview.body.voiceId);
     expect(kept.status, JSON.stringify(kept.body)).toBe(200);

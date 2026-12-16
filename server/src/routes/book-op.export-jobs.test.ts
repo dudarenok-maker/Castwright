@@ -45,7 +45,7 @@ function gate(): { promise: Promise<void>; open: () => void } {
 }
 
 function seedBook(): void {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, 'audio'), { recursive: true });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(
@@ -103,7 +103,7 @@ beforeEach(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -171,7 +171,7 @@ describe('POST /exports is a registered export job (#3711)', () => {
   });
 
   it('a start for a deleted book answers 404 and registers nothing', async () => {
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const res = await postExport();
     expect(res.status).toBe(404);
     expect(bookJobKinds(bookId)).toEqual([]);
@@ -217,7 +217,7 @@ describe('GET /export/portable is a registered export job (#3711)', () => {
   });
 
   it('a request for a deleted book answers 404 and registers nothing', async () => {
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const res = await request(app).get(`/api/books/${bookId}/export/portable`);
     expect(res.status).toBe(404);
     expect(bookJobKinds(bookId)).toEqual([]);

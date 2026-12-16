@@ -121,7 +121,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.resetModules();
-  if (h.paths) rmSync((h.paths.repoRoot as string), { recursive: true, force: true });
+  if (h.paths) rmSync((h.paths.repoRoot as string), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('GET /api/upgrade/state', () => {

@@ -62,6 +62,6 @@ test('stop-app.mjs CLI defaults: really kills the recorded pid, logs it, and pro
   } finally {
     if (pidIsAlive(child.pid)) spawnSync(process.execPath, ['-e', `process.kill(${child.pid})`], { windowsHide: true });
     listener.close();
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

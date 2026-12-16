@@ -159,7 +159,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -167,7 +167,7 @@ afterAll(() => {
 beforeEach(async () => {
   hooks.holdLand = null;
   writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT_BODY);
-  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true });
+  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(revisionsPath(), { force: true });
   rmSync(join(bookDir, '.audiobook', 'restructure-edits-journal.json'), { force: true });
   rmSync(join(bookDir, '.audiobook', 'manuscript-hints.json'), { force: true });

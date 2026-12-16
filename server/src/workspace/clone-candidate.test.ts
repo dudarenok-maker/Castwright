@@ -10,7 +10,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 it('writes, reads back, and removes a candidate', async () => {

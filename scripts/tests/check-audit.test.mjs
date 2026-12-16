@@ -430,7 +430,7 @@ test('loadWaivers: parses a valid array and rejects a non-array', () => {
     writeFileSync(bad, '{"not":"an array"}');
     assert.throws(() => loadWaivers(bad), /must be an array/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -467,7 +467,7 @@ test('loadWaivers: rejects entries with missing required fields', () => {
     writeFileSync(f, JSON.stringify([{ ghsaId: 'GHSA-x', package: 'lodash', reason: 'ok', scope: 'dev', expiry: '2099-01-01' }]));
     assert.throws(() => loadWaivers(f), /missing or invalid scope/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -491,7 +491,7 @@ test('loadWaivers: rejects entries with malformed or invalid expiry dates', () =
     writeFileSync(f, JSON.stringify([{ ...base, expiry: '2099-08-45' }]));
     assert.throws(() => loadWaivers(f), /not a valid calendar date/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -504,7 +504,7 @@ test('loadWaivers: accepts each of root, server and both as scope', () => {
       assert.equal(loadWaivers(f)[0].scope, scope);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

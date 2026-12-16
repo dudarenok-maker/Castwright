@@ -55,7 +55,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/voices', voicesRouter);
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 async function writeBook(t: string, confirmed: boolean) {
   const bookId = await idOf(t);
@@ -90,7 +90,7 @@ describe('PUT /api/voices/:voiceId/override -- an unconfirmed book Saves under i
   });
 
   it('Start fresh landing while the Save waits for the book-op: the Save sees it unconfirmed and writes that book only', async () => {
-    rmSync(join(root, 'books'), { recursive: true, force: true });
+    rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await writeBook('Book One', true);
     await writeBook('Book Two', true);
     const id = await writeBook('Book Three', true); // confirmed when the Save is accepted
@@ -120,7 +120,7 @@ describe('PUT /api/voices/:voiceId/override -- an unconfirmed book Saves under i
   });
 
   it('control: a CONFIRMED book still writes the series', async () => {
-    rmSync(join(root, 'books'), { recursive: true, force: true });
+    rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await writeBook('Book One', true);
     await writeBook('Book Two', true);
     const id = await writeBook('Book Three', true);

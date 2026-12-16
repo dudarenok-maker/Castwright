@@ -2742,7 +2742,7 @@ function withTempCopy(html, fn) {
   try {
     return fn(filePath);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -3853,7 +3853,7 @@ test('--against-published: content-drift error banner names the live-view.html f
       `expected error to mention content differs, got stderr: ${r.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -3899,7 +3899,7 @@ test('--against-published: CLI correctly wires trackedLiveViewHtml into the cont
       `expected a row-content-drift error, got stderr: ${r.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -4086,7 +4086,7 @@ test('#2837: CLI -- 3-way content disagreement prints warning to stderr, exits 0
       `expected row ID (A1) mentioned in warning, got: ${r.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -4132,7 +4132,7 @@ test('#2837: CLI -- extraction error in tracked live-view produces [tracked] ban
       `expected [tracked] tag or 'tracking' mention in error, got: ${r.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -4176,7 +4176,7 @@ test('#2837: CLI -- extraction error in baseline live-view produces [baseline] b
       `expected the baseline extraction-error banner specifically, got: ${r.stderr}`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -4673,7 +4673,7 @@ function withProvenanceRepo(fn) {
     provGit(repo, 'switch', '-q', 'mine');
     return fn(repo, mainSha);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

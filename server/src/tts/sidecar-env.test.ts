@@ -158,7 +158,7 @@ describe('buildSidecarEnv injects the accelerator profile + Kokoro ORT providers
     delete process.env.SIDECAR_VENV_DIR;
   });
   afterAll(() => {
-    rmSync(base.repoRoot, { recursive: true, force: true });
+    rmSync(base.repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (prevVenvDir === undefined) delete process.env.SIDECAR_VENV_DIR;
     else process.env.SIDECAR_VENV_DIR = prevVenvDir;
   });

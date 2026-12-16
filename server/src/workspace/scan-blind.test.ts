@@ -36,7 +36,7 @@ describe('ScanBlindError', () => {
 
 describe('listDirsStrict', () => {
   const root = mkdtempSync(join(tmpdir(), 'audiobook-scan-blind-test-'));
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it('lists the subdirectories of a real folder and skips files', () => {
     mkdirSync(join(root, 'Author One'));

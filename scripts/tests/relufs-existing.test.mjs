@@ -121,7 +121,7 @@ test('iterChapters yields only MP3s that have a sibling .lufs.json', () => {
       'chapter without a sibling .lufs.json must NOT be yielded',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -133,7 +133,7 @@ test('iterChapters returns nothing when the books root does not exist', () => {
     const yielded = Array.from(iterChapters(join(tmp, 'books')));
     assert.deepEqual(yielded, []);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -158,6 +158,6 @@ test('rewriteSidecar stamps measurementSource: "ebur128" (plan 274 T5)', () => {
     // ever legitimate here.
     assert.equal(rewritten.i, -16.0);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

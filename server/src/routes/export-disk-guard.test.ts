@@ -122,7 +122,8 @@ beforeEach(async () => {
   await awaitInFlightJobs?.();
   resetJobs?.();
   const exportsDir = join(bookDir, 'exports');
-  if (existsSync(exportsDir)) rmSync(exportsDir, { recursive: true, force: true });
+  if (existsSync(exportsDir))
+    rmSync(exportsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterEach(() => {
@@ -131,7 +132,8 @@ afterEach(() => {
 
 afterAll(async () => {
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

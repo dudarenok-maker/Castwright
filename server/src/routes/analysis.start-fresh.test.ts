@@ -22,7 +22,7 @@ const WORKSPACE = vi.hoisted(() => {
   process.env.WORKSPACE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audiobook-4031-fresh-ws-'));
   return process.env.WORKSPACE_DIR;
 });
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 import {
   FRESH_ID,
@@ -244,7 +244,7 @@ describe('#4031 rule 8 - Start fresh keeps the user decisions', () => {
     if (orig === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
     else process.env.STAGE2_COVERAGE_RETRIES = orig;
     for (const b of books.splice(0)) await cleanupBook(b);
-    for (const d of siblingDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+    for (const d of siblingDirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('rule 8: Start fresh keeps merges, declines, dismissals and series links', async () => {

@@ -93,7 +93,7 @@ beforeEach(() => {
   rawBodies.length = 0;
   _resetUserSettingsCache();
   geminiRateLimiter._reset();
-  rmSync(HANDOFF_DIR, { recursive: true, force: true });
+  rmSync(HANDOFF_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   /* The mock created this directory once, at import. Recreate it per test, or a stage case fails in
      writeInbox (ENOENT) before it ever reaches the transport it is meant to exercise. */
   mkdirSync(HANDOFF_DIR, { recursive: true });

@@ -75,7 +75,7 @@ const entry = (provenance: 'cloned' | 'designed', revoked = false) => ({
 /* A factory: the relabel mutates the slot in place, so tests must not share one. */
 const linked = (): Slot => ({ name: 'qwen-lib-copy', libraryUuid: 'lib-copy', provenance: 'designed' });
 
-afterAll(() => rmSync(ptDir, { recursive: true, force: true }));
+afterAll(() => rmSync(ptDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 beforeEach(() => {
   ptFlags.throws = false;

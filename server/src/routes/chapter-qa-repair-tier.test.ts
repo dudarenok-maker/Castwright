@@ -170,7 +170,7 @@ beforeAll(async () => {
   }));
   app = express(); app.use(express.json()); app.use('/api/books', chapterQaRepairRouter);
 });
-afterAll(() => { delete process.env.SEG_SPK_AUTO_REPAIR; delete process.env.SEG_QA_MAX_RERECORDS; rmSync(workspaceRoot, { recursive: true, force: true }); });
+afterAll(() => { delete process.env.SEG_SPK_AUTO_REPAIR; delete process.env.SEG_QA_MAX_RERECORDS; rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe('#3518 qa-repair centroid filter — Qwen tier', () => {
   it('T1 per-character elevation: audition row at 0.6B dropped when the character is pinned to 1.7B', async () => {

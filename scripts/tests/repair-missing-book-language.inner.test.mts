@@ -947,7 +947,7 @@ test('main: book with an explicit language is left untouched', async () => {
     const written = readState(statePath);
     assert.equal(written.language, 'ru', 'explicit language must never be overwritten');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -973,7 +973,7 @@ test('main: manuscript-only sample (no cache), single chapter above the floor �
     assert.equal(written.narratorCredit, 'Castwright');
     assert.equal(written.title, 'No Cache');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1004,7 +1004,7 @@ test('main: cache present → --apply backfills using the analysis-cache sample 
     const written = readState(statePath);
     assert.equal(written.language, 'ru');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1046,7 +1046,7 @@ test('main: excluded cache chapter is skipped end-to-end — a wrong-language ex
     const written = readState(statePath);
     assert.equal(written.language, 'en', 'the excluded Russian chapter must never enter the vote');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1075,7 +1075,7 @@ test('main: single sample surrenders (letter-less manuscript, no cache) → --ap
     assert.ok(summary, 'summary line must report the surrendered skip');
     assert.match(summary, /1 skipped \(detection surrendered\)/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1116,7 +1116,7 @@ test('main: single-chapter cache sample below the prose floor → --apply does N
     assert.ok(summary, 'summary line must report the surrendered skip');
     assert.match(summary, /1 skipped \(detection surrendered\)/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1164,7 +1164,7 @@ test('main: 2-vs-2 split (no majority) → --apply does NOT write, reason names 
     // words per side, a genuine 50/50 tie by mass.
     assert.match(bookLine, /en 380 words \(50%\) \/ ru 380 words \(50%\)/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1186,7 +1186,7 @@ test('main: no manuscript file and no cache → skipped, book stays without a la
     const written = readState(statePath);
     assert.ok(!Object.prototype.hasOwnProperty.call(written, 'language'));
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1214,7 +1214,7 @@ test('main: dry-run (no --apply) writes nothing at all, even for a book that WOU
     const after = readFileSync(statePath, 'utf8');
     assert.equal(after, before, 'dry-run must not touch state.json byte-for-byte');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1267,7 +1267,7 @@ test('main: skips .upgrade-backups entirely, even if it holds a bare state.json'
     const backupAfter = readFileSync(backupStatePath, 'utf8');
     assert.equal(backupAfter, backupBefore, '.upgrade-backups must never be walked, let alone written to');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(cacheFilePath)) rmSync(cacheFilePath, { force: true });
   }
 });
@@ -1317,7 +1317,7 @@ test('main: a corrupt state.json (unparsable, no valid backup) is skipped as unr
     assert.match(corruptLine, /corrupt JSON/);
     assert.doesNotMatch(corruptLine, /read error/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1356,7 +1356,7 @@ test('main: a state.json that fails to read for a non-parse reason (EISDIR) is l
     assert.match(lockedLine, /read error/);
     assert.doesNotMatch(lockedLine, /corrupt JSON/);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1374,7 +1374,7 @@ test('main: missing books root sets a non-zero exit code (#2246 C5)', async () =
     assert.notEqual(process.exitCode, 0, 'a missing books root must not read as a clean (exit 0) run');
   } finally {
     process.exitCode = before;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1389,7 +1389,7 @@ test('main: an EXISTING books root leaves the exit code untouched', async () => 
     assert.equal(process.exitCode, 0, 'an existing (even empty) books root is a normal run, not an error');
   } finally {
     process.exitCode = before;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1430,7 +1430,7 @@ test('resolveBooksRootThenLoadEnv: a server/.env WORKSPACE_DIR is not explicit, 
     assert.equal(root, join(saved, 'books'));
     assert.ok(env.WORKSPACE_DIR, 'the .env was still seeded after resolving');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1442,6 +1442,6 @@ test('resolveBooksRootThenLoadEnv: a shell WORKSPACE_DIR still beats the saved f
     const root = resolveBooksRootThenLoadEnv({ env, home: tmp, serverRoot, loadDotEnv: seedFrom(serverRoot, env) });
     assert.equal(root, join(shellWs, 'books'));
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

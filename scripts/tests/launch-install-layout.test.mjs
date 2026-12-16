@@ -79,7 +79,7 @@ test('launch.mjs boots at the documented versioned-install layout (scripts/lib/ 
     assert.match(r.stdout, /\[launch\] starting release v0\.0\.0-test from/);
     assert.match(r.stdout, /STUB-STARTED/, 'launch.mjs must actually spawn the pointed-at release script');
   } finally {
-    rmSync(installRoot, { recursive: true, force: true });
+    rmSync(installRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -102,6 +102,6 @@ test('launch.mjs still runs as a plain dev-checkout no-op (unaffected by the ins
     assert.match(r.stdout, /\[launch\] dev checkout \(no releases\/ \+ \.current-version\)/);
     assert.match(r.stdout, /STUB-STARTED/);
   } finally {
-    rmSync(installRoot, { recursive: true, force: true });
+    rmSync(installRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

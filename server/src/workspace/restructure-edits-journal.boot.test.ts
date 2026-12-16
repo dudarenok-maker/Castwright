@@ -48,14 +48,14 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (root) rmSync(root, { recursive: true, force: true });
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(() => {
   writeFlag.failUnder = '';
   // each test sees only its own books
-  rmSync(join(root, 'books'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const sha = (b: string): string => createHash('sha256').update(b).digest('hex');

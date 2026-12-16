@@ -147,7 +147,7 @@ beforeEach(async () => {
   resetJobs();
   forgetSpy.mockClear();
   for (const id of [X, Y, Z]) await gateForget(id);
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function gateForget(id: string): Promise<void> {
@@ -156,7 +156,7 @@ async function gateForget(id: string): Promise<void> {
 }
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

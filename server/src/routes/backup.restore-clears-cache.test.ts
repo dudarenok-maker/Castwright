@@ -66,12 +66,12 @@ beforeAll(async () => {
   await import('./analysis.js');
 }, 120_000);
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (existsSync(CACHE_FILE)) rmSync(CACHE_FILE, { force: true });
   delete process.env.WORKSPACE_DIR;
   delete process.env.STRUCTURE_ENGINE;
   delete process.env.STAGE2_COVERAGE_RETRIES;
-  rmSync(settingsTmpDir, { recursive: true, force: true });
+  rmSync(settingsTmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 afterEach(() => {
   delete (globalThis as Record<string, unknown>).__restore_cache_sel;

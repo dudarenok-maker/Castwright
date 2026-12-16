@@ -90,7 +90,8 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.STAGE2_COVERAGE_RETRIES;
 });
@@ -113,7 +114,12 @@ afterEach(async () => {
   await Promise.allSettled(startedRuns);
   await awaitLeaseDrained(opLock.bookJobKinds, bookId);
   for (const k of Object.keys(g)) if (k.startsWith('__ovr_')) delete g[k];
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 100,
+  });
   opLock.__bookDirIndexForTest().clear();
 });
 

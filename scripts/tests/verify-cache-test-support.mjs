@@ -30,7 +30,7 @@ export function mkTmp() {
 after(() => {
   for (const dir of createdDirs) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // Ignore failures (locked files, permissions, etc.)
     }

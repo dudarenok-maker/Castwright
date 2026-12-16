@@ -22,7 +22,7 @@ function withTempFile(content, fn) {
   try {
     return fn(filePath);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

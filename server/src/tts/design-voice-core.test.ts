@@ -83,8 +83,8 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (audioDir) rmSync(audioDir, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (audioDir) rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
   delete process.env.CASTWRIGHT_VRAM_SAMPLE;

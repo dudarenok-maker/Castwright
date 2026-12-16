@@ -83,7 +83,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('/workspace static mount — device-tokens.json guard (#2223)', () => {

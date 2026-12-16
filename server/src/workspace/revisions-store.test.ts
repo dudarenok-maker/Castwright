@@ -37,7 +37,7 @@ beforeEach(() => {
   mkdirSync(audioDir(bookDir), { recursive: true });
 });
 afterEach(() => {
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A second spelling of bookDir that `path.join` would have normalised away —

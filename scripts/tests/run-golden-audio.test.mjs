@@ -363,6 +363,6 @@ test('a junction/symlink earlier in the invoked path does not silently no-op the
         );
       }
     }
-    if (junctionRemoved) rmSync(tmpRoot, { recursive: true, force: true });
+    if (junctionRemoved) rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

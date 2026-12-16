@@ -278,7 +278,7 @@ describe('separator-insensitive home matching (#4446 review)', () => {
           expect(collapseHomePath(join(alias, 'x'), o)).toBe('~\\x');
           expect(collapseHomePath(`${alias}0\\x`, o)).not.toMatch(/^~/);
         } finally {
-          rmSync(parent, { recursive: true, force: true });
+          rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
       },
     );
@@ -338,7 +338,7 @@ describe('separator-insensitive home matching (#4446 review)', () => {
         expect(collapseHomePath(join(parent, m[1], 'x'), o)).toBe('~\\x');
         expect(collapseHomePath(`${join(parent, m[1])}0\\x`, o)).not.toMatch(/^~/);
       } finally {
-        rmSync(parent, { recursive: true, force: true });
+        rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
   });

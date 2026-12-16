@@ -31,7 +31,7 @@ vi.mock('./paths.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./paths.js')>();
   return { ...actual, qwenVoicePtPath: (name: string) => join(ptDir, `${name}.pt`) };
 });
-afterAll(() => rmSync(ptDir, { recursive: true, force: true }));
+afterAll(() => rmSync(ptDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 import { applyStaleLinkPrune, linkSeriesReuseAtAnalysis, type LinkableCharacter } from './series-reuse-link.js';
 import type { LibraryCharacterRecord } from './library-cast-scan.js';

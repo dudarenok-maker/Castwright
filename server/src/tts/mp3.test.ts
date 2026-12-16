@@ -175,7 +175,7 @@ describeIfFfmpeg('encodePcmToAudio', () => {
         /* Was ~21 s pre-fix; allow encoder-padding slack. */
         expect(Math.abs(probed - seconds)).toBeLessThan(0.15);
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
   );
@@ -472,7 +472,7 @@ describeIfFfmpeg('decode helpers on a file carrying 9.1\'s wrong encoder delay (
       const out = await decodeAudioFileToPcm(file, 24_000);
       expect(Math.abs(onsetSample(out) - 6000)).toBeLessThanOrEqual(3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -489,7 +489,7 @@ describeIfFfmpeg('decode helpers on a file carrying 9.1\'s wrong encoder delay (
       const pcm = await decodeAudioFileToPcm(out, 24_000);
       expect(Math.abs(onsetSample(pcm) - 6000)).toBeLessThanOrEqual(3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -507,7 +507,7 @@ describeIfFfmpeg('decode helpers on a file carrying 9.1\'s wrong encoder delay (
       expect(onsetSample(fixed)).toBe(onsetSample(trimmed));
       expect(Math.abs(onsetSample(fixed) - 6000)).toBeLessThanOrEqual(3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -520,7 +520,7 @@ describeIfFfmpeg('decode helpers on a file carrying 9.1\'s wrong encoder delay (
       await fixLameEncoderDelayInFile(file);
       expect(readFileSync(file).equals(before)).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -554,7 +554,7 @@ describeIfFfmpeg('encodePcmToAudio writes the correct LAME encoder delay (#4573)
         expect(probe.stdout).toContain('1105');
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -601,7 +601,7 @@ describeIfFfmpeg('encodePcmToAudio AAC/M4A long chapter (#5593)', () => {
       const fromFile = await decodeAudioFileToPcm(file, sampleRate);
       expect(Math.abs(fromFile.length - pcm.length)).toBeLessThanOrEqual(pcm.length / 100);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 120_000);
 });
@@ -630,7 +630,7 @@ describe('writeChapterPeaksFile', () => {
         expect(v).toBeLessThanOrEqual(1);
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -641,7 +641,7 @@ describe('writeChapterPeaksFile', () => {
       await writeChapterPeaksFile(sinePcm(24_000, 0.1), 24_000, peaksPath);
       expect(existsSync(peaksPath)).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -656,7 +656,7 @@ describe('writeChapterPeaksFile', () => {
       expect(droppings).toEqual([]);
       expect(entries).toContain('ch-clean.peaks.json');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -673,7 +673,7 @@ describe('writeChapterPeaksFile', () => {
       expect(readdirSync(audioDir).filter((e) => e.includes('.tmp-'))).toEqual([]);
     } finally {
       restore();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -685,7 +685,7 @@ describe('writeChapterPeaksFile', () => {
       const parsed: ChapterPeaksFile = JSON.parse(readFileSync(peaksPath, 'utf8'));
       expect(parsed.peaks).toEqual(new Array(BIN_COUNT).fill(0));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -715,7 +715,7 @@ describe('writeChapterLufsFile', () => {
       const parsed = JSON.parse(readFileSync(lufsPath, 'utf8'));
       expect(parsed).toEqual(payload);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -739,7 +739,7 @@ describe('writeChapterLufsFile', () => {
       expect(entries.filter((e) => e.includes('.tmp-'))).toEqual([]);
       expect(entries).toContain('ch-clean.lufs.json');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -759,7 +759,7 @@ describe('writeChapterLufsFile', () => {
       expect(readdirSync(audioDir).filter((e) => e.includes('.tmp-'))).toEqual([]);
     } finally {
       restore();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

@@ -73,7 +73,7 @@ afterEach(async () => {
   readFileHook = null;
   setMissingWaitMsForTests(null);
   vi.useRealTimers();
-  await rm(workdir, { recursive: true, force: true });
+  await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('writeJsonAtomic happy path', () => {

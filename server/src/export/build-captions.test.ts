@@ -129,7 +129,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describeIfFfmpeg('buildCaptions', () => {
@@ -199,7 +199,7 @@ describeIfFfmpeg('buildCaptions', () => {
       });
       expect(result.warning).toBeUndefined();
     } finally {
-      rmSync(freshDir, { recursive: true, force: true });
+      rmSync(freshDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -445,7 +445,7 @@ describeIfFfmpeg('buildCaptions', () => {
         });
         expect(existsSync(out)).toBe(false);
       } finally {
-        rmSync(emptyDir, { recursive: true, force: true });
+        rmSync(emptyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
   });
@@ -466,7 +466,7 @@ describeIfFfmpeg('buildCaptions', () => {
         }),
       ).rejects.toThrow(/manuscript-edits\.json/);
     } finally {
-      rmSync(bareDir, { recursive: true, force: true });
+      rmSync(bareDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -544,7 +544,7 @@ describeIfFfmpeg('buildCaptions', () => {
       expect(text).toContain('00:00:10,500 --> 00:00:11,000');
       expect(text).not.toContain('00:00:00,500 --> 00:00:01,000');
     } finally {
-      rmSync(multiDir, { recursive: true, force: true });
+      rmSync(multiDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

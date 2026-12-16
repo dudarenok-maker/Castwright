@@ -213,7 +213,7 @@ process.exit(0);
     );
     assert.equal(second.result, 1);
   } finally {
-    rmSync(side, { recursive: true, force: true });
+    rmSync(side, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -294,7 +294,7 @@ process.exit(0);
     );
     assert.equal(second.result, 1);
   } finally {
-    rmSync(side, { recursive: true, force: true });
+    rmSync(side, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 }

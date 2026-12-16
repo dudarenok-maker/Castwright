@@ -237,7 +237,7 @@ test('CLI: exits 0 for a good cast.json and prints PASS', () => {
     assert.match(out.stdout, /PASS/, 'stdout should contain PASS');
     assert.match(out.stdout, /RECALL 4\/4/, 'stdout should show recall 4/4');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -259,6 +259,6 @@ test('CLI: exits 1 for a degraded cast.json with low recall', () => {
     assert.equal(out.status, 1, `CLI should exit 1 for FAIL. stderr: ${out.stderr}`);
     assert.match(out.stdout, /FAIL/, 'stdout should contain FAIL');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

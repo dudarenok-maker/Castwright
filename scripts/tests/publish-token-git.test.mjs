@@ -147,8 +147,8 @@ test('git: the env scrub actually isolates the throwaway repo (self-check)', () 
         }
       }
     } finally {
-      rmSync(repo, { recursive: true, force: true });
-      rmSync(decoy, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(decoy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 });
@@ -162,7 +162,7 @@ test('git: a nonce on an ordinary commit is found, an absent one is not', () => 
     assert.equal(ask(repo, 'nBASE0'), true);
     assert.equal(ask(repo, 'nNEVER'), false, 'an absent nonce must be false, or every STOP dies');
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -210,7 +210,7 @@ test('git: a nonce born in a MERGE CONFLICT RESOLUTION is found (pass 6 / F1)', 
     assert.equal(ask(repo, 'nMAIN0'), true);
     assert.equal(ask(repo, 'nNEVER'), false, 'merge diffing must not make everything true');
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -261,7 +261,7 @@ test('git: a nonce PRUNED by default history simplification is found (pass 5 / C
     // that is the missing half of this test, and its absence is why the
     // corresponding mutant survives rather than because the flag is dead.
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -299,7 +299,7 @@ test('git: --diff-merges alone does NOT rescue the plain-default pruning', () =>
       'the UNFLAGGED query must miss it — otherwise this whole test proves nothing',
     );
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -322,7 +322,7 @@ test('git: the -S query is anchored — a nonce inside a longer string does not 
       'a nonce appearing only inside prose must NOT count as published',
     );
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -346,7 +346,7 @@ test('git: the ref is honoured — a sibling lane\'s nonce is not in my history'
     assert.equal(ask(repo, 'nRIVAL', 'rival'), true, 'and present on theirs');
     assert.equal(ask(repo, 'nMINE0', 'HEAD'), true);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -355,6 +355,6 @@ test('git: a real failure returns null, never false', () => {
   try {
     assert.equal(ask(repo, 'nBASE0'), null, 'a failed lookup must not read as "absent"');
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

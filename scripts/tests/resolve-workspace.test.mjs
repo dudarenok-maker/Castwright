@@ -29,7 +29,7 @@ function fixture() {
     shared: join(home, '.castwright', 'user-settings.json'),
     legacy: join(serverRoot, 'user-settings.json'),
     dotenv: join(serverRoot, '.env'),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
+    cleanup: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
   };
 }
 const resolveIn = (f, env = {}) => resolveServerWorkspaceRoot({ serverRoot: f.serverRoot, env, home: f.home });

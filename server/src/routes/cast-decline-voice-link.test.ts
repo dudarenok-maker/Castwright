@@ -154,15 +154,15 @@ beforeEach(() => {
   failWriteIn.text = null;
   failCopyOf.suffix = null;
   forcedNanoid.value = null;
-  rmSync(join(root, 'books'), { recursive: true, force: true });
-  rmSync(join(root, 'voices'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
   writeBook('Book One', oneId, [wren({ voiceUuid: 'u_one' })]);
   writeBook('Book Two', twoId, [wren({ voiceUuid: 'u_two' }), { id: 'other', name: 'Other', role: 'supporting', color: 'sky' }]);
 });
 
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

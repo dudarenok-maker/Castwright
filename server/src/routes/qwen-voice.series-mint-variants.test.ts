@@ -79,8 +79,8 @@ function writeBook(title: Title, row: Record<string, unknown>) {
 }
 
 function seed() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(qwenDir(), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(qwenDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBook('Book One', { ...legacyRow });
   writeBook('Book Two', {
     ...legacyRow,
@@ -119,7 +119,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

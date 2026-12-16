@@ -58,6 +58,6 @@ test('ZipArchive builds a non-empty zip via the .pipe/.file/.finalize surface us
     assert.equal(buf[0], 0x50, 'zip magic byte 0 (P)');
     assert.equal(buf[1], 0x4b, 'zip magic byte 1 (K)');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

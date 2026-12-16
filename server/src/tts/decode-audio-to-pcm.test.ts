@@ -84,7 +84,7 @@ describe('decodeAudioFileToPcm', () => {
       // The pipe decode contains the file decode as an exact leading prefix.
       expect(fromPipe.subarray(0, fromFile.length).equals(fromFile)).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -103,7 +103,7 @@ describe('decodeAudioFileToPcm', () => {
       expect(pcmDurationSec(pcm16k.length, 16_000)).toBeGreaterThan(0.95);
       expect(pcmDurationSec(pcm16k.length, 16_000)).toBeLessThan(1.05);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

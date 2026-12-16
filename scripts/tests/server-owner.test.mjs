@@ -21,7 +21,7 @@ import {
 /** A run dir that does not exist yet, removed when the test ends. */
 function tempRunDir(t) {
   const root = mkdtempSync(join(tmpdir(), 'server-owner-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return join(root, '.run');
 }
 

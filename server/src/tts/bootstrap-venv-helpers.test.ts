@@ -36,7 +36,7 @@ describe('bootstrap-venv helpers', () => {
     mkdirSync(join(d, 'bin'), { recursive: true });
     writeFileSync(join(d, 'bin', 'python'), '');
     expect(venvAlreadyBootstrapped(d, 'linux')).toBe(true);
-    rmSync(d, { recursive: true, force: true });
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 });
 
@@ -143,7 +143,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
         reason: 'rocm-install-failed',
       });
     } finally {
-      rmSync(d, { recursive: true, force: true });
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

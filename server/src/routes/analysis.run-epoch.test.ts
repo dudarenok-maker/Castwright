@@ -13,7 +13,7 @@ const WORKSPACE = vi.hoisted(() => {
   process.env.WORKSPACE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audiobook-3437-epoch-ws-'));
   return process.env.WORKSPACE_DIR;
 });
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 import {
   NARR,

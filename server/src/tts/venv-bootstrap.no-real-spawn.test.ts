@@ -45,7 +45,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   _resetVenvBootstrap();
-  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of tmpDirs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('VenvBootstrap never reaches a real spawn / Python lookup under vitest', () => {

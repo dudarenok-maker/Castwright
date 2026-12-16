@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultLogDir, enforceNodeRuntime } from '../lib/node-runtime-guard.mjs';
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'nrg-default-'));
-after(() => rmSync(SCRATCH, { recursive: true, force: true }));
+after(() => rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 function run(over) {
   const out = { stderr: [], exits: [], warns: [] };
@@ -82,7 +82,7 @@ for (const [name, packageJson, detail] of [
       assert.match(o.warns[0], detail);
       assert.equal(existsSync(join(root, 'logs')), false);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 }
@@ -99,7 +99,7 @@ test('a refusal also lands in logs/node-refused.log, creating the folder', () =>
     const text = readFileSync(join(logDir, 'node-refused.log'), 'utf8');
     assert.match(text, /Install Node v24\.16\.0 or newer/);
   } finally {
-    rmSync(join(logDir, '..'), { recursive: true, force: true });
+    rmSync(join(logDir, '..'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -109,7 +109,7 @@ test('a fixed Node writes no refusal file', () => {
     run({ version: 'v24.16.0', platform: 'win32', logDir });
     assert.equal(existsSync(join(logDir, 'node-refused.log')), false);
   } finally {
-    rmSync(join(logDir, '..'), { recursive: true, force: true });
+    rmSync(join(logDir, '..'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -121,7 +121,7 @@ test('an unwritable log folder does not stop the refusal', () => {
     const o = run({ version: 'v24.15.0', platform: 'win32', logDir: join(blocker, 'logs') });
     assert.deepEqual(o.exits, [1]);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -142,7 +142,7 @@ test('a launcher with stdio ignored (the in-app upgrade) still leaves the refusa
     assert.equal(r.status, 1);
     assert.match(readFileSync(join(root, 'logs', 'node-refused.log'), 'utf8'), /Install Node v24\.16\.0 or newer/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -185,7 +185,7 @@ test('from a versioned release the refusal log defaults to <install>/logs', asyn
     assert.match(readFileSync(join(r.installRoot, 'logs', 'node-refused.log'), 'utf8'), /Install Node v24\.16\.0 or newer/);
     assert.equal(existsSync(join(r.releaseRoot, 'logs')), false);
   } finally {
-    rmSync(r.base, { recursive: true, force: true });
+    rmSync(r.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -195,7 +195,7 @@ test('from a dev checkout the refusal log defaults to <repo>/logs', async () => 
     assert.deepEqual(r.exits, [1]);
     assert.equal(existsSync(join(r.releaseRoot, 'logs', 'node-refused.log')), true);
   } finally {
-    rmSync(r.base, { recursive: true, force: true });
+    rmSync(r.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -206,8 +206,8 @@ test('APP_LOG_DIR still wins in the versioned layout', async () => {
     assert.equal(existsSync(join(elsewhere, 'node-refused.log')), true);
     assert.equal(existsSync(join(r.installRoot, 'logs')), false);
   } finally {
-    rmSync(r.base, { recursive: true, force: true });
-    rmSync(elsewhere, { recursive: true, force: true });
+    rmSync(r.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(elsewhere, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -217,7 +217,7 @@ test('a releases/vX layout with no <install>/launch.mjs logs to the release fold
     assert.equal(existsSync(join(r.releaseRoot, 'logs', 'node-refused.log')), true);
     assert.equal(existsSync(join(r.installRoot, 'logs')), false);
   } finally {
-    rmSync(r.base, { recursive: true, force: true });
+    rmSync(r.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

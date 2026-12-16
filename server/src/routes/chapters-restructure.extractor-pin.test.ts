@@ -55,14 +55,14 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 /* Chapter 1 is keyless with a generic title (the legacy-flags trigger); chapter 2
    already carries its flag. */
 function seed(extra: object, chapter1Title: string): void {
-  rmSync(join(bookDir, '.audiobook'), { recursive: true, force: true });
+  rmSync(join(bookDir, '.audiobook'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT);
   writeFileSync(

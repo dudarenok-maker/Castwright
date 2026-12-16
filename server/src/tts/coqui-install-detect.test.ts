@@ -28,8 +28,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(ttsHome, { recursive: true, force: true });
-  rmSync(repoRoot, { recursive: true, force: true });
+  rmSync(ttsHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   process.env = { ...savedEnv };
 });
 
@@ -108,7 +108,7 @@ describe('SIDECAR_VENV_DIR override (versioned-install layout)', () => {
     try {
       expect(coquiPackageInstalled(repoRoot)).toBe(true);
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -118,7 +118,7 @@ describe('SIDECAR_VENV_DIR override (versioned-install layout)', () => {
       seedWeights('model.pth');
       expect(detectCoquiInstallStateOnDisk(repoRoot)).toBe('ready');
     } finally {
-      rmSync(venv, { recursive: true, force: true });
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

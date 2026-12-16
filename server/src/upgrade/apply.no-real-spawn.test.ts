@@ -59,7 +59,7 @@ describe('createApplySteps never reaches a real spawn under vitest', () => {
         await steps.loadPlanner(rel);
         await expect(steps.pipInstall(rel)).rejects.toThrow(/real spawn refused under vitest/);
       } finally {
-        rmSync(rel, { recursive: true, force: true });
+        rmSync(rel, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
       expect(spawn).toHaveBeenCalledTimes(0);
       if (probes) {

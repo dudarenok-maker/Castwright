@@ -24,7 +24,7 @@ function dirWith(stateFields: Record<string, unknown>): string {
 }
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 // A real (long, unambiguous) Russian chapter body — well over the 150-word

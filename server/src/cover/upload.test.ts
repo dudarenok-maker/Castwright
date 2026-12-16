@@ -38,7 +38,7 @@ const testRoot = await vi.hoisted(async () => {
   return root;
 });
 afterAll(() => {
-  rmSync(testRoot, { recursive: true, force: true });
+  rmSync(testRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 let workspaceRoot: string;
@@ -91,7 +91,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('validateUpload', () => {

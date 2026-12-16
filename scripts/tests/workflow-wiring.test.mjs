@@ -1948,7 +1948,7 @@ test('ffmpeg floor leg (#4461): a null floor warns and passes the assert step (d
     assert.equal(r.status, 0, `assert step failed on a null floor (exit ${r.status}): ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /^::warning::.*floor/m, `no ::warning:: on stdout: ${r.stdout}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1971,7 +1971,7 @@ function runFloorAssert(banner, floor) {
     const script = m[1].replace(call, 'execFileSync(process.execPath, ["stub-ffmpeg.cjs"]');
     return spawnSync(process.execPath, ['-e', script], { cwd: dir, encoding: 'utf8', windowsHide: true });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -2120,7 +2120,7 @@ test('ffmpeg floor leg (#4461): the install step really exits 0 with the warning
     assert.ok(readFileSync(summary, 'utf8').includes(FFMPEG_FLOOR_WARNING.replace('::warning::', '')), 'step summary lacks the warning line');
     assert.match(readFileSync(out, 'utf8'), /^installed=false$/m, 'GITHUB_OUTPUT lacks installed=false');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -2150,7 +2150,7 @@ test('ffmpeg floor leg (#4461): the install step succeeds (installed=true, no wa
     assert.ok(!r.stdout.includes('::warning::'), `warned although apt works: ${r.stdout}${r.stderr}`);
     assert.match(readFileSync(out, 'utf8'), /^installed=true$/m, 'GITHUB_OUTPUT lacks installed=true when apt works');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

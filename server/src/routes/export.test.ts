@@ -123,9 +123,9 @@ beforeEach(async () => {
   const exportsDir = join(bookDir, 'exports');
   const manifestsDir = join(bookDir, '.audiobook', 'export-manifests');
   const legacyExportsDir = join(bookDir, '.audiobook', 'exports');
-  if (existsSync(exportsDir)) rmSync(exportsDir, { recursive: true, force: true });
-  if (existsSync(manifestsDir)) rmSync(manifestsDir, { recursive: true, force: true });
-  if (existsSync(legacyExportsDir)) rmSync(legacyExportsDir, { recursive: true, force: true });
+  if (existsSync(exportsDir)) rmSync(exportsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (existsSync(manifestsDir)) rmSync(manifestsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (existsSync(legacyExportsDir)) rmSync(legacyExportsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterAll(async () => {
@@ -136,7 +136,7 @@ afterAll(async () => {
      didn't. Drain every in-flight job first so there's nothing left to
      race. */
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -469,7 +469,7 @@ describeIfFfmpeg('POST /api/books/:bookId/exports + GET status + download', () =
       const buildMs = Date.now() - t0;
       /* The artifact name is flat per (book, format), so clear the control's
          artifact: the cancelled job's own must be the only thing checked. */
-      rmSync(join(bookDir, 'exports'), { recursive: true, force: true });
+      rmSync(join(bookDir, 'exports'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
       const create = await request(app)
         .post(`/api/books/${bookId}/exports`)
@@ -708,7 +708,7 @@ describeIfFfmpeg('POST /api/books/:bookId/exports + GET status + download', () =
       expect(done.syncPath).toBe(expectedDir);
       expect(existsSync(join(expectedDir, 'metadata.json'))).toBe(true);
     } finally {
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   }, 60_000);
@@ -732,7 +732,7 @@ describeIfFfmpeg('POST /api/books/:bookId/exports + GET status + download', () =
       expect(done.syncPath).toBe(expectedPath);
       expect(existsSync(expectedPath)).toBe(true);
     } finally {
-      rmSync(syncRoot, { recursive: true, force: true });
+      rmSync(syncRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await writeUserSettings({ exportSyncFolder: null });
     }
   }, 60_000);

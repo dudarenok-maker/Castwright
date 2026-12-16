@@ -486,7 +486,7 @@ test('#3529 pass 2 CLI: real provenance, merge-base, ever-carried, owner and gh 
     try {
       r = cli(['--against-published', 'page.saved.html'], env);
     } finally {
-      rmSync(ghHome, { recursive: true, force: true });
+      rmSync(ghHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     assert.ok(!r.stderr.includes('unmerged-lane-row: B102'), `main has carried B102 — a discharge: ${r.stderr}`);
     assert.match(r.stderr, /retired-row-warning: B109 .*\(gh (is not installed|is not authenticated|could not run)/);

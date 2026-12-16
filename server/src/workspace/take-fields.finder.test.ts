@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(workdir, { recursive: true, force: true });
+  await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('findChapterAudio', () => {

@@ -82,7 +82,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('finalizeChapterAudioWrite embeddings write is ordered before the live-audio move (#3362 pass-7 🟡2)', () => {
