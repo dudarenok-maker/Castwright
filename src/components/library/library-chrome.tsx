@@ -161,7 +161,7 @@ export function LibraryChrome({
           aria-label="Search books"
           placeholder="Search by title or author…"
           data-testid="library-search-input"
-          className="flex-1 min-w-[240px] max-w-md px-4 py-2 coarse-pointer:min-h-[44px] rounded-full bg-canvas border border-ink/10 text-sm text-ink placeholder:text-ink/40 focus:outline-hidden focus:border-ink/30"
+          className="flex-1 min-w-[240px] max-w-md px-4 py-2 coarse-pointer:min-h-[44px] rounded-full bg-canvas border border-ink/10 text-sm text-ink placeholder:text-ink/60 focus:outline-hidden focus:border-ink/30"
         />
         {hasActiveFilter && (
           <button
@@ -256,7 +256,7 @@ export function LibraryChrome({
               onClick={() => setViewMode('card')}
               aria-pressed={viewMode === 'card'}
               data-testid="library-view-mode-card"
-              className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-5 rounded-full text-xs font-medium transition-colors ${viewMode === 'card' ? 'bg-white text-ink shadow-xs' : 'text-ink/55 hover:text-ink'}`}
+              className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-5 rounded-full text-xs font-medium transition-colors ${viewMode === 'card' ? 'bg-white text-ink shadow-xs' : 'text-ink/60 hover:text-ink'}`}
             >
               Cards
             </button>
@@ -265,7 +265,7 @@ export function LibraryChrome({
               onClick={() => setViewMode('table')}
               aria-pressed={viewMode === 'table'}
               data-testid="library-view-mode-table"
-              className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-5 rounded-full text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white text-ink shadow-xs' : 'text-ink/55 hover:text-ink'}`}
+              className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-5 rounded-full text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white text-ink shadow-xs' : 'text-ink/60 hover:text-ink'}`}
             >
               Table
             </button>
@@ -314,13 +314,13 @@ function WorkspacePathRow({ info }: { info: WorkspaceInfo }) {
           ? `Workspace is using the default \`../audiobook-workspace\` inside the repo. Set WORKSPACE_DIR in server/.env to relocate.`
           : `Workspace root from WORKSPACE_DIR env var.`
       }
-      className={`mt-2 inline-flex items-center gap-2 text-xs font-mono ${fromDefault ? 'text-amber-700' : 'text-ink/55'}`}
+      className={`mt-2 inline-flex items-center gap-2 text-xs font-mono ${fromDefault ? 'text-amber-700' : 'text-ink/60'}`}
     >
       <IconFolder className={`w-3.5 h-3.5 ${fromDefault ? 'text-amber-600' : 'text-ink/45'}`} />
       <span className="truncate max-w-[calc(100vw-10rem)] sm:max-w-[520px]">{info.root}</span>
       <button
         onClick={onCopy}
-        className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] uppercase tracking-wider font-semibold text-ink/55 hover:text-ink hover:bg-ink/5 transition-colors"
+        className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] uppercase tracking-wider font-semibold text-ink/60 hover:text-ink hover:bg-ink/5 transition-colors"
       >
         <IconCopy className="w-3 h-3" />
         {copied ? 'copied' : 'copy'}

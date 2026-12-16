@@ -1399,7 +1399,7 @@ function ReparseResultBody({
 
       <AnalyzerModelOverrideBadge />
 
-      <p className="text-ink/55 text-xs">
+      <p className="text-ink/60 text-xs">
         Cast and analysis cache were cleared. Hit "Analyse now" to run character detection +
         sentence attribution against the new chapter list. You can still switch models on the
         analysing screen if the run goes sideways.

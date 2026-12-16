@@ -96,7 +96,7 @@ export function LibraryGrid({
             {author.series.map((series) => (
               <div key={series.name}>
                 <div className="flex items-start justify-between mb-4">
-                  <h3 className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/55 pt-0.5">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/60 pt-0.5">
                     {series.name}
                   </h3>
                   <div className="flex flex-col items-end gap-2">
@@ -108,7 +108,7 @@ export function LibraryGrid({
                           onOpen={() => onOpenSeriesMemory?.(series)}
                         />
                       )}
-                      <span className="text-[11px] text-ink/40">
+                      <span className="text-[11px] text-ink/60">
                         {series.books.length} {series.books.length === 1 ? 'book' : 'books'}
                       </span>
                     </div>
@@ -355,7 +355,7 @@ function BookCard({
             both pieces the moment a cover image rendered. */}
         <div data-testid={`book-meta-strip-${book.bookId}`} className="mb-3">
           <p className="text-sm font-semibold text-ink leading-snug truncate">{book.title}</p>
-          <p className="text-xs text-ink/55 leading-snug truncate">{seriesLine}</p>
+          <p className="text-xs text-ink/60 leading-snug truncate">{seriesLine}</p>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the settings modal in guard mode so the risk
               this book's unset language represents is fixable from the card. */}
@@ -376,7 +376,7 @@ function BookCard({
               {meta.label}
             </span>
           </Pill>
-          <span className="text-[11px] text-ink/50">{book.lastWorkedOn}</span>
+          <span className="text-[11px] text-ink/60">{book.lastWorkedOn}</span>
         </div>
 
         {book.status === 'generating' && book.progress != null && (
@@ -595,7 +595,7 @@ function NewBookCard({ onStartNew }: { onStartNew: () => void }) {
           <IconPlus className="w-6 h-6" />
         </span>
         <p className="mt-4 text-base font-bold text-ink">Add another book</p>
-        <p className="mt-1 text-xs text-ink/55 max-w-[280px] mx-auto leading-relaxed">
+        <p className="mt-1 text-xs text-ink/60 max-w-[280px] mx-auto leading-relaxed">
           Drop in a manuscript and we'll meet your cast within a couple of minutes.
         </p>
       </div>
