@@ -16,7 +16,6 @@ import type { AnalyseResponse } from '../lib/types';
     lib/api.ts: an asset import here would break the Playwright specs that
     import this file. */
 export const MOCK_STAGED_COVER_CANDIDATES = [
-  { id: 'embedded', source: 'epub' },
   { id: 'openlibrary:8739161', source: 'openlibrary', edition: 'Aladdin · 2012' },
   { id: 'apple:1444008227', source: 'apple', edition: '2013' },
 ] as const;

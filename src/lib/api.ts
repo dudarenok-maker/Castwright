@@ -1659,7 +1659,8 @@ async function mockConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
     series: body.isStandalone ? 'Standalones' : body.series,
     seriesPosition: body.isStandalone ? null : body.seriesPosition,
     isStandalone: body.isStandalone,
-    coverImageUrl: null,
+    /* As the server: a chosen cover is written now; `auto` arrives later. */
+    coverImageUrl: body.cover && body.cover.kind !== 'auto' ? mockStagedCover : null,
     format: 'markdown',
     wordCount: 0,
     byteSize: 0,
