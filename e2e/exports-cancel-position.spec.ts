@@ -22,6 +22,7 @@ const ENTRY_POINTS = [
   { name: 'Smart AudioBook tile', open: (p: Page) => openTile(p, 'smart_audiobook') },
 ];
 const VIEWPORTS = [
+  { name: 'phone', width: 375, height: 812 },
   { name: 'phone', width: 412, height: 915 },
   { name: 'desktop', width: 1280, height: 900 },
 ];
@@ -42,6 +43,54 @@ async function openTile(page: Page, id: string) {
   await input.blur();
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/** Footer fits its box and the primary stays inside the modal (no clipping). */
+async function expectFooterFits(page: Page, state: string) {
+  const m = await page.evaluate(() => {
+    const modal = document.querySelector('[data-testid="export-audiobook-modal"]')!;
+    const footer = modal.querySelector('footer')!;
+    const primary = (modal.querySelector('[data-testid="export-submit"]') ??
+      modal.querySelector('[data-testid="export-retry"]'))!;
+    return {
+      scrollWidth: footer.scrollWidth,
+      clientWidth: footer.clientWidth,
+      primaryRight: primary.getBoundingClientRect().right,
+      modalRight: modal.getBoundingClientRect().right,
+    };
+  });
+  expect(m.scrollWidth, `footer overflows when ${state}`).toBe(m.clientWidth);
+  expect(m.primaryRight, `primary clipped by the modal when ${state}`).toBeLessThanOrEqual(
+    m.modalRight,
+  );
+}
+
+/** Role-changing controls under a box: the sampled hits, [] when none. */
+async function hitsUnder(page: Page, box: Box, forbidden: string[]) {
+  return page.evaluate(
+    ({ b, ids }) => {
+      const out: string[] = [];
+      const N = 8;
+      for (let i = 0; i <= N; i++) {
+        for (let j = 0; j <= N; j++) {
+          const px = b.x + 1 + ((b.width - 2) * i) / N;
+          const py = b.y + 1 + ((b.height - 2) * j) / N;
+          const el = document.elementFromPoint(px, py);
+          for (const id of ids) {
+            if (el?.closest(`[data-testid="${id}"]`))
+              out.push(`${id} @${px.toFixed(0)},${py.toFixed(0)}`);
+          }
+          const closeBtn = el?.closest('footer button');
+          if (closeBtn && closeBtn.textContent?.trim() === 'Close')
+            out.push(`Close @${px.toFixed(0)},${py.toFixed(0)}`);
+        }
+      }
+      return out;
+    },
+    { b: box, ids: forbidden },
+  );
+}
+
 for (const vp of VIEWPORTS) {
   test.describe(`export modal footer positions — ${vp.name} ${vp.width}x${vp.height}`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } });
@@ -55,37 +104,28 @@ for (const vp of VIEWPORTS) {
 
         const submit = page.getByTestId('export-submit');
         await expect(submit).toBeEnabled({ timeout: 10_000 });
+        await expectFooterFits(page, 'idle');
+        const idleBox = (await submit.boundingBox())!;
         await submit.click();
 
         const cancel = page.getByTestId('export-cancel');
         await expect(cancel).toBeVisible({ timeout: 10_000 });
         const box = await cancel.boundingBox();
         expect(box).not.toBeNull();
+        /* Start transition: a second click on the idle Submit's box must not
+           land on Cancel (which would abort the export just started) or Close. */
+        const startHits = await hitsUnder(page, idleBox, ['export-cancel']);
+        expect(startHits, `Cancel/Close under the idle Submit: ${startHits.join(' | ')}`).toEqual(
+          [],
+        );
+        await expectFooterFits(page, 'running');
 
         await expect(page.getByTestId('export-active-job')).toContainText(/Done/, {
           timeout: 15_000,
         });
 
-        const hits = await page.evaluate(({ x, y, width, height }) => {
-          const out: string[] = [];
-          const N = 8;
-          for (let i = 0; i <= N; i++) {
-            for (let j = 0; j <= N; j++) {
-              const px = x + 1 + ((width - 2) * i) / N;
-              const py = y + 1 + ((height - 2) * j) / N;
-              const el = document.elementFromPoint(px, py);
-              const bad = el?.closest(
-                '[data-testid="export-submit"], [data-testid="export-retry"]',
-              );
-              const closeBtn = el?.closest('footer button');
-              if (bad)
-                out.push(`${bad.getAttribute('data-testid')} @${px.toFixed(0)},${py.toFixed(0)}`);
-              else if (closeBtn && closeBtn.textContent?.trim() === 'Close')
-                out.push(`Close @${px.toFixed(0)},${py.toFixed(0)}`);
-            }
-          }
-          return out;
-        }, box!);
+        await expectFooterFits(page, 'settled');
+        const hits = await hitsUnder(page, box!, ['export-submit', 'export-retry']);
         expect(hits, `controls found under Cancel's old box: ${hits.join(' | ')}`).toEqual([]);
       });
     }

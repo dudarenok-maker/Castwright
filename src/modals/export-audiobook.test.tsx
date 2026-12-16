@@ -195,9 +195,12 @@ describe('ExportAudiobookModal', () => {
       if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
       return btn;
     });
+    /* Cancel's slot exists from the first render, hidden and disabled. */
+    expect(screen.getByTestId('export-cancel')).toBeDisabled();
     fireEvent.click(submit);
 
-    const cancel = await screen.findByTestId('export-cancel');
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancel = screen.getByTestId('export-cancel');
     const runningSubmit = screen.getByTestId('export-submit') as HTMLButtonElement;
     expect(cancel).not.toBe(runningSubmit);
     expect(runningSubmit).toBeDisabled();

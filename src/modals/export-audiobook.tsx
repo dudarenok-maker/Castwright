@@ -304,18 +304,13 @@ export function ExportAudiobookModal({
   const running =
     !!activeJob && (activeJob.status === 'in_progress' || activeJob.status === 'queued');
 
-  /* Once a job has run, Cancel's slot and the primary button's width stay
-     reserved until the modal closes, so settling never moves a control under
-     the cursor (#5971). */
-  const [reserveSlots, setReserveSlots] = useState(false);
-  useEffect(() => {
-    if (running) setReserveSlots(true);
-    else if (!open) setReserveSlots(false);
-  }, [running, open]);
-
   if (!open) return null;
 
-  const primaryWidth = reserveSlots ? ' w-48 shrink-0' : '';
+  /* #5971 — the footer's geometry never depends on job state: Cancel's slot is
+     reserved from the first render and the primary has a fixed width (narrower
+     below sm so the group fits a phone), so nothing a user is aiming at moves
+     when a job starts or settles. Labels wrap inside the primary. */
+  const primaryBox = ' w-[8.5rem] sm:w-48 shrink-0 min-h-[44px] fine-pointer:min-h-0';
 
   const handleSubmit = async () => {
     setMissing(null);
@@ -576,7 +571,7 @@ export function ExportAudiobookModal({
             )}
           </div>
 
-          <footer className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
+          <footer className="px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3">
             <p className="text-xs text-ink/55">
               {tileHint
                 ? tileHint.footerNote
@@ -592,27 +587,28 @@ export function ExportAudiobookModal({
                           ? 'Captions: .srt/.vtt from your book’s render-time alignment. Word mode needs the sidecar’s Whisper model.'
                           : 'MP3 folder: per-chapter tagged MP3s mirrored into your sync folder. Folder-scanning apps pick them up.'}
             </p>
-            <div className="flex items-center gap-3">
-              <button onClick={onClose} className="text-sm font-medium text-ink/60 hover:text-ink">
+            <div className="flex items-center justify-end gap-2 sm:gap-3 shrink-0">
+              <button
+                onClick={onClose}
+                className="text-sm font-medium text-ink/60 hover:text-ink min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0"
+              >
                 Close
               </button>
               {/* #5971 — Cancel has its own slot and never shares one with
-                  Submit. After the job settles it stays mounted but hidden
-                  and disabled, so its box stays reserved and nothing under
-                  the cursor changes role. Signals the server to abort and
-                  returns the picker. */}
-              {(running || reserveSlots) && (
-                <button
-                  onClick={handleCancel}
-                  disabled={!running}
-                  aria-hidden={!running}
-                  tabIndex={running ? undefined : -1}
-                  data-testid="export-cancel"
-                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200${running ? '' : ' invisible'}`}
-                >
-                  Cancel
-                </button>
-              )}
+                  Submit. The slot exists from the first render; outside a
+                  running job the button is hidden and disabled, so its box
+                  stays reserved and nothing under the cursor changes role.
+                  Signals the server to abort and returns the picker. */}
+              <button
+                onClick={handleCancel}
+                disabled={!running}
+                aria-hidden={!running}
+                tabIndex={running ? undefined : -1}
+                data-testid="export-cancel"
+                className={`px-4 sm:px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200 min-h-[44px] fine-pointer:min-h-0${running ? '' : ' invisible'}`}
+              >
+                Cancel
+              </button>
               {activeJob && activeJob.status === 'failed' ? (
                 /* FAILED — Retry re-POSTs the same format/destination
                    without re-opening the picker. Same intent as Submit, so
@@ -620,7 +616,7 @@ export function ExportAudiobookModal({
                 <button
                   onClick={handleRetry}
                   data-testid="export-retry"
-                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryWidth}`}
+                  className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryBox}`}
                 >
                   Retry
                 </button>
@@ -629,7 +625,7 @@ export function ExportAudiobookModal({
                   onClick={handleSubmit}
                   disabled={running || !canSubmit}
                   data-testid="export-submit"
-                  className={`px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryWidth}`}
+                  className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryBox}`}
                 >
                   {running
                     ? 'Exporting…'
