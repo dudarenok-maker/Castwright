@@ -347,9 +347,56 @@ const restoredManuscript = (bookId: string) => ({
   title: `Book ${bookId}`,
 });
 
+/* #5987 — every store built with `persistenceMiddleware`, and the books its
+   stage named. Its saves sit on debounce and retry timers, and every PUT goes
+   through the one shared `putBookStateMock`: a save still armed when its test
+   ends fires inside the NEXT test, against that test's mock and its call
+   counts (under CPU load the #3421 repro's pending save added a second 4-PUT
+   chain to the exhausted test's count). The top-level afterEach below drains
+   them all before the next test starts. */
+const persistenceStores: { store: { dispatch: (action: unknown) => unknown }; books: Set<string> }[] = [];
+const stagedBooks =
+  (books: Set<string>): Middleware =>
+  (api) =>
+  (next) =>
+  (action) => {
+    const result = next(action);
+    const id = ((api.getState() as { ui: { stage: { bookId?: string } } }).ui.stage).bookId;
+    if (id) books.add(id);
+    return result;
+  };
+function tracked<S extends { dispatch: (action: never) => unknown }>(books: Set<string> | null, store: S): S {
+  if (books) persistenceStores.push({ store: store as never, books });
+  return store;
+}
+/* Unmount Layout (it queues nothing more), let the server answer, run the
+   stores' timers out (fake ones by advancing, while they are still
+   installed), then send and await whatever is left. A flight parked on a PUT
+   that never settles (the #3426 stall model's deferred, `repairFetch`'s held
+   request once a reload is decided in the #3713 block) can never send again:
+   it is waited on for at most DRAIN_BOUND_MS, just over the longest retry gap
+   (4 s) a live flight on real timers can still be in, then left. */
+const DRAIN_BOUND_MS = 4500;
+async function drainPersistenceStores() {
+  const stores = persistenceStores.splice(0);
+  if (stores.length === 0) return;
+  cleanup();
+  putBookStateMock.mockResolvedValue(undefined);
+  if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  vi.useRealTimers();
+  for (const { store, books } of stores) {
+    const waits = Array.from(books, (id) => store.dispatch(flushBookPersistence(id)) as Promise<unknown> | null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, DRAIN_BOUND_MS); });
+    await act(async () => { await Promise.race([Promise.all(waits), bound]); });
+    clearTimeout(timer);
+  }
+}
+
 function makeStore(extraMiddleware: Middleware[] = [], preloadedState?: ReloadedState) {
-  return configureStore({
-    middleware: (getDefault) => getDefault().concat(...extraMiddleware),
+  const books = extraMiddleware.includes(persistenceMiddleware) ? new Set<string>() : null;
+  return tracked(books, configureStore({
+    middleware: (getDefault) => getDefault().concat(...extraMiddleware, ...(books ? [stagedBooks(books)] : [])),
     reducer: {
       ui: uiSlice.reducer,
       account: accountSlice.reducer,
@@ -379,7 +426,7 @@ function makeStore(extraMiddleware: Middleware[] = [], preloadedState?: Reloaded
       /* Plan 291 — the cast gate's busy cache. */
       bookBusy: bookBusySlice.reducer,
     },
-  });
+  }));
 }
 
 /* Plan 286, Task 18 — helpers for the server-owned revisions hydrate tests. */
@@ -420,7 +467,8 @@ const openAt = (store: ReturnType<typeof makeStore>, id: string) =>
     `api.putBookState` receives while a book switch is in flight. Kept separate from the plain `makeStore()` so the many tests that
     don't care about persistence aren't dragged through the debounce timers. */
 function makeStoreWithScopeAndPersistence(preloadedState?: ReloadedState) {
-  return configureStore({
+  const books = new Set<string>();
+  return tracked(books, configureStore({
     reducer: {
       ui: uiSlice.reducer,
       account: accountSlice.reducer,
@@ -444,8 +492,8 @@ function makeStoreWithScopeAndPersistence(preloadedState?: ReloadedState) {
       prosody: prosodySlice.reducer,
       scriptReview: scriptReviewSlice.reducer,
     },
-    middleware: (getDefault) => getDefault().concat(persistenceMiddleware),
-  });
+    middleware: (getDefault) => getDefault().concat(persistenceMiddleware, stagedBooks(books)),
+  }));
 }
 
 beforeEach(() => {
@@ -468,6 +516,7 @@ beforeEach(() => {
   matchVoicesMock.mockReset();
   matchVoicesMock.mockResolvedValue({ matches: [] });
 });
+afterEach(drainPersistenceStores);
 
 describe('Layout — per-book hydration: revisions branch (plan 27)', () => {
   it('re-fetches getBookState when entering /confirm with manuscript hydrated but cast empty', async () => {
@@ -3862,9 +3911,6 @@ describe("Layout — Confirm's voice-match waits for its own book's cast (#3435,
      while the slices still hold book B it would PUT B's cast to A's
      cast.json. A's read is held open to pin that window; the persistence
      middleware is real because an in-memory-only check cannot see the PUT. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
 
   const bookOf = (bookId: string) => ({
     state: { bookId, manuscriptId: 'm1', title: 'Book A', castConfirmed: false, chapters: [] },
@@ -4113,31 +4159,6 @@ describe("Layout — Confirm's voice match re-runs when the cast changes mid-mat
 describe('Layout — a failed save on leaving a book is re-sent before the re-read (#3421)', () => {
   const elizaOf = (name: string) => ({ id: 'eliza', name, role: '', color: 'narrator' }) as Character;
 
-  /* #5987 — every test here shares `putBookStateMock`, and `castPutsForA` counts
-     all of its calls. A store whose save is still on a debounce or retry timer
-     when its test ends PUTs into the NEXT test's disk model, which (exhausted)
-     fails every cast PUT for A: under CPU load the repro's pending save fired
-     inside the exhausted test and added a second 4-PUT chain to its count. So
-     each test's store is drained before the next one starts: unmount Layout
-     (it queues nothing more), let the server answer, run the store's timers
-     out (fake ones by advancing, while they are still installed), then send
-     and await whatever is left. */
-  const stores: ReturnType<typeof makeStoreWithScopeAndPersistence>[] = [];
-  const newStore = () => {
-    const store = makeStoreWithScopeAndPersistence();
-    stores.push(store);
-    return store;
-  };
-  afterEach(async () => {
-    cleanup();
-    putBookStateMock.mockResolvedValue(undefined);
-    if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    vi.useRealTimers();
-    for (const store of stores.splice(0)) {
-      for (const id of ['A', 'B']) await act(async () => { await store.dispatch(flushBookPersistence(id) as never); });
-    }
-  });
-
   /* A disk model behind the mocked api: `disk` is what getBookState reads and
      what a successful cast PUT overwrites; `calls` is the ordered log the
      assertions read. The failure is armed by the test AFTER the edit, so a cast
@@ -4188,7 +4209,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
     store.getState().cast.characters.find((c) => c.id === 'eliza')?.name;
 
   it('repro: the save sent on leaving fails once, the retry lands, and the edit survives the return', async () => {
-    const store = newStore();
+    const store = makeStoreWithScopeAndPersistence();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4214,7 +4235,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
 
   it('exhausted: every retry fails, a toast is shown, and only then is the book re-read', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const store = newStore();
+    const store = makeStoreWithScopeAndPersistence();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4248,7 +4269,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
        edit would itself replace the kept save. Hold it back so the kept save
        is the only thing that could reach disk. */
     matchVoicesMock.mockReturnValue(new Promise(() => {}));
-    const store = newStore();
+    const store = makeStoreWithScopeAndPersistence();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
@@ -4286,7 +4307,7 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
   });
 
   it('control: staying on the book, the retry heals a failed save with no toast', async () => {
-    const store = newStore();
+    const store = makeStoreWithScopeAndPersistence();
     const m = diskModel(store);
     try {
       await openAAndSettle(store);
