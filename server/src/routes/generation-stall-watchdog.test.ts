@@ -112,7 +112,6 @@ const SERIES = 'Standalones';
 const TITLE = 'Stall Watchdog Test';
 const MANUSCRIPT_ID = 'm_stall_watchdog_test';
 
-let workspaceRoot: string;
 let bookDir: string;
 let app: Express;
 let server: import('node:http').Server;
@@ -120,11 +119,6 @@ let baseUrl: string;
 let bookId: string;
 let queuePath: string;
 let statePath: string;
-let writeQueueFile: (
-  path: string,
-  file: import('../workspace/queue-io.js').QueueFile,
-) => Promise<void>;
-
 function okResult() {
   return {
     pcm: Buffer.alloc(2),
@@ -147,23 +141,24 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
    hung ffmpeg encode that ignores the abort signal. */
 const hangForever = () => new Promise<never>(() => {});
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'stall-watchdog-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
+   imports here races the async vi.mock factories above (module-under-test can
+   receive the real binding instead of the mock). Measured latent for this
+   file — 0 failures in 14 runs (#2083's own survey) — not the live
+   ~2-in-5 rate, which belongs to voices.test.ts, a different file already
+   fixed under #2046. */
+const { generationRouter } = await import('./generation.js');
+const { makeBookId, queueJsonPath } = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const { writeQueueFile } = await import('../workspace/queue-migrate.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'stall-watchdog-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
-     imports here races the async vi.mock factories above (module-under-test can
-     receive the real binding instead of the mock). Measured latent for this
-     file — 0 failures in 14 runs (#2083's own survey) — not the live
-     ~2-in-5 rate, which belongs to voices.test.ts, a different file already
-     fixed under #2046. */
-  const { generationRouter } = await import('./generation.js');
-  const { makeBookId, queueJsonPath } = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  const migrateModule = await import('../workspace/queue-migrate.js');
-  writeQueueFile = migrateModule.writeQueueFile;
-
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   queuePath = queueJsonPath();
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);

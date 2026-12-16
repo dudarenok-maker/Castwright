@@ -4,7 +4,7 @@
    the audio model-key backfill, and a mid-pass take change re-runs the pass at most once
    per trigger. Runs against a real temp workspace. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,21 +64,16 @@ const TAKE_B = 'bbbbbbbbbbbbbbbb';
 const NO_QWEN = { keep06: false, keep17: false };
 const SLUG = '01-one';
 
-let workspaceRoot: string;
-let generation: typeof import('./generation.js');
-let paths: typeof import('../workspace/paths.js');
-let config: typeof import('../config/resolver.js');
-let embeddings: typeof import('../audio/render-integrity/embeddings-io.js');
-
-beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'generation-scoring-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  /* #2083 — sequential awaits beside async vi.mock factories. */
-  generation = await import('./generation.js');
-  paths = await import('../workspace/paths.js');
-  config = await import('../config/resolver.js');
-  embeddings = await import('../audio/render-integrity/embeddings-io.js');
-}, 120_000);
+/* #5989 — env + module graph load at file level: a cold import of the route graph is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget (this file carried a 120 s
+   hook timeout for it); collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'generation-scoring-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+/* #2083 — sequential awaits beside async vi.mock factories. */
+const generation = await import('./generation.js');
+const paths = await import('../workspace/paths.js');
+const config = await import('../config/resolver.js');
+const embeddings = await import('../audio/render-integrity/embeddings-io.js');
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 3 });
