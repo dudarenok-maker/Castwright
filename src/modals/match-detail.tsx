@@ -79,7 +79,7 @@ export function MatchDetailDrawer({
             <IconCheckCircle className="w-5 h-5" />
           </span>
           <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
               Match detail
             </p>
             <h3 className="text-base font-bold text-ink leading-tight truncate">
@@ -94,12 +94,12 @@ export function MatchDetailDrawer({
         <div className="p-6 space-y-7">
           {overall != null && (
             <section className="text-center">
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
                 Overall confidence
               </p>
               <p className="text-5xl font-bold text-ink tabular-nums leading-none">
                 {Math.round(overall * 100)}
-                <span className="text-2xl text-ink/50">%</span>
+                <span className="text-2xl text-ink/60">%</span>
               </p>
               <p className="mt-2 text-xs text-ink/60">
                 {overall >= SYNC_AUTO_THRESHOLD
@@ -111,7 +111,7 @@ export function MatchDetailDrawer({
 
           <section className="grid grid-cols-2 gap-3">
             <div className="p-4 rounded-2xl bg-canvas border border-ink/10 text-center">
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 In this book
               </p>
               <div className="grid place-items-center">
@@ -151,7 +151,7 @@ export function MatchDetailDrawer({
 
           {factors.length > 0 && (
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 Match factors
               </p>
               <div className="space-y-3">
@@ -177,7 +177,7 @@ export function MatchDetailDrawer({
           )}
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
               Evidence that tipped the match
             </p>
             <div className="space-y-3">
@@ -186,7 +186,7 @@ export function MatchDetailDrawer({
                   <p className="font-serif italic text-sm text-ink/85 leading-relaxed">
                     "{ev.quote}"
                   </p>
-                  <p className="mt-2 text-xs text-ink/55">{ev.note}</p>
+                  <p className="mt-2 text-xs text-ink/60">{ev.note}</p>
                 </blockquote>
               ))}
             </div>

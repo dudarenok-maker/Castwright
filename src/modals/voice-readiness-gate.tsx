@@ -105,7 +105,7 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
         >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Voice readiness
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -128,7 +128,7 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
                 {undesigned.map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-3">
                     <span className="font-medium text-ink">{c.name}</span>
-                    <span className="text-xs text-ink/50 tabular-nums">
+                    <span className="text-xs text-ink/60 tabular-nums">
                       {c.lines} {c.lines === 1 ? 'line' : 'lines'}
                     </span>
                   </li>

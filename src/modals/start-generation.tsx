@@ -57,7 +57,7 @@ export function StartGenerationModal({
               <IconPlay className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Start generation
               </p>
               <h3 className="text-base font-bold text-ink truncate">Choose the voice model</h3>
@@ -90,9 +90,9 @@ export function StartGenerationModal({
                     className={`text-left p-3 rounded-2xl border transition-all min-h-[44px] disabled:opacity-40 disabled:cursor-not-allowed ${tier === t.id ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                   >
                     <p className="text-sm font-semibold text-ink">{t.label}</p>
-                    <p className="text-xs text-ink/55 mt-0.5">{t.hint}</p>
+                    <p className="text-xs text-ink/60 mt-0.5">{t.hint}</p>
                     {!available && (
-                      <p className="text-xs text-ink/40 mt-0.5">
+                      <p className="text-xs text-ink/60 mt-0.5">
                         Not downloaded — add it from Model Manager
                       </p>
                     )}

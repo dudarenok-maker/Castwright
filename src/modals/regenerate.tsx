@@ -83,7 +83,7 @@ export function RegenerateModal({
               <IconRefresh className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Regenerate
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -97,7 +97,7 @@ export function RegenerateModal({
 
           <div className="p-6 space-y-6 overflow-y-auto scrollbar-thin">
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 What changed?
               </p>
               <div className="space-y-2">
@@ -132,7 +132,7 @@ export function RegenerateModal({
             </section>
 
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 How much to regenerate?
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -141,7 +141,7 @@ export function RegenerateModal({
                   className={`text-left p-3 rounded-2xl border transition-all ${scope === 'this' ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                 >
                   <p className="text-sm font-semibold text-ink">Just this chapter</p>
-                  <p className="text-xs text-ink/55 mt-0.5">
+                  <p className="text-xs text-ink/60 mt-0.5">
                     Fast, safe — keeps everything else intact.
                   </p>
                 </button>
@@ -150,7 +150,7 @@ export function RegenerateModal({
                   className={`text-left p-3 rounded-2xl border transition-all ${scope === 'forward' ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                 >
                   <p className="text-sm font-semibold text-ink">This and all subsequent</p>
-                  <p className="text-xs text-ink/55 mt-0.5">
+                  <p className="text-xs text-ink/60 mt-0.5">
                     Use when a voice change should propagate forward.
                   </p>
                 </button>
@@ -158,7 +158,7 @@ export function RegenerateModal({
             </section>
 
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 Model
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -169,7 +169,7 @@ export function RegenerateModal({
                     className={`text-left p-3 rounded-2xl border transition-all ${modelKey === m.id ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                   >
                     <p className="text-sm font-semibold text-ink">{m.label}</p>
-                    <p className="text-xs text-ink/55 mt-0.5">{m.hint}</p>
+                    <p className="text-xs text-ink/60 mt-0.5">{m.hint}</p>
                   </button>
                 ))}
               </div>
@@ -180,12 +180,12 @@ export function RegenerateModal({
                 <IconClock className="w-4 h-4" />
               </span>
               <div className="flex-1 min-w-0">
-                <p className="text-xs uppercase tracking-wider text-ink/50 font-semibold">
+                <p className="text-xs uppercase tracking-wider text-ink/60 font-semibold">
                   Estimated time
                 </p>
                 <p className="text-sm font-bold text-ink tabular-nums">{eta}</p>
               </div>
-              <span className="text-xs text-ink/55">
+              <span className="text-xs text-ink/60">
                 Existing audio remains available until the new version is ready.
               </span>
             </div>

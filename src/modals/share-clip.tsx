@@ -186,7 +186,7 @@ export function ShareClipModal({
               <IconShare className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Share clip
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -210,7 +210,7 @@ export function ShareClipModal({
 
             <div className="grid grid-cols-2 gap-4">
               <label className="block">
-                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/50 mb-1">
+                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/60 mb-1">
                   Start
                 </span>
                 <div className="flex items-center gap-2">
@@ -245,7 +245,7 @@ export function ShareClipModal({
               </label>
 
               <label className="block">
-                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/50 mb-1">
+                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/60 mb-1">
                   End
                 </span>
                 <div className="flex items-center gap-2">
@@ -324,7 +324,7 @@ export function ShareClipModal({
                   {formatTime(clipDuration)}
                 </span>
               </span>
-              <span className="text-ink/40">Max {MAX_CLIP_DURATION_SEC}s · no re-encode</span>
+              <span className="text-ink/60">Max {MAX_CLIP_DURATION_SEC}s · no re-encode</span>
             </p>
             {overCap && (
               <p
@@ -338,7 +338,7 @@ export function ShareClipModal({
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-ink/40">{`${MADE_WITH} · ${DOMAIN}`}</span>
+            <span className="text-[11px] text-ink/60">{`${MADE_WITH} · ${DOMAIN}`}</span>
             <div className="flex items-center gap-3">
               <button
                 onClick={onClose}

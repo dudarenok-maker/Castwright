@@ -119,7 +119,7 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
               <IconLink className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Streaming link
               </p>
               <h3 className="text-base font-bold text-ink truncate">Share this audiobook</h3>
@@ -175,7 +175,7 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
                 )}
               </button>
             </div>
-            <p className="text-xs text-ink/55">
+            <p className="text-xs text-ink/60">
               The link resolves to the latest M4B export for this book. If no M4B has finished yet,
               the recipient will see a "Build an M4B first" message — kick off the M4B export from
               this page to make the link live.
@@ -183,7 +183,7 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-ink/40">{`${MADE_WITH} · ${DOMAIN}`}</span>
+            <span className="text-[11px] text-ink/60">{`${MADE_WITH} · ${DOMAIN}`}</span>
             <div className="flex items-center gap-3">
               <PrimaryButton variant="dark" onClick={onClose}>
                 Done

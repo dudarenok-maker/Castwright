@@ -1259,7 +1259,7 @@ export function ProfileDrawer({
                     aria-label="Rename character"
                     onClick={beginRename}
                     {...pausedControlProps(readOnly)}
-                    className={`shrink-0 text-[11px] font-medium text-ink/45 hover:text-magenta underline-offset-2 hover:underline min-h-[44px] fine-pointer:min-h-0 ${readOnly ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    className={`shrink-0 text-[11px] font-medium text-ink/60 hover:text-magenta underline-offset-2 hover:underline min-h-[44px] fine-pointer:min-h-0 ${readOnly ? 'opacity-40 cursor-not-allowed' : ''}`}
                   >
                     Rename
                   </button>
@@ -1286,7 +1286,7 @@ export function ProfileDrawer({
 
           <section>
             <div className="flex items-center justify-between mb-4">
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                 Voice profile
               </p>
               <div className="flex items-center gap-2">
@@ -1364,11 +1364,11 @@ export function ProfileDrawer({
                   className="mt-1 text-[11px] truncate"
                   title={`${capitalise(cardTtsVoice.provider)} voice — ${cardTtsVoice.description}`}
                 >
-                  <span className="text-ink/40">{capitalise(cardTtsVoice.provider)} · </span>
+                  <span className="text-ink/60">{capitalise(cardTtsVoice.provider)} · </span>
                   {cardTtsVoice.name && (
                     <span className="font-semibold text-ink/70">{cardTtsVoice.name}</span>
                   )}
-                  <span className="text-ink/40">
+                  <span className="text-ink/60">
                     {cardTtsVoice.name ? ' · ' : ''}
                     {cardTtsVoice.description}
                   </span>
@@ -1403,12 +1403,12 @@ export function ProfileDrawer({
                     )}
                   </button>
                   {qwenSampleBlocked && (
-                    <p className="mt-1 text-[11px] text-ink/50">
+                    <p className="mt-1 text-[11px] text-ink/60">
                       Design a Qwen voice below before sampling.
                     </p>
                   )}
                   {!voice && !qwenSampleBlocked && (
-                    <p className="mt-1 text-[11px] text-ink/50">
+                    <p className="mt-1 text-[11px] text-ink/60">
                       No library voice matched yet — sampling directly from {character.name}'s
                       attributes.
                     </p>
@@ -1473,7 +1473,7 @@ export function ProfileDrawer({
                     className="flex items-center gap-2 rounded-2xl border border-ink/10 bg-canvas/60 px-3 py-2"
                   >
                     <div className="flex-1 min-w-0">
-                      <p className="text-[11px] uppercase tracking-widest text-ink/40 font-semibold">
+                      <p className="text-[11px] uppercase tracking-widest text-ink/60 font-semibold">
                         Voice from My voices
                       </p>
                       <p className="text-xs font-semibold text-ink truncate">
@@ -1499,7 +1499,7 @@ export function ProfileDrawer({
                 )}
                 {myVoicesForPanel.length > 0 && (
                   <div className="rounded-2xl border border-ink/10 bg-canvas/60 p-3 space-y-2">
-                    <p className="text-[11px] uppercase tracking-widest text-ink/40 font-semibold">
+                    <p className="text-[11px] uppercase tracking-widest text-ink/60 font-semibold">
                       Or use a voice from My voices
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -1770,7 +1770,7 @@ export function ProfileDrawer({
           </section>
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
               Evidence from the manuscript
             </p>
             <div className="space-y-3">
@@ -1802,7 +1802,7 @@ export function ProfileDrawer({
           </section>
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
               Identity
             </p>
             <div className="grid grid-cols-2 gap-3">
@@ -1837,7 +1837,7 @@ export function ProfileDrawer({
                 </select>
               </label>
             </div>
-            <p className="mt-2 text-[11px] text-ink/50">
+            <p className="mt-2 text-[11px] text-ink/60">
               Drives the gender + register slot in the voice picker. If the engine picked the wrong
               voice for this character, correct these and Save — the voice line above updates
               immediately.
@@ -1845,14 +1845,14 @@ export function ProfileDrawer({
           </section>
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
               Inferred attributes
             </p>
             <div className="flex flex-wrap gap-1.5">
               {character.attributes?.map((a) => (
                 <Pill key={a}>{a}</Pill>
               ))}
-              <button className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-ink/20 text-ink/50 hover:border-peach hover:text-peach">
+              <button className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-ink/20 text-ink/60 hover:border-peach hover:text-peach">
                 <IconPlus className="w-3 h-3" />
                 Add
               </button>
@@ -1860,12 +1860,12 @@ export function ProfileDrawer({
           </section>
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
               Cast roster
             </p>
             {(character.aliases && character.aliases.length > 0) || onAddAlias ? (
               <div className="mb-3">
-                <p className="text-xs text-ink/55 mb-1.5">Also known as</p>
+                <p className="text-xs text-ink/60 mb-1.5">Also known as</p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(character.aliases ?? []).map((a) => (
                     <span
@@ -1943,7 +1943,7 @@ export function ProfileDrawer({
                           setShowAddAlias(true);
                           setAliasError(null);
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-ink/20 text-ink/55 hover:border-peach hover:text-peach min-h-[28px] fine-pointer:min-h-0"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-ink/20 text-ink/60 hover:border-peach hover:text-peach min-h-[28px] fine-pointer:min-h-0"
                       >
                         <IconPlus className="w-3 h-3" />
                         Add alias
@@ -1971,7 +1971,7 @@ export function ProfileDrawer({
               const totalCount = inBookCount + priorCount;
               if (totalCount === 0) {
                 return (
-                  <p className="text-[11px] text-ink/50">
+                  <p className="text-[11px] text-ink/60">
                     {character.aliases?.length
                       ? 'These names were merged into this character. The voice matcher will use them when later books in the series detect the same person.'
                       : "Once another character is detected as the same person, you can merge them here — their name joins this character's aliases and the matcher learns the link for later books."}
@@ -2046,7 +2046,7 @@ export function ProfileDrawer({
                     className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink hover:border-ink/30 focus:outline-hidden focus:ring-2 focus:ring-magenta/30 disabled:opacity-60 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
                   >
                     <span
-                      className={`truncate text-left flex-1 ${mergeTargetId ? '' : 'text-ink/50'}`}
+                      className={`truncate text-left flex-1 ${mergeTargetId ? '' : 'text-ink/60'}`}
                     >
                       {triggerLabel}
                     </span>
@@ -2157,7 +2157,7 @@ export function ProfileDrawer({
                 and for buckets themselves. */}
             {onMerge && !isBucket && !isNarrator && (
               <div className="mt-3">
-                <p className="text-xs text-ink/55 mb-1.5">Downgrade to a background voice</p>
+                <p className="text-xs text-ink/60 mb-1.5">Downgrade to a background voice</p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     aria-label="Downgrade to Unknown male"
@@ -2178,7 +2178,7 @@ export function ProfileDrawer({
                     Unknown female
                   </button>
                 </div>
-                <p className="mt-2 text-[11px] text-ink/50 leading-relaxed">
+                <p className="mt-2 text-[11px] text-ink/60 leading-relaxed">
                   Folds {character.name.split(' ')[0]} into the matching background bucket — every
                   line they speak shares one generic voice with other one-off bystanders.
                 </p>
@@ -2190,7 +2190,7 @@ export function ProfileDrawer({
           </section>
 
           <section>
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-4">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-4">
               Tone profile
             </p>
             <div className="space-y-5">
@@ -2589,7 +2589,7 @@ function ModelVoiceOverridePicker({
         <label className="text-[11px] text-ink/60 font-medium" htmlFor={`override-${voiceId}`}>
           Model voice
         </label>
-        <span className="text-[10px] text-ink/40">Active engine: {capitalise(activeEngine)}</span>
+        <span className="text-[10px] text-ink/60">Active engine: {capitalise(activeEngine)}</span>
       </div>
       {availableEngines.length > 1 && (
         <div
@@ -2617,7 +2617,7 @@ function ModelVoiceOverridePicker({
                   <span className="w-1.5 h-1.5 rounded-full bg-magenta" aria-hidden="true" />
                 )}
                 {engine === activeEngine && (
-                  <span className="text-[9px] uppercase tracking-wider text-ink/40">Active</span>
+                  <span className="text-[9px] uppercase tracking-wider text-ink/60">Active</span>
                 )}
               </button>
             );
@@ -2652,7 +2652,7 @@ function ModelVoiceOverridePicker({
       {tabLocked && (
         <p
           id={`coqui-clone-locked-note-${voiceId}`}
-          className="mt-2 text-[11px] text-ink/50"
+          className="mt-2 text-[11px] text-ink/60"
           data-testid="coqui-clone-locked-note"
         >
           This character's Coqui voice is a cloned voice — pick a different one from "My
@@ -2661,7 +2661,7 @@ function ModelVoiceOverridePicker({
         </p>
       )}
       {error && <p className="mt-2 text-[11px] text-red-600/90 font-medium">⚠ {error}</p>}
-      <p className="mt-2 text-[11px] text-ink/50">
+      <p className="mt-2 text-[11px] text-ink/60">
         Each engine has its own voice slot — switching the project's engine picks up the
         corresponding slot, so you don't need to re-cast when toggling Coqui ↔ Kokoro.
       </p>
@@ -2692,12 +2692,12 @@ function ModelVoiceOverridePicker({
                 rows={2}
                 className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
               />
-              <span className="block text-[10px] text-ink/40 mt-1">
+              <span className="block text-[10px] text-ink/60 mt-1">
                 Saved across drawer opens. Edit once, audition many.
               </span>
             </label>
             {voicesForTab.length === 0 ? (
-              <p className="text-[11px] text-ink/50">
+              <p className="text-[11px] text-ink/60">
                 No {capitalise(engineTab)} voices in the catalog yet.
               </p>
             ) : (
@@ -2739,7 +2739,7 @@ function ModelVoiceOverridePicker({
                 })}
               </ul>
             )}
-            <p className="text-[10px] text-ink/40 leading-relaxed">
+            <p className="text-[10px] text-ink/60 leading-relaxed">
               Previews are read-only. The selection above only changes when you pick from the
               dropdown — auditioning a row does NOT commit the assignment.
             </p>
@@ -2771,7 +2771,7 @@ export function ToneSlider({
     <div>
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm font-medium text-ink">{label}</span>
-        <span className="text-xs text-ink/50 tabular-nums">{value}</span>
+        <span className="text-xs text-ink/60 tabular-nums">{value}</span>
       </div>
       <div className={`relative h-1.5 rounded-full bg-ink/10 ${disabled ? 'opacity-50' : ''}`}>
         <div
@@ -2802,7 +2802,7 @@ export function ToneSlider({
           {CAST_EDITS_PAUSED_TOOLTIP}
         </span>
       )}
-      <div className="flex items-center justify-between mt-1.5 text-[11px] text-ink/40">
+      <div className="flex items-center justify-between mt-1.5 text-[11px] text-ink/60">
         <span>{leftLabel}</span>
         <span>{rightLabel}</span>
       </div>

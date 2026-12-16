@@ -223,13 +223,13 @@ export function VoiceCompareModal({
             data-testid="voice-compare-current-name"
             title={`${capitalise(currentSubject.ttsVoice?.provider)} voice — ${currentSubject.ttsVoice?.description ?? ''}`}
           >
-            <span className="text-ink/40">
+            <span className="text-ink/60">
               {capitalise(currentSubject.ttsVoice?.provider) || 'Voice'} ·{' '}
             </span>
             {currentSubject.ttsVoice?.name && (
               <span className="font-semibold text-ink/70">{currentSubject.ttsVoice.name}</span>
             )}
-            <span className="text-ink/40">
+            <span className="text-ink/60">
               {currentSubject.ttsVoice?.name ? ' · ' : ''}
               {currentSubject.ttsVoice?.description ?? 'Current voice'}
             </span>
@@ -384,7 +384,7 @@ function SideCard({
           <p className="font-bold text-ink truncate">{title}</p>
           <p className="text-xs text-ink/60 truncate">{character.name}</p>
         </div>
-        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/40">
+        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/60">
           Side {side.toUpperCase()}
         </span>
       </div>
