@@ -140,7 +140,7 @@ export function VoiceEnginePicker({
         )}
       </select>
       {lockedToQwen && (
-        <p className="mt-1.5 text-[10px] text-ink/55 leading-relaxed" data-testid="qwen-locked-note">
+        <p className="mt-1.5 text-[10px] text-ink/60 leading-relaxed" data-testid="qwen-locked-note">
           This book isn't English, so every character — including the narrator — needs a designed
           Qwen voice. English voices can't read the book's language.
         </p>
@@ -197,7 +197,7 @@ export function VoiceEnginePicker({
               placeholder="a warm, confident voice…"
               className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
             />
-            <p className="mt-1 text-[10px] text-ink/40 leading-relaxed">
+            <p className="mt-1 text-[10px] text-ink/60 leading-relaxed">
               A short natural-language description Qwen uses to design a bespoke voice. Edit it,
               regenerate it, then design + audition below.
             </p>
@@ -217,7 +217,7 @@ export function VoiceEnginePicker({
                 <span>Designing voice…</span>
               </button>
               <DesignProgress phase={designPhase ?? 'designing'} />
-              <p className="mt-1 text-[10px] text-ink/45 text-center">
+              <p className="mt-1 text-[10px] text-ink/60 text-center">
                 Keeps running if you close — we'll let you know when it's ready.
               </p>
             </>

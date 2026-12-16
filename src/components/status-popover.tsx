@@ -112,7 +112,7 @@ function Section({
 }) {
   return (
     <section data-testid={testid} className="py-3 border-b border-ink/10 last:border-b-0">
-      <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold mb-2">{title}</p>
+      <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold mb-2">{title}</p>
       {children}
     </section>
   );
@@ -137,7 +137,7 @@ function SubstageTimer({
   const prefix = state === 'loading' ? 'Loading model' : state === 'waiting' ? 'Waiting for model' : null;
   if (!prefix) return null;
   return (
-    <span data-testid="substage-timer" className="text-xs text-ink/50 tabular-nums">
+    <span data-testid="substage-timer" className="text-xs text-ink/60 tabular-nums">
       {prefix} · {secs}s
     </span>
   );
@@ -163,12 +163,12 @@ function SubstageRow({
         <span className="tabular-nums">{analysisSubstage.percent}%</span>
       </div>
       {substageDetailText && (
-        <span data-testid="substage-detail" className="text-xs text-ink/50 tabular-nums">
+        <span data-testid="substage-detail" className="text-xs text-ink/60 tabular-nums">
           {substageDetailText}
         </span>
       )}
       {analysisSubstage.model && (
-        <span data-testid="substage-engine-model" className="text-xs text-ink/50">
+        <span data-testid="substage-engine-model" className="text-xs text-ink/60">
           {analyzerEngineName(analysisSubstage.engine)} ·{' '}
           {modelLabel(analysisSubstage.model, analyzerCatalog)}
         </span>

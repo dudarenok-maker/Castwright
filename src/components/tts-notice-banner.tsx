@@ -251,7 +251,7 @@ export function TtsNoticeBanner({
         </p>
       )}
       {resident.length > 0 && (
-        <p className="inline-flex items-center gap-2 flex-wrap text-[11px] text-ink/55">
+        <p className="inline-flex items-center gap-2 flex-wrap text-[11px] text-ink/60">
           <span>Voice engines loaded:</span>
           {resident.map(({ label, lifecycle }) => (
             <ModelControlPill

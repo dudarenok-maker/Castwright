@@ -23,7 +23,7 @@ export function VariantGlyphStrip({
   const inUse = ORDER.filter((e) => usedEmotions.has(e));
   if (inUse.length === 0) {
     return (
-      <span data-testid="variants-no-tags" className="text-[10px] text-ink/35 italic">no emotion tags</span>
+      <span data-testid="variants-no-tags" className="text-[10px] text-ink/60 italic">no emotion tags</span>
     );
   }
   const allDesigned = inUse.every((e) => designedEmotions.has(e));

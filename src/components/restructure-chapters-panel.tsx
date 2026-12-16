@@ -158,20 +158,20 @@ function SortableChapterRow({
           >
             {chapter.title}
           </div>
-          <div className="text-xs text-ink/55 truncate">
+          <div className="text-xs text-ink/60 truncate">
             {sentenceCount} sentence{sentenceCount === 1 ? '' : 's'}
             {chapter.duration ? ` · ${chapter.duration}` : ''}
             {isExcluded ? ' · excluded' : ''}
           </div>
           {firstExcerpt && (
-            <div className="text-xs text-ink/50 mt-1 line-clamp-1">
-              <span className="text-ink/40">↦ </span>
+            <div className="text-xs text-ink/60 mt-1 line-clamp-1">
+              <span aria-hidden="true" className="text-ink/40">↦ </span>
               {firstExcerpt}
             </div>
           )}
           {lastExcerpt && lastExcerpt !== firstExcerpt && (
-            <div className="text-xs text-ink/40 line-clamp-1">
-              <span className="text-ink/30">… </span>
+            <div className="text-xs text-ink/60 line-clamp-1">
+              <span aria-hidden="true" className="text-ink/30">… </span>
               {lastExcerpt}
             </div>
           )}
@@ -219,13 +219,13 @@ function SortableChapterRow({
           className="border-t border-ink/5 pt-2 mt-1 flex flex-col gap-1"
           data-testid={`restructure-sentences-${chapter.id}`}
         >
-          <div className="text-xs text-ink/55 mb-1">
+          <div className="text-xs text-ink/60 mb-1">
             Pick the sentence to split after — sentences before stay in this chapter, the rest move
             to a new one.
           </div>
           {chapterSentences.slice(0, chapterSentences.length - 1).map((s) => (
             <div key={s.id} className="flex items-center gap-2 text-xs">
-              <span className="w-6 text-ink/40 tabular-nums">{s.id}.</span>
+              <span className="w-6 text-ink/60 tabular-nums">{s.id}.</span>
               <span className="flex-1 truncate text-ink/70">{s.text}</span>
               <button
                 type="button"
