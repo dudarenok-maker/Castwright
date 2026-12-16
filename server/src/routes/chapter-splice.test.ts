@@ -20,6 +20,11 @@ const TITLE = 'Splice Story';
 const SLUG = 'chapter-one';
 const SR = 24_000;
 
+/* #5988: each splice test decodes/encodes a real mp3 through ffmpeg (6-12 s
+   apiece on a contended box, 15 s default budget). A first-test timeout also
+   leaves its splice job running into the next test. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 let workspaceRoot: string;
 let audioRoot: string;
 let app: Express;
