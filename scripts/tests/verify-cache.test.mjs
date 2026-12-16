@@ -754,6 +754,10 @@ test('stepTouchedByDiff: a test/spec diff in any scanned tree is in scope for ch
     'server/src/test-utils/foo.ts',
     'scripts/lib/scratch-repo.mjs',
     'scripts/lib/rm-retries-scan.mjs',
+    'server/src/routes/__test-helpers__/analysis-job-harness.ts',
+    'server/src/upgrade/test-support/candidate-fixture.ts',
+    'src/test/quarantine.ts',
+    'skills/audiobook-script-review.test.ts',
   ]) {
     assert.equal(stepTouchedByDiff(stepByName['check:rm-retries'], [f]), true, f);
   }

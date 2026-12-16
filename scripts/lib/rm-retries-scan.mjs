@@ -111,13 +111,15 @@ export function findBareRecursiveRm(src) {
     if (end === -1) continue;
     const args = code.slice(open + 1, end - 1);
     const argsMasked = masked.slice(open + 1, end - 1);
-    // Options may come from a same-file const (`rmSync(d, RM_OPTS)` or
-    // `{ ...RM_OPTS }`): fold in a const only when it appears as a bare
-    // argument or a spread, and never the first (path) argument.
+    // Options may come from a same-file const (`rmSync(d, RM_OPTS)`,
+    // `{ ...RM_OPTS }`, `RM as T`, `opts ?? RM`, `c ? A : B`, `(RM)`): fold in
+    // every identifier AFTER the first (path) argument that names an object
+    // const. Folding all of them over-approximates (a stray identifier whose
+    // const has maxRetries can suppress), which fails open, never closed.
     const rest = afterFirstArg(argsMasked);
     let text = args;
     let optionText = args.slice(args.length - rest.length);
-    for (const id of rest.matchAll(/(?:^\s*|[,{]\s*)(?:\.\.\.)?([A-Za-z_$][\w$]*)\s*(?=[,})]|$)/g)) {
+    for (const id of rest.matchAll(/([A-Za-z_$][\w$]*)/g)) {
       const def = objectConstText(code, masked, id[1]);
       if (def) {
         text += ` ${def}`;
@@ -144,6 +146,11 @@ export const SCAN_GLOBS = [
      the teardown for five suites (scripts/tests/*), so a bare delete there is
      as flaky as one in a test file. Other scripts/lib files are production. */
   'scripts/lib/scratch-repo.mjs',
+  /* The other test-support dir names this repo uses, and root-level test
+     trees: src/test/ holds helpers and setup, skills/ holds *.test.ts. */
+  '{server/src,src,scripts,pinokio-scripts}/**/{test-support,__test-helpers__}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  'src/test/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  'skills/**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
 ];
 
 /** Scan the real tree under `root`; returns `"file:line  call"` strings. */
