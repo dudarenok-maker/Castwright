@@ -76,7 +76,7 @@ export function ConfirmDialog({
             )}
             <div className="flex-1 min-w-0">
               {eyebrow && (
-                <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+                <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                   {eyebrow}
                 </p>
               )}

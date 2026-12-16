@@ -248,7 +248,7 @@ export function CoverPicker(props: Props) {
               <IconImage className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Cover image
               </p>
               <h3 className="text-base font-bold text-ink truncate">{bookTitle}</h3>
@@ -324,7 +324,7 @@ export function CoverPicker(props: Props) {
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-[11px] text-ink/50">
+            <p className="text-[11px] text-ink/60">
               {tab === 'search' && (
                 <>
                   Covers from{' '}
@@ -390,7 +390,7 @@ function TabButton({
       data-testid={id}
       onClick={onClick}
       disabled={disabled}
-      className={`px-3 py-2 border-b-2 -mb-px font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${active ? 'border-magenta text-ink' : 'border-transparent text-ink/55 hover:text-ink'}`}
+      className={`px-3 py-2 border-b-2 -mb-px font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${active ? 'border-magenta text-ink' : 'border-transparent text-ink/60 hover:text-ink'}`}
     >
       {children}
     </button>
@@ -527,7 +527,7 @@ function UploadPanel({
             e.target.value = '';
           }}
         />
-        <p className="mt-3 text-[11px] text-ink/45">JPEG or PNG · max {MAX_UPLOAD_MB} MB</p>
+        <p className="mt-3 text-[11px] text-ink/60">JPEG or PNG · max {MAX_UPLOAD_MB} MB</p>
       </div>
       {error && (
         <p data-testid="upload-error" className="mt-3 text-sm text-red-700">
@@ -610,7 +610,7 @@ function FramePanel({
         </div>
         <div className="flex sm:flex-col gap-3 items-start text-sm">
           <label className="block w-full">
-            <span className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55">
+            <span className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60">
               Zoom · {framing.zoom.toFixed(2)}×
             </span>
             <input

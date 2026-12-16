@@ -119,7 +119,7 @@ export function FixCharacterAudioModal({
               <IconRefresh className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Fix audio
               </p>
               <h3 className="text-base font-bold text-ink truncate">{characterName}</h3>
@@ -134,7 +134,7 @@ export function FixCharacterAudioModal({
 
           <div className="p-6 space-y-6">
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 What to fix
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -144,7 +144,7 @@ export function FixCharacterAudioModal({
                   className={`text-left p-3 rounded-2xl border transition-all ${mode === 'remix' ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                 >
                   <p className="text-sm font-semibold text-ink">Loudness</p>
-                  <p className="text-xs text-ink/55 mt-0.5">Boost a too-quiet voice. No re-synthesis — fast.</p>
+                  <p className="text-xs text-ink/60 mt-0.5">Boost a too-quiet voice. No re-synthesis — fast.</p>
                 </button>
                 <button
                   onClick={() => setMode('rerecord')}
@@ -152,7 +152,7 @@ export function FixCharacterAudioModal({
                   className={`text-left p-3 rounded-2xl border transition-all ${mode === 'rerecord' ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                 >
                   <p className="text-sm font-semibold text-ink">Re-record</p>
-                  <p className="text-xs text-ink/55 mt-0.5">Re-synthesise the lines. For wrong tone or voice.</p>
+                  <p className="text-xs text-ink/60 mt-0.5">Re-synthesise the lines. For wrong tone or voice.</p>
                 </button>
               </div>
             </section>
@@ -160,7 +160,7 @@ export function FixCharacterAudioModal({
             {mode === 'remix' && (
               <section>
                 <div className="flex items-center justify-between mb-2">
-                  <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+                  <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                     Loudness boost
                   </p>
                   <span className="text-sm font-bold text-ink tabular-nums">
@@ -179,7 +179,7 @@ export function FixCharacterAudioModal({
                   className="w-full accent-magenta"
                   aria-label="Loudness boost in decibels"
                 />
-                <p className="text-xs text-ink/55 mt-2 leading-relaxed">
+                <p className="text-xs text-ink/60 mt-2 leading-relaxed">
                   The boost is <span className="font-semibold">relative to the current audio</span> —
                   applying it again stacks on top. Tip: apply to one chapter first and audition it in
                   the revisions panel before doing the rest.
@@ -189,7 +189,7 @@ export function FixCharacterAudioModal({
 
             <section>
               <div className="flex items-center justify-between mb-2">
-                <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+                <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                   Chapters ({selectedIds.length}/{candidates.length})
                 </p>
                 {!running && candidates.length > 0 && (
@@ -206,7 +206,7 @@ export function FixCharacterAudioModal({
                 )}
               </div>
               {candidates.length === 0 ? (
-                <p className="text-sm text-ink/55">
+                <p className="text-sm text-ink/60">
                   {firstName} has no rendered chapters yet — generate audio first.
                 </p>
               ) : (

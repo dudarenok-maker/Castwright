@@ -431,7 +431,7 @@ export function ExportAudiobookModal({
               <IconDownload className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Export audiobook
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -470,7 +470,7 @@ export function ExportAudiobookModal({
                   ))}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+                  <span className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                     Format
                   </span>
                   <div className="flex items-center gap-1 flex-wrap bg-ink/4 rounded-full p-0.5 text-xs">
@@ -582,7 +582,7 @@ export function ExportAudiobookModal({
           )}
 
           <div className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
-            <p className="text-xs text-ink/55">
+            <p className="text-xs text-ink/60">
               {tileHint
                 ? tileHint.footerNote
                 : format === 'm4b'
@@ -684,7 +684,7 @@ function CaptionsOptions({
   return (
     <div className="space-y-4 mb-4" data-testid="captions-options">
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           File format
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -702,7 +702,7 @@ function CaptionsOptions({
         </div>
       </div>
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Granularity
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -732,7 +732,7 @@ function CaptionsOptions({
         </div>
       </div>
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Scope
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -781,7 +781,7 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
           </a>
           <IconExternal className="w-3.5 h-3.5 text-ink/50" />
         </div>
-        <p className="mt-3 text-xs text-ink/55">
+        <p className="mt-3 text-xs text-ink/60">
           The "Build download" button below stages a zip on the server, then the link above takes
           you to it.
         </p>
@@ -794,7 +794,7 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
             className="w-[160px] h-[160px] rounded-xl border border-ink/10 bg-white p-1"
           />
         ) : (
-          <div className="w-[160px] h-[160px] rounded-xl border border-dashed border-ink/15 grid place-items-center text-xs text-ink/40">
+          <div className="w-[160px] h-[160px] rounded-xl border border-dashed border-ink/15 grid place-items-center text-xs text-ink/60">
             QR…
           </div>
         )}
@@ -834,7 +834,7 @@ function SyncFolderTab({
         finished archive lands there and your phone picks it up automatically.
       </p>
       <label className="block">
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Sync folder
         </span>
         <input
@@ -918,12 +918,12 @@ function TileBody({
         </div>
       )}
       {saved && !isDirty ? (
-        <p className="text-xs text-ink/55" data-testid={captionTestId}>
+        <p className="text-xs text-ink/60" data-testid={captionTestId}>
           {hint.savedCaption(saved)}
         </p>
       ) : null}
       <label className="block">
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           {hint.folderInputLabel}
         </span>
         <input

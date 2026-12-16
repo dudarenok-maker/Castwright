@@ -4,6 +4,10 @@ import { waitForListenViewReady } from './helpers';
 
 // e2e/ is an ESM package (e2e/package.json), so `require` has to be created.
 const require = createRequire(import.meta.url);
+// The hoisted `axe-core` is 3.5.6, which cannot parse the `oklab()` colours
+// Tailwind emits for `text-ink/NN` (every such node reports as a contrast
+// violation). Load the 4.x copy that `jest-axe` depends on instead.
+const axePath = createRequire(require.resolve('jest-axe')).resolve('axe-core/axe.min.js');
 
 /**
  * #5997 — axe, in a real browser, on the export modal.
@@ -20,9 +24,9 @@ interface AxeViolation {
   nodes: { target: unknown[] }[];
 }
 
-async function runAxe(page: Page, selector: string | null, options: object): Promise<string[]> {
+async function runAxe(page: Page, context: object | null, options: object): Promise<string[]> {
   const violations = await page.evaluate(
-    async ({ selector, options }) => {
+    async ({ context, options }) => {
       const axe = (
         window as unknown as {
           axe: {
@@ -30,10 +34,9 @@ async function runAxe(page: Page, selector: string | null, options: object): Pro
           };
         }
       ).axe;
-      const context = selector ? document.querySelector(selector) : document;
-      return (await axe.run(context, options)).violations;
+      return (await axe.run(context ?? document, options)).violations;
     },
-    { selector, options },
+    { context, options },
   );
   return violations.map(
     (v) => `${v.id}: ${v.nodes.map((n) => JSON.stringify(n.target)).join(', ')}`,
@@ -53,10 +56,14 @@ async function expectNoViolations(page: Page, state: string): Promise<void> {
   });
   expect(pageLevel, `page-level axe violations (${state}):\n${pageLevel.join('\n')}`).toEqual([]);
 
-  const modalLevel = await runAxe(page, '[data-testid="export-audiobook-modal"]', {
-    // color-contrast is switched on by #6019 once the modal's essential text is fixed
-    rules: { 'color-contrast': { enabled: false } },
-  });
+  // One node is excluded: the job row's timestamp (`text-ink/55` on #fffdfb,
+  // 4.22:1) is in src/components/export-queue-row.tsx, which #6023 raises to
+  // `text-ink/60`. #6023 should remove this `exclude`.
+  const modalContext = {
+    include: [['[data-testid="export-audiobook-modal"]']],
+    exclude: [['[data-testid="export-active-job"] span.text-xs.text-ink\\/55']],
+  };
+  const modalLevel = await runAxe(page, modalContext, {});
   expect(modalLevel, `modal-level axe violations (${state}):\n${modalLevel.join('\n')}`).toEqual(
     [],
   );
@@ -76,7 +83,7 @@ test.describe('listen export — modal accessibility', () => {
 
     const modal = page.getByTestId('export-audiobook-modal');
     await expect(modal).toBeVisible({ timeout: 10_000 });
-    await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
+    await page.addScriptTag({ path: axePath });
 
     await expectNoViolations(page, 'idle');
 

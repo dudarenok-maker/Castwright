@@ -230,7 +230,7 @@ export function DuplicateReviewModal({
               !
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Review duplicate
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -354,7 +354,7 @@ function SideCard({
       </div>
       <p className="text-[11px] text-ink/60 truncate">{side.voice.bookTitle}</p>
       {side.character?.aliases?.length ? (
-        <p className="text-[11px] text-ink/45 mt-1 truncate">
+        <p className="text-[11px] text-ink/60 mt-1 truncate">
           aliases: {side.character.aliases.join(', ')}
         </p>
       ) : null}

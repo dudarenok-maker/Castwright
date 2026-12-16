@@ -102,7 +102,7 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
               <IconPencil className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Edit chapter title
               </p>
               <h3 className="text-base font-bold text-ink truncate">
@@ -120,7 +120,7 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
 
           <div className="px-6 py-5">
             <label className="block">
-              <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                 Title
               </span>
               <input
@@ -145,7 +145,7 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <p className="text-[11px] text-ink/50" data-testid="edit-chapter-title-hint">
+            <p className="text-[11px] text-ink/60" data-testid="edit-chapter-title-hint">
               {restructuring
                 ? RESTRUCTURING_REASON
                 : 'Overrides the auto-derived title for this chapter.'}

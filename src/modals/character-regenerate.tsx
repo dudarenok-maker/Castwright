@@ -64,7 +64,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <Avatar name={character.name} color={character.color as CharColor} size={40} />
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Regenerate character
               </p>
               <h3 className="text-base font-bold text-ink truncate">{character.name}</h3>
@@ -76,7 +76,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
 
           <div className="p-6 space-y-6 overflow-y-auto scrollbar-thin">
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
                 Affected chapters
               </p>
               {n === 0 ? (
@@ -117,7 +117,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
             </section>
 
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 What changed?
               </p>
               <div className="space-y-2">
@@ -163,7 +163,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
                   <IconRefresh className="w-4 h-4" />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs uppercase tracking-wider text-ink/50 font-semibold">
+                  <p className="text-xs uppercase tracking-wider text-ink/60 font-semibold">
                     Will re-render
                   </p>
                   <p className="text-sm font-bold text-ink">
@@ -171,7 +171,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
                   </p>
                 </div>
                 <span className="text-right">
-                  <p className="text-[10px] uppercase tracking-wider text-ink/50 font-semibold">
+                  <p className="text-[10px] uppercase tracking-wider text-ink/60 font-semibold">
                     ETA
                   </p>
                   <p className="text-sm font-bold text-ink tabular-nums">{eta}</p>
