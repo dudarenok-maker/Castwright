@@ -14,7 +14,8 @@
       - 'server/tts-sidecar/scripts/**'
       - 'server/scripts/**'            — the #2254 library scanner (spawns a child per file).
       - 'pinokio-scripts/lib/**'
-      - 'e2e/global-teardown.ts'       — EXTERNAL_FILES_MANUAL's one entry.
+      - 'e2e/global-teardown.ts',
+        'src/vitest-retry-hazard-reporter.test.ts' — EXTERNAL_FILES_MANUAL's entries.
       - 'vite.config.ts', 'launch.mjs' — two of the concrete files
         externalFilesFloor()'s REPO_ROOT non-recursive .mjs/.ts scan finds
         today, named individually because each already carries its own
@@ -43,4 +44,7 @@ export const SPAWN_WINDOWS_HIDE_GUARD_SCAN_GLOBS = [
   /* Appended, not inserted: force-rerun-triggers.test.ts addresses entries by
      index. The library scanner (#2254, R10-5) lives here and spawns children. */
   'server/scripts/**',
+  /* Appended for the same reason: the one root-src file that spawns a child
+     (#5979), named singly because repo-root src/** is frontend code. */
+  'src/vitest-retry-hazard-reporter.test.ts',
 ] as const;
