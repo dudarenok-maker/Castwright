@@ -7,14 +7,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { roundsUntilAborted, trackInflight } from '../test-utils/inflight-requests.js';
 
-/* #5988: the round loops issue ~100 fsynced queue writes per test (30 requests
-   measured 13.9 s on a contended box against the 15 s default). A timeout also
-   strands requests that land in the NEXT test and fail it with a bogus diff. */
+/* #5988: the round loops issue ~100 fsynced queue writes per case. Under 20 busy-loop processes on
+   a 16-CPU box (2026-12-16; 3 runs) this file plus chapter-take.commit and chapter-splice had 2-14
+   cases time out at the 15 s default, and with this raise its loop cases ran 22-34 s; an idle box
+   takes ~1 s a case, so the raise is for contended CI/dev boxes. A timed-out case's body keeps
+   running (vitest only aborts its `signal`), so the loops check the signal each round and afterEach
+   waits out everything the case left in flight, else the orphan's seeds and requests land in the
+   next case (the bogus `n9:queued` diff). */
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let root: string;
 let app: Express;
+let inflight: ReturnType<typeof trackInflight>;
+const seeding = new Set<Promise<void>>();
 let paths: typeof import('./paths.js');
 let gate: typeof import('./repaired-book-gate.js');
 let qm: typeof import('./queue-migrate.js');
@@ -29,6 +36,7 @@ beforeAll(async () => {
   mutex = await import('./queue-mutex.js');
   const { queueRouter } = await import('../routes/queue.js');
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/queue', queueRouter);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -41,7 +49,9 @@ afterAll(() => {
   delete process.env.WORKSPACE_DIR;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await inflight.settle();
+  await Promise.allSettled([...seeding]);
   gate.__clearRepairedBookGateMemoryForTest();
   rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true });
   rmSync(paths.queueJsonPath(), { force: true });
@@ -51,7 +61,13 @@ const entry = (id: string, bookId: string, status: string, order: number) => ({
   id, bookId, chapterId: order + 1, scope: 'this', status, order, addedAt: '2026-01-01T00:00:00.000Z',
 });
 async function seed(entries: Array<ReturnType<typeof entry>>): Promise<void> {
-  await qm.writeQueueFile(paths.queueJsonPath(), { entries, paused: false } as never);
+  const write = qm.writeQueueFile(paths.queueJsonPath(), { entries, paused: false } as never);
+  seeding.add(write);
+  try {
+    await write;
+  } finally {
+    seeding.delete(write);
+  }
 }
 const onDisk = () => (JSON.parse(readFileSync(paths.queueJsonPath(), 'utf8')) as { entries: Array<{ id: string; status: string }> }).entries;
 const enqueueBody = (id: string, bookId: string) => ({ entries: [{ id, bookId, chapterId: 1, scope: 'this' }] });
@@ -91,16 +107,16 @@ describe('serializeQueueMutation', () => {
 });
 
 describe('queue routes are serialised (#4029 pass 3)', () => {
-  it('two concurrent /start calls both land (the dispatcher fires both claims in one tick)', async () => {
-    for (let round = 0; round < 15; round++) {
+  it('two concurrent /start calls both land (the dispatcher fires both claims in one tick)', async ({ signal }) => {
+    await roundsUntilAborted(signal, 15, async () => {
       await seed([entry('e1', 'other', 'queued', 0), entry('e2', 'other', 'queued', 1)]);
       await Promise.all([request(app).post('/api/queue/e1/start'), request(app).post('/api/queue/e2/start')]);
       expect(onDisk().map((e) => `${e.id}:${e.status}`)).toEqual(['e1:in_progress', 'e2:in_progress']);
-    }
+    });
   });
 
-  it('a clear and an enqueue in the same tick resolve to one of the two serial outcomes', async () => {
-    for (let round = 0; round < 15; round++) {
+  it('a clear and an enqueue in the same tick resolve to one of the two serial outcomes', async ({ signal }) => {
+    await roundsUntilAborted(signal, 15, async () => {
       await seed([entry('e3', 'other', 'queued', 0)]);
       const [c, q] = await Promise.all([
         request(app).post('/api/queue/clear').send({ force: true }),
@@ -110,13 +126,14 @@ describe('queue routes are serialised (#4029 pass 3)', () => {
       // clear-then-enqueue leaves [n]; enqueue-then-clear leaves []. Never the old e3.
       const left = onDisk().map((e) => e.id);
       expect([[], ['n']]).toContainEqual(left);
-    }
+    });
   });
 
-  it('a fresh page\'s enqueue for a repaired book is never silently erased by a stale no-epoch clear', async () => {
+  it('a fresh page\'s enqueue for a repaired book is never silently erased by a stale no-epoch clear', async ({ signal }) => {
     const epoch = await gateKept();
     for (let delay = 0; delay <= 4; delay++) {
       for (let round = 0; round < 6; round++) {
+        signal.throwIfAborted();
         await seed([entry('e3', 'other', 'queued', 0)]);
         const q = request(app).post('/api/queue/enqueue').set('X-Repair-Epoch', epoch).send(enqueueBody('n', 'kept')).then((r) => r);
         await new Promise((r) => setTimeout(r, delay));
@@ -141,8 +158,8 @@ describe('every serialised queue site holds its read inside the span (#4034)', (
   /* One tick, one entry per site. Moving any handler's `readQueueFile` above its `serializeQueueMutation` makes
      that handler work from a snapshot taken before the others wrote, so its write drops their change. The
      distinct-entry design means every serial order ends in the same final file, so a lost update is unambiguous. */
-  it('start / complete / retry / confirm-fallback / skip-fallback / DELETE / enqueue / pause in one tick all land', async () => {
-    for (let round = 0; round < 10; round++) {
+  it('start / complete / retry / confirm-fallback / skip-fallback / DELETE / enqueue / pause in one tick all land', async ({ signal }) => {
+    await roundsUntilAborted(signal, 10, async (round) => {
       await seed([
         entry('s1', 'other', 'queued', 0),
         entry('c1', 'other', 'in_progress', 1),
@@ -167,11 +184,11 @@ describe('every serialised queue site holds its read inside the span (#4034)', (
       expect(onDisk().map((e) => `${e.id}:${e.status}`).sort()).toEqual(
         ['a1:queued', 'f1:queued', `n${round}:queued`, 's1:in_progress'].sort(),
       );
-    }
+    });
   });
 
-  it('reorder and a start in the same tick both land', async () => {
-    for (let round = 0; round < 10; round++) {
+  it('reorder and a start in the same tick both land', async ({ signal }) => {
+    await roundsUntilAborted(signal, 10, async () => {
       await seed([entry('r1', 'other', 'queued', 0), entry('r2', 'other', 'queued', 1), entry('r3', 'other', 'queued', 2)]);
       const rs = await Promise.all([
         request(app).post('/api/queue/reorder').send({ order: ['r3', 'r1', 'r2'] }),
@@ -184,6 +201,6 @@ describe('every serialised queue site holds its read inside the span (#4034)', (
       expect(onDisk().map((e) => `${e.id}:${e.status}`)).toEqual(
         rs[0].status === 200 ? ['r3:queued', 'r1:queued', 'r2:in_progress'] : ['r1:queued', 'r2:in_progress', 'r3:queued'],
       );
-    }
+    });
   });
 });

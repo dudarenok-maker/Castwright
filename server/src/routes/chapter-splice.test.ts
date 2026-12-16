@@ -7,12 +7,13 @@
    Real ffmpeg throughout (encode + decode + gain) — no mocks at the audio
    boundary, matching the rest of the audio suite. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { trackInflight } from '../test-utils/inflight-requests.js';
 
 const AUTHOR = 'Splice Author';
 const SERIES = 'Standalones';
@@ -20,13 +21,17 @@ const TITLE = 'Splice Story';
 const SLUG = 'chapter-one';
 const SR = 24_000;
 
-/* #5988: each splice test decodes/encodes a real mp3 through ffmpeg (6-12 s
-   apiece on a contended box, 15 s default budget). A first-test timeout also
-   leaves its splice job running into the next test. */
+/* #5988: each splice case decodes/encodes a real mp3 through ffmpeg. Under 20 busy-loop processes
+   on a 16-CPU box (2026-12-16; 3 runs) this file plus queue-mutex and chapter-take.commit had
+   2-14 cases time out at the 15 s default, and the slowest case here took 12-28 s; an idle box
+   runs each in ~1 s, so the raise is for contended CI/dev boxes. A timed-out case's request keeps
+   running (vitest only aborts its `signal`), so afterEach waits for every request the app has
+   accepted before the next case starts (it cannot catch a body that has not sent its request yet). */
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let workspaceRoot: string;
 let audioRoot: string;
+let inflight: ReturnType<typeof trackInflight>;
 let app: Express;
 let bookId: string;
 let decodeAudioToPcm: (b: Buffer, sr: number) => Promise<Buffer>;
@@ -234,8 +239,13 @@ beforeAll(async () => {
   );
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterSpliceRouter);
+});
+
+afterEach(async () => {
+  await inflight.settle();
 });
 
 afterAll(() => {
