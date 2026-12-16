@@ -740,6 +740,21 @@ test('stepTouchedByDiff: a server test diff still does NOT bust test:hooks', () 
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/src/tts/foo.test.ts']), false);
 });
 
+// #5975: check:rm-retries scans test files at runtime, so a test-only diff in
+// any scanned tree must run it - and still must not bust test:hooks.
+test('stepTouchedByDiff: a test/spec diff in any scanned tree is in scope for check:rm-retries', () => {
+  for (const f of [
+    'server/src/tts/foo.test.ts',
+    'src/components/foo.test.tsx',
+    'e2e/foo.spec.ts',
+    'scripts/tests/foo.test.mjs',
+    'server/src/test-utils/foo.ts',
+    'scripts/lib/rm-retries-scan.mjs',
+  ]) {
+    assert.equal(stepTouchedByDiff(stepByName['check:rm-retries'], [f]), true, f);
+  }
+});
+
 test('stepTouchedByDiff: editing the budget-poll script is in scope for its own step', () => {
   assert.equal(
     stepTouchedByDiff(stepByName['check:budget-poll'], ['scripts/check-no-budget-poll.mjs']),
