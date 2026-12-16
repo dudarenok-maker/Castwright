@@ -220,7 +220,7 @@ afterAll(async () => {
      a tmp dir is harmless and must not red the suite. */
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await rm(workspaceRoot, { recursive: true, force: true });
+      await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 200));
@@ -236,7 +236,7 @@ beforeEach(async () => {
   throwAfterChild = false;
   scoringGate = null;
   vi.restoreAllMocks();
-  for (const f of readdirSync(join(bookDir, 'audio'))) rmSync(join(bookDir, 'audio', f), { force: true, recursive: true });
+  for (const f of readdirSync(join(bookDir, 'audio'))) rmSync(join(bookDir, 'audio', f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   /* Reset the persisted state so a prior test's failure doesn't leak in. */
   const state = JSON.parse(readFileSync(statePath, 'utf8'));
   state.chapters = [{ id: 1, title: 'Chapter 1', slug: 'chapter-1' }];

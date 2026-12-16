@@ -1354,6 +1354,22 @@ recite:
     with the producer's real output at several values of the sibling field, with
     literals recorded from main.
 
+100. **A regression test seeded with a fixed host resource (a port, a path, an
+    id) whose seeded attempt isn't retried or skipped** — PR #5977 pass 2
+    (#5974): the fix for a Windows excluded-port flake seeded
+    `listenSilentlyPair` with 65535, whose first bind sat outside the retry. On
+    a host where 65535 is inside a reserved range, or held by a live loopback
+    connection (65535 is the top of Windows' dynamic range), the test failed at
+    once with EADDRINUSE/EACCES and never reached the branch it exists to test.
+    A test written to close an environment flake brought one back, and with a
+    reserved range it fails every run on that host, not now and then.
+    Checkable: for every fixed resource a test seeds, list what else on the host
+    can hold it, and confirm the test skips in that case rather than failing.
+    Test by holding the resource from a separate process and expecting
+    "skipped", then, with the resource free again, mutating the code under test
+    back to the defect and expecting the case to still go red for its own
+    reason (a holder still running would turn the mutant into a skip).
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

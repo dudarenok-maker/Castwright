@@ -81,7 +81,7 @@ function parseTicks(body: string): Array<{ type: string; [k: string]: unknown }>
 }
 
 function seedBook(): void {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
   writeFileSync(
@@ -135,7 +135,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const cacheModule = await import('../store/analysis-cache.js');
   await cacheModule.clearAnalysisCache(MANUSCRIPT_ID);
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -229,7 +229,7 @@ describe('POST /generation is a registered render job (#3711)', () => {
   });
 
   it('answers a start for a deleted book with the SSE chapter_failed frame, registering nothing', async () => {
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const res = await generate();
     const ticks = parseTicks(res.text);
     expect(ticks.find((t) => t.type === 'chapter_failed')?.errorReason).toBe('Book not found.');

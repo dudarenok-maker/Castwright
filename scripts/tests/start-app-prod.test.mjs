@@ -248,7 +248,9 @@ async function listenSilentlyPair(t, firstPort = 0) {
       await listenSilently(t, startPort + 1);
     } catch (err) {
       await new Promise((r) => first.close(r));
-      if (err.code !== 'EADDRINUSE' || attempt >= 20) throw err;
+      // Any neighbour failure retries on a fresh startPort: EADDRINUSE, EACCES (a Windows
+      // excluded port range, #5974), ERR_SOCKET_BAD_PORT (startPort 65535 has no neighbour).
+      if (attempt >= 20) throw err;
       continue;
     }
     t.after(() => new Promise((r) => first.close(r)));
@@ -322,8 +324,9 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
     try {
       blocker = await listenSilently(t, free + 1);
       break;
-    } catch (err) {
-      assert.equal(err.code, 'EADDRINUSE'); // the neighbour of this candidate was taken too: pick another
+    } catch {
+      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974;
+      // or the candidate is 65535 and has no neighbour): pick another
     }
   }
   assert.equal(blocker, free + 1);
@@ -338,6 +341,21 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
       socket.on('close', () => socket.destroy());
     });
   }
+});
+
+// 65535 has no neighbour (65536 is not a port), so the neighbour bind throws
+// ERR_SOCKET_BAD_PORT, not EADDRINUSE/EACCES; any neighbour failure must retry.
+test('listenSilentlyPair: a startPort of 65535 has no neighbour and retries on a fresh startPort', async (t) => {
+  let startPort;
+  try {
+    startPort = await listenSilentlyPair(t, 65535);
+  } catch (err) {
+    // Only 65535 itself being unbindable skips (a reserved range or a live connection holds it);
+    // ERR_SOCKET_BAD_PORT carries no syscall/port, so the regression still goes red.
+    if (err.syscall === 'listen' && err.port === 65535) return t.skip(`65535 unavailable on this host (${err.code})`);
+    throw err;
+  }
+  assert.notEqual(startPort, 65535);
 });
 
 test('scanForOwnServer: finds OUR OWN server anywhere in the range on the first pass', async (t) => {
