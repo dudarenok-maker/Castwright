@@ -812,10 +812,11 @@ test('stepTouchedByDiff + computeScopes: a server/package.json-only diff puts te
 
 
 // server/src imports scripts/lib/{server-owner,node-runtime-guard}.mjs and
-// `tsc -p server` resolves their types from the sibling .d.mts. That file is
+// `tsc -p server` resolves their types from the sibling .d.mts; playwright.config.ts
+// likewise resolves playwright-port.mjs's types for `tsc -p e2e`. Those files are
 // outside typecheck's `src/**` + `server/src/**` globs, so a .d.mts-only diff
 // (a renamed or retyped export) scheduled no typecheck.
-for (const dts of ['scripts/lib/server-owner.d.mts', 'scripts/lib/node-runtime-guard.d.mts']) {
+for (const dts of ['scripts/lib/server-owner.d.mts', 'scripts/lib/node-runtime-guard.d.mts', 'scripts/lib/playwright-port.d.mts']) {
   test(`stepTouchedByDiff + computeScopes: a ${dts}-only diff puts typecheck in scope (server/src types against it)`, () => {
     assert.equal(stepTouchedByDiff(stepByName.typecheck, [dts]), true);
     assert.equal(computeScopes([dts]).step_typecheck, true);

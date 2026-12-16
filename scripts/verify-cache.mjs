@@ -59,6 +59,7 @@ export const STEPS = [
         'server/tsconfig.json',
         'e2e/tsconfig.json',
         'playwright.config.ts',
+        'playwright.marketing.config.ts',
         'scripts/lib/playwright-port.d.mts',
         'vite.config.ts',
         'vitest.config.ts',
