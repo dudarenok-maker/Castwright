@@ -70,13 +70,7 @@ const KEY_06 = 'qwen3-tts-0.6b' as const;
 const KEY_17 = 'qwen3-tts-1.7b' as const;
 const RUN_KEEP: Tiers = { keep06: false, keep17: true };
 
-let workspaceRoot: string;
 let app: Express;
-let generation: typeof import('./generation.js');
-let coordination: typeof import('./chapter-job-coordination.js');
-let lock: typeof import('../workspace/book-op-lock.js');
-let paths: typeof import('../workspace/paths.js');
-let config: typeof import('../config/resolver.js');
 
 /* The sidecar's resident Qwen tiers, as the stubs load them and the seam evicts them. */
 const resident = new Set<'0.6b' | '1.7b'>();
@@ -200,20 +194,24 @@ async function drain(book: Book): Promise<void> {
   }, WAIT);
 }
 
-beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'scoring-triggers-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  generation = await import('./generation.js');
-  const { qaReportRouter } = await import('./qa-report.js');
-  coordination = await import('./chapter-job-coordination.js');
-  lock = await import('../workspace/book-op-lock.js');
-  paths = await import('../workspace/paths.js');
-  config = await import('../config/resolver.js');
+/* #5989 — env + module graph load at file level: a cold import of the route graph is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget (this file carried a 120 s
+   hook timeout for it); collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'scoring-triggers-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const generation = await import('./generation.js');
+const { qaReportRouter } = await import('./qa-report.js');
+const coordination = await import('./chapter-job-coordination.js');
+const lock = await import('../workspace/book-op-lock.js');
+const paths = await import('../workspace/paths.js');
+const config = await import('../config/resolver.js');
+
+beforeAll(() => {
   app = express();
   app.use(express.json());
   app.use('/api/books', qaReportRouter);
-}, 120_000); // a cold import of the route graph on a loaded box
+});
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 3 });
