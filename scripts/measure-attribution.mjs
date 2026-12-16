@@ -48,6 +48,8 @@
  *                 .gitignore, and the location the owner's own #1984
  *                 comments already call "scratch" for this strand's
  *                 harnesses).
+ *   LIST_NARRATOR_SPOKEN=1  also list every narrator-read dialogue line, as `narratorSpoken` on
+ *                 each book row of the JSON report (not printed in the table).
  *
  * Tests: scripts/tests/measure-attribution.test.mjs — the script's own
  * exported pure helpers (formatting, sorting, the four distinct-row
@@ -119,6 +121,7 @@ export function buildRow(label, stateResult, share) {
     state: stateResult.state,
     reason: stateResult.reason,
     chapters: m?.chapters ?? [],
+    ...(m?.narratorSpoken !== undefined && { narratorSpoken: m.narratorSpoken }),
   };
 }
 
@@ -273,12 +276,16 @@ async function main() {
   const workspaceDir = resolveWorkspaceDir();
   const { resolveAttributionState, attributionShare } = await loadServerModules();
   const bookDirs = collectBookDirs(workspaceDir);
+  const collectNarratorSpoken = process.env.LIST_NARRATOR_SPOKEN === '1';
 
   const rows = [];
   for (const { bookDir, label } of bookDirs) {
     let stateResult;
     try {
-      stateResult = await resolveAttributionState(bookDir);
+      stateResult = await resolveAttributionState(
+        bookDir,
+        collectNarratorSpoken ? { collectNarratorSpoken: true } : undefined,
+      );
     } catch (err) {
       // A single book's I/O failure must not abort the whole run.
       stateResult = { state: 'unmeasurable', reason: `error: ${err.message}`, measurement: null };

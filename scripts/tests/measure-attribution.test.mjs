@@ -131,3 +131,40 @@ test('formatStateCell: the four non-blank-row states are each visibly distinct',
   }
   assert.equal(healthy, 'ok'); // the one case allowed to render as the bare word
 });
+
+/* #5982 — the opt-in narrator-read listing. */
+const DEFAULT_ROW_KEYS = [
+  'title',
+  'language',
+  'languageSource',
+  'spokenTotal',
+  'tagTotal',
+  'narratorIdSpoken',
+  'share',
+  'modelNarrator',
+  'demotedNarrator',
+  'unknownOriginNarrator',
+  'unattributedSpeech',
+  'splitSpeech',
+  'orphanSpoken',
+  'tagNarratorSpan',
+  'dashOnlySpoken',
+  'castCount',
+  'state',
+  'reason',
+  'chapters',
+];
+
+test('buildRow without narratorSpoken keeps exactly the default report keys', () => {
+  const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement: fakeMeasurement() }, 0.3);
+  assert.deepEqual(Object.keys(row), DEFAULT_ROW_KEYS);
+});
+
+test('buildRow carries narratorSpoken through unchanged when the measurement has it', () => {
+  const narratorSpoken = [
+    { chapterId: 7, sentenceIds: [1, 2], origin: 'model', spanText: 's', paragraphText: 'p' },
+  ];
+  const measurement = fakeMeasurement({ narratorSpoken });
+  const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement }, 0.3);
+  assert.equal(row.narratorSpoken, narratorSpoken);
+});
