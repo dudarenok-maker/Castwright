@@ -53,7 +53,7 @@
     "build": "tsc -b && vite build && npm --prefix server run build",
     "prepreview": "node scripts/clear-stale-vite-lock.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && npm --prefix server run typecheck",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e && npm --prefix server run typecheck",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

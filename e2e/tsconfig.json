@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "paths": { "/src/*": ["../src/*"] }
+  },
+  "include": ["./**/*.ts", "../playwright.config.ts", "../src/vite-env.d.ts"],
+  "exclude": ["./**/node_modules"]
+}
