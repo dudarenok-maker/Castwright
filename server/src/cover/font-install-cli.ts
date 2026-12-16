@@ -27,12 +27,12 @@ const ENV_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '../../.env');
 /** Downloads every entry from its primary URL into a temp dir, then loads and
     draws with the files. Never touches the cover-fonts directory. */
 async function verifyManifest(manifest: CjkManifest): Promise<boolean> {
-  const dir = await mkdtemp(join(tmpdir(), 'cover-fonts-verify-'));
+  const scratchDir = await mkdtemp(join(tmpdir(), 'cover-fonts-verify-'));
   let ok = true;
   try {
     const sources: FontSources = {};
     for (const entry of manifest.fonts) {
-      const path = join(dir, entry.file);
+      const path = join(scratchDir, entry.file);
       try {
         await downloadFont(entry.url, path, entry);
         sources[entry.file as FontFile] = { path, sha256: entry.sha256 };
@@ -68,7 +68,7 @@ async function verifyManifest(manifest: CjkManifest): Promise<boolean> {
     return false;
   } finally {
     setFontSourcesForTest({});
-    await rm(dir, { recursive: true, force: true });
+    await rm(scratchDir, { recursive: true, force: true });
   }
 }
 
