@@ -701,7 +701,7 @@ Design rationale:
   Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. FOURTEEN handlers swallow it
+  `cast.json` and `state.json` never written at all. FIFTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -736,7 +736,9 @@ Design rationale:
   whose journal stays for the next entry point; and the restructure's background relabel retries (`routes/chapters-restructure.ts`, R4-2, #4324), whose next attempt, entry point or the boot fsck finishes the journal; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
   member the next reconcile writes again; and the lazy migration's legacy-reject
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
-  succeeds. A SEVENTEENTH site fails loud in a
+  succeeds; and the designed-cover re-render after a metadata edit
+  (`PUT /:bookId/state` in `routes/book-state.ts`, #4013), whose edit has already
+  landed, so the old cover stays. An EIGHTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,

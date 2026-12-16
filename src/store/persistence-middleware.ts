@@ -23,6 +23,7 @@ import type { ChangeLogState } from './change-log-slice';
 import type { BookMetaState } from './book-meta-slice';
 import type { PutStateResponse, SliceRevision, StateSlice } from '../lib/types';
 import { api } from '../lib/api';
+import { libraryActions } from './library-slice';
 import { notificationsActions } from './notifications-slice';
 import { bookMetaActions, type EditableBookMeta, type EditableBookMetaField } from './book-meta-slice';
 import type { AnalysisStreamSnapshot } from './analysis-slice';
@@ -498,6 +499,9 @@ export const castEraClearedSince = (bookId: string, readSeq: number) => ({
 });
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
+/* #4013 — the `state` fields drawn on a designed cover. */
+const COVER_FIELDS = ['title', 'author', 'series', 'seriesPosition', 'isStandalone', 'language'];
+
 /* Plan 289 pass 7 (C1) — a whole-slice build is one outbox unit. */
 const WHOLE = '*';
 
@@ -598,6 +602,18 @@ export const persistenceMiddleware: Middleware = (store) => {
     }
   };
 
+  /* #4013 — a save that carried a rendered field may have re-rendered the
+     designed cover: read its new URL into the library. Best-effort; the next
+     library read carries it anyway. */
+  const refreshCoverUrl = async (bookId: string) => {
+    try {
+      const { coverImageUrl } = await api.getCoverMeta(bookId);
+      store.dispatch(libraryActions.setCoverUrl(bookId, coverImageUrl));
+    } catch (err) {
+      console.debug(`[persist] could not refresh the cover URL of ${bookId}`, err);
+    }
+  };
+
   /* C2 / C5 / C6 — one key's send loop. Each attempt re-snapshots the outbox,
      so a value built meanwhile rides it; after a server answer, what is left
      goes at once unless a debounce timer is pending (that timer sends it, so
@@ -656,6 +672,7 @@ export const persistenceMiddleware: Middleware = (store) => {
         known.set(key, kn);
         landedAt.set(key, la);
         for (const [h, l] of landed) store.dispatch(h.onLanded!(bookId, l.values, l.settled));
+        if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {
         console.error(`[persist] PUT /api/books/${bookId}/state slice=${slice} failed`, err);
         if (isStaleRefusal(err)) {
