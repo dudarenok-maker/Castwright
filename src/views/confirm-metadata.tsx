@@ -355,7 +355,7 @@ export function ConfirmMetadataView() {
               </p>
             )}
             {language !== 'en' && language !== '' && (
-              <p className="mt-1.5 text-[11px] text-ink/55">
+              <p className="mt-1.5 text-[11px] text-ink/60">
                 {detectedLabel || 'Non-English'} books narrate with designed Qwen voices — you'll design a
                 voice for the narrator and each speaking character in the cast view.
               </p>
@@ -368,7 +368,7 @@ export function ConfirmMetadataView() {
             )}
           </Field>
 
-          <div className="pt-2 grid grid-cols-3 gap-3 text-[11px] text-ink/55">
+          <div className="pt-2 grid grid-cols-3 gap-3 text-[11px] text-ink/60">
             <Stat label="Format" value={candidate.format} />
             <Stat label="Word count" value={candidate.wordCount.toLocaleString()} />
             <Stat
@@ -441,7 +441,7 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="text-xs uppercase tracking-[0.12em] font-semibold text-ink/55">
+      <span className="text-xs uppercase tracking-[0.12em] font-semibold text-ink/60">
         {label}
         {required && <span className="text-magenta ml-1">*</span>}
       </span>
@@ -453,7 +453,7 @@ function Field({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl bg-canvas px-3 py-2.5">
-      <p className="text-[10px] uppercase tracking-[0.12em] text-ink/45 font-medium">{label}</p>
+      <p className="text-[10px] uppercase tracking-[0.12em] text-ink/60 font-medium">{label}</p>
       <p className="mt-0.5 text-[13px] font-semibold text-ink tabular-nums">{value}</p>
     </div>
   );

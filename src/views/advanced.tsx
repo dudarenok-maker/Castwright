@@ -180,12 +180,12 @@ function PromptRow({ descriptor }: PromptRowProps) {
             Using your fork
           </span>
         ) : (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-ink/8 text-ink/55">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-ink/8 text-ink/60">
             Using shipped default
           </span>
         )}
       </div>
-      <p className="text-xs text-ink/55 mb-2">{descriptor.help}</p>
+      <p className="text-xs text-ink/60 mb-2">{descriptor.help}</p>
 
       {loadError && <p className="text-xs text-rose-700 mb-2">Couldn't load prompt: {loadError}</p>}
 
@@ -657,7 +657,7 @@ export function AdvancedView() {
                           read-only
                         </span>
                       </div>
-                      <p className="text-xs text-ink/55 mb-1">
+                      <p className="text-xs text-ink/60 mb-1">
                         {analyzerDevice === 'cuda'
                           ? 'GPU'
                           : analyzerDevice === 'cpu'

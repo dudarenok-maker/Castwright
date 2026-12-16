@@ -486,7 +486,7 @@ export function AccountView() {
           >
             <div>
               <h2 className="text-base font-semibold text-ink">Models &amp; engines</h2>
-              <p className="mt-1 text-xs text-ink/55 max-w-prose">
+              <p className="mt-1 text-xs text-ink/60 max-w-prose">
                 Installing models, picking the default Voice / analyzer engine, the Voice engine /
                 Ollama URLs, and the Gemini key now live in the Model Manager.
               </p>
@@ -507,7 +507,7 @@ export function AccountView() {
           >
             <div>
               <h2 className="text-base font-semibold text-ink">Advanced configuration</h2>
-              <p className="mt-1 text-xs text-ink/55 max-w-prose">
+              <p className="mt-1 text-xs text-ink/60 max-w-prose">
                 Tune model, generation, and QA settings at your own risk.
               </p>
             </div>
@@ -527,7 +527,7 @@ export function AccountView() {
           >
             <div>
               <h2 className="text-base font-semibold text-ink">Help &amp; troubleshooting</h2>
-              <p className="mt-1 text-xs text-ink/55 max-w-prose">
+              <p className="mt-1 text-xs text-ink/60 max-w-prose">
                 FAQs, engine setup guides, and troubleshooting steps for common issues.
               </p>
             </div>
@@ -546,7 +546,7 @@ export function AccountView() {
           >
             <div>
               <h2 className="text-base font-semibold text-ink">Listening stats</h2>
-              <p className="mt-1 text-xs text-ink/55 max-w-prose">
+              <p className="mt-1 text-xs text-ink/60 max-w-prose">
                 Your hours listened, current streak, and per-book progress across the library.
               </p>
             </div>
@@ -565,7 +565,7 @@ export function AccountView() {
           >
             <div>
               <h2 className="text-base font-semibold text-ink">First-run setup</h2>
-              <p className="mt-1 text-xs text-ink/55 max-w-prose">
+              <p className="mt-1 text-xs text-ink/60 max-w-prose">
                 Re-open the setup wizard to check model installation, workspace, and engine
                 readiness.
               </p>
@@ -687,7 +687,7 @@ function BackupRestoreSection() {
   return (
     <div className="block border-t border-ink/10 pt-4">
       <span className="block text-sm font-medium text-ink">Restore from backup</span>
-      <span className="block text-xs text-ink/55 mt-0.5">
+      <span className="block text-xs text-ink/60 mt-0.5">
         Pick a book to list its snapshots, take a fresh one, or roll back to an earlier state.json.
       </span>
       <div className="mt-2">
@@ -717,9 +717,9 @@ function BackupRestoreSection() {
       {bookId && (
         <div className="mt-3 space-y-2">
           {loading ? (
-            <p className="text-xs text-ink/55">Loading snapshots…</p>
+            <p className="text-xs text-ink/60">Loading snapshots…</p>
           ) : snapshots.length === 0 ? (
-            <p className="text-xs text-ink/55">No snapshots yet for this book.</p>
+            <p className="text-xs text-ink/60">No snapshots yet for this book.</p>
           ) : (
             snapshots.map((s) => (
               <div
@@ -729,7 +729,7 @@ function BackupRestoreSection() {
               >
                 <div className="min-w-0">
                   <div className="text-xs font-mono text-ink truncate">{s.file}</div>
-                  <div className="text-[11px] text-ink/55">
+                  <div className="text-[11px] text-ink/60">
                     {new Date(s.createdAt).toLocaleString()} · {Math.round(s.sizeBytes / 1024)} KB
                   </div>
                 </div>
@@ -841,7 +841,7 @@ function AdvancedCard() {
           <span className="block text-sm font-medium text-ink">
             Keyboard shortcut — play / pause
           </span>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             Toggles the mini-player on the Listen view. Default is Space; rebind to any letter or
             Space.
           </span>
@@ -875,7 +875,7 @@ function AdvancedCard() {
         {/* fe-24 — keyboard shortcut — skip back */}
         <div>
           <span className="block text-sm font-medium text-ink">Keyboard shortcut — skip back</span>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             Rewinds the mini-player by the skip-back delta below. Default is J (mirrors YouTube).
           </span>
           <div className="mt-2 flex items-center gap-3">
@@ -909,7 +909,7 @@ function AdvancedCard() {
           <span className="block text-sm font-medium text-ink">
             Keyboard shortcut — skip forward
           </span>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             Fast-forwards the mini-player by the skip-forward delta below. Default is L (mirrors
             YouTube).
           </span>
@@ -945,7 +945,7 @@ function AdvancedCard() {
             <label htmlFor="account-skip-back-sec" className="block text-sm font-medium text-ink">
               Skip-back amount (s)
             </label>
-            <span className="block text-xs text-ink/55 mt-0.5">
+            <span className="block text-xs text-ink/60 mt-0.5">
               {SKIP_SEC_MIN}–{SKIP_SEC_MAX} s.
             </span>
             <input
@@ -974,7 +974,7 @@ function AdvancedCard() {
             >
               Skip-forward amount (s)
             </label>
-            <span className="block text-xs text-ink/55 mt-0.5">
+            <span className="block text-xs text-ink/60 mt-0.5">
               {SKIP_SEC_MIN}–{SKIP_SEC_MAX} s.
             </span>
             <input
@@ -1001,7 +1001,7 @@ function AdvancedCard() {
         {/* fe-23 — auto-advance to next chapter */}
         <div>
           <span className="block text-sm font-medium text-ink">Auto-advance chapters</span>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             When a chapter finishes, automatically start the next one (continuous playback). The
             sleep timer's "end of chapter" mode still stops playback.
           </span>
@@ -1021,7 +1021,7 @@ function AdvancedCard() {
         {/* High-contrast */}
         <div>
           <span className="block text-sm font-medium text-ink">High-contrast theme</span>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             Maximises text + border contrast for low-vision use. Composes with light or dark.
           </span>
           <Checkbox
@@ -1038,7 +1038,7 @@ function AdvancedCard() {
           <label htmlFor="account-text-scale" className="block text-sm font-medium text-ink">
             Text size
           </label>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             Scales the whole interface. Larger steps help readability on high-DPI displays.
           </span>
           <select
@@ -1061,7 +1061,7 @@ function AdvancedCard() {
           <label htmlFor="account-autosave-debounce" className="block text-sm font-medium text-ink">
             Autosave debounce (ms)
           </label>
-          <span className="block text-xs text-ink/55 mt-0.5">
+          <span className="block text-xs text-ink/60 mt-0.5">
             How long edits (cast, manuscript, notes) wait before writing to disk. Higher coalesces
             more; lower saves sooner. {AUTOSAVE_DEBOUNCE_MIN_MS}–{AUTOSAVE_DEBOUNCE_MAX_MS} ms.
           </span>

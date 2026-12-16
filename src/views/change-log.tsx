@@ -171,7 +171,7 @@ export function ChangeLogView({
                 isActive
                   ? 'bg-ink text-canvas'
                   : isEmpty
-                    ? 'text-ink/30 hover:text-ink/55 hover:bg-ink/2'
+                    ? 'text-ink/60 hover:text-ink/60 hover:bg-ink/2'
                     : 'text-ink/60 hover:text-ink hover:bg-ink/4'
               }`}
             >
@@ -189,7 +189,7 @@ export function ChangeLogView({
                 {DATE_LABEL[date as ChangeLogEvent['date']] || date}
               </h2>
               <span className="flex-1 h-px bg-ink/10" />
-              <span className="text-xs text-ink/50 tabular-nums">{items.length} events</span>
+              <span className="text-xs text-ink/60 tabular-nums">{items.length} events</span>
             </div>
             {/* Inner scroller keeps the card's rounded corners clean and
                 paints a thin inset thumb that clears those corners (same
@@ -249,7 +249,7 @@ export function ChangeLogView({
           <div
             ref={sentinelRef}
             data-testid="changelog-load-more-sentinel"
-            className="py-4 text-center text-xs text-ink/45"
+            className="py-4 text-center text-xs text-ink/60"
           >
             {loadingMore ? 'Loading more…' : ' '}
           </div>
@@ -276,7 +276,7 @@ function ChangeLogEntry({ event }: { event: ChangeLogEvent }) {
       <div className="min-w-0">
         <div className="flex items-baseline gap-2 mb-0.5 flex-wrap">
           <h3 className="text-sm font-bold text-ink leading-tight">{event.title}</h3>
-          <span className="text-[10px] uppercase tracking-wider text-ink/50 font-semibold">
+          <span className="text-[10px] uppercase tracking-wider text-ink/60 font-semibold">
             {t.label}
           </span>
           {event.actor === 'system' && (
@@ -288,12 +288,12 @@ function ChangeLogEntry({ event }: { event: ChangeLogEvent }) {
               the per-book Log tab skips this subtitle. Inlined into the
               header row in compact mode so it doesn't claim its own line. */}
           {event.bookTitle && (
-            <span className="text-[10px] uppercase tracking-wider text-ink/45 font-semibold">
+            <span className="text-[10px] uppercase tracking-wider text-ink/60 font-semibold">
               · {event.bookTitle}
             </span>
           )}
           {event.chapterId && (
-            <span className="text-[10px] text-ink/45 font-mono">
+            <span className="text-[10px] text-ink/60 font-mono">
               · CH {String(event.chapterId).padStart(2, '0')}
             </span>
           )}
@@ -301,7 +301,7 @@ function ChangeLogEntry({ event }: { event: ChangeLogEvent }) {
         <p className="text-xs text-ink/65 leading-snug">{event.note}</p>
       </div>
       <div className="flex flex-col items-end gap-1 shrink-0 text-right">
-        <span className="text-xs text-ink/55 inline-flex items-center gap-1.5">
+        <span className="text-xs text-ink/60 inline-flex items-center gap-1.5">
           <IconClock className="w-3 h-3" />
           {event.ts}
         </span>
