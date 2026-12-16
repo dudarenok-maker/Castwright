@@ -9,6 +9,7 @@ import {
   formatStateCell,
   rowsMissingNarratorSpoken,
   wantsNarratorSpoken,
+  measureBooks,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -189,4 +190,59 @@ test('wantsNarratorSpoken: only LIST_NARRATOR_SPOKEN=1 turns the listing on', ()
   assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '0' }), false);
   assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: 'true' }), false);
   assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '' }), false);
+});
+
+// measureBooks: main()'s per-book loop with the server modules injected, so
+// the LIST_NARRATOR_SPOKEN hand-off is testable without a server/dist build.
+function fakeServer({ withSpoken = true, failFor = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    resolveAttributionState: async (bookDir, options) => {
+      calls.push({ bookDir, options });
+      if (bookDir === failFor) throw new Error('disk gone');
+      const measurement = fakeMeasurement(
+        withSpoken && options?.collectNarratorSpoken ? { narratorSpoken: [] } : {},
+      );
+      return { state: 'ok', reason: 'healthy', measurement };
+    },
+    attributionShare: () => 0.3,
+  };
+}
+const BOOKS = [
+  { bookDir: '/w/books/a/s/one', label: 'a / s / one' },
+  { bookDir: '/w/books/a/s/two', label: 'a / s / two' },
+];
+
+test('measureBooks: LIST_NARRATOR_SPOKEN=1 passes { collectNarratorSpoken: true } and rows carry narratorSpoken', async () => {
+  const fake = fakeServer();
+  const rows = await measureBooks(BOOKS, fake, { LIST_NARRATOR_SPOKEN: '1' });
+  assert.deepEqual(fake.calls.map((c) => c.options), [{ collectNarratorSpoken: true }, { collectNarratorSpoken: true }]);
+  assert.deepEqual(rows.map((r) => r.narratorSpoken), [[], []]);
+  assert.deepEqual(rows.map((r) => r.title), ['a / s / one', 'a / s / two']);
+});
+
+test('measureBooks: without the flag no options are passed and rows lack narratorSpoken', async () => {
+  const fake = fakeServer();
+  const rows = await measureBooks(BOOKS, fake, {});
+  assert.deepEqual(fake.calls.map((c) => c.options), [undefined, undefined]);
+  assert.equal(rows.every((r) => !('narratorSpoken' in r)), true);
+});
+
+test('measureBooks: under the flag, a measured row without narratorSpoken throws the rebuild message', async () => {
+  const fake = fakeServer({ withSpoken: false });
+  await assert.rejects(
+    measureBooks(BOOKS, fake, { LIST_NARRATOR_SPOKEN: '1' }),
+    /LIST_NARRATOR_SPOKEN=1 was set but 2 measured book\(s\) came back without narratorSpoken: server\/dist predates the option\. Run "cd server && npm run build"/,
+  );
+});
+
+test('measureBooks: a book that throws becomes an unmeasurable row and the run continues', async () => {
+  const fake = fakeServer({ failFor: '/w/books/a/s/one' });
+  const rows = await measureBooks(BOOKS, fake, {});
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].state, 'unmeasurable');
+  assert.equal(rows[0].reason, 'error: disk gone');
+  assert.equal(rows[0].share, null);
+  assert.equal(rows[1].state, 'ok');
 });

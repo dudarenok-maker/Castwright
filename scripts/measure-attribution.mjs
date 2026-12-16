@@ -286,11 +286,12 @@ export function wantsNarratorSpoken(env) {
   return env.LIST_NARRATOR_SPOKEN === '1';
 }
 
-async function main() {
-  const workspaceDir = resolveWorkspaceDir();
-  const { resolveAttributionState, attributionShare } = await loadServerModules();
-  const bookDirs = collectBookDirs(workspaceDir);
-  const collectNarratorSpoken = wantsNarratorSpoken(process.env);
+/** `main()`'s per-book measurement loop, with the compiled server's functions
+    injected so the `LIST_NARRATOR_SPOKEN` hand-off is unit testable without a
+    build. Throws the stale-`server/dist` error when the flag is set and a
+    measured row comes back without `narratorSpoken`. */
+export async function measureBooks(bookDirs, { resolveAttributionState, attributionShare }, env) {
+  const collectNarratorSpoken = wantsNarratorSpoken(env);
 
   const rows = [];
   for (const { bookDir, label } of bookDirs) {
@@ -315,6 +316,13 @@ async function main() {
         `Run "cd server && npm run build" (or the root "npm run build") first, then re-run this script.`,
     );
   }
+  return rows;
+}
+
+async function main() {
+  const workspaceDir = resolveWorkspaceDir();
+  const serverModules = await loadServerModules();
+  const rows = await measureBooks(collectBookDirs(workspaceDir), serverModules, process.env);
 
   printReport(rows);
 
