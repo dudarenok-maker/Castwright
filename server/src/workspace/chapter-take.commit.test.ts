@@ -64,9 +64,10 @@ vi.mock('./book-state-update.js', async (importOriginal) => {
   };
 });
 
-/* #5988: every case is a run of fsynced renames over a seeded book; on a
-   contended box they measure 12-15 s against the 15 s default (the siblings
-   chapter-take.accept/drop already carry the same raise). */
+/* #5988: every case is a run of fsynced renames over a seeded book. Under 20 busy-loop processes on
+   a 16-CPU box (2026-12-16; 3 runs) the unraised "review null drops" case took 5-7 s against ~0.3 s
+   idle, and the three files together had 2-14 timeouts per run. Kept at 60 s for the same reason as
+   the siblings chapter-take.accept/drop, which carry the identical raise. */
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let workspaceRoot: string;
