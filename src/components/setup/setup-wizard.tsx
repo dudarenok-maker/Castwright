@@ -112,12 +112,14 @@ export function SetupWizard({ readiness, mode, onRefetch, onFinish, onTryDemoBoo
 
   return (
     <div className="max-w-[960px] mx-auto px-4 sm:px-6 py-10">
-      <header className="mb-8">
+      {/* A <div>, not <header>: /setup renders inside Layout, whose TopBar
+          already owns the page's single banner landmark (#5997). */}
+      <div className="mb-8">
         <MixedHeading regular="Set up" bold="Castwright" level="h1" />
         <p className="mt-3 text-ink/60 max-w-xl">
           A quick check that everything needed to produce an audiobook is in place.
         </p>
-      </header>
+      </div>
 
       {mode === 'guided' ? (
         <GuidedWizard
