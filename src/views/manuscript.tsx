@@ -2174,7 +2174,7 @@ function BoundaryHandle({
           `@media (pointer: coarse) { .... }` rule in styles.css to
           back this — see the hover-audit section there. */}
       <span
-        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-white border text-[10px] font-medium uppercase tracking-wider transition-opacity pointer-events-none ${isThisDragging ? 'opacity-100 border-peach text-magenta pulse-ring' : 'opacity-0 group-hover:opacity-100 coarse-pointer:opacity-60 border-ink/15 text-ink/60'}`}
+        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-white border text-[10px] font-medium uppercase tracking-wider transition-opacity pointer-events-none ${isThisDragging ? 'opacity-100 border-peach text-magenta pulse-ring' : 'opacity-0 group-hover:opacity-100 coarse-pointer:opacity-60 border-ink/15 text-ink'}`}
       >
         {isThisDragging ? 'drop on a sentence' : 'drag to move'}
       </span>

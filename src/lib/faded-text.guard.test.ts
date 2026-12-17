@@ -23,12 +23,24 @@
      text-ink/60   5.04     4.68          6.43
 
    What is scanned: every .ts and .tsx file under src/, except names containing
-   `.test.` or `.spec.` and everything in src/test/. Occurrences of
-   `text-ink/30`, `/35`, `/40`, `/45`, `/50` and `/55` are counted per file,
-   including behind a variant prefix (`hover:`, `placeholder:` and so on), and
-   compared with the committed baseline, src/lib/faded-text-allowlist.json.
+   `.test.` or `.spec.` and everything in src/test/. Two things are counted per file,
+   including behind a variant prefix (`hover:`, `placeholder:`, `sm:` and so on), and
+   compared with the committed baseline, src/lib/faded-text-allowlist.json:
+   - every `text-ink/<n>` with n below 60, however faint (`/25`, `/10`, `/5`), and
+     bracketed values below 0.60 or 60% (`text-ink/[0.45]`, `text-ink/[45%]`). A
+     bracketed value the guard cannot read as a number counts as faded.
+   - every `opacity-<n>` with n from 1 to 60, and bracketed values in the same range
+     (`opacity-[0.4]`), on any element. An opacity fade dims the element's text, so it
+     is held to the same floor: full-ink text at opacity-60 lands on `/60`, anything
+     fainter does not. `opacity-0` (show/hide, hover reveals) and opacities above 60
+     (hover and press nuance such as `hover:opacity-90`) are not counted, nor are
+     `bg-opacity-*` / `text-opacity-*`. A `disabled:` or `group-disabled:` opacity
+     (for example `disabled:opacity-50`) is not counted either: that is the owner's
+     disabled-state ruling applied in the scan, so it needs no allowlist entry.
+     A conditional class that applies the same fade (`readOnly ? 'opacity-40' : ''`)
+     is a bare `opacity-*`, so it is counted and allowlisted under rule 2.
    The scan is textual, so a match in a comment counts too.
-   Not scanned: src/styles.css, other colours and other opacity utilities.
+   Not scanned: src/styles.css and other colours.
 
    The classification rule, for every such occurrence (including ones behind
    `hover:`, `group-hover:`, `placeholder:`, `disabled:`, `sm:` and so on):
@@ -37,10 +49,12 @@
       apply. Keep it unchanged; it counts as kept.
    2. Disabled or inactive state, per the owner ruling above. The class sits on a
       disabled or aria-disabled control (including a `disabled:` variant), or on
-      text whose state is signalled by `opacity-*` dimming. Keep it. Text that is
+      text whose state is signalled by `opacity-*` dimming (read-only or busy
+      controls, excluded or silent items, the source card of a drag). Keep it. Text that is
       merely secondary, unfocused or low-priority is not a disabled state: rule 4.
    3. Pure decoration. The element contains nothing but a separator or ornament
-      glyph (`·`, `•`, `—`, `/`, `|`). Keep the class and add
+      glyph (`·`, `•`, `—`, `/`, `|`), or is an SVG pattern or gradient wash faded
+      with `opacity-*`. Keep the class and add
       `aria-hidden="true"` to that element if it does not already have it. Never
       add `aria-hidden` to an element that contains a control or any word.
    4. Everything else is essential: labels, values, counts, timestamps, help and
@@ -73,10 +87,36 @@ const ROOT_DIR = join(SRC_DIR, '..');
 const TEST_SUPPORT_DIR = join(SRC_DIR, 'test');
 const ALLOWLIST_PATH = join(LIB_DIR, 'faded-text-allowlist.json');
 
-const FADED_TEXT = /\btext-ink\/(?:30|35|40|45|50|55)\b/g;
+/* `text-ink/<n>` and `[<value>]` (0.45 or 45%). Anything that does not parse as a number is
+   counted: an arbitrary value this guard cannot read is not shown to be >= 0.60. */
+const INK_FADE = /\btext-ink\/(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
+/* `opacity-<n>` / `opacity-[<value>]` with its variant prefix. `bg-opacity-*` and
+   `text-opacity-*` are not matched (the lookbehind rejects a preceding `-`). */
+const OPACITY_FADE = /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
+const FLOOR_PERCENT = 60;
+
+/** `55` -> 55, `[0.45]` -> 45, `[45%]` -> 45, anything unreadable -> NaN. */
+function toPercent(value: string): number {
+  if (!value.startsWith('[')) return Number(value);
+  const inner = value.slice(1, -1);
+  return inner.endsWith('%') ? Number(inner.slice(0, -1)) : Number(inner) * 100;
+}
 
 function countFaded(source: string): number {
-  return source.match(FADED_TEXT)?.length ?? 0;
+  let count = 0;
+  for (const m of source.matchAll(INK_FADE)) {
+    const percent = toPercent(m[1]);
+    if (!(percent >= FLOOR_PERCENT)) count++;
+  }
+  for (const m of source.matchAll(OPACITY_FADE)) {
+    const percent = toPercent(m[2]);
+    // opacity-0 hides, anything above the floor is a hover or press nuance, and
+    // `disabled:` is the owner's disabled-state ruling.
+    if (!(percent > 0 && percent <= FLOOR_PERCENT) && !Number.isNaN(percent)) continue;
+    if (/disabled/.test(m[1])) continue;
+    count++;
+  }
+  return count;
 }
 
 /** One problem per file whose real count differs from its allowlist entry. */
@@ -96,7 +136,7 @@ function compareToAllowlist(
     } else if (found > permitted) {
       problems.push(
         `${file}: ${found} faded-text matches below AA, allowlist permits ${permitted}. ` +
-          'Raise essential text to text-ink/60 (see the rule above); only raise the allowlist ' +
+          'Raise essential text to text-ink/60 and drop opacity fades (see the rule above); only raise the allowlist ' +
           'for an icon-only, disabled/inactive-state or pure-decoration use.',
       );
     } else if (found < permitted) {
@@ -133,10 +173,54 @@ const totals = `${Object.values(realTree).reduce((sum, n) => sum + n, 0)} matche
 } files`;
 
 describe('faded-text guard', () => {
-  it('counts faded classes, with or without a variant prefix, and nothing else', () => {
+  it('counts text-ink fades below /60, with or without a variant prefix, and nothing else', () => {
     const fixture =
-      'text-ink/50 hover:text-ink/40 placeholder:text-ink/55 text-ink/60 text-ink/5 bg-ink/50';
+      'text-ink/50 hover:text-ink/40 placeholder:text-ink/55 text-ink/60 text-ink/70 text-ink bg-ink/50';
     expect(countFaded(fixture)).toBe(3);
+  });
+
+  it('fails the faintest steps, not just /30-/55 (/25, /20, /10, /5)', () => {
+    expect(countFaded('<p className="text-xs text-ink/25">Last saved 3 min ago</p>')).toBe(1);
+    expect(countFaded('text-ink/20 text-ink/10 text-ink/5 text-ink/0')).toBe(4);
+    expect(countFaded('text-ink/59')).toBe(1);
+    expect(countFaded('text-ink/100 text-ink/65 text-ink/80')).toBe(0);
+  });
+
+  it('fails bracketed arbitrary text-ink values below 0.60 / 60%', () => {
+    expect(countFaded('text-ink/[0.45]')).toBe(1);
+    expect(countFaded('text-ink/[45%]')).toBe(1);
+    expect(countFaded('hover:text-ink/[.3]')).toBe(1);
+    expect(countFaded('text-ink/[0.6] text-ink/[60%] text-ink/[0.75]')).toBe(0);
+  });
+
+  it('fails text dimmed with an opacity-* utility', () => {
+    expect(countFaded("inaudible ? 'opacity-50 text-ink/60 bg-ink/5' : ''")).toBe(1);
+    expect(countFaded('<p className="opacity-30">Direction</p>')).toBe(1);
+    expect(countFaded('opacity-[0.4] opacity-[45%]')).toBe(2);
+    expect(countFaded('md:opacity-40')).toBe(1);
+  });
+
+  it('leaves show/hide, hover fades, high opacities and non-opacity utilities alone', () => {
+    expect(
+      countFaded(
+        'opacity-0 group-hover:opacity-100 opacity-100 hover:opacity-90 opacity-70 opacity-[0.8] bg-opacity-50 text-opacity-40',
+      ),
+    ).toBe(0);
+  });
+
+  it('exempts disabled: opacity (the owner disabled-state ruling), but not a bare opacity', () => {
+    expect(countFaded('disabled:opacity-50 disabled:opacity-40 group-disabled:opacity-30')).toBe(0);
+    // A disabled-state fade applied by a conditional class is a bare opacity-*: allowlisted
+    // per file, not exempted by the scan.
+    expect(countFaded("readOnly ? 'opacity-40 cursor-not-allowed' : ''")).toBe(1);
+  });
+
+  it('passes an allowlisted disabled-state file and fails the same file once it grows', () => {
+    const source = "className={`px-3 ${readOnly ? 'opacity-40 cursor-not-allowed' : ''}`}";
+    const actual = { 'src/views/disabled-case.tsx': countFaded(source) };
+    expect(compareToAllowlist(actual, { 'src/views/disabled-case.tsx': 1 })).toEqual([]);
+    const grown = { 'src/views/disabled-case.tsx': countFaded(`${source} text-ink/25`) };
+    expect(compareToAllowlist(grown, { 'src/views/disabled-case.tsx': 1 })).toHaveLength(1);
   });
 
   it('reports a file over its allowance and a file missing from the allowlist', () => {
