@@ -274,7 +274,7 @@ export function ConfirmCoverTile({
         Change
       </button>
       {(!problem || choice.provenance === 'searching') && (
-        <p className="text-[11px] text-ink/55">{PROVENANCE_LINE[choice.provenance]}</p>
+        <p className="text-[11px] text-ink/60">{PROVENANCE_LINE[choice.provenance]}</p>
       )}
     </div>
   );

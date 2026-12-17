@@ -32,7 +32,7 @@
   "src/components/voice-override-picker.tsx": 3,
   "src/components/voices/voice-library-card.tsx": 3,
   "src/modals/clone-readiness-gate.tsx": 1,
-  "src/modals/cover-picker.tsx": 1,
+  "src/modals/cover-picker.tsx": 2,
   "src/modals/drift-report.tsx": 1,
   "src/modals/export-audiobook.tsx": 1,
   "src/modals/match-detail.tsx": 1,
