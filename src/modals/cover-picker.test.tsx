@@ -396,6 +396,50 @@ describe('CoverPicker — Designed tile and Remove (book mode, #4013)', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('says the fonts are still downloading, keeping the grid, when the Designed save is a 422 cover_fonts_pending', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    setDesignedCover.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'Designed cover save failed (422): {"error":"cover_fonts_pending","code":"cover_fonts_pending","script":"cjk-sc"}',
+        ),
+        { code: 'cover_fonts_pending', script: 'cjk-sc' },
+      ),
+    );
+    const { onClose } = renderPicker();
+    await screen.findByTestId('cover-candidate-apple:22');
+    fireEvent.click(screen.getByTestId('cover-designed'));
+
+    const msg = await screen.findByTestId('designed-error');
+    expect(msg).toHaveTextContent(
+      'Chinese cover fonts are still downloading. Try again in a minute.',
+    );
+    expect(screen.queryByText(/cover_fonts_pending|\{/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('cover-candidate-apple:22')).toBeInTheDocument();
+    expect(screen.getByTestId('cover-designed')).toBeEnabled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('says a designed cover is unavailable, keeping the grid, on designed_unavailable', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    setDesignedCover.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'Designed cover save failed (422): {"error":"designed_unavailable","code":"designed_unavailable"}',
+        ),
+        { code: 'designed_unavailable' },
+      ),
+    );
+    renderPicker();
+    await screen.findByTestId('cover-candidate-apple:22');
+    fireEvent.click(screen.getByTestId('cover-designed'));
+
+    const msg = await screen.findByTestId('designed-error');
+    expect(msg).toHaveTextContent(/can.t be drawn for this book/i);
+    expect(msg.textContent).not.toMatch(/designed_unavailable|\{/);
+    expect(screen.getByTestId('cover-candidate-apple:22')).toBeInTheDocument();
+  });
+
   it('keeps the Designed tile when the search fails', async () => {
     findCoverCandidates.mockRejectedValue(new Error('upstream offline'));
     renderPicker();
@@ -438,7 +482,11 @@ describe('CoverPicker — staging mode (#4013)', () => {
     },
   };
   const STAGED = [
-    { id: 'embedded', source: 'epub' as const, coverUrl: '/api/import/tmp_1/cover/preview/embedded' },
+    {
+      id: 'embedded',
+      source: 'epub' as const,
+      coverUrl: '/api/import/tmp_1/cover/preview/embedded',
+    },
     ...TWO_CANDIDATES,
   ];
 

@@ -9,6 +9,7 @@ import type { components } from '../lib/api-types';
 import type { ChoiceKey, CoverPickerChoice } from '../modals/cover-picker';
 import { computeCoverStyle, type CoverFraming } from '../lib/cover-framing';
 import { safeImageSrc } from '../lib/safe-url';
+import { coverFontsPendingMessage } from '../lib/designed-cover-copy';
 import { IconImage } from '../lib/icons';
 
 export type CoverFields = StagedDesignedFields;
@@ -226,7 +227,7 @@ export function ConfirmCoverTile({
         {problem ? (
           <p className="px-3 text-xs font-medium text-white">
             {problem.status === 'fonts-pending'
-              ? `${problem.script === 'cjk-jp' ? 'Japanese' : 'Chinese'} cover fonts are still downloading. Try again in a minute.`
+              ? coverFontsPendingMessage(problem.script)
               : 'No cover yet'}
           </p>
         ) : (

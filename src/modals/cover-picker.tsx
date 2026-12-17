@@ -25,6 +25,7 @@ import {
   computeCoverStyle,
 } from '../lib/cover-framing';
 import { safeImageSrc } from '../lib/safe-url';
+import { designedCoverFailureMessage, type CoverFontScript } from '../lib/designed-cover-copy';
 
 export type CoverImageSource = NonNullable<LibraryBook['coverSource']>;
 
@@ -50,9 +51,7 @@ export interface CoverPickerChoice {
       be drawn in place of the removed one. */
   coverImageUrl: string | null;
   /** Staging mode only: what to send with the confirm. */
-  cover?:
-    | { kind: 'preview'; choiceKey: ChoiceKey; framing?: CoverFraming }
-    | { kind: 'designed' };
+  cover?: { kind: 'preview'; choiceKey: ChoiceKey; framing?: CoverFraming } | { kind: 'designed' };
 }
 
 /** The choice a staged preview URL stands for; null for any other URL. */
@@ -152,6 +151,9 @@ export function CoverPicker(props: Props) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
+  /* Search-tab state: why the Designed tile failed, shown under the grid. */
+  const [designedError, setDesignedError] = useState<string | null>(null);
+
   /* Effective cover URL — starts from prop, updated locally on upload so
      the Frame tab can render the just-uploaded image without waiting for
      the parent to refresh. The server's URL is versioned, so new bytes
@@ -195,6 +197,7 @@ export function CoverPicker(props: Props) {
       setRemoving(false);
       setUploadError(null);
       setUploading(false);
+      setDesignedError(null);
       setTab(accountDefaultTab === 'upload' ? 'upload' : 'search');
       setLiveCoverUrl(currentCoverUrl);
       setStagedKey(
@@ -242,8 +245,7 @@ export function CoverPicker(props: Props) {
 
   async function pickFromSearch(candidate: CoverCandidate) {
     if (target.kind === 'staging') {
-      const key: ChoiceKey =
-        candidate.id === 'embedded' ? 'embedded' : `candidate:${candidate.id}`;
+      const key: ChoiceKey = candidate.id === 'embedded' ? 'embedded' : `candidate:${candidate.id}`;
       stagePreview(api.stagedCoverPreviewUrl(target.tempId, key), key);
       onClose();
       return;
@@ -266,13 +268,16 @@ export function CoverPicker(props: Props) {
       return;
     }
     setSubmitting('designed');
+    setDesignedError(null);
     try {
       const { coverImageUrl } = await api.setDesignedCover(target.bookId);
       onPicked({ coverImageUrl });
       onClose();
     } catch (e) {
       setSubmitting(null);
-      setState({ kind: 'error', message: (e as Error).message || 'Failed to save cover.' });
+      /* Inline, so the candidates stay to pick from. */
+      const { code, script } = e as { code?: string; script?: CoverFontScript };
+      setDesignedError(designedCoverFailureMessage(code, script));
     }
   }
 
@@ -431,6 +436,7 @@ export function CoverPicker(props: Props) {
                 busy={busy}
                 submitting={submitting}
                 designedPreviewUrl={designedPreviewUrl}
+                designedError={designedError}
                 onPickDesigned={() => void pickDesigned()}
                 onPick={(c) => void pickFromSearch(c)}
                 onRetry={() => void loadCandidates()}
@@ -534,6 +540,7 @@ function SearchPanel({
   busy,
   submitting,
   designedPreviewUrl,
+  designedError,
   onPickDesigned,
   onPick,
   onRetry,
@@ -544,6 +551,7 @@ function SearchPanel({
   busy: boolean;
   submitting: string | null;
   designedPreviewUrl?: string;
+  designedError: string | null;
   onPickDesigned: () => void;
   onPick: (c: CoverCandidate) => void;
   onRetry: () => void;
@@ -559,34 +567,39 @@ function SearchPanel({
           onPick={onPickDesigned}
         />
         {state.kind === 'loading' && <CoverTileSkeletons />}
-          {candidates.map((c) => (
-            <button
-              key={c.id}
-              data-testid={`cover-candidate-${c.id}`}
-              onClick={() => onPick(c)}
-              disabled={busy}
-              className={`group relative rounded-2xl overflow-hidden border bg-canvas aspect-2/3 focus:outline-hidden transition-shadow ${submitting === c.id ? 'border-magenta ring-2 ring-magenta/30' : 'border-ink/10 hover:shadow-card hover:border-ink/20'} disabled:cursor-not-allowed disabled:opacity-50`}
+        {candidates.map((c) => (
+          <button
+            key={c.id}
+            data-testid={`cover-candidate-${c.id}`}
+            onClick={() => onPick(c)}
+            disabled={busy}
+            className={`group relative rounded-2xl overflow-hidden border bg-canvas aspect-2/3 focus:outline-hidden transition-shadow ${submitting === c.id ? 'border-magenta ring-2 ring-magenta/30' : 'border-ink/10 hover:shadow-card hover:border-ink/20'} disabled:cursor-not-allowed disabled:opacity-50`}
+          >
+            <img
+              src={safeImageSrc(c.coverUrl)}
+              alt={c.edition ? `${bookTitle} — ${c.edition}` : bookTitle}
+              className="absolute inset-0 w-full h-full object-cover"
+              loading="lazy"
+            />
+            <span
+              data-testid={`cover-source-${c.id}`}
+              className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-white text-[9px] font-semibold uppercase tracking-wide"
             >
-              <img
-                src={safeImageSrc(c.coverUrl)}
-                alt={c.edition ? `${bookTitle} — ${c.edition}` : bookTitle}
-                className="absolute inset-0 w-full h-full object-cover"
-                loading="lazy"
-              />
-              <span
-                data-testid={`cover-source-${c.id}`}
-                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-white text-[9px] font-semibold uppercase tracking-wide"
-              >
-                {SOURCE_LABEL[c.source]}
+              {SOURCE_LABEL[c.source]}
+            </span>
+            {c.edition && (
+              <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight truncate">
+                {c.edition}
               </span>
-              {c.edition && (
-                <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight truncate">
-                  {c.edition}
-                </span>
-              )}
-            </button>
-          ))}
+            )}
+          </button>
+        ))}
       </div>
+      {designedError && (
+        <p data-testid="designed-error" role="alert" className="mt-3 text-sm text-red-700">
+          {designedError}
+        </p>
+      )}
       {state.kind === 'error' && (
         <div className="py-6 text-center">
           <p className="text-sm text-red-700 mb-4">{state.message}</p>
