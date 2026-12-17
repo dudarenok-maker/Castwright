@@ -199,6 +199,12 @@ describe('normaliseCoverText', () => {
       'Title A',
     );
   });
+
+  it('keeps words apart when a tab or line break sits between them', () => {
+    expect(fonts.normaliseCoverText('The Name\tof the Wind')).toBe('The Name of the Wind');
+    expect(fonts.normaliseCoverText('Le Guin,\nUrsula K.')).toBe('Le Guin, Ursula K.');
+    expect(fonts.normaliseCoverText('A\r\nB\fC\vD')).toBe('A B C D');
+  });
 });
 
 describe('missingGlyphs', () => {

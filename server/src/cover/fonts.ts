@@ -180,10 +180,12 @@ export function loadScriptFonts(script: CoverScript): Promise<ScriptFonts> {
 
 /* ── Text ────────────────────────────────────────────────────────────── */
 
-/** What is checked is what is drawn: strip, NFC, fold dashes, collapse whitespace. */
+/** What is checked is what is drawn: separators to spaces, strip, NFC, fold dashes, collapse whitespace. */
 export function normaliseCoverText(s: string): string {
   return (
     s
+      /* Tab and line breaks are word separators: map them before the strip removes them. */
+      .replace(/[\t\n\r\f\v]/g, ' ')
       .replace(/[\u0000-\u001f\u007f-\u009f\ufffc\ufffd\p{Default_Ignorable_Code_Point}]/gu, '')
       .normalize('NFC')
       /* Lora has no U+2010, U+2011, U+2012 or U+2015. */
