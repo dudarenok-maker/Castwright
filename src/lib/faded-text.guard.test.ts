@@ -28,19 +28,28 @@
    compared with the committed baseline, src/lib/faded-text-allowlist.json:
    - every `text-<token>/<n>` with n below 60, however faint (`/25`, `/10`, `/5`), and
      bracketed values below 0.60 or 60% (`text-ink/[0.45]`, `text-cream/[45%]`). A
-     bracketed value the guard cannot read as a number counts as faded. The tokens are
+     bracketed value the guard cannot read as a number, or a v4 `(--var)` value
+     (`text-ink/(--fade)`), counts as faded. The tokens are
      the theme text colours of src/styles.css: `ink`, `ink-soft`, `ink-mute`, `canvas`,
      `canvas-warm`, `canvas-mute`, `cream` (text on dark surfaces), `magenta`,
      `magenta-on-dark`, `purple-deep` and `peach-ink`. The cream and canvas floors
      were raised to /60 in #5997 (fb5725bf), so they are scanned too.
-   - every `opacity-<n>` with n from 1 to 60, and bracketed values in the same range
-     (`opacity-[0.4]`), on any element. An opacity fade dims the element's text, so it
-     is held to the same floor: full-ink text at opacity-60 lands on `/60`, anything
-     fainter does not. `opacity-0` (show/hide, hover reveals) and opacities above 60
-     (hover and press nuance such as `hover:opacity-90`) are not counted, nor are
-     `bg-opacity-*` / `text-opacity-*`. A `disabled:` or `group-disabled:` opacity
-     (for example `disabled:opacity-50`) is not counted either: that is the owner's
-     disabled-state ruling applied in the scan, so it needs no allowlist entry.
+   - every `opacity-<n>` with n from 1 to 99, and bracketed values in the same range
+     (`opacity-[0.4]`, `opacity-[85%]`), on any element. An opacity fade dims the
+     element's text, so it is held to the same floor: full-ink text at opacity-60 lands
+     on `/60`, anything fainter does not, and an opacity above 60 can compound with a
+     text fade (`opacity-80 text-ink/60` is `/48`). Not counted: `opacity-0` and
+     `opacity-100` (show/hide, no fade); an opacity above 60 behind a hover, focus or
+     press variant (`hover:`, `focus:`, `focus-visible:`, `focus-within:`, `active:`,
+     `group-` / `peer-` forms of those; `hover:opacity-90` is transient nuance); and
+     `bg-opacity-*` / `text-opacity-*`. An opacity that is not a number (`opacity-[var(--x)]`,
+     the v4 `opacity-(--fade)`) is counted.
+     An opacity whose FINAL variant is exactly `disabled`, `aria-disabled`,
+     `group-disabled` or `peer-disabled` (for example `disabled:opacity-50`,
+     `hover:disabled:opacity-50`) is not counted: that is the owner's disabled-state
+     ruling applied in the scan, so it needs no allowlist entry. Any other variant that
+     merely contains the word (`not-disabled:`, `data-[disabled=false]:`, `disabled:hover:`)
+     fades an enabled control and is counted.
      A conditional class that applies the same fade (`readOnly ? 'opacity-40' : ''`)
      is a bare `opacity-*`, so it is counted and allowlisted under rule 2.
    The scan is textual, so a match in a comment counts too.
@@ -96,16 +105,25 @@ const ALLOWLIST_PATH = join(LIB_DIR, 'faded-text-allowlist.json');
    (`--color-*`): ink, canvas and cream (text on dark surfaces), magenta, magenta-on-dark,
    purple-deep, peach-ink and their -soft/-mute/-warm variants. Tailwind palette colours
    (`text-red-600/50`, `text-white/50`) are not theme tokens and are not scanned.
-   Anything that does not parse as a number is counted: an arbitrary value this guard cannot
-   read is not shown to be >= 0.60. */
+   Anything that does not parse as a number (a `[…]` it cannot read, or a Tailwind v4
+   `(--var)` shorthand) is counted: an arbitrary value this guard cannot read is not shown
+   to be >= 0.60. */
 const TEXT_TOKEN_FADE =
-  /\btext-(?:ink(?:-soft|-mute)?|canvas(?:-warm|-mute)?|cream|magenta(?:-on-dark)?|purple-deep|peach-ink)\/(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
-/* `opacity-<n>` / `opacity-[<value>]` with its variant prefix. `bg-opacity-*` and
-   `text-opacity-*` are not matched (the lookbehind rejects a preceding `-`). */
-const OPACITY_FADE = /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
+  /\btext-(?:ink(?:-soft|-mute)?|canvas(?:-warm|-mute)?|cream|magenta(?:-on-dark)?|purple-deep|peach-ink)\/(\[[^\]\s]*\]|\([^)\s]*\)|\d+)(?![\w.%[\]()/-])/g;
+/* `opacity-<n>` / `opacity-[<value>]` / `opacity-(<var>)` with its variant prefix. `bg-opacity-*`
+   and `text-opacity-*` are not matched (the lookbehind rejects a preceding `-`). */
+const OPACITY_FADE =
+  /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\([^)\s]*\)|\d+)(?![\w.%[\]()/-])/g;
 const FLOOR_PERCENT = 60;
+/* The only final variants that mark a disabled or inactive control (the owner ruling). A
+   variant that merely contains the word (`not-disabled:`, `data-[disabled=false]:`) fades an
+   enabled control and is counted. */
+const DISABLED_VARIANTS = new Set(['disabled', 'aria-disabled', 'group-disabled', 'peer-disabled']);
+/* Interaction variants whose opacity is a transient hover/press/focus nuance. */
+const INTERACTION_VARIANT =
+  /^(?:(?:group|peer)-)?(?:hover|focus|focus-visible|focus-within|active)$/;
 
-/** `55` -> 55, `[0.45]` -> 45, `[45%]` -> 45, anything unreadable -> NaN. */
+/** `55` -> 55, `[0.45]` -> 45, `[45%]` -> 45, anything unreadable (incl. `(--v)`) -> NaN. */
 function toPercent(value: string): number {
   if (!value.startsWith('[')) return Number(value);
   const inner = value.slice(1, -1);
@@ -120,10 +138,16 @@ function countFaded(source: string): number {
   }
   for (const m of source.matchAll(OPACITY_FADE)) {
     const percent = toPercent(m[2]);
-    // opacity-0 hides, anything above the floor is a hover or press nuance, and
-    // `disabled:` is the owner's disabled-state ruling.
-    if (!(percent > 0 && percent <= FLOOR_PERCENT) && !Number.isNaN(percent)) continue;
-    if (/disabled/.test(m[1])) continue;
+    const variants = m[1].split(':').filter(Boolean);
+    // A final `disabled`-type variant is the owner's disabled-state ruling.
+    if (DISABLED_VARIANTS.has(variants[variants.length - 1] ?? '')) continue;
+    if (!Number.isNaN(percent)) {
+      // opacity-0 hides, and opacity-100 is no fade.
+      if (percent <= 0 || percent >= 100) continue;
+      // Above the floor only a bare fade counts (it can compound with a `text-ink/60`);
+      // a hover, focus or press prefix is a transient nuance.
+      if (percent > FLOOR_PERCENT && variants.some((v) => INTERACTION_VARIANT.test(v))) continue;
+    }
     count++;
   }
   return count;
@@ -213,9 +237,26 @@ describe('faded-text guard', () => {
   it('leaves show/hide, hover fades, high opacities and non-opacity utilities alone', () => {
     expect(
       countFaded(
-        'opacity-0 group-hover:opacity-100 opacity-100 hover:opacity-90 opacity-70 opacity-[0.8] bg-opacity-50 text-opacity-40',
+        'opacity-0 group-hover:opacity-100 opacity-100 hover:opacity-90 hover:opacity-70 focus:opacity-[0.8] bg-opacity-50 text-opacity-40',
       ),
     ).toBe(0);
+  });
+
+  it('counts a bare opacity from 61 to 99 (it can compound with a text fade), not a hover/focus/active one', () => {
+    expect(countFaded('opacity-80 text-ink/60')).toBe(1);
+    expect(countFaded('opacity-70 opacity-[0.8] opacity-[85%] md:opacity-90')).toBe(4);
+    expect(
+      countFaded(
+        'hover:opacity-80 focus:opacity-80 focus-visible:opacity-80 active:opacity-80 group-hover:opacity-80 group-focus:opacity-80 peer-hover:opacity-80',
+      ),
+    ).toBe(0);
+  });
+
+  it('counts a Tailwind v4 (--var) shorthand as unreadable', () => {
+    expect(countFaded('text-ink/(--fade)')).toBe(1);
+    expect(countFaded('hover:text-cream/(--fade)')).toBe(1);
+    expect(countFaded('opacity-(--fade)')).toBe(1);
+    expect(countFaded('md:opacity-(--fade)')).toBe(1);
   });
 
   it('fails cream and canvas text fades below /60, prefixed or bracketed, like text-ink', () => {
@@ -242,6 +283,13 @@ describe('faded-text guard', () => {
 
   it('exempts disabled: opacity (the owner disabled-state ruling), but not a bare opacity', () => {
     expect(countFaded('disabled:opacity-50 disabled:opacity-40 group-disabled:opacity-30')).toBe(0);
+    expect(countFaded('aria-disabled:opacity-40 peer-disabled:opacity-40')).toBe(0);
+    expect(countFaded('hover:disabled:opacity-40 md:disabled:opacity-[0.4]')).toBe(0);
+    // Only a final variant that is exactly a disabled one is exempt: these fade an ENABLED control.
+    expect(countFaded('not-disabled:opacity-40')).toBe(1);
+    expect(countFaded('data-[disabled=false]:opacity-40')).toBe(1);
+    expect(countFaded('disabled:hover:opacity-40')).toBe(1);
+    expect(countFaded('enabled:opacity-40 not-aria-disabled:opacity-40')).toBe(2);
     // A disabled-state fade applied by a conditional class is a bare opacity-*: allowlisted
     // per file, not exempted by the scan.
     expect(countFaded("readOnly ? 'opacity-40 cursor-not-allowed' : ''")).toBe(1);
