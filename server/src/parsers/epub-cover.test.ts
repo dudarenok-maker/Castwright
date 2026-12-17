@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { ZipFile } from 'yazl';
 import { reencodeToJpeg } from '../cover/reencode.js';
 import { extractEpubCover } from './epub-cover.js';
 
@@ -61,6 +62,18 @@ describe('extractEpubCover', () => {
     expect(await extractEpubCover(fixture('svg-mislabelled'))).toBeNull();
     expect(reencodeToJpeg).not.toHaveBeenCalled();
   });
+
+  /* The tag scan is synchronous, so the 10 s race cannot interrupt it. */
+  it('scans a long unclosed tag in linear time', async () => {
+    const zip = new ZipFile();
+    zip.addBuffer(Buffer.from(`<${'a'.repeat(40_000)}`), 'META-INF/container.xml');
+    zip.end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of zip.outputStream) chunks.push(chunk as Buffer);
+    const started = performance.now();
+    expect(await extractEpubCover(Buffer.concat(chunks))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(2_000);
+  }, 30_000);
 
   it('gives up after 10 seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

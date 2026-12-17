@@ -249,6 +249,8 @@ export interface ImportCandidate {
 
 export interface ImportResponse {
   tempId: string;
+  /* Answered beside the candidate, not inside it (server/src/routes/import.ts). */
+  hasEmbeddedCover?: boolean;
   candidate: Omit<ImportCandidate, 'tempId'>;
 }
 

@@ -956,7 +956,12 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
     languageFallback: false,
     supportedLanguages: mockSupportedLanguages,
   };
-  return { tempId: 'imp_' + makeSecureUuid().slice(0, 8), candidate };
+  return {
+    tempId: 'imp_' + makeSecureUuid().slice(0, 8),
+    /* Mock mode reads no zip, so every EPUB counts as carrying a cover. */
+    hasEmbeddedCover: candidate.format === 'epub',
+    candidate,
+  };
 }
 
 /* In-memory mock backing store for book state, keyed by bookId. Patterns

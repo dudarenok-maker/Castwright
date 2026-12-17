@@ -18,6 +18,7 @@
    pan + zoom set in the picker carry into the table. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconArrowDn,
   IconChevR,
@@ -278,11 +279,8 @@ function BookRow({
      unset-language affordance (language-focussed, must set one before Save). */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves, painted until
-     the library slice catches up. */
-  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl = coverOverride ? coverOverride.url : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {

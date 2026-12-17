@@ -8,7 +8,8 @@
    #3533), and nothing larger than MAX_COVER_BYTES is decompressed.
 
    The XML is read tag by tag with patterns that cannot backtrack across a
-   `<`, so a hostile OPF stays linear (#5765). */
+   `<`, and a tag name is always taken whole, so a hostile OPF stays linear
+   (#5765). */
 
 import { posix } from 'node:path';
 import { fromBuffer, type Entry, type ZipFile } from 'yauzl';
@@ -158,7 +159,7 @@ function stripComments(xml: string): string {
 /** Every opening tag, in document order. Quoted values may contain `>`. */
 function tags(xml: string): Tag[] {
   const out: Tag[] = [];
-  for (const m of stripComments(xml).matchAll(/<([A-Za-z][^\s/<>]*)((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>/g)) {
+  for (const m of stripComments(xml).matchAll(/<([A-Za-z][^\s/<>]*)(?![^\s/<>])((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>/g)) {
     const attrs: Attrs = {};
     /* The lookbehind lets a match start only at the head of an attribute name. */
     for (const a of m[2].matchAll(/(?<=\s)([^\s=/"']+)\s{0,16}=\s{0,16}(?:"([^"]*)"|'([^']*)')/g)) {

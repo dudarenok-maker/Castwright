@@ -68,8 +68,9 @@ interface Props {
   currentCoverSource: CoverImageSource | null;
   bookTitle: string;
   bookAuthor: string;
-  /** Currently-selected cover URL (server-relative). When present, the
-      Frame tab is enabled and the modal renders a Remove cover button. */
+  /** Currently-selected cover URL (server-relative). When present, the Frame
+      tab is enabled and, unless the cover is a designed one, the modal renders
+      a Remove cover button. */
   currentCoverUrl?: string;
   /** Currently-saved framing (from `LibraryBook.coverFraming`). Seeds the
       Frame tab's controls; absent → DEFAULT_FRAMING. */

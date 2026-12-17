@@ -20,8 +20,8 @@ typedef CoverFetcher = Future<List<int>> Function(String bookId);
 typedef JpegResizer = List<int> Function(List<int> src, int targetWidth);
 
 /// Caches a small (~250 px) cover thumbnail per book for lists/grids and the
-/// lock-screen media session — fetching the full-res cover only once and
-/// downscaling on-device (the D11 server `?width=` resize is a later
+/// lock-screen media session — fetching the full-res cover once per cover
+/// version and downscaling on-device (the D11 server `?width=` resize is a later
 /// optimization). The full-res cover is fetched separately only for the
 /// now-playing screen.
 class ThumbnailCache {

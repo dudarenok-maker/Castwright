@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useCoverOverride } from '../hooks/use-cover-override';
 import { CoverPicker, type CoverImageSource } from '../modals/cover-picker';
 import { type CoverFraming } from '../lib/cover-framing';
 import { ExportAudiobookModal } from '../modals/export-audiobook';
@@ -48,8 +49,8 @@ interface Props {
      skeleton rather than the design fixture. */
   bookMeta: EditableBookMeta | null;
   bookCoverGradient: [string, string] | null;
-  /** Server-relative URL for the cached OpenLibrary cover image when
-      one exists for this book. Null falls back to the gradient. */
+  /** Server-relative URL of this book's cover, whatever its source. Null
+      falls back to the gradient. */
   bookCoverImageUrl?: string | null;
   /** Plan 40 — render-time pan + zoom applied to bookCoverImageUrl. */
   bookCoverFraming?: CoverFraming;
@@ -83,11 +84,8 @@ export function ListenView({
   onCancelMeta,
   isMetaDirty,
 }: Props) {
-  /* CoverPicker modal state, plus a local override so the new image
-     paints immediately after a successful pick (the prop will catch up
-     on the next library hydrate). A null `url` = no cover (gradient);
-     ignore the prop until the slice refresh resolves. Same pattern as
-     BookCard in book-library.tsx. */
+  /* CoverPicker modal state. The local override (use-cover-override) paints
+     the new image until the next library hydrate. */
   const dispatch = useAppDispatch();
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   /* Per-open tab override. Reset when the modal closes so the next
@@ -99,13 +97,12 @@ export function ListenView({
     setCoverPickerInitialTab(tab);
     setCoverPickerOpen(true);
   };
-  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(bookCoverImageUrl ?? null);
   /* Local framing override mirrors coverOverride for instant feedback
      between the picker's debounced PATCH and the slice rehydrate. */
   const [framingOverride, setFramingOverride] = useState<CoverFraming | null>(null);
   const effectiveFraming = framingOverride ?? bookCoverFraming;
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl = coverOverride ? coverOverride.url : (bookCoverImageUrl ?? null);
   /* Local modal state for the export flow. Entry points:
      - The "Export audiobook" pill in the cover-art row (download tab,
        generic two-tab UX, no appHint).

@@ -291,11 +291,22 @@ describe('5xx bodies', () => {
     clean(await request(app).get(`${base}/designed-preview?title=a`));
   });
 
-  it('does not cache a failed search', async () => {
-    search.mockRejectedValueOnce(fsError());
-    await request(app).get(`${base}/candidates?title=Zed&author=A`);
-    const res = await request(app).get(`${base}/candidates?title=Zed&author=A`);
-    expect(res.status).toBe(200);
+
+  it('does not cache a search in which every provider failed', async () => {
+    search.mockImplementationOnce(async (_title, _author, onAllFailed) => {
+      await Promise.resolve();
+      onAllFailed?.();
+      return [];
+    });
+    await request(app).get(`${base}/candidates?title=Down&author=A`);
+    await request(app).get(`${base}/candidates?title=Down&author=A`);
     expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('caches a genuine empty result', async () => {
+    search.mockResolvedValueOnce([]);
+    await request(app).get(`${base}/candidates?title=Nothing&author=A`);
+    await request(app).get(`${base}/candidates?title=Nothing&author=A`);
+    expect(search).toHaveBeenCalledTimes(1);
   });
 });

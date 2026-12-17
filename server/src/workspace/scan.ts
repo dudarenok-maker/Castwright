@@ -197,8 +197,9 @@ export interface BookStateJson {
       `source: 'openlibrary'` by the presence of `openLibraryId`. */
   coverImage?: {
     /** Discriminator. Legacy records (pre-multi-source) may carry
-        `openLibraryId` instead of `candidateId`; both are unused at read
-        time (the scan only checks presence + the bytes on disk). */
+        `openLibraryId` instead of `candidateId`. At read time `source` picks
+        what the UI offers (no Remove for a designed cover); `openLibraryId` is
+        unused. */
     source?: CoverImageSource;
     /** Epoch ms of the last write of the cover bytes; the `?v=` of the cover
         URL. Absent on legacy records (see `coverVersion`). */

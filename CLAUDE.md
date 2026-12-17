@@ -738,7 +738,7 @@ Design rationale:
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
   succeeds; and the designed-cover re-render after a metadata edit
   (`PUT /:bookId/state` in `routes/book-state.ts`, #4013), whose edit has already
-  landed, so the old cover stays. An EIGHTEENTH site fails loud in a
+  landed, so the old cover stays. A SIXTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,
@@ -786,11 +786,11 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and seventy-four call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
-  `chapters-restructure` ×6, `cast-design` ×7
-  (both arms of its defensive outer plus the job's two terminal `error` events
-  and its per-item failure reason, plus the persona fallback's per-item reason and the
-  shared-GPU pre-pass's per-item reason, #4236; its sidecar-down terminal message is
+  one hundred and seventy-seven call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
+  `chapters-restructure` ×6, `cast-design` ×9
+  (the two could-not-start 500s, the job's three terminal `error` frames, and four per-item
+  reasons: the design failure's, the cloned-voice gate's, the persona fallback's and the
+  shared-GPU pre-pass's, #4236; its sidecar-down terminal message is
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
   `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
   catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
@@ -818,10 +818,10 @@ Design rationale:
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),
-  `failure-taxonomy` ×4 (the persist-failure
+  `failure-taxonomy` ×5 (the persist-failure
   sentence of `AnalysisPersistError`, `classifyFailure`'s unmapped-error
   fallback, and the same two for the analysis side: `classifyAnalysisError`'s
-  fallback and `classifyAnalysisFailure`'s final `unknown`, #4236)),
+  fallback and `classifyAnalysisFailure`'s final `unknown`, #4236, plus its permanent-fs-fault branch)),
   alongside the explicit `LOCK_CONTENTION_REQUEST_ERROR` branch of the
   merge-accept route's outer catch and of `restore-unrecorded` in `chapter-audio.ts` (the two
   legacy `…/audio/previous` routes there answer 410 unconditionally since

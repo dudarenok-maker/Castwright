@@ -291,6 +291,14 @@ describe('coverFontsDir', () => {
     );
   });
 
+  it('resolves a relative COVER_FONTS_DIR against server/, not the working directory', () => {
+    const repoRoot = temp();
+
+    expect(coverFontsDir({ repoRoot, env: { COVER_FONTS_DIR: 'my-fonts' } })).toBe(
+      join(repoRoot, 'server', 'my-fonts'),
+    );
+  });
+
   it('a folder named releases without the marker gets the home dir', () => {
     const { root, repoRoot } = versioned(false);
     const home = temp();

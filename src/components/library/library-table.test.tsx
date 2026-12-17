@@ -12,6 +12,16 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryTable } from './library-table';
+
+vi.mock('../../modals/cover-picker', () => ({
+  CoverPicker: (props: {
+    open: boolean;
+    onPicked: (choice: { coverImageUrl: string }) => void;
+  }) =>
+    props.open ? (
+      <button onClick={() => props.onPicked({ coverImageUrl: '/cover?v=2' })}>stub pick</button>
+    ) : null,
+}));
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
 
 function makeBook(over: Partial<LibraryBook> & Pick<LibraryBook, 'bookId' | 'title'>): LibraryBook {
@@ -442,3 +452,41 @@ describe('LibraryTable — language affordance (Task 9, #2246)', () => {
   });
 });
 
+
+describe('LibraryTable cover override (#4013)', () => {
+  it('gives way to a newer cover URL from the store', () => {
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
+    });
+    const view = (coverImageUrl: string) => {
+      const book = { ...makeBook({ bookId: 'b1', title: 'One' }), coverImageUrl };
+      return (
+        <Provider store={store}>
+          <LibraryTable
+            loaded
+            isLibraryEmpty={false}
+            authors={[{ name: book.author, series: [{ name: book.series, books: [book] }] }]}
+            activeBookId={null}
+            onOpenBook={vi.fn()}
+            onDeleteBook={vi.fn()}
+            onReparseBook={vi.fn()}
+            onReplaceManuscript={vi.fn()}
+            onEditBook={vi.fn()}
+            onStartNew={vi.fn()}
+            onOpenSeriesMemory={vi.fn()}
+          />
+        </Provider>
+      );
+    };
+    const { rerender } = render(view('/cover?v=1'));
+    const src = () => screen.getByTestId('book-table-cover-b1').getAttribute('src');
+
+    fireEvent.click(screen.getByRole('button', { name: /actions for/i }));
+    fireEvent.click(screen.getByText(/find cover image/i));
+    fireEvent.click(screen.getByRole('button', { name: 'stub pick' }));
+    expect(src()).toBe('/cover?v=2');
+
+    rerender(view('/cover?v=3'));
+    expect(src()).toBe('/cover?v=3');
+  });
+});

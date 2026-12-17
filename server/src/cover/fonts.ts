@@ -68,8 +68,10 @@ export function coverFontsDir(
   opts: { repoRoot?: string; env?: NodeJS.ProcessEnv; home?: string } = {},
 ): string {
   const env = opts.env ?? process.env;
-  if (env.COVER_FONTS_DIR) return resolve(env.COVER_FONTS_DIR);
-  const { isVersioned, installRoot } = resolveUpgradePaths(opts.repoRoot ?? REPO_ROOT, env);
+  const repoRoot = opts.repoRoot ?? REPO_ROOT;
+  /* Relative to server/, so the server and the CLI agree from any directory. */
+  if (env.COVER_FONTS_DIR) return resolve(repoRoot, 'server', env.COVER_FONTS_DIR);
+  const { isVersioned, installRoot } = resolveUpgradePaths(repoRoot, env);
   /* A checkout that merely sits under a folder named `releases` has no pointer
      file (launch.mjs requires both markers). */
   if (isVersioned && existsSync(join(installRoot, '.current-version'))) {

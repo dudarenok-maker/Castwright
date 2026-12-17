@@ -58,7 +58,8 @@ const searchKey = (title: string, author: string): string =>
     [title, author].map((s) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()),
   );
 
-/** One provider fan-out per title and author for the life of the entry. */
+/** One provider fan-out per title and author for the life of the entry, unless
+    every provider failed. */
 function searchOnce(
   entry: StagedImport,
   title: string,
@@ -68,7 +69,7 @@ function searchOnce(
   const key = searchKey(title, author);
   let pending = searches.get(key);
   if (!pending) {
-    pending = aggregateCovers(title, author);
+    pending = aggregateCovers(title, author, () => searches.delete(key));
     searches.set(key, pending);
     pending.catch(() => searches.delete(key));
   }

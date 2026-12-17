@@ -14,6 +14,7 @@
    the already-filtered authors prop. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconPlus,
   IconStar,
@@ -193,21 +194,13 @@ function BookCard({
      field set is editable. */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. The library
-     slice re-hydrates async via onCoverChanged; the picker's URL is versioned,
-     so the new bytes paint immediately. A null
-     `url` means "no cover (gradient); ignore book.coverImageUrl until the
-     slice catches up". */
-  const [coverOverride, setCoverOverride] = useState<{ url: string | null } | null>(null);
   /* Plan 40 — local framing override mirrors coverOverride pattern so
      the BookCard repaints framing immediately after a Frame-tab gesture,
      ahead of the library slice rehydrate. */
   const [framingOverride, setFramingOverride] = useState<CoverFraming | null>(null);
   const effectiveFraming = framingOverride ?? book.coverFraming;
-  /* Tracks <img> load failures so we can fall back to the gradient
-     skeleton without leaving a stale broken image rendered on top. */
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl = coverOverride ? coverOverride.url : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
