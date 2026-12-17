@@ -172,6 +172,10 @@ describe('RevisionTimelineModal — plan 55', () => {
     );
     const stale = screen.getByTestId('revision-timeline-entry-r1');
     expect(stale.className).toMatch(/line-through/);
+    /* #5997 - slate-400 on the near-white stale row is 2.6:1; slate-500 is
+       4.7:1 (AA) and the line-through already carries the stale state. */
+    expect(stale.className).toMatch(/(^|\s)text-slate-500(\s|$)/);
+    expect(stale.className).not.toMatch(/(^|\s)text-slate-400(\s|$)/);
   });
 
   it('clicking the close button invokes onClose', () => {

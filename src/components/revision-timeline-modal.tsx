@@ -125,7 +125,7 @@ export function RevisionTimelineModal({
                   className={[
                     'flex items-start gap-3 rounded-md border p-3',
                     isStale
-                      ? 'border-slate-200 bg-slate-50/50 text-slate-400 line-through dark:border-slate-700 dark:bg-slate-800/50'
+                      ? 'border-slate-200 bg-slate-50/50 text-slate-500 line-through dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
                       : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900',
                   ].join(' ')}
                   data-testid={`revision-timeline-entry-${e.id}`}
