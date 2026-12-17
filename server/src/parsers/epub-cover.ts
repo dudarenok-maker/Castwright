@@ -31,7 +31,6 @@ interface Tag {
 interface ManifestItem {
   id: string;
   path: string;
-  type: string;
   properties: string[];
 }
 
@@ -73,14 +72,13 @@ async function extract(bytes: Buffer): Promise<Buffer | null> {
       .map((t) => ({
         id: t.attrs.id ?? '',
         path: resolveHref(opfPath, t.attrs.href),
-        type: (t.attrs['media-type'] ?? '').toLowerCase(),
         properties: (t.attrs.properties ?? '').split(/\s+/),
       }));
 
-    /* `type` is the manifest's label when it has one; the bytes are sniffed
-       either way. */
-    const load = async (path: string, type?: string): Promise<Buffer | null> => {
-      if (type && type !== 'image/jpeg' && type !== 'image/png') return null;
+    /* The manifest's media-type is not consulted: real EPUBs label JPEGs
+       image/jpg or image/pjpeg, and the byte sniff alone keeps SVG and other
+       formats away from sharp. */
+    const load = async (path: string): Promise<Buffer | null> => {
       const entry = find(path);
       if (!entry || entry.uncompressedSize > MAX_COVER_BYTES) return null;
       try {
@@ -93,7 +91,7 @@ async function extract(bytes: Buffer): Promise<Buffer | null> {
     };
 
     for (const item of manifest.filter((m) => m.properties.includes('cover-image'))) {
-      const cover = await load(item.path, item.type);
+      const cover = await load(item.path);
       if (cover) return cover;
     }
 
@@ -101,7 +99,7 @@ async function extract(bytes: Buffer): Promise<Buffer | null> {
     if (meta) {
       const item = manifest.find((m) => m.id === meta);
       const path = item?.path ?? resolveHref(opfPath, meta);
-      const cover = await load(path, (item ?? manifest.find((m) => m.path === path))?.type);
+      const cover = await load(path);
       if (cover) return cover;
     }
 
@@ -116,7 +114,7 @@ async function extract(bytes: Buffer): Promise<Buffer | null> {
       const src = image?.attrs.src ?? image?.attrs['xlink:href'] ?? image?.attrs.href;
       if (src) {
         const path = resolveHref(pagePath, src);
-        return await load(path, manifest.find((m) => m.path === path)?.type);
+        return await load(path);
       }
     }
     return null;

@@ -118,6 +118,27 @@ await build('svg-cover', opf({ items: item('images/cover.svg', 'image/svg+xml', 
 await build('svg-mislabelled', opf({ items: item('images/cover.jpg', 'image/jpeg', COVER_PROP) }), {
   'OEBPS/images/cover.jpg': svg,
 });
+/* Real EPUBs mislabel JPEGs as image/jpg or image/pjpeg; the bytes decide. */
+await build('epub3-jpg-label', opf({ items: item('images/cover.jpg', 'image/jpg', COVER_PROP) }), {
+  'OEBPS/images/cover.jpg': jpeg,
+});
+await build(
+  'epub3-pjpeg-label',
+  opf({ items: item('images/cover.jpg', 'image/pjpeg', COVER_PROP) }),
+  { 'OEBPS/images/cover.jpg': jpeg },
+);
+await build(
+  'guide-jpg-label',
+  opf({
+    version: '2.0',
+    items: coverPage + item('images/cover.jpg', 'image/jpg', '', 'pic'),
+    guide: GUIDE,
+  }),
+  {
+    'OEBPS/text/cover.xhtml': xhtml('<div><img src="../images/cover.jpg"/></div>'),
+    'OEBPS/images/cover.jpg': jpeg,
+  },
+);
 await build(
   'opf-prefixed',
   opf({

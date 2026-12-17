@@ -31,6 +31,9 @@ describe('extractEpubCover', () => {
     ['guide reference, first <img>', 'guide-img'],
     ['guide reference, first svg <image>', 'guide-svg-image'],
     ['an opf:-prefixed OPF', 'opf-prefixed'],
+    ['a cover labelled image/jpg', 'epub3-jpg-label'],
+    ['a cover labelled image/pjpeg', 'epub3-pjpeg-label'],
+    ['a guide cover labelled image/jpg', 'guide-jpg-label'],
   ])('returns a decodable JPEG for %s', async (_label, name) => {
     const out = await extractEpubCover(fixture(name));
     expect(out).not.toBeNull();
