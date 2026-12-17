@@ -31,6 +31,10 @@ describe('coquiPipInstallSteps', () => {
     expect(pkgs).toEqual(['coqui-tts', 'torchcodec', 'pypinyin']);
   });
 
+  it('installs six in the same constrained step as coqui-tts (#6044: undeclared transitive dependency)', () => {
+    expect(steps[0].args).toEqual(['-m', 'pip', 'install', 'coqui-tts', 'six', '-c', CONSTRAINTS]);
+  });
+
   it('installs torchcodec (without it, import TTS raises on torch>=2.9)', () => {
     const codec = steps.find((s: { args: string[] }) => s.args.includes('torchcodec'));
     expect(codec, 'torchcodec step must exist').toBeTruthy();
@@ -152,6 +156,13 @@ describe('COQUI_VERIFY_CODE', () => {
   it('round-trips a generated WAV, so a silently-broken decode fails the install', () => {
     expect(COQUI_VERIFY_CODE).toContain('wave');
     expect(COQUI_VERIFY_CODE).toMatch(/get_conditioning_latents|load_audio/);
+  });
+
+  it('imports six before the marker print, so a missing six fails at the verify step (#6044)', () => {
+    const six = COQUI_VERIFY_CODE.indexOf('import six');
+    const marker = COQUI_VERIFY_CODE.indexOf('print(');
+    expect(six, 'import six must be present').toBeGreaterThan(-1);
+    expect(six).toBeLessThan(marker);
   });
 
   it('needs no model weights, so it can run before the prefetch', () => {
