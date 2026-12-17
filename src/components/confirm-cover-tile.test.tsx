@@ -9,6 +9,8 @@ import { manuscriptSlice } from '../store/manuscript-slice';
 import { librarySlice } from '../store/library-slice';
 import { uiSlice } from '../store/ui-slice';
 import { accountSlice } from '../store/account-slice';
+import { notificationsSlice } from '../store/notifications-slice';
+import { ToastStack } from './toast-stack';
 import { ConfirmMetadataView } from '../views/confirm-metadata';
 import { useStagedCoverChoice, type CoverFields } from './confirm-cover-tile';
 import { api, CoverPreviewExpiredError } from '../lib/api';
@@ -70,6 +72,7 @@ function renderView(over: Partial<ImportCandidate> = {}) {
       library: librarySlice.reducer,
       ui: uiSlice.reducer,
       account: accountSlice.reducer,
+      notifications: notificationsSlice.reducer,
     },
     preloadedState: {
       manuscript: {
@@ -84,6 +87,7 @@ function renderView(over: Partial<ImportCandidate> = {}) {
     ...render(
       <Provider store={store}>
         <ConfirmMetadataView />
+        <ToastStack />
       </Provider>,
     ),
   };
@@ -95,7 +99,6 @@ const submit = () =>
 const sentCover = (call = 0) => confirm.mock.calls[call][0].cover;
 const loadCandidate = async () =>
   fireEvent.load(await screen.findByTestId('confirm-cover-candidate'));
-const titleInput = () => screen.getByPlaceholderText('e.g. A Wizard of Earthsea');
 
 describe('confirm cover tile', () => {
   it('shows the embedded cover by default and does not search', async () => {
@@ -142,22 +145,22 @@ describe('confirm cover tile', () => {
     expect(screen.queryByText(/That cover expired/)).not.toBeInTheDocument();
   });
 
-  it('sends auto with a note after a second expiry, never touching the title', async () => {
+  it('sends auto after a second expiry and the notice outlives the screen', async () => {
     confirm
       .mockRejectedValueOnce(new CoverPreviewExpiredError())
       .mockRejectedValueOnce(new CoverPreviewExpiredError())
-      /* The last save stays in flight: success leaves this screen. */
-      .mockReturnValueOnce(new Promise(() => {}));
+      .mockResolvedValueOnce(confirmed);
     renderView({ hasEmbeddedCover: true });
     await submit();
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(3));
     expect(sentCover(2)).toEqual({ kind: 'auto' });
+    /* The book is created and this view unmounts; the notice must remain. */
+    await waitFor(() => expect(screen.queryByTestId('confirm-cover-image')).not.toBeInTheDocument());
     expect(
-      screen.getByText(
+      await screen.findByText(
         "That cover expired before you confirmed, so we'll find one for you after import.",
       ),
     ).toBeInTheDocument();
-    expect(titleInput()).toHaveValue('The Hollow Tide');
     expect(confirm.mock.calls.map((c) => c[0].title)).toEqual(Array(3).fill('The Hollow Tide'));
   });
 

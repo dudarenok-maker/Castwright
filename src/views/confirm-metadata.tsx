@@ -9,6 +9,7 @@ import { useAppDispatch, useAppSelector } from '../store';
 import { uiActions } from '../store/ui-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
 import { libraryActions } from '../store/library-slice';
+import { notificationsActions } from '../store/notifications-slice';
 import { api, CoverPreviewExpiredError, SlugCollisionError } from '../lib/api';
 import {
   ConfirmCoverTile,
@@ -195,6 +196,15 @@ export function ConfirmMetadataView() {
         return confirm().catch((again: unknown) => {
           if (!(again instanceof CoverPreviewExpiredError)) throw again;
           setCoverNote(COVER_EXPIRED_NOTE);
+          /* The inline note dies with this screen once the book exists, so a
+             toast carries the notice into the Analysing view. */
+          dispatch(
+            notificationsActions.pushToast({
+              kind: 'info',
+              message: COVER_EXPIRED_NOTE,
+              dedupeKey: 'cover-preview-expired',
+            }),
+          );
           sent = { kind: 'auto' };
           return confirm();
         });
