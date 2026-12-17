@@ -27,7 +27,8 @@ export function useBookCoverMeta(bookId: string | null): {
   useEffect(() => {
     if (!bookId) return;
     let stopped = false;
-    let searching = false;
+    // Until a read succeeds the search state is unknown, so ask again.
+    let searching = true;
     let next: ReturnType<typeof setTimeout> | undefined;
 
     async function poll(id: string) {
@@ -37,7 +38,7 @@ export function useBookCoverMeta(bookId: string | null): {
         searching = answer.searching;
         setMeta({ bookId: id, coverImageUrl: answer.coverImageUrl, searching });
       } catch {
-        /* A failed read says nothing new: a running search is asked again. */
+        /* A failed read says nothing new: an unknown or running search is asked again. */
         if (stopped) return;
       }
       if (searching) next = setTimeout(() => void poll(id), POLL_MS);

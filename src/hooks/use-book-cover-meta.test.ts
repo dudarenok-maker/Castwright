@@ -94,6 +94,26 @@ describe('useBookCoverMeta', () => {
     expect(result.current.coverImageUrl).toBe(foundMeta.coverImageUrl);
   });
 
+  it('retries when the first read fails, and picks up the cover on a later poll', async () => {
+    getCoverMeta.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(foundMeta);
+    const { result } = render('b1');
+    await tick(0);
+    expect(result.current).toEqual({ coverImageUrl: null, searching: false });
+    await tick(4000);
+    expect(result.current).toEqual({ coverImageUrl: foundMeta.coverImageUrl, searching: false });
+    expect(getCoverMeta).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops retrying a read that never succeeds after 2 minutes', async () => {
+    getCoverMeta.mockRejectedValue(new Error('offline'));
+    render('b1');
+    await tick(120_000);
+    const calls = getCoverMeta.mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    await tick(60_000);
+    expect(getCoverMeta).toHaveBeenCalledTimes(calls);
+  });
+
   it('stops polling on unmount', async () => {
     getCoverMeta.mockResolvedValue(searchingMeta);
     const { unmount } = render('b1');
