@@ -25,6 +25,20 @@ beforeEach(() => {
 });
 
 describe('aggregateCovers', () => {
+  it('reports that every source failed, and only then', async () => {
+    const down = () => Promise.reject(new CoverSourceError('openlibrary', 'http', 'down'));
+    const onAllFailed = vi.fn();
+    ol.mockImplementation(down);
+    apple.mockImplementation(down);
+    google.mockImplementation(down);
+    expect(await aggregateCovers('T', 'A', onAllFailed)).toEqual([]);
+    expect(onAllFailed).toHaveBeenCalledTimes(1);
+
+    onAllFailed.mockClear();
+    google.mockResolvedValue([]);
+    expect(await aggregateCovers('T', 'A', onAllFailed)).toEqual([]);
+    expect(onAllFailed).not.toHaveBeenCalled();
+  });
   it('interleaves round-robin: each source #1 before any source #2', async () => {
     ol.mockResolvedValue([cand('openlibrary', 1), cand('openlibrary', 2)]);
     apple.mockResolvedValue([cand('apple', 1), cand('apple', 2)]);

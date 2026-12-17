@@ -64,6 +64,19 @@ test.describe('responsive coverage (all views × all viewports)', () => {
     await expectNoHorizontalScroll(page);
   });
 
+  test('details view with a cover', async ({ page }) => {
+    await page.goto('/#/new');
+    await page.getByRole('button', { name: /Paste text/i }).click();
+    await page.locator('textarea').fill('# The Cover Test Book\n\n# Chapter 1\n\nA paragraph.\n');
+    await page.getByRole('button', { name: /Upload pasted text/i }).click();
+    const cover = page.getByTestId('confirm-cover-image');
+    await expect(cover).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(() => cover.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0);
+    await expectNoHorizontalScroll(page);
+  });
+
   test('analysing view (pre-start)', async ({ page }) => {
     /* #4203 — the phase card's model row used to run past the card edge and,
        on the Linux runner's wider font metrics, past the viewport. Reached via

@@ -12,9 +12,15 @@ import { Provider } from 'react-redux';
    re-doing the picker's own test coverage. The modal's behaviour is
    pinned by src/modals/cover-picker.test.tsx. */
 vi.mock('../modals/cover-picker', () => ({
-  CoverPicker: (props: { open: boolean; initialTab?: 'search' | 'upload' }) =>
+  CoverPicker: (props: {
+    open: boolean;
+    initialTab?: 'search' | 'upload';
+    onPicked: (choice: { coverImageUrl: string }) => void;
+  }) =>
     props.open ? (
-      <div data-testid="cover-picker-stub" data-initial-tab={props.initialTab ?? 'none'} />
+      <div data-testid="cover-picker-stub" data-initial-tab={props.initialTab ?? 'none'}>
+        <button onClick={() => props.onPicked({ coverImageUrl: '/cover?v=2' })}>stub pick</button>
+      </div>
     ) : null,
 }));
 
@@ -853,5 +859,38 @@ describe('ListenView — metadata-editor cover buttons (plan 18a)', () => {
 
     const stub = screen.getByTestId('cover-picker-stub');
     expect(stub.getAttribute('data-initial-tab')).toBe('search');
+  });
+});
+
+describe('ListenView — cover override (#4013)', () => {
+  it('gives way to a newer cover URL from the store', () => {
+    const handlers = baseHandlers();
+    const store = makeStore();
+    const view = (coverImageUrl: string) => (
+      <Provider store={store}>
+        <ListenView
+          bookId="demo__sa__test"
+          chapters={chapters}
+          characters={characters}
+          library={voices}
+          currentTrack={null}
+          bookMeta={baseMeta()}
+          bookCoverGradient={['#2C7A4B', '#0F3A23']}
+          bookCoverImageUrl={coverImageUrl}
+          isMetaDirty={false}
+          {...handlers}
+        />
+      </Provider>
+    );
+    const { container, rerender } = render(view('/cover?v=1'));
+    const srcs = () => [...container.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+
+    fireEvent.click(screen.getAllByRole('button', { name: /cover/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'stub pick' }));
+    expect(srcs()).toContain('/cover?v=2');
+
+    rerender(view('/cover?v=3'));
+    expect(srcs()).toContain('/cover?v=3');
+    expect(srcs()).not.toContain('/cover?v=2');
   });
 });

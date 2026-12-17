@@ -44,6 +44,7 @@ import { importRouter } from './routes/import.js';
 import { bookStateRouter } from './routes/book-state.js';
 import { repairedBookGate, repairedManuscriptGate } from './workspace/repaired-book-gate.js';
 import { coverRouter } from './routes/cover.js';
+import { importCoverRouter } from './routes/import-cover.js';
 import { generationRouter } from './routes/generation.js';
 import { chapterSpliceRouter } from './routes/chapter-splice.js';
 import { chapterQaRepairRouter } from './routes/chapter-qa-repair.js';
@@ -298,6 +299,7 @@ app.use('/api/library', seriesMemoryRouter); // fe-40 — GET /api/library/serie
 app.use('/api/books/:bookId', repairedBookGate);
 app.use('/api/manuscripts/:id', repairedManuscriptGate);
 app.use('/api', importRouter); // mounts /import and /books
+app.use('/api/import', importCoverRouter); // mounts /:tempId/cover/{candidates,preview,designed-preview,upload}
 app.use('/api/manuscripts', manuscriptsRouter);
 app.use('/api/manuscripts', analysisRouter); // analysisRouter mounts /:id/analysis
 app.use('/api/books', bookStateRouter); // mounts /:bookId/state (GET/PUT)

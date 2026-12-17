@@ -120,6 +120,8 @@ export const MANIFEST = {
     'server/.env.example',
     'server/src/**',
     'server/dist/**',
+    // #4013 - the cover fonts (Lora) and the CJK download manifest, read at runtime.
+    'server/assets/**',
 
     // Sidecar source + start script + Kokoro installers
     'server/tts-sidecar/**',
@@ -183,6 +185,9 @@ export const MANIFEST = {
     'server/handoff/outbox/**',
     'server/audio/**',
     'server/workspace/**',
+
+    // #4013 - test-only font subsets, under the 'server/src/**' include.
+    'server/src/cover/__fixtures__/fonts/**',
 
     // Dev / repo metadata.
     '.git/**',

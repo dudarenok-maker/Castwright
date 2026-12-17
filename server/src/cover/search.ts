@@ -24,8 +24,14 @@ const SOURCES: { source: CoverSource; search: Adapter }[] = [
   { source: 'google', search: searchGoogle },
 ];
 
-export async function aggregateCovers(title: string, author: string): Promise<CoverCandidate[]> {
+/** `onAllFailed` tells an empty result apart from a search no source answered. */
+export async function aggregateCovers(
+  title: string,
+  author: string,
+  onAllFailed?: () => void,
+): Promise<CoverCandidate[]> {
   const settled = await Promise.allSettled(SOURCES.map((s) => s.search(title, author)));
+  if (settled.every((r) => r.status === 'rejected')) onAllFailed?.();
   const lists = settled.map((r, i) => {
     if (r.status === 'fulfilled') return r.value;
     console.warn(`[cover] ${SOURCES[i].source} search failed: ${(r.reason as Error)?.message}`);

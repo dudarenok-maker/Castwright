@@ -14,6 +14,7 @@
    the already-filtered authors prop. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconPlus,
   IconStar,
@@ -193,23 +194,13 @@ function BookCard({
      field set is editable. */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. The library
-     slice re-hydrates async via onCoverChanged, but a same-URL refetch
-     (`/api/books/:bookId/cover`) is fronted by the browser's HTTP cache —
-     append a busting timestamp so the new bytes paint immediately. Empty
-     string means "the user just removed the cover; ignore book.coverImageUrl
-     until the slice catches up". */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
   /* Plan 40 — local framing override mirrors coverOverride pattern so
      the BookCard repaints framing immediately after a Frame-tab gesture,
      ahead of the library slice rehydrate. */
   const [framingOverride, setFramingOverride] = useState<CoverFraming | null>(null);
   const effectiveFraming = framingOverride ?? book.coverFraming;
-  /* Tracks <img> load failures so we can fall back to the gradient
-     skeleton without leaving a stale broken image rendered on top. */
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
   /* #5968 — gate on the sanitised URL: an unusable one (blob:, javascript:) must
      fall back to the title, not render a src-less <img> that never fires error. */
   const coverSrc = safeImageSrc(effectiveCoverUrl);
@@ -474,18 +465,16 @@ function BookCard({
         />
         <CoverPicker
           open={coverPickerOpen}
-          bookId={book.bookId}
+          target={{ kind: 'book', bookId: book.bookId }}
+          currentCoverSource={book.coverSource ?? null}
           bookTitle={book.title}
           bookAuthor={book.author}
           currentCoverUrl={effectiveCoverUrl ?? undefined}
           currentFraming={effectiveFraming}
           onClose={() => setCoverPickerOpen(false)}
-          onPicked={(newUrl) => {
-            /* Empty string = the user picked "Remove cover". Bust the
-               cache when setting a fresh URL so the browser fetches the
-               new bytes from the same `/api/books/:bookId/cover` path. */
+          onPicked={({ coverImageUrl }) => {
             setCoverLoadFailed(false);
-            setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+            setCoverOverride({ url: coverImageUrl });
             /* Fresh image → drop framing override so the slice's value wins. */
             setFramingOverride(null);
             void onCoverChanged?.();

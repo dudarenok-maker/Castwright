@@ -14,6 +14,7 @@ class LibraryBook {
     required this.series,
     required this.seriesPosition,
     required this.downloadState,
+    this.coverUrl,
   });
   final String bookId;
   final String title;
@@ -23,6 +24,9 @@ class LibraryBook {
   /// Decimal so novellas (e.g. 8.5) sort between whole-numbered entries.
   final double? seriesPosition;
   final BookDownloadState downloadState;
+
+  /// The manifest's cover URL; null in the local (offline) snapshot.
+  final String? coverUrl;
 }
 
 /// Render a series position for display: whole numbers without a decimal
