@@ -199,4 +199,16 @@ describe('RevisionTimelineModal — plan 55', () => {
     );
     expect(screen.getByTestId('revision-timeline-empty')).toBeInTheDocument();
   });
+
+  it('#5997 - adds no banner or contentinfo landmark next to the app shell\'s own', () => {
+    const store = makeStore({});
+    const { baseElement } = render(
+      <Provider store={store}>
+        <RevisionTimelineModal chapterId={1} chapterTitle="Solway Bay" characters={[halloran]} onClose={() => undefined} />
+      </Provider>,
+    );
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByRole('contentinfo')).toBeNull();
+    expect(baseElement.querySelector('header, footer')).toBeNull();
+  });
 });

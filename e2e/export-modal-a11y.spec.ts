@@ -17,6 +17,9 @@ const axePath = createRequire(require.resolve('jest-axe')).resolve('axe-core/axe
  *    landmark next to the app's own (a `<header>`/`<footer>` outside a
  *    sectioning element is exposed as one);
  *  - modal-level: all default rules over the modal itself.
+ *
+ * Plus the same page-level landmark check on the revision-diff view, whose
+ * own `<header>`/`<footer>` were a second banner/contentinfo too.
  */
 
 interface AxeViolation {
@@ -43,7 +46,7 @@ async function runAxe(page: Page, context: object | null, options: object): Prom
   );
 }
 
-async function expectNoViolations(page: Page, state: string): Promise<void> {
+async function expectNoDuplicateLandmarks(page: Page, state: string): Promise<void> {
   const pageLevel = await runAxe(page, null, {
     runOnly: {
       type: 'rule',
@@ -55,6 +58,10 @@ async function expectNoViolations(page: Page, state: string): Promise<void> {
     },
   });
   expect(pageLevel, `page-level axe violations (${state}):\n${pageLevel.join('\n')}`).toEqual([]);
+}
+
+async function expectNoViolations(page: Page, state: string): Promise<void> {
+  await expectNoDuplicateLandmarks(page, state);
 
   // One node is excluded: the job row's timestamp (`text-ink/55` on #fffdfb,
   // 4.22:1) is in src/components/export-queue-row.tsx, which #6023 raises to
@@ -91,5 +98,24 @@ test.describe('listen export — modal accessibility', () => {
     await expect(page.getByTestId('export-cancel')).toBeVisible();
 
     await expectNoViolations(page, 'running');
+  });
+});
+
+test.describe('revision-diff view — landmarks', () => {
+  test('adds no second banner or contentinfo landmark', async ({ page }) => {
+    await page.goto('/');
+    await page
+      .getByText(/Solway Bay/i)
+      .first()
+      .click({ timeout: 10_000 });
+    await page.getByTestId('status-pill').click();
+    await page
+      .getByTestId('status-popover-revisions')
+      .getByRole('button', { name: /\d+ revisions?/i })
+      .click({ timeout: 10_000 });
+    await expect(page.getByTestId('revision-diff-player')).toBeVisible({ timeout: 10_000 });
+    await page.addScriptTag({ path: axePath });
+
+    await expectNoDuplicateLandmarks(page, 'revision-diff');
   });
 });

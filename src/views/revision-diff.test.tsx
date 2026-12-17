@@ -1061,4 +1061,12 @@ describe('RevisionDiffPlayer', () => {
       expect(screen.queryByText('Already in your audiobook')).toBeNull();
     });
   });
+
+  it('#5997 - adds no banner or contentinfo landmark next to the app shell\'s own', () => {
+    const { container } = renderPlayer();
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByRole('contentinfo')).toBeNull();
+    expect(container.querySelector('header, footer')).toBeNull();
+    expect(screen.getByTestId('revision-diff-header')).toBeInTheDocument();
+  });
 });

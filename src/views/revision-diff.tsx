@@ -308,7 +308,7 @@ export function RevisionDiffPlayer({
       data-testid="revision-diff-player"
       data-mode={isPreview ? 'preview' : 'review'}
     >
-      <header className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md border-b border-ink/10">
+      <div data-testid="revision-diff-header" className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md border-b border-ink/10">
         <div className="max-w-[1400px] mx-auto px-6 h-16 flex items-center gap-4">
           <button
             onClick={onClose}
@@ -358,7 +358,7 @@ export function RevisionDiffPlayer({
             <IconClose className="w-4 h-4" />
           </button>
         </div>
-      </header>
+      </div>
 
       <div className="max-w-[1400px] mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8">
         <main>
@@ -546,7 +546,7 @@ export function RevisionDiffPlayer({
         </aside>
       </div>
 
-      <footer className="sticky bottom-0 bg-white border-t border-ink/10">
+      <div data-testid="revision-diff-footer" className="sticky bottom-0 bg-white border-t border-ink/10">
         <div className="max-w-[1400px] mx-auto px-6 py-4 flex items-center gap-3">
           <span className="text-sm">
             {isPreview ? (
@@ -605,7 +605,7 @@ export function RevisionDiffPlayer({
             )}
           </span>
         </div>
-      </footer>
+      </div>
     </div>
   );
 }
