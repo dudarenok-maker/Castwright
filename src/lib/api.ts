@@ -2977,12 +2977,14 @@ async function realRemoveCover(bookId: string): Promise<{ coverImageUrl: string 
   return res.json();
 }
 
-/** A failed designed-cover save; `code` and `script` carry the server's 422 body. */
+/** A failed designed-cover save; `code` and `script` carry the server's 422 body,
+    `serverError` its `error` sentence. */
 export class DesignedCoverError extends Error {
   constructor(
     message: string,
     public code?: string,
     public script?: 'cjk-sc' | 'cjk-jp',
+    public serverError?: string,
   ) {
     super(message);
     this.name = 'DesignedCoverError';
@@ -2995,9 +2997,9 @@ async function realSetDesignedCover(bookId: string): Promise<{ coverImageUrl: st
   });
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
-    let body: { code?: string; script?: 'cjk-sc' | 'cjk-jp' } = {};
+    let body: { code?: string; script?: 'cjk-sc' | 'cjk-jp'; error?: unknown } = {};
     try {
-      body = JSON.parse(text);
+      body = JSON.parse(text) ?? {};
     } catch {
       /* Not JSON; the message below still carries the text. */
     }
@@ -3005,6 +3007,7 @@ async function realSetDesignedCover(bookId: string): Promise<{ coverImageUrl: st
       `Designed cover save failed (${res.status}): ${text}`,
       body.code,
       body.script,
+      typeof body.error === 'string' && body.error ? body.error : undefined,
     );
   }
   return res.json();

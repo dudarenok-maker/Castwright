@@ -276,8 +276,12 @@ export function CoverPicker(props: Props) {
     } catch (e) {
       setSubmitting(null);
       /* Inline, so the candidates stay to pick from. */
-      const { code, script } = e as { code?: string; script?: CoverFontScript };
-      setDesignedError(designedCoverFailureMessage(code, script));
+      const { code, script, serverError } = e as {
+        code?: string;
+        script?: CoverFontScript;
+        serverError?: string;
+      };
+      setDesignedError(designedCoverFailureMessage(code, script, serverError));
     }
   }
 

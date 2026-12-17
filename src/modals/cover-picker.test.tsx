@@ -440,6 +440,36 @@ describe('CoverPicker — Designed tile and Remove (book mode, #4013)', () => {
     expect(screen.getByTestId('cover-candidate-apple:22')).toBeInTheDocument();
   });
 
+  it("shows the server's own sentence when the Designed save fails without a code", async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    const sentence =
+      'Files could not be read or written. Check free disk space and folder permissions.';
+    setDesignedCover.mockRejectedValue(
+      Object.assign(new Error(`Designed cover save failed (500): {"error":"${sentence}"}`), {
+        code: undefined,
+        serverError: sentence,
+      }),
+    );
+    renderPicker();
+    await screen.findByTestId('cover-candidate-apple:22');
+    fireEvent.click(screen.getByTestId('cover-designed'));
+
+    const msg = await screen.findByTestId('designed-error');
+    expect(msg).toHaveTextContent(sentence);
+    expect(msg.textContent).not.toMatch(/Try again|\{/);
+  });
+
+  it('falls back to the generic line when the failure body has no error', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    setDesignedCover.mockRejectedValue(new Error('Designed cover save failed (502): <html>'));
+    renderPicker();
+    await screen.findByTestId('cover-candidate-apple:22');
+    fireEvent.click(screen.getByTestId('cover-designed'));
+
+    const msg = await screen.findByTestId('designed-error');
+    expect(msg).toHaveTextContent("Couldn't save the designed cover. Try again.");
+  });
+
   it('keeps the Designed tile when the search fails', async () => {
     findCoverCandidates.mockRejectedValue(new Error('upstream offline'));
     renderPicker();
