@@ -214,6 +214,8 @@ export interface ImportCandidate {
      title — verify" chip on the confirm screen. Optional because older
      server builds (pre-Bug-B) don't emit it. */
   seriesFromTitle?: boolean;
+  /* #4013 — the EPUB carries its own cover, staged as the `embedded` preview. */
+  hasEmbeddedCover?: boolean;
   sourceText: string;
   wordCount: number;
   byteSize: number;
@@ -247,6 +249,8 @@ export interface ImportCandidate {
 
 export interface ImportResponse {
   tempId: string;
+  /* Answered beside the candidate, not inside it (server/src/routes/import.ts). */
+  hasEmbeddedCover?: boolean;
   candidate: Omit<ImportCandidate, 'tempId'>;
 }
 
@@ -361,9 +365,12 @@ export interface ConfirmBookRequest {
      user pre-excluded from analysis at the confirm stage. The server
      re-derives the same slug from its parsed chapter list and matches. */
   excludedSlugs?: string[];
+  /* #4013 — the cover written with the book. Absent means `auto`. */
+  cover?: components['schemas']['ConfirmCoverChoice'];
 }
 
 export interface ConfirmBookResponse extends UploadResponse {
+  coverImageUrl: string | null;
   bookId: string;
   author: string;
   series: string;
@@ -713,6 +720,8 @@ export interface LibraryBook {
       disk. Undefined when no cover has been fetched/picked — the card
       and Listen header fall back to `coverGradient`. */
   coverImageUrl?: string;
+  /** Where the cover came from; null when the book has none. */
+  coverSource?: components['schemas']['LibraryBook']['coverSource'];
   /** Plan 40 — pan + zoom applied to coverImageUrl at render time.
       Absent → bare object-cover. */
   coverFraming?: components['schemas']['CoverFraming'];

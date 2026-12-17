@@ -368,6 +368,11 @@ jobs:
       - name: Build (frontend + server)
         run: npm run build
 
+      # #4013 - the CJK cover fonts are not shipped; prove the manifest the
+      # release downloads from still matches the real bytes, or block it.
+      - name: Verify the CJK cover-font manifest
+        run: node server/dist/cover/font-install-cli.js --verify-manifest
+
       - name: Download companion APK
         uses: actions/download-artifact@v8
         with:

@@ -101,3 +101,16 @@ test('all five lifecycle scripts exist in the launcher dir', () => {
 test('icon path declared in pinokio.js resolves to a committed asset', () => {
   assert.ok(existsSync(path.join(REPO_ROOT, app.icon)), `pinokio.js icon missing on disk: ${app.icon}`);
 });
+
+test('install and update fetch the cover fonts after the build, best-effort (#4013)', () => {
+  for (const name of ['install', 'update']) {
+    const steps = require(path.join(LAUNCHER_DIR, `${name}.js`)).run.map((s) => s.params);
+    const build = steps.findIndex((p) => p.message === 'npm run build');
+    const fonts = steps.findIndex(
+      (p) => p.message === 'node dist/cover/font-install-cli.js --best-effort',
+    );
+    assert.ok(build >= 0 && fonts > build, `${name}.js: the font step must follow the build`);
+    assert.equal(steps[fonts].path, '../server');
+    assert.equal(steps[fonts].conda.path, '../env');
+  }
+});

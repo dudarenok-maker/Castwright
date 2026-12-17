@@ -179,7 +179,7 @@ function seedBook(title: string, opts: SeedOpts = {}): Seeded {
       castConfirmed: true,
       chapters: [{ id: 1, title: 'Chapter 1', slug: '01-x' }],
       ...(opts.coverImage ? { coverImage: opts.coverImage } : {}),
-      coverGradient: ['#000', '#fff'],
+      coverGradient: ['#000000', '#ffffff'],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }),
@@ -501,13 +501,13 @@ describe('#3711 task 5 -- cover routes', () => {
     expect(readJsonFile<{ coverImage?: { source: string } }>(paths.stateJsonPath(r.newDir)).coverImage?.source).toBe('openlibrary');
   });
 
-  it('DELETE /cover', async () => {
+  it('DELETE /cover (the designed cover takes its place)', async () => {
     const book = seedBook('Single CoverDelete', { coverImage: COVER });
     writeFileSync(paths.coverImagePath(book.bookDir), 'JPEGBYTES');
     const r = await renameBehind(book, stateJsonGate(book.bookDir), () => request(app).delete(api(book, 'cover')), 'Single CoverDelete Renamed');
-    expectLandedInNewFolder(r, book, 204);
-    expect(existsSync(paths.coverImagePath(r.newDir))).toBe(false);
-    expect(readJsonFile<{ coverImage?: unknown }>(paths.stateJsonPath(r.newDir)).coverImage).toBeUndefined();
+    expectLandedInNewFolder(r, book);
+    expect(readFileSync(paths.coverImagePath(r.newDir), 'utf8')).not.toBe('JPEGBYTES');
+    expect(readJsonFile<{ coverImage?: { source: string } }>(paths.stateJsonPath(r.newDir)).coverImage?.source).toBe('designed');
   });
 
   it('POST /cover/upload (two-span: the commit holds book-op)', async () => {

@@ -39,6 +39,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   List<LibraryBook> _books = [];
   List<ShelfBook> _continue = []; // app-14: in-progress, most-recent first
   final Map<String, String> _covers = {}; // bookId -> thumb path
+  final Map<String, String> _coverUrls = {}; // bookId -> last coverUrl loaded
   final Map<String, String> _progress = {}; // bookId -> "done/total"
   final Map<String, double> _totalSec = {}; // bookId -> total duration (s)
   final Map<String, double> _listened = {}; // bookId -> listened fraction (0..1)
@@ -150,14 +151,43 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
     }
   }
 
+  /// Whether [path] is the thumbnail for [url]'s cover version. A URL without
+  /// a `v` (older server) is satisfied by any cached file.
+  bool _isVersion(String? path, String bookId, String url) {
+    final v = int.tryParse(Uri.tryParse(url)?.queryParameters['v'] ?? '');
+    return path != null && (v == null || path.endsWith('/$bookId-$v.jpg'));
+  }
+
   Future<void> _loadCovers(List<LibraryBook> books) async {
     for (final b in books) {
-      if (_covers.containsKey(b.bookId)) continue;
+      final url = b.coverUrl;
+      // Reload only a missing cover or a changed URL. A local snapshot (null
+      // URL) says nothing about the version, so it never replaces a cover.
+      if (_covers.containsKey(b.bookId) &&
+          (url == null || _coverUrls[b.bookId] == url)) {
+        continue;
+      }
+      if (url != null) _coverUrls[b.bookId] = url;
       try {
-        final path = await widget.runtime.thumbnails.ensureThumbnail(b.bookId);
-        if (mounted) setState(() => _covers[b.bookId] = path);
+        final path = await widget.runtime.thumbnails
+            .ensureThumbnail(b.bookId, coverUrl: url);
+        // A newer URL that arrived meanwhile owns the tile.
+        final superseded = url == null
+            ? _covers.containsKey(b.bookId)
+            : _coverUrls[b.bookId] != url;
+        if (mounted && path != null && !superseded) {
+          setState(() => _covers[b.bookId] = path);
+        }
+        // A stale file means the fetch failed: forget the URL so the next
+        // load retries it.
+        if (url != null && !_isVersion(path, b.bookId, url)) {
+          if (_coverUrls[b.bookId] == url) _coverUrls.remove(b.bookId);
+        }
       } catch (_) {
         /* no cover — show a placeholder */
+        if (url != null && _coverUrls[b.bookId] == url) {
+          _coverUrls.remove(b.bookId);
+        }
       }
     }
   }

@@ -26,6 +26,7 @@ import {
   type ChapterAudioFact,
 } from '../workspace/sync-manifest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { coverImageUrlFor } from '../cover/cover-url.js';
 
 export const syncManifestRouter = Router();
 
@@ -138,7 +139,7 @@ syncManifestRouter.get('/sync-manifest', async (req: Request, res: Response) => 
         state,
         coverUrl:
           state.coverImage && existsSync(coverImagePath(bookDir))
-            ? `/api/books/${state.bookId}/cover`
+            ? coverImageUrlFor(state.bookId, state.coverImage)
             : undefined,
         ...(finished ? { finished: true } : {}),
         ...(hidden ? { hidden: true } : {}),
