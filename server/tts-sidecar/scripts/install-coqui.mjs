@@ -283,6 +283,32 @@ export const COQUI_VERIFY_CODE = [
   'print("[install-coqui] clone-path verify ok")',
 ].join('\n');
 
+// Download-only pre-fetch (#6045). `TTS(name)` downloads AND constructs the
+// whole model on CPU, so a load-time failure read as a download failure and
+// failed the install, although the runtime's on-demand load (CoquiEngine
+// ._ensure_loaded) downloads the same weights fine. ModelManager.download_model
+// only fetches the files into the default user-data dir (no TTS_HOME).
+export const COQUI_PREFETCH_CODE = [
+  'from TTS.utils.manage import ModelManager',
+  "ModelManager().download_model('tts_models/multilingual/multi-dataset/xtts_v2')",
+  'print("[install-coqui] prefetch ok")',
+].join('\n');
+
+/**
+ * Lines main() prints for the pre-fetch's exit status. A failed pre-fetch is a
+ * WARN, never a FAIL: Coqui is installed and the weights download on first load.
+ * @param {number | null} status
+ * @returns {string[]}
+ */
+export function prefetchOutcomeLines(status) {
+  if (status === 0) return [];
+  return [
+    'WARN: XTTS v2 weights pre-fetch did not complete.',
+    '      Coqui is installed; its weights (~1.8 GB) will download the first time you load it.',
+    '      You can also re-run this install later; downloads resume.',
+  ];
+}
+
 function main() {
   const python = findVenvPython();
   if (!python) {
@@ -349,17 +375,16 @@ function main() {
   }
 
   step('Pre-fetching XTTS v2 into the default TTS cache (~1.8 GB; expect 2-5 min on a fast link)...');
-  const code =
-    "from TTS.api import TTS; TTS('tts_models/multilingual/multi-dataset/xtts_v2'); " +
-    'print("[install-coqui] prefetch ok")';
-  if (run(python, ['-c', code], env) !== 0) {
-    step('FAIL: XTTS v2 pre-fetch failed. Check network, disk space, and that');
-    step('      coqui-tts imported cleanly. You can retry; downloads resume.');
-    process.exit(1);
-  }
+  const prefetchStatus = run(python, ['-c', COQUI_PREFETCH_CODE], env);
+  const outcome = prefetchOutcomeLines(prefetchStatus);
+  for (const line of outcome) step(line);
 
   step('Done. Coqui XTTS v2 installed.');
-  step('  - XTTS v2 weights are in the default TTS user-data dir.');
+  step(
+    outcome.length === 0
+      ? '  - XTTS v2 weights are in the default TTS user-data dir.'
+      : '  - XTTS v2 weights are NOT downloaded yet; they download on first load.',
+  );
   step('  - Coqui warms on demand via POST /load (or set PRELOAD_COQUI=1 to load on boot).');
 }
 

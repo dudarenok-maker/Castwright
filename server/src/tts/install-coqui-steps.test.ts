@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install helper ships no .d.ts; plain JS.
-import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
+import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE, COQUI_PREFETCH_CODE, prefetchOutcomeLines } from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const CONSTRAINTS = '/tmp/base-constraints.txt';
 
@@ -173,6 +173,37 @@ describe('COQUI_VERIFY_CODE', () => {
     const prefetchAt = src.indexOf('Pre-fetching XTTS v2');
     expect(verifyAt, 'verification step must be invoked').toBeGreaterThan(-1);
     expect(verifyAt, 'must run BEFORE the 1.8 GB prefetch').toBeLessThan(prefetchAt);
+  });
+});
+
+describe('COQUI_PREFETCH_CODE / prefetchOutcomeLines (#6045)', () => {
+  it('downloads through ModelManager and never constructs the model', () => {
+    expect(COQUI_PREFETCH_CODE).toContain('ModelManager');
+    expect(COQUI_PREFETCH_CODE).toContain('download_model');
+    expect(COQUI_PREFETCH_CODE).not.toContain('TTS(');
+    expect(COQUI_PREFETCH_CODE).toContain('[install-coqui] prefetch ok');
+  });
+
+  it('a failed pre-fetch is a WARN that points at the first load, not a FAIL', () => {
+    const lines = prefetchOutcomeLines(1);
+    expect(lines[0]).toMatch(/^WARN:/);
+    expect(lines.join('\n')).toMatch(/first time you load it/);
+    expect(lines.join('\n')).not.toContain('FAIL:');
+  });
+
+  it('a successful pre-fetch prints nothing extra', () => {
+    expect(prefetchOutcomeLines(0)).toEqual([]);
+  });
+
+  it('main() runs the pre-fetch non-fatally (no exit(1) after it)', () => {
+    const src = readFileSync(
+      new URL('../../tts-sidecar/scripts/install-coqui.mjs', import.meta.url),
+      'utf8',
+    );
+    const at = src.indexOf('COQUI_PREFETCH_CODE]');
+    expect(at, 'pre-fetch must be invoked').toBeGreaterThan(-1);
+    const doneAt = src.indexOf("step('Done. Coqui XTTS v2 installed.')");
+    expect(src.slice(at, doneAt)).not.toContain('process.exit');
   });
 });
 
