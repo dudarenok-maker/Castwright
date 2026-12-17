@@ -157,9 +157,10 @@ export function ChangeLogView({
       <div className="flex items-center gap-1 mb-6 flex-wrap">
         {filterButtons.map((f) => {
           const isActive = filter === f.id;
-          /* Mute the pill (lower opacity + no hover lift) when its bucket
+          /* Mark the pill (dashed border + no hover lift) when its bucket
              is empty so the user can see at a glance that clicking it will
-             land on the empty state. Still clickable — disabling buttons
+             land on the empty state. Text stays at /60 for contrast; the
+             cue is the border, not dimming. Still clickable — disabling buttons
              would hide the "0" count and remove the visible confirmation
              that the filter is wired up. */
           const isEmpty = f.count === 0 && !isActive;
@@ -167,12 +168,12 @@ export function ChangeLogView({
             <button
               key={f.id}
               onClick={() => setFilter(f.id)}
-              className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
+              className={`px-4 py-2 rounded-full text-sm font-medium border transition-colors ${
                 isActive
-                  ? 'bg-ink text-canvas'
+                  ? 'border-transparent bg-ink text-canvas'
                   : isEmpty
-                    ? 'text-ink/60 hover:text-ink/60 hover:bg-ink/2'
-                    : 'text-ink/60 hover:text-ink hover:bg-ink/4'
+                    ? 'border-dashed border-ink/30 text-ink/60 hover:border-ink/40'
+                    : 'border-transparent text-ink/60 hover:text-ink hover:bg-ink/4'
               }`}
             >
               {f.label} <span className="tabular-nums">({f.count})</span>
