@@ -1947,7 +1947,7 @@ function SegmentRow({
 
   return (
     <div
-      className={`group relative -mx-4 px-4 py-2 rounded-xl transition-all cursor-pointer ${dimmed ? 'opacity-40' : ''} ${selected ? 'ring-1 ring-peach/40' : 'hover:bg-ink/2'}`}
+      className={`group relative -mx-4 px-4 py-2 rounded-xl transition-all cursor-pointer ${dimmed ? 'text-ink/60' : ''} ${selected ? 'ring-1 ring-peach/40' : 'hover:bg-ink/2'}`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={onSelect}
