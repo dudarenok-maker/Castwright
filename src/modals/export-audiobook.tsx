@@ -19,7 +19,7 @@
    missing-chapter slug list with a "Re-open Generate view" CTA. */
 
 import QRCode from 'qrcode';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IconClose, IconDownload, IconExternal } from '../lib/icons';
 import { ExportQueueRow } from '../components/export-queue-row';
 import { bookExportJobToQueueItem } from '../lib/export-queue-adapter';
@@ -177,6 +177,7 @@ export function ExportAudiobookModal({
      can drop the format/destination toggles and surface tile-specific
      header/body/submit/footer copy from `TILE_HINTS`. */
   const tileHint = tileHintFor(prefill?.appHint);
+  const titleId = useId();
   const [tab, setTab] = useState<TabId>(prefill?.destination ?? initialTab);
   const [format, setFormat] = useState<FormatId>(prefill?.format ?? 'm4b');
   const [captionFileFormat, setCaptionFileFormat] = useState<'srt' | 'vtt'>('srt');
@@ -424,6 +425,9 @@ export function ExportAudiobookModal({
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
           className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden flex flex-col max-h-[calc(100dvh-3rem)]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="export-audiobook-modal"
         >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 shrink-0">
@@ -434,7 +438,7 @@ export function ExportAudiobookModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Export audiobook
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 {tileHint?.headerTitle ?? 'Sideload to your phone or sync folder'}
               </h3>
             </div>
