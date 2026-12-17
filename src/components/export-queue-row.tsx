@@ -63,25 +63,29 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
   /* Buttons are enabled only when the parent wired a handler. The Listen
      rail passes no handlers — its rows are passive history; the modal
      wires onDownload for the active job. */
-  const interactiveClass = 'p-1.5 rounded-full text-ink/60 hover:text-ink hover:bg-ink/4';
-  const disabledClass = 'p-1.5 rounded-full text-ink/30 cursor-not-allowed';
+  const touchClass =
+    'inline-grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0';
+  const interactiveClass = `${touchClass} p-1.5 rounded-full text-ink/60 hover:text-ink hover:bg-ink/4`;
+  const disabledClass = `${touchClass} p-1.5 rounded-full text-ink/30 cursor-not-allowed`;
 
   return (
-    <div className="grid grid-cols-[44px_1fr_120px_120px_140px_120px] items-center gap-4 px-5 py-3.5 text-sm hover:bg-ink/2 transition-colors">
+    <div className="grid grid-cols-[44px_1fr] sm:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start sm:items-center gap-x-4 gap-y-1 sm:gap-4 px-5 py-3.5 text-sm hover:bg-ink/2 transition-colors">
       <span
         className="w-10 h-10 rounded-xl grid place-items-center text-white font-bold text-[10px] tracking-wider"
         style={{ background: formatBadge.color }}
       >
         {formatBadge.label}
       </span>
-      <span className="min-w-0">
+      <span className="min-w-0 col-start-2 sm:col-start-auto">
         <span className="block font-semibold text-ink truncate">{item.filename}</span>
         {item.errorReason ? (
-          <span className="block text-[11px] text-rose-600 truncate mt-0.5">
+          <span className="block text-[11px] text-rose-600 whitespace-normal break-words sm:truncate mt-0.5">
             {item.errorReason}
           </span>
         ) : item.warning ? (
-          <span className="block text-[11px] text-amber-700 truncate mt-0.5">{item.warning}</span>
+          <span className="block text-[11px] text-amber-700 whitespace-normal break-words sm:truncate mt-0.5">
+            {item.warning}
+          </span>
         ) : (
           <span className="block text-[11px] text-ink/55 truncate mt-0.5">{item.destination}</span>
         )}
@@ -96,13 +100,15 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
           </div>
         )}
       </span>
-      <span className="text-xs tabular-nums text-ink/60">{item.size}</span>
-      <span className="text-xs text-ink/55 inline-flex items-center gap-1.5">
+      <span className="text-xs tabular-nums text-ink/60 col-start-2 sm:col-start-auto">
+        {item.size}
+      </span>
+      <span className="text-xs text-ink/55 inline-flex items-center gap-1.5 col-start-2 sm:col-start-auto">
         <IconClock className="w-3 h-3" />
         {item.timestamp}
       </span>
-      <span className="text-xs">{statusUI}</span>
-      <span className="flex items-center justify-end gap-1">
+      <span className="text-xs col-start-2 sm:col-start-auto">{statusUI}</span>
+      <span className="flex flex-wrap items-center justify-start sm:justify-end gap-1 col-start-2 sm:col-start-auto">
         {item.status === 'done' &&
           (item.url ? (
             onCopyLink ? (
