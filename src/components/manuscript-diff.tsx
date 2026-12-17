@@ -241,7 +241,7 @@ function DiffRow({ entry }: { entry: SentenceDiff }) {
         className="grid grid-cols-2 gap-4 text-sm px-3 py-1.5 rounded-lg bg-peach/10"
         data-testid="diff-row-insert"
       >
-        <p className="text-ink/30 italic" aria-hidden="true">—</p>
+        <p className="text-ink/60 italic">—</p>
         <p className="text-ink/90">
           <mark className="bg-peach/40 px-1 rounded">{entry.newText}</mark>
         </p>
@@ -259,7 +259,7 @@ function DiffRow({ entry }: { entry: SentenceDiff }) {
             {entry.oldText}
           </del>
         </p>
-        <p className="text-ink/30 italic" aria-hidden="true">—</p>
+        <p className="text-ink/60 italic">—</p>
       </li>
     );
   }

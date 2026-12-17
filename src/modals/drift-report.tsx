@@ -845,7 +845,7 @@ const ToneBar = memo(function ToneBar({
   highlight?: boolean;
 }) {
   if (typeof value !== 'number') {
-    return <span aria-hidden="true" className="text-ink/40">—</span>;
+    return <span className="text-ink/60">—</span>;
   }
   const pct = Math.max(0, Math.min(100, value));
   return (
@@ -894,7 +894,7 @@ const AttributeList = memo(function AttributeList({
     };
   }, [values, diffAgainst]);
   if (values.length === 0 && (!diffAgainst || diffAgainst.length === 0)) {
-    return <span aria-hidden="true" className="text-ink/40">—</span>;
+    return <span className="text-ink/60">—</span>;
   }
   if (!diff) {
     /* Plain "before" rendering — comma-separated. */

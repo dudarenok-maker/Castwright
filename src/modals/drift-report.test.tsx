@@ -10,7 +10,7 @@
        the changed factor. */
 
 import { describe, expect, it, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { DriftReportModal, type DriftBookGroupView } from './drift-report';
@@ -331,6 +331,34 @@ describe('DriftReportModal — fidelity contract (drift-report-fidelity plan)', 
       'data-changed',
       'false',
     );
+  });
+});
+
+describe('DriftReportModal — "no value" dash is exposed to assistive tech (#5997)', () => {
+  it('keeps the empty-value dash readable in a tone row and an attributes row', () => {
+    render(
+      <DriftReportModal
+        groupsByBook={[
+          group([
+            makeEvent({
+              factor: 'warmth',
+              snapshot: { tone: {}, attributes: [] },
+              current: { tone: { warmth: 42 }, attributes: [] },
+            }),
+          ]),
+        ]}
+        onClose={vi.fn()}
+        onRegenerateChapter={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    for (const rowId of ['drift-compare-row-warmth', 'drift-compare-row-attributes']) {
+      const dash = within(screen.getByTestId(rowId)).getAllByText('—')[0];
+      /* The dash is the cell value "no value", not a separator: it must not
+         be hidden from screen readers and must clear the /60 faded-text floor. */
+      expect(dash.closest('[aria-hidden="true"]')).toBeNull();
+      expect(dash.className).toContain('text-ink/60');
+    }
   });
 });
 
