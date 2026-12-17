@@ -54,7 +54,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(() => {
@@ -123,7 +123,7 @@ function seed(
   seq += 1;
   const title = `Accept Book ${seq}`;
   /* One book at a time: a lookup scans the whole library. */
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   const bookId = paths.makeBookId('Accepter', 'Ser', title);
   const bookDir = join(paths.BOOKS_ROOT, 'Accepter', 'Ser', title);
   const audio = join(bookDir, 'audio');

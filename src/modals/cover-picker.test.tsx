@@ -50,7 +50,12 @@ vi.mock('../lib/api', () => ({
 }));
 
 const TWO_CANDIDATES: CoverCandidate[] = [
-  { id: 'openlibrary:11', source: 'openlibrary', coverUrl: 'https://covers/11-L.jpg', edition: 'Alpha · 2020' },
+  {
+    id: 'openlibrary:11',
+    source: 'openlibrary',
+    coverUrl: 'https://covers/11-L.jpg',
+    edition: 'Alpha · 2020',
+  },
   { id: 'apple:22', source: 'apple', coverUrl: 'https://covers/22-L.jpg', edition: 'Beta · 2021' },
 ];
 
@@ -330,6 +335,26 @@ describe('CoverPicker — Frame tab (plan 40)', () => {
       expect.objectContaining({ zoom: 1.5 }),
     );
     await waitFor(() => expect(onFramingChanged).toHaveBeenCalled());
+  });
+
+  /* #5965/#5968 — a cover URL safeImageSrc rejects (e.g. a blob: URL) is treated
+     like no cover: the Frame tab is disabled and the preview never mounts, so no
+     <img src=""> is rendered (React 19 warns on that). Remove cover stays. */
+  it('disables the Frame tab when the cover URL is not a safe image URL', () => {
+    findCoverCandidates.mockResolvedValue({ candidates: [] });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    renderPicker({
+      currentCoverUrl: 'blob:http://localhost/abc',
+      currentFraming: { offsetX: 0, offsetY: 0, zoom: 1 },
+    });
+
+    expect(screen.getByTestId('tab-frame')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('tab-frame'));
+    expect(screen.queryByTestId('frame-preview')).toBeNull();
+    expect(screen.getByText('Remove cover')).toBeInTheDocument();
+    expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('empty string');
+    errorSpy.mockRestore();
   });
 
   it('Reset framing button restores defaults via the same PATCH path', async () => {

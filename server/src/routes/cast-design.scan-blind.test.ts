@@ -109,8 +109,8 @@ const character = (id: string, name: string) => ({
 });
 
 function writeBook() {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir(), '.audiobook'), { recursive: true });
   writeFileSync(
     join(bookDir(), '.audiobook', 'state.json'),
@@ -178,8 +178,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
   delete process.env.CASTWRIGHT_VRAM_SAMPLE;

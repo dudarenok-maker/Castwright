@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconPlay, IconMore, IconCheck, IconClose } from '../../lib/icons';
 import { formatDuration } from '../../lib/time';
+import { safeImageSrc } from '../../lib/safe-url';
 import type { ContinueItem } from '../../store/continue-listening-slice';
 
 interface Props {
@@ -77,7 +78,8 @@ function ContinueCard({
   const [imgError, setImgError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
-  const showCover = !!cover && !imgError;
+  const src = safeImageSrc(cover);
+  const showCover = !!src && !imgError;
 
   return (
     <div className="group relative flex-shrink-0 w-48 snap-start">
@@ -92,7 +94,7 @@ function ContinueCard({
         <div className="aspect-16/10 relative bg-gradient-to-br from-peach/60 to-magenta/40 overflow-hidden">
           {showCover ? (
             <img
-              src={cover}
+              src={src}
               alt=""
               loading="lazy"
               onError={() => setImgError(true)}

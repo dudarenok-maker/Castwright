@@ -69,7 +69,7 @@ beforeEach(() => {
   );
   writeFileSync(castJsonPath(bookDir), JSON.stringify({ characters: [CASTOR, BRAM] }));
 });
-afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const readSegs = () => JSON.parse(readFileSync(join(bookDir, 'audio', 'ch1.segments.json'), 'utf8'));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -29,11 +29,11 @@ beforeAll(async () => {
   mod = await import('./variant-base-rev.js');
 });
 beforeEach(() => {
-  rmSync(qwenDir(), { recursive: true, force: true });
+  rmSync(qwenDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 });
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

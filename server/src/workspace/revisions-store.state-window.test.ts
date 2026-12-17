@@ -48,7 +48,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   hold.dest = null;
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const entry = (chapterId: number, id: string): StoredRevision => ({

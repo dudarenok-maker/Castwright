@@ -33,17 +33,17 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(async () => {
   for (const id of created) {
-    rmSync(cache.cachePath(id), { recursive: true, force: true });
+    rmSync(cache.cachePath(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   created.clear();
   warn.mockClear();
-  rmSync(join(root, 'books'), { recursive: true, force: true });
+  rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   sweep.__resetDuplicateBookIdRepairsForTest();
 });
 

@@ -52,7 +52,7 @@ describe('hydrateFromDisk — hints file read errors', () => {
       readManuscriptHints.mockResolvedValueOnce(null);
       expect((await getOrHydrateManuscript('m_hints_read'))?.chapterHints.length).toBe(1);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.TEST_BOOK_DIR;
     }
   });
@@ -67,7 +67,7 @@ describe('hydrateFromDisk — hints file read errors', () => {
       const record = await getOrHydrateManuscript('m_hints_read');
       expect(record?.sourceSha256).toBe(sha256Hex(Buffer.from(bytes)));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.TEST_BOOK_DIR;
     }
   });
@@ -82,7 +82,7 @@ describe('hydrateFromDisk — hints file read errors', () => {
       expect((await getOrHydrateManuscript('m_hints_read'))?.chapterHints.length).toBe(1);
       spy.mockRestore();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       delete process.env.TEST_BOOK_DIR;
     }
   });

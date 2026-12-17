@@ -28,8 +28,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(hubCache, { recursive: true, force: true });
-  rmSync(repoRoot, { recursive: true, force: true });
+  rmSync(hubCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   process.env = { ...savedEnv };
 });
 

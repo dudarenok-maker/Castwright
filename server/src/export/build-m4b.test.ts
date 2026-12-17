@@ -320,7 +320,7 @@ describeIfTools('buildM4b', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /* #4236 -- ffprobe's stderr names the input path; the rejection's message must not, and the

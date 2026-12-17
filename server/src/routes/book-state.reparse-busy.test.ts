@@ -71,7 +71,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -294,7 +294,7 @@ describe('#3717 — reparse and replace-manuscript refuse with 409 book_busy whi
          response under a mutated route). */
       const { withCastLock } = await import('../workspace/cast-lock.js');
       await withCastLock(bookDir, async () => undefined);
-      rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+      rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(revisionsPath, { force: true });
     }
   });

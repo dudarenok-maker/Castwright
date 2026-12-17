@@ -118,37 +118,32 @@ const SERIES = 'Standalones';
 const TITLE = 'Fallback Gate Test';
 const MANUSCRIPT_ID = 'm_fallback_gate_test';
 
-let workspaceRoot: string;
 let bookDir: string;
 let app: Express;
 let server: import('node:http').Server;
 let baseUrl: string;
 let bookId: string;
 let queuePath: string;
-let readQueueFile: (path: string) => Promise<import('../workspace/queue-io.js').QueueFile>;
-let writeQueueFile: (
-  path: string,
-  file: import('../workspace/queue-io.js').QueueFile,
-) => Promise<void>;
+
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'fallback-gate-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
+   imports here races the async vi.mock factories above (module-under-test can
+   receive the real binding instead of the mock). Measured latent for this
+   file — 0 failures in 14 runs (#2083's own survey) — not the live
+   ~2-in-5 rate, which belongs to voices.test.ts, a different file already
+   fixed under #2046. */
+const { generationRouter } = await import('./generation.js');
+const { makeBookId, queueJsonPath } = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const { readQueueFile, writeQueueFile } = await import('../workspace/queue-migrate.js');
+const settings = await import('../workspace/user-settings.js');
 
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'fallback-gate-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
-     imports here races the async vi.mock factories above (module-under-test can
-     receive the real binding instead of the mock). Measured latent for this
-     file — 0 failures in 14 runs (#2083's own survey) — not the live
-     ~2-in-5 rate, which belongs to voices.test.ts, a different file already
-     fixed under #2046. */
-  const { generationRouter } = await import('./generation.js');
-  const { makeBookId, queueJsonPath } = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  const migrateModule = await import('../workspace/queue-migrate.js');
-  const settings = await import('../workspace/user-settings.js');
-  readQueueFile = migrateModule.readQueueFile;
-  writeQueueFile = migrateModule.writeQueueFile;
   /* Qwen healthy → the gate is in play (an UNAVAILABLE Qwen takes the separate
      all-cast plan-135 warning path instead, which this suite is not about). */
   settings.setLastKnownQwenInstallState('loaded');
@@ -211,7 +206,7 @@ afterAll(async () => {
      harmless and must not red the suite. */
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await rm(workspaceRoot, { recursive: true, force: true });
+      await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

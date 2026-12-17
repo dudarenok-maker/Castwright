@@ -222,6 +222,11 @@ jobs:
         if: fromJSON(needs.detect.outputs.scopes).step_check_budget_poll || fromJSON(needs.detect.outputs.scopes).shared
         run: npm run check:budget-poll
 
+      # leg: check:rm-retries
+      - name: Recursive-delete retries guardrail
+        if: fromJSON(needs.detect.outputs.scopes).step_check_rm_retries || fromJSON(needs.detect.outputs.scopes).shared
+        run: npm run check:rm-retries
+
       # Folded in from the separate, path-filtered, non-required
       # onbox-register-check.yml workflow (#3138): that job could never become
       # a required status check, so a bad register could merge anyway (#3076,

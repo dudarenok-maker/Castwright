@@ -64,24 +64,24 @@ function tone(seconds: number, amp: number): Buffer {
   return out;
 }
 
-let root: string;
 let app: Express;
 let bookId: string;
 let audioPath: string;
-let generation: typeof import('./generation.js');
-let coordination: typeof import('./chapter-job-coordination.js');
+
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const root = mkdtempSync(join(tmpdir(), 'splice-register-first-'));
+process.env.WORKSPACE_DIR = root;
+const [{ chapterSpliceRouter }, { chapterQaRepairRouter }, paths, mp3] = await Promise.all([
+  import('./chapter-splice.js'),
+  import('./chapter-qa-repair.js'),
+  import('../workspace/paths.js'),
+  import('../tts/mp3.js'),
+]);
+const generation = await import('./generation.js');
+const coordination = await import('./chapter-job-coordination.js');
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), 'splice-register-first-'));
-  process.env.WORKSPACE_DIR = root;
-  const [{ chapterSpliceRouter }, { chapterQaRepairRouter }, paths, mp3] = await Promise.all([
-    import('./chapter-splice.js'),
-    import('./chapter-qa-repair.js'),
-    import('../workspace/paths.js'),
-    import('../tts/mp3.js'),
-  ]);
-  generation = await import('./generation.js');
-  coordination = await import('./chapter-job-coordination.js');
   bookId = paths.makeBookId('Slot Author', 'Standalones', 'Slot Book');
   const bookDir = join(root, 'books', 'Slot Author', 'Standalones', 'Slot Book');
   mkdirSync(join(bookDir, 'audio'), { recursive: true });
@@ -144,7 +144,7 @@ beforeEach(() => {
   vi.mocked(generation.abortInFlightChapterJob).mockClear();
 });
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const events = (body: string) =>

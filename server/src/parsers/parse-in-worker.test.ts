@@ -161,7 +161,7 @@ describe('parseInWorker', () => {
         return { onCleanup: (p) => (pending = p), done: () => pending };
       };
       afterEach(() => {
-        for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+        for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       });
 
       it('a worker crash after writing temp files leaves nothing behind', async () => {

@@ -361,7 +361,7 @@ export function CoverPicker(props: Props) {
   }
 
   const busy = submitting !== null || removing || uploading;
-  const hasCover = !!liveCoverUrl && (target.kind === 'book' || stagedKey !== null);
+  const hasCover = !!safeImageSrc(liveCoverUrl) && (target.kind === 'book' || stagedKey !== null);
 
   return (
     <>

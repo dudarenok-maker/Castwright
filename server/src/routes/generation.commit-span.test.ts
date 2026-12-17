@@ -108,7 +108,6 @@ const TITLE = 'Commit Span Test';
 const MANUSCRIPT_ID = 'm_commit_span_test';
 const SLUG = 'chapter-1';
 
-let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let app: Express;
@@ -116,7 +115,6 @@ let server: import('node:http').Server;
 let baseUrl: string;
 let bookId: string;
 let statePath: string;
-let lock: typeof BookOpLock;
 
 function tone(sec: number): Buffer {
   const n = Math.round(sec * SR);
@@ -140,17 +138,19 @@ function okResult() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'commit-span-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const { generationRouter } = await import('./generation.js');
+const { makeBookId } = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const lock: typeof BookOpLock = await import('../workspace/book-op-lock.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'commit-span-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  const { generationRouter } = await import('./generation.js');
-  const { makeBookId } = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  lock = await import('../workspace/book-op-lock.js');
-
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   audioRoot = join(bookDir, 'audio');
@@ -195,7 +195,7 @@ beforeEach(() => {
     events.push('synth');
     return okResult();
   };
-  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
+  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   writeFileSync(
     statePath,
     JSON.stringify({

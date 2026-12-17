@@ -32,25 +32,24 @@ const SERIES = 'Standalones';
 const TITLE = 'Render Busy Book';
 const OTHER_TITLE = 'Render Busy Other Book';
 
-let workspaceRoot: string;
 let app: Express;
 let bookId: string;
 let otherBookId: string;
-let bookJobs: typeof import('../workspace/book-jobs.js');
-let bookOp: typeof import('../workspace/book-op-lock.js');
-let fileLock: typeof import('../workspace/file-lock.js');
 
-beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-render-busy-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  /* Sequential, not `Promise.all` -- a Promise.all of dynamic imports races (#2083). */
-  const { generationRouter } = await import('./generation.js');
-  const { chapterSpliceRouter } = await import('./chapter-splice.js');
-  const { chapterQaRepairRouter } = await import('./chapter-qa-repair.js');
-  const { makeBookId } = await import('../workspace/paths.js');
-  bookJobs = await import('../workspace/book-jobs.js');
-  bookOp = await import('../workspace/book-op-lock.js');
-  fileLock = await import('../workspace/file-lock.js');
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-render-busy-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+/* Sequential, not `Promise.all` -- a Promise.all of dynamic imports races (#2083). */
+const { generationRouter } = await import('./generation.js');
+const { chapterSpliceRouter } = await import('./chapter-splice.js');
+const { chapterQaRepairRouter } = await import('./chapter-qa-repair.js');
+const { makeBookId } = await import('../workspace/paths.js');
+const bookJobs = await import('../workspace/book-jobs.js');
+const bookOp = await import('../workspace/book-op-lock.js');
+const fileLock = await import('../workspace/file-lock.js');
+
+beforeAll(() => {
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   otherBookId = makeBookId(AUTHOR, SERIES, OTHER_TITLE);
   for (const [id, title] of [
@@ -87,7 +86,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

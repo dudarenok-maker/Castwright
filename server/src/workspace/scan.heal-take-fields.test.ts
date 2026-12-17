@@ -50,7 +50,7 @@ async function heal(segments: unknown, chapter: Ch) {
     };
     return { returned: res.state.chapters[0] as Ch, disk: disk.chapters[0] };
   } finally {
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

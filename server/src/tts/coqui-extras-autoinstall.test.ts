@@ -44,7 +44,7 @@ beforeEach(() => {
   markerDir = mkdtempSync(join(tmpdir(), 'coqui-extras-'));
   markerFile = join(markerDir, '.coqui-extras-check-failed.json');
 });
-afterEach(() => rmSync(markerDir, { recursive: true, force: true }));
+afterEach(() => rmSync(markerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('ensureCoquiTextSplitPackages (#4961)', () => {
   it('installs once when Coqui is installed, the sidecar is down and the packages are missing', async () => {

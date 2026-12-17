@@ -68,7 +68,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });

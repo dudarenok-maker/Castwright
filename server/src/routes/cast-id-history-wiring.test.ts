@@ -98,54 +98,28 @@ function tone(durationSec: number, amp: number): Buffer {
   return buf;
 }
 
-let workspaceRoot: string;
 let app: Express;
-let makeBookId: (author: string, series: string, title: string) => string;
-let audioDirFn: (bookDir: string) => string;
-let encodePcmToAudio: (
-  pcm: Buffer,
-  sr: number,
-  opts: { format: 'mp3'; quality: number },
-) => Promise<Buffer>;
-let saveAnalysisCache: (
-  manuscriptId: string,
-  cache: import('../store/analysis-cache.js').AnalysisCache,
-) => Promise<void>;
-let clearAnalysisCache: (manuscriptId: string) => Promise<void>;
-let retireCharacterId: (
-  bookDir: string,
-  from: string,
-  to: string,
-) => Promise<import('../store/cast-id-history.js').RetireCharacterIdResult>;
-let rejectOrphanedId: (bookDir: string, id: string) => Promise<void>;
-let rejectOrphanedPair: (bookDir: string, from: string, to: string) => Promise<void>;
 
-beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-castid-wiring-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-castid-wiring-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
 
-  /* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
-     imports here races the async vi.mock factories above (module-under-test can
-     receive the real binding instead of the mock). Measured latent for this
-     file — 0 failures in 14 runs (#2083's own survey) — not the live
-     ~2-in-5 rate, which belongs to voices.test.ts, a different file already
-     fixed under #2046. */
-  const { generationRouter } = await import('./generation.js');
-  const { chapterSpliceRouter } = await import('./chapter-splice.js');
-  const { chapterQaRepairRouter } = await import('./chapter-qa-repair.js');
-  const paths = await import('../workspace/paths.js');
-  const mp3 = await import('../tts/mp3.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  const historyModule = await import('../store/cast-id-history.js');
-  makeBookId = paths.makeBookId;
-  audioDirFn = paths.audioDir;
-  encodePcmToAudio = mp3.encodePcmToAudio;
-  saveAnalysisCache = cacheModule.saveAnalysisCache;
-  clearAnalysisCache = cacheModule.clearAnalysisCache;
-  retireCharacterId = historyModule.retireCharacterId;
-  rejectOrphanedId = historyModule.rejectOrphanedId;
-  rejectOrphanedPair = historyModule.rejectOrphanedPair;
+/* #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
+   imports here races the async vi.mock factories above (module-under-test can
+   receive the real binding instead of the mock). Measured latent for this
+   file — 0 failures in 14 runs (#2083's own survey) — not the live
+   ~2-in-5 rate, which belongs to voices.test.ts, a different file already
+   fixed under #2046. */
+const { generationRouter } = await import('./generation.js');
+const { chapterSpliceRouter } = await import('./chapter-splice.js');
+const { chapterQaRepairRouter } = await import('./chapter-qa-repair.js');
+const { makeBookId, audioDir: audioDirFn } = await import('../workspace/paths.js');
+const { encodePcmToAudio } = await import('../tts/mp3.js');
+const { saveAnalysisCache, clearAnalysisCache } = await import('../store/analysis-cache.js');
+const { retireCharacterId, rejectOrphanedId, rejectOrphanedPair } = await import('../store/cast-id-history.js');
 
+beforeAll(() => {
   app = express();
   app.use(express.json());
   app.use('/api/books', generationRouter);
@@ -154,7 +128,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

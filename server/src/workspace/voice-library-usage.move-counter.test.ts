@@ -94,14 +94,14 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   hooks.length = 0;
   listHooks.length = 0;
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookOp.__bookDirIndexForTest().clear();
   bookOp.__duplicateBookIdsForTest().clear();
 });
@@ -216,7 +216,7 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
     const t2 = seed(t.a2, 'S', 'T', 'dup-twin', true, true);
     onRead(t.b(t.a1), 1, async () => {
-      rmSync(t1, { recursive: true, force: true });
+      rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await moveBook('dup-twin', t2, [t.a0, 'S', 'T'])();
     });
 
@@ -243,7 +243,7 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     writeFileSync(`${sp}.bak.${slot}`, readFileSync(sp, 'utf8'));
     break_(sp);
     onRead(t.b(t.a1), 1, async () => {
-      rmSync(t1, { recursive: true, force: true });
+      rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await moveBook('dup-twin', t2, [t.a0, 'S', 'T'])();
     });
 
@@ -320,7 +320,7 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     });
     /* The walk's read of the second author's first series' book: T1 goes, T2 takes its folder. */
     onRead(at(t.a1, s0, 'P'), 1, async () => {
-      rmSync(t1, { recursive: true, force: true });
+      rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await moveBook('dup-twin', moved, [t.a0, 'S', 'T'])();
     });
 
@@ -400,7 +400,7 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
       });
       /* The walk's read of the second author's first series' book: T1 goes, T2 takes its folder. */
       onRead(at(t.a1, s0, 'P'), 1, async () => {
-        rmSync(t1, { recursive: true, force: true });
+        rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         await moveBook('dup-twin', moved, [t.a0, 'S', 'T'])();
       });
 

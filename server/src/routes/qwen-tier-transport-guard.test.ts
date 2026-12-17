@@ -93,15 +93,12 @@ const DESIGN_SERIES = 'Guard Series';
 const DESIGN_TITLE = 'Guard Design Book';
 const QWEN_KEY = 'qwen3-tts-0.6b';
 
-let workspaceRoot: string;
-let audioDir: string;
 let app: Express;
 let server: import('node:http').Server;
 let baseUrl: string;
 let genBookId: string;
 let designBookId: string;
 let designBookDir: string;
-let designQwenVoiceForCharacter: typeof import('./qwen-voice.js').designQwenVoiceForCharacter;
 const LIB_VOICE_UUID = 'guard-lib-voice';
 
 function writeBook(dir: string, id: string, title: string, series: string, characters: object[]) {
@@ -131,23 +128,27 @@ function writeBook(dir: string, id: string, title: string, series: string, chara
   writeFileSync(join(dir, '.audiobook', 'cast.json'), JSON.stringify({ characters }));
 }
 
-beforeAll(async () => {
-  process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'qwen-tier-guard-'));
-  audioDir = mkdtempSync(join(tmpdir(), 'qwen-tier-guard-audio-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.VOICE_SAMPLE_AUDIO_DIR = audioDir;
-  process.env.GEN_WORKERS = '1';
+/* #5989 — the env and the heavy module graph load at FILE level, not in beforeAll: importing the real
+   generation router pulls ~6 s of transforms (book-state alone is ~3 s) that grow ~5x under CPU load,
+   which is what blew beforeAll's 30 s hook budget. Collection has no hook timeout, and the env is
+   still set before any of these modules loads. Sequential awaits, not Promise.all: a Promise.all of
+   dynamic imports races the async vi.mock factories above (#2083). */
+process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'qwen-tier-guard-'));
+const audioDir = mkdtempSync(join(tmpdir(), 'qwen-tier-guard-audio-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.VOICE_SAMPLE_AUDIO_DIR = audioDir;
+process.env.GEN_WORKERS = '1';
 
-  /* Sequential awaits, not Promise.all: a Promise.all of dynamic imports races the async vi.mock
-     factories above (#2083). */
-  const { generationRouter } = await import('./generation.js');
-  ({ designQwenVoiceForCharacter } = await import('./qwen-voice.js'));
-  const { voiceLibraryRouter } = await import('./voice-library.js');
-  const voiceLib = await import('../workspace/voice-library.js');
-  const { makeBookId } = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  const settings = await import('../workspace/user-settings.js');
+const { generationRouter } = await import('./generation.js');
+const { designQwenVoiceForCharacter } = await import('./qwen-voice.js');
+const { voiceLibraryRouter } = await import('./voice-library.js');
+const voiceLib = await import('../workspace/voice-library.js');
+const { makeBookId } = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const settings = await import('../workspace/user-settings.js');
+
+beforeAll(async () => {
   /* Qwen healthy: an unavailable Qwen takes the separate plan-135 path, which this suite is not about. */
   settings.setLastKnownQwenInstallState('loaded');
 
@@ -206,9 +207,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  /* Guarded: a failed beforeAll leaves `server` unset, and a TypeError here would add a misleading "reading 'close'" error beside its real one. */
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  /* Retried: on Windows a lingering handle (a generation job's last write, AV/indexer) makes the
+     recursive remove fail ENOTEMPTY at file teardown (#5973). */
+  const rmOpts = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+  rmSync(workspaceRoot, rmOpts);
+  rmSync(audioDir, rmOpts);
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
   delete process.env.CASTWRIGHT_VRAM_SAMPLE;

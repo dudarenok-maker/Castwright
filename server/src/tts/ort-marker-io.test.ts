@@ -9,7 +9,7 @@ import {
 
 const tmpDirs: string[] = [];
 afterEach(() => {
-  for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
+  for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   tmpDirs.length = 0;
 });
 function sp() {

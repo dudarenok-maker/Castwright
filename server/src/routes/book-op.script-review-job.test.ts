@@ -72,7 +72,7 @@ const newDir = () => join(workspaceRoot, 'books', AUTHOR, SERIES, NEW_BOOK);
 
 function writeBook(opts: { sentences?: unknown[] | null; manuscriptId?: string | null } = {}): void {
   const dir = bookDir();
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   const msId = opts.manuscriptId === null ? undefined : (opts.manuscriptId ?? manuscriptId);
   writeFileSync(
@@ -138,11 +138,11 @@ beforeEach(() => {
   runReview.mockResolvedValue({ ops: [] });
   warmOllamaModelMock.mockReset();
   warmOllamaModelMock.mockResolvedValue({ ok: true });
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

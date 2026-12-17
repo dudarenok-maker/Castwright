@@ -56,6 +56,23 @@ describe('ContinueListeningRail', () => {
     expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['blob:http://localhost/abc', 'javascript:alert(1)'])(
+    'treats an unsafe cover URL (%s) as no cover: no <img>, fallback rings',
+    (unsafe) => {
+      const { container } = render(
+        <ContinueListeningRail
+          items={[item()]}
+          covers={{ b1: unsafe }}
+          onOpen={noop}
+          onFinish={noop}
+          onHide={noop}
+        />,
+      );
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.querySelector('svg circle')).not.toBeNull();
+    },
+  );
+
   it('renders the section heading when items are present', () => {
     render(<ContinueListeningRail items={[item()]} onOpen={noop} onFinish={noop} onHide={noop} />);
     expect(screen.getByText(/continue listening/i)).toBeInTheDocument();

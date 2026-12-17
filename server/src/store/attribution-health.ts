@@ -77,6 +77,19 @@ export interface AttributionMeasurement {
     unattributedSpeech: number;
     orphanSpoken: number;
   }>;
+
+  /** #5982 — present only when the caller set `collectNarratorSpoken`: one
+      entry per span counted in `narratorIdSpoken`, in source order. */
+  narratorSpoken?: NarratorSpokenEntry[];
+}
+
+export interface NarratorSpokenEntry {
+  chapterId: number;
+  sentenceIds: number[]; // ids of every sentence aligned to the span, in order
+  origin: 'model' | 'demoted' | 'unknown'; // same rule as the modelNarrator/demotedNarrator/unknownOriginNarrator split
+  priorCharacterId?: string; // the representative sentence's, when demoted
+  spanText: string; // body.slice(span.start, span.end)
+  paragraphText: string; // body.slice(para.start, para.end)
 }
 
 export interface CastRecordLike {
@@ -105,6 +118,9 @@ export interface AttributionMeasurementInput {
       NEVER inferred per-sentence. True iff the cache was produced by
       D18-aware code. */
   cacheHasOriginField: boolean;
+  /** #5982 — opt-in: also list every narrator-read spoken span in
+      `narratorSpoken`. Absent or false leaves the result unchanged. */
+  collectNarratorSpoken?: boolean;
 }
 
 const NARRATOR_IDS = new Set(NARRATOR_CHARACTER_IDS);
@@ -161,6 +177,7 @@ export function computeAttributionMeasurement(
 
   const result = emptyMeasurement(input.language, input.languageSource, castCount);
   const orphanIds = new Set<string>();
+  if (input.collectNarratorSpoken) result.narratorSpoken = [];
 
   const chapterIds = Object.keys(input.bodies)
     .map(Number)
@@ -268,13 +285,28 @@ export function computeAttributionMeasurement(
           // #1984 D18 — split by origin. The representative sentence carries
           // priorCharacterId when a post-stage-2 step overwrote it.
           const originSentence = alignedForSpan[0].sentence;
-          if (originSentence.priorCharacterId !== undefined) {
+          const origin =
+            originSentence.priorCharacterId !== undefined
+              ? 'demoted'
+              : input.cacheHasOriginField
+                ? 'model'
+                : 'unknown';
+          if (origin === 'demoted') {
             result.demotedNarrator += 1;
-          } else if (input.cacheHasOriginField) {
+          } else if (origin === 'model') {
             result.modelNarrator += 1;
           } else {
             result.unknownOriginNarrator += 1;
           }
+
+          result.narratorSpoken?.push({
+            chapterId,
+            sentenceIds: alignedForSpan.map((as) => as.sentence.id),
+            origin,
+            ...(origin === 'demoted' && { priorCharacterId: originSentence.priorCharacterId }),
+            spanText: text,
+            paragraphText: paraText,
+          });
         }
       }
     }

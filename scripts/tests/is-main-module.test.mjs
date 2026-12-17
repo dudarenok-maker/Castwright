@@ -125,7 +125,7 @@ function probeLinkSupport() {
   } catch (err) {
     return `cannot create a ${IS_WIN ? 'junction' : 'directory symlink'} on this filesystem (the #2291 realpath-mismatch guard is untested on this run, not confirmed passing): ${err.message}`;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -165,8 +165,8 @@ test('probe.mjs invoked through a symlink/junction still resolves DIRECT (#2291)
     assert.match(r.stdout, /^DIRECT/, `expected DIRECT through the link; got: ${JSON.stringify(r.stdout)}`);
   } finally {
     removeLink(linkDir);
-    rmSync(linkContainer, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
+    rmSync(linkContainer, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -189,8 +189,8 @@ test('probe.mjs invoked through a symlink/junction with --preserve-symlinks-main
     assert.match(r.stdout, /^DIRECT/, `expected DIRECT through the link; got: ${JSON.stringify(r.stdout)}`);
   } finally {
     removeLink(linkDir);
-    rmSync(linkContainer, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
+    rmSync(linkContainer, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -204,6 +204,6 @@ test('probe.mjs invoked with an unrelated script as argv[1] resolves NOT-DIRECT 
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
     assert.match(r.stdout, /^NOT-DIRECT/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

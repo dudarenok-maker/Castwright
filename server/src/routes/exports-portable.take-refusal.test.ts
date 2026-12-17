@@ -83,7 +83,7 @@ afterEach(() => {
   fault.replay = null;
 });
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function overwriteRefused(error: () => Error) {

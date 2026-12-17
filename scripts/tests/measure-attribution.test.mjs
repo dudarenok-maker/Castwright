@@ -7,6 +7,9 @@ import {
   worstChapter,
   formatShare,
   formatStateCell,
+  rowsMissingNarratorSpoken,
+  wantsNarratorSpoken,
+  measureBooks,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -130,4 +133,116 @@ test('formatStateCell: the four non-blank-row states are each visibly distinct',
     assert.notEqual(cell.trim(), '', 'no cell may render blank');
   }
   assert.equal(healthy, 'ok'); // the one case allowed to render as the bare word
+});
+
+/* #5982 — the opt-in narrator-read listing. */
+const DEFAULT_ROW_KEYS = [
+  'title',
+  'language',
+  'languageSource',
+  'spokenTotal',
+  'tagTotal',
+  'narratorIdSpoken',
+  'share',
+  'modelNarrator',
+  'demotedNarrator',
+  'unknownOriginNarrator',
+  'unattributedSpeech',
+  'splitSpeech',
+  'orphanSpoken',
+  'tagNarratorSpan',
+  'dashOnlySpoken',
+  'castCount',
+  'state',
+  'reason',
+  'chapters',
+];
+
+test('buildRow without narratorSpoken keeps exactly the default report keys', () => {
+  const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement: fakeMeasurement() }, 0.3);
+  assert.deepEqual(Object.keys(row), DEFAULT_ROW_KEYS);
+});
+
+test('rowsMissingNarratorSpoken: flags measured rows without the listing, ignores unmeasured ones', () => {
+  const measured = (label, extra) =>
+    buildRow(label, { state: 'ok', reason: 'healthy', measurement: fakeMeasurement(extra) }, 0.3);
+  const unmeasured = buildRow('U', { state: 'unmeasurable', reason: 'unsupported language', measurement: null }, null);
+  const rows = [measured('has', { narratorSpoken: [] }), measured('stale'), unmeasured];
+  assert.deepEqual(
+    rowsMissingNarratorSpoken(rows).map((r) => r.title),
+    ['stale'],
+  );
+  assert.deepEqual(rowsMissingNarratorSpoken([rows[0], unmeasured]), []);
+});
+
+test('buildRow carries narratorSpoken through unchanged when the measurement has it', () => {
+  const narratorSpoken = [
+    { chapterId: 7, sentenceIds: [1, 2], origin: 'model', spanText: 's', paragraphText: 'p' },
+  ];
+  const measurement = fakeMeasurement({ narratorSpoken });
+  const row = buildRow('T', { state: 'ok', reason: 'healthy', measurement }, 0.3);
+  assert.equal(row.narratorSpoken, narratorSpoken);
+});
+
+test('wantsNarratorSpoken: only LIST_NARRATOR_SPOKEN=1 turns the listing on', () => {
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '1' }), true);
+  assert.equal(wantsNarratorSpoken({}), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '0' }), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: 'true' }), false);
+  assert.equal(wantsNarratorSpoken({ LIST_NARRATOR_SPOKEN: '' }), false);
+});
+
+// measureBooks: main()'s per-book loop with the server modules injected, so
+// the LIST_NARRATOR_SPOKEN hand-off is testable without a server/dist build.
+function fakeServer({ withSpoken = true, failFor = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    resolveAttributionState: async (bookDir, options) => {
+      calls.push({ bookDir, options });
+      if (bookDir === failFor) throw new Error('disk gone');
+      const measurement = fakeMeasurement(
+        withSpoken && options?.collectNarratorSpoken ? { narratorSpoken: [] } : {},
+      );
+      return { state: 'ok', reason: 'healthy', measurement };
+    },
+    attributionShare: () => 0.3,
+  };
+}
+const BOOKS = [
+  { bookDir: '/w/books/a/s/one', label: 'a / s / one' },
+  { bookDir: '/w/books/a/s/two', label: 'a / s / two' },
+];
+
+test('measureBooks: LIST_NARRATOR_SPOKEN=1 passes { collectNarratorSpoken: true } and rows carry narratorSpoken', async () => {
+  const fake = fakeServer();
+  const rows = await measureBooks(BOOKS, fake, { LIST_NARRATOR_SPOKEN: '1' });
+  assert.deepEqual(fake.calls.map((c) => c.options), [{ collectNarratorSpoken: true }, { collectNarratorSpoken: true }]);
+  assert.deepEqual(rows.map((r) => r.narratorSpoken), [[], []]);
+  assert.deepEqual(rows.map((r) => r.title), ['a / s / one', 'a / s / two']);
+});
+
+test('measureBooks: without the flag no options are passed and rows lack narratorSpoken', async () => {
+  const fake = fakeServer();
+  const rows = await measureBooks(BOOKS, fake, {});
+  assert.deepEqual(fake.calls.map((c) => c.options), [undefined, undefined]);
+  assert.equal(rows.every((r) => !('narratorSpoken' in r)), true);
+});
+
+test('measureBooks: under the flag, a measured row without narratorSpoken throws the rebuild message', async () => {
+  const fake = fakeServer({ withSpoken: false });
+  await assert.rejects(
+    measureBooks(BOOKS, fake, { LIST_NARRATOR_SPOKEN: '1' }),
+    /LIST_NARRATOR_SPOKEN=1 was set but 2 measured book\(s\) came back without narratorSpoken: server\/dist predates the option\. Run "cd server && npm run build"/,
+  );
+});
+
+test('measureBooks: a book that throws becomes an unmeasurable row and the run continues', async () => {
+  const fake = fakeServer({ failFor: '/w/books/a/s/one' });
+  const rows = await measureBooks(BOOKS, fake, {});
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].state, 'unmeasurable');
+  assert.equal(rows[0].reason, 'error: disk gone');
+  assert.equal(rows[0].share, null);
+  assert.equal(rows[1].state, 'ok');
 });

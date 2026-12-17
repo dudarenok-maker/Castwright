@@ -29,7 +29,7 @@ afterEach(() => {
   statFault.code = null;
 });
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const recordPath = (u: string) => join(workspaceRoot, 'voices', 'separated', u);

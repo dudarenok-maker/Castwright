@@ -46,12 +46,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 beforeEach(async () => {
-  await rm(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  await rm(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(tornDir, '.audiobook'), { recursive: true });
   writeFileSync(join(tornDir, 'manuscript.txt'), 'x');
   writeFileSync(join(tornDir, '.audiobook', 'state.json'), '{ torn');

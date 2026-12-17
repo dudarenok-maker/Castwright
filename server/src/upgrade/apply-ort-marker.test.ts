@@ -24,7 +24,7 @@ const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 const rels: string[] = [];
 
 afterEach(() => {
-  for (const r of rels.splice(0)) rmSync(r, { recursive: true, force: true });
+  for (const r of rels.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIGINAL_ACCELERATOR === undefined) delete process.env.ACCELERATOR;
   else process.env.ACCELERATOR = ORIGINAL_ACCELERATOR;
 });

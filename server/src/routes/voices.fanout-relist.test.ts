@@ -83,13 +83,13 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   hooks.length = 0;
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookOp.__bookDirIndexForTest().clear();
   bookOp.__duplicateBookIdsForTest().clear();
 });
@@ -241,7 +241,7 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
     /* T1 is written first; on the second author's book the first twin disappears and the
        other twin moves into its slot, so a resolve would have hidden the moved twin. */
     onReadOf(at(a1, 'S', 'P'), 1, async () => {
-      rmSync(t1, { recursive: true, force: true });
+      rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await moveBook(id, t2, [a0, 'S', 'T'])();
     });
 
@@ -270,7 +270,7 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
     writeFileSync(`${sp}.bak.${slot}`, readFileSync(sp, 'utf8'));
     break_(sp);
     onReadOf(at(a1, 'S', 'P'), 1, async () => {
-      rmSync(t1, { recursive: true, force: true });
+      rmSync(t1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await moveBook(id, t2, [a0, 'S', 'T'])();
     });
 

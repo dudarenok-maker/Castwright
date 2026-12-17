@@ -85,7 +85,7 @@ test('main --apply writes Castwright where narratorCredit is missing', async () 
     const written = JSON.parse(readFileSync(join(audiobookDir, 'state.json'), 'utf8'));
     assert.equal(written.narratorCredit, 'Castwright');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -104,7 +104,7 @@ test('main --apply skips books with an explicit credit', async () => {
     const written = JSON.parse(readFileSync(join(audiobookDir, 'state.json'), 'utf8'));
     assert.equal(written.narratorCredit, 'Jane Narrator', 'explicit credit must NOT be overwritten');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -124,6 +124,6 @@ test('main dry-run does NOT modify state.json', async () => {
     const written = JSON.parse(readFileSync(join(audiobookDir, 'state.json'), 'utf8'));
     assert.equal(written.narratorCredit, null, 'dry-run must not touch state.json');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

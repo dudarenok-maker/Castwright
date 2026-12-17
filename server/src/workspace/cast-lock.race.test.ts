@@ -55,7 +55,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** One handler-shaped RMW: read the whole cast, mutate one character, write it
@@ -181,7 +181,7 @@ describe('#1981 — cross-module race: two DIFFERENT sites racing the same book'
   });
 
   afterAll(async () => {
-    if (crossWorkspaceRoot) await rm(crossWorkspaceRoot, { recursive: true, force: true });
+    if (crossWorkspaceRoot) await rm(crossWorkspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.WORKSPACE_DIR;
     vi.resetModules();
   });

@@ -28,7 +28,7 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (originalUserSettingsFile === undefined) delete process.env.USER_SETTINGS_FILE;
     else process.env.USER_SETTINGS_FILE = originalUserSettingsFile;
     if (originalWorkspaceDir === undefined) delete process.env.WORKSPACE_DIR;

@@ -125,7 +125,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   removeManuscript?.(MANUSCRIPT_ID);
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

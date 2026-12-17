@@ -12,7 +12,46 @@
  * Real ffmpeg, real commit protocol; the faults below are pass-through unless a
  * test arms them. */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it as vitestIt, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+
+/* #5988: real-ffmpeg cases; under 20 busy-loop processes on a 16-CPU box (2026-12-16) this file and its sibling
+   had 8 of 79 cases time out at the 15 s default (an idle box runs each in about 1 s). Same raise as
+   chapter-splice.test.ts. */
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/* #5988: vitest keeps running a timed-out case's body into its retry, and every case here shares ONE book, so a
+   late seed / render / splice from the timed-out attempt would land on the retry's freshly reset chapter. The
+   afterEach waits for the case bodies themselves (bounded), so the retry's beforeEach reset runs on a quiet book. */
+const caseBodies = new Set<Promise<unknown>>();
+function trackBody<A extends unknown[]>(fn: (...args: A) => unknown) {
+  return (...args: A): Promise<void> => {
+    const p = Promise.resolve(fn(...args)).then(() => undefined);
+    caseBodies.add(p);
+    const done = () => void caseBodies.delete(p);
+    p.then(done, done);
+    return p;
+  };
+}
+const it = Object.assign((name: string, fn: () => unknown) => vitestIt(name, trackBody(fn)), {
+  each: (cases: readonly string[]) => (name: string, fn: (c: string) => unknown) =>
+    vitestIt.each(cases)(name, trackBody(fn)),
+});
+async function settleBodies(maxMs = 20_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<'expired'>((resolve) => {
+    timer = setTimeout(() => resolve('expired'), maxMs);
+  });
+  try {
+    const r = await Promise.race([Promise.allSettled([...caseBodies]).then(() => 'drained' as const), expired]);
+    if (r === 'expired') {
+      const stuck = caseBodies.size;
+      caseBodies.clear();
+      throw new Error(`settleBodies(): ${stuck} case body(ies) still running after ${maxMs} ms; dropped so later cases are not blocked`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
 import {
   existsSync,
   mkdirSync,
@@ -25,7 +64,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
-import request from 'supertest';
+import { settleTogether, trackInflight } from '../test-utils/inflight-requests.js';
 import type * as ChapterTake from '../workspace/chapter-take.js';
 import type * as BookOpLock from '../workspace/book-op-lock.js';
 
@@ -189,19 +228,15 @@ vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => ({
   }),
 }));
 
-let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let statePath: string;
 let app: Express;
+let inflight: ReturnType<typeof trackInflight>;
+/** supertest's request(), tracked from the moment it is sent (see inflight-requests.ts). */
+const request = (target: Express) => inflight.request(target);
 let bookId: string;
 let mp3Bytes: Buffer;
-let take: typeof ChapterTake;
-let lock: typeof BookOpLock;
-let generation: typeof import('./generation.js');
-let coordination: typeof import('./chapter-job-coordination.js');
-let fileLock: typeof import('../workspace/file-lock.js');
-let verdictsIo: typeof import('../audio/render-integrity/verdicts-io.js');
 
 function tone(durationSec: number, amp: number): Buffer {
   const n = Math.round(durationSec * SR);
@@ -227,21 +262,23 @@ const segmentsFile = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'splice-take-commit-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const { chapterSpliceRouter } = await import('./chapter-splice.js');
+const generation = await import('./generation.js');
+const coordination = await import('./chapter-job-coordination.js');
+const paths = await import('../workspace/paths.js');
+const mp3 = await import('../tts/mp3.js');
+const take: typeof ChapterTake = await import('../workspace/chapter-take.js');
+const lock: typeof BookOpLock = await import('../workspace/book-op-lock.js');
+const fileLock = await import('../workspace/file-lock.js');
+const verdictsIo = await import('../audio/render-integrity/verdicts-io.js');
+
 beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'splice-take-commit-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  const { chapterSpliceRouter } = await import('./chapter-splice.js');
-  generation = await import('./generation.js');
-  coordination = await import('./chapter-job-coordination.js');
-  const paths = await import('../workspace/paths.js');
-  const mp3 = await import('../tts/mp3.js');
-  take = await import('../workspace/chapter-take.js');
-  lock = await import('../workspace/book-op-lock.js');
-  fileLock = await import('../workspace/file-lock.js');
-  verdictsIo = await import('../audio/render-integrity/verdicts-io.js');
-
   bookId = paths.makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   audioRoot = join(bookDir, 'audio');
@@ -264,6 +301,7 @@ beforeAll(async () => {
   });
 
   app = express();
+  inflight = trackInflight(app);
   app.use(express.json());
   app.use('/api/books', chapterSpliceRouter);
 }, 120_000); // a cold import of the route graph on a loaded box
@@ -296,7 +334,7 @@ beforeEach(() => {
         .catch(() => false),
     } satisfies ScoringRequest);
   };
-  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
+  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(bookDir, '.audiobook', 'revisions.json'), { force: true });
   writeFileSync(
     statePath,
@@ -322,8 +360,13 @@ beforeEach(() => {
   generation.__setCommitRetrySleepForTests(async () => {});
 });
 
-afterEach(() => {
-  generation.__setCommitRetrySleepForTests(null);
+/* #5988: wait for a timed-out case's splice before the next beforeEach deletes the files it writes. */
+afterEach(async () => {
+  try {
+    await settleTogether(inflight.settle(), settleBodies());
+  } finally {
+    generation.__setCommitRetrySleepForTests(null);
+  }
 });
 
 type Frame = Record<string, unknown>;

@@ -284,7 +284,7 @@ describe('runMainAnalyzerJob — the recording boundary refuses a retirement nam
     } finally {
       removeManuscript(manuscriptId);
       await clearAnalysisCache(manuscriptId);
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
       else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
     }

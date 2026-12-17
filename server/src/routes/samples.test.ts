@@ -25,7 +25,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -139,7 +139,7 @@ describe('samples router', () => {
     };
     const seed = async () => {
       const { statePath, castPath } = paths();
-      rmSync(statePath, { recursive: true, force: true });
+      rmSync(statePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       for (const n of [1, 2, 3]) rmSync(`${statePath}.bak.${n}`, { force: true });
       const first = await request(app).post(`/api/samples/${SLUG}/load`);
       expect(first.status).toBe(200);
@@ -173,7 +173,7 @@ describe('samples router', () => {
         expect(JSON.parse(readFileSync(castPath, 'utf8')).userEdited).toBe('keep me');
       } finally {
         errSpy.mockRestore();
-        rmSync(statePath, { recursive: true, force: true });
+        rmSync(statePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
   });
@@ -217,7 +217,7 @@ describe('samples router — no-language bundle normalisation', () => {
   });
 
   afterAll(() => {
-    if (ws) rmSync(ws, { recursive: true, force: true });
+    if (ws) rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.WORKSPACE_DIR;
     if (resetSamples) resetSamples();
   });
@@ -251,7 +251,7 @@ describe('samples router — load waits on the state lock (#3625)', () => {
   });
 
   afterAll(() => {
-    if (ws) rmSync(ws, { recursive: true, force: true });
+    if (ws) rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.WORKSPACE_DIR;
     if (resetSamples) resetSamples();
   });

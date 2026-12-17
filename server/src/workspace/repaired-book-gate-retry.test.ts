@@ -33,14 +33,14 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
 afterEach(() => {
   vi.useRealTimers();
   gate.__clearRepairedBookGateMemoryForTest();
-  rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true });
+  rmSync(paths.repairedBookGateJsonPath(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(paths.queueJsonPath(), { force: true });
 });
 
@@ -48,11 +48,11 @@ afterEach(() => {
 async function unreadableThenRestored(...ids: string[]): Promise<void> {
   const file = paths.repairedBookGateJsonPath();
   gate.__clearRepairedBookGateMemoryForTest();
-  rmSync(file, { recursive: true, force: true });
+  rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(file, { recursive: true });
   await gate.loadRepairedBookGate();
   expect(gate.gatedBookIds()).toEqual([]);
-  rmSync(file, { recursive: true, force: true });
+  rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeFileSync(
     file,
     JSON.stringify({ version: 2, epoch: 'ep-file', entries: ids.map((bookId) => ({ bookId, repairedAt: new Date().toISOString() })), manuscripts: [] }),
@@ -133,14 +133,14 @@ describe('a retry that fails does not end the retrying (#4029 pass 2)', () => {
   it('a retry that still cannot read leaves the NEXT retry able to read the restored file', async () => {
     const file = paths.repairedBookGateJsonPath();
     gate.__clearRepairedBookGateMemoryForTest();
-    rmSync(file, { recursive: true, force: true });
+    rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(file, { recursive: true });
     await gate.loadRepairedBookGate();
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 10_000);
     // The retry fails (still a directory): the write passes, the gate stays unreadable.
     expect((await request(app).post('/api/books/kept/x')).status).toBe(200);
-    rmSync(file, { recursive: true, force: true });
+    rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     writeFileSync(
       file,
       JSON.stringify({ version: 2, epoch: 'ep-file', entries: [{ bookId: 'kept', repairedAt: new Date().toISOString() }], manuscripts: [] }),

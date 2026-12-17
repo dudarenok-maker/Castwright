@@ -201,6 +201,9 @@ function BookCard({
   const effectiveFraming = framingOverride ?? book.coverFraming;
   const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
     useCoverOverride(book.coverImageUrl ?? null);
+  /* #5968 — gate on the sanitised URL: an unusable one (blob:, javascript:) must
+     fall back to the title, not render a src-less <img> that never fires error. */
+  const coverSrc = safeImageSrc(effectiveCoverUrl);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -222,10 +225,10 @@ function BookCard({
           <circle cx="60" cy="100" r="60" fill="none" stroke="white" strokeWidth="0.5" />
           <circle cx="60" cy="100" r="40" fill="none" stroke="white" strokeWidth="0.5" />
         </svg>
-        {effectiveCoverUrl && !coverLoadFailed && (
+        {coverSrc && !coverLoadFailed && (
           <img
             data-testid={`book-cover-${book.bookId}`}
-            src={safeImageSrc(effectiveCoverUrl)}
+            src={coverSrc}
             alt=""
             className="absolute inset-0 w-full h-full object-cover"
             style={computeCoverStyle(effectiveFraming)}
@@ -238,7 +241,7 @@ function BookCard({
           </p>
           {book.pinned && <IconStar className="w-3.5 h-3.5 text-white/80" />}
         </div>
-        {!effectiveCoverUrl || coverLoadFailed ? (
+        {!coverSrc || coverLoadFailed ? (
           <div className="absolute bottom-5 left-5 right-5">
             <h3 className="font-serif text-2xl font-bold text-white leading-tight">{book.title}</h3>
             <p className="text-[10px] text-white/70 mt-1">{seriesLine}</p>

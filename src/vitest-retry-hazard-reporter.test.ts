@@ -20,7 +20,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import type { TestCase } from 'vitest/node';
 import { retryHazardReporter } from './test/retry-hazard-reporter';
 
@@ -111,6 +111,9 @@ describe('retryHazardReporter (#2028, #2063)', () => {
 const VITEST_BIN = resolve(REPO_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
 const WIRE_FIXTURES_CONFIG = resolve(REPO_ROOT, 'vitest.config.wire-fixtures.ts');
 const WIRE_FIXTURES_DIR = resolve(REPO_ROOT, 'src', '__wire-fixtures__');
+// Just under the 90_000 each calling test is given, so spawnSync's own kill
+// fires first and the failure names the fixture.
+const SPAWN_TIMEOUT_MS = 85_000;
 
 /** Write `fixtureName` under src/__wire-fixtures__/ (creating the directory
     if needed), run the real vitest CLI — via vitest.config.wire-fixtures.ts,
@@ -122,6 +125,7 @@ function runVitestOnFixture(
   fixtureName: string,
   fixtureBody: string,
   envOverrides: Record<string, string | undefined>,
+  timeoutMs: number = SPAWN_TIMEOUT_MS,
 ) {
   mkdirSync(WIRE_FIXTURES_DIR, { recursive: true });
   const fixturePath = resolve(WIRE_FIXTURES_DIR, fixtureName);
@@ -132,11 +136,20 @@ function runVitestOnFixture(
       if (value === undefined) delete env[key];
       else env[key] = value;
     }
-    return spawnSync(
+    const out = spawnSync(
       'node',
       [VITEST_BIN, 'run', '--config', WIRE_FIXTURES_CONFIG, `src/__wire-fixtures__/${fixtureName}`],
-      { cwd: REPO_ROOT, encoding: 'utf8', env },
+      { cwd: REPO_ROOT, encoding: 'utf8', env, windowsHide: true, timeout: timeoutMs },
     );
+    // A hung nested run must fail loudly here, a little before the calling
+    // test's own 90s timeout, rather than wedge the worker until it fires.
+    if (out.error || out.signal) {
+      throw new Error(
+        `nested vitest for ${fixtureName} did not finish within ${timeoutMs}ms` +
+          ` (error=${out.error?.message ?? 'none'}, signal=${out.signal ?? 'none'})`,
+      );
+    }
+    return out;
   } finally {
     rmSync(fixturePath, { force: true });
   }
@@ -155,7 +168,7 @@ it('fails once then passes, to trigger a real vitest retry', () => {
 describe('retryHazardReporter — real wiring (#2028, #2063, PR #2049 review F2)', () => {
   it(
     'a real retried-then-passed run prints [retry-hazard] via the ACTUAL on-disk config',
-    { timeout: 30_000 },
+    { timeout: 90_000 },
     () => {
       const out = runVitestOnFixture('__wire_fixture_retry_hazard__.test.ts', RETRY_THEN_PASS_FIXTURE, {
         GITHUB_ACTIONS: undefined,
@@ -166,6 +179,18 @@ describe('retryHazardReporter — real wiring (#2028, #2063, PR #2049 review F2)
       expect(combined).toContain('fails once then passes, to trigger a real vitest retry');
     },
   );
+});
+
+// Pins runVitestOnFixture's own bound: a fixture that never returns must make
+// the helper throw (and still delete the fixture), not wedge the worker.
+describe('runVitestOnFixture — hung nested run (#5979)', () => {
+  it('throws once the spawn bound passes and still removes the fixture', { timeout: 30_000 }, () => {
+    const name = '__wire_fixture_spins__.test.ts';
+    expect(() =>
+      runVitestOnFixture(name, `it('spins', () => { for (;;) {} });\n`, { GITHUB_ACTIONS: undefined }, 5_000),
+    ).toThrow(/did not finish within 5000ms/);
+    expect(existsSync(resolve(WIRE_FIXTURES_DIR, name))).toBe(false);
+  });
 });
 
 /* Same "data, not wire" defect shape, for vitest's OWN built-in
@@ -182,7 +207,7 @@ const OUTRIGHT_FAIL_FIXTURE = `it('deliberately fails outright, no rescue', () =
 describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #2049 review F1)', () => {
   it(
     "GITHUB_ACTIONS=true restores the built-in github-actions reporter's ::error annotation",
-    { timeout: 30_000 },
+    { timeout: 90_000 },
     () => {
       const withCi = runVitestOnFixture('__wire_fixture_gha_on__.test.ts', OUTRIGHT_FAIL_FIXTURE, {
         GITHUB_ACTIONS: 'true',
@@ -193,7 +218,7 @@ describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #20
 
   // And the toggle is real, not a vitest-global behaviour our config can't
   // affect either way: outside CI the built-in reporter never fires.
-  it('outside CI, the built-in github-actions reporter never fires', { timeout: 30_000 }, () => {
+  it('outside CI, the built-in github-actions reporter never fires', { timeout: 90_000 }, () => {
     const withoutCi = runVitestOnFixture('__wire_fixture_gha_off__.test.ts', OUTRIGHT_FAIL_FIXTURE, {
       GITHUB_ACTIONS: undefined,
     });
@@ -243,22 +268,29 @@ describe('github-actions reporter — real wiring under CI (#2028, #2063, PR #20
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
 
 describe('the base reporter survives the ternary (#2063, PR #2049 review F1)', () => {
-  it("vitest's own summary reporter still runs in BOTH env branches", { timeout: 90_000 }, () => {
-    for (const GITHUB_ACTIONS of [undefined, 'true'] as const) {
-      const out = runVitestOnFixture(
-        `__wire_fixture_base_reporter_${GITHUB_ACTIONS ?? 'off'}__.test.ts`,
-        OUTRIGHT_FAIL_FIXTURE,
-        { GITHUB_ACTIONS },
-      );
-      const combined = stripAnsi(`${out.stdout ?? ''}${out.stderr ?? ''}`);
-      /* Tolerant of anything between the words — see stripAnsi's note: the
-         escape sequences are the known case, but stripping is verified only
-         against uncoloured local output, so the pattern does not depend on the
-         stripping having been exhaustive. `[^\n]{0,60}?` stays on one line, so
-         it cannot drift across into an unrelated part of the output. */
-      expect(combined, `GITHUB_ACTIONS=${GITHUB_ACTIONS}`).toMatch(
-        /Test Files[^\n]{0,60}?\d+[^\n]{0,20}?(passed|failed)/,
-      );
-    }
-  });
+  // One `it` per env branch, each with its own budget: two nested spawns in
+  // one test would share a single timeout and contention on one would starve
+  // the other.
+  for (const GITHUB_ACTIONS of [undefined, 'true'] as const) {
+    it(
+      `vitest's own summary reporter still runs with GITHUB_ACTIONS=${GITHUB_ACTIONS}`,
+      { timeout: 90_000 },
+      () => {
+        const out = runVitestOnFixture(
+          `__wire_fixture_base_reporter_${GITHUB_ACTIONS ?? 'off'}__.test.ts`,
+          OUTRIGHT_FAIL_FIXTURE,
+          { GITHUB_ACTIONS },
+        );
+        const combined = stripAnsi(`${out.stdout ?? ''}${out.stderr ?? ''}`);
+        /* Tolerant of anything between the words — see stripAnsi's note: the
+           escape sequences are the known case, but stripping is verified only
+           against uncoloured local output, so the pattern does not depend on the
+           stripping having been exhaustive. `[^\n]{0,60}?` stays on one line, so
+           it cannot drift across into an unrelated part of the output. */
+        expect(combined, `GITHUB_ACTIONS=${GITHUB_ACTIONS}`).toMatch(
+          /Test Files[^\n]{0,60}?\d+[^\n]{0,20}?(passed|failed)/,
+        );
+      },
+    );
+  }
 });

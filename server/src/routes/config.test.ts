@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.USER_SETTINGS_FILE;
   delete process.env.CASTWRIGHT_PROMPTS_DIR;
   delete process.env.STAGE2_MIN_COVERAGE;

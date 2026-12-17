@@ -281,6 +281,8 @@ function BookRow({
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
     useCoverOverride(book.coverImageUrl ?? null);
+  /* #5968 — gate on the sanitised URL, not the raw one. */
+  const coverSrc = safeImageSrc(effectiveCoverUrl);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -316,10 +318,10 @@ function BookRow({
           className="block w-8 h-12 rounded-md overflow-hidden relative ring-1 ring-ink/10"
           style={{ background: coverGrad }}
         >
-          {effectiveCoverUrl && !coverLoadFailed && (
+          {coverSrc && !coverLoadFailed && (
             <img
               data-testid={`book-table-cover-${book.bookId}`}
-              src={safeImageSrc(effectiveCoverUrl)}
+              src={coverSrc}
               alt=""
               className="absolute inset-0 w-full h-full object-cover"
               style={computeCoverStyle(book.coverFraming)}

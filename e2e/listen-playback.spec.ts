@@ -43,15 +43,16 @@ test.describe('listen view + mini-player', () => {
 
     /* The src is set imperatively via el.src = audio.url inside the
        URL-landing effect (mini-player.tsx:52). mockGetChapterAudio
-       returns the stub-b.mp3 URL bundled at src/mocks/audio/. */
+       returns an object URL for silent audio generated at the chapter's
+       mocked length (src/mocks/audio/silent-mp3.ts, #5964). */
     await expect(audio).toHaveJSProperty('paused', false, { timeout: 3_000 });
     const srcValue = await audio.evaluate((el: HTMLAudioElement) => el.src);
-    expect(srcValue).toMatch(/stub-b\.mp3/);
+    expect(srcValue).toMatch(/^blob:/);
 
-    /* Duration-tick assertion: with a real bundled MP3 driving the
-       element (stub-b.mp3, ~88 KB, 880 Hz tone) the browser will
+    /* Duration-tick assertion: with the generated silent MP3 (a ~2.2 MB
+       blob for the 38:24 chapter) driving the element the browser will
        advance `currentTime` once playback starts. Chromium needs
-       time to fetch the bundled MP3, parse headers, decode, and emit
+       time to parse headers, decode, and emit
        the first onTimeUpdate — empirically ~500 ms warm but up to
        several seconds when the pre-push verify shares a busy box
        with concurrent specs and stale chrome instances. 8 s budget
@@ -69,10 +70,28 @@ test.describe('listen view + mini-player', () => {
       })
       .toBeGreaterThan(0);
 
+    /* #5964 — the generated silence covers the chapter's mocked length
+       (Solway Bay ch.1 is 38:24), so seeking to an issue can't run past the
+       end of the file and error. */
+    await expect
+      .poll(async () => audio.evaluate((el: HTMLAudioElement) => el.duration), { timeout: 5_000 })
+      .toBeGreaterThan(2300);
+    /* Await the seek to settle, then assert it landed: a seek past the end of a
+       too-short blob clamps without an error, so only the landed time can fail. */
+    const seekedTime = await audio.evaluate(
+      (el: HTMLAudioElement) =>
+        new Promise<number>((resolve) => {
+          el.addEventListener('seeked', () => resolve(el.currentTime), { once: true });
+          el.currentTime = 1622;
+        }),
+    );
+    expect(Math.abs(seekedTime - 1622)).toBeLessThan(1);
+    expect(await audio.evaluate((el: HTMLAudioElement) => el.error)).toBeNull();
+
     /* Chapter-switch: clicking a different chapter row's play button
        reloads the MiniPlayer's <audio> with that chapter's URL. In
-       mock mode both chapters resolve to stubAudioB so the src is
-       identical, but loading a fresh metadata cycle resets
+       mock mode both chapters resolve to the same cached silent-audio URL
+       when their durations match, but loading a fresh metadata cycle resets
        currentTime — assert the row's "playing" affordance flips to
        chapter 2 and the audio stays unpaused. Locator: stable
        data-testid added to ChapterListenRow for this case. */

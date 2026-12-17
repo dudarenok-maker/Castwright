@@ -57,7 +57,7 @@ describe('upgrade-coordinator', () => {
   });
 
   afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('records the version on first boot (no banner, no backup)', async () => {
@@ -138,7 +138,7 @@ describe('backupSeamFiles', () => {
       });
       expect(copied).toEqual([]);
     } finally {
-      rmSync(empty, { recursive: true, force: true });
+      rmSync(empty, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

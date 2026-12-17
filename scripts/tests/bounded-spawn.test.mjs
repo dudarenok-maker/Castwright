@@ -84,7 +84,7 @@ test('boundedSpawn: a hung child rejects within the bound, names the case, shows
     );
   } finally {
     reapPidFile(pidFile);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -123,7 +123,7 @@ test('boundedSpawn: root exited but a descendant holds the pipes open — says s
     );
   } finally {
     reapPidFile(pidFile);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -161,7 +161,7 @@ test('boundedSpawn: after a HUNG rejection the host can exit (parent pipe ends r
     assert.ok(elapsed < 15_000, `host lingered ${elapsed}ms on the escaped descendant's pipes`);
   } finally {
     reapPidFile(pidFile);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -229,7 +229,7 @@ test('boundedSpawn: an OVERFLOW that arrives after the root exited does not sign
     assert.equal(kills.length, process.platform === 'win32' ? 0 : 1, `kill calls: ${kills}`);
   } finally {
     reapPidFile(pidFile);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -307,7 +307,7 @@ test('killLiveSpawns: a Windows root that already exited is not signalled (its p
   } finally {
     await running.catch(() => {});
     reapPidFile(pidFile);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

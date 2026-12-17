@@ -38,9 +38,14 @@ import { castDesignSlice } from '../store/cast-design-slice';
 import { queueSlice } from '../store/queue-slice';
 import { tourSlice } from '../store/tour-slice';
 import { listenProgressSlice } from '../store/listen-progress-slice';
-import { settingsSlice } from '../store/settings-slice';
+import { settingsSlice, DEFAULT_AUTOSAVE_DEBOUNCE_MS } from '../store/settings-slice';
 import { continueListeningSlice } from '../store/continue-listening-slice';
-import { persistenceMiddleware, flushBookPersistence, dropRetainedSaves } from '../store/persistence-middleware';
+import {
+  persistenceMiddleware,
+  flushBookPersistence,
+  dropRetainedSaves,
+  FLUSH_RETRY_DELAYS_MS,
+} from '../store/persistence-middleware';
 import { bookBusySlice } from '../store/book-busy-slice';
 import { castGateMiddleware } from '../store/cast-gate';
 import { notificationsSlice } from '../store/notifications-slice';
@@ -347,9 +352,64 @@ const restoredManuscript = (bookId: string) => ({
   title: `Book ${bookId}`,
 });
 
+/* #5987 — every store built with `persistenceMiddleware`, and the books its
+   stage named. Its saves sit on debounce and retry timers, and every PUT goes
+   through the one shared `putBookStateMock`: a save still armed when its test
+   ends fires inside the NEXT test, against that test's mock and its call
+   counts (under CPU load the #3421 repro's pending save added a second 4-PUT
+   chain to the exhausted test's count). The top-level afterEach below drains
+   them all before the next test starts. */
+const persistenceStores: { store: { dispatch: (action: unknown) => unknown }; books: Set<string> }[] = [];
+const stagedBooks =
+  (books: Set<string>): Middleware =>
+  (api) =>
+  (next) =>
+  (action) => {
+    const result = next(action);
+    const id = ((api.getState() as { ui: { stage: { bookId?: string } } }).ui.stage).bookId;
+    if (id) books.add(id);
+    return result;
+  };
+function tracked<S extends { dispatch: (action: never) => unknown }>(books: Set<string> | null, store: S): S {
+  if (books) persistenceStores.push({ store: store as never, books });
+  return store;
+}
+/* Unmount Layout (it queues nothing more), let the server answer, run the
+   stores' timers out (fake ones by advancing, while they are still
+   installed), then send and await whatever is left. A flight parked on a PUT
+   that never settles (the #3426 stall model's deferred, `repairFetch`'s held
+   request once a reload is decided in the #3713 block) can never send again:
+   it is waited on for at most DRAIN_BOUND_MS, just over the longest retry gap
+   a live flight on real timers can still be in, then left. Fake timers are
+   advanced past a whole chain: the save debounce (the settings slice's
+   default, which every store here keeps) plus every retry gap. */
+const DRAIN_MARGIN_MS = 500;
+const DRAIN_BOUND_MS = Math.max(...FLUSH_RETRY_DELAYS_MS) + DRAIN_MARGIN_MS;
+const DRAIN_FAKE_ADVANCE_MS =
+  DEFAULT_AUTOSAVE_DEBOUNCE_MS + FLUSH_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) + DRAIN_MARGIN_MS;
+async function drainPersistenceStores() {
+  const stores = persistenceStores.splice(0);
+  if (stores.length === 0) {
+    vi.useRealTimers();
+    return;
+  }
+  cleanup();
+  putBookStateMock.mockResolvedValue(undefined);
+  if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(DRAIN_FAKE_ADVANCE_MS); });
+  vi.useRealTimers();
+  for (const { store, books } of stores) {
+    const waits = Array.from(books, (id) => store.dispatch(flushBookPersistence(id)) as Promise<unknown> | null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, DRAIN_BOUND_MS); });
+    await act(async () => { await Promise.race([Promise.all(waits), bound]); });
+    clearTimeout(timer);
+  }
+}
+
 function makeStore(extraMiddleware: Middleware[] = [], preloadedState?: ReloadedState) {
-  return configureStore({
-    middleware: (getDefault) => getDefault().concat(...extraMiddleware),
+  const books = extraMiddleware.includes(persistenceMiddleware) ? new Set<string>() : null;
+  return tracked(books, configureStore({
+    middleware: (getDefault) => getDefault().concat(...extraMiddleware, ...(books ? [stagedBooks(books)] : [])),
     reducer: {
       ui: uiSlice.reducer,
       account: accountSlice.reducer,
@@ -379,7 +439,7 @@ function makeStore(extraMiddleware: Middleware[] = [], preloadedState?: Reloaded
       /* Plan 291 — the cast gate's busy cache. */
       bookBusy: bookBusySlice.reducer,
     },
-  });
+  }));
 }
 
 /* Plan 286, Task 18 — helpers for the server-owned revisions hydrate tests. */
@@ -420,7 +480,8 @@ const openAt = (store: ReturnType<typeof makeStore>, id: string) =>
     `api.putBookState` receives while a book switch is in flight. Kept separate from the plain `makeStore()` so the many tests that
     don't care about persistence aren't dragged through the debounce timers. */
 function makeStoreWithScopeAndPersistence(preloadedState?: ReloadedState) {
-  return configureStore({
+  const books = new Set<string>();
+  return tracked(books, configureStore({
     reducer: {
       ui: uiSlice.reducer,
       account: accountSlice.reducer,
@@ -444,8 +505,8 @@ function makeStoreWithScopeAndPersistence(preloadedState?: ReloadedState) {
       prosody: prosodySlice.reducer,
       scriptReview: scriptReviewSlice.reducer,
     },
-    middleware: (getDefault) => getDefault().concat(persistenceMiddleware),
-  });
+    middleware: (getDefault) => getDefault().concat(persistenceMiddleware, stagedBooks(books)),
+  }));
 }
 
 beforeEach(() => {
@@ -468,6 +529,7 @@ beforeEach(() => {
   matchVoicesMock.mockReset();
   matchVoicesMock.mockResolvedValue({ matches: [] });
 });
+afterEach(drainPersistenceStores);
 
 describe('Layout — per-book hydration: revisions branch (plan 27)', () => {
   it('re-fetches getBookState when entering /confirm with manuscript hydrated but cast empty', async () => {
@@ -3862,9 +3924,6 @@ describe("Layout — Confirm's voice-match waits for its own book's cast (#3435,
      while the slices still hold book B it would PUT B's cast to A's
      cast.json. A's read is held open to pin that window; the persistence
      middleware is real because an in-memory-only check cannot see the PUT. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
 
   const bookOf = (bookId: string) => ({
     state: { bookId, manuscriptId: 'm1', title: 'Book A', castConfirmed: false, chapters: [] },
@@ -3952,10 +4011,6 @@ describe("Layout — Confirm's voice match re-runs when the cast changes mid-mat
      answers. A cast change mid-match runs the effect cleanup, which throws
      the response away; the re-run must then match the current roster, while a
      match that already answered stays spent. Characters carry no voiceState. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
-
   const bookOf = (bookId: string) => ({
     state: { bookId, manuscriptId: 'm1', title: 'Book A', castConfirmed: false, chapters: [] },
     cast: { characters: [{ id: 'a-villain', name: 'Villain', role: 'Antagonist', color: 'magenta' }] },
@@ -4214,7 +4269,6 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
       expect(m.disk.A[0].name).toBe('Eliza');
     } finally {
       m.unsubscribe();
-      vi.useRealTimers();
     }
   });
 
@@ -4258,7 +4312,6 @@ describe('Layout — a failed save on leaving a book is re-sent before the re-re
       expect(m.disk.A[0].name).toBe('Eliza');
     } finally {
       m.unsubscribe();
-      vi.useRealTimers();
     }
   });
 
@@ -6070,10 +6123,6 @@ describe('Layout — empty book-state read after another book resets the slices 
   /* Opening A when the server has no saved state resolves null. The slices
      still hold B, and #3748's gate would drop every edit made there for good,
      so the empty read resets them and stamps A's identity. */
-  afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-  });
-
   function seedBookB(store: ReturnType<typeof makeStoreWithScopeAndPersistence>) {
     store.dispatch(
       manuscriptSlice.actions.hydrateFromBookState({

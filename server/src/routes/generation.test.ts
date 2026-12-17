@@ -249,7 +249,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const cacheModule = await import('../store/analysis-cache.js');
   await cacheModule.clearAnalysisCache(MANUSCRIPT_ID);
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -303,7 +303,7 @@ describe('POST /api/books/:bookId/generation — sleep prevention wake lock', ()
   afterEach(async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('engages on the one in-flight chapter and releases once it completes', async () => {
@@ -728,7 +728,7 @@ describe('POST /api/books/:bookId/generation', () => {
     /* Clear any stale audio left by earlier tests so the assertions are
        deterministic. */
     const audioRoot = join(bookDir, 'audio');
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
     let synthCalls = 0;
     synthesiseImpl = async () => {
@@ -778,7 +778,7 @@ describe('POST /api/books/:bookId/generation', () => {
     const audioRoot = join(bookDir, 'audio');
     /* Clear any leftovers from earlier tests so the assertions are
        deterministic. */
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fs.mkdirSync(audioRoot, { recursive: true });
     fs.writeFileSync(join(audioRoot, '01-chapter-one.mp3'), 'PRIOR-mp3-bytes');
     fs.writeFileSync(
@@ -827,7 +827,7 @@ describe('POST /api/books/:bookId/generation', () => {
        ticks lack runTotal; live ticks always carry it. */
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fs.mkdirSync(audioRoot, { recursive: true });
     /* Both chapters have audio on disk before the request — like The Ebb. */
     fs.writeFileSync(join(audioRoot, '01-chapter-one.mp3'), 'PRIOR-ch1');
@@ -998,7 +998,7 @@ describe('POST /api/books/:bookId/generation — no-fallback abort (fs-2, genera
     setLastKnownQwenInstallState(originalQwenState);
     simulateNoCoquiFallback = false;
     const audioRoot = join(bookDir, 'audio');
-    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true });
+    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('aborts with chapter_failed /requires Qwen/ then idle for a non-English no-fallback book when Qwen is unavailable', async () => {
@@ -1120,7 +1120,7 @@ describe('POST /api/books/:bookId/generation — plan 70c auto-heal', () => {
        baseline as beforeAll left things in. */
     const audioRoot = join(bookDir, 'audio');
     if (fsModule.existsSync(audioRoot))
-      fsModule.rmSync(audioRoot, { recursive: true, force: true });
+      fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('rebuilds the cache from manuscript-edits.json when the cache is empty and proceeds', async () => {
@@ -1200,7 +1200,7 @@ describe('POST /api/books/:bookId/generation — fs-38 Wave 3c cloned-character 
     fsModule.writeFileSync(statePath(), originalState);
     fsModule.writeFileSync(castPath(), originalCast);
     const audioRoot = join(bookDir, 'audio');
-    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true });
+    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function setBookLanguage(lang: string): void {
@@ -1468,7 +1468,7 @@ describe('POST /api/books/:bookId/generation — plan 80 edits override cache', 
     });
     const audioRoot = join(bookDir, 'audio');
     if (fsModule.existsSync(audioRoot))
-      fsModule.rmSync(audioRoot, { recursive: true, force: true });
+      fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('passes the EDITED characterId to synth, not the cached one (regen-after-reassign)', async () => {
@@ -1650,7 +1650,7 @@ describe('POST /api/books/:bookId/generation — stale-evidence marker gates the
     if (fsModule.existsSync(editsPath)) fsModule.rmSync(editsPath);
     await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, CACHED);
     const audioRoot = join(bookDir, 'audio');
-    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true });
+    if (fsModule.existsSync(audioRoot)) fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   async function generateWith(marker: boolean): Promise<void> {
@@ -1711,7 +1711,7 @@ describe('POST /api/books/:bookId/generation — [] takes (plan 287)', () => {
     });
     const audioRoot = join(bookDir, 'audio');
     if (fsModule.existsSync(audioRoot))
-      fsModule.rmSync(audioRoot, { recursive: true, force: true });
+      fsModule.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   async function chapterOneFailure(): Promise<string | undefined> {
@@ -1952,7 +1952,7 @@ describe('POST /api/books/:bookId/generation — queue-sole per-chapter concurre
   afterEach(async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /* Build a synthesiseImpl that records max concurrent in-flight synths and
@@ -2930,7 +2930,7 @@ describe('plan 285/286 — commit review plumbing', () => {
   afterEach(async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
-    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true });
+    if (fs.existsSync(audioRoot)) fs.rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /** The raw SSE frame text for chapter N's live chapter_complete. */

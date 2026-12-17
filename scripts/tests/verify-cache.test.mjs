@@ -4,6 +4,7 @@
 // sibling verify-cache.*.test.mjs files (split by topic, #3701, so node:test
 // runs them in parallel).
 
+import { SCAN_GLOBS } from '../lib/rm-retries-scan.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -740,6 +741,32 @@ test('stepTouchedByDiff: a server test diff still does NOT bust test:hooks', () 
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/src/tts/foo.test.ts']), false);
 });
 
+// #5975: check:rm-retries scans test files at runtime, so a test-only diff in
+// any scanned tree must run it - and still must not bust test:hooks.
+test('stepTouchedByDiff: a test/spec diff in any scanned tree is in scope for check:rm-retries', () => {
+  for (const f of [
+    'server/src/tts/foo.test.ts',
+    'src/components/foo.test.tsx',
+    'e2e/foo.spec.ts',
+    'scripts/tests/foo.test.mjs',
+    'scripts/tests/foo.inner.test.mts',
+    'pinokio-scripts/lib/foo.test.js',
+    'server/src/test-utils/foo.ts',
+    'scripts/lib/scratch-repo.mjs',
+    'scripts/lib/rm-retries-scan.mjs',
+    'server/src/routes/__test-helpers__/analysis-job-harness.ts',
+    'server/src/upgrade/test-support/candidate-fixture.ts',
+    'src/test/quarantine.ts',
+    'skills/audiobook-script-review.test.ts',
+  ]) {
+    assert.equal(stepTouchedByDiff(stepByName['check:rm-retries'], [f]), true, f);
+  }
+});
+
+test('check:rm-retries STEPS globs are exactly the scanner SCAN_GLOBS (no drift)', () => {
+  assert.deepEqual(stepByName['check:rm-retries'].inputs.globs, [...SCAN_GLOBS]);
+});
+
 test('stepTouchedByDiff: editing the budget-poll script is in scope for its own step', () => {
   assert.equal(
     stepTouchedByDiff(stepByName['check:budget-poll'], ['scripts/check-no-budget-poll.mjs']),
@@ -857,6 +884,14 @@ test('stepTouchedByDiff: any root *.config.{ts,mts} is in scope for test:hooks',
   }
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/vitest.config.ts']), false);
 });
+// marketing-warm-up-targets.test.mjs imports e2e/marketing/warm-up-targets.ts, so
+// a diff to it alone must run test:hooks (and ci-scope's step_test_hooks).
+test('stepTouchedByDiff: the marketing warm-up targets module is in scope for test:hooks', () => {
+  assert.equal(
+    stepTouchedByDiff(stepByName['test:hooks'], ['e2e/marketing/warm-up-targets.ts']),
+    true,
+  );
+});
 test('stepTouchedByDiff: the server lockfile is in scope for server legs only', () => {
   const diff = ['server/package-lock.json'];
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
@@ -906,6 +941,20 @@ test('stepTouchedByDiff: .gitattributes is in scope for test:sidecar', () => {
 // Reverting any one of these five extraFiles entries reddens its own test.
 test('stepTouchedByDiff: server/package.json is in scope for typecheck', () => {
   assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['server/package.json']), true);
+});
+
+// #5966: `npm run typecheck` also checks e2e/ (e2e/tsconfig.json), so an
+// e2e-only diff must put the typecheck step in scope.
+test('stepTouchedByDiff: e2e specs and tsconfig are in scope for typecheck', () => {
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['e2e/cast.spec.ts']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['e2e/tsconfig.json']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['playwright.config.ts']), true);
+  assert.equal(stepTouchedByDiff(stepByName['typecheck'], ['playwright.marketing.config.ts']), true);
+});
+
+test('package.json typecheck script runs tsc -p e2e (#5966)', () => {
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  assert.ok(pkg.scripts.typecheck.includes('tsc --noEmit -p e2e'));
 });
 
 test('stepTouchedByDiff: server/package.json is in scope for config:check', () => {
@@ -1125,7 +1174,7 @@ test('test:hooks completeness guard: every producer a hooks test depends on is a
   // deliberate, reviewed decision instead of a silent one.
   assert.deepEqual(
     unparseable,
-    ['server/src/handoff/schemas.ts'],
+    ['e2e/marketing/warm-up-targets.ts', 'server/src/handoff/schemas.ts'],
     `unparseable file(s) changed — a new entry here silently shrinks the ` +
       `walked closure by everything past it; confirm this is intended:\n${unparseable.join('\n')}`,
   );
@@ -1793,7 +1842,7 @@ test('makeStatHashMemo: an unchanged file is hashed once across repeated lookups
     for (let i = 0; i < 17; i++) assert.equal(hashOf('f.txt'), first);
     assert.equal(hashes, 1, '18 lookups of an unchanged file must read it once');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1828,7 +1877,7 @@ test('makeStatHashMemo: size, mtime, or existence changes force a re-hash; missi
     rmSync(p);
     assert.equal(hashOf('f.txt'), '__missing__', 'a deleted file is seen');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

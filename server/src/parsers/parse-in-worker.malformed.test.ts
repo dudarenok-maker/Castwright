@@ -73,7 +73,7 @@ describe('POST /api/import: malformed EPUBs answer the in-process outcome', () =
     app.use('/api', importRouter);
   });
   afterAll(() => {
-    if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+    if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     delete process.env.WORKSPACE_DIR;
   });
 

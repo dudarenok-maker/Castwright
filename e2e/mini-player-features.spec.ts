@@ -139,8 +139,8 @@ test.describe('plan 53 — markers / bookmarks', () => {
     await startPlaybackFromStart(page);
     const audio = page.locator('audio');
 
-    /* Pick a marker position inside the stub MP3's actual duration
-       (~0.65 s for stub-b.mp3) — seeking past the real audio's end
+    /* Pick a marker position inside the generated silent MP3's actual
+       duration (the chapter's mocked length) — seeking past the real audio's end
        gets clamped + triggers onEnded, which the marker spec
        shouldn't depend on. Wait for the duration to settle first so
        the seek lands inside a valid window. */
@@ -150,7 +150,7 @@ test.describe('plan 53 — markers / bookmarks', () => {
       })
       .toBeGreaterThan(0);
     const dur = await audio.evaluate((el: HTMLAudioElement) => el.duration);
-    /* Halfway through the stub is a deterministic spot well inside
+    /* Halfway through the audio is a deterministic spot well inside
        the valid range. Floor to two decimals so floating-point
        drift doesn't push the assertion off by a frame. */
     const markerSec = Math.max(0.1, Math.min(dur - 0.1, dur / 2));

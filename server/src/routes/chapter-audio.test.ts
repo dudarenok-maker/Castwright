@@ -115,7 +115,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -1017,7 +1017,7 @@ describe('workspace nested under a dot-prefixed directory (bug #1290)', () => {
       expect(res.headers['content-type']).toMatch(/audio\/mpeg/);
     } finally {
       delete process.env.WORKSPACE_DIR;
-      rmSync(dottedRoot, { recursive: true, force: true });
+      rmSync(dottedRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       vi.resetModules();
     }
   });

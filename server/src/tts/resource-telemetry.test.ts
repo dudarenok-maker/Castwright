@@ -38,7 +38,8 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -129,7 +130,12 @@ describe('resource-telemetry', () => {
 
   it('creates the telemetry dir on first append (no pre-existing dir)', async () => {
     /* Nuke the whole dir, then append — appendTelemetry must recreate it. */
-    rmSync(join(workspaceRoot, '.telemetry'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, '.telemetry'), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
     await mod.appendTelemetry(rec({ chapterId: 99 }));
     expect(existsSync(telemetryFilePath())).toBe(true);
     const out = await mod.readTelemetry();

@@ -29,7 +29,7 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  while (scratch.length) rmSync(scratch.pop()!, { recursive: true, force: true });
+  while (scratch.length) rmSync(scratch.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A "directory" that is really a file, so ffmpeg cannot open an output inside it. */

@@ -108,54 +108,45 @@ const AUTHOR = 'QA Report Test';
 const SERIES = 'Standalones';
 const TITLE = 'QA Report Book';
 
-let workspaceRoot: string;
 let bookDir: string;
 let app: Express;
 let bookId: string;
 let bookIdB: string;
-/* Dynamically imported inside beforeAll, AFTER process.env.WORKSPACE_DIR is
+/* Dynamically imported at file level, AFTER process.env.WORKSPACE_DIR is
    set below — generation.ts (and, transitively, aggregate.ts) statically
    import workspace/paths.js, whose WORKSPACE_ROOT is computed once at
    module load from that env var (same reason qa-report.js itself is
    dynamically imported here — a top-level static import of any of these
    at this file's own load time would compute WORKSPACE_ROOT from the real
    default workspace dir, before the tempdir below even exists). */
-let __registerFakeJobForTest: typeof import('./generation.js').__registerFakeJobForTest;
-let __awaitScoringSettled: typeof import('./generation.js').__awaitScoringSettled;
-let registerSplice: typeof import('./chapter-job-coordination.js').registerSplice;
-let scoreBook: typeof import('../audio/render-integrity/aggregate.js').scoreBook;
-let reconcileResidentQwenTiers: typeof import('../tts/ensure-sidecar-loaded.js').reconcileResidentQwenTiers;
-/* Captured (rather than a static top-level `import * as cfg`) so the
+/* #5989 — loaded at file level, not in beforeAll: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout.
+   Captured (rather than a static top-level `import * as cfg`) so the
    vi.spyOn below reliably intercepts the SAME binding generation.ts's
    `triggerScoring` resolves — mirrors generation.test.ts's own
    `configModule` capture for its triggerScoring describe block. */
-let configModule: typeof import('../config/resolver.js');
+const workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-qa-report-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+
+// #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
+// imports races the async vi.mock factories above (module-under-test can
+// receive the real binding instead of the mock). Measured latent for this
+// file — 0 failures in 14 runs (#2083's own survey) — not the live
+// ~2-in-5 rate, which belongs to voices.test.ts, a different file already
+// fixed under #2046.
+// aggregate.js goes first, standalone, since generation.js transitively
+// imports it too and both would otherwise race to "first touch" the same
+// to-be-mocked module.
+const { scoreBook } = await import('../audio/render-integrity/aggregate.js');
+const { reconcileResidentQwenTiers } = await import('../tts/ensure-sidecar-loaded.js');
+
+const { qaReportRouter } = await import('./qa-report.js');
+const { makeBookId } = await import('../workspace/paths.js');
+const { __registerFakeJobForTest, __awaitScoringSettled } = await import('./generation.js');
+const configModule = await import('../config/resolver.js');
+const { registerSplice } = await import('./chapter-job-coordination.js');
 
 beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-qa-report-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-
-  // #2083 — sequential awaits, not Promise.all: a Promise.all of dynamic
-  // imports races the async vi.mock factories above (module-under-test can
-  // receive the real binding instead of the mock). Measured latent for this
-  // file — 0 failures in 14 runs (#2083's own survey) — not the live
-  // ~2-in-5 rate, which belongs to voices.test.ts, a different file already
-  // fixed under #2046.
-  // aggregate.js goes first, standalone, since generation.js transitively
-  // imports it too and both would otherwise race to "first touch" the same
-  // to-be-mocked module.
-  const aggregateModule = await import('../audio/render-integrity/aggregate.js');
-  scoreBook = aggregateModule.scoreBook;
-  reconcileResidentQwenTiers = (await import('../tts/ensure-sidecar-loaded.js')).reconcileResidentQwenTiers;
-
-  const { qaReportRouter } = await import('./qa-report.js');
-  const { makeBookId } = await import('../workspace/paths.js');
-  const generationModule = await import('./generation.js');
-  const configMod = await import('../config/resolver.js');
-  __registerFakeJobForTest = generationModule.__registerFakeJobForTest;
-  __awaitScoringSettled = generationModule.__awaitScoringSettled;
-  registerSplice = (await import('./chapter-job-coordination.js')).registerSplice;
-  configModule = configMod;
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
 
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
@@ -213,7 +204,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

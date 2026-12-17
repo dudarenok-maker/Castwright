@@ -53,6 +53,6 @@ test('importing stop-app.mjs does not invoke main() (positive control: a dead-pi
       'main() removes the pidfile it processes — it surviving proves main() never ran',
     );
   } finally {
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

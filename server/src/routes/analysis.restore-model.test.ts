@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (originalWorkspace === undefined) delete process.env.WORKSPACE_DIR;
   else process.env.WORKSPACE_DIR = originalWorkspace;
 });

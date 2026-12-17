@@ -49,7 +49,7 @@ beforeEach(() => {
   );
   writeFileSync(castJsonPath(bookDir), JSON.stringify({ characters: [CASTOR, BRAM] }));
 });
-afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const readSegments = (): ChapterSegment[] =>
   JSON.parse(readFileSync(join(bookDir, 'audio', 'ch1.segments.json'), 'utf8')).segments;

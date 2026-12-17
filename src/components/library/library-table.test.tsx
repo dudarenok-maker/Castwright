@@ -490,3 +490,24 @@ describe('LibraryTable cover override (#4013)', () => {
     expect(src()).toBe('/cover?v=3');
   });
 });
+
+/* #5968 — an unusable cover URL falls back to the gradient, with no <img>. */
+describe('LibraryTable — unusable cover URL (#5968)', () => {
+  it.each(['blob:http://localhost/abc', 'javascript:alert(1)'])(
+    'renders no cover <img> for %s',
+    (coverImageUrl) => {
+      renderTable({
+        authors: [
+          {
+            name: 'Author A',
+            series: [
+              { name: 'S', books: [makeBook({ bookId: 'a1', title: 'A One', coverImageUrl })] },
+            ],
+          },
+        ],
+      });
+      expect(screen.getByText('A One')).toBeInTheDocument();
+      expect(screen.queryByTestId('book-table-cover-a1')).toBeNull();
+    },
+  );
+});

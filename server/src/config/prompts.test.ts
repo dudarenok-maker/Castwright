@@ -33,7 +33,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true });
+  rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.USER_SETTINGS_FILE;
   delete process.env.CASTWRIGHT_PROMPTS_DIR;
   resetCache?.();

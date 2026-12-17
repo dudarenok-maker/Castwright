@@ -102,7 +102,7 @@ let bookJobKinds: typeof import('../workspace/book-op-lock.js').bookJobKinds;
 function seedBook(opts: { language?: string; character?: object } = {}): void {
   /* `seedBook({ language: undefined })` seeds Deliberately NO `language`, for the language_unset exit. */
   const language = 'language' in opts ? opts.language : 'en';
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(
     join(bookDir, '.audiobook', 'state.json'),
@@ -176,7 +176,7 @@ afterEach(() => {
 afterAll(() => {
   vi.unstubAllGlobals();
   for (const dir of [workspaceRoot, audioDir]) {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;

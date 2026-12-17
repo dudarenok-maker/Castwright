@@ -299,7 +299,7 @@ export function withHermeticBaseline(publishedHtml, baselineText, fn) {
   try {
     return fn(publishedPath, baselinePath);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -504,7 +504,7 @@ export function withUnionRepo(fn) {
     uCommit(repo, 'main0001', [101, 102], 103);
     return fn(repo);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -686,7 +686,7 @@ export function withCliRepo(fn) {
       }),
     );
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

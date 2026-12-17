@@ -196,7 +196,6 @@ const MANUSCRIPT_ID = 'm_chapter_start_test';
 const CHAPTERS = [1, 2, 3];
 const slugOf = (id: number) => `chapter-${id}`;
 
-let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let app: Express;
@@ -204,9 +203,6 @@ let server: import('node:http').Server;
 let baseUrl: string;
 let bookId: string;
 let statePath: string;
-let take: typeof ChapterTake;
-let generation: typeof import('./generation.js');
-let splices: typeof import('./chapter-job-coordination.js');
 
 function tone(sec: number): Buffer {
   const n = Math.round(sec * SR);
@@ -230,18 +226,20 @@ function okResult() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'chapter-start-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const generation = await import('./generation.js');
+const splices = await import('./chapter-job-coordination.js');
+const paths = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const take: typeof ChapterTake = await import('../workspace/chapter-take.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'chapter-start-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  generation = await import('./generation.js');
-  splices = await import('./chapter-job-coordination.js');
-  const paths = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  take = await import('../workspace/chapter-take.js');
-
   bookId = paths.makeBookId(AUTHOR, SERIES, TITLE);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
   audioRoot = join(bookDir, 'audio');
@@ -299,7 +297,7 @@ beforeEach(() => {
   synthImpl = async () => okResult();
   vi.restoreAllMocks();
   delete process.env.CHAPTER_NO_PROGRESS_MS;
-  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
+  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(bookDir, '.audiobook', 'revisions.json'), { force: true });
   writeFileSync(
     statePath,

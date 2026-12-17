@@ -91,7 +91,7 @@ describe('LAN-address suites are hermetic against the host env (#4576)', () => {
       expect(failing).toEqual([]);
       expect(res.status).toBe(0);
     } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 110_000);
 });
@@ -165,7 +165,7 @@ describe('segment-QA knobs are dropped for the whole server suite (#5178)', () =
       expect(failing).toEqual([]);
       expect(res.status).toBe(0);
     } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 110_000);
 });

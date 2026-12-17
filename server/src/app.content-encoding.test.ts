@@ -23,7 +23,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const json = Buffer.from(JSON.stringify({ code: 'x', label: 'x' }));

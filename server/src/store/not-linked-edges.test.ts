@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (bookDir) rmSync(bookDir, { recursive: true, force: true });
+  if (bookDir) rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* No writer in this repo emits a sibling top-level key on cast.json today

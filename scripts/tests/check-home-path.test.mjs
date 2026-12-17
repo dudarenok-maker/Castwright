@@ -39,7 +39,7 @@ test('scanDocs: a real home path in any docs file, whatever its extension, is an
   try {
     assert.ok(scanDocs(root).length > 0);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -48,7 +48,7 @@ test('scanDocs: the sidecar README is scanned', () => {
   try {
     assert.ok(scanDocs(root).length > 0);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -57,7 +57,7 @@ test('scanDocs: placeholder names pass', () => {
   try {
     assert.deepEqual(scanDocs(root), []);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -67,7 +67,7 @@ test('scanMockLayer: a real home path in api.ts, mocks, data or e2e is an offend
     try {
       assert.ok(scanMockLayer(root).length > 0, rel);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 });
@@ -78,7 +78,7 @@ test('CLI: exits 0 on a clean tree', () => {
     const r = run(root);
     assert.equal(r.status, 0, r.stdout + r.stderr);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -90,6 +90,6 @@ test('CLI: exits 1 naming the file, and never echoes the account name', () => {
     assert.match(r.stdout, /bad\.md/);
     assert.doesNotMatch(r.stdout + r.stderr, /bob/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

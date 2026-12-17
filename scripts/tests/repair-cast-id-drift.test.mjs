@@ -1884,7 +1884,7 @@ describe('readAnalysisCache / isCacheAvailable (#2093 residual 1)', () => {
     try {
       return fn(dir);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 
@@ -2027,7 +2027,7 @@ describe('cacheAvailableFromParsed (minor, pre-merge review, 2026-08-05 — the 
         cacheAvailableFromParsed(readAnalysisCache(dir, 'nonexistent-book'), lc),
       );
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -2040,7 +2040,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, []);
       assert.equal(result.bakAvailable, true);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2062,7 +2062,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, [{ id: 'timkin', name: 'Timkin' }]);
       assert.equal(result.bakAvailable, true);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2074,7 +2074,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, []);
       assert.equal(result.bakAvailable, false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2090,7 +2090,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, [{ id: 'rex', name: 'Rex' }]);
       assert.equal(result.bakAvailable, false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2102,7 +2102,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, []);
       assert.equal(result.bakAvailable, true);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2115,7 +2115,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, [{ id: 'rex', name: 'Rex' }]);
       assert.equal(result.bakAvailable, true);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2132,7 +2132,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, []);
       assert.equal(result.bakAvailable, false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2147,7 +2147,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, []);
       assert.equal(result.bakAvailable, false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2160,7 +2160,7 @@ describe('collectBakNameEntries (#2135) — real fs fixtures, no server/dist nee
       assert.deepEqual(result.entries, [{ id: 'rex', name: 'Rex' }]);
       assert.equal(result.bakAvailable, false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -2180,7 +2180,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.deepEqual(result.books, []);
       assert.deepEqual(result.droppedBooks, []);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2196,7 +2196,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.books[0].label, 'Author / Series / The Real Title');
       assert.deepEqual(result.droppedBooks, []);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2211,7 +2211,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks[0].reason, 'not-yet-analysed');
       assert.match(result.droppedBooks[0].label, /Author \/ Series \/ NewBook/);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2244,7 +2244,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
         '--apply must not refuse over an ordinary freshly-imported book',
       );
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2260,7 +2260,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'not-yet-analysed');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2276,7 +2276,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2294,7 +2294,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2314,7 +2314,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.find((b) => b.label.includes('NotYet'))?.reason, 'not-yet-analysed');
       assert.equal(result.droppedBooks.find((b) => b.label.includes('Broken'))?.reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2335,7 +2335,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2350,7 +2350,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.books.length, 1);
       assert.deepEqual(result.droppedBooks, []);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2379,7 +2379,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
       assert.match(result.droppedBooks[0].label, /unreadable directory/);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2419,7 +2419,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
       assert.match(result.droppedBooks[0].label, /BadAuthor \(unreadable directory\)/);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2448,7 +2448,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
       assert.match(result.droppedBooks[0].label, /Author \/ BadSeries \(unreadable directory\)/);
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2472,7 +2472,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2498,7 +2498,7 @@ describe('collectBooks (#2097) — real fs fixtures, no server/dist needed', () 
       assert.equal(result.droppedBooks.length, 1);
       assert.equal(result.droppedBooks[0].reason, 'unreadable');
     } finally {
-      fs.rmSync(workspaceDir, { recursive: true, force: true });
+      fs.rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -3343,7 +3343,7 @@ describe('backupCastIdHistory (PR #3057 review pass 2 — the sibling script inc
       assert.equal(backupCastIdHistory(missing), null);
       assert.equal(fs.existsSync(`${missing}.bak.id-drift-${new Date().toISOString().slice(0, 10)}`), false);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -3379,7 +3379,7 @@ describe('backupCastIdHistory (PR #3057 review pass 2 — the sibling script inc
       );
       assert.deepEqual(JSON.parse(fs.readFileSync(second, 'utf8')), halfRepaired);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -3412,7 +3412,7 @@ describe('backupCastIdHistory (PR #3057 review pass 2 — the sibling script inc
       assert.equal(attempts, 2, 'retried exactly once after the simulated EEXIST');
       assert.deepEqual(JSON.parse(fs.readFileSync(backupPath, 'utf8')), { pre: true });
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

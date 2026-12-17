@@ -52,7 +52,7 @@ test('paragraph-degradation-ab: full suite (real runner via tsx)', () => {
     process.stderr.write(String(err.stderr ?? ''));
     throw err;
   } finally {
-    rmSync(settingsDir, { recursive: true, force: true });
+    rmSync(settingsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   process.stdout.write(output);
 

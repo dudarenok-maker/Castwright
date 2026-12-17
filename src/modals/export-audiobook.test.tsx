@@ -170,7 +170,58 @@ describe('ExportAudiobookModal', () => {
         ),
       );
     });
-    expect(screen.getByText(/done/i)).toBeInTheDocument();
+    /* Await the re-render: waitFor can resolve in the window after the
+       active-job commit but before its passive effects flush (react-redux's
+       useSyncExternalStore only refreshes its snapshot reader there), so the
+       store change above can land without a synchronous render (#5969). */
+    expect(await screen.findByText(/done/i)).toBeInTheDocument();
+  });
+
+  /* #5971 — Cancel used to share the primary slot with Submit, so the click a
+     user aimed at Cancel could land on Submit the instant the job finished and
+     start a new export. Cancel now has its own element; the primary slot stays
+     a disabled Submit for the whole run. */
+  it('keeps Cancel and Submit as distinct elements while a job runs (#5971)', async () => {
+    const started = makeJob({ id: 'exp_split', status: 'in_progress', progress: 0 });
+    mockedApi.createBookExport.mockResolvedValue(started);
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ExportAudiobookModal open={true} bookId="demo__sa__test" onClose={vi.fn()} />
+      </Provider>,
+    );
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    /* Cancel's slot exists from the first render, hidden and disabled. */
+    expect(screen.getByTestId('export-cancel')).toBeDisabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancel = screen.getByTestId('export-cancel');
+    const runningSubmit = screen.getByTestId('export-submit') as HTMLButtonElement;
+    expect(cancel).not.toBe(runningSubmit);
+    expect(runningSubmit).toBeDisabled();
+    expect(runningSubmit).toHaveTextContent('Exporting…');
+
+    act(() => {
+      store.dispatch(
+        exportsActions.exportUpdated(
+          makeJob({ id: 'exp_split', status: 'done', progress: 1, downloadUrl: 'blob:demo' }),
+        ),
+      );
+    });
+    /* Cancel keeps its box (so nothing reflows under the cursor) but is
+       hidden, disabled and never re-labelled into Submit. The layout itself
+       is pinned by e2e/exports-cancel-position.spec.ts (jsdom has none). */
+    await waitFor(() => expect(cancel).toBeDisabled());
+    expect(screen.getByTestId('export-cancel')).toBe(cancel);
+    expect(cancel).toHaveClass('invisible');
+    expect(cancel).toHaveAttribute('aria-hidden', 'true');
+    expect(cancel).toHaveTextContent('Cancel');
+    expect(mockedApi.createBookExport).toHaveBeenCalledTimes(1);
   });
 
   it('switches the export format to MP3.ZIP and submits with that format', async () => {
@@ -266,8 +317,9 @@ describe('ExportAudiobookModal', () => {
     });
     fireEvent.click(submit);
 
-    /* Wait for the EXPORTING state to render the Cancel button. */
-    const cancelBtn = await screen.findByTestId('export-cancel');
+    /* Cancel is always mounted; wait for the EXPORTING state to enable it. */
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancelBtn = screen.getByTestId('export-cancel');
     fireEvent.click(cancelBtn);
 
     await waitFor(() => {
@@ -284,7 +336,14 @@ describe('ExportAudiobookModal', () => {
      says the work has stopped. The store carries the real poll middleware, so
      these drive the whole click → poll → terminal path. */
   describe('cancel keeps the job queued until the server reports it stopped (#2303)', () => {
+    /* The poll starts the moment the job is queued, 20ms before the test can
+       click Cancel on a loaded box. A poll that read the scripted answer first
+       would end the job (and toast) before the click, so every poll read waits
+       on this gate; `cancelRunning` opens it once the click-time read has been issued. */
+    let openPollGate: () => void = () => {};
+
     function makePollingStore() {
+      const pollGate = new Promise<void>((resolve) => (openPollGate = resolve));
       const pushedToasts: string[] = [];
       /* Counts pushes: the toast's dedupeKey would hide a second one in state. */
       const recordToasts: Middleware = () => (next) => (action) => {
@@ -299,7 +358,16 @@ describe('ExportAudiobookModal', () => {
           notifications: notificationsSlice.reducer,
         },
         middleware: (gd) =>
-          gd().concat(recordToasts, createExportPollMiddleware({ intervalMs: 20 })),
+          gd().concat(
+            recordToasts,
+            createExportPollMiddleware({
+              intervalMs: 20,
+              getExport: async (bookId, exportId) => {
+                await pollGate;
+                return api.getBookExport(bookId, exportId);
+              },
+            }),
+          ),
       });
       return { store, pushedToasts };
     }
@@ -324,11 +392,15 @@ describe('ExportAudiobookModal', () => {
         return btn;
       });
       fireEvent.click(submit);
-      fireEvent.click(await screen.findByTestId('export-cancel'));
+      await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('export-cancel'));
       await waitFor(() => {
         expect(screen.queryByTestId('export-active-job')).toBeNull();
         expect(screen.getByTestId('export-submit')).toBeInTheDocument();
       });
+      /* The click-time read is the first getBookExport call (poll reads are gated). */
+      await waitFor(() => expect(mockedApi.getBookExport).toHaveBeenCalled());
+      openPollGate();
       return view;
     }
 
@@ -449,7 +521,12 @@ describe('ExportAudiobookModal', () => {
     act(() => {
       store.dispatch(
         exportsActions.exportUpdated(
-          makeJob({ id: 'exp_fail', status: 'failed', errorReason: 'ffmpeg crashed', progress: 0.4 }),
+          makeJob({
+            id: 'exp_fail',
+            status: 'failed',
+            errorReason: 'ffmpeg crashed',
+            progress: 0.4,
+          }),
         ),
       );
     });

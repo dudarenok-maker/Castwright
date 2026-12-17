@@ -55,7 +55,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(() => {
@@ -172,7 +172,7 @@ async function plant(
 ): Promise<Seeded> {
   seq += 1;
   const title = `Drop Replay Book ${seq}`;
-  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true });
+  rmSync(paths.BOOKS_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   const bookId = paths.makeBookId('Taker', 'Ser', title);
   const bookDir = join(paths.BOOKS_ROOT, 'Taker', 'Ser', title);
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
@@ -391,7 +391,7 @@ describe('replay of a drop journal from installed on', () => {
     await expect(replay(book)).resolves.toMatchObject({ result: 'parked', gone: false });
     expect(chapters(book)[0].excluded).toBe(true);
     expect((JSON.parse(read(join(book.audio, JOURNAL))) as DropTakeJournal).phase).toBe('dropEntry');
-    rmSync(revisionsPath(book.bookDir), { recursive: true });
+    rmSync(revisionsPath(book.bookDir), { recursive: true, maxRetries: 5, retryDelay: 100 });
     writeFileSync(revisionsPath(book.bookDir), good);
     await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
     expect(pendingChapters(book)).toEqual([OTHER.id]);

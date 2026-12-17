@@ -25,6 +25,7 @@ import {
   ownAncestryPids,
 } from './reap-stale-batteries.mjs';
 import { pidIsAlive } from './lib/pid-alive.mjs';
+import { SCAN_GLOBS } from './lib/rm-retries-scan.mjs';
 
 const SCHEMA_VERSION = 1;
 const CACHE_FILENAME = '.verify-cache.json';
@@ -43,7 +44,7 @@ export const STEPS = [
   {
     name: 'typecheck',
     inputs: {
-      globs: ['src/**', 'server/src/**'],
+      globs: ['src/**', 'server/src/**', 'e2e/**/*.ts'],
       /* server/package.json (bare, NOT the lockfile): stepTouchedByDiff's
          includeLockfiles branch below only special-cases the literal
          server/package-lock.json path, so a manual server dependency/types
@@ -57,6 +58,10 @@ export const STEPS = [
       extraFiles: [
         'tsconfig.json',
         'server/tsconfig.json',
+        'e2e/tsconfig.json',
+        'playwright.config.ts',
+        'playwright.marketing.config.ts',
+        'scripts/lib/playwright-port.d.mts',
         'vite.config.ts',
         'vitest.config.ts',
         'server/package.json',
@@ -418,6 +423,10 @@ export const STEPS = [
         // *.config.{ts,mts} webServer.command at RUNTIME (the marketing
         // config's clear prefix, a new config's vite launch) — same trap, so
         // it is a root glob rather than a literal.
+        // marketing-warm-up-targets.test.mjs imports this .ts module (the
+        // marketing warm-up's pure target list); it lives under e2e/, outside
+        // this step's globs, so the completeness guard flags it.
+        'e2e/marketing/warm-up-targets.ts',
       ],
       includeLockfiles: ['root'],
     },
@@ -433,6 +442,18 @@ export const STEPS = [
          the case verify:fast:scoped used to skip. */
       globs: ['server/src/**/*.test.ts'],
       extraFiles: ['scripts/check-no-budget-poll.mjs'],
+    },
+  },
+  {
+    name: 'check:rm-retries',
+    inputs: {
+      /* Its own step, same reasoning as check:budget-poll above: it scans the
+         test trees at RUNTIME (SCAN_GLOBS, scripts/lib/rm-retries-scan.mjs, #5975),
+         and folding them into test:hooks would bust that cache on every
+         server test edit. The globs ARE SCAN_GLOBS (imported, not copied), so the
+         scheduled scope cannot drift from the scanned set. */
+      globs: [...SCAN_GLOBS],
+      extraFiles: ['scripts/check-rm-retries.mjs', 'scripts/lib/rm-retries-scan.mjs'],
     },
   },
   {

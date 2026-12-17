@@ -26,7 +26,7 @@ const WORKSPACE = vi.hoisted(() => {
   process.env.OLLAMA_URL ??= 'http://127.0.0.1:1';
   return process.env.WORKSPACE_DIR;
 });
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 import {
   FRESH_ID,

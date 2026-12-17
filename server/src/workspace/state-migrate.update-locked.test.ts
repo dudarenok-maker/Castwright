@@ -15,7 +15,7 @@ describe('updateStateJsonLocked — absent state.json (#3700)', () => {
       mkdirSync(bookDir, { recursive: true });
       const statePath = join(bookDir, '.audiobook', 'state.json');
       // The DELETE route removed the whole book dir after the caller resolved it.
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
       let mutated = false;
       const result = await updateStateJsonLocked(statePath, (fresh) => {
@@ -27,7 +27,7 @@ describe('updateStateJsonLocked — absent state.json (#3700)', () => {
       expect(result).toBeNull();
       expect(existsSync(bookDir)).toBe(false);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

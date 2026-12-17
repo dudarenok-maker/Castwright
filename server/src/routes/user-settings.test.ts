@@ -60,7 +60,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.GEMINI_API_KEY;
 });
@@ -298,7 +298,7 @@ describe('user-settings router', () => {
     const dir = dirname(userSettingsPath);
     const base = basename(userSettingsPath);
     for (const name of readdirSync(dir)) {
-      if (name === base || name.startsWith(`${base}.bak.`)) rmSync(join(dir, name), { recursive: true, force: true });
+      if (name === base || name.startsWith(`${base}.bak.`)) rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     mkdirSync(userSettingsPath);
     resetCache();
@@ -309,7 +309,7 @@ describe('user-settings router', () => {
       expect(res.body.settingsFileUnreadable).toBe(true);
       expect(res.body.corruptSettingsFile).toBe(false);
     } finally {
-      rmSync(userSettingsPath, { recursive: true, force: true });
+      rmSync(userSettingsPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       resetCache();
     }
     const after = await request(app).get('/api/user/settings');
@@ -322,7 +322,7 @@ describe('user-settings router', () => {
     const dir = dirname(userSettingsPath);
     const base = basename(userSettingsPath);
     for (const name of readdirSync(dir)) {
-      if (name === base || name.startsWith(`${base}.bak.`)) rmSync(join(dir, name), { recursive: true, force: true });
+      if (name === base || name.startsWith(`${base}.bak.`)) rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     mkdirSync(userSettingsPath);
     resetCache();
@@ -336,7 +336,7 @@ describe('user-settings router', () => {
       expect(res.body.error).toBe('Failed to write user settings.');
       expect(statSync(userSettingsPath).isDirectory()).toBe(true); // nothing replaced it
     } finally {
-      rmSync(userSettingsPath, { recursive: true, force: true });
+      rmSync(userSettingsPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       resetCache();
     }
   });
@@ -780,7 +780,7 @@ describe('user-settings router', () => {
       expect(res.body).toEqual({ ok: true });
       const stragglers = readdirSync(probeDir).filter((n) => n.includes('write-probe'));
       expect(stragglers).toEqual([]);
-      rmSync(probeDir, { recursive: true, force: true });
+      rmSync(probeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('returns { ok: false, code: ENOENT } for a non-existent / non-dir path (no auto-create)', async () => {

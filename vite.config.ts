@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { mockCoverPlugin } from './src/mocks/vite-mock-cover-plugin';
 
 // Plan 124 — build-version footer. Capture version + git provenance ONCE here
 // (this callback runs at vite start / per `vite build`) and inject them as
@@ -147,6 +148,8 @@ export default defineConfig(({ mode }) => {
   // Vite plugin hooks the pipeline directly, so postcss.config.js is gone.
   const buildInfo = selectBuildInfo(env);
   const plugins: PluginOption[] = [react(), tailwindcss(), buildManifestPlugin(buildInfo)];
+  // #5968 — mock mode has no server to hold an uploaded cover; serve it from here.
+  if (env.VITE_USE_MOCKS === 'true') plugins.push(mockCoverPlugin());
   // ops (castwright-local-hostnames) — castwright.dev.local joins the
   // plugin's default localhost + detected-IP SAN list (additive — confirmed
   // against the plugin's own README: "Custom hosts, default value is

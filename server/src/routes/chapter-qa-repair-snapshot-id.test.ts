@@ -302,7 +302,7 @@ beforeAll(async () => {
 afterAll(() => {
   delete process.env.SEG_SPK_AUTO_REPAIR;
   delete process.env.SEG_QA_MAX_RERECORDS;
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('audio-qa-repair joins centroids/verdicts by render-time snapshot key (#3362 🟠B)', () => {

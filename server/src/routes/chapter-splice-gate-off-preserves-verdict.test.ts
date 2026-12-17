@@ -174,7 +174,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   delete process.env.SEG_QA_MAX_RERECORDS;
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-51 gate-off must not wipe a genuine prior verdict', () => {

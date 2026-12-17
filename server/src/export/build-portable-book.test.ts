@@ -228,7 +228,7 @@ describe('buildPortableBundle', () => {
   });
 
   afterAll(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('packs MANIFEST first with the expected schemaVersion + book metadata + hashes', async () => {
@@ -549,7 +549,7 @@ describe('buildPortableBundle ships live take parts only (#4330)', () => {
     tmp = mkdtempSync(join(tmpdir(), 'portable-live-parts-'));
   });
   afterAll(() => {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   const SLUG = '01-chapter-1';

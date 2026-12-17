@@ -465,7 +465,7 @@ test('main dry-run makes no filesystem writes (real collectBooks + detector, end
     assert.equal(readFileSync(castPath, 'utf8'), JSON.stringify(castBefore));
     assert.equal(readFileSync(historyPath, 'utf8'), JSON.stringify(historyBefore));
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -503,7 +503,7 @@ test('main --apply refuses when a server is live on PORT — the liveness-probe 
     if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
     else process.env.LAN_HTTPS_PORT = prevLan;
     await new Promise((resolve) => server.close(resolve));
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -584,7 +584,7 @@ test('applyBookPlan: renames the cast.json id and retires non-ASCII -> ASCII (re
       'retireCharacterId(bookDir, nonAsciiId, asciiId) — retiring the non-ASCII id IN FAVOUR OF the ASCII one',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -609,7 +609,7 @@ test('applyBookPlan: writes cast-id-history BEFORE cast.json, so a part-way fail
       'retireCharacterId must run before writeJsonAtomic(cast.json)',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -630,7 +630,7 @@ test('applyBookPlan: backs up cast.json AND cast-id-history.json before either w
     assert.deepEqual(JSON.parse(readFileSync(castBak, 'utf8')), castBefore);
     assert.deepEqual(JSON.parse(readFileSync(histBak, 'utf8')), historyBefore);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -657,7 +657,7 @@ test('applyBookPlan: a throwing retireCharacterId surfaces as an error naming th
       'the history write failed, so cast.json must not have been rewritten',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -686,7 +686,7 @@ test('applyBookPlan: refuses a partial repair — plan names an id cast.json no 
       'and before it even takes a backup — nothing was going to be written',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -700,7 +700,7 @@ test('applyBookPlan: a malformed cast.json at apply time is refused, not written
     assert.deepEqual(calls, []);
     assert.equal(readFileSync(castPath, 'utf8'), '{ not json');
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -711,7 +711,7 @@ test('backupBeforeApply: returns null and copies nothing when the source does no
     assert.equal(backupBeforeApply(missing), null);
     assert.equal(existsSync(`${missing}.bak.a34-${new Date().toISOString().slice(0, 10)}`), false);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -748,7 +748,7 @@ test('backupBeforeApply: a same-day retry does not destroy the first run\'s pre-
     );
     assert.deepEqual(JSON.parse(readFileSync(second, 'utf8')), halfRepaired);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -781,7 +781,7 @@ test('backupBeforeApply: an exact stamp collision retries to a distinct path ins
     assert.equal(attempts, 2, 'retried exactly once after the simulated EEXIST');
     assert.deepEqual(JSON.parse(readFileSync(backupPath, 'utf8')), { pre: true });
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -819,7 +819,7 @@ test('main dry-run: an unparseable cast.json.bak.* downgrades a would-be confirm
     assert.doesNotMatch(out, /confirmed repairs: /, 'and nothing may be reported as confirmed');
   } finally {
     console.log = realLog;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -929,7 +929,7 @@ test('main dry-run: a book with a present-but-unreadable cast.json is NAMED as d
     assert.match(out, /BrokenBook/, 'the specific dropped book must be named');
   } finally {
     console.log = realLog;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -965,7 +965,7 @@ test('main --apply: a book with a present-but-unreadable cast.json REFUSES the w
     else process.env.PORT = prevPort;
     if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
     else process.env.LAN_HTTPS_PORT = prevLan;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -988,7 +988,7 @@ test('main dry-run: a zero-book workspace reads as "nothing was examined", disti
     assert.match(out, /0 confirmed wrong-direction pairs — nothing to repair\./);
   } finally {
     console.log = realLog;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1014,7 +1014,7 @@ test('main --apply: a zero-book workspace refuses rather than silently succeedin
     else process.env.PORT = prevPort;
     if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
     else process.env.LAN_HTTPS_PORT = prevLan;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1064,8 +1064,8 @@ test('main dry-run: control (history intact, confirmed repair) vs probe (same bo
     assert.notEqual(controlOut, probeOut);
   } finally {
     console.log = realLog;
-    rmSync(control, { recursive: true, force: true });
-    rmSync(probe, { recursive: true, force: true });
+    rmSync(control, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(probe, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1098,7 +1098,7 @@ test('main --apply: a book with a present-but-unreadable cast-id-history.json RE
     else process.env.PORT = prevPort;
     if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
     else process.env.LAN_HTTPS_PORT = prevLan;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1147,7 +1147,7 @@ test('#5050: a probe port raced away between range selection and main() is retri
     else process.env.PORT = prevPort;
     if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
     else process.env.LAN_HTTPS_PORT = prevLan;
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

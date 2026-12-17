@@ -97,7 +97,7 @@ beforeEach(async () => {
   seam.build = null;
   seam.rename = null;
   for (const d of [join(bookDir, 'exports'), join(bookDir, '.audiobook', 'export-manifests')]) {
-    if (existsSync(d)) rmSync(d, { recursive: true, force: true });
+    if (existsSync(d)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -108,7 +108,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

@@ -195,8 +195,8 @@ const linkPrior = (t: Title, target: Title) =>
     .post(`/api/books/${ids[t]}/cast/link-prior`)
     .send({ sourceCharacterId: 'wren', targetBookId: ids[target], targetCharacterId: 'wren' });
 const reset = () => {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 };
 const variantsOf = (t: Title): string[] => Object.keys(row(t).overrideTtsVoices?.qwen?.variants ?? {}).sort();
@@ -319,8 +319,8 @@ beforeEach(() => {
 });
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* One <- Two <- Three, all on u_shared (the linker's output), One designed with angry. */
@@ -411,7 +411,7 @@ describe('pass 9', () => {
   it("P9-1 (b): Don't reuse on Three, delete Book Two, design Three: One's files are untouched", async () => {
     seedChain();
     expect((await decline('Book Three', 'Book Two')).status).toBe(200);
-    rmSync(bookDir('Book Two'), { recursive: true, force: true });
+    rmSync(bookDir('Book Two'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await designSafely('Book Three');
     oneIntact();
   });
@@ -435,7 +435,7 @@ describe('pass 9', () => {
     writeBook('Book Three', [{ ...baseRow, ...linkTo('Book One'), ...slot('u_shared') }]);
     writeFileSync(pt('qwen-u_shared'), ORIG);
     expect((await decline('Book Two', 'Book One')).status).toBe(200);
-    rmSync(bookDir('Book One'), { recursive: true, force: true });
+    rmSync(bookDir('Book One'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await designSafely('Book Two');
     expect(row('Book Three').voiceUuid).toBe('u_shared');
     expect(readFileSync(pt('qwen-u_shared'))).toEqual(ORIG);
@@ -499,7 +499,7 @@ describe('pass 9', () => {
   it('R1: a separated row with a torn book elsewhere designs (200) and is never refused', async () => {
     seedChain();
     expect((await decline('Book Two', 'Book One')).status).toBe(200);
-    rmSync(bookDir('Book One'), { recursive: true, force: true });
+    rmSync(bookDir('Book One'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const other = join(workspaceRoot, 'books', 'Other Author', 'Other Series', 'Other Book', '.audiobook');
     mkdirSync(other, { recursive: true });
     writeFileSync(join(other, 'state.json'), '{"bookId":');

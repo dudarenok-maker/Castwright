@@ -304,7 +304,7 @@ describe('readReqHash (real, #5773)', () => {
       const steps = createApplySteps({ venvDir: root, log: () => {} });
       expect(steps.readReqHash()).toBe('abc');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -316,7 +316,7 @@ describe('readReqHash (real, #5773)', () => {
       const steps = createApplySteps({ venvDir: root, log: () => {} });
       expect(steps.readReqHash()).toBe('newer');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -332,7 +332,7 @@ describe('flipPointer (real, #4443 P5-1)', () => {
       await steps.flipPointer(root, '1.16.0');
       expect(readFileSync(pointer, 'utf8')).toBe('1.16.0');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

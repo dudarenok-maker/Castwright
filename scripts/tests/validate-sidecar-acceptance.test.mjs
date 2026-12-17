@@ -368,7 +368,7 @@ function runCli(files, body, versionDiff) {
       windowsHide: true,
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -923,7 +923,7 @@ function realGitVersionDiff(baseText, headText) {
     const head = git('rev-parse', 'HEAD').stdout.trim();
     return git('diff', '-U0', base, head, '--', VERSION_PY).stdout;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -984,7 +984,7 @@ test('real git: --no-renames shows the sidecar source path of a rename out of th
     assert.equal(touchesSidecar(defaultList), false, 'default listing hides the source (the bug)');
     assert.equal(touchesSidecar(noRenames), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1059,6 +1059,6 @@ test('CLI: an unreadable diff path keeps the gate', () => {
     );
     assert.equal(result.status, 1, `stderr: ${result.stderr}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

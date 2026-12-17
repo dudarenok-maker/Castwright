@@ -7,7 +7,7 @@ import { ensureOrtMarker, writeOrtMarker } from '../../tts-sidecar/scripts/insta
 
 const tmpDirs: string[] = [];
 afterEach(() => {
-  for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
+  for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   tmpDirs.length = 0;
 });
 function mkTmp(prefix: string): string {
@@ -272,7 +272,7 @@ describe('ensureOrtMarker', () => {
 
   it('never throws on a venv that does not exist', () => {
     const gone = join(tmpdir(), 'definitely-not-a-venv-2192');
-    rmSync(gone, { recursive: true, force: true });
+    rmSync(gone, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     expect(() => ensureOrtMarker(gone)).not.toThrow();
     expect(ensureOrtMarker(gone)).toBe('noop');
   });

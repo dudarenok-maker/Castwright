@@ -111,7 +111,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -119,7 +119,7 @@ beforeEach(() => {
   /* Sweep books/ between cases so each test gets a clean tree without
      re-creating the whole tempdir (which would invalidate paths.ts's
      cached BOOKS_ROOT — that's resolved once at module load). */
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('scanActiveAnalyses', () => {

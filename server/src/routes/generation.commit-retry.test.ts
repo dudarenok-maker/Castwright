@@ -189,7 +189,6 @@ const MANUSCRIPT_ID = 'm_commit_retry_test';
 const SLUG = 'chapter-1';
 const ENTRY_ID = 'q-commit-retry';
 
-let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let app: Express;
@@ -197,10 +196,6 @@ let server: import('node:http').Server;
 let baseUrl: string;
 let bookId: string;
 let statePath: string;
-let lock: typeof BookOpLock;
-let take: typeof ChapterTake;
-let generation: typeof import('./generation.js');
-let queue: typeof import('../workspace/queue-migrate.js');
 let queuePath: string;
 
 function tone(sec: number): Buffer {
@@ -225,19 +220,21 @@ function okResult() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* #5989 — env + module graph load at file level: importing the real generation router is seconds of
+   transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout. */
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'commit-retry-test-'));
+process.env.WORKSPACE_DIR = workspaceRoot;
+process.env.GEN_WORKERS = '1';
+
+/* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
+const generation = await import('./generation.js');
+const paths = await import('../workspace/paths.js');
+const cacheModule = await import('../store/analysis-cache.js');
+const lock: typeof BookOpLock = await import('../workspace/book-op-lock.js');
+const take: typeof ChapterTake = await import('../workspace/chapter-take.js');
+const queue = await import('../workspace/queue-migrate.js');
+
 beforeAll(async () => {
-  workspaceRoot = await mkdtemp(join(tmpdir(), 'commit-retry-test-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.GEN_WORKERS = '1';
-
-  /* #2083 — sequential awaits, never Promise.all, beside async vi.mock factories. */
-  generation = await import('./generation.js');
-  const paths = await import('../workspace/paths.js');
-  const cacheModule = await import('../store/analysis-cache.js');
-  lock = await import('../workspace/book-op-lock.js');
-  take = await import('../workspace/chapter-take.js');
-  queue = await import('../workspace/queue-migrate.js');
-
   bookId = paths.makeBookId(AUTHOR, SERIES, TITLE);
   queuePath = paths.queueJsonPath();
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
@@ -285,7 +282,7 @@ beforeEach(() => {
   failRollup = false;
   vi.restoreAllMocks();
   delete process.env.CHAPTER_NO_PROGRESS_MS;
-  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
+  for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(bookDir, '.audiobook', 'revisions.json'), { force: true });
   rmSync(queuePath, { force: true });
   writeFileSync(

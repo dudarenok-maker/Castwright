@@ -146,7 +146,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -1047,7 +1047,7 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
       const cur = JSON.parse(readFileSync(statePath(), 'utf8'));
       cur.chapters[0] = { ...cur.chapters[0], uuid: 'uuid-1', ...TAKE_FIELDS };
       writeFileSync(statePath(), JSON.stringify(cur));
-      rmSync(audioRoot(), { recursive: true, force: true });
+      rmSync(audioRoot(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(audioRoot(), { recursive: true });
       for (const [name, data] of Object.entries(onDisk)) writeFileSync(join(audioRoot(), name), data);
       writeFileSync(
@@ -1090,7 +1090,7 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
       takeFaults.excludeWrite = null;
       takeFaults.revisionsWrite = null;
       vi.restoreAllMocks();
-      rmSync(audioRoot(), { recursive: true, force: true });
+      rmSync(audioRoot(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(revisionsPath(), { force: true });
     });
 
@@ -1924,7 +1924,7 @@ describe('book-state router — state slice series-membership + on-disk rename',
       for (const author of readdirSync(booksRoot)) {
         const dir = join(booksRoot, author);
         if (author === AUTHOR) continue; // keep the shared test author tree
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     }
   });
@@ -2117,7 +2117,7 @@ describe('book-state router — GET /:bookId/analysis/state', () => {
        root has the original test book under AUTHOR, untouched. */
     if (coldBootBookDir && existsSync(coldBootBookDir)) {
       const authorDir = join(workspaceRoot, 'books', COLD_BOOT_AUTHOR);
-      rmSync(authorDir, { recursive: true, force: true });
+      rmSync(authorDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

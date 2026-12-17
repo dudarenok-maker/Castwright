@@ -213,7 +213,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -225,7 +225,7 @@ beforeEach(async () => {
   seedState();
   seedManuscriptEdits();
   // Reset audio dir
-  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true });
+  if (existsSync(audioRoot)) rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seedAudio('01-chapter-one');
   seedAudio('02-chapter-two');
   // chapter 3 deliberately has no audio
@@ -406,7 +406,7 @@ describe('merge/split/reorder refuse when hints do not pair with state.json (#37
       duration: '00:05',
     }));
     writeFileSync(path, JSON.stringify(state));
-    rmSync(audioRoot, { recursive: true, force: true });
+    rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     for (const c of chapters) seedAudio(c.slug);
   }
 
@@ -2302,7 +2302,7 @@ describe('merge/split propagate titleOverridden (plan 78)', () => {
 describe('plan 286 — restructure drops stale A/B entries', () => {
   const revPath = () => join(bookDir, '.audiobook', 'revisions.json');
   const srv = (chapterId: number, id: string) => ({ id, chapterId, characterId: 'narr', playable: true, hasPreviousAudio: true, segments: [], origin: 'server' });
-  afterEach(() => rmSync(revPath(), { recursive: true, force: true }));
+  afterEach(() => rmSync(revPath(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it('a merge of chapters 2+3 drops their entries and keeps chapter 1\'s', async () => {
     writeFileSync(revPath(), JSON.stringify({ schema: 1, fileId: '000000000000001-a', rev: 1, pending: [srv(1, 'r1'), srv(2, 'r2')], dismissed: [], acceptedSelections: {}, timeline: {} }));
@@ -2352,7 +2352,7 @@ describe('#3400 — a failed restructure drop leaves an entry that is refused, n
     writeFileSync(join(bookDir, '.audiobook', 'state.json'), JSON.stringify(state));
     writeFileSync(revPath(), JSON.stringify({ schema: 1, fileId: '000000000000001-a', rev: 1, pending: [entryForCh1], dismissed: [], acceptedSelections: {}, timeline: {} }));
   });
-  afterEach(() => rmSync(revPath(), { recursive: true, force: true }));
+  afterEach(() => rmSync(revPath(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   for (const op of ['accept', 'reject'] as const) {
     it(`reorder + failed drop: ${op} answers revision_not_found and leaves the id's new chapter's audio untouched`, async () => {
@@ -2413,7 +2413,7 @@ describe('#3704 — a renumbered chapter keeps its pending A/B take', () => {
     writeFileSync(join(bookDir, '.audiobook', 'state.json'), JSON.stringify(state));
     writeFileSync(revPath(), JSON.stringify({ schema: 1, fileId: '000000000000001-a', rev: 1, pending: [entryForCh1], dismissed: [], acceptedSelections: {}, timeline: {} }));
   });
-  afterEach(() => rmSync(revPath(), { recursive: true, force: true }));
+  afterEach(() => rmSync(revPath(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it('R1: reorder re-keys the entry to the chapter\'s new id and the take is still rejectable', async () => {
     writeFileSync(join(audioRoot, '01-chapter-one.previous.mp3'), 'ORIGINAL');
@@ -3296,7 +3296,7 @@ describe('the restructure claim is released on every exit path (#3400)', () => {
       expect(isRestructuring(MANUSCRIPT_ID)).toBe(false);
     } finally {
       err.mockRestore();
-      rmSync(editsPath, { recursive: true, force: true });
+      rmSync(editsPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -3464,7 +3464,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
     seedState();
     seedManuscriptEdits();
     stripStamps();
-    rmSync(audioRoot, { recursive: true, force: true });
+    rmSync(audioRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     seedAudio('02-chapter-two');
     seedPreviousOnly('01-chapter-one');
     rmSync(hintsPath(), { force: true });

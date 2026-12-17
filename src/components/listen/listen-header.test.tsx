@@ -2,7 +2,7 @@
    existing English library gets no new chrome. */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { ListenHeader } from './listen-header';
 
 const baseProps = {
@@ -58,4 +58,18 @@ describe('ListenHeader — #4014 no listener-preview control', () => {
     expect(screen.getByTestId('open-export-modal')).toBeInTheDocument();
     expect(screen.queryByText(/preview as listener/i)).not.toBeInTheDocument();
   });
+});
+
+/* #5968 — an unusable cover URL renders the title fallback, not a src-less <img>. */
+describe('ListenHeader — unusable cover URL (#5968)', () => {
+  it.each(['blob:http://localhost/abc', 'javascript:alert(1)'])(
+    'renders the cover-art title fallback and no <img> for %s',
+    (effectiveCoverUrl) => {
+      render(<ListenHeader {...baseProps} effectiveCoverUrl={effectiveCoverUrl} />);
+      expect(screen.queryByTestId('listen-cover-art-image')).toBeNull();
+      expect(
+        within(screen.getByTestId('listen-cover-art')).getByRole('heading', { name: 'A Book' }),
+      ).toBeInTheDocument();
+    },
+  );
 });

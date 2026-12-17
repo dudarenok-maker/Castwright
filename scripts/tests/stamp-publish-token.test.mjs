@@ -142,7 +142,7 @@ test('CLI: a typo\'d flag exits non-zero and writes NOTHING', () => {
     assert.match(r.stderr, /unknown argument/);
     assert.equal(readFileSync(target, 'utf8'), before, 'a refused invocation must not write');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -164,7 +164,7 @@ test('CLI: --check reports without writing; a bare run stamps', () => {
     assert.equal(after.n, 8);
     assert.notEqual(after.nonce, 'abc123', 'a stamp must mint a new id, not only bump');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -175,7 +175,7 @@ test('CLI: an unreadable file is an error, not a silent seed', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /cannot read/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -214,7 +214,7 @@ test('CLI --check reports a MALFORMED token as an error, not as a value', () => 
     assert.match(r.stderr, /malformed/);
     assert.ok(!/is at undefined/.test(r.stdout), `must not report a value: ${r.stdout}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -227,7 +227,7 @@ test('CLI --check reports a TOKENLESS file as needing seeding', () => {
     assert.notEqual(r.code, 0, 'a tokenless file is not a passing --check');
     assert.match(r.stdout, /NO publish token/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

@@ -103,7 +103,7 @@ test('CLI: a sandbox under a tmpdir with `~` and a space still runs the unmutate
     assert.doesNotMatch(result.stderr, /ENOENT/);
   } finally {
     sandbox.dispose();
-    rmSync(parent, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

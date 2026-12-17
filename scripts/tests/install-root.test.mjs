@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { findInstallRoot } from '../lib/install-root.mjs';
 
 const TMP = mkdtempSync(join(tmpdir(), 'install-root-'));
-after(() => rmSync(TMP, { recursive: true, force: true }));
+after(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 function layout(name, parent, withLaunch) {
   const install = join(TMP, name);

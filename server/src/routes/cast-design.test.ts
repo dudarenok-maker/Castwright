@@ -265,7 +265,7 @@ beforeEach(() => {
   personaMock.mockReset();
   personaMock.mockResolvedValue('a bright, quick-witted teenage boy');
   for (const f of readdirSync(audioDir)) rmSync(join(audioDir, f), { force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBookOnDisk(characters);
 });
 
@@ -285,8 +285,8 @@ afterEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
-  if (audioDir) rmSync(audioDir, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (audioDir) rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -455,7 +455,7 @@ describe('POST /api/books/:bookId/cast/design', () => {
     });
 
     afterEach(() => {
-      if (siblingBookDir) rmSync(siblingBookDir, { recursive: true, force: true });
+      if (siblingBookDir) rmSync(siblingBookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('a series-wide clone (sibling book) is reported through clonedSkips instead of silently "designed"', async () => {
@@ -1035,7 +1035,7 @@ describe('scope + variantTasks (fs-25)', () => {
       const prequel = JSON.parse(readFileSync(join(prequelDir, '.audiobook', 'cast.json'), 'utf8'));
       expect(prequel.characters[0].voiceUuid).toBe('u_marlow_shared');
     } finally {
-      rmSync(prequelDir, { recursive: true, force: true });
+      rmSync(prequelDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -1230,7 +1230,7 @@ describe('scope + variantTasks (fs-25)', () => {
     });
 
     afterEach(() => {
-      if (siblingBookDir) rmSync(siblingBookDir, { recursive: true, force: true });
+      if (siblingBookDir) rmSync(siblingBookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     it('variant upfront: a series-wide clone (sibling book) is reported before any GPU call, not after', async () => {
@@ -2626,7 +2626,7 @@ describe('F8 — Design full cast in an unconfirmed book keeps the slot in that 
   };
   const otherSlot = () =>
     JSON.parse(readFileSync(join(otherDir(), '.audiobook', 'cast.json'), 'utf8')).characters[0].overrideTtsVoices;
-  afterEach(() => rmSync(otherDir(), { recursive: true, force: true }));
+  afterEach(() => rmSync(otherDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it('unconfirmed: the linked row in a confirmed book takes no slot', async () => {
     writeOtherBook();
@@ -2681,7 +2681,7 @@ describe('F8 — Design full cast emotion variants follow the core\'s sharing de
     writeBookOnDisk([...characters, marlow]);
     writeOtherBook();
   });
-  afterEach(() => rmSync(otherDir(), { recursive: true, force: true }));
+  afterEach(() => rmSync(otherDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const runVariant = () =>
     request(app)
       .post(`/api/books/${bookId}/cast/design`)

@@ -295,7 +295,7 @@ describe('#3965 same-book join gates, through the real analysis jobs', () => {
   const cleanup = async (manuscriptId: string, bookDir: string): Promise<void> => {
     removeManuscript(manuscriptId);
     await clearAnalysisCache(manuscriptId);
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   const tomRoster = [NARR, rosterRow('old-tom-2', 'Old Tom')];
 

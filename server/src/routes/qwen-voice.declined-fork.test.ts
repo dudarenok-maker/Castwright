@@ -148,8 +148,8 @@ const baseRow = {
 };
 
 function seed(bookTwoExtra: Record<string, unknown>) {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   writeBook('Book One', 1, bookOneId, { ...baseRow });
   writeBook('Book Two', 2, bookTwoId, { ...baseRow, declinedVoiceFrom: [bookOneId], ...bookTwoExtra });
   mkdirSync(qwenDir(), { recursive: true });
@@ -219,8 +219,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.VOICE_SAMPLE_AUDIO_DIR;
 });
@@ -729,7 +729,7 @@ describe('#3992 — an unreadable cast.json elsewhere does not fail a design or 
   };
   const solo = (uuid: string, extra: Record<string, unknown> = {}) => {
     seed({});
-    rmSync(bookDir('Book Two'), { recursive: true, force: true });
+    rmSync(bookDir('Book Two'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const one = { ...readRow('Book One'), voiceUuid: uuid, ...extra };
     writeFileSync(castPath('Book One'), JSON.stringify({ characters: [one] }));
     writeFileSync(join(qwenDir(), `qwen-${uuid}.pt`), ORIG_PT);

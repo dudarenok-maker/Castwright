@@ -105,7 +105,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.USER_SETTINGS_FILE;
   for (const k of ENV_KEYS) restoreEnv(k, originalEnv[k]);
@@ -172,7 +172,7 @@ async function seedBook(
   const manuscriptId = `test-escalation-headline-${label}-${Date.now()}-${Math.random()}`;
   const title = `Escalation Headline ${label}`;
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
 
   const { makeBookId } = await import('../workspace/paths.js');

@@ -91,7 +91,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
@@ -141,7 +141,7 @@ describe('PUT /:bookId/state folder rename vs a toggle on the new path (#3700)',
       expect(state.chapters.find((c) => c.id === 1)?.excluded, 'exclusion lost').toBe(true);
     } finally {
       writes.renamedWriteStarted = null;
-      rmSync(newDir, { recursive: true, force: true });
+      rmSync(newDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(join(bookDirOld, '.audiobook'), { recursive: true });
     }
   });

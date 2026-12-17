@@ -388,7 +388,7 @@ export interface BookFlushOutcome {
    RECONNECT_MAX_ATTEMPTS / RECONNECT_BACKOFF_MS). Bounded, unlike the
    hydrate's, because a flush has a waiter (the re-read) that must eventually
    run. */
-const FLUSH_RETRY_DELAYS_MS = [1000, 2000, 4000];
+export const FLUSH_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /* A 4xx is a deliberate refusal (analysis running, path collision, consent);
    it will not change in seven seconds, so it is never re-sent. */
 const PUT_REFUSED_RE = /^Book state PUT failed \(4\d\d\)/;

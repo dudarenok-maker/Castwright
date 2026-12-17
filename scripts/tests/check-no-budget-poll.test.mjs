@@ -108,7 +108,7 @@ test('CLI exits non-zero against a planted budgeted-poll + oversized-timeout fil
     );
     exitCode = result.status;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   assert.notEqual(exitCode, 0, 'checker should exit non-zero for the planted violation');
@@ -137,7 +137,7 @@ test('CLI exits 0 against a clean temp directory', () => {
     );
     exitCode = result.status;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   assert.equal(exitCode, 0, 'checker should exit 0 for a clean file');

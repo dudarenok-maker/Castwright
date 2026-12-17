@@ -25,7 +25,7 @@ vi.mock('../config/resolver.js', async (importOriginal) => {
     }),
   };
 });
-// Qwen must report installed or the repair skips it as engine-unavailable (as chapter-qa-repair.test.ts:65-68).
+// Qwen must report installed or the repair skips it as engine-unavailable (as chapter-qa-repair.test.ts:69-73).
 vi.mock('../workspace/user-settings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../workspace/user-settings.js')>()),
   getLastKnownQwenInstallState: () => 'ready',
@@ -170,7 +170,7 @@ beforeAll(async () => {
   }));
   app = express(); app.use(express.json()); app.use('/api/books', chapterQaRepairRouter);
 });
-afterAll(() => { delete process.env.SEG_SPK_AUTO_REPAIR; delete process.env.SEG_QA_MAX_RERECORDS; rmSync(workspaceRoot, { recursive: true, force: true }); });
+afterAll(() => { delete process.env.SEG_SPK_AUTO_REPAIR; delete process.env.SEG_QA_MAX_RERECORDS; rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe('#3518 qa-repair centroid filter — Qwen tier', () => {
   it('T1 per-character elevation: audition row at 0.6B dropped when the character is pinned to 1.7B', async () => {

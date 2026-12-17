@@ -38,6 +38,6 @@ test('start-app-prod.mjs on Windows Node 24.15.0 prints the refusal and exits 1 
     assert.match(readFileSync(join(logDir, 'node-refused.log'), 'utf8'), /Install Node v24\.16\.0 or newer/);
     assert.equal(snapshotRealLog(), before, 'the refusal must not land in the checkout logs/');
   } finally {
-    rmSync(logDir, { recursive: true, force: true });
+    rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -156,8 +156,8 @@ const promote = (t: Title, previewVoiceId: string, cid = 'wren') =>
     .post(`/api/books/${ids[t]}/cast/${cid}/promote-voice`)
     .send({ previewVoiceId, sampleVoiceId: 'v_wren', modelKey: QWEN_KEY });
 const reset = () => {
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
-  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 };
 const recorded = (): string[] => (existsSync(separatedDir()) ? readdirSync(separatedDir()) : []);
@@ -221,8 +221,8 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  rmSync(workspaceRoot, { recursive: true, force: true });
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('P13-1 — a first design by a row that moved with the decliner is never shared', () => {

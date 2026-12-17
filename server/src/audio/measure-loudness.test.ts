@@ -123,7 +123,7 @@ describe('measureLoudnessFile', () => {
       expect(m!.lra).toBeGreaterThanOrEqual(0);
       expect(m!.tp).toBeLessThan(0);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

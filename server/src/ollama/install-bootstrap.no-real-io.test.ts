@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   fetchSpy.mockRestore();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const base = () => ({ getPlatform: () => 'linux' as const, getArch: () => 'x64', downloadDir: dir });

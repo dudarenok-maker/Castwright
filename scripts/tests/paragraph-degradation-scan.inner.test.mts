@@ -100,8 +100,8 @@ test('a parser crash from a bare callback is reported with its message, and the 
   const good = byName(rep.entries, 'good.md');
   assert.equal(good.status, 'parsed');
   assert.equal(good.result?.chapterCount, 2);
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('a linked folder is listed as a skipped link, not followed and not silently dropped', (t) => {
@@ -135,9 +135,9 @@ test('a linked folder is listed as a skipped link, not followed and not silently
       if (process.platform === 'win32') rmdirSync(link);
       else unlinkSync(link);
     } finally {
-      rmSync(lib, { recursive: true, force: true });
-      rmSync(aux, { recursive: true, force: true });
-      rmSync(target, { recursive: true, force: true });
+      rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 });
@@ -155,8 +155,8 @@ test('a parse that never settles is reported timed out and the scan goes on', ()
   assert.equal(hang.status, 'unparsed');
   assert.match(hang.reason ?? '', /timed out after 90 s/);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('a child that hard-exits without reporting is unparsed with its exit code', () => {
@@ -173,8 +173,8 @@ test('a child that hard-exits without reporting is unparsed with its exit code',
   assert.match(e.reason ?? '', /exited without reporting/);
   assert.match(e.reason ?? '', /exit code 1/);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('an .fb2 file is listed unsupported and never spawned; reports go only under out', () => {
@@ -204,8 +204,8 @@ test('an .fb2 file is listed unsupported and never spawned; reports go only unde
   assert.match(md, /book\.fb2/);
   assert.match(md, /Unsupported \(2\)/);
   assert.match(md, /Build: [0-9a-f]{40}/);
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* ---- measurements (#2254 Phase 7a step 3) ---------------------------------- */
@@ -371,7 +371,7 @@ test('the declared language comes from a Calibre metadata.opf beside the file; u
   assert.equal(m.language.declaredSource, 'metadata.opf');
   assert.equal(m.nonRuCyrillic, true);
   assert.equal(measureBook({ format: 'markdown', chapters: [] }, { language: 'ru' }).nonRuCyrillic, false);
-  rmSync(lib, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('the summary sorts books by their maximum, shows the flags and lists non-ru Cyrillic apart', () => {
@@ -673,7 +673,7 @@ test('a <div>-paragraphed EPUB is labelled extractor-merged (#4217), and the lab
   // The copy lives only under --out.
   assert.ok(existsSync(join(out, 'whatif')));
   assert.deepEqual(readdirSync(lib), ['divs.epub'], 'nothing else is written into the library');
-  rmSync(lib, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('a genuinely merged <p> is flagged and not labelled', async () => {
@@ -690,7 +690,7 @@ test('a genuinely merged <p> is flagged and not labelled', async () => {
     renderSummary({ library: lib, build: 'b', entries }, {}),
     /Extractor-merged \(#4217\): books the extractor merges \(0\)/,
   );
-  rmSync(lib, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('an EPUB whose copy yields another chapter count or other titles is what-if not aligned, and labels nothing', async () => {
@@ -711,8 +711,8 @@ test('an EPUB whose copy yields another chapter count or other titles is what-if
   const md = renderSummary({ library: lib, build: 'b', entries }, {});
   assert.match(md, /short\.epub: what-if not aligned/);
   assert.match(md, /Extractor-merged \(#4217\): books the extractor merges \(0\)/);
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('a MOBI is what-if not computed, per book', () => {
@@ -726,8 +726,8 @@ test('a MOBI is what-if not computed, per book', () => {
   });
   assert.equal(whatIf(byName(rep.entries, 'book.mobi')).status, 'not computed');
   assert.match(renderSummary(rep, {}), /book\.mobi: what-if not computed/);
-  rmSync(lib, { recursive: true, force: true });
-  rmSync(aux, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('an EPUB that never parses gets no what-if and never stops the scan', () => {
@@ -738,7 +738,7 @@ test('an EPUB that never parses gets no what-if and never stops the scan', () =>
   assert.equal(byName(rep.entries, 'a.epub').status, 'unparsed');
   assert.equal(byName(rep.entries, 'a.epub').result, undefined);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
-  rmSync(lib, { recursive: true, force: true });
+  rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /* ---- --dump (#2254 spec §4.4 step 2): read-only, byte-exact chapter bodies ---- */
@@ -833,8 +833,8 @@ test('--dump: the fixture really triggers the self-heal (positive control)', () 
   const before = readFileSync(copyState);
   healViaFindBook(copy);
   assert.ok(!readFileSync(copyState).equals(before), 'findBookByManuscriptId must rewrite state.json here');
-  rmSync(ws.root, { recursive: true, force: true });
-  rmSync(copy, { recursive: true, force: true });
+  rmSync(ws.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('--dump never rewrites state.json and writes the record bodies exactly', async () => {
@@ -865,7 +865,7 @@ test('--dump never rewrites state.json and writes the record bodies exactly', as
       createHash('sha256').update(h.body, 'utf8').digest('hex'),
     ]),
   );
-  rmSync(ws.root, { recursive: true, force: true });
+  rmSync(ws.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('--dump of a restructured book writes the hints bodies exactly, not a fresh parse', async () => {
@@ -890,7 +890,7 @@ test('--dump of a restructured book writes the hints bodies exactly, not a fresh
   assert.equal(r.json?.hintsSource, 'persisted');
   assert.equal(readFileSync(join(out, 'ch1.txt'), 'utf8'), bodies[0]);
   assert.equal(readFileSync(join(out, 'ch2.txt'), 'utf8'), bodies[1]);
-  rmSync(ws.root, { recursive: true, force: true });
+  rmSync(ws.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('--dump with an unknown chapter id writes nothing and exits non-zero', () => {
@@ -901,7 +901,7 @@ test('--dump with an unknown chapter id writes nothing and exits non-zero', () =
   assert.equal(r.json?.ok, false);
   assert.match(String(r.json?.error), /unknown chapter id 99/);
   assert.equal(existsSync(out), false);
-  rmSync(ws.root, { recursive: true, force: true });
+  rmSync(ws.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test('--dump of a book with no manuscript record writes nothing and exits non-zero', () => {
@@ -911,5 +911,5 @@ test('--dump of a book with no manuscript record writes nothing and exits non-ze
   const r = runDump([ws.bookDir, '--chapters', '1', '--out', out]);
   assert.notEqual(r.status, 0);
   assert.equal(existsSync(out), false);
-  rmSync(ws.root, { recursive: true, force: true });
+  rmSync(ws.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

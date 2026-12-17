@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(bookDir, { recursive: true, force: true });
+  rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('analysis-state store', () => {

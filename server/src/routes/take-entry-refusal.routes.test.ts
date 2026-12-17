@@ -107,7 +107,7 @@ beforeEach(() => {
   fault.onReconcile = null;
 });
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const post = (path: string) => request(app).post(`/api/books/${encodeURIComponent(bookId)}/${path}`).send({});

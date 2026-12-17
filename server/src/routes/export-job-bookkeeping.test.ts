@@ -119,13 +119,16 @@ beforeEach(async () => {
   resetJobs?.();
   const exportsDir = join(bookDir, 'exports');
   const manifestsDir = join(bookDir, '.audiobook', 'export-manifests');
-  if (existsSync(exportsDir)) rmSync(exportsDir, { recursive: true, force: true });
-  if (existsSync(manifestsDir)) rmSync(manifestsDir, { recursive: true, force: true });
+  if (existsSync(exportsDir))
+    rmSync(exportsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (existsSync(manifestsDir))
+    rmSync(manifestsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterAll(async () => {
   await awaitInFlightJobs?.();
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

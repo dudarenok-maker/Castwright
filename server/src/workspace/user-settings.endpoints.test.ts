@@ -37,12 +37,12 @@ const ep = (id: string) => ({
 
 beforeEach(() => {
   if (existsSync(USER_SETTINGS_PATH)) rmSync(USER_SETTINGS_PATH, { force: true });
-  rmSync(ARCHIVE, { force: true, recursive: true });
+  rmSync(ARCHIVE, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   _resetUserSettingsCache();
 });
 afterAll(() => {
   if (existsSync(USER_SETTINGS_PATH)) rmSync(USER_SETTINGS_PATH, { force: true });
-  rmSync(ARCHIVE, { force: true, recursive: true });
+  rmSync(ARCHIVE, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
   _resetUserSettingsCache();
 });
 
@@ -286,7 +286,7 @@ describe('readUserSettings — endpoint entries parse one by one (#3084 P25)', (
     await quietly(async () => {
       expect((await readUserSettings()).displayName).toBe('Kept');
       expect(statSync(ARCHIVE).isDirectory()).toBe(true);
-      rmSync(ARCHIVE, { recursive: true, force: true });
+      rmSync(ARCHIVE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await readUserSettings();
       expect(readFileSync(ARCHIVE, 'utf8')).toContain('"id":"Retry_Bad"');
       await mutateUserSettings(() => ({ displayName: 'After' }));
@@ -325,7 +325,7 @@ describe('readUserSettings — endpoint entries parse one by one (#3084 P25)', (
       await mutateUserSettings(() => ({ analyzerEndpointKeys: { other } }));
       const onDisk = JSON.parse(readFileSync(USER_SETTINGS_PATH, 'utf8')) as { analyzerEndpointKeys: Record<string, unknown> };
       expect(onDisk.analyzerEndpointKeys).toEqual({ other, lab: rawKey });
-      rmSync(ARCHIVE, { recursive: true, force: true });
+      rmSync(ARCHIVE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await readUserSettings(); // the retry lands
       const archived = readFileSync(ARCHIVE, 'utf8');
       expect(archived).toContain('"position":"lab"');

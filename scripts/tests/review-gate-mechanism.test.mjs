@@ -508,7 +508,7 @@ test('headingAnchors strips a closed-ATX heading\'s trailing hashes', () => {
       'closed-ATX trailing hashes leaked into the anchor as "foo-" instead of being stripped to "foo"',
     );
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -594,7 +594,7 @@ test('syncAgentSkills writes a real, git-sourced mirror for a file on main and s
     );
     assert.ok(!existsSync(join(tmpMirror, 'does')), "a FILES entry not on 'main' must not create any output");
   } finally {
-    rmSync(tmpMirror, { recursive: true, force: true });
+    rmSync(tmpMirror, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -665,7 +665,7 @@ test('resolveMainSha resolves a local main branch, falls back to origin/main on 
       'syncAgentSkills must fail loudly, not silently skip every file, when main cannot be resolved',
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -728,7 +728,7 @@ test('readCommittedOnMain (and syncAgentSkills end to end) reads main, never wha
       "syncAgentSkills wrote the unmerged feature-branch content instead of main's",
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -832,7 +832,7 @@ test('syncOneFile throws when the CANONICAL SOURCE has a UTF-8 BOM, and writes n
       'a BOM-poisoned canonical source must not produce a mirrored file at all',
     );
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -874,7 +874,7 @@ test('syncOneFile throws when SKILL.md frontmatter is not the first line, and le
       'a malformed canonical source must not clobber a pre-existing good mirror',
     );
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

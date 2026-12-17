@@ -2514,7 +2514,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
       expect(prior.rows.map((c) => c.id)).toEqual(['live']);
       expect(prior.source).toBe('cast');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2538,7 +2538,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
          which is the honest answer and is what disables detection for the run
          rather than producing a wrong verdict. */
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2549,7 +2549,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
       expect(prior.rows).toEqual([]);
       expect(prior.source).toBe('none');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2563,7 +2563,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
         reason: 'corrupt',
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2574,7 +2574,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
       writeFileSync(carryPath(dir), JSON.stringify({ characters: [{ id: 'stale' }] }));
       await expect(readPriorCastForMerge(dir)).rejects.toMatchObject({ reason: 'corrupt' });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2587,7 +2587,7 @@ describe('readPriorCastForMerge (srv-13 carryover fallback)', () => {
       expect(prior.rows.map((c) => c.id)).toEqual(['wren']);
       expect(prior.source).toBe('carryover');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -2639,7 +2639,7 @@ describe('recordRetirements clears a dropped self-loop notLinkedTo edge (#2133)'
       ) as { characters: Array<{ id: string; notLinkedTo?: Array<{ bookId: string; characterId: string }> }> };
       expect(cast.characters.find((c) => c.id === 'mayrin')!.notLinkedTo ?? []).toEqual([]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -2677,7 +2677,7 @@ describe('recordRetirements clears a dropped self-loop notLinkedTo edge (#2133)'
         { bookId, characterId: 'someone-else' },
       ]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -2913,7 +2913,7 @@ describe('bookIdForRetirementCleanup wired into every real call site (F8, #2163)
         warnSpy.mockRestore();
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -3035,7 +3035,7 @@ describe('bookIdForRetirementCleanup wired into every real call site (F8, #2163)
         warnSpy.mockRestore();
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -3959,7 +3959,7 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -4088,7 +4088,7 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
         delete (globalThis as Record<string, unknown>).__analysis_test_book_language_override;
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
     60_000,
@@ -4186,7 +4186,7 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     },
     60_000,
@@ -4297,7 +4297,7 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -4438,7 +4438,7 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
         delete (globalThis as Record<string, unknown>).__analysis_test_book_language_override;
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
     },
@@ -4650,7 +4650,7 @@ describe('runMainAnalyzerJob — narrated-speech check log line (#2325/#2342 C4 
         delete (globalThis as Record<string, unknown>).__analysis_test_book_language_override;
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
         if (originalEscalation === undefined) delete process.env.ATTRIBUTION_ESCALATION;
@@ -4826,7 +4826,7 @@ describe('runSubsetAnalyzerJob — re-reports a coverage failure instead of sile
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -4906,7 +4906,7 @@ describe('runSubsetAnalyzerJob — re-reports a coverage failure instead of sile
         } finally {
           removeManuscript(manuscriptId);
           await clearAnalysisCache(manuscriptId);
-          rmSync(bookDir, { recursive: true, force: true });
+          rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
           else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
         }
@@ -5033,7 +5033,7 @@ describe('runMainAnalyzerJob — chapter-failed frames carry phase (plan 287 T1)
       delete (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection;
       removeManuscript(manuscriptId);
       await clearAnalysisCache(manuscriptId);
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
       else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
     }
@@ -5221,7 +5221,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       delete (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection;
       removeManuscript(manuscriptId);
       await clearAnalysisCache(manuscriptId);
-      rmSync(bookDir, { recursive: true, force: true });
+      rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       if (originalRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
       else process.env.STAGE2_COVERAGE_RETRIES = originalRetries;
     }
@@ -5719,7 +5719,7 @@ describe('runMainAnalyzerJob — cast id history end-to-end guard (#2040 Task 8)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -5836,7 +5836,7 @@ describe('runMainAnalyzerJob — cast id history end-to-end guard (#2040 Task 8)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -5952,7 +5952,7 @@ describe('runMainAnalyzerJob — cast id history end-to-end guard (#2040 Task 8)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -6234,7 +6234,7 @@ describe('runMainAnalyzerJob — #2584/#2570 an established ASCII id survives a 
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -6485,7 +6485,7 @@ describe('runMainAnalyzerJob — an interim cast.json write cannot swap a persis
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
         if (originalConcurrency === undefined) delete process.env.ANALYZER_OLLAMA_CONCURRENCY;
@@ -6739,7 +6739,7 @@ describe('runMainAnalyzerJob — early remap pass, main path (#2040 Task 10)', (
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -6934,7 +6934,7 @@ describe('runMainAnalyzerJob — early remap pass, main path (#2040 Task 10)', (
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -7218,7 +7218,7 @@ describe('runMainAnalyzerJob — a re-minted live id drops its history entry (#2
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -7474,7 +7474,7 @@ describe('runSubsetAnalyzerJob — early remap pass, subset path (#2040 Task 11)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -7661,7 +7661,7 @@ describe('runSubsetAnalyzerJob — early remap pass, subset path (#2040 Task 11)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -7831,7 +7831,7 @@ describe('runSubsetAnalyzerJob — early remap pass, subset path (#2040 Task 11)
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -8090,7 +8090,7 @@ describe('runSubsetAnalyzerJob — #2584/#2570 an established ASCII id survives 
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -8354,7 +8354,7 @@ describe('runSubsetAnalyzerJob — a re-minted live id drops its history entry (
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -8622,7 +8622,7 @@ describe('runSubsetAnalyzerJob — a supersededBy entry whose target died is pru
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -8844,7 +8844,7 @@ describe('#1447 third-party front-matter guard — main-route integration', () =
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -8946,7 +8946,7 @@ describe('#1447 third-party front-matter guard — main-route integration', () =
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -9433,7 +9433,7 @@ describe('runMainAnalyzerJob — the remap never retires a LIVE prior id (#2040 
       } finally {
         removeManuscript(manuscriptId);
         await clearAnalysisCache(manuscriptId);
-        rmSync(bookDir, { recursive: true, force: true });
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
         else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
       }
@@ -9842,7 +9842,7 @@ describe('Task 6c (#2246) - the analyzer path stops defaulting to en', () => {
       const stillRunning = isAnalysisJobRunning(manuscriptId) || !((o2?.endedAt ?? 0) > syntheticEndedAt);
       server?.close();
       removeManuscript(manuscriptId);
-      rmSync(workspaceRoot, { recursive: true, force: true });
+      rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       if (prevWorkspaceDir === undefined) delete process.env.WORKSPACE_DIR;
       else process.env.WORKSPACE_DIR = prevWorkspaceDir;
       const undiciCalls = g3004.__analysis_test_undici_calls;
@@ -9903,7 +9903,7 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     for (const b of made.splice(0)) {
       removeManuscript(b.manuscriptId);
       await clearAnalysisCache(b.manuscriptId);
-      rmSync(b.bookDir, { recursive: true, force: true });
+      rmSync(b.bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -11302,7 +11302,7 @@ async function suggestedPairsAfterJob(
     delete (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection;
     removeManuscript(manuscriptId);
     await clearAnalysisCache(manuscriptId);
-    rmSync(bookDir, { recursive: true, force: true });
+    rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
     else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
   }

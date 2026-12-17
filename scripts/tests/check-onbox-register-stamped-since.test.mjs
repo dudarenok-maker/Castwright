@@ -237,7 +237,7 @@ test('git: resolveStampedSinceBaseline reads the real file content at a real ref
     assert.match(atBase.text, /v1/);
     assert.match(atBase.text, /nBASE00/);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -256,7 +256,7 @@ test('git: resolveStampedSinceBaseline reports "missing" for a file added after 
     const result = resolveStampedSinceBaseline(repo, LIVE, baseSha, runner);
     assert.equal(result.status, 'missing');
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -271,7 +271,7 @@ test('git: resolveStampedSinceBaseline fails closed (status error) for a ref tha
     assert.equal(result.status, 'error');
     assert.match(result.message, /totally-not-a-real-ref/);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -323,7 +323,7 @@ test('CLI --stamped-since, real subprocess: unstamped content drift exits 1', ()
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /npm run stamp:publish-token/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -345,7 +345,7 @@ test('CLI --stamped-since, real subprocess: content changed AND stamped exits 0'
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout, /OK/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -367,7 +367,7 @@ test('CLI --stamped-since, real subprocess: no content change (token-only bump) 
     const r = runFixtureCli(root, ['--stamped-since', baseSha]);
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -388,7 +388,7 @@ test('CLI --stamped-since, real subprocess: file newly added since the ref exits
     const r = runFixtureCli(root, ['--stamped-since', baseSha]);
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -407,7 +407,7 @@ test('CLI --stamped-since, real subprocess: an unresolvable ref exits 1, never r
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /unresolvable ref must never read as "no change"/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -427,7 +427,7 @@ test('CLI --stamped-since, real subprocess: missing working-tree file exits 0', 
     const r = runFixtureCli(root, ['--stamped-since', baseSha]);
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -439,7 +439,7 @@ test('CLI --stamped-since, real subprocess: no value given -> refused, exit 1', 
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /requires a value/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -451,7 +451,7 @@ test('CLI --stamped-since, real subprocess: passed twice -> refused, exit 1', ()
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /more than once/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -463,7 +463,7 @@ test('CLI --stamped-since, real subprocess: combined with --against-published ->
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /cannot be combined with --against-published/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -475,6 +475,6 @@ test('CLI --stamped-since, real subprocess: combined with --discharging -> refus
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.match(r.stdout + r.stderr, /cannot be combined with --discharging/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

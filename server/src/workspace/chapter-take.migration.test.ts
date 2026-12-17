@@ -134,7 +134,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('quarantineToOrphaned', () => {
@@ -155,7 +155,7 @@ describe('quarantineToOrphaned', () => {
 
   it('G10: throws ENOENT and never recreates the book folder when audio/ is gone (M6: recursive mkdir)', async () => {
     const book = seedBook();
-    rmSync(book.audio, { recursive: true, force: true });
+    rmSync(book.audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await expect(withHandle(book, (h) => take.quarantineToOrphaned(h, [join(book.audio, 'x.mp3')], 'test'))).rejects.toMatchObject({
       code: 'ENOENT',
     });

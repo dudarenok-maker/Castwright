@@ -94,7 +94,7 @@ describe('default wiring on the real code path (win32, mocked spawn)', () => {
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
     expect(process.platform).toBe(realPlatform);
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('1. time out then a different identity: pid reused, start proceeds (5 s then 15 s)', () => {
@@ -201,7 +201,7 @@ describe('own identity read (win32, mocked spawn, no startIdFn)', () => {
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
     expect(process.platform).toBe(realPlatform);
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('(a) time out then answer: the note carries the second answer (5 s then 15 s)', async () => {

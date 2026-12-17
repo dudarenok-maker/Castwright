@@ -85,11 +85,11 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 beforeEach(() => {
-  rmSync(booksRoot, { recursive: true, force: true });
+  rmSync(booksRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('persistEmotionVariant — linked-cast propagation', () => {

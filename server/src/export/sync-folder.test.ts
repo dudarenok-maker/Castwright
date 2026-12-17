@@ -51,7 +51,7 @@ describe('writeToSyncFolder', () => {
   });
 
   afterEach(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('copies the source into the destination folder, returning the final path', async () => {
@@ -163,7 +163,7 @@ describe('writeToSyncFolder — Drive hint wrapping', () => {
         /Google Drive for Desktop/i,
       );
     } finally {
-      rmSync(driveTmp, { recursive: true, force: true });
+      rmSync(driveTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -183,7 +183,7 @@ describe('writeToSyncFolder — Drive hint wrapping', () => {
       expect((err as { code?: string }).code).toBe('ENOSPC');
       expect(((err as { cause?: { code?: string } }).cause ?? {}).code).toBe('ENOSPC');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -217,7 +217,7 @@ describe('writeToSyncFolder — Drive hint wrapping', () => {
       expect(msg).not.toMatch(/copyfile/i);
       expect((err as { code?: string }).code).toBe('EPERM');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -235,7 +235,7 @@ describe('writeToSyncFolder — Drive hint wrapping', () => {
       expect((err as { code?: string }).code).toBe('ENOSPC');
       expect(((err as { cause?: { code?: string } }).cause ?? {}).code).toBe('ENOSPC');
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -253,7 +253,7 @@ describe('writeToSyncFolder — Drive hint wrapping', () => {
         /Google Drive|OneDrive/i,
       );
     } finally {
-      rmSync(plainTmp, { recursive: true, force: true });
+      rmSync(plainTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
@@ -271,7 +271,7 @@ describe('writeFolderToSyncFolder', () => {
   });
 
   afterEach(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('copies every .mp3 into <destDir>/<bookSubfolder>/', async () => {
@@ -343,7 +343,7 @@ describe('stage / commit / discard (#4228)', () => {
   });
 
   afterEach(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('stage leaves the earlier final file untouched and writes a .tmp-<tag> beside it', async () => {

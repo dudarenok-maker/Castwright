@@ -108,7 +108,7 @@ afterEach(async () => {
   delete process.env.LAN_HTTPS;
   delete process.env.LAN_AUTH_TOKEN;
   delete process.env.LAN_HTTPS_PORT;
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('devices route (srv-33)', () => {

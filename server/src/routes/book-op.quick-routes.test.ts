@@ -78,7 +78,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   for (const id of manuscriptIds) rmSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'handoff', 'cache',`${id}.json`), { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -87,7 +87,7 @@ afterEach(() => {
   spies.readJsonGate = null;
   spies.clearAnalysisCache.mockClear();
   for (const id of manuscriptIds) manuscripts.removeManuscript(id);
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 interface Seeded {
@@ -441,7 +441,7 @@ describe('#3711 task 3 -- DELETE only clears the analysis cache when it removed 
     const gate = stateJsonGate(book.bookDir);
     const deleteP = fire(request(app).delete(`/api/books/${book.bookId}`));
     await gate.parked(); // removeBookFolder is queued on the state-json lock
-    rmSync(book.bookDir, { recursive: true, force: true }); // moved/deleted out of process
+    rmSync(book.bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // moved/deleted out of process
     gate.release();
     const res = await deleteP;
     expect(res.status).toBe(204);

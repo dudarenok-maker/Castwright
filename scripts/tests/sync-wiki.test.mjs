@@ -30,8 +30,8 @@ test('copyWikiTree copies markdown and images, excluding .git', () => {
     );
     assert.equal(existsSync(path.join(dest, '.git')), false);
   } finally {
-    rmSync(src, { recursive: true, force: true });
-    rmSync(dest, { recursive: true, force: true });
+    rmSync(src, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -53,8 +53,8 @@ test('copyWikiTree mirrors: removes stale dest files no longer in source, preser
     assert.equal(readFileSync(path.join(dest, '.git', 'HEAD'), 'utf8'), 'ref: refs/heads/master');
     assert.equal(readFileSync(path.join(dest, 'Home.md'), 'utf8'), '# Home');
   } finally {
-    rmSync(src, { recursive: true, force: true });
-    rmSync(dest, { recursive: true, force: true });
+    rmSync(src, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -66,7 +66,7 @@ test('copyWikiTree throws when the source directory is missing', () => {
       /source directory not found/,
     );
   } finally {
-    rmSync(dest, { recursive: true, force: true });
+    rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -96,8 +96,8 @@ test('diffWikiTree reports added/removed/changed pages without mutating either t
     assert.equal(existsSync(path.join(dest, 'Stale-Page.md')), true);
     assert.equal(readFileSync(path.join(dest, 'Home.md'), 'utf8'), 'old home content');
   } finally {
-    rmSync(src, { recursive: true, force: true });
-    rmSync(dest, { recursive: true, force: true });
+    rmSync(src, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -115,8 +115,8 @@ test('diffWikiTree ignores .git and walks nested directories', () => {
     assert.deepEqual(added, ['images/cover.png']);
     assert.deepEqual(removed, []);
   } finally {
-    rmSync(src, { recursive: true, force: true });
-    rmSync(dest, { recursive: true, force: true });
+    rmSync(src, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

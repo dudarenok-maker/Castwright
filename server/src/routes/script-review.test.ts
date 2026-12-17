@@ -306,7 +306,7 @@ beforeEach(() => {
   runReview.mockReset();
   engineState.engine = 'gemini';
   delete process.env.ANALYZER_NUM_CTX;
-  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   // Default: warm succeeds instantly so the existing local-engine tests
   // (which don't care about the warm step) are unaffected; individual
   // Task 6 tests override this per-case.
@@ -316,7 +316,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

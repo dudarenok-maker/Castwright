@@ -139,10 +139,10 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   delete process.env.STRUCTURE_ENGINE;
-  rmSync(settingsTmpDir, { recursive: true, force: true });
+  rmSync(settingsTmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 afterEach(() => {
@@ -197,8 +197,8 @@ async function seedRunnableBook(): Promise<{
      Without this, the second case's renameWithRetry target already exists (the
      first case's completed run left its book at newDir) and Windows refuses
      a rename onto an existing directory (EPERM) — clean slate per case. */
-  rmSync(oldDir, { recursive: true, force: true });
-  rmSync(newDir, { recursive: true, force: true });
+  rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(newDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(oldDir, '.audiobook'), { recursive: true });
 
   const { makeBookId } = await import('../workspace/paths.js');

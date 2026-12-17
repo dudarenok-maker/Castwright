@@ -21,7 +21,7 @@ describe('state-io reads survive the exists-then-read race (#3700)', () => {
     try {
       await expect(readJson(join(dir, 'state.json'))).resolves.toBeNull();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -30,7 +30,7 @@ describe('state-io reads survive the exists-then-read race (#3700)', () => {
     try {
       await expect(readJsonWithRecovery(join(dir, 'state.json'), { keep: 3 })).resolves.toBeNull();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -41,7 +41,7 @@ describe('state-io reads survive the exists-then-read race (#3700)', () => {
       writeFileSync(join(dir, 'state.json'), '{not json');
       await expect(readJson(join(dir, 'state.json'))).rejects.toBeInstanceOf(SyntaxError);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

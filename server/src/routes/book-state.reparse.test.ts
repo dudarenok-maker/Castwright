@@ -109,7 +109,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
   delete process.env.WORKSPACE_DIR;
 });
@@ -289,7 +289,7 @@ describe('reparse handler — preserves manuscript-edits.json', () => {
          on the cast lock after the 500 returns; drain that queue first. */
       const { withCastLock } = await import('../workspace/cast-lock.js');
       await withCastLock(bookDir, async () => undefined);
-      rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+      rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(revisionsPath, { force: true });
     }
   });
@@ -353,7 +353,7 @@ describe('reparse handler — keeps quarantined audio (K7)', () => {
     expect(readFileSync(orphan, 'utf8')).toBe('KEEP');
     expect(existsSync(join(bookDir, 'audio', 'nested'))).toBe(false);
     expect(existsSync(join(bookDir, 'audio', '01-chapter-one.mp3'))).toBe(false);
-    rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
+    rmSync(join(bookDir, 'audio'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 });
 

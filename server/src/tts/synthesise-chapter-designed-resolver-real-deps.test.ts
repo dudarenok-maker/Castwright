@@ -152,7 +152,7 @@ afterEach(() => {
   fetchMock.mockReset();
   vi.restoreAllMocks(); // fs-38 Wave 3c, Task 22 — undo the per-test `global.fetch` spy below.
   delete process.env.WORKSPACE_DIR;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('synthesise-chapter designed-voice self-heal pre-pass — REAL production deps (fs-38 Wave 3b2, Task 12 review I-1)', () => {

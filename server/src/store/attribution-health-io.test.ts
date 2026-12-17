@@ -24,7 +24,7 @@ function dirWith(stateFields: Record<string, unknown>): string {
 }
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 // A real (long, unambiguous) Russian chapter body — well over the 150-word
@@ -324,6 +324,26 @@ describe('resolveAttributionState — the nine-row fixture table (Wave 1 states 
     const r = await resolveAttributionState(bookDir);
     expect(r.state).toBe('ok');
     expect(r.measurement?.spokenTotal).toBeGreaterThan(0);
+  });
+
+  it('#5982: opts.collectNarratorSpoken reaches the measurement; absent opts leaves narratorSpoken off', async () => {
+    const { bookDir } = await buildBook({
+      language: 'ru',
+      castCharacters: [
+        { id: 'narrator', name: 'Narrator', role: 'narrator', color: '#000' },
+        { id: 'egor', name: 'Егор', role: 'Boy', color: '#111' },
+      ],
+      chapters: [{ id: 1, title: 'Ch1', body: RU_DIALOGUE_BODY }],
+      cacheChapters: {
+        1: [s('narrator', '— Ничего нет,'), s('narrator', '— сказал Егор.'), s('egor', '— Значит, ищем дальше.')],
+      },
+    });
+    const withOpt = await resolveAttributionState(bookDir, { collectNarratorSpoken: true });
+    expect(withOpt.measurement?.narratorIdSpoken).toBeGreaterThan(0);
+    expect(withOpt.measurement?.narratorSpoken).toHaveLength(withOpt.measurement!.narratorIdSpoken);
+    const without = await resolveAttributionState(bookDir);
+    expect(without.measurement).not.toBeNull();
+    expect(without.measurement).not.toHaveProperty('narratorSpoken');
   });
 
   it('row 7: en-declared book whose text is not English -> unmeasurable (corroboration disagrees)', async () => {

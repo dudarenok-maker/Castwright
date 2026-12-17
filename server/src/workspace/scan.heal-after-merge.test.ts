@@ -58,7 +58,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   delete process.env.WORKSPACE_DIR;
-  await rm(workspaceRoot, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('backfillAudioModelKeysFromSegments across a merge', () => {

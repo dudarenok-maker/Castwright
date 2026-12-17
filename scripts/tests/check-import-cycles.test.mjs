@@ -106,7 +106,7 @@ test('loadAllowlist reads a JSON array of cycles', () => {
   try {
     assert.deepEqual(loadAllowlist(path), [['a.ts', 'b.ts']]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -117,7 +117,7 @@ test('loadAllowlist throws when the file is not a JSON array', () => {
   try {
     assert.throws(() => loadAllowlist(path), /must be a JSON array/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

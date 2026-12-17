@@ -15,7 +15,7 @@ vi.mock('./parse-in-worker.js', async (orig) => {
 });
 
 const dir = mkdtempSync(join(tmpdir(), 'cw-4242-srcpath-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('parseManuscript with sourcePath', () => {
   it('sends no buffer to the worker and parses identically', async () => {

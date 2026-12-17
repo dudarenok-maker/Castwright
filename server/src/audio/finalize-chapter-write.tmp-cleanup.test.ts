@@ -132,7 +132,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const leftovers = () => readdirSync(audioRoot).filter((f) => /\.(tmp|next|discard)-/.test(f));
