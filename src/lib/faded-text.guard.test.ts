@@ -26,9 +26,13 @@
    `.test.` or `.spec.` and everything in src/test/. Two things are counted per file,
    including behind a variant prefix (`hover:`, `placeholder:`, `sm:` and so on), and
    compared with the committed baseline, src/lib/faded-text-allowlist.json:
-   - every `text-ink/<n>` with n below 60, however faint (`/25`, `/10`, `/5`), and
-     bracketed values below 0.60 or 60% (`text-ink/[0.45]`, `text-ink/[45%]`). A
-     bracketed value the guard cannot read as a number counts as faded.
+   - every `text-<token>/<n>` with n below 60, however faint (`/25`, `/10`, `/5`), and
+     bracketed values below 0.60 or 60% (`text-ink/[0.45]`, `text-cream/[45%]`). A
+     bracketed value the guard cannot read as a number counts as faded. The tokens are
+     the theme text colours of src/styles.css: `ink`, `ink-soft`, `ink-mute`, `canvas`,
+     `canvas-warm`, `canvas-mute`, `cream` (text on dark surfaces), `magenta`,
+     `magenta-on-dark`, `purple-deep` and `peach-ink`. The cream and canvas floors
+     were raised to /60 in #5997 (fb5725bf), so they are scanned too.
    - every `opacity-<n>` with n from 1 to 60, and bracketed values in the same range
      (`opacity-[0.4]`), on any element. An opacity fade dims the element's text, so it
      is held to the same floor: full-ink text at opacity-60 lands on `/60`, anything
@@ -40,7 +44,8 @@
      A conditional class that applies the same fade (`readOnly ? 'opacity-40' : ''`)
      is a bare `opacity-*`, so it is counted and allowlisted under rule 2.
    The scan is textual, so a match in a comment counts too.
-   Not scanned: src/styles.css and other colours.
+   Not scanned: src/styles.css, and Tailwind palette colours that are not theme tokens
+   (`text-red-600/50`, `text-amber-800/70`, `text-white/50`).
 
    The classification rule, for every such occurrence (including ones behind
    `hover:`, `group-hover:`, `placeholder:`, `disabled:`, `sm:` and so on):
@@ -87,9 +92,14 @@ const ROOT_DIR = join(SRC_DIR, '..');
 const TEST_SUPPORT_DIR = join(SRC_DIR, 'test');
 const ALLOWLIST_PATH = join(LIB_DIR, 'faded-text-allowlist.json');
 
-/* `text-ink/<n>` and `[<value>]` (0.45 or 45%). Anything that does not parse as a number is
-   counted: an arbitrary value this guard cannot read is not shown to be >= 0.60. */
-const INK_FADE = /\btext-ink\/(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
+/* `text-<token>/<n>` and `[<value>]` (0.45 or 45%), for the theme text tokens in src/styles.css
+   (`--color-*`): ink, canvas and cream (text on dark surfaces), magenta, magenta-on-dark,
+   purple-deep, peach-ink and their -soft/-mute/-warm variants. Tailwind palette colours
+   (`text-red-600/50`, `text-white/50`) are not theme tokens and are not scanned.
+   Anything that does not parse as a number is counted: an arbitrary value this guard cannot
+   read is not shown to be >= 0.60. */
+const TEXT_TOKEN_FADE =
+  /\btext-(?:ink(?:-soft|-mute)?|canvas(?:-warm|-mute)?|cream|magenta(?:-on-dark)?|purple-deep|peach-ink)\/(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
 /* `opacity-<n>` / `opacity-[<value>]` with its variant prefix. `bg-opacity-*` and
    `text-opacity-*` are not matched (the lookbehind rejects a preceding `-`). */
 const OPACITY_FADE = /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\d+)(?![\w.%[\]/-])/g;
@@ -104,7 +114,7 @@ function toPercent(value: string): number {
 
 function countFaded(source: string): number {
   let count = 0;
-  for (const m of source.matchAll(INK_FADE)) {
+  for (const m of source.matchAll(TEXT_TOKEN_FADE)) {
     const percent = toPercent(m[1]);
     if (!(percent >= FLOOR_PERCENT)) count++;
   }
@@ -206,6 +216,28 @@ describe('faded-text guard', () => {
         'opacity-0 group-hover:opacity-100 opacity-100 hover:opacity-90 opacity-70 opacity-[0.8] bg-opacity-50 text-opacity-40',
       ),
     ).toBe(0);
+  });
+
+  it('fails cream and canvas text fades below /60, prefixed or bracketed, like text-ink', () => {
+    expect(countFaded('text-cream/40')).toBe(1);
+    expect(countFaded('text-canvas/[0.3]')).toBe(1);
+    expect(countFaded('placeholder:text-cream/50 hover:text-canvas/[45%]')).toBe(2);
+    expect(countFaded('text-cream/60 text-canvas/70 text-cream text-canvas bg-cream/20')).toBe(0);
+  });
+
+  it('fails the other opacity-modulated theme text tokens too', () => {
+    expect(countFaded('text-magenta/50 text-magenta-on-dark/40 text-purple-deep/30')).toBe(3);
+    expect(countFaded('text-magenta/60 text-purple-deep/80 text-red-600/50')).toBe(0);
+  });
+
+  it('passes an allowlisted cream icon and fails the same file once text is faded', () => {
+    const icon = '<Icon className="w-4 h-4 text-cream/40" />';
+    const actual = { 'src/components/icon-case.tsx': countFaded(icon) };
+    expect(compareToAllowlist(actual, { 'src/components/icon-case.tsx': 1 })).toEqual([]);
+    const grown = {
+      'src/components/icon-case.tsx': countFaded(`${icon}<p className="text-canvas/[0.3]">x</p>`),
+    };
+    expect(compareToAllowlist(grown, { 'src/components/icon-case.tsx': 1 })).toHaveLength(1);
   });
 
   it('exempts disabled: opacity (the owner disabled-state ruling), but not a bare opacity', () => {
