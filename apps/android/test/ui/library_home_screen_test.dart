@@ -166,7 +166,29 @@ class _RecordingThumbnails extends ThumbnailCache {
   @override
   Future<String?> ensureThumbnail(String bookId, {String? coverUrl}) async {
     urls.add(coverUrl);
-    return '/t/thumbs/$bookId-${urls.length}.jpg';
+    final v = Uri.tryParse(coverUrl ?? '')?.queryParameters['v'] ?? 0;
+    return '/t/thumbs/$bookId-$v.jpg';
+  }
+}
+
+/// Names each thumbnail after the requested cover version, like the real
+/// cache; while [failing], a versioned request falls back to the stale file.
+class _FlakyThumbnails extends ThumbnailCache {
+  _FlakyThumbnails(DriftLocalLibrary library)
+      : super(
+            fs: InMemoryFileStore(),
+            store: library,
+            fetch: (bookId) async => const []);
+
+  final List<String?> urls = [];
+  bool failing = false;
+
+  @override
+  Future<String?> ensureThumbnail(String bookId, {String? coverUrl}) async {
+    urls.add(coverUrl);
+    final v = int.tryParse(Uri.tryParse(coverUrl ?? '')?.queryParameters['v'] ?? '');
+    if (v == null || failing) return '/t/thumbs/$bookId-1.jpg';
+    return '/t/thumbs/$bookId-$v.jpg';
   }
 }
 
@@ -200,6 +222,45 @@ void main() {
     await tester.tap(find.byKey(const Key('library-sync')));
     await tester.pumpAndSettle();
     expect(thumbnails.urls, [null, v1, '/api/books/b1/cover?v=2']);
+
+    await library.close();
+  });
+
+  testWidgets('retries a failed cover refresh on the next library load',
+      (tester) async {
+    final library = DriftLocalLibrary(
+        LibraryDatabase(NativeDatabase.memory()), InMemoryFileStore(),
+        root: '/t');
+    final sync = _CoverSync(library);
+    final thumbnails = _FlakyThumbnails(library);
+    final rt = await _buildTestRuntime(library,
+        syncOverride: sync, thumbnailsOverride: thumbnails);
+    addTearDown(rt.dispose);
+
+    Finder coverFile(String path) => find.byWidgetPredicate((w) =>
+        w is Image && w.image is FileImage && (w.image as FileImage).file.path == path);
+
+    await tester.pumpWidget(MaterialApp(
+      home: LibraryHomeScreen(
+          runtime: rt, server: _server, onUnpair: () async {}),
+    ));
+    await tester.pumpAndSettle();
+    const v2 = '/api/books/b1/cover?v=2';
+
+    // v2 arrives but the fetch fails: the stale v1 file stays on screen.
+    thumbnails.failing = true;
+    sync.version = 2;
+    await tester.tap(find.byKey(const Key('library-sync')));
+    await tester.pumpAndSettle();
+    expect(thumbnails.urls.where((u) => u == v2), hasLength(1));
+    expect(coverFile('/t/thumbs/b1-1.jpg'), findsWidgets);
+
+    // The next load retries the same version and shows the new cover.
+    thumbnails.failing = false;
+    await tester.tap(find.byKey(const Key('library-sync')));
+    await tester.pumpAndSettle();
+    expect(thumbnails.urls.where((u) => u == v2), hasLength(2));
+    expect(coverFile('/t/thumbs/b1-2.jpg'), findsWidgets);
 
     await library.close();
   });

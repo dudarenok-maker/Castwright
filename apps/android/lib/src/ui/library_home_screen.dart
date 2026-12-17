@@ -151,6 +151,13 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
     }
   }
 
+  /// Whether [path] is the thumbnail for [url]'s cover version. A URL without
+  /// a `v` (older server) is satisfied by any cached file.
+  bool _isVersion(String? path, String bookId, String url) {
+    final v = int.tryParse(Uri.tryParse(url)?.queryParameters['v'] ?? '');
+    return path != null && (v == null || path.endsWith('/$bookId-$v.jpg'));
+  }
+
   Future<void> _loadCovers(List<LibraryBook> books) async {
     for (final b in books) {
       final url = b.coverUrl;
@@ -171,8 +178,16 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         if (mounted && path != null && !superseded) {
           setState(() => _covers[b.bookId] = path);
         }
+        // A stale file means the fetch failed: forget the URL so the next
+        // load retries it.
+        if (url != null && !_isVersion(path, b.bookId, url)) {
+          if (_coverUrls[b.bookId] == url) _coverUrls.remove(b.bookId);
+        }
       } catch (_) {
         /* no cover — show a placeholder */
+        if (url != null && _coverUrls[b.bookId] == url) {
+          _coverUrls.remove(b.bookId);
+        }
       }
     }
   }
