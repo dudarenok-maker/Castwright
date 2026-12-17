@@ -4,9 +4,15 @@
    The owner decision (2026-12-17, superseding 2026-12-16): text never goes below
    `text-ink/60`. The muted-text colour tokens in src/styles.css do not change;
    `text-ink/30`-`/55` stay allowed only for icons, dividers/separators and pure
-   decoration, plus disabled controls (which WCAG exempts). The hierarchy is
-   `/60` muted, `/70` secondary, full ink primary.
+   decoration. The hierarchy is `/60` muted, `/70` secondary, full ink primary.
    https://github.com/dudarenok-maker/Castwright/issues/5997
+
+   Owner ruling on the disabled/inactive exception (2026-12-17):
+   https://github.com/dudarenok-maker/Castwright/issues/6027#issuecomment-7803259519
+   Text on a disabled or aria-disabled control, and text dimmed with `opacity-*` to
+   show a disabled or inactive state, may stay below `text-ink/60`. Every other
+   faded text is held to `/60`. WCAG 1.4.3 exempts inactive components, but the
+   exception is the owner's to grant and rests on that ruling alone.
 
    Contrast of `text-ink/NN` against --canvas (#fffdfb), --canvas-warm (#fcded7)
    and the dark-theme canvas (#14110f):
@@ -29,8 +35,10 @@
    1. Icon only. The element renders no text, only an icon or SVG (for example
       `<IconX className="w-4 h-4 text-ink/40" />`). Text-contrast rules do not
       apply. Keep it unchanged; it counts as kept.
-   2. Disabled control. The class sits on a disabled control or on a `disabled:`
-      variant. WCAG exempts inactive controls. Keep it.
+   2. Disabled or inactive state, per the owner ruling above. The class sits on a
+      disabled or aria-disabled control (including a `disabled:` variant), or on
+      text whose state is signalled by `opacity-*` dimming. Keep it. Text that is
+      merely secondary, unfocused or low-priority is not a disabled state: rule 4.
    3. Pure decoration. The element contains nothing but a separator or ornament
       glyph (`·`, `•`, `—`, `/`, `|`). Keep the class and add
       `aria-hidden="true"` to that element if it does not already have it. Never
@@ -46,8 +54,8 @@
    Updating the baseline: after editing a file, set its entry in
    src/lib/faded-text-allowlist.json to the number of matches this guard now
    finds there, and delete the entry when that number is 0. Keys stay sorted,
-   2-space indent. Only raise an entry for an icon-only, disabled or
-   pure-decoration use (rules 1-3).
+   2-space indent. Only raise an entry for an icon-only, disabled/inactive-state
+   or pure-decoration use (rules 1-3).
 
    CI selection: on a diff touching only .tsx files, the `--changed`-scoped Ubuntu
    leg (verify.yml, frontend-tests) does not select this file, because it reads the
@@ -89,7 +97,7 @@ function compareToAllowlist(
       problems.push(
         `${file}: ${found} faded-text matches below AA, allowlist permits ${permitted}. ` +
           'Raise essential text to text-ink/60 (see the rule above); only raise the allowlist ' +
-          'for an icon-only, disabled or pure-decoration use.',
+          'for an icon-only, disabled/inactive-state or pure-decoration use.',
       );
     } else if (found < permitted) {
       problems.push(
