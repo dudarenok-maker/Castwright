@@ -63,12 +63,8 @@ async function expectNoDuplicateLandmarks(page: Page, state: string): Promise<vo
 async function expectNoViolations(page: Page, state: string): Promise<void> {
   await expectNoDuplicateLandmarks(page, state);
 
-  // One node is excluded: the job row's timestamp (`text-ink/55` on #fffdfb,
-  // 4.22:1) is in src/components/export-queue-row.tsx, which #6023 raises to
-  // `text-ink/60`. #6023 should remove this `exclude`.
   const modalContext = {
     include: [['[data-testid="export-audiobook-modal"]']],
-    exclude: [['[data-testid="export-active-job"] span.text-xs.text-ink\\/55']],
   };
   const modalLevel = await runAxe(page, modalContext, {});
   expect(modalLevel, `modal-level axe violations (${state}):\n${modalLevel.join('\n')}`).toEqual(
