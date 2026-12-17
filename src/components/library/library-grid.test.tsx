@@ -5,6 +5,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryGrid } from './library-grid';
+
+vi.mock('../../modals/cover-picker', () => ({
+  CoverPicker: (props: {
+    open: boolean;
+    onPicked: (choice: { coverImageUrl: string }) => void;
+  }) =>
+    props.open ? (
+      <button onClick={() => props.onPicked({ coverImageUrl: '/cover?v=2' })}>stub pick</button>
+    ) : null,
+}));
 import type { LibraryAuthor, LibraryBook } from '../../lib/types';
 import type { EditBookMetaPatch } from '../../modals/edit-book-meta';
 
@@ -149,6 +159,44 @@ describe('LibraryGrid Add-book tile', () => {
     expect(circle.className).not.toMatch(/(^|\s)bg-peach(\s|$)/);
     expect(circle.className).not.toMatch(/(^|\s)border-peach(\s|$)/);
     expect(circle.className).not.toMatch(/(^|\s)text-white(\s|$)/);
+  });
+});
+
+describe('LibraryGrid cover override (#4013)', () => {
+  it('gives way to a newer cover URL from the store', () => {
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
+    });
+    const view = (coverImageUrl: string) => {
+      const book = { ...makeBook('b1', 'One'), coverImageUrl };
+      return (
+        <Provider store={store}>
+          <LibraryGrid
+            loaded
+            isLibraryEmpty={false}
+            authors={[{ name: book.author, series: [{ name: book.series, books: [book] }] }]}
+            activeBookId={null}
+            onOpenBook={vi.fn()}
+            onDeleteBook={vi.fn()}
+            onReparseBook={vi.fn()}
+            onReplaceManuscript={vi.fn()}
+            onEditBook={vi.fn()}
+            onStartNew={vi.fn()}
+            onOpenSeriesMemory={vi.fn()}
+          />
+        </Provider>
+      );
+    };
+    const { rerender } = render(view('/cover?v=1'));
+    const src = () => screen.getByTestId('book-cover-b1').getAttribute('src');
+
+    fireEvent.click(screen.getByRole('button', { name: /book options/i }));
+    fireEvent.click(screen.getByText(/find cover image/i));
+    fireEvent.click(screen.getByRole('button', { name: 'stub pick' }));
+    expect(src()).toBe('/cover?v=2');
+
+    rerender(view('/cover?v=3'));
+    expect(src()).toBe('/cover?v=3');
   });
 });
 

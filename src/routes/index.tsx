@@ -211,7 +211,7 @@ export function BooksRoute() {
         if (res) dispatch(libraryActions.hydrate(res));
       }}
       onCoverChanged={async () => {
-        /* The CoverPicker modal already POSTed / DELETEd; just refresh
+        /* The CoverPicker modal already saved the change; just refresh
            the library so the new coverImageUrl propagates through the
            slice and other surfaces (Listen header) repaint on next mount. */
         const res = await api.getLibrary().catch(() => null);
@@ -1222,6 +1222,9 @@ function ListenRoute({ bookId }: { bookId: string }) {
   const coverFraming = useAppSelector(
     (s) => s.library.books.find((b) => b.bookId === bookId)?.coverFraming,
   );
+  const coverSource = useAppSelector(
+    (s) => s.library.books.find((b) => b.bookId === bookId)?.coverSource ?? null,
+  );
   return (
     <ListenView
       bookId={bookId}
@@ -1261,6 +1264,7 @@ function ListenRoute({ bookId }: { bookId: string }) {
       bookCoverGradient={coverGradient}
       bookCoverImageUrl={coverImageUrl}
       bookCoverFraming={coverFraming}
+      bookCoverSource={coverSource}
       onCoverChanged={async () => {
         /* Refresh the library so the Listen view picks up the new
            coverImageUrl via the slice selector above. */

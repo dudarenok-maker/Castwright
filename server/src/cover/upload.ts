@@ -16,6 +16,7 @@
    - patchStateFraming(bookDir, framing): persists pan + zoom onto the
      existing coverImage record. No-op when no cover is pinned. */
 
+import multer from 'multer';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { reencodeToJpeg } from './reencode.js';
 
@@ -34,6 +35,17 @@ export class UploadError extends Error {
     super(message);
     this.name = 'UploadError';
   }
+}
+
+/** The 4xx status of a refused upload, from either multer's size limit or
+    validateUpload. */
+export function uploadErrorStatus(err: unknown): 400 | 413 | 415 {
+  if (err instanceof multer.MulterError) return err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+  if (err instanceof UploadError) {
+    if (err.kind === 'oversize') return 413;
+    if (err.kind === 'invalid_mime') return 415;
+  }
+  return 400;
 }
 
 export interface CoverFraming {
@@ -107,14 +119,17 @@ export async function patchStateLocalCover(
   /** Runs inside the lock once state.json is confirmed present - the cover
       file write, so nothing lands in a book folder that moved or was deleted. */
   beforeWrite?: () => Promise<void>,
-): Promise<boolean> {
+): Promise<number | false> {
+  const version = Date.now();
   /* #3400 + #3700 -- read-modify-write under the per-book lock and the
      state-json leaf lock (`updateStateAtDir`). `false` = state.json absent
-     (deleted/moved while queued): nothing was written. */
-  return updateStateAtDir(
+     (deleted/moved while queued): nothing was written. Otherwise the written
+     cover's `version`. */
+  const wrote = await updateStateAtDir(
     bookDir,
     (state) => {
       state.coverImage = {
+        version,
         source: 'local',
         originalFilename,
         uploadedAt: new Date().toISOString(),
@@ -124,6 +139,7 @@ export async function patchStateLocalCover(
     },
     { beforeWrite },
   );
+  return wrote && version;
 }
 
 export function clampFraming(framing: CoverFraming): CoverFraming {

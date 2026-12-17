@@ -37,6 +37,8 @@ import {
   mockUndoRejectOrphanMatch,
   _resetMockRejectedOrphanPairs,
   api,
+  CoverPreviewExpiredError,
+  SlugCollisionError,
 } from './api';
 
 describe('mockGetSetupReadiness', () => {
@@ -976,5 +978,39 @@ describe('mockRejectOrphanMatch / mockUndoRejectOrphanMatch (#2092/#2089 M5, rev
     _resetMockRejectedOrphanPairs();
     const res = await mockUndoRejectOrphanMatch(args);
     expect(res.wasRejected).toBe(false);
+  });
+});
+
+describe('confirmBook 409s (#4013)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const conflict = (body: object) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 409, json: async () => body })),
+    );
+  const confirm = () =>
+    api.confirmBook({
+      tempId: 't',
+      author: 'A',
+      series: '',
+      seriesPosition: null,
+      title: 'T',
+      isStandalone: true,
+      cover: { kind: 'preview', choiceKey: 'embedded' },
+    });
+
+  it('throws CoverPreviewExpiredError, not a slug collision, for cover_preview_expired', async () => {
+    conflict({ error: 'cover_preview_expired' });
+    const error = await confirm().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CoverPreviewExpiredError);
+    expect(error).not.toBeInstanceOf(SlugCollisionError);
+  });
+
+  it('still throws SlugCollisionError for a plain 409', async () => {
+    conflict({ error: 'slug_collision', suggestedTitle: 'T (2)' });
+    await expect(confirm()).rejects.toBeInstanceOf(SlugCollisionError);
   });
 });

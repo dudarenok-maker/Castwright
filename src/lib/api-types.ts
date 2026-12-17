@@ -578,6 +578,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/import/{tempId}/cover/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List cover candidates for a staged import
+         * @description The staged EPUB's own cover first (`id: embedded`), then the
+         *     OpenLibrary, Apple Books and Google Books matches for `title` and
+         *     `author`. The matches are remembered on the staging entry, which is the
+         *     only place a preview URL comes from. An empty `title` searches nothing.
+         */
+        get: operations["getStagedCoverCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/preview/{choiceKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The image bytes of one staged cover choice */
+        get: operations["getStagedCoverPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/designed-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render the designed cover for the details as typed */
+        get: operations["getStagedDesignedCoverPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import/{tempId}/cover/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stage a local cover image (JPEG/PNG) for a book not yet confirmed */
+        post: operations["uploadStagedCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books": {
         parameters: {
             query?: never;
@@ -910,12 +984,47 @@ export interface paths {
          */
         post: operations["setCover"];
         /**
-         * Remove the cached cover and revert to the procedural gradient
-         * @description Removes `<bookDir>/.audiobook/cover.jpg` and clears the
-         *     `coverImage` field from state.json. Idempotent — succeeds even
-         *     when no cover exists.
+         * Remove the current cover and fall back to the designed one
+         * @description Replaces `<bookDir>/.audiobook/cover.jpg` with the designed cover.
+         *     When none can be drawn (the script's fonts are missing, or the text has
+         *     glyphs they lack), removes the file and clears the `coverImage` field
+         *     from state.json instead. Succeeds even when no cover exists.
          */
         delete: operations["deleteCover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cover/designed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draw the designed cover and pin it as this book's cover */
+        post: operations["setDesignedCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cover/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The book's current cover URL and source */
+        get: operations["getCoverMeta"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4895,10 +5004,10 @@ export interface components {
              * @description Which catalogue this candidate came from. Drives the picker source badge.
              * @enum {string}
              */
-            source: "openlibrary" | "apple" | "google";
+            source: "openlibrary" | "apple" | "google" | "epub";
             /**
-             * Format: uri
-             * @description Direct cover image URL for this source.
+             * Format: uri-reference
+             * @description Direct cover image URL for this source; a same-origin path for `epub`.
              */
             coverUrl: string;
             /** @description Optional display string — `<publisher> · <year>` (best-effort). */
@@ -5113,11 +5222,17 @@ export interface components {
             /**
              * Format: uri-reference
              * @description Server-relative URL for the cached cover image bytes (always
-             *     `/api/books/{bookId}/cover`). Present only when the book has
+             *     `/api/books/{bookId}/cover?v={version}`; the integer version
+             *     changes whenever the bytes do). Present only when the book has
              *     a cover cached on disk (`.audiobook/cover.jpg`). When
              *     absent, the UI falls back to `coverGradient`.
              */
             coverImageUrl?: string;
+            /**
+             * @description Where the cached cover came from. Null when there is no cover.
+             * @enum {string|null}
+             */
+            coverSource?: "openlibrary" | "apple" | "google" | "local" | "epub" | "designed" | null;
             /**
              * @description Optional pan + zoom for the cover. Absent → renderers fall
              *     back to bare `object-cover` (the default before plan 40
@@ -5248,6 +5363,8 @@ export interface components {
             /** @example imp_abc123 */
             tempId: string;
             candidate: components["schemas"]["ImportCandidate"];
+            /** @description True when the uploaded EPUB carried a usable cover image, now kept on the staging entry. Always false for other formats. */
+            hasEmbeddedCover: boolean;
         };
         ConfirmBookRequest: {
             tempId: string;
@@ -5276,9 +5393,33 @@ export interface components {
             language?: string | null;
             /** @description Chapter slugs to seed as excluded=true in state.json. Built client-side from the candidate.chapters[].id + title; the server re-derives the slug to match. */
             excludedSlugs?: string[];
+            cover?: components["schemas"]["ConfirmCoverChoice"];
+        };
+        /**
+         * @description The cover to write as the book is created. Absent means `auto`.
+         *     `preview` writes exactly the bytes previewed under `choiceKey`,
+         *     `designed` renders the designed cover from the confirmed details, and
+         *     `auto` searches online after the book exists, ending in the designed
+         *     cover when nothing is found. An explicit choice that cannot be written
+         *     leaves the book without a cover; it is never replaced by a search.
+         */
+        ConfirmCoverChoice: {
+            /** @enum {string} */
+            kind: "preview";
+            /** @description `embedded`, `upload`, or `candidate:<CoverCandidate.id>`. */
+            choiceKey: string;
+            framing?: components["schemas"]["CoverFraming"];
+        } | {
+            /** @enum {string} */
+            kind: "designed";
+        } | {
+            /** @enum {string} */
+            kind: "auto";
         };
         ConfirmBookResponse: components["schemas"]["UploadResponse"] & {
             bookId: string;
+            /** @description Versioned URL of the cover written with the book; null when none was written yet (`auto`) or the chosen one could not be written. */
+            coverImageUrl: string | null;
             author: string;
             series: string;
             /** @description Series position. Allows decimals for novellas (e.g. 1.5). */
@@ -8180,7 +8321,21 @@ export interface components {
             updatedAt: number;
         };
     };
-    responses: never;
+    responses: {
+        /** @description The `tempId` is unknown, expired or already consumed */
+        StagingExpired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: string;
+                    /** @enum {string} */
+                    code: "staging_expired";
+                };
+            };
+        };
+    };
     parameters: {
         /**
          * @description #3713 — the `repairEpoch` `GET /api/info` served when the page loaded.
@@ -9070,6 +9225,184 @@ export interface operations {
             };
         };
     };
+    getStagedCoverCandidates: {
+        parameters: {
+            query?: {
+                title?: string;
+                author?: string;
+            };
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Candidate list (may be empty) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        candidates: components["schemas"]["CoverCandidate"][];
+                    };
+                };
+            };
+            410: components["responses"]["StagingExpired"];
+        };
+    };
+    getStagedCoverPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tempId: string;
+                /** @description `embedded`, `upload`, or `candidate:<CoverCandidate.id>`. */
+                choiceKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG bytes, `Cache-Control no-store` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description No such choice: never listed, never uploaded, or no embedded cover */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description The candidate could not be downloaded or decoded */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getStagedDesignedCoverPreview: {
+        parameters: {
+            query?: {
+                title?: string;
+                author?: string;
+                series?: string;
+                seriesPosition?: number;
+                language?: string;
+                /** @description `1` for a standalone book: no series line is drawn. */
+                isStandalone?: "1";
+            };
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG bytes, `Cache-Control no-store` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description No designed cover can be drawn */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "cover_fonts_pending" | "designed_unavailable";
+                        /** @enum {string} */
+                        code: "cover_fonts_pending" | "designed_unavailable";
+                        /**
+                         * @description Present with `cover_fonts_pending`.
+                         * @enum {string}
+                         */
+                        script?: "cjk-sc" | "cjk-jp";
+                    };
+                };
+            };
+        };
+    };
+    uploadStagedCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tempId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    image: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Staged; preview it as `upload` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        choiceKey: "upload";
+                    };
+                };
+            };
+            /** @description Missing `image` field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            410: components["responses"]["StagingExpired"];
+            /** @description Upload exceeds 10 MB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is not a PNG or JPEG */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The image could not be decoded and re-encoded to JPEG */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     confirmBook: {
         parameters: {
             query?: never;
@@ -9099,26 +9432,24 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A book with this slug already exists on disk */
+            /**
+             * @description `slug_collision`: a book with this slug already exists on disk.
+             *     `cover_preview_expired`: the chosen preview is no longer cached;
+             *     nothing was created.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @example slug_collision */
-                        error?: string;
+                        /** @enum {string} */
+                        error?: "slug_collision" | "cover_preview_expired";
                         suggestedTitle?: string;
                     };
                 };
             };
-            /** @description Import tempId expired or already consumed */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            410: components["responses"]["StagingExpired"];
         };
     };
     uploadManuscript: {
@@ -9920,7 +10251,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** Format: uri-reference */
+                        /**
+                         * Format: uri-reference
+                         * @description Versioned cover URL (`?v=` integer); changes with the bytes.
+                         */
                         coverImageUrl: string;
                     };
                 };
@@ -9959,12 +10293,107 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Cover removed (or was never present) */
-            204: {
+            /** @description Cover removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri-reference
+                         * @description The designed cover URL, or null when the book is left on the gradient.
+                         */
+                        coverImageUrl: string | null;
+                    };
+                };
+            };
+            /** @description Book not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    setDesignedCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri-reference */
+                        coverImageUrl: string;
+                    };
+                };
+            };
+            /** @description Book not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No designed cover can be drawn; the current cover is kept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "cover_fonts_pending" | "designed_unavailable";
+                        /** @enum {string} */
+                        code: "cover_fonts_pending" | "designed_unavailable";
+                        /**
+                         * @description Present with `cover_fonts_pending`.
+                         * @enum {string}
+                         */
+                        script?: "cjk-sc" | "cjk-jp";
+                    };
+                };
+            };
+        };
+    };
+    getCoverMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri-reference */
+                        coverImageUrl: string | null;
+                        /** @enum {string|null} */
+                        source: "openlibrary" | "apple" | "google" | "local" | "epub" | "designed" | null;
+                        /** @description The import's background cover search is still running. */
+                        searching: boolean;
+                    };
+                };
             };
             /** @description Book not found */
             404: {
@@ -10000,7 +10429,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** Format: uri-reference */
+                        /**
+                         * Format: uri-reference
+                         * @description Versioned cover URL (`?v=` integer); changes with the bytes.
+                         */
                         coverImageUrl: string;
                         originalFilename?: string | null;
                     };

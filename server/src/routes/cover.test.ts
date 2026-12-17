@@ -64,7 +64,7 @@ beforeAll(async () => {
       manuscriptFile: 'manuscript.txt',
       castConfirmed: false,
       chapters: [{ id: 1, title: 'Chapter 1', slug: '01-chapter-one' }],
-      coverGradient: ['#000', '#fff'],
+      coverGradient: ['#000000', '#ffffff'],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }),
@@ -105,6 +105,33 @@ function imageResponse(bytes: Uint8Array): Response {
    header stub was never decodable. Generated in beforeAll (sharp is async). */
 let SAMPLE_JPEG: Uint8Array;
 
+const statePath = () => join(bookDir, '.audiobook', 'state.json');
+const coverPath = () => join(bookDir, '.audiobook', 'cover.jpg');
+const readState = () => JSON.parse(readFileSync(statePath(), 'utf8'));
+const patchState = (patch: Record<string, unknown>) =>
+  writeFileSync(statePath(), JSON.stringify({ ...readState(), ...patch }));
+
+/* DELETE falls back to the designed cover; a failing renderer is how a test gets
+   a book with no cover at all. */
+async function removeToGradient() {
+  const designed = await import('../cover/designed.js');
+  const { DesignedCoverError } = await import('../cover/fonts.js');
+  const spy = vi
+    .spyOn(designed, 'renderDesignedCover')
+    .mockRejectedValue(new DesignedCoverError('font', 'latin'));
+  const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const res = await request(app).delete(`/api/books/${bookId}/cover`);
+  spy.mockRestore();
+  quiet.mockRestore();
+  return res;
+}
+
+async function expectDesignedFile() {
+  const sharp = (await import('sharp')).default;
+  const meta = await sharp(readFileSync(coverPath())).metadata();
+  expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 1600, 1600]);
+}
+
 describe('cover router — happy path', () => {
   it('GET /candidates aggregates sources and returns composite-id candidates', async () => {
     // Only OpenLibrary returns docs here; apple + google resolve empty.
@@ -139,7 +166,11 @@ describe('cover router — happy path', () => {
       .set('Content-Type', 'application/json')
       .send({ candidateId: 'openlibrary:555' });
     expect(res.status).toBe(200);
-    expect(res.body.coverImageUrl).toBe(`/api/books/${bookId}/cover`);
+    const saved = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
+    expect(Number.isInteger(saved.coverImage.version)).toBe(true);
+    expect(res.body.coverImageUrl).toBe(
+      `/api/books/${bookId}/cover?v=${saved.coverImage.version}`,
+    );
 
     const onDisk = join(bookDir, '.audiobook', 'cover.jpg');
     expect(existsSync(onDisk)).toBe(true);
@@ -174,12 +205,12 @@ describe('cover router — happy path', () => {
     expect(onDisk[1]).toBe(0xd8);
   });
 
-  it('DELETE removes the cached file and clears state.json coverImage', async () => {
-    const res = await request(app).delete(`/api/books/${bookId}/cover`);
-    expect(res.status).toBe(204);
+  it('DELETE with a renderer failure removes the file, clears coverImage and returns null', async () => {
+    const res = await removeToGradient();
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ coverImageUrl: null });
 
-    const onDisk = join(bookDir, '.audiobook', 'cover.jpg');
-    expect(existsSync(onDisk)).toBe(false);
+    expect(existsSync(coverPath())).toBe(false);
 
     const state = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
     expect(state.coverImage).toBeUndefined();
@@ -220,7 +251,7 @@ describe('cover router — error paths', () => {
     expect(res.body.kind).toBe('http');
   });
 
-  it('all four endpoints return 404 for an unknown bookId', async () => {
+  it('every endpoint returns 404 for an unknown bookId', async () => {
     const stranger = 'no-such-book__nowhere__nope';
     const r1 = await request(app).get(`/api/books/${stranger}/cover/candidates`);
     const r2 = await request(app)
@@ -232,6 +263,9 @@ describe('cover router — error paths', () => {
     expect(r2.status).toBe(404);
     expect(r3.status).toBe(404);
     expect(r4.status).toBe(404);
+    const r5 = await request(app).post(`/api/books/${stranger}/cover/designed`);
+    const r6 = await request(app).get(`/api/books/${stranger}/cover/meta`);
+    expect([r5.status, r6.status]).toEqual([404, 404]);
   });
 });
 
@@ -252,7 +286,11 @@ describe('POST /:bookId/cover/upload (plan 40)', () => {
       .attach('image', jpeg, { filename: 'mine.jpg', contentType: 'image/jpeg' });
 
     expect(res.status).toBe(200);
-    expect(res.body.coverImageUrl).toBe(`/api/books/${bookId}/cover`);
+    const saved = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
+    expect(Number.isInteger(saved.coverImage.version)).toBe(true);
+    expect(res.body.coverImageUrl).toBe(
+      `/api/books/${bookId}/cover?v=${saved.coverImage.version}`,
+    );
     expect(res.body.originalFilename).toBe('mine.jpg');
 
     const onDisk = join(bookDir, '.audiobook', 'cover.jpg');
@@ -529,7 +567,7 @@ describe('PATCH /:bookId/cover/framing (plan 40)', () => {
   });
 
   it('404s when the book has no cover pinned', async () => {
-    await request(app).delete(`/api/books/${bookId}/cover`);
+    await removeToGradient();
     const res = await request(app)
       .patch(`/api/books/${bookId}/cover/framing`)
       .set('Content-Type', 'application/json')
@@ -593,5 +631,118 @@ describe('cover router -- a real CoverSourceError reaches the client unchanged (
     expect(String(errSpy.mock.calls[0][0])).toContain('[cover] sendFile failed for');
     vi.restoreAllMocks();
     rmSync(coverPath, { force: true });
+  });
+});
+
+/* #4013 (plan 302 Task 7) -- the designed cover on demand, as Remove's fallback,
+   and the cover meta read. */
+describe('designed cover and cover meta (#4013)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('POST /cover/designed writes the designed cover and returns its versioned URL', async () => {
+    await removeToGradient();
+    const res = await request(app).post(`/api/books/${bookId}/cover/designed`);
+    expect(res.status).toBe(200);
+    const saved = readState().coverImage;
+    expect(saved.source).toBe('designed');
+    expect(res.body).toEqual({ coverImageUrl: `/api/books/${bookId}/cover?v=${saved.version}` });
+    await expectDesignedFile();
+  });
+
+  it('POST /cover/designed re-renders under the lock when the fields changed since the first render', async () => {
+    const designed = await import('../cover/designed.js');
+    const real = designed.renderDesignedCover;
+    const spy = vi.spyOn(designed, 'renderDesignedCover').mockImplementationOnce(async (input) => {
+      const bytes = await real(input);
+      patchState({ title: 'Renamed Meanwhile' });
+      return bytes;
+    });
+    const res = await request(app).post(`/api/books/${bookId}/cover/designed`);
+    patchState({ title: TITLE });
+    expect(res.status).toBe(200);
+    expect(spy.mock.calls.map(([input]) => input.title)).toEqual([TITLE, 'Renamed Meanwhile']);
+  });
+
+  it.each([
+    ['font', { error: 'designed_unavailable', code: 'designed_unavailable' }],
+    ['fonts-pending', { error: 'cover_fonts_pending', code: 'cover_fonts_pending', script: 'cjk-sc' }],
+  ] as const)('POST /cover/designed answers 422 on a %s failure and keeps the cover', async (kind, body) => {
+    const { DesignedCoverError } = await import('../cover/fonts.js');
+    const designed = await import('../cover/designed.js');
+    await request(app).post(`/api/books/${bookId}/cover/designed`);
+    const before = readFileSync(coverPath());
+    vi.spyOn(designed, 'renderDesignedCover').mockRejectedValue(
+      new DesignedCoverError(kind, kind === 'fonts-pending' ? 'cjk-sc' : 'latin'),
+    );
+    const res = await request(app).post(`/api/books/${bookId}/cover/designed`);
+    expect(res.status).toBe(422);
+    expect(res.body).toEqual(body);
+    expect(readFileSync(coverPath())).toEqual(before);
+  });
+
+  it('DELETE replaces the cover with the designed one and returns its URL', async () => {
+    writeFileSync(coverPath(), SAMPLE_JPEG);
+    patchState({ coverImage: { source: 'local', version: 1 } });
+    const designed = await import('../cover/designed.js');
+    const spy = vi.spyOn(designed, 'renderDesignedCover');
+
+    const res = await request(app).delete(`/api/books/${bookId}/cover`);
+
+    expect(res.status).toBe(200);
+    const saved = readState().coverImage;
+    expect(saved.source).toBe('designed');
+    expect(res.body).toEqual({ coverImageUrl: `/api/books/${bookId}/cover?v=${saved.version}` });
+    await expectDesignedFile();
+    /* The book is standalone: the `Standalones` folder name is never drawn. */
+    expect(spy.mock.calls[0][0].series).toBeNull();
+  });
+
+  it('GET /cover/meta returns the source and the versioned URL', async () => {
+    await request(app).delete(`/api/books/${bookId}/cover`);
+    const res = await request(app).get(`/api/books/${bookId}/cover/meta`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      coverImageUrl: `/api/books/${bookId}/cover?v=${readState().coverImage.version}`,
+      source: 'designed',
+      searching: false,
+    });
+  });
+
+  it('GET /cover/meta reads a legacy OpenLibrary record as openlibrary', async () => {
+    writeFileSync(coverPath(), SAMPLE_JPEG);
+    patchState({ coverImage: { openLibraryId: '1', version: 7 } });
+    const res = await request(app).get(`/api/books/${bookId}/cover/meta`);
+    expect(res.body.source).toBe('openlibrary');
+  });
+
+  it('GET /cover/meta answers nulls for a coverless book', async () => {
+    await removeToGradient();
+    const res = await request(app).get(`/api/books/${bookId}/cover/meta`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ coverImageUrl: null, source: null, searching: false });
+  });
+
+  it('GET /cover/meta reports searching while a background fetch is in flight', async () => {
+    await removeToGradient();
+    const search = await import('../cover/search.js');
+    const { backgroundFetchCover } = await import('../cover/store.js');
+    let finish!: () => void;
+    vi.spyOn(search, 'firstAvailableCover').mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve(null);
+      }),
+    );
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const fetching = backgroundFetchCover(bookDir, TITLE, AUTHOR, bookId);
+
+    const during = await request(app).get(`/api/books/${bookId}/cover/meta`);
+    finish();
+    await fetching;
+    const after = await request(app).get(`/api/books/${bookId}/cover/meta`);
+
+    expect(during.body).toEqual({ coverImageUrl: null, source: null, searching: true });
+    expect(after.body.searching).toBe(false);
   });
 });

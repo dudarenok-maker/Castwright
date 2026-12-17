@@ -92,6 +92,14 @@ export const librarySlice = createSlice({
       if (existing >= 0) s.books[existing] = a.payload;
       else s.books.push(a.payload);
     },
+    /** Point one book at a new cover URL (its `?v=` changed server-side). */
+    setCoverUrl: {
+      reducer: (s, a: PayloadAction<{ bookId: string; url: string | null }>) => {
+        const all = [...s.books, ...flattenAuthors(s.authors)];
+        for (const b of all) if (b.bookId === a.payload.bookId) b.coverImageUrl = a.payload.url ?? undefined;
+      },
+      prepare: (bookId: string, url: string | null) => ({ payload: { bookId, url } }),
+    },
     /** Replace the paused/halted snapshot map from a single
      *  `getActiveAnalyses()` response. Called from Layout's cold-boot
      *  effect — one network call serves both the top-bar pill hydrate

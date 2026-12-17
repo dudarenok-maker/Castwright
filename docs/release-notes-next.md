@@ -32,6 +32,10 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.18.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## ✨ Headline features
+
+- **A new book's cover is settled before analysis starts (#4013).** The details screen shows a cover tile: the EPUB's embedded cover, else the first online match (OpenLibrary, Apple Books, Google Books), else a cover the server designs from the title, author and series. Change opens the picker, including a Designed cover tile and upload. Confirm writes the chosen cover, and it shows on the Analysing screen. Removing a fetched cover now gives the designed one, and a designed cover re-renders when the book's details change. Cover URLs are versioned, so a changed cover reaches the browser at once and now also reaches the Android companion. The server downloads the Chinese and Japanese cover fonts (about 36 MB) in the background on start; `COVER_FONTS_DIR` overrides where they go.
+
 ## 🛠️ Fixes
 
 - **The Coqui XTTS installer now installs `six` and checks it before the weights pre-fetch (#6044).** `TTS/tts/utils/text/punctuation.py` does `import six` but coqui-tts does not declare it, so a fresh profile where no other package pulled it in (python-dateutil does on most) failed to import coqui-tts with `ModuleNotFoundError: No module named 'six'`. `coquiPipInstallSteps` now installs `six` in the same constrained step as coqui-tts, and `COQUI_VERIFY_CODE` starts with `import six` so a venv still missing it fails at the verify step. Pinned by `server/src/tts/install-coqui-steps.test.ts`.

@@ -487,6 +487,7 @@ describe('ConfirmMetadataView — optimistic LibraryBook languageSet (N6 regress
       seriesPosition: 1,
       isStandalone: false,
       paths: { bookDir: '/x', manuscript: '/x/m.epub', dotAudiobook: '/x/.audiobook' },
+      coverImageUrl: null,
     });
 
     const store = renderWithLanguageCandidate();

@@ -17,6 +17,7 @@ import { bookMetaSlice } from '../store/book-meta-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { manuscriptSlice } from '../store/manuscript-slice';
 import { loadedBookSlice } from '../store/loaded-book-slice';
+import { librarySlice } from '../store/library-slice';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { AnalysingView } from './analysing';
 import { castGateMiddleware } from '../store/cast-gate';
@@ -28,6 +29,7 @@ import type {
   BookStateResponse,
   Character,
   DroppedQuotesResponse,
+  LibraryBook,
 } from '../lib/types';
 
 /* Captured handlers so tests can drive phase/log events at will. */
@@ -52,6 +54,7 @@ const unloadSidecarSpy = vi.fn();
 const getSidecarHealthSpy = vi.fn();
 const getOllamaHealthSpy = vi.fn();
 const getUserSettingsSpy = vi.fn();
+const getCoverMetaSpy = vi.fn();
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api');
@@ -88,6 +91,7 @@ vi.mock('../lib/api', async () => {
           : Promise.resolve({ manuscriptId: 'm1', batches: [] }),
       getOllamaHealth: () => getOllamaHealthSpy(),
       getUserSettings: () => getUserSettingsSpy(),
+      getCoverMeta: (bookId: string) => getCoverMetaSpy(bookId),
       getSidecarHealth: () => getSidecarHealthSpy(),
       loadAnalyzer: () => loadAnalyzerSpy(),
       unloadAnalyzer: () => unloadAnalyzerSpy(),
@@ -112,6 +116,8 @@ beforeEach(() => {
   getSidecarHealthSpy.mockReset();
   getOllamaHealthSpy.mockReset();
   getUserSettingsSpy.mockReset();
+  getCoverMetaSpy.mockReset();
+  getCoverMetaSpy.mockReturnValue(new Promise(() => {}));
   /* #5127 — the view re-reads the settings on mount. Never settles by default,
      so a test's own account state stays as it seeded it. */
   getUserSettingsSpy.mockReturnValue(new Promise(() => {}));
@@ -5612,5 +5618,116 @@ describe('AnalysingView — re-reads the account settings when it opens (#5127)'
     expect(select.value).toBe('gemini-unlisted-exp');
     expect(select.options[0].value).toBe('gemini-unlisted-exp');
     expect(select.options[0].textContent).toBe('gemini-unlisted-exp');
+  });
+});
+
+/* Plan 302 Task 11 (#4013) — the book's cover beside the heading. */
+describe('AnalysingView cover tile', () => {
+  const URL_V1 = '/api/books/b1/cover?v=1';
+
+  function renderCover(bookId: string | undefined, books: Partial<LibraryBook>[] = []) {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        library: librarySlice.reducer,
+      },
+      preloadedState: {
+        library: { ...librarySlice.getInitialState(), books: books as LibraryBook[] },
+      },
+    });
+    return render(
+      <Provider store={store}>
+        <AnalysingView
+          manuscriptId={undefined}
+          bookId={bookId}
+          title="the Coalfall Commission"
+          wordCount={2440}
+          onComplete={() => {}}
+        />
+      </Provider>,
+    );
+  }
+
+  const image = () => screen.queryByTestId<HTMLImageElement>('analysing-cover-image');
+
+  it('shows the cover beside the heading when meta has a URL', async () => {
+    getCoverMetaSpy.mockResolvedValue({ coverImageUrl: URL_V1, source: 'epub', searching: false });
+    renderCover('b1');
+    await waitFor(() => expect(image()).not.toBeNull());
+    expect(image()).toHaveAttribute('src', URL_V1);
+    expect(image()).toHaveAttribute('alt', '');
+    const tile = screen.getByTestId('analysing-cover');
+    expect(tile.parentElement).toHaveClass('flex-col', 'sm:flex-row');
+    expect(tile.parentElement).toContainElement(screen.getByRole('heading', { level: 1 }));
+    expect(screen.queryByText('Finding a cover…')).toBeNull();
+  });
+
+  it('shows the tile once a later poll finds a cover', async () => {
+    vi.useFakeTimers();
+    try {
+      getCoverMetaSpy
+        .mockResolvedValueOnce({ coverImageUrl: null, source: null, searching: true })
+        .mockResolvedValue({ coverImageUrl: URL_V1, source: 'openlibrary', searching: false });
+      renderCover('b1', [{ bookId: 'b1', coverGradient: ['#111111', '#222222'] }]);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText('Finding a cover…')).toBeInTheDocument();
+      expect(screen.getByTestId('analysing-cover').style.background).toContain('rgb(17, 17, 17)');
+      expect(image()).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(image()).toHaveAttribute('src', URL_V1);
+      expect(screen.queryByText('Finding a cover…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the plain gradient after 2 minutes of searching', async () => {
+    vi.useFakeTimers();
+    try {
+      getCoverMetaSpy.mockResolvedValue({ coverImageUrl: null, source: null, searching: true });
+      renderCover('b1');
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(screen.queryByText('Finding a cover…')).toBeNull();
+      expect(screen.getByTestId('analysing-cover')).toBeInTheDocument();
+      expect(image()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the plain gradient for a coverless legacy book, after one call', async () => {
+    getCoverMetaSpy.mockResolvedValue({ coverImageUrl: null, source: null, searching: false });
+    renderCover('b1');
+    await act(async () => {});
+    expect(screen.getByTestId('analysing-cover')).toBeInTheDocument();
+    expect(screen.queryByText('Finding a cover…')).toBeNull();
+    expect(image()).toBeNull();
+    expect(getCoverMetaSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no tile and makes no call without a bookId', async () => {
+    renderCover(undefined);
+    await act(async () => {});
+    expect(screen.queryByTestId('analysing-cover')).toBeNull();
+    expect(getCoverMetaSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows the library cover at once on a reload, before any answer', () => {
+    renderCover('b1', [{ bookId: 'b1', coverImageUrl: URL_V1 }]);
+    expect(image()).toHaveAttribute('src', URL_V1);
+  });
+
+  it('falls back to the gradient when the image fails to load', () => {
+    renderCover('b1', [{ bookId: 'b1', coverImageUrl: URL_V1 }]);
+    fireEvent.error(image()!);
+    expect(image()).toBeNull();
+    expect(screen.getByTestId('analysing-cover')).toBeInTheDocument();
   });
 });
