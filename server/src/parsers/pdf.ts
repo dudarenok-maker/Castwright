@@ -47,6 +47,100 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
   return titles.length > 0 ? titles : null;
 }
 
+/* Bare-numeral chapter openers (#6046). Many typeset PDFs set a chapter opener as
+   a styled number on a line of its own ("7", "7."), which pdf-parse delivers as a
+   lone-numeral line; CHAPTER_HEADING_RE (text.ts) needs a keyword plus a number, so
+   parseText never sees a heading and the book collapses to one or two chapters.
+   This rewrites such a line to "Chapter N" BEFORE parseText, so the existing
+   detector (and its subtitle merge) applies unchanged. It lives here, not in
+   text.ts, so the TXT / Markdown / EPUB paths cannot be affected: they never call it.
+
+   A numeral line is rewritten only inside a RUN that starts at 1: at least MIN_RUN
+   lines, each one more than the last, with at least MIN_BODY characters of text
+   between neighbours. (A book that restarts at 1, for example per part, gives
+   one run per part.) It is deliberately conservative:
+   - a line must be a lone number with a blank line before it (a page number
+     glued under a paragraph, a list item or a year inside prose is no candidate),
+     and must not sit in a column of one- or two-character lines (a vertical text
+     extraction or a table of contents);
+   - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text),
+     or whose spacing is near-constant over a long run, looks like running page
+     numbers or numbered paragraphs and is left alone;
+   - a text that already has MIN_RUN "Chapter N" headings is left alone. */
+const MIN_RUN = 3;
+const MIN_BODY = 200;
+const MIN_MEDIAN_GAP = 2000;
+const MIN_FOLLOWING_LINE = 3;
+const UNIFORM_RUN = 8;
+const UNIFORM_CV = 0.15;
+const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
+const KEYWORD_HEADING_RE = /^\s*chapter\s+\d+/i;
+
+interface NumeralLine {
+  index: number;
+  value: number;
+  offset: number;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function looksLikePageNumbers(gaps: number[]): boolean {
+  if (median(gaps) < MIN_MEDIAN_GAP) return true;
+  if (gaps.length + 1 < UNIFORM_RUN) return false;
+  const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+  const variance = gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length;
+  return Math.sqrt(variance) / mean < UNIFORM_CV;
+}
+
+export function normalizePdfText(text: string): string {
+  const lines = text.split('\n');
+  if (lines.filter((l) => KEYWORD_HEADING_RE.test(l)).length >= MIN_RUN) return text;
+
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const l of lines) {
+    offsets.push(offset);
+    offset += l.length + 1;
+  }
+  const candidates: NumeralLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = NUMERAL_LINE_RE.exec(lines[i]);
+    if (!m) continue;
+    if (i > 0 && lines[i - 1].trim() !== '') continue;
+    const next = lines[i + 1]?.trim();
+    if (next && next.length < MIN_FOLLOWING_LINE) continue;
+    candidates.push({ index: i, value: Number(m[1]), offset: offsets[i] });
+  }
+
+  const rewrite = new Map<number, number>();
+  const flush = (chain: NumeralLine[]) => {
+    if (chain.length < MIN_RUN) return;
+    const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
+    if (looksLikePageNumbers(gaps)) return;
+    for (const c of chain) rewrite.set(c.index, c.value);
+  };
+  let chain: NumeralLine[] = [];
+  for (const c of candidates) {
+    if (c.value === 1) {
+      flush(chain);
+      chain = [c];
+      continue;
+    }
+    const last = chain[chain.length - 1];
+    if (!last || c.value !== last.value + 1) continue;
+    const between = text.slice(last.offset, c.offset).replace(/\s+/g, ' ').trim();
+    if (between.length - String(last.value).length >= MIN_BODY) chain.push(c);
+  }
+  flush(chain);
+
+  if (rewrite.size === 0) return text;
+  return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');
+}
+
 export async function parsePdf(
   buffer: Buffer,
   opts: { fileName?: string; extractorVersion: number },
@@ -72,6 +166,9 @@ export async function parsePdf(
   } finally {
     await parser.destroy();
   }
+  /* Extractor version 5 (#6046): bare-numeral openers become "Chapter N". Books
+     pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
+  if (opts.extractorVersion >= 5) text = normalizePdfText(text);
   const parsed = parseText(text, {
     fileName: opts.fileName,
     format: 'plaintext',

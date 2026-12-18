@@ -151,7 +151,48 @@ case (for example Pride and Prejudice 29,379 of 737,550 characters; Jane Eyre 59
 4. Calibre/Chromium drop the em-dash subtitle on some headings (`CHAPTER V` instead of
    `CHAPTER V - _Letter..._`). Title only; chapter count unaffected.
 
-## Not changed
+## The fix (#6054) and its effect on the library
 
-No source file other than the test, fixture and scripts. `pdf.ts` still passes the whole
-extracted text to `parseText`.
+`normalizePdfText` (`server/src/parsers/pdf.ts`) runs before `parseText`, only at extractor
+version 5 (`MANUSCRIPT_EXTRACTOR_VERSION` 4 -> 5; books pinned to 1-4 re-read byte-identically).
+It rewrites an ascending run of lone-numeral lines to `Chapter N` when: the run starts at 1
+(one run per restart), has at least 3 lines, at least 200 characters between neighbours, a
+blank line before each numeral, a following line of at least 3 characters, a median spacing of
+at least 2,000 characters, and (for runs of 8 or more) spacing that is not near-constant. A text
+that already has 3 `Chapter N` headings is left alone. The first attempt (any ascending run
+from any start, median spacing 1,200) rewrote two books that were already right, so the final
+rule is stricter; the stricter rule is why so few books change.
+
+Library sweep, 84 PDFs (83 parsed, 1 unreadable before and after; 81 with a sibling EPUB):
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| PDF chapter count equals the EPUB's | 14 | 14 |
+| within +-1 of the EPUB's | 23 | 23 |
+| EPUB has 3+ chapters and PDF has at most half | 36 | 33 |
+| largest PDF chapter holds over 50% of the text | 36 | 34 |
+| PDF parsed to a single chapter | 18 | 18 |
+
+Only 3 books change at all; 64 books are wrong by the EPUB's count and stay exactly as wrong.
+
+| Book | PDF before | PDF after | EPUB | Reading |
+| --- | ---: | ---: | ---: | --- |
+| #56 | 8 | 138 | 198 | closer to the EPUB |
+| #46 | 2 | 39 | 8 | **further from the EPUB** |
+| #47 | 4 | 46 | 8 | **further from the EPUB** |
+
+#46 and #47 are the finding the brief asks to be decided. Each carries about 40 numerals, each
+on its own line after a blank line and before a body line, spaced 12,000 to 35,000 characters
+apart (long sections, not pages). The EPUB has 8 entries, which looks like a part- or
+file-level split, so the new PDF count is plausibly the book's real numbered sections and the
+EPUB a coarse reference; the sweep cannot tell. Deciding between "accept" and "tighten the
+rule for books whose numerals outnumber the EPUB several times over" needs the owner.
+
+The other class A books are not fixed: their numerals are not preceded by a blank line, or
+sit in runs that start above 1, or are mixed with page numbers, so the guards (correctly)
+reject them. Outline splitting or a smarter page-number test is the next design question;
+it is out of scope here.
+
+## Not changed by #6053
+
+#6053 changed no source file other than the test, fixture and scripts.

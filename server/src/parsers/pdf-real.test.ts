@@ -60,8 +60,7 @@ describe('real pdf-parse 2 — parsePdf end-to-end', () => {
    (gutenberg-alice-bare-numeral.txt) shares the gap through parseText; the fix
    in #6054 is PDF-side normalisation, so the TXT path stays unchanged. */
 describe('real pdf-parse 2 - bare-numeral chapter headings (#6046)', () => {
-  // #6046: flips to it() in #6054
-  it.fails('detects one chapter per numbered opener, each with a real body', async () => {
+  it('detects one chapter per numbered opener, each with a real body', async () => {
     const pdf = readFileSync(join(here, '__fixtures__', 'gutenberg-alice-bare-numeral.pdf'));
     const out = await parsePdf(pdf, { fileName: 'gutenberg-alice-bare-numeral.pdf' });
     expect(out.chapters).toHaveLength(4);

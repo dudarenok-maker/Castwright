@@ -55,6 +55,16 @@ describe('parsePdf', () => {
     expect(v3.chapters[0].body).toBe('Stray " here.\n\nHe said "[excited] Go now!" and left.');
   });
 
+  it('rewrites bare-numeral openers at extractor version 5 only (#6046)', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `Sentence ${i} runs on at a reasonable length for a paragraph.`).join(' ');
+    const text = [1, 2, 3].map((n) => `${n}\n\n${body}\n\n${body}\n\n${body}`).join('\n\n');
+    setPdf({ text, info: {} });
+    const v4 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 4 });
+    const v5 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 5 });
+    expect(v4.chapters).toHaveLength(1);
+    expect(v5.chapters).toHaveLength(3);
+  });
+
   it('returns format: "pdf"', async () => {
     setPdf({ text: 'Chapter 1\nHello.', info: {} });
     const out = await parsePdf(Buffer.from(''), { fileName: 'x.pdf' });
