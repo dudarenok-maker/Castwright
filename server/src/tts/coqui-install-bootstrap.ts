@@ -48,6 +48,10 @@ export interface CoquiInstallJob {
       (there's no byte total to drive a percentage bar). */
   step: string | null;
   error: string | null;
+  /** The on-disk state an `installed` job ended in (`ready`, or
+      `weights-missing` when the optional pre-fetch did not land, #6045), so
+      the route's resolver cache records what the disk holds. */
+  finalState?: CoquiInstallState;
   startedAt: number;
   updatedAt: number;
 }
@@ -175,6 +179,10 @@ export class CoquiInstallBootstrap {
        a missing dependency, and short-circuiting would report a broken install
        as repaired (#6044). */
     const before = await this.detectFn();
+    /* weights-missing is a Download-weights click UNLESS the import is broken
+       or the sidecar does not answer (owner ruling B): that is #6044's Repair,
+       whose reinstall is the point, so a failed pre-fetch must not fail it. */
+    const downloadOnly = before === 'weights-missing' && !(await this.importBrokenFn());
     if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
@@ -251,8 +259,8 @@ export class CoquiInstallBootstrap {
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
               'The CPU Coqui may run until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
-              'Then retry the install (downloads resume).'
-            : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+              'Then retry the install.'
+            : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
       });
       return;
     }
@@ -269,17 +277,31 @@ export class CoquiInstallBootstrap {
     }
 
     /* Re-probe: the script exited 0, confirm the weights actually landed. A
-       0-exit with weights still missing is surfaced as an error so the UI
-       doesn't claim success on a partial download. */
+       0-exit with weights still missing means the optional pre-fetch failed
+       (#6045): on a fresh install the package is installed, so the job finishes
+       as installed and the UI's weights-missing card offers the download; a job
+       that started from weights-missing is the download itself and errors. Any
+       other state is still an error. */
     const after = await this.detectFn();
     if (after === 'ready' || after === 'loaded') {
-      this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
+      this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.', finalState: after });
+    } else if (after === 'weights-missing' && downloadOnly) {
+      /* A Download-weights click: the download is the only thing the user asked
+         for, so finishing "installed" would look identical to a click that
+         never ran. */
+      this.transition(job, 'error', {
+        error:
+          'The voice weights download did not complete. Check your connection and disk space, then retry; the download starts from the beginning.',
+      });
+    } else if (after === 'weights-missing') {
+      this.transition(job, 'installed', {
+        step: 'Coqui XTTS v2 installed. The voice weights were not downloaded; they will download on first load.',
+        finalState: 'weights-missing',
+      });
     } else {
       this.transition(job, 'error', {
         error:
-          after === 'weights-missing'
-            ? 'Installer finished but the XTTS v2 weights are still missing — the download may have been interrupted. Retry (downloads resume).'
-            : 'Installer finished but the coqui-tts (TTS) package is still not importable. Retry the install, or repair the sidecar venv.',
+          'Installer finished but the coqui-tts (TTS) package is still not importable. Retry the install, or repair the sidecar venv.',
       });
     }
   }
@@ -316,7 +338,7 @@ export class CoquiInstallBootstrap {
         },
         failure: (code, detail) => `install-coqui.mjs exited with code ${code}.${detail ? ` ${detail}` : ''}`,
       },
-      { engineLabel: 'install-coqui', childIdleTimeoutMs: this.childIdleTimeoutMs },
+      { engineLabel: 'install-coqui', downloadsResume: false, childIdleTimeoutMs: this.childIdleTimeoutMs },
     );
   }
 

@@ -2,6 +2,7 @@
 
 **What's new in 1.18.0**
 
+- **A failed Coqui XTTS weights download no longer fails the install.** The voice's weights download when you first load it, and the Model Manager shows the install as done. If you press Download weights while the voice engine is running and nothing downloads, you get an error instead, and a retry starts the download from the beginning. With the engine not running, the same press reads as done and the weights download on first load. (#6045)
 - **Installing Coqui XTTS no longer fails with a missing `six` package.** The installer now adds it, and checks it before it downloads the voice model. (#6044)
 - **Repair on a Coqui XTTS, Kokoro or Qwen3-TTS card that says it's installed but won't load now actually does something.** It used to answer "Already installed." and do nothing. Coqui and Qwen3-TTS now run their installer again; Kokoro re-checks and downloads its voice files, restores the ONNX runtime, then checks the package loads, and tells you plainly if it still doesn't. Either way, the engine is only reported repaired once it loads, and if the speech engine isn't answering when you press Repair, it doesn't assume all is well. (#6044)
 - **Your book's cover now shows up before analysis.** Found online, pulled from your EPUB, or designed for you, and yours to change before you start. A changed cover now reaches your phone too.
