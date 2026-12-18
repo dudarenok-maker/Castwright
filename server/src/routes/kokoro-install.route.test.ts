@@ -6,7 +6,7 @@
    that supertest's a live Express instance, same class as
    setup-readiness.route.test.ts and the coqui/whisper install tests. */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import express from 'express';
 import request from 'supertest';
@@ -20,6 +20,17 @@ import {
   type KokoroInstallJobStatus,
   type KokoroInstallOptions,
 } from '../tts/kokoro-install-bootstrap.js';
+
+let probeResult: { status?: 'reachable' | 'unreachable'; kokoroImportOk?: boolean } = {};
+vi.mock('./sidecar-health.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sidecar-health.js')>()),
+  probeSidecarHealth: async () => probeResult,
+}));
+/* The default bootstrap's disk probe: always installed (weight files present). */
+vi.mock('../tts/kokoro-install-detect.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../tts/kokoro-install-detect.js')>()),
+  detectKokoroInstalledOnDisk: () => true,
+}));
 
 /* Offline seams for the install path (#2192 / #3039): no real sidecar hold,
    no real pip swap into a venv, and no fail-closed generation gate
@@ -134,5 +145,38 @@ describe('POST /api/kokoro/install/:id/recheck', () => {
     const res = await request(app).post(`/api/kokoro/install/${start.body.id}/recheck`);
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('installed');
+  });
+});
+
+/* The DEFAULT bootstrap's importBrokenFn is wired to the live sidecar probe
+   (#6044). Disk reads installed and the sidecar probe is mocked; with no
+   generation-gate accessor registered the real gate fails closed, so a run
+   that gets past the "Already installed." short-circuit ends in an error. */
+describe('default bootstrap wiring to probeSidecarHealth (#6044)', () => {
+  it('does not short-circuit to "Already installed." when the sidecar reports kokoroImportOk:false', async () => {
+    probeResult = { status: 'reachable', kokoroImportOk: false };
+    const app = makeApp();
+    const start = await request(app).post('/api/kokoro/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('error');
+    expect(done.step).not.toBe('Already installed.');
+  });
+
+  it('does not short-circuit to "Already installed." when the sidecar is unreachable', async () => {
+    probeResult = { status: 'unreachable' };
+    const app = makeApp();
+    const start = await request(app).post('/api/kokoro/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('error');
+    expect(done.step).not.toBe('Already installed.');
+  });
+
+  it('short-circuits to "Already installed." when the sidecar import is fine', async () => {
+    probeResult = { status: 'reachable', kokoroImportOk: true };
+    const app = makeApp();
+    const start = await request(app).post('/api/kokoro/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('installed');
+    expect(done.step).toBe('Already installed.');
   });
 });

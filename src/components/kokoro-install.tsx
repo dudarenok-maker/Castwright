@@ -87,7 +87,8 @@ export function KokoroInstall({
             <div className="flex-1">
               <p className="text-sm font-semibold text-emerald-900">Kokoro is installed</p>
               <p className="text-xs text-emerald-900/70">
-                The default voice engine is ready — English voices are available in the per-character voice picker.
+                The default voice engine is ready — English voices are available in the
+                per-character voice picker.
               </p>
             </div>
             <button
@@ -113,8 +114,9 @@ export function KokoroInstall({
               Kokoro is installed but fails to load
             </p>
             <p className="mt-1 text-xs text-amber-900/70">
-              The Kokoro package is on disk but the voice engine can't import it. Repair reinstalls
-              the package.
+              The Kokoro package is on disk but the voice engine can't import it. Repair checks the
+              voice files and the ONNX runtime, and tells you if the package itself needs
+              reinstalling.
             </p>
           </div>
           <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
@@ -140,7 +142,8 @@ export function KokoroInstall({
           <div>
             <p className="text-sm font-semibold text-amber-900">The Kokoro package is missing</p>
             <p className="mt-1 text-xs text-amber-900/70">
-              The voice engine confirmed the Kokoro package is not installed. Install reinstalls it.
+              The voice engine confirmed the Kokoro package is not installed. Install downloads the
+              voice files, then tells you if the package still needs installing.
             </p>
           </div>
           <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
@@ -162,8 +165,9 @@ export function KokoroInstall({
               Kokoro weights present — package needs repair
             </p>
             <p className="mt-1 text-xs text-amber-900/70">
-              The voice weights are downloaded but the Kokoro package is missing. Repair reinstalls
-              it.
+              The voice weights are downloaded but the Kokoro package is missing. Repair checks the
+              voice files and the ONNX runtime, and tells you if the package itself needs
+              reinstalling.
             </p>
           </div>
           <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
@@ -185,7 +189,8 @@ export function KokoroInstall({
               Kokoro is installed — voice weights not downloaded
             </p>
             <p className="mt-1 text-xs text-ink/60">
-              The Kokoro package is ready; fetch its ~330 MB voice weights to start generating audio.
+              The Kokoro package is ready; fetch its ~330 MB voice weights to start generating
+              audio.
             </p>
           </div>
           <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
