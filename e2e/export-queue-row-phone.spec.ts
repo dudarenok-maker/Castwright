@@ -312,6 +312,9 @@ async function fillEndsHit(page: Page, scope: string, progress: number) {
       const fills = root.querySelectorAll('.pulse-bar');
       const fill = fills[fills.length - 1] as HTMLElement | undefined;
       if (!fill) return { error: 'no progress fill rendered', running: false };
+      /* The fill's own row (the @container wrapper), not the scope root: the rail's
+         root carries a "Running (N)" filter chip that is there whatever the row shows. */
+      const row = fill.closest('[class~="@container"]');
       const r = fill.getBoundingClientRect();
       const y = r.top + r.height / 2;
       const hit = (x: number) => {
@@ -319,7 +322,7 @@ async function fillEndsHit(page: Page, scope: string, progress: number) {
         return !!el && fill.contains(el);
       };
       return {
-        running: /Running/.test(root.textContent ?? ''),
+        running: /Running/.test(row?.textContent ?? ''),
         width: r.width,
         first: hit(r.left + 0.5),
         last: hit(r.right - 0.5),
