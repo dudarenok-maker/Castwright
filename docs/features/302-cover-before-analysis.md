@@ -1,12 +1,12 @@
 ---
-status: draft
+status: active
 shipped: null
 owner: null
 ---
 
 # Cover before analysis Implementation Plan (#4013)
 
-> Status: draft. Design approved 2026-12-15; plan revised after three Premium adversarial reviews (assumption-checker on Fable: 2026-12-15, 2026-12-16, and a third on Tasks 1 and 12 on 2026-12-16) and six owner decisions of 2026-12-16 (letters drawn as outlines; CJK fonts fetched by the server; the manifest checked by the release workflow; a visible reason while fonts download; dash variants folded; Latin runs in a CJK title drawn with Lora). See the spec's "Revisions after plan review" section.
+> Status: active (implemented, not yet merged). Design approved 2026-12-15; plan revised after three Premium adversarial reviews (assumption-checker on Fable: 2026-12-15, 2026-12-16, and a third on Tasks 1 and 12 on 2026-12-16) and six owner decisions of 2026-12-16 (letters drawn as outlines; CJK fonts fetched by the server; the manifest checked by the release workflow; a visible reason while fonts download; dash variants folded; Latin runs in a CJK title drawn with Lora). See the spec's "Revisions after plan review" section.
 > Key files: `server/src/cover/designed.ts`, `server/src/cover/fonts.ts`, `server/src/cover/text-layout.ts`, `server/src/cover/font-install.ts`, `server/src/cover/gradient.ts`, `server/src/cover/designed-write.ts`, `server/src/cover/cover-url.ts`, `server/src/cover/limits.ts`, `server/src/cover/staging-previews.ts` (all new), `server/src/routes/import-cover.ts` (new), `server/src/parsers/epub-cover.ts` (new), `server/src/store/import-staging.ts`, `server/src/routes/import.ts`, `server/src/routes/cover.ts`, `server/src/cover/store.ts`, `server/src/cover/upload.ts`, `server/src/routes/book-state.ts`, `server/src/workspace/scan.ts`, `server/src/routes/library-sync-manifest.ts`, `server/src/index.ts`, `openapi.yaml`, `src/lib/api.ts`, `src/modals/cover-picker.tsx`, `src/views/confirm-metadata.tsx`, `src/views/analysing.tsx`, `apps/android/lib/src/data/cover_thumbnails.dart`
 > URL surface: the upload → details ("Confirm book details") → Analysing flow; the cover picker everywhere it opens
 > OpenAPI ops: `GET /api/import/{tempId}/cover/candidates`, `GET /api/import/{tempId}/cover/preview/{choiceKey}`, `GET /api/import/{tempId}/cover/designed-preview`, `POST /api/import/{tempId}/cover/upload`, `POST /api/books` (new `cover` field, `coverImageUrl` in the response), `POST /api/books/{bookId}/cover/designed`, `DELETE /api/books/{bookId}/cover` (now 200 + URL), `GET /api/books/{bookId}/cover/meta`
@@ -471,4 +471,4 @@ One row owed, added by Task 13: **designed covers on real installs.** Prerequisi
 
 ## Ship notes
 
-_Filled at ship time._
+Tasks 1 to 13 are on `feat/server-4013-cover-before-analysis` as of 2026-12-17 (first commit 38cef644). Not yet merged: the ship date and merge SHA are filled, and `status` moves to `stable`, after the PR lands. On-box row E128 is owed.

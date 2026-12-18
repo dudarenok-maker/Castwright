@@ -93,7 +93,8 @@ import { allKnobDescriptors } from '../../server/src/config/descriptors';
 import { GROUPS as REGISTRY_GROUPS } from '../../server/src/config/registry';
 import { initialCharacters } from '../data/characters';
 import { initialSentences } from '../data/sentences';
-import { ANALYSIS_NORTHERN_STAR } from '../mocks/canned-data';
+import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
+import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
@@ -957,7 +958,12 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
     languageFallback: false,
     supportedLanguages: mockSupportedLanguages,
   };
-  return { tempId: 'imp_' + makeSecureUuid().slice(0, 8), candidate };
+  return {
+    tempId: 'imp_' + makeSecureUuid().slice(0, 8),
+    /* Mock mode reads no zip, so every EPUB counts as carrying a cover. */
+    hasEmbeddedCover: candidate.format === 'epub',
+    candidate,
+  };
 }
 
 /* In-memory mock backing store for book state, keyed by bookId. Patterns
@@ -1660,6 +1666,8 @@ async function mockConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
     series: body.isStandalone ? 'Standalones' : body.series,
     seriesPosition: body.isStandalone ? null : body.seriesPosition,
     isStandalone: body.isStandalone,
+    /* As the server: a chosen cover is written now; `auto` arrives later. */
+    coverImageUrl: body.cover && body.cover.kind !== 'auto' ? mockStagedCover : null,
     format: 'markdown',
     wordCount: 0,
     byteSize: 0,
@@ -2960,10 +2968,61 @@ async function realSetCover(
   return res.json();
 }
 
-async function realRemoveCover(bookId: string): Promise<void> {
+/** `coverImageUrl` is the designed cover that took the removed one's place, or
+    null when none can be drawn. */
+async function realRemoveCover(bookId: string): Promise<{ coverImageUrl: string | null }> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover`, { method: 'DELETE' });
   if (!res.ok)
     throw new Error(`Cover remove failed (${res.status}): ${(await res.text()) || res.statusText}`);
+  return res.json();
+}
+
+/** A failed designed-cover save; `code` and `script` carry the server's 422 body,
+    `serverError` its `error` sentence. */
+export class DesignedCoverError extends Error {
+  constructor(
+    message: string,
+    public code?: string,
+    public script?: 'cjk-sc' | 'cjk-jp',
+    public serverError?: string,
+  ) {
+    super(message);
+    this.name = 'DesignedCoverError';
+  }
+}
+
+async function realSetDesignedCover(bookId: string): Promise<{ coverImageUrl: string }> {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover/designed`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    const text = (await res.text()) || res.statusText;
+    let body: { code?: string; script?: 'cjk-sc' | 'cjk-jp'; error?: unknown } = {};
+    try {
+      body = JSON.parse(text) ?? {};
+    } catch {
+      /* Not JSON; the message below still carries the text. */
+    }
+    throw new DesignedCoverError(
+      `Designed cover save failed (${res.status}): ${text}`,
+      body.code,
+      body.script,
+      typeof body.error === 'string' && body.error ? body.error : undefined,
+    );
+  }
+  return res.json();
+}
+
+export type CoverMeta =
+  ApiPaths['/api/books/{bookId}/cover/meta']['get']['responses'][200]['content']['application/json'];
+
+async function realGetCoverMeta(bookId: string): Promise<CoverMeta> {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cover/meta`);
+  if (!res.ok)
+    throw new Error(
+      `Cover lookup failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
+  return res.json();
 }
 
 /* Plan 40 — local-disk cover upload + render-time framing. Server route
@@ -3021,6 +3080,120 @@ async function realPatchCoverFraming(
     );
 }
 
+/* #4013 — the cover choices of a staged import (server/src/routes/import-cover.ts). */
+
+/** The details the designed cover is drawn from, as the confirm screen holds them. */
+export interface StagedDesignedFields {
+  title: string;
+  author: string;
+  series: string;
+  seriesPosition: number | null;
+  isStandalone: boolean;
+  language: string | null;
+}
+
+const stagedCoverBase = (tempId: string) => `/api/import/${encodeURIComponent(tempId)}/cover`;
+
+async function realFindStagedCoverCandidates(
+  tempId: string,
+  query: { title: string; author: string },
+): Promise<{ candidates: CoverCandidate[] }> {
+  const res = await fetch(`${stagedCoverBase(tempId)}/candidates?${new URLSearchParams(query)}`);
+  if (!res.ok)
+    throw new Error(
+      `Cover candidates fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
+  return res.json();
+}
+
+function realStagedCoverPreviewUrl(tempId: string, key: string): string {
+  return `${stagedCoverBase(tempId)}/preview/${encodeURIComponent(key)}`;
+}
+
+function realStagedDesignedPreviewUrl(tempId: string, fields: StagedDesignedFields): string {
+  const query = new URLSearchParams({ title: fields.title, author: fields.author });
+  if (fields.isStandalone) query.set('isStandalone', '1');
+  else {
+    query.set('series', fields.series);
+    if (fields.seriesPosition !== null)
+      query.set('seriesPosition', String(fields.seriesPosition));
+  }
+  if (fields.language) query.set('language', fields.language);
+  return `${stagedCoverBase(tempId)}/designed-preview?${query}`;
+}
+
+export type StagedPreviewProbe =
+  | { ok: true }
+  | { ok: false; status: number; code?: string; script?: 'cjk-sc' | 'cjk-jp' };
+
+/** Ask for a staged preview and say why it was refused, which `<img>` cannot.
+    Status 0 means the request itself failed. */
+async function realProbeStagedPreview(url: string): Promise<StagedPreviewProbe> {
+  try {
+    const res = await fetch(url);
+    if (res.ok) return { ok: true };
+    const body = (await res.json().catch(() => ({}))) as {
+      code?: string;
+      script?: 'cjk-sc' | 'cjk-jp';
+    };
+    return { ok: false, status: res.status, code: body.code, script: body.script };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+async function realUploadStagedCover(
+  tempId: string,
+  file: File,
+): Promise<{ choiceKey: 'upload' }> {
+  const form = new FormData();
+  form.append('image', file, file.name);
+  const res = await fetch(`${stagedCoverBase(tempId)}/upload`, { method: 'POST', body: form });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    const kind: UploadCoverErrorKind =
+      res.status === 415
+        ? 'invalid_mime'
+        : res.status === 413
+          ? 'oversize'
+          : res.status === 502
+            ? 'transcode_failed'
+            : 'unknown';
+    throw new UploadCoverError(kind, body.error ?? `Cover upload failed (${res.status})`);
+  }
+  return res.json();
+}
+
+async function mockFindStagedCoverCandidates(
+  _tempId: string,
+  _query: { title: string; author: string },
+): Promise<{ candidates: CoverCandidate[] }> {
+  await wait(180);
+  return {
+    candidates: MOCK_STAGED_COVER_CANDIDATES.map((c) => ({ ...c, coverUrl: mockStagedCover })),
+  };
+}
+
+function mockStagedCoverPreviewUrl(_tempId: string, _key: string): string {
+  return mockStagedCover;
+}
+
+function mockStagedDesignedPreviewUrl(_tempId: string, _fields: StagedDesignedFields): string {
+  return mockStagedCover;
+}
+
+async function mockProbeStagedPreview(_url: string): Promise<StagedPreviewProbe> {
+  return { ok: true };
+}
+
+async function mockUploadStagedCover(
+  _tempId: string,
+  _file: File,
+): Promise<{ choiceKey: 'upload' }> {
+  await wait(120);
+  return { choiceKey: 'upload' };
+}
+
 /* Mock counterparts. The fake candidates span the three real sources
    (OpenLibrary + Apple Books + Google Books) so the picker's source
    badges render under VITE_USE_MOCKS=true; they point at real
@@ -3068,8 +3241,19 @@ async function mockSetCover(
   return { coverImageUrl: hit?.coverUrl ?? MOCK_COVER_CANDIDATES[0].coverUrl };
 }
 
-async function mockRemoveCover(_bookId: string): Promise<void> {
+async function mockRemoveCover(_bookId: string): Promise<{ coverImageUrl: string | null }> {
   await wait(40);
+  return { coverImageUrl: mockStagedCover };
+}
+
+async function mockSetDesignedCover(_bookId: string): Promise<{ coverImageUrl: string }> {
+  await wait(80);
+  return { coverImageUrl: mockStagedCover };
+}
+
+async function mockGetCoverMeta(_bookId: string): Promise<CoverMeta> {
+  await wait(40);
+  return { coverImageUrl: mockStagedCover, source: 'designed', searching: false };
 }
 
 export async function mockUploadCover(
@@ -3115,6 +3299,9 @@ async function realConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
   });
   if (res.status === 409) {
     const err = await res.json().catch(() => ({}));
+    if ((err as { error?: string }).error === 'cover_preview_expired') {
+      throw new CoverPreviewExpiredError();
+    }
     throw new SlugCollisionError(
       (err as { suggestedTitle?: string }).suggestedTitle ?? `${body.title} (2)`,
     );
@@ -3122,6 +3309,14 @@ async function realConfirmBook(body: ConfirmBookRequest): Promise<ConfirmBookRes
   if (!res.ok)
     throw new Error(`Confirm failed (${res.status}): ${(await res.text()) || res.statusText}`);
   return res.json();
+}
+
+/** The previewed cover chosen at Confirm is no longer cached on the server. */
+export class CoverPreviewExpiredError extends Error {
+  constructor() {
+    super('The cover preview expired.');
+    this.name = 'CoverPreviewExpiredError';
+  }
 }
 
 export class SlugCollisionError extends Error {
@@ -11445,7 +11640,14 @@ const real = {
   findCoverCandidates: realFindCoverCandidates,
   setCover: realSetCover,
   removeCover: realRemoveCover,
+  setDesignedCover: realSetDesignedCover,
+  getCoverMeta: realGetCoverMeta,
   uploadCover: realUploadCover,
+  findStagedCoverCandidates: realFindStagedCoverCandidates,
+  stagedCoverPreviewUrl: realStagedCoverPreviewUrl,
+  stagedDesignedPreviewUrl: realStagedDesignedPreviewUrl,
+  uploadStagedCover: realUploadStagedCover,
+  probeStagedPreview: realProbeStagedPreview,
   patchCoverFraming: realPatchCoverFraming,
   getAnalysisState: realGetAnalysisState,
   getBookBusy: realGetBookBusy,
@@ -11793,7 +11995,14 @@ const mock = {
   findCoverCandidates: mockFindCoverCandidates,
   setCover: mockSetCover,
   removeCover: mockRemoveCover,
+  setDesignedCover: mockSetDesignedCover,
+  getCoverMeta: mockGetCoverMeta,
   uploadCover: mockUploadCover,
+  findStagedCoverCandidates: mockFindStagedCoverCandidates,
+  stagedCoverPreviewUrl: mockStagedCoverPreviewUrl,
+  stagedDesignedPreviewUrl: mockStagedDesignedPreviewUrl,
+  uploadStagedCover: mockUploadStagedCover,
+  probeStagedPreview: mockProbeStagedPreview,
   patchCoverFraming: mockPatchCoverFraming,
   getAnalysisState: mockGetAnalysisState,
   getBookBusy: mockGetBookBusy,

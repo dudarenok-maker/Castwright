@@ -816,6 +816,122 @@ paths:
         '415':
           description: Unsupported manuscript format
 
+  /api/import/{tempId}/cover/candidates:
+    get:
+      summary: List cover candidates for a staged import
+      operationId: getStagedCoverCandidates
+      description: |
+        The staged EPUB's own cover first (`id: embedded`), then the
+        OpenLibrary, Apple Books and Google Books matches for `title` and
+        `author`. The matches are remembered on the staging entry, which is the
+        only place a preview URL comes from. An empty `title` searches nothing.
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - { in: query, name: title, schema: { type: string } }
+        - { in: query, name: author, schema: { type: string } }
+      responses:
+        '200':
+          description: Candidate list (may be empty)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidates]
+                properties:
+                  candidates:
+                    type: array
+                    items: { $ref: '#/components/schemas/CoverCandidate' }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+
+  /api/import/{tempId}/cover/preview/{choiceKey}:
+    get:
+      summary: The image bytes of one staged cover choice
+      operationId: getStagedCoverPreview
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - in: path
+          name: choiceKey
+          required: true
+          description: '`embedded`, `upload`, or `candidate:<CoverCandidate.id>`.'
+          schema: { type: string }
+      responses:
+        '200':
+          description: JPEG bytes, `Cache-Control no-store`
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '404': { description: 'No such choice: never listed, never uploaded, or no embedded cover' }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '502': { description: The candidate could not be downloaded or decoded }
+
+  /api/import/{tempId}/cover/designed-preview:
+    get:
+      summary: Render the designed cover for the details as typed
+      operationId: getStagedDesignedCoverPreview
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+        - { in: query, name: title, schema: { type: string } }
+        - { in: query, name: author, schema: { type: string } }
+        - { in: query, name: series, schema: { type: string } }
+        - { in: query, name: seriesPosition, schema: { type: number } }
+        - { in: query, name: language, schema: { type: string } }
+        - in: query
+          name: isStandalone
+          description: '`1` for a standalone book: no series line is drawn.'
+          schema: { type: string, enum: ['1'] }
+      responses:
+        '200':
+          description: JPEG bytes, `Cache-Control no-store`
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '422':
+          description: No designed cover can be drawn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  code: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  script:
+                    type: string
+                    enum: [cjk-sc, cjk-jp]
+                    description: Present with `cover_fonts_pending`.
+
+  /api/import/{tempId}/cover/upload:
+    post:
+      summary: Stage a local cover image (JPEG/PNG) for a book not yet confirmed
+      operationId: uploadStagedCover
+      parameters:
+        - { in: path, name: tempId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: Staged; preview it as `upload`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [choiceKey]
+                properties:
+                  choiceKey: { type: string, enum: [upload] }
+        '400': { description: Missing `image` field }
+        '410': { $ref: '#/components/responses/StagingExpired' }
+        '413': { description: Upload exceeds 10 MB }
+        '415': { description: The upload is not a PNG or JPEG }
+        '502': { description: 'The image could not be decoded and re-encoded to JPEG' }
+
   /api/books:
     post:
       summary: Confirm metadata and write a book into the workspace
@@ -840,16 +956,18 @@ paths:
         '400':
           description: Missing required fields
         '409':
-          description: A book with this slug already exists on disk
+          description: |
+            `slug_collision`: a book with this slug already exists on disk.
+            `cover_preview_expired`: the chosen preview is no longer cached;
+            nothing was created.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  error: { type: string, example: 'slug_collision' }
+                  error: { type: string, enum: [slug_collision, cover_preview_expired] }
                   suggestedTitle: { type: string }
-        '410':
-          description: Import tempId expired or already consumed
+        '410': { $ref: '#/components/responses/StagingExpired' }
 
   /api/manuscripts:
     post:
@@ -1511,23 +1629,96 @@ paths:
                 type: object
                 required: [coverImageUrl]
                 properties:
-                  coverImageUrl: { type: string, format: uri-reference }
+                  coverImageUrl:
+                    type: string
+                    format: uri-reference
+                    description: 'Versioned cover URL (`?v=` integer); changes with the bytes.'
         '400': { description: Missing or malformed candidateId }
         '404':
           { description: Book not found OR candidate no longer in the live OpenLibrary result set }
         '502':
           description: OpenLibrary unreachable, timed out, oversized, or returned a non-image response
     delete:
-      summary: Remove the cached cover and revert to the procedural gradient
+      summary: Remove the current cover and fall back to the designed one
       operationId: deleteCover
       description: |
-        Removes `<bookDir>/.audiobook/cover.jpg` and clears the
-        `coverImage` field from state.json. Idempotent — succeeds even
-        when no cover exists.
+        Replaces `<bookDir>/.audiobook/cover.jpg` with the designed cover.
+        When none can be drawn (the script's fonts are missing, or the text has
+        glyphs they lack), removes the file and clears the `coverImage` field
+        from state.json instead. Succeeds even when no cover exists.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
-        '204': { description: Cover removed (or was never present) }
+        '200':
+          description: Cover removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl]
+                properties:
+                  coverImageUrl:
+                    type: string
+                    nullable: true
+                    format: uri-reference
+                    description: 'The designed cover URL, or null when the book is left on the gradient.'
+        '404': { description: Book not found }
+
+  /api/books/{bookId}/cover/designed:
+    post:
+      summary: Draw the designed cover and pin it as this book's cover
+      operationId: setDesignedCover
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Cover saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl]
+                properties:
+                  coverImageUrl: { type: string, format: uri-reference }
+        '404': { description: Book not found }
+        '422':
+          description: No designed cover can be drawn; the current cover is kept
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  code: { type: string, enum: [cover_fonts_pending, designed_unavailable] }
+                  script:
+                    type: string
+                    enum: [cjk-sc, cjk-jp]
+                    description: Present with `cover_fonts_pending`.
+
+  /api/books/{bookId}/cover/meta:
+    get:
+      summary: The book's current cover URL and source
+      operationId: getCoverMeta
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Cover metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [coverImageUrl, source, searching]
+                properties:
+                  coverImageUrl: { type: string, nullable: true, format: uri-reference }
+                  source:
+                    type: string
+                    nullable: true
+                    enum: [openlibrary, apple, google, local, epub, designed, null]
+                  searching:
+                    type: boolean
+                    description: The import's background cover search is still running.
         '404': { description: Book not found }
 
   /api/books/{bookId}/cover/upload:
@@ -1566,7 +1757,10 @@ paths:
                 type: object
                 required: [coverImageUrl]
                 properties:
-                  coverImageUrl: { type: string, format: uri-reference }
+                  coverImageUrl:
+                    type: string
+                    format: uri-reference
+                    description: 'Versioned cover URL (`?v=` integer); changes with the bytes.'
                   originalFilename: { type: string, nullable: true }
         '400': { description: Missing `image` field }
         '404': { description: Book not found }
@@ -6210,6 +6404,17 @@ paths:
 # Schemas
 # ---------------------------------------------------------------------
 components:
+  responses:
+    StagingExpired:
+      description: The `tempId` is unknown, expired or already consumed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error: { type: string }
+              code: { type: string, enum: [staging_expired] }
   parameters:
     RepairEpoch:
       name: X-Repair-Epoch
@@ -7406,12 +7611,12 @@ components:
             `google:vol_AbC`).
         source:
           type: string
-          enum: [openlibrary, apple, google]
+          enum: [openlibrary, apple, google, epub]
           description: Which catalogue this candidate came from. Drives the picker source badge.
         coverUrl:
           type: string
-          format: uri
-          description: Direct cover image URL for this source.
+          format: uri-reference
+          description: Direct cover image URL for this source; a same-origin path for `epub`.
         edition:
           type: string
           description: 'Optional display string — `<publisher> · <year>` (best-effort).'
@@ -7699,9 +7904,15 @@ components:
           format: uri-reference
           description: |
             Server-relative URL for the cached cover image bytes (always
-            `/api/books/{bookId}/cover`). Present only when the book has
+            `/api/books/{bookId}/cover?v={version}`; the integer version
+            changes whenever the bytes do). Present only when the book has
             a cover cached on disk (`.audiobook/cover.jpg`). When
             absent, the UI falls back to `coverGradient`.
+        coverSource:
+          type: string
+          nullable: true
+          enum: [openlibrary, apple, google, local, epub, designed, null]
+          description: Where the cached cover came from. Null when there is no cover.
         coverFraming:
           allOf:
             - $ref: '#/components/schemas/CoverFraming'
@@ -7852,10 +8063,13 @@ components:
 
     ImportResponse:
       type: object
-      required: [tempId, candidate]
+      required: [tempId, candidate, hasEmbeddedCover]
       properties:
         tempId: { type: string, example: 'imp_abc123' }
         candidate: { $ref: '#/components/schemas/ImportCandidate' }
+        hasEmbeddedCover:
+          type: boolean
+          description: True when the uploaded EPUB carried a usable cover image, now kept on the staging entry. Always false for other formats.
 
     ConfirmBookRequest:
       type: object
@@ -7892,14 +8106,46 @@ components:
           type: array
           items: { type: string }
           description: 'Chapter slugs to seed as excluded=true in state.json. Built client-side from the candidate.chapters[].id + title; the server re-derives the slug to match.'
+        cover:
+          $ref: '#/components/schemas/ConfirmCoverChoice'
+
+    ConfirmCoverChoice:
+      description: |
+        The cover to write as the book is created. Absent means `auto`.
+        `preview` writes exactly the bytes previewed under `choiceKey`,
+        `designed` renders the designed cover from the confirmed details, and
+        `auto` searches online after the book exists, ending in the designed
+        cover when nothing is found. An explicit choice that cannot be written
+        leaves the book without a cover; it is never replaced by a search.
+      oneOf:
+        - type: object
+          required: [kind, choiceKey]
+          properties:
+            kind: { type: string, enum: [preview] }
+            choiceKey:
+              type: string
+              description: '`embedded`, `upload`, or `candidate:<CoverCandidate.id>`.'
+            framing: { $ref: '#/components/schemas/CoverFraming' }
+        - type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [designed] }
+        - type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [auto] }
 
     ConfirmBookResponse:
       allOf:
         - $ref: '#/components/schemas/UploadResponse'
         - type: object
-          required: [bookId, author, series, isStandalone, paths]
+          required: [bookId, author, series, isStandalone, paths, coverImageUrl]
           properties:
             bookId: { type: string }
+            coverImageUrl:
+              type: string
+              nullable: true
+              description: 'Versioned URL of the cover written with the book; null when none was written yet (`auto`) or the chosen one could not be written.'
             author: { type: string }
             series: { type: string }
             seriesPosition:

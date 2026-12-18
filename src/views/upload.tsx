@@ -117,7 +117,13 @@ export function UploadView() {
         setBusy(false);
         return;
       }
-      dispatch(manuscriptActions.setImportCandidate({ tempId: res.tempId, ...res.candidate }));
+      dispatch(
+        manuscriptActions.setImportCandidate({
+          tempId: res.tempId,
+          hasEmbeddedCover: res.hasEmbeddedCover,
+          ...res.candidate,
+        }),
+      );
     } catch (e) {
       setError((e as Error)?.message || 'Import failed.');
       setBusy(false);

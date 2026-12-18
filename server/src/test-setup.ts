@@ -19,6 +19,10 @@ process.env.USER_SETTINGS_FILE ??= join(
   'user-settings.json',
 );
 
+/* #4013 — a per-run cover-fonts directory, so no server test reads the real
+   ~/.castwright/cover-fonts. */
+process.env.COVER_FONTS_DIR ??= mkdtempSync(join(tmpdir(), 'audiobook-cover-fonts-'));
+
 /* #4576 — pin the LAN auth switches. importing the app pulls in load-env.ts,
    which runs `process.loadEnvFile('.env')` against the CWD; on a box whose
    server/.env carries LAN_HTTPS=1 + LAN_AUTH_TOKEN every LAN-address request

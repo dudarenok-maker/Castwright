@@ -71,6 +71,17 @@ module.exports = {
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm run build' },
     },
+    // 4b. The CJK cover fonts (#4013), from the build just made, so the first Start
+    //    already has them. --best-effort: a failed download never fails an install; the
+    //    server tries again when it starts. conda's env path is relative to `path`.
+    {
+      method: 'shell.run',
+      params: {
+        path: `${APP_ROOT}/server`,
+        conda: { ...CONDA, path: `${APP_ROOT}/${CONDA.path}` },
+        message: 'node dist/cover/font-install-cli.js --best-effort',
+      },
+    },
     // 5. Venv bootstrap via the SHARED chain — accelerator-profile resolver picks
     //    the overlay (nvidia-cuda/cpu/amd-rocm) + installs torch. ~2.5 GB.
     //    `python` is the conda interpreter; bootstrap-venv creates a nested .venv.

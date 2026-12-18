@@ -11,6 +11,8 @@
    `revisions_server_owned`) — the server owns revisions.json (plan 286). */
 
 import { busySentence } from '../workspace/busy-sentence.js';
+import { renderDesignedCover, type DesignedCoverInput } from '../cover/designed.js';
+import { commitDesignedCoverLocked, designedFieldsFromState } from '../cover/designed-write.js';
 import { assertSlugBinding, SlugBoundError, SLUG_BOUND_SENTENCE } from '../workspace/put-slug-binding.js';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -1581,6 +1583,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           updatedAt: new Date().toISOString(),
         };
         };
+        /* #4013 — set by the locked build when the book wears a designed cover
+           and a field drawn on it changes; rendered once the metadata is on disk. */
+        let rerender: DesignedCoverInput | undefined;
+
         /* Plan 289 -- `check` is for the LOCKED callers only (the state-json-locked
            write and `moveBookFolder`'s locked re-read, before it renames): the
            resolve-time `projected` below must not run it. It compares the merge's
@@ -1602,6 +1608,12 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
               { ...next, language: next.language ?? null },
               { manuscriptId: state.manuscriptId, editEpoch: state.editEpoch },
             );
+            if (state.coverImage?.source === 'designed') {
+              const drawn = designedFieldsFromState(next, book.bookId);
+              if (JSON.stringify(drawn) !== JSON.stringify(designedFieldsFromState(state, book.bookId))) {
+                rerender = drawn;
+              }
+            }
           }
           return next;
         };
@@ -1660,6 +1672,17 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
             }),
           );
           if (refusal) return refusal;
+        }
+        /* #4013 — after the write (and any folder move), still under book-op.
+           Best-effort: the edit has landed, so a failed render or commit, a
+           lock timeout included, keeps the old cover and never fails the PUT. */
+        if (rerender) {
+          try {
+            const bytes = await renderDesignedCover(rerender);
+            await commitDesignedCoverLocked(newDir, bytes, (cover) => cover?.source === 'designed');
+          } catch (e) {
+            console.warn(`[cover] could not re-render the designed cover for ${book.bookId}:`, e);
+          }
         }
         break;
       }

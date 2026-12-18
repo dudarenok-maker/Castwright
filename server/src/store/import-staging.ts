@@ -6,6 +6,15 @@
    to avoid leaking memory if the user abandons the confirm screen. */
 
 import type { ChapterHint, ManuscriptFormat } from './manuscripts.js';
+import type { CoverCandidate, CoverSource } from '../cover/sources/types.js';
+
+/** Names one cover the details screen can preview and confirm (#4013). */
+export type ChoiceKey = 'embedded' | 'upload' | `candidate:${string}`;
+
+/** A candidate as the staging routes list it; `epub` is the file's own cover. */
+export type StagedCoverCandidate = Omit<CoverCandidate, 'source'> & {
+  source: CoverSource | 'epub';
+};
 
 export interface StagedImport {
   tempId: string;
@@ -30,6 +39,15 @@ export interface StagedImport {
       injects audio tags into sourceText, so sourceText is NOT a
       faithful copy of the original. */
   originalBuffer: Buffer;
+  /** The EPUB's own cover as clean JPEG bytes, when it has a usable one (#4013). */
+  embeddedCover?: Buffer;
+  /** Previewed cover bytes, least recently used first (cover/staging-previews.ts). */
+  coverPreviews?: Map<ChoiceKey, Buffer>;
+  /** Every candidate the server itself found for this entry, by id, oldest first.
+      The only source of URLs a preview is ever downloaded from. */
+  coverCandidates?: Map<string, StagedCoverCandidate>;
+  /** Provider searches already run, by normalised title and author. */
+  coverSearches?: Map<string, Promise<StagedCoverCandidate[]>>;
   /** The language `/import` detected from the chapter bodies, and whether the
       registry supports it. Stored — not merely returned to the client — so the
       confirm step can fall back to it when the caller omits `language`.

@@ -32,6 +32,10 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.18.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## ✨ Headline features
+
+- **A new book's cover is settled before analysis starts (#4013).** The details screen shows a cover tile: the EPUB's embedded cover, else the first online match (OpenLibrary, Apple Books, Google Books), else a cover the server designs from the title, author and series. Change opens the picker, including a Designed cover tile and upload. Confirm writes the chosen cover, and it shows on the Analysing screen. Removing a fetched cover now gives the designed one, and a designed cover re-renders when the book's details change. Cover URLs are versioned, so a changed cover reaches the browser at once and now also reaches the Android companion. The server downloads the Chinese and Japanese cover fonts (about 36 MB) in the background on start; `COVER_FONTS_DIR` overrides where they go.
+
 ## 🛠️ Fixes
 
 - **The export queue row no longer clips its status, error reason and actions on a phone (#6016).** Below `sm` (640 px) the row stacks the status, the error reason and the action buttons under the title, with 44 px touch targets on a coarse pointer; `sm` and wider is unchanged. It is the same row in the export modal and the Listen view's queue rail. Covered by `e2e/export-queue-row-phone.spec.ts` at 412 px, coarse-pointer 360 px and 1280 px.

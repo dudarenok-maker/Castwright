@@ -8,11 +8,11 @@
                  seriesPosition, sourceText, wordCount, byteSize, chapters } }
 
    POST /api/books
-     application/json { tempId, author, series, seriesPosition, title, isStandalone }
+     application/json { tempId, author, series, seriesPosition, title, isStandalone, cover? }
      → drains the staging entry, writes manuscript.<ext> + .audiobook/state.json
        into workspace/books/<Author>/<Series>/<Title>/, registers a ManuscriptRecord
        so the existing analysis pipeline keeps working, evicts the staging entry.
-     Response: { bookId, manuscriptId, paths: { bookDir, manuscript, dotAudiobook } } */
+     Response: { bookId, manuscriptId, coverImageUrl, paths: { bookDir, manuscript, dotAudiobook } } */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -33,18 +33,26 @@ import {
   dotAudiobook,
   ensureWorkspace,
   stateJsonPath,
+  coverImagePath,
   slug,
 } from '../workspace/paths.js';
 import { sha256Hex } from '../workspace/manuscript-hints.js';
 import { mintBookId,withBookPathClaim } from '../workspace/book-op-lock.js';
 import { writeStateJsonAtomic, type BookStateJsonWrite } from '../workspace/state-migrate.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import { requestFailureMessageFs, withStateJsonLock } from '../workspace/file-lock.js';
 import { mintEditEpoch } from '../workspace/slice-revision.js';
 import { normaliseBookLanguage } from '../tts/language.js';
 import { detectManuscriptLanguageFromChapters } from '../tts/detect-language.js';
 import { isSupportedLanguage, supportedLanguages } from '../tts/language-registry.js';
 import { CHAPTER_TITLE_PARSER_VERSION, MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
-import { backgroundFetchCover } from '../cover/store.js';
+import { backgroundFetchCover, writeCoverFile } from '../cover/store.js';
+import { renderDesignedCover } from '../cover/designed.js';
+import { coverImageUrlFor, type CoverImageSource } from '../cover/cover-url.js';
+import { designedInputFromFields, getPreview, type ChoiceKey } from '../cover/staging-previews.js';
+import { clampFraming } from '../cover/upload.js';
+import { extractEpubCover } from '../parsers/epub-cover.js';
+import { deterministicGradient } from '../cover/gradient.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
@@ -57,22 +65,6 @@ const EXT_BY_FORMAT: Record<ManuscriptRecord['format'], string> = {
   pdf: 'pdf',
   mobi: 'mobi',
 };
-
-function deterministicGradient(seed: string): [string, string] {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
-  const palette: Array<[string, string]> = [
-    ['#3C194F', '#0F0E0D'],
-    ['#6B6663', '#1A1A1A'],
-    ['#D4A04E', '#7B5A26'],
-    ['#A43C6C', '#3C194F'],
-    ['#1F3A5F', '#0A1628'],
-    ['#5C3A1E', '#2A1810'],
-    ['#3E5F4A', '#162820'],
-    ['#7A2E3C', '#2A0F14'],
-  ];
-  return palette[Math.abs(h) % palette.length];
-}
 
 /* ── POST /api/import — parse-only, no disk write ─────────────────────── */
 importRouter.post('/import', upload.single('file'), async (req: Request, res: Response) => {
@@ -145,10 +137,16 @@ importRouter.post('/import', upload.single('file'), async (req: Request, res: Re
       detectedLanguageFallback: detected.fallback,
       createdAt: Date.now(),
     };
+    /* #4013 — a cover never fails an import. */
+    if (entry.format === 'epub') {
+      const cover = await extractEpubCover(originalBuffer).catch(() => null);
+      if (cover) entry.embeddedCover = cover;
+    }
     putStaging(entry);
 
     res.json({
       tempId,
+      hasEmbeddedCover: entry.embeddedCover !== undefined,
       candidate: {
         format: entry.format,
         title: entry.title,
@@ -201,6 +199,66 @@ importRouter.post('/import', upload.single('file'), async (req: Request, res: Re
   }
 });
 
+/* ── The cover the details screen chose (#4013) ───────────────────────── */
+type CoverChoice =
+  | {
+      kind: 'preview';
+      choiceKey: ChoiceKey;
+      framing?: { offsetX: number; offsetY: number; zoom: number };
+    }
+  | { kind: 'designed' }
+  | { kind: 'auto' };
+
+/** Absent is `auto`; null = not a shape this route accepts. */
+function parseCoverChoice(raw: unknown): CoverChoice | null {
+  if (raw == null) return { kind: 'auto' };
+  if (typeof raw !== 'object') return null;
+  const { kind, choiceKey, framing } = raw as Record<string, unknown>;
+  if (kind === 'auto' || kind === 'designed') return { kind };
+  if (kind !== 'preview' || typeof choiceKey !== 'string') return null;
+  if (choiceKey !== 'embedded' && choiceKey !== 'upload' && !choiceKey.startsWith('candidate:')) {
+    return null;
+  }
+  const key = choiceKey as ChoiceKey;
+  if (framing == null) return { kind, choiceKey: key };
+  if (typeof framing !== 'object') return null;
+  const { offsetX, offsetY, zoom } = framing as Record<string, unknown>;
+  if (![offsetX, offsetY, zoom].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    return null;
+  }
+  return {
+    kind,
+    choiceKey: key,
+    framing: clampFraming({
+      offsetX: offsetX as number,
+      offsetY: offsetY as number,
+      zoom: zoom as number,
+    }),
+  };
+}
+
+/** The `state.coverImage` provenance of previewed bytes, minus the version. */
+function previewProvenance(
+  entry: StagedImport,
+  choice: Extract<CoverChoice, { kind: 'preview' }>,
+): NonNullable<BookStateJson['coverImage']> {
+  const framing = choice.framing ? { framing: choice.framing } : {};
+  if (choice.choiceKey === 'embedded') return { source: 'epub', ...framing };
+  if (choice.choiceKey === 'upload') {
+    return { source: 'local', uploadedAt: new Date().toISOString(), ...framing };
+  }
+  const candidateId = choice.choiceKey.slice('candidate:'.length);
+  const candidate = entry.coverCandidates?.get(candidateId);
+  return {
+    /* A candidate id is `<source>:<localId>`, should the entry have dropped it. */
+    source: (candidate?.source ?? candidateId.split(':')[0]) as CoverImageSource,
+    candidateId,
+    originalUrl: candidate?.coverUrl,
+    fetchedAt: new Date().toISOString(),
+    ...framing,
+  };
+}
+
 /* ── POST /api/books — confirm metadata, write to disk ─────────────────── */
 importRouter.post('/books', async (req: Request, res: Response) => {
   try {
@@ -221,6 +279,8 @@ importRouter.post('/books', async (req: Request, res: Response) => {
          confirm stage. The slug is the stable cross-parse key; ids can
          shift after a re-parse but slug is title-derived. */
       excludedSlugs?: string[];
+      /* #4013 — the cover to write; see `parseCoverChoice`. */
+      cover?: unknown;
     };
 
     if (!body?.tempId || typeof body.tempId !== 'string') {
@@ -230,7 +290,10 @@ importRouter.post('/books', async (req: Request, res: Response) => {
     if (!entry) {
       return res
         .status(410)
-        .json({ error: 'Import expired or already consumed. Please re-upload.' });
+        .json({
+          error: 'Import expired or already consumed. Please re-upload.',
+          code: 'staging_expired',
+        });
     }
 
     /* #2337 review N2 — `author`, `title` and `series` share the identical
@@ -383,6 +446,32 @@ importRouter.post('/books', async (req: Request, res: Response) => {
       });
     }
 
+    const choice = parseCoverChoice(body.cover);
+    if (!choice) {
+      return res.status(400).json({ error: 'cover is not a valid cover choice.' });
+    }
+    /* The bytes are resolved (or rendered) here, before the path claim: nothing
+       is fetched or rendered inside it. */
+    const newGradient = deterministicGradient(entry.tempId);
+    let chosen: { bytes: Buffer; image: NonNullable<BookStateJson['coverImage']> } | null = null;
+    if (choice.kind === 'preview') {
+      const bytes = getPreview(entry, choice.choiceKey);
+      if (!bytes) return res.status(409).json({ error: 'cover_preview_expired' });
+      chosen = { bytes, image: previewProvenance(entry, choice) };
+    } else if (choice.kind === 'designed') {
+      try {
+        const bytes = await renderDesignedCover(
+          designedInputFromFields(
+            { title, author, series, seriesPosition, isStandalone, language },
+            newGradient,
+          ),
+        );
+        chosen = { bytes, image: { source: 'designed', fetchedAt: new Date().toISOString() } };
+      } catch (e) {
+        console.warn('[import] designed cover render failed', e);
+      }
+    }
+
     ensureWorkspace();
     const bookDir = bookDirByDisplay(author, series, title);
 
@@ -442,6 +531,15 @@ importRouter.post('/books', async (req: Request, res: Response) => {
          too (parseText strips headings + injects audio tags, so re-parsing
          the already-stripped-and-tagged text produces wrong chapters). */
       await writeFile(manuscriptPath, entry.originalBuffer);
+      let coverImage: BookStateJson['coverImage'];
+      if (chosen) {
+        try {
+          await writeCoverFile(coverImagePath(bookDir), chosen.bytes);
+          coverImage = { ...chosen.image, version: Date.now() };
+        } catch (e) {
+          console.warn(`[import] cover write failed for ${bookId}`, e);
+        }
+      }
       const state: BookStateJsonWrite = {
         bookId,
         manuscriptId,
@@ -459,7 +557,8 @@ importRouter.post('/books', async (req: Request, res: Response) => {
           excluded: c.excluded,
           titleSynthesized: c.titleSynthesized,
         })),
-        coverGradient: deterministicGradient(bookId),
+        coverGradient: newGradient,
+        coverImage,
         createdAt: now,
         updatedAt: now,
         chapterTitleParserVersion: CHAPTER_TITLE_PARSER_VERSION,
@@ -468,22 +567,25 @@ importRouter.post('/books', async (req: Request, res: Response) => {
         editEpoch: mintEditEpoch(),
       };
       await writeStateJsonAtomic(stateJsonPath(bookDir), state);
-      return bookId;
+      return { bookId, coverImage };
     }));
     if (created === null) {
       const suggestedTitle = `${title} (2)`;
       return res.status(409).json({ error: 'slug_collision', suggestedTitle });
     }
-    const bookId = created;
+    const { bookId, coverImage } = created;
 
-    /* Fire-and-forget cover fetch from OpenLibrary. The import response
+    /* `auto` only: an explicit choice is never replaced by an online search,
+       even when it could not be written.
+
+       Fire-and-forget cover fetch from OpenLibrary. The import response
        does NOT wait for this — covers can be slow and OpenLibrary can be
        flaky, but the user should be able to land on the analysing screen
        immediately. On success, state.json picks up a `coverImage` field
        and the next library scan surfaces `coverImageUrl` so the card
        fills in. On failure, the gradient remains and the user can
        always retry via "Find cover image" on the library card. */
-    void backgroundFetchCover(bookDir, title, author, bookId);
+    if (choice.kind === 'auto') void backgroundFetchCover(bookDir, title, author, bookId);
 
     const record: ManuscriptRecord = {
       manuscriptId,
@@ -519,6 +621,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
       series,
       seriesPosition,
       isStandalone,
+      coverImageUrl: coverImage ? coverImageUrlFor(bookId, coverImage) : null,
       format: entry.format,
       wordCount: record.wordCount,
       byteSize: record.byteSize,
