@@ -377,8 +377,13 @@ describe('normalizePdfText sectioned chapters, asserted by position (#6046)', ()
     expectOpenersOnly(sectioned([4, 4, 4, 4], (i) => 30 + 3 * i), 4);
   });
 
-  it('keeps the openers of 3 parts of 10 numbered scenes each', () => {
-    expectOpenersOnly(sectioned([10, 10, 10], (i) => 25 + 5 * i), 3);
+  it('keeps the openers of 3 parts of 10 numbered scenes each, scene sizes drawn at random', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const next = rng(seed * 7);
+      const sizes = Array.from({ length: 30 }, () => 20 + Math.floor(next() * 100));
+      let scene = 0;
+      expectOpenersOnly(sectioned([10, 10, 10], () => sizes[scene++ % 30]), 3);
+    }
   });
 
   it('keeps the openers of 8 near-equal chapters of 3 scenes each', () => {
@@ -420,4 +425,115 @@ describe('normalizePdfText on a text that already has chapter headings (#6046)',
     const text = `Prologue\n\n${para('Pro')}\n\n${book(['1', '2', '3']) }\n\nEpilogue\n\n${para('Epi')}\n\nPreface\n\n${para('Pre')}`;
     expect(normalizePdfText(text)).toContain('Chapter 3');
   });
+});
+
+/* PR #6061 review pass 4: one stray page-top numeral of any value must not cut the opener
+   run short, and every part of a book that restarts at 1 is rewritten, whatever sections,
+   notes or a short last chapter sit around it. */
+describe('normalizePdfText with strays and several runs (#6046)', () => {
+  const chapterLines = (out: string) => out.split('\n').filter((l) => /^Chapter \d+$/.test(l));
+  const expectRuns = (out: string, runs: number[]) => {
+    const want = runs.flatMap((n) => Array.from({ length: n }, (_, i) => `Chapter ${i + 1}`));
+    expect(chapterLines(out)).toEqual(want);
+    /* every rewritten line is an opener: its intro follows it, never a section or a stray */
+    expect(out.match(/Chapter \d+\n\nIntro sentence 0/g)).toHaveLength(want.length);
+  };
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const sections = (count: number, size: (k: number) => number, seed: string) =>
+    Array.from({ length: count }, (_, k) => `${k + 1}\n\n${para(`${seed}${k}`, size(k))}`).join('\n\n');
+  /* one chapter: opener, intro, then optional numbered sections */
+  const chapter = (n: number, intro: number, secs = '') =>
+    `${n}\n\n${para('Intro', intro)}${secs ? `\n\n${secs}` : ''}`;
+
+  it.each([
+    [2, 4],
+    [3, 4],
+    [4, 4],
+    [5, 4],
+    [4, 7],
+    [3, 2],
+    [6, 3],
+  ])('keeps all 10 openers past a stray page-top %i inside chapter %i', (value, inChapter) => {
+    const text = Array.from({ length: 10 }, (_, i) => i + 1)
+      .map((n) => {
+        const stray = n === inChapter ? `\n\n${value}\nThe house had its rules, and this was one.\n\n${para('Rule', 6)}` : '';
+        return `${n}\n\n${para('Intro', 12 + (n % 4))}${stray}\n\n${para('More', 8 + 3 * n)}`;
+      })
+      .join('\n\n');
+    expectRuns(normalizePdfText(text), [10]);
+  });
+
+  it('keeps 12 openers past a stray 3 in chapter 7', () => {
+    const text = Array.from({ length: 12 }, (_, i) => i + 1)
+      .map((n) => {
+        const stray = n === 7 ? `\n\n3\nThe house had its rules, and this was one.\n\n${para('Rule', 6)}` : '';
+        return `${chapter(n, 40 + 7 * (n % 5))}${stray}`;
+      })
+      .join('\n\n');
+    expectRuns(normalizePdfText(text), [12]);
+  });
+
+  it('rewrites both parts of a book whose chapters carry 2-3 numbered sections each', () => {
+    const part = (seed: string) =>
+      Array.from({ length: 5 }, (_, i) =>
+        chapter(i + 1, 10 + i, sections(2 + (i % 2), (k) => 20 + 6 * k + 3 * i, `${seed}${i}s`)),
+      ).join('\n\n');
+    expectRuns(normalizePdfText(`${part('A')}\n\n${part('B')}`), [5, 5]);
+  });
+
+  /* Parts of one size, each chapter with 0-3 numbered sections of 20-80 sentences. Some
+     shapes stay ambiguous (a run of one part stitched to the next one's), so this is a rate. */
+  it('rewrites every part of 2-4 equal parts with 0-3 sections per chapter, for most seeded books', () => {
+    let right = 0;
+    const seeds = 100;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const next = rng(seed);
+      const parts = 2 + Math.floor(next() * 3);
+      const count = 4 + Math.floor(next() * 5);
+      const text = Array.from({ length: parts }, (_, p) =>
+        Array.from({ length: count }, (_, i) => {
+          const m = Math.floor(next() * 4);
+          return chapter(i + 1, 10 + Math.floor(next() * 10), sections(m, () => 20 + Math.floor(next() * 60), `P${p}c${i}s`));
+        }).join('\n\n'),
+      ).join('\n\n');
+      const want = Array.from({ length: parts * count }, (_, i) => `Chapter ${(i % count) + 1}`);
+      if (chapterLines(normalizePdfText(text)).join() === want.join()) right++;
+    }
+    expect(right).toBeGreaterThanOrEqual(60);
+  });
+
+  it('keeps the opener run when a stray numeral and numbered sections of the last chapter both occur', () => {
+    const text = Array.from({ length: 12 }, (_, i) => i + 1)
+      .map((n) => {
+        const stray = n === 7 ? `\n\n9\nThe house had its rules, and this was one.\n\n${para('Rule', 6)}` : '';
+        const secs = n === 12 ? sections(3, (k) => 150 + 20 * k, 'Last') : '';
+        return `${chapter(n, 30 + 5 * (n % 4), secs)}${stray}`;
+      })
+      .join('\n\n');
+    expectRuns(normalizePdfText(text), [12]);
+  });
+
+  it('keeps the opener run when numbered notes follow the last chapter', () => {
+    const chapters = Array.from({ length: 12 }, (_, i) => chapter(i + 1, 30 + 5 * (i % 4))).join('\n\n');
+    const stray = `\n\n9\nThe house had its rules, and this was one.\n\n${para('Rule', 6)}`;
+    const text = chapters.replace(/(7\n\nIntro[^\n]*)/, `$1${stray}`) + `\n\nNotes\n\n${sections(3, (k) => 40 + 9 * k, 'Note')}`;
+    const out = normalizePdfText(text);
+    /* the 12 openers all come first, in order; the notes, if read as a run, come after them */
+    expect(chapterLines(out).slice(0, 12)).toEqual(Array.from({ length: 12 }, (_, i) => `Chapter ${i + 1}`));
+    expect(out.match(/Chapter \d+\n\nIntro sentence 0/g)).toHaveLength(12);
+  });
+
+  it.each([15, 30, 45, 60])(
+    'rewrites a part of 9 chapters after a part of 7 whose last chapter is %i sentences',
+    (last) => {
+      const first = Array.from({ length: 7 }, (_, i) => chapter(i + 1, i === 6 ? last : 30 + 4 * i)).join('\n\n');
+      const second = Array.from({ length: 9 }, (_, i) => chapter(i + 1, 22 + ((i * 11) % 29))).join('\n\n');
+      expectRuns(normalizePdfText(`${first}\n\n${second}`), [7, 9]);
+    },
+  );
 });

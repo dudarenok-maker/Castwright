@@ -62,8 +62,10 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
 
    Otherwise a numeral line is rewritten only inside a RUN that starts at 1: at least
    MIN_RUN lines, each one more than the last, with at least MIN_BODY characters of text
-   between neighbours. (A book that restarts at 1, for example per part, gives
-   one run per part.) It is deliberately conservative:
+   between neighbours. (A book that restarts at 1, for example per part, gives one run
+   per part, each weighed on its own; parts that cannot be told from one stitched run, or
+   from the sections of the chapter before them, are not all rewritten.) It is deliberately
+   conservative:
    - a line must be a lone number with a blank line before it (a page number
      glued under a paragraph, a list item or a year inside prose is no candidate),
      and must not sit in a column of one- or two-character lines (a vertical text
@@ -72,16 +74,20 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      or whose spacing is near-constant over a long run and holds no sections, looks like
      running page numbers or numbered paragraphs and is left alone. Numbered points or recipe steps
      longer than that are indistinguishable from short chapters and are read as such;
-   - a run is built from its first 1 outwards: the next member is the first later numeral
-     one higher, and the numerals between two members must read as the numbered
-     sections of the first (1, 2, 3, ...). A numeral that would also continue such a
+   - a run is built from its first 1 outwards: the next member is a later numeral one higher
+     (of two that tie, the one that stands apart from its text, then the earlier), and the
+     numerals between two members must read as the numbered sections of the first (1, 2,
+     3, ...) or be strays: up to MAX_STRAY_NUMERALS other numerals, of any value, are let
+     through between two members. A numeral that would also continue such a
      section run is a member only when a restart at 1 follows it (an opener with
      sections of its own); with nothing after it, it is the next section. Sections
      inside chapters therefore stay in their chapters, whatever their number or length;
-   - a run that starts within a typical chapter past an accepted run's last member and is
-     shorter, at least OPENER_SPACING times as tightly spaced, or begins less than 1/OPENER_SPACING
-     of its own spacing past that member (an intro, not a chapter), is that run's sections,
-     not a second set of chapters;
+   - a run that opens past an accepted run's last member, within a typical chapter of it, and
+     is shorter or at least OPENER_SPACING times as tightly spaced, is that run's sections,
+     not a second set of chapters. Only a run that opens after the other can be its sections,
+     and runs are weighed in cost order, so a run taken earlier is given up when a later one
+     turns out to hold it as its sections (an opener run with a stray in it costs more than
+     the sections of its last chapter);
    - a run whose numerals are the first line of at least FOLIO_PAGE_SHARE of the
      pages it spans is a running folio drawn first on each page, whatever
      the page length, and is left alone; plates and blanks (a page under PLATE_CHARS
@@ -106,6 +112,8 @@ interface NumeralLine {
   index: number;
   value: number;
   offset: number;
+  /* the line after it is blank: an opener stands apart, a page-top numeral is glued to its text */
+  apart: boolean;
 }
 
 function median(values: number[]): number {
@@ -156,7 +164,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     if (i > 0 && lines[i - 1].trim() !== '') continue;
     const next = lines[i + 1]?.trim();
     if (next && next.length < MIN_FOLLOWING_LINE) continue;
-    candidates.push({ index: i, value: Number(m[1]), offset: offsets[i] });
+    candidates.push({ index: i, value: Number(m[1]), offset: offsets[i], apart: !next });
   }
 
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
@@ -189,7 +197,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      fewest first: openers whose sections follow them explain every numeral, while a run
      through some of the sections leaves the next opener unexplained. Of equal costs the
      longer run wins, then one that does not rest on a numeral that could be a section, then
-     the earlier. Candidates are read last to first, so a member's own
+     one that stands apart from its text, then the earlier. Candidates are read last to first, so a member's own
      best run is known when it is weighed. */
   const lastRestart = candidates.map((c) => c.value).lastIndexOf(1);
   const cost = new Array<number>(candidates.length).fill(0);
@@ -208,6 +216,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     const want = candidates[at].value + 1;
     let section = 0;
     let stray = 0;
+    let viaSection = false;
     for (let j = at + 1; j < candidates.length && j - at <= MAX_GAP_NUMERALS; j++) {
       const v = candidates[j].value;
       if (v === want && hasBody(candidates[at], candidates[j])) {
@@ -215,17 +224,23 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
         if (!asSection || candidates[j + 1]?.value === 1 || (runLength[j] > 1 && j < lastRestart)) {
           const viaCost = stray + cost[j];
           const longer = runLength[j] + 1 - runLength[at];
-          if (viaCost < cost[at] || (viaCost === cost[at] && (longer > 0 || (longer === 0 && !asSection)))) {
+          /* Of two numerals that tie, one that does not rest on a section wins, then one that
+             stands apart from its text, then the earlier. */
+          const better =
+            longer === 0 &&
+            ((viaSection && !asSection) ||
+              (viaSection === asSection && candidates[j].apart && !candidates[nextMember[at]].apart));
+          if (viaCost < cost[at] || (viaCost === cost[at] && (longer > 0 || better))) {
             cost[at] = viaCost;
             runLength[at] = runLength[j] + 1;
             nextMember[at] = j;
+            viaSection = asSection;
           }
-          if (!asSection) break;
         }
       }
       if (v === section + 1) section = v;
       else if (v === 1) section = 1;
-      else if (v < want || ++stray > MAX_STRAY_NUMERALS) break;
+      else if (++stray > MAX_STRAY_NUMERALS) break;
     }
   }
 
@@ -287,26 +302,30 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   };
 
   const rewrite = new Map<number, number>();
-  const spans: Array<{ start: number; end: number; reach: number; median: number; length: number }> = [];
+  interface Span {
+    chain: NumeralLine[];
+    start: number;
+    end: number;
+    reach: number;
+    median: number;
+    length: number;
+  }
+  const spans: Span[] = [];
+  /* Whether the run `after`, which opens past the last opener of `of`, is that run's own
+     sections: it starts within a typical chapter of it and is shorter, much tighter or
+     right after it. Only a run that opens after the other can be its sections. */
+  const isSectionsOf = (after: Span, of: Span): boolean =>
+    after.start > of.end &&
+    after.start <= of.reach &&
+    (after.length < of.length || after.median * OPENER_SPACING <= of.median);
   for (const chain of chains) {
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
     const gaps = gapsOf(chain);
     const mid = median(gaps);
-    /* Inside an accepted run, or starting within a typical chapter past its last opener
-       and shorter, much tighter or right after it: that chapter's own sections. */
-    if (
-      spans.some(
-        (s) =>
-          (start <= s.end && end >= s.start) ||
-          (start <= s.reach &&
-            (chain.length < s.length ||
-              mid * OPENER_SPACING <= s.median ||
-              start - s.end < mid / OPENER_SPACING)),
-      )
-    ) {
-      continue;
-    }
+    const span: Span = { chain, start, end, reach: end + mid, median: mid, length: chain.length };
+    /* Inside an accepted run, or its sections: not a second set of chapters. */
+    if (spans.some((s) => (start <= s.end && end >= s.start) || isSectionsOf(span, s))) continue;
     if (isTooTight(gaps)) continue;
     /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of
        its own (a tighter run inside it): that is chapters of a similar length. */
@@ -319,9 +338,12 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
       continue;
     }
     if (pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts)) continue;
-    spans.push({ start, end, reach: end + mid, median: mid, length: chain.length });
-    for (const c of chain) rewrite.set(c.index, c.value);
+    /* Runs are weighed by cost, not in text order, so a run taken earlier may turn out to
+       be the sections of this one (it opens past this run's last opener): this one wins. */
+    for (let k = spans.length - 1; k >= 0; k--) if (isSectionsOf(spans[k], span)) spans.splice(k, 1);
+    spans.push(span);
   }
+  for (const s of spans) for (const c of s.chain) rewrite.set(c.index, c.value);
 
   if (rewrite.size === 0) return text;
   return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');

@@ -183,9 +183,13 @@ function normaliseHeading(line: string): string {
 /* True for a line parseText splits on as a chapter KEYWORD + NUMBER heading (`CHAPTER I.`,
    `Chapter One`, `Chapter 3: The Beginning`, `第3章`) — the same regex and decoration
    strip the split itself uses, minus the standalone words (Prologue, Preface, …) and the
-   English divisions above chapters (Part, Book, Act, Section, Scene), which say nothing
-   about how the book numbers its chapters: a book of four `Book N` parts is still all
-   chapters to find. pdf.ts asks it whether a text already has real chapter headings (#6046). */
+   English divisions above chapters (Part, Book, Act, Scene), which say nothing about how
+   the book numbers its chapters: a book of four `Book N` parts is still all chapters to
+   find. The keyword list is `chapter`, `day` and every non-English lexicon keyword, so a
+   non-English division (`Часть 1`, `Parte 1`, `Partie 2`, `Teil 3`, `Libro 1`, `Livre 2`,
+   `Buch 1`) and the French lexicon's `Section 1` count as chapter headings here. That only
+   leaves such a book alone, never worse than before the numeral rewrite.
+   pdf.ts asks it whether a text already has real chapter headings (#6046). */
 const NUMBERED_HEADING_RE = new RegExp(
   `^(?:(?:${CHAPTER_KEYWORDS})\\s+${NUMBER_PART}\\b|(?=.{1,${CJK_HEADING_MAX_LEN}}$)第${CJK_NUMBER}${CJK_ENDER}${CJK_SEP})`,
   'iu',
