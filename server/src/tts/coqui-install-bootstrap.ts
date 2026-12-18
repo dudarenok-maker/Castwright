@@ -73,7 +73,7 @@ export interface CoquiInstallOptions {
       broken (no live signal). An unanswering sidecar (restarting after a
       failed Repair) counts as broken, for run() — an explicit install/repair
       click — and for recheck(), which promotes a job only once the sidecar
-      answers and reports the import OK. */
+      answers and does not report the import broken. */
   importBrokenFn?: () => boolean | Promise<boolean>;
   /** Install flags forwarded to install-coqui.mjs. */
   installArgs?: readonly string[];

@@ -16,8 +16,12 @@ import { KokoroInstallBootstrap, type KokoroInstallOptions } from './kokoro-inst
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap. */
-const OFFLINE: Pick<KokoroInstallOptions, 'holdSidecarFn' | 'restoreOrtFn' | 'generationActiveFn'> = {
+const OFFLINE: Pick<
+  KokoroInstallOptions,
+  'holdSidecarFn' | 'restoreOrtFn' | 'generationActiveFn' | 'verifyImportFn'
+> = {
   generationActiveFn: () => false,
+  verifyImportFn: async () => {},
   holdSidecarFn: (fn) => fn(),
   restoreOrtFn: async () => 'not-needed',
 };
@@ -118,6 +122,24 @@ describe('KokoroInstallBootstrap', () => {
     await until(() => b.getJob(job.id)?.status === 'installed');
     expect(spawned).toBe(1);
     expect(b.getJob(job.id)?.step).not.toBe('Already installed.');
+  });
+
+  it('ends as an error, not "installed", when the installer succeeds but kokoro_onnx still fails to import (#6044)', async () => {
+    const b = new KokoroInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => true,
+      importBrokenFn: async () => true,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+      verifyImportFn: async () => {
+        throw new Error("ModuleNotFoundError: No module named 'kokoro_onnx'");
+      },
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+    expect(b.getJob(job.id)?.status).toBe('error');
+    expect(b.getJob(job.id)?.error).toContain('kokoro_onnx');
+    expect(b.getJob(job.id)?.step).not.toBe('Done. Kokoro installed.');
   });
 
   it('still short-circuits when the weights are on disk and importBrokenFn says fine (#6044)', async () => {
@@ -253,6 +275,7 @@ describe('KokoroInstallBootstrap', () => {
           calls.push('ort');
           return 'swapped';
         },
+        verifyImportFn: async () => {},
       });
       const job = b.start();
       await until(() => b.getJob(job.id)?.status === 'installed');
@@ -403,6 +426,7 @@ describe('KokoroInstallBootstrap', () => {
           return makeFakeChild(0) as never;
         },
         holdSidecarFn: (fn) => fn(),
+        verifyImportFn: async () => {},
       });
       const job = b.start();
       await until(() => b.getJob(job.id)?.status === 'installed');
@@ -424,21 +448,23 @@ describe('KokoroInstallBootstrap', () => {
       vi.stubEnv('ACCELERATOR', undefined);
       vi.stubEnv('SIDECAR_VENV_DIR', undefined);
       const { repoRoot } = tempRepo('cpu');
-      const spawned: string[] = [];
+      const spawned: { cmd: string; args: string[] }[] = [];
       const { fn: detectFn } = detectSequence([false, true]);
       const b = new KokoroInstallBootstrap({
         generationActiveFn: () => false,
         repoRoot,
         detectFn,
-        spawnFn: (cmd) => {
-          spawned.push(cmd);
+        spawnFn: (cmd, args) => {
+          spawned.push({ cmd, args: [...args] });
           return makeFakeChild(0) as never;
         },
         holdSidecarFn: (fn) => fn(),
       });
       const job = b.start();
       await until(() => b.getJob(job.id)?.status === 'installed');
-      expect(spawned).toEqual(['node']);
+      /* The installer, then the default import check in the venv python; no pip. */
+      expect(spawned.map((s) => s.args[0] === '-c' ? 'import' : s.cmd)).toEqual(['node', 'import']);
+      expect(spawned[1].args).toEqual(['-c', 'from kokoro_onnx import Kokoro']);
     });
 
     it('a failing pip step surfaces its stderr in the job error (async close path, not spawnSync)', async () => {

@@ -75,6 +75,13 @@ export interface KokoroInstallOptions {
       and for recheck(), which promotes a job only once the sidecar answers
       and reports the import OK. */
   importBrokenFn?: () => boolean | Promise<boolean>;
+  /** Proves `from kokoro_onnx import Kokoro` works in the sidecar venv, run
+      inside the hold after the installer and the ORT restore; rejects with
+      the import's own error when it does not. install-kokoro.mjs only
+      fetches the weights and never touches the package, so without this a
+      Repair of a broken import would end "Done. Kokoro installed." (#6044).
+      Defaults to the venv python, through spawnFn. */
+  verifyImportFn?: () => Promise<void>;
   /** Install flags forwarded to install-kokoro.mjs. */
   installArgs?: readonly string[];
   /** Runs `fn` with the sidecar held down. Defaults to the active
@@ -104,6 +111,7 @@ export class KokoroInstallBootstrap {
   private readonly spawnFn: KokoroSpawnFn;
   private readonly detectFn: () => boolean | Promise<boolean>;
   private readonly importBrokenFn: () => boolean | Promise<boolean>;
+  private readonly verifyImportFn: () => Promise<void>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -120,6 +128,7 @@ export class KokoroInstallBootstrap {
       );
     this.detectFn = opts.detectFn ?? (() => detectKokoroInstalledOnDisk(this.repoRoot));
     this.importBrokenFn = opts.importBrokenFn ?? (() => false);
+    this.verifyImportFn = opts.verifyImportFn ?? (() => this.verifyImportInSidecarVenv());
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
     this.restoreOrtFn = opts.restoreOrtFn ?? (() => this.restoreOrtInSidecarVenv());
@@ -206,6 +215,7 @@ export class KokoroInstallBootstrap {
       installerError?: Error;
       restoreError?: Error;
       restoreOutcome?: OrtRestoreOutcome;
+      importError?: Error;
     }>(async () => {
       this.update(job, { step: 'Starting installer…' });
       let installerError: Error | null = null;
@@ -218,13 +228,27 @@ export class KokoroInstallBootstrap {
          Run the restore even if the installer failed, as the pip step may have
          already clobbered the runtime. */
       this.update(job, { step: 'Checking the ONNX runtime the voice engine needs…' });
+      let restoreOutcome: OrtRestoreOutcome | undefined;
+      let restoreError: Error | undefined;
       try {
-        const outcome = await this.restoreOrtFn();
-        return { installerError: installerError ?? undefined, restoreOutcome: outcome };
+        restoreOutcome = await this.restoreOrtFn();
       } catch (err) {
-        const restoreError = err instanceof Error ? err : new Error(String(err));
-        return { installerError: installerError ?? undefined, restoreError };
+        restoreError = err instanceof Error ? err : new Error(String(err));
       }
+      /* The installer never installs the package, so an exit 0 proves nothing
+         about the import: ask the venv directly, after the restore (a swapped
+         ONNX runtime is what the import loads). Skipped when the installer
+         itself failed, whose error is the one to report. */
+      let importError: Error | undefined;
+      if (!installerError && !restoreError) {
+        this.update(job, { step: 'Checking that the Kokoro package loads…' });
+        try {
+          await this.verifyImportFn();
+        } catch (err) {
+          importError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      return { installerError: installerError ?? undefined, restoreOutcome, restoreError, importError };
     });
     /* The hold has released here and the supervisor has already attempted
        its respawn (a failed respawn is the supervisor's to report — it is
@@ -265,6 +289,15 @@ export class KokoroInstallBootstrap {
           `Kokoro installed, but restoring the GPU ONNX runtime afterwards failed: ${ort.restoreError.message} ` +
           'Kokoro may run on the CPU until it is repaired — with the app closed, run ' +
           'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python.',
+      });
+      return;
+    }
+
+    if (ort.importError) {
+      this.transition(job, 'error', {
+        error:
+          'The Kokoro files are in place, but the kokoro_onnx package still fails to import, so Kokoro will not load: ' +
+          `${ort.importError.message} Reinstall it in the sidecar venv (pip install kokoro-onnx), then press Repair again.`,
       });
       return;
     }
@@ -362,6 +395,26 @@ export class KokoroInstallBootstrap {
         ),
       log: (m) => console.log(`[kokoro-install] ${m}`),
     });
+  }
+
+  /** Default verifyImportFn: the venv python imports the package, through the
+      same async spawn seam as the installer. */
+  private verifyImportInSidecarVenv(): Promise<void> {
+    const venvDir = resolveSidecarVenvDir(this.repoRoot);
+    const python =
+      process.platform === 'win32'
+        ? join(venvDir, 'Scripts', 'python.exe')
+        : join(venvDir, 'bin', 'python');
+    return runChild(
+      this.spawnFn,
+      this.repoRoot,
+      python,
+      ['-c', 'from kokoro_onnx import Kokoro'],
+      {
+        failure: (code, detail) => `The import exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+      },
+      { engineLabel: 'kokoro-verify', childIdleTimeoutMs: this.childIdleTimeoutMs },
+    );
   }
 
   /** Reset for tests — drops all jobs. */

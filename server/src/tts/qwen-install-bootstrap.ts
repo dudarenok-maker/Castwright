@@ -75,7 +75,7 @@ export interface QwenInstallOptions {
       the installer runs anyway so Repair actually repairs (#6044). Defaults to
       never broken (no live signal). An unanswering sidecar counts as broken,
       for run() — an explicit install/repair click — and for recheck(), which
-      promotes a job only once the sidecar answers and reports the import OK. */
+      promotes a job only once the sidecar answers and does not report the import broken. */
   importBrokenFn?: () => boolean | Promise<boolean>;
   /** Install flags forwarded to install-qwen3.mjs (e.g. ['--cpu']). The full
       install (Base + VoiceDesign) is the default — bespoke voices need the
