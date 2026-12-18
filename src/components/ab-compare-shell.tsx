@@ -70,7 +70,7 @@ export function AbCompareShell({
           <div className="w-full max-w-[960px] bg-canvas rounded-3xl shadow-float pointer-events-auto">
             <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
               <h3 className="text-lg font-bold text-ink">{title}</h3>
-              {subtitle && <p className="text-xs text-ink/50 ml-2">{subtitle}</p>}
+              {subtitle && <p className="text-xs text-ink/60 ml-2">{subtitle}</p>}
               <button
                 onClick={onClose}
                 aria-label="Close"

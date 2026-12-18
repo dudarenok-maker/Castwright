@@ -61,7 +61,7 @@ export function LanCertStatus({
   // Pure initial load — no data and no error yet.
   if (!status && !loadError) {
     return (
-      <div className="text-sm text-ink/55" data-testid="lan-cert-loading">
+      <div className="text-sm text-ink/60" data-testid="lan-cert-loading">
         Checking LAN certificate…
       </div>
     );
@@ -129,7 +129,7 @@ export function LanCertStatus({
         <p className="mt-2 text-rose-700" data-testid="lan-cert-error">{regen.message}</p>
       )}
 
-      <details className="mt-4 text-xs text-ink/55">
+      <details className="mt-4 text-xs text-ink/60">
         <summary className="cursor-pointer text-ink/70">Phone shows "Not secure"?</summary>
         <p className="mt-2 leading-relaxed">
           The phone must trust this computer's local certificate once. Run{' '}

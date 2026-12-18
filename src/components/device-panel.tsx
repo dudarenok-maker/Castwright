@@ -48,16 +48,16 @@ export function DevicePanel() {
 
       {hw ? (
         <p className="mt-4 text-sm">
-          <span className="text-ink/55">Detected:</span>{' '}
+          <span className="text-ink/60">Detected:</span>{' '}
           <span className="font-medium text-ink">{hw.label}</span>
         </p>
       ) : (
-        <p className="mt-4 text-sm text-ink/50">Detecting your hardware…</p>
+        <p className="mt-4 text-sm text-ink/60">Detecting your hardware…</p>
       )}
 
       {headlineDevice && (
         <p className="mt-2 text-sm">
-          <span className="text-ink/55">Currently running on:</span>{' '}
+          <span className="text-ink/60">Currently running on:</span>{' '}
           <span className="font-medium text-ink">{DEVICE_LABEL[headlineDevice]}</span>
         </p>
       )}
@@ -89,7 +89,7 @@ export function DevicePanel() {
 
       {devices &&
         ENGINE_ORDER.some((e) => AMD_FAMILIES.has(devices[e] as DeviceFamily)) && (
-          <p className="mt-2 text-xs text-ink/50" data-testid="amd-experimental-note">
+          <p className="mt-2 text-xs text-ink/60" data-testid="amd-experimental-note">
             AMD GPU acceleration is experimental (preview) — if you hit issues, set the
             accelerator to CPU in Advanced settings.
           </p>

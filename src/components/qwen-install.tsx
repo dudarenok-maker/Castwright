@@ -180,7 +180,7 @@ export function QwenInstall({
             <p className="text-sm font-semibold text-ink">
               Qwen3-TTS is installed — voice weights not downloaded
             </p>
-            <p className="mt-1 text-xs text-ink/55">
+            <p className="mt-1 text-xs text-ink/60">
               The Qwen package is ready; fetch its Base + VoiceDesign models (~5 GB) to enable
               bespoke per-character voice design.
             </p>
@@ -200,7 +200,7 @@ export function QwenInstall({
       >
         <div>
           <p className="text-sm font-semibold text-ink">Qwen3-TTS is not installed</p>
-          <p className="mt-1 text-xs text-ink/55">
+          <p className="mt-1 text-xs text-ink/60">
             Qwen3-TTS designs a unique voice per character for the best quality. Installing downloads
             the Base + VoiceDesign models (~5 GB) into the Hugging Face cache; it runs in the
             background and you can keep working. Until it's installed, books render in Kokoro.

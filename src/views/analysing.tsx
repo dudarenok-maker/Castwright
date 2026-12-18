@@ -106,7 +106,7 @@ function AnalysingCoverTile({ bookId }: { bookId: string }) {
 
 function ConnPill({ state, sinceLastSec }: { state: ConnState; sinceLastSec: number | null }) {
   const meta = (() => {
-    if (state === 'idle') return { label: 'Idle', tone: 'text-ink/50', dot: 'bg-ink/30' };
+    if (state === 'idle') return { label: 'Idle', tone: 'text-ink/60', dot: 'bg-ink/30' };
     if (state === 'connecting')
       return {
         label: 'Connecting to server…',
@@ -1777,7 +1777,7 @@ export function AnalysingView({
               ? describeRemaining(remainingMs, wordCount)
               : describeSize(wordCount)}
           </p>
-          <p className="mt-2 text-sm text-ink/50">{MANIFESTO}</p>
+          <p className="mt-2 text-sm text-ink/60">{MANIFESTO}</p>
           {/* Analyzer Load/Stop control. Rendered even without a manuscript
               so the user can pre-warm Ollama from the Analysing screen (the
               page-refresh / deep-link case where manuscriptId is null lands
@@ -1863,9 +1863,9 @@ export function AnalysingView({
                   >
                     {label}
                   </button>
-                  {restructuring && <p className="text-[11px] text-ink/50">{RESTRUCTURING_REASON}</p>}
+                  {restructuring && <p className="text-[11px] text-ink/60">{RESTRUCTURING_REASON}</p>}
                   {isLocalAnalyzer && !isAnalyzerReady && !isRunning && (
-                    <p className="text-[11px] text-ink/50">
+                    <p className="text-[11px] text-ink/60">
                       The model needs to be resident in VRAM before analysis can run.
                       {pendingAnalyzerPill === 'loading'
                         ? ' Loading now…'
@@ -2220,7 +2220,7 @@ export function AnalysingView({
                         {title}
                       </p>
                       {failedPanel.mixed && (
-                        <p className="text-[11px] font-medium uppercase tracking-wide text-ink/50">
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-ink/60">
                           {(f.phase ?? 'cast') === 'cast' ? 'Cast detection' : 'Speaker attribution'}
                         </p>
                       )}

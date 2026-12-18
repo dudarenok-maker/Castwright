@@ -28,7 +28,7 @@ export function SeriesSparkline({ summary, onOpen }: { summary: SeriesMemorySumm
         })}
       </button>
       <p className="text-xs text-ink/60">{summary.carriedCount} of your cast, kept true across the series.</p>
-      <div className="flex items-center gap-3 text-[11px] text-ink/50">
+      <div className="flex items-center gap-3 text-[11px] text-ink/60">
         <span className="flex items-center gap-1">
           <span className="inline-block w-2.5 h-2.5 rounded-sm bg-gradient-to-t from-peach to-magenta" />
           Carried

@@ -28,7 +28,7 @@ function Card({ children }: { children: React.ReactNode }) {
       className="rounded-2xl border border-ink/10 bg-white p-6 shadow-card"
     >
       <h2 className="text-base font-semibold text-ink">Application updates</h2>
-      <p className="mt-1 text-xs text-ink/55">
+      <p className="mt-1 text-xs text-ink/60">
         Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are
         preserved, and every book is backed up before any data migration.
       </p>
@@ -185,7 +185,7 @@ function UpgradeConfirm({
           {releaseNotes.trim()}
         </pre>
       )}
-      <p className="mt-2 text-xs text-ink/55">
+      <p className="mt-2 text-xs text-ink/60">
         Every <code>.audiobook</code> JSON is backed up to <code>workspace/.upgrade-backups/</code>{' '}
         before any migration.
       </p>
@@ -247,7 +247,7 @@ function UpgradingScreen({ candidateVersion }: { candidateVersion: string }) {
       <p className="text-sm font-medium text-ink">
         {done ? `Upgraded to v${candidateVersion} — reloading…` : `Upgrading to v${candidateVersion}…`}
       </p>
-      <p className="text-xs text-ink/55">The app is restarting. This page will refresh automatically.</p>
+      <p className="text-xs text-ink/60">The app is restarting. This page will refresh automatically.</p>
     </div>
   );
 }

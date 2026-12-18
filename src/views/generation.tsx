@@ -1671,16 +1671,16 @@ export function GenerationView({
             {completed} of {activeChapters.length} chapters complete
             {etaSec != null && <> · approx. {formatTime(etaSec)} remaining</>}
           </p>
-          <p className="mt-1 text-sm text-ink/50">{MANIFESTO}</p>
+          <p className="mt-1 text-sm text-ink/60">{MANIFESTO}</p>
           {linesCounter.total > 0 && (
-            <p className="mt-1 text-xs text-ink/55 tabular-nums">
+            <p className="mt-1 text-xs text-ink/60 tabular-nums">
               <span className="font-semibold text-ink/75">
                 {linesCounter.done.toLocaleString()}
               </span>{' '}
               of {linesCounter.total.toLocaleString()} lines synthesised
             </p>
           )}
-          <p className="mt-1 text-xs text-ink/50 inline-flex items-center gap-2 flex-wrap">
+          <p className="mt-1 text-xs text-ink/60 inline-flex items-center gap-2 flex-wrap">
             <span>
               Engine: <span className="font-medium text-ink/70">{engineLabel}</span>
             </span>
@@ -2040,13 +2040,13 @@ export function GenerationView({
             </span>
             <a
               href={`#/books/${bookId}/log`}
-              className="text-xs font-medium text-ink/55 hover:text-ink transition-colors"
+              className="text-xs font-medium text-ink/60 hover:text-ink transition-colors"
             >
               View all →
             </a>
           </header>
           {recentActivity.length === 0 ? (
-            <p className="px-5 py-6 text-xs text-ink/50">
+            <p className="px-5 py-6 text-xs text-ink/60">
               Activity from this generation run will appear here as chapters complete or fail.
             </p>
           ) : (
@@ -2059,7 +2059,7 @@ export function GenerationView({
         </aside>
       </div>
 
-      <div className="mt-8 sm:mt-10 pt-6 border-t border-ink/10 flex items-center justify-between text-xs text-ink/50 flex-wrap gap-3">
+      <div className="mt-8 sm:mt-10 pt-6 border-t border-ink/10 flex items-center justify-between text-xs text-ink/60 flex-wrap gap-3">
         <div className="flex items-center gap-3 sm:gap-6 flex-wrap">
           <span>Output: MP3 (VBR V2)</span>
           <span className="hidden sm:inline">·</span>
@@ -2101,7 +2101,7 @@ function ActivityRow({ event }: { event: ChangeLogEvent }) {
       <div className="min-w-0">
         <p className="text-xs font-semibold text-ink truncate">{event.title}</p>
         <p className="text-[11px] text-ink/60 leading-snug line-clamp-2">{event.note}</p>
-        <p className="mt-1 text-[10px] text-ink/45 tabular-nums inline-flex items-center gap-1">
+        <p className="mt-1 text-[10px] text-ink/60 tabular-nums inline-flex items-center gap-1">
           <IconClock className="w-2.5 h-2.5" /> {event.ts}
         </p>
       </div>
@@ -2362,7 +2362,7 @@ function ChapterRow({
         className="w-full grid grid-cols-[24px_44px_minmax(0,1fr)_auto_20px] sm:grid-cols-[32px_52px_minmax(0,1fr)_120px_64px_92px_20px] items-center gap-2 sm:gap-3 px-4 sm:px-5 py-4 min-h-[44px] text-left"
       >
         <span className="grid place-items-center">{stateConfig.icon}</span>
-        <span className="text-sm font-bold text-ink/50 tabular-nums">
+        <span className="text-sm font-bold text-ink/60 tabular-nums">
           CH {String(chapter.id).padStart(2, '0')}
         </span>
         <span className="min-w-0">
@@ -2417,7 +2417,7 @@ function ChapterRow({
                dialogue on Qwen) is intentional, not drift — show the per-engine
                voice count instead of an amber warning. */
             <span
-              className="block text-[11px] text-ink/50 tabular-nums mt-0.5 truncate"
+              className="block text-[11px] text-ink/60 tabular-nums mt-0.5 truncate"
               title={`Voices rendered across ${formatEngineBreakdown(chapter.audioEngines)}.`}
             >
               Voices: {formatEngineBreakdown(chapter.audioEngines)}
@@ -2440,7 +2440,7 @@ function ChapterRow({
             </span>
           ) : (
             chapterTotals && (
-              <span className="block text-[11px] text-ink/50 tabular-nums mt-0.5 truncate">
+              <span className="block text-[11px] text-ink/60 tabular-nums mt-0.5 truncate">
                 {chapterTotals.words.toLocaleString()}{' '}
                 {chapterTotals.words === 1 ? 'word' : 'words'}
                 {' · '}
@@ -2535,7 +2535,7 @@ function ChapterRow({
             </button>
           )}
           {!actionRowShown && mainAnalysisLive && (
-            <span className="shrink-0 self-center text-[11px] text-ink/45">Pause the analysis first</span>
+            <span className="shrink-0 self-center text-[11px] text-ink/60">Pause the analysis first</span>
           )}
         </div>
       )}
@@ -2590,7 +2590,7 @@ function ChapterRow({
               offer no Preview or Regenerate below. */}
           {skipped ? (
             <span
-              className="mr-auto text-[11px] text-ink/40"
+              className="mr-auto text-[11px] text-ink/60"
               data-testid={`chapter-row-${chapter.id}-no-text`}
             >
               No text to narrate. Skipped and counted as complete.
@@ -2599,7 +2599,7 @@ function ChapterRow({
             chapter.state === 'done' &&
             chapter.audioRenderedAt && (
               <span
-                className="mr-auto text-[11px] text-ink/40 tabular-nums"
+                className="mr-auto text-[11px] text-ink/60 tabular-nums"
                 title={new Date(chapter.audioRenderedAt).toLocaleString()}
               >
                 Generated {relativeTime(chapter.audioRenderedAt)}
@@ -2623,7 +2623,7 @@ function ChapterRow({
               onToggleExcluded(chapter.id, true);
             }}
             disabled={restructuring}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/45 hover:text-ink/70 disabled:opacity-40 transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/60 hover:text-ink/70 disabled:opacity-40 transition-colors"
             title={restructuring ? RESTRUCTURING_REASON : 'Skip this chapter — no audio will be generated for it.'}
           >
             <IconClose className="w-3.5 h-3.5" /> Exclude
@@ -2658,7 +2658,7 @@ function ChapterRow({
             <IconSparkle className="w-3.5 h-3.5" /> Re-analyse
           </button>
           {mainAnalysisLive && (
-            <span className="text-[11px] text-ink/45">Pause the analysis first</span>
+            <span className="text-[11px] text-ink/60">Pause the analysis first</span>
           )}
           {!skipped && (
             <button
@@ -2725,7 +2725,7 @@ function ChapterRow({
               onToggleExcluded(chapter.id, true);
             }}
             disabled={chapter.state === 'in_progress' || restructuring}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/45 hover:text-ink/70 disabled:opacity-40 transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/60 hover:text-ink/70 disabled:opacity-40 transition-colors"
             title={
               restructuring
                 ? RESTRUCTURING_REASON
@@ -2780,7 +2780,7 @@ function ChapterRow({
                   <span className="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
                     <span className="font-medium text-ink/90 truncate">{c.name}</span>
                     {stat && (
-                      <span className="text-[11px] text-ink/40 tabular-nums shrink-0">
+                      <span className="text-[11px] text-ink/60 tabular-nums shrink-0">
                         {stat.lines.toLocaleString()} {stat.lines === 1 ? 'line' : 'lines'} ·{' '}
                         {stat.words.toLocaleString()} {stat.words === 1 ? 'word' : 'words'}
                       </span>
@@ -2798,7 +2798,7 @@ function ChapterRow({
                       paused={paused}
                     />
                   </span>
-                  <span className="text-xs text-ink/50 capitalize text-right tabular-nums">
+                  <span className="text-xs text-ink/60 capitalize text-right tabular-nums">
                     {status === 'failed' ? (
                       <span className="text-rose-600 font-medium">Failed</span>
                     ) : status === 'skipped' ? (
@@ -2943,18 +2943,18 @@ function ExcludedChapterRow({
         <span className="grid place-items-center text-ink/30">
           <span className="w-4 h-4 rounded-full border border-ink/15" />
         </span>
-        <span className="text-sm font-bold text-ink/35 tabular-nums">
+        <span className="text-sm font-bold text-ink/60 tabular-nums">
           CH {String(chapter.id).padStart(2, '0')}
         </span>
         <span className="min-w-0">
-          <span className="block font-medium text-ink/40 truncate line-through decoration-1">
+          <span className="block font-medium text-ink/60 truncate line-through decoration-1">
             {stripChapterPrefix(chapter.title)}
           </span>
           {running ? (
-            <span className="block text-[11px] text-ink/55 mt-0.5">
+            <span className="block text-[11px] text-ink/60 mt-0.5">
               Re-analyzing — {running.phaseLabel} (Phase {running.phaseId === 0 ? '0a' : '1'})
               {running.phaseElapsedMs > 0 && (
-                <span className="text-ink/40 tabular-nums">
+                <span className="text-ink/60 tabular-nums">
                   {' · '}
                   {formatElapsed(running.phaseElapsedMs)}
                   {running.charsPerSec > 0 && ` · ${running.charsPerSec.toLocaleString()} chars/s`}
@@ -2971,12 +2971,12 @@ function ExcludedChapterRow({
           ) : noticed ? (
             <span className="block text-[11px] text-ink/60 mt-0.5">{noticed.notice}</span>
           ) : (
-            <span className="block text-[11px] text-ink/45 mt-0.5">
+            <span className="block text-[11px] text-ink/60 mt-0.5">
               Excluded — not analyzed, no audio will be generated.
             </span>
           )}
           {!running && mainAnalysisLive && (
-            <span className="block text-[11px] text-ink/45 mt-0.5">Pause the analysis first</span>
+            <span className="block text-[11px] text-ink/60 mt-0.5">Pause the analysis first</span>
           )}
           {busyReasonShown && (
             <span id={busyReasonId} className="block text-[11px] text-ink/60 mt-0.5">
@@ -3054,7 +3054,7 @@ function ExcludedChapterRow({
               <div className="absolute inset-0 stripe-travel" />
             </div>
           </div>
-          <div className="mt-1 flex items-center justify-between text-[10px] text-ink/50 tabular-nums">
+          <div className="mt-1 flex items-center justify-between text-[10px] text-ink/60 tabular-nums">
             <span>{Math.round(running.progress * 100)}%</span>
             {throttleActive && running.throttle && (
               <span className="inline-flex items-center gap-1 text-amber-700">
@@ -3222,7 +3222,7 @@ export function ChapterSegmentStrip({
 
   return (
     <div className="mt-4 ml-[60px]">
-      <p className="text-[10px] uppercase tracking-wider text-ink/50 font-semibold mb-1.5">
+      <p className="text-[10px] uppercase tracking-wider text-ink/60 font-semibold mb-1.5">
         Narrative order
       </p>
       <div className="flex h-2 rounded-full overflow-hidden bg-ink/4">

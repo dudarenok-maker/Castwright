@@ -37,7 +37,7 @@ export function ManuscriptStickyStatsBar({
       className="sticky top-16 z-30 -mx-3 md:-mx-6 px-3 md:px-6 py-2 mb-6 bg-canvas/85 backdrop-blur-md border-b border-ink/10 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink/60"
     >
       {currentChapter.excluded ? (
-        <span className="text-ink/55">
+        <span className="text-ink/60">
           Excluded at import — not analyzed, no audio will be generated.
         </span>
       ) : (
@@ -47,7 +47,7 @@ export function ManuscriptStickyStatsBar({
           <span>{speakerCount} speakers</span>
           <span className="hidden sm:inline">·</span>
           {lowConfCount === 0 ? (
-            <span className="text-ink/40">0 low-confidence</span>
+            <span className="text-ink/60">0 low-confidence</span>
           ) : (
             <span
               className="inline-flex items-center gap-1 text-amber-700"

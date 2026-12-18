@@ -179,7 +179,9 @@ test.describe('loaded-book edit gate', () => {
     await expect(page.locator('[inert]')).toHaveCount(0);
 
     await page.getByTestId(CARRICKS_COMPASS.row).click();
-    const drawer = page.getByRole('complementary').filter({ hasText: 'Also known as' });
+    const drawer = page
+      .getByRole('dialog', { name: / profile$/ })
+      .filter({ hasText: 'Also known as' });
     await drawer.getByRole('button', { name: 'Rename character' }).click();
     const input = drawer.getByRole('textbox', { name: 'Character name' });
     await input.fill('Mate Greene');
@@ -222,7 +224,9 @@ test.describe('loaded-book edit gate', () => {
       named: CARRICKS_COMPASS.id,
       held: NORTHERN_STAR.id,
     });
-    const drawer = page.getByRole('complementary').filter({ hasText: 'Also known as' });
+    const drawer = page
+      .getByRole('dialog', { name: / profile$/ })
+      .filter({ hasText: 'Also known as' });
     await expect(drawer).toHaveCount(0);
 
     /* This book has no narrator, so there is still nothing to open once it is read... */

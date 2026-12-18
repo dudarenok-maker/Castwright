@@ -270,14 +270,14 @@ export function DetectEmotionsButton({ disabled = false }: { disabled?: boolean 
         </span>
       )}
       {status && phase === 'idle' && !error && (
-        <span data-testid="detect-emotions-done" className="ml-2 self-center text-xs text-ink/55">
+        <span data-testid="detect-emotions-done" className="ml-2 self-center text-xs text-ink/60">
           {status}
         </span>
       )}
 
       {menuOpen && (
         <div className="absolute top-full left-0 mt-2 z-50 w-72 rounded-2xl border border-ink/10 bg-white picker-surface shadow-float p-3 space-y-2">
-          <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/50">
+          <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60">
             Detect scope
           </p>
           <button
@@ -291,7 +291,7 @@ export function DetectEmotionsButton({ disabled = false }: { disabled?: boolean 
             className="w-full text-left px-3 min-h-11 fine-pointer:min-h-0 py-2 rounded-xl hover:bg-ink/5 text-sm font-medium text-ink disabled:opacity-50"
           >
             Detect whole book
-            <span className="block text-xs font-normal text-ink/50">
+            <span className="block text-xs font-normal text-ink/60">
               All included chapters — uses more analyzer quota
             </span>
           </button>

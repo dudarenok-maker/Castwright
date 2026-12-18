@@ -115,7 +115,7 @@ export function ListenPlayerRegion({
       <section className="mb-8 md:mb-12">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <SectionLabel>Chapters</SectionLabel>
-          <span className="text-xs text-ink/50 hidden sm:inline">
+          <span className="text-xs text-ink/60 hidden sm:inline">
             Click any chapter to play from there
           </span>
         </div>
@@ -382,7 +382,7 @@ function ChapterListenRow({
               <IconPlay className="w-3.5 h-3.5 ml-0.5" />
             )}
           </button>
-          <span className="shrink-0 text-sm font-bold text-ink/50 tabular-nums">
+          <span className="shrink-0 text-sm font-bold text-ink/60 tabular-nums">
             CH {String(chapter.id).padStart(2, '0')}
           </span>
           <span className="min-w-0 flex-1">
@@ -406,7 +406,7 @@ function ChapterListenRow({
                 </span>
               )}
             </span>
-            <span className="block text-xs text-ink/50 truncate mt-0.5">
+            <span className="block text-xs text-ink/60 truncate mt-0.5">
               With{' '}
               {charactersIn
                 .slice(0, 4)
@@ -431,7 +431,7 @@ function ChapterListenRow({
         <div className="flex items-center gap-2 md:contents pl-14 md:pl-0">
           <span className="text-sm tabular-nums text-ink/60 md:text-right flex-1 md:flex-none">
             {!hasAudio ? (
-              <span className={chapter.state === 'failed' ? 'text-rose-500' : 'text-ink/40'}>
+              <span className={chapter.state === 'failed' ? 'text-rose-500' : 'text-ink/60'}>
                 {statusLabel}
               </span>
             ) : isPlaying ? (
@@ -615,14 +615,14 @@ function MarkersPanel({
     <section data-testid="listen-markers-panel" className="mb-8 md:mb-12">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <SectionLabel>Markers</SectionLabel>
-        <span className="text-xs text-ink/50">
+        <span className="text-xs text-ink/60">
           {markers.length} bookmark{markers.length === 1 ? '' : 's'}
         </span>
       </div>
       <div className="bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden divide-y divide-ink/5">
         {groups.map((g) => (
           <div key={g.chapter.id} className="px-4 sm:px-5 py-4">
-            <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/50 mb-2 truncate">
+            <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60 mb-2 truncate">
               CH {String(g.chapter.id).padStart(2, '0')} · {stripChapterPrefix(g.chapter.title)}
             </p>
             <ul className="space-y-1">
@@ -638,10 +638,10 @@ function MarkersPanel({
                     data-testid={`listen-marker-seek-${m.id}`}
                     className="flex-1 min-w-0 flex items-center gap-3 text-left hover:text-ink min-h-[44px]"
                   >
-                    <span className="tabular-nums text-xs text-ink/50 w-12 shrink-0">
+                    <span className="tabular-nums text-xs text-ink/60 w-12 shrink-0">
                       {formatTime(m.sec)}
                     </span>
-                    <span className="truncate">{m.label || <em className="text-ink/40">No label</em>}</span>
+                    <span className="truncate">{m.label || <em className="text-ink/60">No label</em>}</span>
                     {m.kind === 'rerecord' && (
                       <Pill color="library">re-record</Pill>
                     )}
@@ -685,7 +685,7 @@ function MarkersPanel({
                     onClick={() => onDelete(m.id)}
                     aria-label="Delete marker"
                     data-testid={`listen-marker-delete-${m.id}`}
-                    className="shrink-0 w-8 h-8 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center rounded-full text-ink/40 hover:text-rose-500 hover:bg-ink/4"
+                    className="shrink-0 w-8 h-8 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center rounded-full text-ink/60 hover:text-rose-500 hover:bg-ink/4"
                   >
                     ×
                   </button>

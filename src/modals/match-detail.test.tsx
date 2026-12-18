@@ -8,7 +8,7 @@
    Asserting the literal z-index classes is brittler than a computed-style
    check, but jsdom doesn't apply Tailwind utilities so getBoundingClientRect
    / getComputedStyle can't catch the ordering. This unit closes the gap by
-   pinning the contract: backdrop ≥ z-[60], aside ≥ z-[70]. */
+   pinning the contract: backdrop ≥ z-[60], drawer ≥ z-[70]. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -78,6 +78,20 @@ function renderDrawer(character: Character = TEST_CHARACTER) {
   );
 }
 
+describe('MatchDetailDrawer dialog semantics (#5997)', () => {
+  it('is a labelled modal dialog named by its title', () => {
+    renderDrawer();
+    const dialog = screen.getByRole('dialog', { name: 'Why we matched Narrator' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
+  it('is not an <aside> (ARIA in HTML does not allow role="dialog" on aside; axe aria-allowed-role)', () => {
+    renderDrawer();
+    const dialog = screen.getByRole('dialog', { name: 'Why we matched Narrator' });
+    expect(dialog.tagName).not.toBe('ASIDE');
+  });
+});
+
 describe('MatchDetailDrawer stacking contract', () => {
   it('backdrop carries a z-index ≥ 60 (above profile-drawer backdrop at z-40)', () => {
     const { container } = renderDrawer();
@@ -87,12 +101,11 @@ describe('MatchDetailDrawer stacking contract', () => {
     expect(backdrop?.className).toMatch(/z-\[?(?:60|7\d|8\d|9\d)\]?/);
   });
 
-  it('aside carries a z-index ≥ 70 (above profile-drawer aside at z-50)', () => {
-    const { container } = renderDrawer();
-    const aside = container.querySelector('aside');
-    expect(aside).not.toBeNull();
+  it('drawer carries a z-index ≥ 70 (above profile-drawer at z-50)', () => {
+    renderDrawer();
+    const drawer = screen.getByRole('dialog');
     // Tailwind 4 emits z-70 (bare); v3 emitted z-[70]. Accept either form.
-    expect(aside?.className).toMatch(/z-\[?(?:70|8\d|9\d)\]?/);
+    expect(drawer.className).toMatch(/z-\[?(?:70|8\d|9\d)\]?/);
   });
 });
 
