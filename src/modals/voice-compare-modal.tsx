@@ -223,13 +223,13 @@ export function VoiceCompareModal({
             data-testid="voice-compare-current-name"
             title={`${capitalise(currentSubject.ttsVoice?.provider)} voice — ${currentSubject.ttsVoice?.description ?? ''}`}
           >
-            <span className="text-ink/40">
+            <span className="text-ink/60">
               {capitalise(currentSubject.ttsVoice?.provider) || 'Voice'} ·{' '}
             </span>
             {currentSubject.ttsVoice?.name && (
               <span className="font-semibold text-ink/70">{currentSubject.ttsVoice.name}</span>
             )}
-            <span className="text-ink/40">
+            <span className="text-ink/60">
               {currentSubject.ttsVoice?.name ? ' · ' : ''}
               {currentSubject.ttsVoice?.description ?? 'Current voice'}
             </span>
@@ -378,16 +378,16 @@ function SideCard({
       aria-label={`Side ${side.toUpperCase()}: ${title}`}
       className="bg-white rounded-2xl border border-ink/10 p-5 space-y-4"
     >
-      <header className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-3 min-w-0">
         <Avatar name={character.name} color={character.color as CharColor} size={40} />
         <div className="min-w-0">
           <p className="font-bold text-ink truncate">{title}</p>
           <p className="text-xs text-ink/60 truncate">{character.name}</p>
         </div>
-        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/40">
+        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/60">
           Side {side.toUpperCase()}
         </span>
-      </header>
+      </div>
       {children}
     </section>
   );

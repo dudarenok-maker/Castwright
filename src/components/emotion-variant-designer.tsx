@@ -131,7 +131,7 @@ export function EmotionVariantDesigner({
     character.clonedElsewhereInSeries === true;
   if (cloned) {
     return (
-      <p data-testid="variant-cloned-hint" className="text-xs text-ink/50 mt-2">
+      <p data-testid="variant-cloned-hint" className="text-xs text-ink/60 mt-2">
         {character.name} is linked to a cloned voice — on this character, or a linked one
         elsewhere in the series — so emotion variants are unavailable — they are only offered for
         a designed voice. Remove the clone from every linked book to add them.
@@ -141,7 +141,7 @@ export function EmotionVariantDesigner({
 
   if (!baseDesigned) {
     return (
-      <p data-testid="variant-gate-hint" className="text-xs text-ink/50 mt-2">
+      <p data-testid="variant-gate-hint" className="text-xs text-ink/60 mt-2">
         Emotion variants become available once this character has a designed base voice.
       </p>
     );
@@ -243,7 +243,7 @@ export function EmotionVariantDesigner({
                       <IconPlay className="w-3.5 h-3.5" />
                     )}
                   </button>
-                  <span className="text-[10px] font-semibold text-ink/55" data-testid={`variant-done-${value}`}>
+                  <span className="text-[10px] font-semibold text-ink/60" data-testid={`variant-done-${value}`}>
                     Designed
                   </span>
                   <button

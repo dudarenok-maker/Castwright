@@ -45,7 +45,7 @@ export function DelayedSpinner({ delayMs = 150, label = 'Loading…' }: DelayedS
       role="status"
       aria-live="polite"
       data-testid="route-suspense-fallback"
-      className="flex flex-col items-center justify-center gap-3 py-16 text-ink/55"
+      className="flex flex-col items-center justify-center gap-3 py-16 text-ink/60"
     >
       <IconSpinner className="w-8 h-8" />
       <span className="text-sm">{label}</span>

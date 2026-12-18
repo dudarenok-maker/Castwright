@@ -244,7 +244,7 @@ export function ReassignLinesModal({ source, onClose }: Props) {
           className="mt-1 w-4 h-4 shrink-0"
         />
         <span className="flex-1 text-sm text-ink/80 leading-relaxed">
-          <span className="text-[11px] text-ink/45 mr-2">
+          <span className="text-[11px] text-ink/60 mr-2">
             {chapterTitleById.get(r.chapterId) ?? `Ch ${r.chapterId}`} · {r.sentenceId}
           </span>
           {truncate(r.text, CHAR_PREVIEW)}
@@ -291,7 +291,7 @@ export function ReassignLinesModal({ source, onClose }: Props) {
       >
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-md rounded-t-3xl border-b border-ink/10 px-6 py-4 flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">Reassign lines</p>
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">Reassign lines</p>
             <h3 className="text-lg font-bold text-ink leading-tight truncate">
               {selectedCount} selected
             </h3>

@@ -89,11 +89,11 @@ export function DesignProgress({ phase }: Props) {
         <span className="text-[11px] font-semibold text-purple-deep/70">
           {DESIGN_PHASE_LABELS[phase]}
         </span>
-        <span className="text-[11px] text-ink/40 tabular-nums" data-testid="design-elapsed">
+        <span className="text-[11px] text-ink/60 tabular-nums" data-testid="design-elapsed">
           {fmt(elapsedTotal)}
         </span>
       </div>
-      <div className="mt-1 text-[11px] text-ink/40" data-testid="design-eta">
+      <div className="mt-1 text-[11px] text-ink/60" data-testid="design-eta">
         {slow
           ? 'Taking longer than usual — the GPU may be busy with another job.'
           : `~${fmt(remaining)} left`}

@@ -327,7 +327,7 @@ export function QueueModal({ open, onClose }: QueueModalProps) {
           {/* Header */}
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 sticky top-0 bg-white/95 backdrop-blur-md">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Generation queue
               </p>
               <h3 className="text-base font-bold text-ink">
@@ -385,7 +385,7 @@ export function QueueModal({ open, onClose }: QueueModalProps) {
             ) : count === 0 ? (
               <div className="py-10 text-center">
                 <p className="text-sm text-ink/60">No chapters queued.</p>
-                <p className="text-xs text-ink/40 mt-1">
+                <p className="text-xs text-ink/60 mt-1">
                   Click "Add to queue" on any chapter to start.
                 </p>
               </div>
@@ -526,10 +526,10 @@ export function QueueModal({ open, onClose }: QueueModalProps) {
 function ActiveGenerationSection({ view, title }: { view: ActiveGenerationView; title: string }) {
   return (
     <section data-testid="queue-modal-active-generation">
-      <h4 className="text-xs uppercase tracking-widest text-ink/50 font-semibold mb-2">{title}</h4>
-      <p className="text-xs text-ink/50 mb-2">
+      <h4 className="text-xs uppercase tracking-widest text-ink/60 font-semibold mb-2">{title}</h4>
+      <p className="text-xs text-ink/60 mb-2">
         Generating · {view.done}/{view.total} chapters
-        <span className="text-ink/35"> · not in the queue</span>
+        <span className="text-ink/60"> · not in the queue</span>
       </p>
       {view.chapters && view.chapters.length > 0 ? (
         <ul className="space-y-1.5">
@@ -545,7 +545,7 @@ function ActiveGenerationSection({ view, title }: { view: ActiveGenerationView; 
             >
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-ink truncate">Chapter {row.id}</div>
-                <div className="text-xs text-ink/50">
+                <div className="text-xs text-ink/60">
                   {row.state === 'in_progress' ? 'Generating' : 'Queued'}
                 </div>
               </div>
@@ -553,7 +553,7 @@ function ActiveGenerationSection({ view, title }: { view: ActiveGenerationView; 
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-ink/40">
+        <p className="text-xs text-ink/60">
           Generation is running for this book in the background.
         </p>
       )}
@@ -676,7 +676,7 @@ function BookGroup({
 
   return (
     <section>
-      <h4 className="text-xs uppercase tracking-widest text-ink/50 font-semibold mb-2">{title}</h4>
+      <h4 className="text-xs uppercase tracking-widest text-ink/60 font-semibold mb-2">{title}</h4>
       <ul className="space-y-1.5" data-testid={`queue-modal-group-${title}`}>
         {entries.map((entry, idx) => {
           const isInFlight = inFlightIds.has(entry.id);
@@ -717,7 +717,7 @@ function BookGroup({
                 </div>
                 <div
                   className={`text-xs ${
-                    entry.status === 'awaiting_confirm' ? 'text-magenta' : 'text-ink/50'
+                    entry.status === 'awaiting_confirm' ? 'text-magenta' : 'text-ink/60'
                   }`}
                   data-testid={`queue-entry-${entry.id}-status`}
                 >
@@ -755,7 +755,7 @@ function BookGroup({
                     latency. Subtle, non-blocking. */}
                 {entry.multiTts && !dualModelEnabled && (
                   <p
-                    className="mt-1 text-[10px] leading-tight text-ink/45"
+                    className="mt-1 text-[10px] leading-tight text-ink/60"
                     data-testid={`queue-entry-${entry.id}-dual-model-warning`}
                   >
                     Mixes voice engines. Turn on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine to

@@ -76,7 +76,7 @@ export function CreateCharacterForm({
       </label>
 
       {existing && (
-        <p className="text-xs text-ink/55">A character named «{existing.name}» already exists.</p>
+        <p className="text-xs text-ink/60">A character named «{existing.name}» already exists.</p>
       )}
 
       <div className="flex gap-2">
@@ -99,7 +99,7 @@ export function CreateCharacterForm({
         >
           {existing ? `Reattribute to «${existing.name}»` : 'Create character'}
         </button>
-        <button type="button" onClick={onCancel} className="px-4 min-h-[44px] fine-pointer:min-h-0 text-sm text-ink/50">
+        <button type="button" onClick={onCancel} className="px-4 min-h-[44px] fine-pointer:min-h-0 text-sm text-ink/60">
           Cancel
         </button>
       </div>

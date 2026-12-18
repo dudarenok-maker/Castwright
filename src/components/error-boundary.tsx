@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
       <div role="alert" className="min-h-screen flex items-center justify-center p-6 bg-canvas">
         <div className="max-w-lg w-full bg-white rounded-3xl border border-ink/10 p-8 space-y-5">
           <div className="space-y-1.5">
-            <p className="text-xs uppercase tracking-wider text-ink/50 font-semibold">
+            <p className="text-xs uppercase tracking-wider text-ink/60 font-semibold">
               Something went sideways
             </p>
             <h1 className="text-2xl font-bold text-ink">Castwright hit a snag rendering this screen.</h1>

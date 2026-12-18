@@ -110,6 +110,13 @@ beforeEach(() => {
 });
 
 describe('ExportAudiobookModal', () => {
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: 'Sideload to your phone or sync folder' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('export-audiobook-modal'));
+  });
+
   it('renders both tabs and the LAN URL on the Download tab', async () => {
     renderModal();
     expect(screen.getByTestId('export-tab-download')).toBeInTheDocument();

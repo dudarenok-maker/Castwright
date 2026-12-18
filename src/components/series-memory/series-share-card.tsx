@@ -58,7 +58,7 @@ export function SeriesShareCard({ detail, seriesName, owner }: {
           </span>
         ))}
         {overflow > 0 && (
-          <span className={`${nameSize} text-cream/50`}>
+          <span className={`${nameSize} text-cream/60`}>
             {' '}…and {overflow} more of your cast
           </span>
         )}

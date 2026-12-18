@@ -156,7 +156,7 @@ export function CharacterSearchPicker({
             <ColorDot color={'unset' as CharColor} />
             <span className="flex-1 min-w-0">
               <span className="block truncate">{e.name}</span>
-              <span className="block text-[10px] text-ink/50 truncate">
+              <span className="block text-[10px] text-ink/60 truncate">
                 From {e.bookTitle}
               </span>
             </span>

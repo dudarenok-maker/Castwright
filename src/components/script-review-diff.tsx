@@ -101,7 +101,7 @@ function OpPreview({
       const after = op.newInstruct.trim() === '' ? '(stripped)' : op.newInstruct;
       return (
         <span className="text-xs text-ink/70 min-w-0 truncate">
-          instruct: <span className="line-through text-ink/45">{liveInstruct ?? '(none)'}</span>
+          instruct: <span className="line-through text-ink/60">{liveInstruct ?? '(none)'}</span>
           {' → '}
           <span className="text-ink font-medium">{after}</span>
         </span>
@@ -112,7 +112,7 @@ function OpPreview({
         <span className="text-xs text-ink/70 min-w-0 truncate">
           {before !== undefined && before !== op.newVocalizationText && (
             <>
-              <span className="line-through text-ink/45">{before}</span>
+              <span className="line-through text-ink/60">{before}</span>
               {' → '}
             </>
           )}
@@ -127,7 +127,7 @@ function OpPreview({
       <span className="text-xs text-ink/70 min-w-0 truncate">
         {before !== undefined && before !== op.newText && (
           <>
-            <span className="line-through text-ink/45">{before}</span>
+            <span className="line-through text-ink/60">{before}</span>
             {' → '}
           </>
         )}
@@ -167,7 +167,7 @@ function OpPreview({
   if (op.op === 'flag_nonstory') {
     return (
       <span className="text-xs text-ink/70 min-w-0 truncate">
-        exclude: {before !== undefined && <span className="line-through text-ink/45">{before}</span>}
+        exclude: {before !== undefined && <span className="line-through text-ink/60">{before}</span>}
       </span>
     );
   }
@@ -664,14 +664,14 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
             liveInstruct={liveSentence?.instruct}
             liveVocalization={liveSentence?.vocalization}
           />
-          <p className="text-xs text-ink/55 leading-relaxed">{op.rationale}</p>
+          <p className="text-xs text-ink/60 leading-relaxed">{op.rationale}</p>
           {op.confidence !== undefined && (
-            <p className="text-[10px] text-ink/40 tabular-nums">
+            <p className="text-[10px] text-ink/60 tabular-nums">
               Confidence: {Math.round(op.confidence * 100)}%
             </p>
           )}
         </div>
-        <span className="text-[10px] text-ink/35 tabular-nums shrink-0 mt-0.5">#{op.id}</span>
+        <span className="text-[10px] text-ink/60 tabular-nums shrink-0 mt-0.5">#{op.id}</span>
       </div>
     );
   }
@@ -691,7 +691,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
               className="bg-white rounded-3xl shadow-float w-full max-w-md pointer-events-auto p-6 space-y-4"
             >
               <div>
-                <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+                <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                   New speaker ({(confirm?.index ?? 0) + 1} of {confirm?.groups.length})
                 </p>
                 <h3 className="text-base font-bold text-ink leading-tight">
@@ -762,12 +762,12 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
           {/* Header */}
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 LLM script review
               </p>
               <h3 className="text-base font-bold text-ink leading-tight">
                 Script review suggestions
-                <span className="ml-2 text-sm font-normal text-ink/50">
+                <span className="ml-2 text-sm font-normal text-ink/60">
                   ({ops.length} suggestion{ops.length === 1 ? '' : 's'})
                 </span>
               </h3>
@@ -801,7 +801,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
                 className="rounded-2xl border border-ink/10 bg-canvas/50 px-6 py-10 text-center"
               >
                 <p className="text-sm font-medium text-ink/70">No suggestions found</p>
-                <p className="mt-1 text-xs text-ink/50">
+                <p className="mt-1 text-xs text-ink/60">
                   {unappliable.length > 0
                     ? "All suggestions were stale or invalid and couldn't be applied."
                     : "The reviewer didn't find anything to change in this scope."}
@@ -823,7 +823,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
                       (clickable, carries the "N to review" text), never the wrapper. */}
                   <div className="flex items-center gap-3 pb-1 border-b border-ink/10">
                     {chapter.selectableKeys.length > 0 && (
-                      <label className="flex items-center gap-1.5 text-[11px] text-ink/55 cursor-pointer select-none min-h-[44px] fine-pointer:min-h-0">
+                      <label className="flex items-center gap-1.5 text-[11px] text-ink/60 cursor-pointer select-none min-h-[44px] fine-pointer:min-h-0">
                         <Checkbox
                           data-testid={`chapter-approve-${chapter.chapterId}`}
                           checked={allChapterSel}
@@ -848,7 +848,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
                         <span className="text-xs font-bold uppercase tracking-wider text-ink/60 flex-1">
                           Chapter {chapter.chapterId}
                         </span>
-                        <span className="text-xs text-ink/45 tabular-nums">
+                        <span className="text-xs text-ink/60 tabular-nums">
                           {chapter.total}
                           {chapter.toReview > 0 ? ` · ${chapter.toReview} to review` : ''}
                         </span>
@@ -897,7 +897,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
                                 <span className="text-xs font-semibold text-ink/70 flex-1">
                                   {classLabel(type.op)}
                                 </span>
-                                <span className="text-[11px] text-ink/45 tabular-nums">{type.count}</span>
+                                <span className="text-[11px] text-ink/60 tabular-nums">{type.count}</span>
                                 <span aria-hidden className="text-ink/40">
                                   {typeOpen ? '▾' : '▸'}
                                 </span>
@@ -928,7 +928,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
             <button
               data-testid="dismiss-button"
               onClick={handleDismiss}
-              className="text-sm font-medium text-ink/50 hover:text-ink/80 min-h-[44px] fine-pointer:min-h-0"
+              className="text-sm font-medium text-ink/60 hover:text-ink/80 min-h-[44px] fine-pointer:min-h-0"
             >
               Dismiss all
             </button>

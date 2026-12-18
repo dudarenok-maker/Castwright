@@ -99,6 +99,28 @@ describe('ManuscriptDiffModal — diff row rendering', () => {
     expect(deletes[0].querySelector('del')?.textContent).toMatch(/B\./);
   });
 
+  it('keeps the placeholder dash in insert and delete rows readable (not aria-hidden, >= /60)', () => {
+    for (const [oldT, newT, testId] of [
+      ['A. C.', 'A. B. C.', 'diff-row-insert'],
+      ['A. B. C.', 'A. C.', 'diff-row-delete'],
+    ] as const) {
+      const { unmount } = render(
+        <ManuscriptDiffModal
+          open
+          bookTitle="t"
+          diff={diffManuscripts(oldT, newT)}
+          onApply={() => {}}
+          onDiscard={() => {}}
+        />,
+      );
+      const dash = screen.getByTestId(testId).querySelector('p.italic') as HTMLElement;
+      expect(dash.textContent).toBe('—');
+      expect(dash.closest('[aria-hidden="true"]')).toBeNull();
+      expect(dash.className).toContain('text-ink/60');
+      unmount();
+    }
+  });
+
   it('renders a replace row with charDiff highlights inside the sentence', () => {
     render(
       <ManuscriptDiffModal

@@ -192,7 +192,7 @@ export function StepVoice({
       </p>
 
       {models === null ? (
-        <p data-testid="step-voice-loading" className="text-sm text-ink/50">
+        <p data-testid="step-voice-loading" className="text-sm text-ink/60">
           Checking voice engines…
         </p>
       ) : (
@@ -211,7 +211,7 @@ export function StepVoice({
               </label>
             ))}
             {!needs && (
-              <p className="text-xs text-ink/50 pt-1">
+              <p className="text-xs text-ink/60 pt-1">
                 Answer to see which engine we'd recommend for you.
               </p>
             )}
@@ -249,14 +249,14 @@ export function StepVoice({
                 <details className="group rounded-2xl border border-ink/10" open={!activeRec}>
                   <summary className="flex cursor-pointer items-center justify-between px-4 py-3 text-sm font-medium text-ink select-none">
                     <span>{activeRec ? 'Other engines' : 'More voice engines'}</span>
-                    <span className="text-xs text-ink/50 group-open:hidden">
+                    <span className="text-xs text-ink/60 group-open:hidden">
                       {ordered.slice(1).map(engineDisplayName).join(' · ')}
                     </span>
-                    <span className="text-xs text-ink/50 hidden group-open:inline">Hide</span>
+                    <span className="text-xs text-ink/60 hidden group-open:inline">Hide</span>
                   </summary>
                   <div className="px-4 pb-4 space-y-4">
                     {!activeRec && (
-                      <p className="text-xs text-ink/55">
+                      <p className="text-xs text-ink/60">
                         On a GPU box, Qwen3-TTS installs automatically with the Python runtime — fetch
                         its model weights here to enable bespoke per-character voice design. Coqui XTTS
                         v2 is an optional add-on for zero-shot voice cloning.

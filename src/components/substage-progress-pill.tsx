@@ -46,17 +46,17 @@ export function SubstageProgressPill({
       {detailText && (
         <span
           data-testid={detailTestId}
-          className="text-ink/50 tabular-nums text-xs whitespace-nowrap"
+          className="text-ink/60 tabular-nums text-xs whitespace-nowrap"
         >
           {detailText}
         </span>
       )}
-      <span className="tabular-nums text-ink/50">{percent}%</span>
+      <span className="tabular-nums text-ink/60">{percent}%</span>
       {onCancel && (
         <button
           type="button"
           onClick={onCancel}
-          className="text-xs text-ink/50 hover:text-magenta underline"
+          className="text-xs text-ink/60 hover:text-magenta underline"
         >
           Cancel
         </button>

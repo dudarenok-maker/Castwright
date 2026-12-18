@@ -152,7 +152,7 @@ function ModelManagerLink() {
     <section className="mb-6 rounded-2xl border border-ink/10 bg-white p-5 shadow-card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h3 className="text-base font-semibold text-ink">Model Manager</h3>
-        <p className="mt-1 text-xs text-ink/55 max-w-prose">
+        <p className="mt-1 text-xs text-ink/60 max-w-prose">
           Install, remove, and update the local TTS / analyzer / ASR models, see disk usage, and load
           or unload each into the GPU — all in one place.
         </p>
@@ -177,7 +177,7 @@ function AboutLink() {
     <section className="mb-6 rounded-2xl border border-ink/10 bg-white p-5 shadow-card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h3 className="text-base font-semibold text-ink">About Castwright</h3>
-        <p className="mt-1 text-xs text-ink/55 max-w-prose">
+        <p className="mt-1 text-xs text-ink/60 max-w-prose">
           Brand story, tagline, and app version.
         </p>
       </div>
@@ -200,7 +200,7 @@ function AdvancedConfigLink() {
     <section className="mb-6 rounded-2xl border border-ink/10 bg-white p-5 shadow-card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h3 className="text-base font-semibold text-ink">Advanced configuration</h3>
-        <p className="mt-1 text-xs text-ink/55 max-w-prose">
+        <p className="mt-1 text-xs text-ink/60 max-w-prose">
           Tune model, generation, and QA settings at your own risk.
         </p>
         <WikiLink page={ADMIN_WIKI.advanced} label="Wiki" className="text-xs" />
@@ -272,7 +272,7 @@ function HealthBoard() {
         GPU &amp; VRAM, Voice engine, analyzer, ASR, ffmpeg and free disk. Re-checked every 30 s.
       </p>
 
-      {!loaded && <p className="text-sm text-ink/50">Running diagnostics…</p>}
+      {!loaded && <p className="text-sm text-ink/60">Running diagnostics…</p>}
 
       {diag && (
         <div
@@ -298,7 +298,7 @@ function HealthBoard() {
       )}
 
       {staleError && (
-        <p className="text-xs text-ink/50 mt-2">
+        <p className="text-xs text-ink/60 mt-2">
           Couldn&apos;t refresh diagnostics — showing the last result.
         </p>
       )}
@@ -348,14 +348,14 @@ function WorktreesSection() {
         Click a row with a green dot to open that worktree&apos;s dev URL in a new tab.
         Auto-refresh every 10 s. Dev-only.
       </p>
-      {!loaded && <p className="text-sm text-ink/50">Loading…</p>}
+      {!loaded && <p className="text-sm text-ink/60">Loading…</p>}
       {loadError && (
         <p className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3">
           Failed to load worktrees: {loadError}
         </p>
       )}
       {loaded && !loadError && rows.length === 0 && (
-        <p className="text-sm text-ink/50">No worktrees found. (Are you on a git checkout?)</p>
+        <p className="text-sm text-ink/60">No worktrees found. (Are you on a git checkout?)</p>
       )}
       {loaded && rows.length > 0 && (
         <div className="bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden divide-y divide-ink/5">
@@ -381,12 +381,12 @@ function WorktreesSection() {
               />
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-ink text-sm truncate">{r.branch ?? '(detached)'}</p>
-                <p className="text-xs text-ink/50 truncate">{r.path}</p>
+                <p className="text-xs text-ink/60 truncate">{r.path}</p>
               </div>
               <div className="text-xs text-ink/60 hidden sm:block">
                 VITE_PORT {r.vitePort}
               </div>
-              <div className="text-xs text-ink/50 font-mono hidden md:block">
+              <div className="text-xs text-ink/60 font-mono hidden md:block">
                 {r.head?.slice(0, 8) ?? ''}
               </div>
             </button>
@@ -430,7 +430,7 @@ function GenerationThroughput({ stats }: { stats: GenerationStatsResponse | null
       )}
 
       {recent.length === 0 ? (
-        <p className="text-sm text-ink/50">No chapters recorded yet this session.</p>
+        <p className="text-sm text-ink/60">No chapters recorded yet this session.</p>
       ) : (
         <div
           className="bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden"
@@ -445,7 +445,7 @@ function GenerationThroughput({ stats }: { stats: GenerationStatsResponse | null
             data-testid="generation-throughput-scroll"
           >
             <div
-              className={`sticky top-0 z-10 bg-white ${THROUGHPUT_COLS} px-4 py-2 text-[11px] uppercase tracking-wide text-ink/40 border-b border-ink/5`}
+              className={`sticky top-0 z-10 bg-white ${THROUGHPUT_COLS} px-4 py-2 text-[11px] uppercase tracking-wide text-ink/60 border-b border-ink/5`}
             >
               <span>Chapter</span>
               <span className="text-right hidden sm:block">Engine</span>
@@ -531,10 +531,10 @@ function ResourceTrends() {
         precedes a VRAM spill or host OOM. Newest first.
       </p>
 
-      {!loaded && <p className="text-sm text-ink/50">Loading telemetry…</p>}
+      {!loaded && <p className="text-sm text-ink/60">Loading telemetry…</p>}
 
       {loaded && records.length === 0 ? (
-        <p className="text-sm text-ink/50">No telemetry recorded yet.</p>
+        <p className="text-sm text-ink/60">No telemetry recorded yet.</p>
       ) : records.length > 0 ? (
         <div
           className="bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden"
@@ -554,7 +554,7 @@ function ResourceTrends() {
             data-testid="resource-trends-scroll"
           >
             <div
-              className={`sticky top-0 z-20 bg-white ${TRENDS_COLS} px-4 py-2 text-[11px] uppercase tracking-wide text-ink/40 border-b border-ink/5`}
+              className={`sticky top-0 z-20 bg-white ${TRENDS_COLS} px-4 py-2 text-[11px] uppercase tracking-wide text-ink/60 border-b border-ink/5`}
             >
               <span>Chapter</span>
               <span className="text-right hidden sm:block">Engine</span>
@@ -580,14 +580,14 @@ function ResourceTrends() {
                       data-testid={`resource-row-${r.chapterId}`}
                     >
                       <span className="min-w-0 truncate text-ink">
-                        <span className="text-ink/40 font-mono mr-2">#{r.chapterId}</span>
-                        {r.title ?? <span className="text-ink/40">(untitled)</span>}
+                        <span className="text-ink/60 font-mono mr-2">#{r.chapterId}</span>
+                        {r.title ?? <span className="text-ink/60">(untitled)</span>}
                       </span>
-                      <span className="text-right text-xs text-ink/50 font-mono hidden sm:block">
+                      <span className="text-right text-xs text-ink/60 font-mono hidden sm:block">
                         {r.modelKey ? ttsModelLabel(r.modelKey as TtsModelKey) : '–'}
                       </span>
                       <span
-                        className="text-right text-xs text-ink/50 font-mono tabular-nums hidden sm:block"
+                        className="text-right text-xs text-ink/60 font-mono tabular-nums hidden sm:block"
                         data-testid="resource-qa-cell"
                       >
                         {fmtRtf(r.rerecordRtf)}
@@ -595,10 +595,10 @@ function ResourceTrends() {
                       <span className="text-right font-mono tabular-nums text-ink/80">
                         {fmtRtf(r.rtf)}
                       </span>
-                      <span className="text-right font-mono tabular-nums text-ink/50 hidden sm:block">
+                      <span className="text-right font-mono tabular-nums text-ink/60 hidden sm:block">
                         {formatDuration(r.wallSec)}
                       </span>
-                      <span className="text-right font-mono tabular-nums text-ink/50">
+                      <span className="text-right font-mono tabular-nums text-ink/60">
                         {r.vramReservedMb == null
                           ? '–'
                           : `${(r.vramReservedMb / 1024).toFixed(1)}${
@@ -626,7 +626,7 @@ function RtfSparkline({ records }: { records: ResourceTelemetryRecord[] }) {
     .map((r) => r.rtf)
     .filter((v): v is number => v != null && Number.isFinite(v));
   if (series.length < 2) {
-    return <p className="text-xs text-ink/40">Not enough data for a trend yet.</p>;
+    return <p className="text-xs text-ink/60">Not enough data for a trend yet.</p>;
   }
   const W = 240;
   const H = 36;
@@ -742,9 +742,9 @@ function AnalyzerTrends() {
         Falling tok/s = slowing down.
       </p>
 
-      {!loaded && <p className="text-sm text-ink/50">Loading telemetry…</p>}
+      {!loaded && <p className="text-sm text-ink/60">Loading telemetry…</p>}
       {loaded && groups.length === 0 && (
-        <p className="text-sm text-ink/50">No analyzer telemetry recorded yet.</p>
+        <p className="text-sm text-ink/60">No analyzer telemetry recorded yet.</p>
       )}
       {loaded && groups.length > 0 && (
         <div
@@ -761,14 +761,14 @@ function AnalyzerTrends() {
                 <span className="font-semibold text-ink text-sm truncate">
                   {g.bookTitle ?? g.manuscriptId}
                 </span>
-                <span className="text-xs text-ink/50 shrink-0">
+                <span className="text-xs text-ink/60 shrink-0">
                   {g.model} · {g.rows.length} passes · avg {fmtTokS(g.avgTokS)}
                 </span>
               </div>
               <TokSSparkline rows={g.rows} />
               <table className="mt-1 w-full text-xs">
                 <thead>
-                  <tr className="text-ink/50">
+                  <tr className="text-ink/60">
                     <th className="text-left font-medium">Ch</th>
                     <th className="text-left font-medium">Pass</th>
                     <th className="text-right font-medium">tok/s</th>
@@ -852,7 +852,7 @@ function TokSSparkline({ rows }: { rows: AnalyzerEvalRecord[] }) {
 function SummaryStat({ label, value }: { label: string; value: string }) {
   return (
     <span className="flex items-baseline gap-1.5">
-      <span className="text-ink/50">{label}</span>
+      <span className="text-ink/60">{label}</span>
       <span className="font-mono font-medium text-ink tabular-nums">{value}</span>
     </span>
   );
@@ -867,20 +867,20 @@ function ThroughputRow({ chapter, olderRtf }: { chapter: RecentChapter; olderRtf
       data-testid={`throughput-row-${chapter.chapterId}`}
     >
       <span className="min-w-0 truncate text-ink">
-        <span className="text-ink/40 font-mono mr-2">#{chapter.chapterId}</span>
-        {chapter.title ?? <span className="text-ink/40">(untitled)</span>}
+        <span className="text-ink/60 font-mono mr-2">#{chapter.chapterId}</span>
+        {chapter.title ?? <span className="text-ink/60">(untitled)</span>}
       </span>
-      <span className="text-right text-xs text-ink/50 font-mono hidden sm:block">
+      <span className="text-right text-xs text-ink/60 font-mono hidden sm:block">
         {chapter.modelKey ?? '–'}
       </span>
-      <span className="text-right text-xs text-ink/50 font-mono tabular-nums hidden md:block">
+      <span className="text-right text-xs text-ink/60 font-mono tabular-nums hidden md:block">
         {formatDuration(chapter.audioSec)}
       </span>
-      <span className="text-right text-xs text-ink/50 font-mono tabular-nums hidden md:block">
+      <span className="text-right text-xs text-ink/60 font-mono tabular-nums hidden md:block">
         {formatDuration(chapter.synthSec)}
       </span>
       <span
-        className="text-right text-xs text-ink/50 font-mono tabular-nums hidden md:block"
+        className="text-right text-xs text-ink/60 font-mono tabular-nums hidden md:block"
         data-testid="throughput-qa-cell"
       >
         {fmtRtf(chapter.rerecordRtf)}

@@ -95,7 +95,7 @@ export function ListenDownloadSection({
       <section className="mb-8 md:mb-12">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <SectionLabel>Or download a file</SectionLabel>
-          <span className="text-xs text-ink/50">For sideloading or archival</span>
+          <span className="text-xs text-ink/60">For sideloading or archival</span>
         </div>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
           <DownloadCard
@@ -173,7 +173,7 @@ function DownloadCard({
       data-testid={testid}
     >
       <div className="flex items-start justify-between mb-3">
-        <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/50">{format}</p>
+        <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60">{format}</p>
         {!live && <ComingSoonBadge />}
       </div>
       <div className="flex items-baseline justify-between gap-3 mb-2">
@@ -243,7 +243,7 @@ function ListenerApps({
     <section className="mb-8 md:mb-12">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <SectionLabel>Listen on your favourite app</SectionLabel>
-        <span className="text-xs text-ink/50 inline-flex items-center gap-1.5">
+        <span className="text-xs text-ink/60 inline-flex items-center gap-1.5">
           <IconShield className="w-3.5 h-3.5" /> Open-format export · DRM-free
         </span>
       </div>
@@ -256,7 +256,7 @@ function ListenerApps({
           />
         ))}
       </div>
-      <p className="mt-4 text-xs text-ink/50 text-center">
+      <p className="mt-4 text-xs text-ink/60 text-center">
         Don't see your app? Any player that supports MP3.ZIP or M4B with chapter markers will work —
         use the manual download below.
       </p>
@@ -291,7 +291,7 @@ function ListenerAppCard({ app, onOpenLiveExport }: ListenerAppCardProps) {
             <h3 className="font-bold text-ink leading-tight">{app.name}</h3>
             {isLive ? null : <ComingSoonBadge />}
           </div>
-          <p className="text-xs text-ink/55 mt-0.5">{app.tagline}</p>
+          <p className="text-xs text-ink/60 mt-0.5">{app.tagline}</p>
         </div>
       </div>
       <div className="flex flex-wrap gap-1 mb-3">
@@ -375,7 +375,7 @@ function ExportQueue({
       </div>
       <div className="bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden divide-y divide-ink/5">
         {visible.length === 0 && (
-          <p className="px-6 py-8 text-sm text-ink/50 text-center">No exports match this filter.</p>
+          <p className="px-6 py-8 text-sm text-ink/60 text-center">No exports match this filter.</p>
         )}
         {visible.map((it) => (
           <ExportQueueRow

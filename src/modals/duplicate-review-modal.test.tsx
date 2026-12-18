@@ -127,6 +127,12 @@ beforeEach(() => {
 });
 
 describe('DuplicateReviewModal — mount', () => {
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: 'Same person across books?' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('renders side-by-side cards for each voice', () => {
     renderModal();
     expect(screen.getAllByText('Eliza Gray').length).toBeGreaterThanOrEqual(1);

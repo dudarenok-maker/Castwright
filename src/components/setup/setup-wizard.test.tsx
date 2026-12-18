@@ -113,6 +113,18 @@ describe('SetupWizard', () => {
     ).toBeInTheDocument();
   });
 
+  it('exposes no banner landmark (Layout\'s TopBar owns the only one)', () => {
+    render(
+      <SetupWizard
+        readiness={READINESS}
+        mode="guided"
+        onRefetch={() => {}}
+        onFinish={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('banner')).toBeNull();
+  });
+
   it('shows the "Set up Castwright" heading in checklist mode', () => {
     render(
       <SetupWizard

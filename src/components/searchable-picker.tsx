@@ -267,7 +267,7 @@ export function SearchablePicker<T>({
               }}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="w-full rounded-lg border border-ink/10 bg-white pl-7 pr-2 py-1.5 text-xs text-ink placeholder:text-ink/40 focus:outline-hidden focus:border-peach"
+              className="w-full rounded-lg border border-ink/10 bg-white pl-7 pr-2 py-1.5 text-xs text-ink placeholder:text-ink/60 focus:outline-hidden focus:border-peach"
             />
           </label>
         </div>
@@ -278,7 +278,7 @@ export function SearchablePicker<T>({
         role="listbox"
       >
         {flat.length === 0 && (
-          <div className="px-3 py-3 text-xs text-ink/50 italic">
+          <div className="px-3 py-3 text-xs text-ink/60 italic">
             {emptyState ?? 'No matches.'}
           </div>
         )}
@@ -318,7 +318,7 @@ export function SearchablePicker<T>({
 
 function GroupSeparator({ label }: { label: string }) {
   return (
-    <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wider font-semibold text-ink/40 border-t border-ink/10 mt-1">
+    <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wider font-semibold text-ink/60 border-t border-ink/10 mt-1">
       {label}
     </div>
   );

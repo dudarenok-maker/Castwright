@@ -133,7 +133,7 @@ function HelpItemCard({
           <span className="font-semibold text-ink/80">What to do: </span>
           {e.remediation}
         </p>
-        {e.helpDetail && <p className="mt-1.5 text-sm text-ink/50">{e.helpDetail}</p>}
+        {e.helpDetail && <p className="mt-1.5 text-sm text-ink/60">{e.helpDetail}</p>}
       </div>
     );
   }
@@ -374,10 +374,10 @@ export function HelpView() {
                 placeholder="Search troubleshooting…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="w-full min-h-[44px] fine-pointer:min-h-0 rounded-xl border border-ink/15 bg-white pl-9 pr-3 py-2 text-sm text-ink placeholder:text-ink/40"
+                className="w-full min-h-[44px] fine-pointer:min-h-0 rounded-xl border border-ink/15 bg-white pl-9 pr-3 py-2 text-sm text-ink placeholder:text-ink/60"
               />
               {q !== '' && (
-                <span className="mt-2 block text-xs text-ink/50">{totalMatches} of {HELP_ITEMS.length}</span>
+                <span className="mt-2 block text-xs text-ink/60">{totalMatches} of {HELP_ITEMS.length}</span>
               )}
             </div>
 
@@ -399,7 +399,7 @@ export function HelpView() {
                       className="w-full flex items-center justify-between gap-3 px-4 sm:px-5 py-3 min-h-[44px] fine-pointer:min-h-0 text-left disabled:cursor-default"
                     >
                       <span className="font-semibold text-ink">
-                        {cat.label} <span className="font-normal text-ink/40">({count})</span>
+                        {cat.label} <span className="font-normal text-ink/60">({count})</span>
                       </span>
                       {open ? (
                         <IconChevD className="w-4 h-4 text-ink/50 shrink-0" aria-hidden="true" />

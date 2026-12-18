@@ -110,6 +110,15 @@ function renderPicker({ defaultTab = 'search', ...overrides }: RenderOpts = {}) 
 }
 
 describe('CoverPicker — rendering states (Search tab)', () => {
+  it('is a labelled modal dialog named by the book title (#5997)', async () => {
+    findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
+    renderPicker();
+    const dialog = screen.getByRole('dialog', { name: 'the Coalfall Commission' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('cover-picker'));
+    await waitFor(() => expect(screen.getByTestId('cover-grid')).toBeInTheDocument());
+  });
+
   it('renders the candidate grid once the request resolves', async () => {
     findCoverCandidates.mockResolvedValue({ candidates: TWO_CANDIDATES });
     renderPicker();

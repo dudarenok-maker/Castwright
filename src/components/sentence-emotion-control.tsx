@@ -41,7 +41,7 @@ const EMOTION_CLASS: Record<Exclude<Emotion, 'neutral'>, string> = {
   whisper: 'text-purple-deep/70 bg-purple-deep/5',
   angry: 'text-magenta bg-magenta/8',
   excited: 'text-magenta bg-peach/20',
-  sad: 'text-ink/55 bg-ink/5',
+  sad: 'text-ink/60 bg-ink/5',
 };
 
 export function SentenceEmotionControl({
@@ -184,7 +184,7 @@ export function SentenceEmotionControl({
       {note && (
         <span
           data-testid="emotion-preview-note"
-          className="mx-0.5 text-[10px] text-ink/50 align-middle"
+          className="mx-0.5 text-[10px] text-ink/60 align-middle"
         >
           {note}
         </span>

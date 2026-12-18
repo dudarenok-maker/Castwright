@@ -86,7 +86,7 @@ export function RevisionTimelineModal({
         className="mt-16 max-h-[80vh] w-[min(640px,90vw)] overflow-y-auto scrollbar-thin rounded-xl bg-white p-6 shadow-2xl dark:bg-slate-900"
         style={{ ['--scrollbar-thin-radius' as string]: '12px' } as React.CSSProperties}
       >
-        <header className="mb-4 flex items-start justify-between gap-4">
+        <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
               Revision history
@@ -104,7 +104,7 @@ export function RevisionTimelineModal({
           >
             <IconClose className="h-5 w-5" aria-hidden />
           </button>
-        </header>
+        </div>
 
         {entries.length === 0 ? (
           <p
@@ -125,7 +125,7 @@ export function RevisionTimelineModal({
                   className={[
                     'flex items-start gap-3 rounded-md border p-3',
                     isStale
-                      ? 'border-slate-200 bg-slate-50/50 text-slate-400 line-through dark:border-slate-700 dark:bg-slate-800/50'
+                      ? 'border-slate-200 bg-slate-50/50 text-slate-500 line-through dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
                       : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900',
                   ].join(' ')}
                   data-testid={`revision-timeline-entry-${e.id}`}
@@ -165,11 +165,11 @@ export function RevisionTimelineModal({
           </ol>
         )}
 
-        <footer className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+        <div className="mt-4 text-xs text-slate-500 dark:text-slate-400">
           Read-only in this release. Multi-step rollback ships in a later
           version — for now, decisions are committed via Accept / Reject in
           the A/B player.
-        </footer>
+        </div>
       </div>
     </div>
   );
