@@ -70,10 +70,10 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      glued under a paragraph, a list item or a year inside prose is no candidate),
      and must not sit in a column of one- or two-character lines (a vertical text
      extraction or a table of contents);
-   - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text),
+   - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text, 3,000 characters),
      or whose spacing is near-constant over a long run and holds no sections, looks like
-     running page numbers or numbered paragraphs and is left alone. Numbered points or recipe steps
-     longer than that are indistinguishable from short chapters and are read as such;
+     running page numbers or numbered paragraphs or points and is left alone. Numbered points or
+     recipe steps longer than that are indistinguishable from short chapters and are read as such;
    - a run is built from its first 1 outwards: the next member is a later numeral one higher
      (of two that tie, the one that stands apart from its text, then the earlier), and the
      numerals between two members must read as the numbered sections of the first (1, 2,
@@ -93,10 +93,16 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      the page length, and is left alone; plates and blanks (a page under PLATE_CHARS
      that does not open with a numeral) are not counted, and chapters of two or more
      pages, mid-page openers or several openers on one page fall short. This needs the
-     page boundaries, so it applies only when the caller passes them (parsePdf does). */
+     page boundaries, so it applies only when the caller passes them (parsePdf does);
+   - of the runs taken, in text order, a later one that restarts at 1 (a second part, or numbered
+     notes or an appendix after the last chapter) is kept only when it has fewer members than the
+     runs kept before it have together, or when a `Part N` / `Book N` / `Volume N` line stands within
+     two lines above its 1. As many notes as chapters would double the count, further from the truth
+     than the unrewritten import, and an untitled part cannot be told from notes; a dropped part is
+     an under-split, never worse than not rewriting. */
 const MIN_RUN = 3;
 const MIN_BODY = 200;
-const MIN_MEDIAN_GAP = 2000;
+const MIN_MEDIAN_GAP = 3000;
 const MIN_FOLLOWING_LINE = 3;
 const UNIFORM_RUN = 8;
 const UNIFORM_CV = 0.15;
@@ -107,6 +113,7 @@ const MAX_GAP_NUMERALS = 64;
 const MAX_STRAY_NUMERALS = 2;
 const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
+const DIVIDER_LINE_RE = /^(part|book|volume)\s+(\d{1,2}|[ivxl]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten)\b/i;
 
 interface NumeralLine {
   index: number;
@@ -346,7 +353,28 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     for (let k = spans.length - 1; k >= 0; k--) if (isSectionsOf(spans[k], span)) spans.splice(k, 1);
     spans.push(span);
   }
-  for (const s of spans) for (const c of s.chain) rewrite.set(c.index, c.value);
+  /* A run that restarts at 1 after the runs before it (a second part, or numbered notes or an
+     appendix after the last chapter) is taken only when it has fewer members than those runs
+     have together, or a `Part N` / `Book N` divider stands right above its 1: a trailing run
+     as long as everything before it can put the count further from the truth than the
+     unrewritten import is, and an untitled part cannot be told from numbered notes. A dropped
+     part is an under-split, never worse than not rewriting. */
+  spans.sort((a, b) => a.start - b.start);
+  const hasDivider = (s: Span): boolean => {
+    let seen = 0;
+    for (let i = s.chain[0].index - 1; i >= 0 && seen < 2; i--) {
+      if (lines[i].trim() === '') continue;
+      if (DIVIDER_LINE_RE.test(lines[i].trim())) return true;
+      seen++;
+    }
+    return false;
+  };
+  let taken = 0;
+  for (const s of spans) {
+    if (taken > 0 && s.length >= taken && !hasDivider(s)) continue;
+    taken += s.length;
+    for (const c of s.chain) rewrite.set(c.index, c.value);
+  }
 
   if (rewrite.size === 0) return text;
   return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');
