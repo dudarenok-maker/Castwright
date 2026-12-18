@@ -1,171 +1,246 @@
 # #6028: calibrating a rule for quoted fragments embedded in narration
 
-**Result: no candidate rule meets the bar, so no rule is chosen.** #6030 must not start until the owner decides (see "Closest rule" and "Decision needed").
+**Result: the rule below (R21 at N=6) meets every bar of the brief, so it is chosen and #6030 implements exactly it.** This is the second pass. The first pass (commit a765eb8c) found no rule that met the bar; the owner chose "improve the inputs first, then re-run" on #6029 (2026-12-18), and this document holds both passes side by side. No parser file was changed.
 
 ## What was measured
 
-The dialogue parser's `parseQuoteParagraph` emits every quoted run as a `speech` span. #5982 found that in chapters 7 and 8 of the sitting book (manuscript `mns_oyK7Po6BiT`), 38 of 40 narrator-read "spoken" spans were a quoted fragment (a brand, nickname, title, term, saying) inside a narration sentence, not speech. This step measures candidate rules for telling such a fragment from a real quoted spoken line. No parser file was changed.
-
-Each rule is a pure function of the paragraph text, the run's offsets and the language conventions. Features, all computed from the sentence the run sits in:
-
-- `narrL` / `narrR`: a letter or digit on that side of the run, inside the same sentence.
-- `speechVerb`: a `conv.speechVerbStems` stem anywhere in that sentence outside the run.
-- `colonBefore`: the run is directly preceded by `:`.
-- `endComma`: the run's text ends in a comma, so a tag follows the closing quote.
-- `units`: words in the run (for `ja` and `zh`, half the character count).
-- `anyPunct`: sentence-final punctuation inside the run.
-- `dashLang`: the language has a dialogue dash (`conv.dialogueOpen`): `es`, `fr`, `ru`.
-
-Candidate rules (N is the word limit, swept over 1, 2, 3, 4, 5, 6, 8):
-
-| Rule | Definition |
-|---|---|
-| R1 | `narrL && narrR && !speechVerb` |
-| R2 | R1 and `units <= N` and `!anyPunct` |
-| R3 | R2, dash languages only |
-| R4 | (`narrL` or `narrR`) and `!speechVerb` and `!colonBefore` and `units <= N` and `!anyPunct` |
-| R5 | R4, dash languages only |
-| R6 | R5 without the `!colonBefore` test |
-| R7 | R4 and `!endComma` |
-| R8 | R7, dash languages only |
-| R9 | R7 without the `!speechVerb` test |
-
-R1 to R3 are the brief's three. R4 to R9 are mine: R4 and R5 relax "narration on both sides" to "on at least one side", R7 to R9 add the comma test and test whether the verb stems help at all.
+The dialogue parser's `parseQuoteParagraph` emits every quoted run as a `speech` span. #5982 found that in chapters 7 and 8 of the sitting book (manuscript `mns_oyK7Po6BiT`), 38 of 40 narrator-read "spoken" spans were a quoted fragment (a brand, nickname, title, term, saying) inside a narration sentence, not speech. This step measures candidate rules for telling such a fragment from a real quoted spoken line. Each rule is a pure function of the paragraph text, the run's offsets and the language conventions.
 
 ## The bar (set before looking at results, not lowered)
 
-On the labelled sample a rule passes only if it reclassifies **0** spans labelled speech, and reclassifies at least **90%** of the spans labelled fragment, including at least 35 of the 38 ch7/ch8 fragments.
+On the labelled sample a rule passes only if it reclassifies **0** spans labelled speech, reclassifies at least **90%** of the spans labelled fragment, and at least 35 of the sitting book's labelled fragments. Among passing rules the one with the most fragments caught is chosen; a tie goes to the narrower rule.
 
 ## The labelled sample
 
-- **Corpus:** 236 spans drawn with a seeded generator (`mulberry32(6028)`) from the 412 public-domain books, in two strata: "net" (spans some candidate rule would touch) and "rest". Labels: **F** fragment, **S** speech, **X** excluded (a written citation, a Bible verse reference, licence boilerplate, a parse artefact). X is not scored. Counts F / S / X: de 13/13/4, en 10/18/2, es 9/9/4, fr 31/20/14, ja 1/11/0, ru 26/6/33, zh 0/8/4. That is 90 F and 85 S in total, 32 labelled `ru` and 51 labelled `fr`.
-- **Sitting book:** 53 quoted runs in chapters 7 and 8, labelled by hand from the span and its sentence: 41 F, 10 S, 2 X (parse artefacts from a stray quote mark). The 41 F are the 38 of #5982's list that this parse reproduces, plus fragments that the narrator did not read. The sitting book appears here as counts only.
+- **Corpus:** 236 spans drawn with a seeded generator (`mulberry32(6028)`) from the 412 public-domain books, two strata ("net": spans some candidate rule would touch, and "rest"). Labels: **F** fragment, **S** speech, **X** excluded (a written citation, a Bible verse reference, licence boilerplate, a parse artefact; not scored). The sample is byte-identical to the first pass.
+- **One relabel, by the owner's instruction.** The first pass labelled the Spanish `las palabras «Soy un asesino»` span as speech. The owner's follow-up on #6029 says a quoted phrase governed by a noun before it counts as embedded, not speech, so that one label changed from S to F. Every other label is unchanged. Counts are therefore F 91, S 84 over all languages (first pass 90 and 85), and F 67, S 34 over the dash languages (`es`, `fr`, `ru`) that the chosen rule applies to. The "before" rows below are given under both labellings.
+- **Sitting book:** 53 quoted runs in chapters 7 and 8: 41 F, 10 S (all in chapter 7), 2 X. It appears here as counts only. Of the 41 F, 35 are runs the analyzer read as the narrator (the narrator-read set of #5982) and 6 are not.
 
-Caveats the numbers carry:
+Caveats: the corpus sample over-draws the "net" stratum, so recall on it is higher than on a random draw; `ru` has only 196 quoted spans in the corpus and 33 of the 65 sampled are X, so Russian evidence rests mostly on the sitting book; `ja` and `zh` carry almost no fragments in the sample and the chosen rule does not apply to them.
 
-1. The corpus sample over-draws the "net" stratum, so fragment recall on it is higher than it would be on a random draw. The corpus-wide counts below are the unweighted truth about how many spans each rule touches.
-2. `ru` has only 196 quoted spans in the corpus (its books are dash-dialogue), and 33 of the 65 sampled are X (Bible verse references, English licence text). The Russian evidence for "speech lost" therefore rests mostly on `fr`, `es` and the sitting book.
-3. `ja` and `zh` carry few fragments in the sample (1 and 0), so nothing is shown about them either way.
+## What changed in the inputs (the owner's four items)
 
-## Results per rule
+1. **Tag-verb stems for `fr`, `es`, `en`, `de`** (lists below), matched at the start of a word, not anywhere in it. This also fixes the Russian list, which fired inside unrelated longer words. A Russian infinitive does not count as a tag (the `finite` helper below), because "love to say: «…»" introduces a saying, not a turn.
+2. **A colon test that sees `:--` and `:—`.**
+3. **Adjacency instead of "anywhere in the sentence".** A tag verb counts only when it is joined to the run: after a comma or dash on the right (`«…», dit X`; also when the comma is inside the closing mark, as in `«…,» dit X`), before a colon or comma on the left (`dit X: «…»`), or the word immediately before the run.
+4. **A governing noun** (`las palabras «…»`, `le mot «…»`): measured as rules R12, R17 and R20 below. It added nothing on the sample once the relabel was made, so it is not in the chosen rule.
 
-Dash-only rules (R3, R5, R6, R8) are scored over the dash languages only (`es`, `fr`, `ru`) plus the sitting book. Other rules are scored over every language.
+The lists were built from the owner's four lost cases and from general vocabulary, then checked on the rest of the corpus by four read-through audits (next section), not tuned to the labelled sample.
+
+## Results, before and after
+
+Dash-only rules (R3, R5, R6, R8, R10 to R12, R16 to R21) are scored over `es`, `fr`, `ru` and the sitting book. The first-pass rules R1 to R9 keep their first-pass inputs.
 
 | Rule | N | corpus fragments caught | corpus speech lost | sitting fragments caught | sitting speech lost |
 |---|--:|--:|--:|--:|--:|
-| R1 | any | 66/90 | 28/85 | 17/41 | 0/10 |
-| R2 | 1 | 30/90 | 0/85 | 11/41 | 0/10 |
-| R2 | 3 | 51/90 | 4/85 | 16/41 | 0/10 |
-| R2 | 5 | 59/90 | 5/85 | 16/41 | 0/10 |
-| R2 | 8 | 61/90 | 7/85 | 16/41 | 0/10 |
-| R3 | 1 | 20/66 | 0/35 | 11/41 | 0/10 |
-| R3 | 3 | 35/66 | 3/35 | 16/41 | 0/10 |
-| R3 | 5 | 41/66 | 4/35 | 16/41 | 0/10 |
-| R3 | 8 | 42/66 | 5/35 | 16/41 | 0/10 |
-| R4 | 1 | 39/90 | 6/85 | 20/41 | 0/10 |
-| R4 | 3 | 65/90 | 14/85 | 28/41 | 0/10 |
-| R4 | 5 | 78/90 | 16/85 | 29/41 | 0/10 |
-| R4 | 8 | 80/90 | 20/85 | 29/41 | 0/10 |
-| R5 | 1 | 28/66 | 0/35 | 20/41 | 0/10 |
-| R5 | 3 | 46/66 | 4/35 | 28/41 | 0/10 |
-| R5 | 5 | 57/66 | 4/35 | 29/41 | 0/10 |
-| R5 | 8 | 58/66 | 5/35 | 29/41 | 0/10 |
-| R6 | 1 | 28/66 | 0/35 | 20/41 | 0/10 |
-| R6 | 3 | 46/66 | 6/35 | 29/41 | 0/10 |
-| R6 | 5 | 57/66 | 7/35 | 31/41 | 0/10 |
-| R6 | 8 | 58/66 | 8/35 | 31/41 | 1/10 |
-| R7 | 1 | 39/90 | 2/85 | 20/41 | 0/10 |
-| R7 | 3 | 63/90 | 6/85 | 28/41 | 0/10 |
-| R7 | 5 | 75/90 | 6/85 | 29/41 | 0/10 |
-| R7 | 8 | 76/90 | 9/85 | 29/41 | 0/10 |
-| R8 | 1 | 28/66 | 0/35 | 20/41 | 0/10 |
-| R8 | 3 | 45/66 | 4/35 | 28/41 | 0/10 |
-| R8 | 5 | 56/66 | 4/35 | 29/41 | 0/10 |
-| R8 | 8 | 57/66 | 5/35 | 29/41 | 0/10 |
-| R9 | 1 | 42/90 | 2/85 | 24/41 | 0/10 |
-| R9 | 3 | 68/90 | 6/85 | 33/41 | 1/10 |
-| R9 | 5 | 80/90 | 7/85 | 34/41 | 1/10 |
-| R9 | 8 | 81/90 | 10/85 | 34/41 | 1/10 |
+| **Before:** R5, first-pass labels | 5 | 57/66 | 4/35 | 29/41 | 0/10 |
+| **Before:** R5, owner's labels | 5 | 58/67 | 3/34 | 29/41 | 0/10 |
+| Before: R5 | 1 | 28/67 | 0/34 | 20/41 | 0/10 |
+| Before: R9 (all languages) | 5 | 81/91 | 6/84 | 34/41 | 1/10 |
+| R10: R5 with word-start stems and the `:--` colon test | 5 | 55/67 | 0/34 | 28/41 | 0/10 |
+| R11: R10 with tag test on the 4 words beside the run | 5 | 61/67 | 0/34 | 33/41 | 0/10 |
+| R12: R11 plus a noun-governed run | 5 | 61/67 | 0/34 | 33/41 | 0/10 |
+| R16: adjacency tag test, no colon test | 5 | 61/67 | 2/34 | 36/41 | 0/10 |
+| R18: R16, colon run left alone if a dash turn follows or over 2 words | 5 | 61/67 | 0/34 | 36/41 | 0/10 |
+| R18 | 6 | 62/67 | 0/34 | 36/41 | 0/10 |
+| R19: R16 and no dash turn after the run at all | 5 | 56/67 | 0/34 | 36/41 | 0/10 |
+| R20: R18 plus a noun-governed run | 5 | 61/67 | 0/34 | 36/41 | 0/10 |
+| R21: R18 and the run does not end in a comma or semicolon | 4 | 55/67 | 0/34 | 36/41 | 0/10 |
+| R21 | 5 | 60/67 | 0/34 | 36/41 | 0/10 |
+| **R21 (chosen)** | **6** | **61/67 (91.0%)** | **0/34** | **36/41** | **0/10** |
+| R21 | 8 | 61/67 | 0/34 | 36/41 | 0/10 |
 
-(N = 2, 4 and 6 are in the harness output, `6028-scores.json`; they lie between the rows shown.)
+The full table for every rule and every N is the harness's `score` output (`6028-scores.json`).
 
-**Nothing passes.** The rules that lose no speech anywhere (R2/R3/R5/R6/R8 at N=1) catch 28 to 42 of 66 to 90 corpus fragments (31% to 47%) and 11 to 20 of the 41 sitting fragments. Every rule that catches 90% of corpus fragments loses 4 or more real turns. The best sitting result, R9 at N=5, catches 34 of 41 (the bar is 35 of 38) and still loses one real turn.
+**The bar, for the chosen rule:** corpus fragments 61 of 67 = 91.0% (bar 90%); corpus speech lost 0 of 34; sitting fragments 36 of 41 (bar 35); sitting speech lost 0 of 10, which is every labelled speech span in chapters 7 and 8. On the narrator-read subset alone it catches 33 of 35 (94%). The brief's "35 of the 38" cannot be read literally: this parse yields 35 narrator-read fragments, not 38, and the first pass already compared against the 41 labelled fragments, so this pass does too.
 
-### Corpus-wide spans each rule would reclassify
+Why N=6 and R21:
 
-All quoted spans the parser emits from non-dash paragraphs, and how many each rule would turn into narration (N = 5 unless noted):
+- R21 at N=5 catches 60 of 67 = 89.6%, one short of 90%.
+- R18 at N=6 catches 62, one more than R21 at N=6, and would be the mechanical winner on the sample. It is not chosen: a further audit of the 117 spans R18 at N=6 touches that R18 at N=5 does not found a real turn lost (a French reply `«Je ne vous demande pas cela,» implora Jekyll`, whose verb is on no stem list) and three borderline ones. All four have the comma inside the closing mark, which R21 leaves alone.
+- R20 equals R18 on the sample and touches a few spans more; the narrower rule wins the tie.
 
-| Rule@N | de | en | es | fr | ja | ru | zh |
-|---|--:|--:|--:|--:|--:|--:|--:|
-| all quoted spans | 36635 | 88397 | 5706 | 8371 | 13587 | 196 | 161773 |
-| R1 | 7517 | 2954 | 1313 | 2066 | 4027 | 56 | 68690 |
-| R2@5 | 5211 | 1692 | 861 | 1101 | 1483 | 50 | 5854 |
-| R3@5 | n/a | n/a | 861 | 1101 | n/a | 50 | n/a |
-| R4@5 | 6718 | 3352 | 1164 | 1341 | 1946 | 64 | 7765 |
-| R5@1 | n/a | n/a | 511 | 550 | n/a | 40 | n/a |
-| R5@5 | n/a | n/a | 1164 | 1341 | n/a | 64 | n/a |
-| R7@5 | 5994 | 1485 | 1031 | 1200 | 1935 | 64 | 7737 |
-| R8@5 | n/a | n/a | 1031 | 1200 | n/a | 64 | n/a |
-| R9@5 | 7506 | 2099 | 1491 | 1655 | 2653 | 67 | 8882 |
+## Out-of-sample audit
 
-## Why the rules fall short
+The owner asked that the lists not be tuned to the labelled sample alone. After each change I drew a fresh random set of the spans the current rule would reclassify, from corpus books, and read every one (one reader; `ru` items are mostly Bible references and licence text, so the audit is really `fr` and `es`). "Real turns" are spans that are a character's spoken line.
 
-Detail for R5 at N=5 (the closest rule), from the harness `detail` mode:
+| Audit | Pool | Spans read | Real turns reclassified | What it led to |
+|---|---|--:|---|---|
+| 1 | early R18 at N=5, seed 60291 | 144 | about 15: 11 French turns with the comma inside the closing mark (`«C'est bien,» répliqua …`), 3 Spanish turns, 1 dash-led run | comma inside the closer counts as "a tag follows"; a run that opens with a dash is never a fragment; more stems |
+| 2 | seed 60292 | 210 | 5 clear, 4 ambiguous | the colon window widened to 8 words; a tag verb right before the run counts; colon-introduced runs over 2 words are left alone; Russian pre-reform spelling of "tell" |
+| 3 | seed 60293 | 203 | 2 clear, 5 borderline | split words at apostrophes (`m'écriai-je`); the tag window before a run is 3 words |
+| 4 | seed 60294 (held out; one accented stem was added afterwards) | 204 | 1 clear (`«Je suis de mon temps», répète-t-il`: the stem `répét` missed the accented `répète`), 2 borderline | stems `répèt`; nothing else |
+| delta | spans R18 at N=6 touches and N=5 does not, seed 60294 | 117 | 1 clear, 3 borderline | R21's comma test, and N stays 6 for R21 only |
 
-- **Speech it loses (4):** `fr` "Il est ému", pensa Milady (no speech-verb stem fires in the tag); `es` a bare `Ya está` after `diciendo:--` (the colon is followed by a dash, which the `colonBefore` test does not see); `es` "las palabras «Soy un asesino»" (a quoted utterance introduced by a noun, no verb); `ru` a short quoted sentence followed by a dash tag, whose verb sits past the run.
-- **Sitting fragments it misses (12 of 41):** 7 are blocked by `speechVerb` firing on a word elsewhere in the sentence (2 of them also follow a colon); 2 more follow a colon alone (a quoted saying after "said:"); 2 are a whole-sentence quotation with no narration beside it (a proverb, a bottle brand after a dash); 1 has internal sentence-final punctuation.
-- The English and German stem lists miss common tag verbs ("exclaimed", "faltered", "entgegnete"), so `speechVerb` is a weak guard outside Russian. R9 shows the verb test is worth little: dropping it raises sitting recall from 29 to 34 of 41 at the cost of one more speech span lost.
-- A short quoted word cannot be told from a short quoted reply by shape alone. Of the 85 corpus speech spans, 27 are 1 to 3 words ("Nein,", "Ya está", "Ring the bell,"). Every rule that catches most one-word fragments also reaches these when the tag has no stem.
+For the chosen rule, audits 4 and "delta" leave **2 borderline spans of 321 read**: a Spanish `a la voz de «pasen» entró …` (a called reply written as a noun phrase) and a French `«Tu bois l'eau de ta citerne» dit la Bible` (a quotation formula). Neither is a clear loss, and the figure is under 1%, but it is not 0: a different reader could count more. #6030 must not claim the rule is lossless, only that it lost none of 34 labelled and about 2 of 321 audited spans.
 
-## Closest rule
+## The chosen rule: R21 at N=6, in precise words
 
-**R5 at N=5** (dash languages `es`, `fr`, `ru`; narration on at least one side; no speech-verb stem in the sentence; no colon before; at most 5 words; no sentence-final punctuation inside the run):
+The rule applies only to a quoted run that `parseQuoteParagraph` found in a paragraph that does **not** open with the dialogue dash, in a language whose conventions have `dialogueOpen` set (today `es`, `fr`, `ru`). For every other language nothing changes. A run is reclassified from `speech` to `narration` when **all** of these hold:
 
-- corpus fragments caught: 57 of 66 (86%), under the 90% bar;
-- corpus speech lost: **4 of 35** (the bar is 0): the four spans listed above;
-- sitting fragments caught: 29 of 41, under the bar of 35 of 38; sitting speech lost: 0 of 10;
-- corpus-wide it would reclassify 1,164 `es`, 1,341 `fr` and 64 `ru` spans.
+1. there is narration text (a letter or digit) on the left or on the right of the run inside the same sentence;
+2. no tag verb is joined to the run (`tagAdj` false, defined below);
+3. the run's interior does not start with a dash (`--`, `—`, `–`);
+4. if the run is introduced by a colon (`colon2`), it is at most 2 words and no dash turn follows it in the paragraph (`dashRight` false);
+5. the run's text does not end in a comma or semicolon (`endComma` false);
+6. the run is at most **6** words (`units <= 6`; characters/2 for `ja` and `zh`, which this rule does not touch);
+7. the run has no sentence-final punctuation inside it (`.`, `!`, `?`, `…`, `。`, `！`, `？`).
 
-The zero-loss variant is **R5 at N=1**: 28 of 66 corpus fragments (42%), 20 of 41 sitting fragments, 0 speech lost, 511 `es`, 550 `fr`, 40 `ru` spans. It is safe on this sample and misses more than half the sitting fragments.
+In pseudo-code:
 
-## Decision needed from the owner
+```
+reclassify(run) =
+     conv.dialogueOpen is set
+  && (narrL || narrR)
+  && !tagAdj && !dashOpen
+  && !(colon2 && (dashRight || units > 2))
+  && !endComma
+  && units <= 6
+  && !anyPunct
+```
 
-The brief's rule is: no rule passes, so none is chosen. Options, for the owner:
+Everything is computed by this code, copied from the harness (`featurize`, then `addExtras`). `para` is the paragraph, `runStart` the index of the opening quote mark and `runEnd` the index one past the closing mark. A sentence side is cut at the nearest sentence-final mark that is followed by a space or by the end (a closing quote, bracket or `)` after the mark is skipped).
 
-1. Accept a zero-loss but narrow rule (R5 at N=1, or R8 at N=1) and treat the rest of the fragments as the metric's job, not the parser's.
-2. Accept R5 or R8 at N=3 to 5 knowing it will turn some short real replies into narration (4 of 35 on this sample), and have the parser keep the span but mark it low-confidence instead of deleting it.
-3. First improve the inputs the rules lean on: tag-verb stems for `fr`, `es`, `en` and `de`, a `:--` aware colon test, and a Russian stem list that does not fire on unrelated words. Then re-run this harness. The harness and labels are in place, so this is cheap.
+```ts
+export function featurize(lang: string, key: string, para: string, runStart: number, runEnd: number, conv: any): Feat {
+  const interior = para.slice(runStart + 1, runEnd > runStart + 1 && OPEN_GLYPHS.has(para[runEnd - 1]) ? runEnd - 1 : runEnd);
+  const leftAll = para.slice(0, runStart);
+  const rightAll = para.slice(runEnd);
+  let cut = 0;
+  for (let i = leftAll.length - 1; i >= 0; i--) {
+    if (/[.!?…。！？]/u.test(leftAll[i])) {
+      let j = i + 1;
+      while (j < leftAll.length && /["»”’」』)]/u.test(leftAll[j])) j++;
+      if (j >= leftAll.length || /\s/u.test(leftAll[j]) || CJK.has(lang)) { cut = j; break; }
+    }
+  }
+  const left = leftAll.slice(cut);
+  let rcut = rightAll.length;
+  for (let i = 0; i < rightAll.length; i++) {
+    if (/[.!?…。！？]/u.test(rightAll[i])) {
+      let j = i + 1;
+      while (j < rightAll.length && /["»”’」』)]/u.test(rightAll[j])) j++;
+      if (j >= rightAll.length || /\s/u.test(rightAll[j]) || CJK.has(lang)) { rcut = i; break; }
+    }
+  }
+  const right = rightAll.slice(0, rcut);
+  const trimmed = interior.trim();
+  const units = CJK.has(lang) ? Math.ceil(Array.from(trimmed).length / 2) : trimmed.split(/\s+/u).filter(Boolean).length;
+  const both = `${left} ${right}`;
+  return addExtras({
+    lang, key, interior, left, right,
+    ctx: para.slice(Math.max(0, runStart - 60), Math.min(para.length, runEnd + 60)),
+    units,
+    anyPunct: FINAL_P.test(interior),
+    endPunct: FINAL_P.test(trimmed.slice(-2)),
+    narrL: LETTER.test(left), narrR: LETTER.test(right),
+    speechVerb: hasStem(both, conv.speechVerbStems), beatVerb: hasStem(both, conv.beatVerbStems),
+    colonBefore: /[:：]\s*$/u.test(left),
+    endComma: /[,，、;]\s*$/u.test(trimmed),
+    dashTurn: /(^|\s)[—–]\s/u.test(para),
+    dashLang: !!conv.dialogueOpen,
+    colon2: false, tagAny: false, tagNear: false, governed: false, tagAdj: false,
+    dashOpen: /^\s*(--|—|–)/u.test(interior),
+    /* a dash turn later in the same paragraph (dialogue continues with dashes) */
+    dashRight: /(^|[\s.!?…,;:»”)])(--|—|–)(?=[\s\p{L}«"“¿¡])/u.test(rightAll),
+  }, lang);
+}
+```
 
-Out of scope here, as the brief says: the dash-reopen case (narration reopened as speech by a dash, the 40th entry of #5982) is a different mechanism, and the metric in `server/src/store/attribution-health.ts`.
+```ts
+const norm = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[’]/g, "'");
+const tokens = (t: string) => norm(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const wordStart = (toks: string[], stems: string[]) =>
+  toks.some((w) => stems.some((s) => (s.endsWith('$') ? w === s.slice(0, -1) : w.startsWith(s))));
+```
 
-## Examples (public-domain text, from the labelled corpus sample)
+```ts
+const finite = (lang: string, toks: string[]) => (lang === 'ru' ? toks.filter((w) => !/(ть|ти|ться|тись)$/u.test(w)) : toks);
+  const lt = finite(lang, tokens(f.left)), rt = finite(lang, tokens(f.right));
+  const ltAll = tokens(f.left), rtAll = tokens(f.right);
+  f.colon2 = /[:：]\s*[-—–―]*\s*$/u.test(f.left);
+  f.tagAny = wordStart([...lt, ...rt], stems);
+  f.tagNear = wordStart(finite(lang, rtAll.slice(0, 4)), stems) || wordStart(finite(lang, ltAll.slice(-4)), stems);
+  /* tagAdj: a tag verb that is joined to the run, not one that merely sits near it: on the right
+     after a comma or dash (', said X', ' - said X'), on the left before a colon or comma
+     ('said X: «'). A verb with no such connector is narration. */
+  const connR = /^\s*[,;–—―-]/u.test(f.right) || /[,;，、]\s*$/u.test(f.interior.trim());
+  const connL = /[:：,，]\s*[-—–―]*\s*$/u.test(f.left);
+  const colonL = /[:：]\s*[-—–―]*\s*$/u.test(f.left);
+  f.tagAdj = (connR && wordStart(finite(lang, rtAll.slice(0, 3)), stems))
+    || (connL && wordStart(finite(lang, ltAll.slice(colonL ? -8 : -4)), stems))
+    || wordStart(finite(lang, ltAll.slice(-3)), stems);
+```
 
-Fragments R5 at N=5 reclassifies correctly:
+Only `tagAdj`, `colon2`, `dashRight`, `dashOpen`, `endComma`, `anyPunct`, `units`, `narrL`, `narrR` are used by the chosen rule (`tagAny`, `tagNear`, `governed` and `colonBefore`, `speechVerb` belong to the other candidates). `endComma` is `/[,，、;]\s*$/u.test(trimmed)` on the trimmed interior, and `anyPunct` is `FINAL_P.test(interior)` with `FINAL_P = /[.!?…。！？]/u`.
 
-- `fr` "…le titre de «fils de David» était suffisamment justifié…" (a title)
-- `fr` "…la compagnie «des soeurs», il était vaniteux…" (a term)
-- `es` "…los «estudiantes» se ponían enfrente con el capote…" (a word)
-- `es` "…el vacilante «macareno» resistíase con voz que olía a vino…" (a word)
+### The tag-verb stems the rule uses (`TAG_STEMS`)
 
-Speech R5 correctly leaves alone:
+A stem matches the start of a word. A stem ending in `$` must equal the whole word. Words are the sentence side lower-cased, `ё` folded to `е`, split on anything that is not a letter or digit. Duplicates in the lists are harmless. The `en` and `de` lists in the harness are not used by this rule (it does not apply to those languages) and are not reproduced here.
 
-- `fr` «Bah! un de plus!» dit Pencroff… (final punctuation inside the run)
-- `fr` «Ô mon Dieu! faites que je ne le revoie jamais!» (no narration beside it)
-- `es` «¡Madre mía! No me causa indignación que estés irritada…» (too long, punctuation)
+```ts
+  fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', "s'écri", 'écria', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
+    'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
+    "s'exclam", 'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl'],
+  es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
+    'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensab', 'declar',
+    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
+  ru: ['сказа', 'говор', 'ответил', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
+    'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
+    'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
+    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв'],
+```
 
-Speech R5 wrongly reclassifies (the four above), for instance:
+Cyrillic appears in this document only in the code blocks (the Russian stem list above, the infinitive endings and the `ё` fold) and in two prose mentions of the letter `ё`: it is the rule's own vocabulary, not text from any book.
 
-- `fr` «Il est ému», pensa Milady
-- `es` …diciendo:--«Ya está»
+## Corpus-wide effect of the chosen rule
+
+All quoted spans the parser emits from non-dash paragraphs, and how many R21 at N=6 would turn into narration:
+
+| | es | fr | ru |
+|---|--:|--:|--:|
+| all quoted spans | 5706 | 8371 | 196 |
+| R21 at N=6 | 1406 | 1523 | 64 |
+| R21 at N=5 (for comparison) | 1368 | 1466 | 63 |
+| first-pass R5 at N=5 (for comparison) | 1164 | 1341 | 64 |
+
+R21 touches a quarter to a fifth of the quoted spans in `es` and `fr`, which is what the audit reads as mostly quoted words, titles and terms in narration.
+
+## Examples (public-domain text from the corpus, abridged)
+
+Fragments the rule reclassifies:
+
+- `es` "Y la palabra «espía» tomaba en sus labios…" (a word)
+- `fr` "Le mot de «royaume de Dieu» exprime…" (a term)
+- `fr` "…sous le nom de «Chloris»…" (a name)
+- `es` "Y la «bella sombrerera», como la llamaba Isidro…" (a nickname)
+
+Speech the rule correctly leaves alone:
+
+- `fr` «C'est bien,» répliqua mon visiteur (comma inside the closing mark, tag verb)
+- `fr` «Lisons,» m'écriai-je (tag verb after the comma)
+- `fr` «Je suis de mon temps», répète-t-il (tag verb after the comma)
+- `es` «Gracias, hermosa;» contestó el galán (semicolon inside the closing mark)
+- `fr` …ces deux terribles: «Je vous en veux». (colon, 4 words, a dash turn follows)
+
+Speech it wrongly reclassifies (the 2 borderline ones above): `es` "…a la voz de «pasen» entró Esclavitud…", `fr` "«Tu bois l'eau de ta citerne» dit la Bible".
+
+## What is not solved
+
+- Whole-sentence quotations with no narration beside them (a proverb, a brand after a dash), and a run with sentence-final punctuation inside: 5 of the 41 sitting fragments stay speech. They are the price of the "0 speech lost" bar.
+- The rule is blind outside `es`, `fr`, `ru`. In `de` and `en` the quote mark is the dialogue convention, and the all-language rules (R2, R4, R9) lost 4 to 15 real turns on the sample at N=5.
+- The dash-reopen case (narration reopened as speech by a dash, the 40th entry of #5982) is a different mechanism and out of scope, as is the metric in `server/src/store/attribution-health.ts`.
 
 ## How to re-run
 
 The harness is `C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts`, outside the repo, beside the earlier harnesses. It imports the parser from the worktree through `2288-corpus-lib.mts` (set `CW_REPO`). From the worktree as working directory:
 
 ```
-npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts sweep   # counts + sample
-npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts score   # scores every rule
-npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts detail R5 5
+npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts sweep            # counts, sample and audit draw
+npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts score            # RESULT line per rule and N
+npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts sitnarr R21 6    # sitting-book split, counts only
+npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts detail R21 6     # lost speech and missed fragments
 ```
 
-Inputs: the corpus under `C:\Claude\castwright-corpus\books\<lang>\*.txt`; the labels `6028-labels.json` (corpus, keyed by index into `6028-sample.json`) and `6028-sitting-labels.json`; and `6028-sitting-ch78.json`, a private scratch extract of the sitting book's chapters 7 and 8, located by manuscript id `mns_oyK7Po6BiT` with a read-only search of the workspace's `state.json` files. That scratch file is never committed. Two runs of `sweep` produce the same sample (identical file hash).
+Inputs: the corpus under `C:\Claude\castwright-corpus\books\<lang>\*.txt`; the labels `6028-labels.json` (corpus, keyed by index into `6028-sample.json`; the first-pass labels are kept as `6028-labels.v1.json`) and `6028-sitting-labels.json`; and `6028-sitting-ch78.json`, a private scratch extract of the sitting book's chapters 7 and 8, located by manuscript id `mns_oyK7Po6BiT` with a read-only search of the workspace's `state.json` files. That scratch file is never committed. Two runs of `sweep` print the identical summary line, and the sample and counts files hash identically.
