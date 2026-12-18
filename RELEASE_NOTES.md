@@ -2,7 +2,7 @@
 
 **What's new in 1.18.0**
 
-- **PDF books now split into the right chapters.** Some were read as one or two long chapters.
+- **PDF chapters that open with a plain number now split.** If each chapter starts with just a number on its own line, like 7, your PDF no longer comes through as one or two long chapters.
 - **Your book's cover now shows up before analysis.** Found online, pulled from your EPUB, or designed for you, and yours to change before you start. A changed cover now reaches your phone too.
 - **The export window's Cancel button no longer turns into "Build download" under your cursor.** While a book is exporting, the main button stays where it is, greyed out and reading "Exporting…", and Cancel sits beside it in a spot the window holds for it from the moment it opens. When the export finishes, Cancel disappears and its spot stays empty, so a late click or a double tap can't land on the wrong button and start or stop an export by accident. On a phone the buttons now sit on their own row under the note, and on a short phone the window scrolls, with the export's progress and the buttons always in view. The Format pills (Captions included) now wrap instead of running off the side of a narrow screen. (#5971)
 
