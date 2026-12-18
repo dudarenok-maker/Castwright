@@ -238,3 +238,44 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
     expect(out.split('\n').filter((l) => /^Chapter \d$/.test(l))).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
   });
 });
+
+/* The predecessor search must not re-scan the text between numerals. The bound is far above
+   a linear pass (milliseconds) and far below the quadratic one (tens of seconds). */
+describe('normalizePdfText on books with many numbered sections (#6046)', () => {
+  const BOUND_MS = 3000;
+  const prose = (n: number) => para('Filler', n);
+  const timed = (text: string) => {
+    const start = performance.now();
+    const out = normalizePdfText(text);
+    return { out, ms: performance.now() - start };
+  };
+
+  it('reads 60 bare-numeral chapters with 4 numbered scenes each quickly', () => {
+    const parts: string[] = [];
+    for (let c = 1; c <= 60; c++) {
+      parts.push(String(c), prose(30));
+      for (let s = 1; s <= 4; s++) parts.push(String(s), prose(30));
+    }
+    const { ms } = timed(parts.join('\n\n'));
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it('reads 100 recipes with 6 numbered steps each quickly', () => {
+    const parts: string[] = [];
+    for (let r = 1; r <= 100; r++) {
+      parts.push(`Recipe ${r}`);
+      for (let s = 1; s <= 6; s++) parts.push(String(s), `Step ${s} of the recipe.`);
+    }
+    const text = parts.join('\n\n');
+    const { out, ms } = timed(text);
+    expect(out).toBe(text);
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it('reads one numeral 1 followed by 1500 numerals 2 quickly', () => {
+    const parts = ['1', prose(30)];
+    for (let i = 0; i < 1500; i++) parts.push('2', prose(30));
+    const { ms } = timed(parts.join('\n\n'));
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+});

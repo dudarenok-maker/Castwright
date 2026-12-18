@@ -156,8 +156,21 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   const headOffset: number[] = [];
   const runLength: number[] = [];
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
-    const between = text.slice(p.offset, c.offset).replace(/\s+/g, ' ').trim();
-    return between.length - String(p.value).length >= MIN_BODY;
+    /* Walks the whitespace-collapsed text from p and stops once it has enough, so the cost
+       is about MIN_BODY characters however far apart the two numerals are. */
+    const need = MIN_BODY + String(p.value).length;
+    let length = 0;
+    let space = false;
+    for (let i = p.offset; i < c.offset; i++) {
+      if (/\s/.test(text[i])) {
+        space = length > 0;
+        continue;
+      }
+      if (space) length++;
+      space = false;
+      if (++length >= need) return true;
+    }
+    return false;
   };
   const spacingOf = (p: number): number =>
     runLength[p] > 1 ? (candidates[p].offset - headOffset[p]) / (runLength[p] - 1) : Infinity;
