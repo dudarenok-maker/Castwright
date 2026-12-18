@@ -96,6 +96,15 @@ describe('ExportQueueRow — phone layout (#6016)', () => {
     expect(reason.classList.contains('truncate')).toBe(false);
   });
 
+  it('lets a row’s warning caption wrap while stacked and truncate once the grid applies', () => {
+    render(<ExportQueueRow item={item({ status: 'done', warning: 'Chapter 3 was skipped.' })} />);
+    const warning = screen.getByText('Chapter 3 was skipped.');
+    expect(warning.classList.contains('whitespace-normal')).toBe(true);
+    expect(warning.classList.contains('break-words')).toBe(true);
+    expect(warning.classList.contains(`${WIDE}truncate`)).toBe(true);
+    expect(warning.classList.contains('truncate')).toBe(false);
+  });
+
   const TOUCH = ['min-h-[44px]', 'min-w-[44px]', 'fine-pointer:min-h-0', 'fine-pointer:min-w-0'];
   const expectTouchTargets = (buttons: HTMLElement[]) => {
     expect(buttons.length).toBeGreaterThan(0);
