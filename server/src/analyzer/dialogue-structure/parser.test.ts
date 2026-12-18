@@ -1741,6 +1741,16 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
     it('the language\'s own speech/beat verb stems join the list (es `sonrió`)', () => {
       expect(speech('«Gracias» sonrió Pedro a todos.', 'es')).toEqual(['Gracias']);
     });
+    it('a bracketed numeric footnote marker after the closer does not hide the tag verb', () => {
+      expect(
+        speech('"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón.', 'es'),
+      ).toEqual(['Pape satán, pape satán aleppe']);
+      expect(speech('«Gracias»[12] dijo Pedro a todos.', 'es')).toEqual(['Gracias']);
+      expect(speech('«Viens»[3], lui dit Paul.', 'fr')).toEqual(['Viens']);
+    });
+    it('guard: a footnote marker followed by a non-tag word is still an embedded fragment', () => {
+      expect(speech('Le mot «tva»[8] le premier revient souvent.', 'fr')).toEqual([]);
+    });
     it('guard: a clitic followed by a non-tag word is still an embedded fragment', () => {
       expect(speech('Le mot «tva» le premier revient souvent.', 'fr')).toEqual([]);
     });

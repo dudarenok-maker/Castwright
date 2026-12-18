@@ -273,6 +273,7 @@ The re-run command is under "How to re-run".
 The review of PR #6062 found genuine turns the tag-verb test still dropped: a clitic or reflexive pronoun before the verb (`«Viens» lui dit Paul`, `«Pourquoi pas» se demanda Paul`, es `«Vámonos ya» le dijo Pedro`), a verb on no list (fr `sourit-il`, `lut-il`, es `pensé`, ru `улыбнулся` after `», —`), the dead stems `s'écri` and `s'exclam` (the tokenizer splits on the apostrophe, so no token ever contained one: `s’écrièrent` never matched), and a tag verb more than 3 words before the run. The fixes, all in `isEmbeddedNarrationQuote`:
 
 - clitic and reflexive pronouns after the closer are skipped before the first-word test (fr `me te se lui leur nous vous le la les`, `m' t' s' l'`; es `me te se le les lo la los las nos os`);
+- a bracketed numeric footnote marker straight after the closer is skipped too (`"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón`, `[12]`; numeric brackets only), so the verb behind it is still the first word; re-measured after this change: corpus 61/67 fragments caught, 0/34 speech lost, sitting 35/41 and 0/10, unchanged;
 - any fr inversion `<verb>(-t)-il/elle/on/ils/elles` straight after the closer is a tag, whatever the verb (`fait`/`font` no longer need a special case);
 - ru `», —` followed by a word is a tag (the author's-words construction);
 - the language's own `speechVerbStems` and `beatVerbStems` are joined to the rule's list;

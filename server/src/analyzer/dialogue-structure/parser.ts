@@ -856,14 +856,16 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   if (lang === 'ru' && /^\s*,\s*[—–―-]\s*\p{L}/u.test(right)) return false;
 
   /* #6028/#6060 postposed tag: the first word right after the closing mark (a
-     comma or dash optional, clitic/reflexive pronouns skipped) is a tag verb:
+     comma or dash optional, a `[n]` footnote marker and clitic/reflexive
+     pronouns skipped) is a tag verb:
      «…» dit-il, «…» lui dit Paul, «…» se demanda Paul, «…» pensa X, «…» dijo
      Pedro. fr and es only. A fr inversion (`<verb>-il/-elle/-ils/-elles/-on`,
      `-t-il`) is a tag whatever the verb (incise inversion is a tag by grammar), so
      `fait`/`font` need no stem (`fait` as a stem would also match "il fait «…»"). */
   const clitics = EMBEDDED_QUOTE_CLITICS[lang];
   if (clitics) {
-    let after = right.replace(/^[\s,;–—―-]+/u, '');
+    // A bracketed numeric footnote marker (`"…"[8] comenzó`) sits between the closer and the verb.
+    let after = right.replace(/^[\s,;–—―-]*(?:\[\d{1,3}\][\s,;–—―-]*)?/u, '');
     for (let m = clitics.exec(after); m; m = clitics.exec(after)) after = after.slice(m[0].length);
     const first = embeddedQuoteTokens(after)[0];
     const inverted = lang === 'fr' && /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after);
