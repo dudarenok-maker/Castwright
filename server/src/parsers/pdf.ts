@@ -135,31 +135,63 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     candidates.push({ index: i, value: Number(m[1]), offset: offsets[i] });
   }
 
+  /* Every candidate keeps one predecessor: the nearest earlier numeral one lower with
+     MIN_BODY of text between them, preferring one at least MIN_MEDIAN_GAP back (a
+     chapter opener, not a section numeral inside the chapter). A lone 1 starts a chain
+     but displaces nothing: a stray 1 inside a chapter leaves the run it interrupts open. */
+  const pred = new Map<number, number>();
+  const hasSuccessor = new Set<number>();
+  const byValue = new Map<number, number[]>();
+  candidates.forEach((c, k) => {
+    if (c.value === 1) {
+      pred.set(k, -1);
+    } else {
+      let near = -1;
+      let far = -1;
+      for (const p of byValue.get(c.value - 1) ?? []) {
+        if (!pred.has(p)) continue;
+        const last = candidates[p];
+        const between = text.slice(last.offset, c.offset).replace(/\s+/g, ' ').trim();
+        if (between.length - String(last.value).length < MIN_BODY) continue;
+        near = p;
+        if (c.offset - last.offset >= MIN_MEDIAN_GAP) far = p;
+      }
+      const chosen = far >= 0 ? far : near;
+      if (chosen < 0) return;
+      pred.set(k, chosen);
+      hasSuccessor.add(chosen);
+    }
+    byValue.set(c.value, [...(byValue.get(c.value) ?? []), k]);
+  });
+
+  /* A chain is a path back from a numeral nothing builds on. Longest first; one whose
+     span overlaps an accepted run is dropped (numbered sections inside the chapters of
+     a longer run). A run that fails the page-number checks claims no span. */
+  const chains: NumeralLine[][] = [];
+  for (const k of pred.keys()) {
+    if (hasSuccessor.has(k)) continue;
+    const chain: NumeralLine[] = [];
+    for (let at = k; at >= 0; at = pred.get(at)!) chain.unshift(candidates[at]);
+    if (chain.length >= MIN_RUN) chains.push(chain);
+  }
+  chains.sort((a, b) => b.length - a.length || a[0].offset - b[0].offset);
+
   const rewrite = new Map<number, number>();
-  const flush = (chain: NumeralLine[]) => {
-    if (chain.length < MIN_RUN) return;
+  const spans: Array<[number, number]> = [];
+  for (const chain of chains) {
+    const start = chain[0].offset;
+    const end = chain[chain.length - 1].offset;
+    if (spans.some(([s, e]) => start <= e && end >= s)) continue;
     const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
-    if (looksLikePageNumbers(gaps)) return;
+    if (looksLikePageNumbers(gaps)) continue;
     if (pageStarts && pageStarts.length > 0) {
       const pages = chain.map((c) => pageOf(pageStarts, c.offset));
       const step = median(pages.slice(1).map((p, k) => p - pages[k]));
-      if (step >= 1 && step <= MAX_FOLIO_PAGE_STEP) return;
+      if (step >= 1 && step <= MAX_FOLIO_PAGE_STEP) continue;
     }
+    spans.push([start, end]);
     for (const c of chain) rewrite.set(c.index, c.value);
-  };
-  let chain: NumeralLine[] = [];
-  for (const c of candidates) {
-    if (c.value === 1) {
-      flush(chain);
-      chain = [c];
-      continue;
-    }
-    const last = chain[chain.length - 1];
-    if (!last || c.value !== last.value + 1) continue;
-    const between = text.slice(last.offset, c.offset).replace(/\s+/g, ' ').trim();
-    if (between.length - String(last.value).length >= MIN_BODY) chain.push(c);
   }
-  flush(chain);
 
   if (rewrite.size === 0) return text;
   return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');

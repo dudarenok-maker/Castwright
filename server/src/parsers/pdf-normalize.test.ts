@@ -81,6 +81,37 @@ describe('normalizePdfText (#6046)', () => {
   });
 });
 
+/* PR #6061 review: a lone `1` is not a restart unless the run it opens grows. A stray
+   numeral inside a chapter, or numbered sections inside every chapter, must not cut
+   the real opener run short or stand in for it. */
+describe('normalizePdfText with stray and sectioned numerals (#6046)', () => {
+  const chapterLines = (out: string) => out.split('\n').filter((l) => /^Chapter \d+$/.test(l));
+
+  it('keeps the opener run going past a stray lone 1 inside a chapter', () => {
+    const text = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+      .map((n) => {
+        const stray = n === 4 ? `\n\n1\nThe first rule of the house was simple enough.\n\n${para('Rule', 6)}` : '';
+        /* uneven chapter lengths, so the run is not mistaken for uniform page numbers */
+        return `${n}\n\n${para('Body', 12)}${stray}\n\n${para('More', 8 + 3 * n)}\n\n${para('Last', 12)}`;
+      })
+      .join('\n\n');
+    const out = normalizePdfText(text);
+    expect(chapterLines(out)).toEqual(Array.from({ length: 10 }, (_, i) => `Chapter ${i + 1}`));
+    expect(parseText(out, { format: 'plaintext', extractorVersion: 5 }).chapters).toHaveLength(10);
+  });
+
+  it('keeps the chapter openers, not the numbered sections inside them', () => {
+    const section = (n: number) => `${n}\n\n${para('Section', 10)}`;
+    const text = [1, 2, 3, 4, 5]
+      .map((n) => `${n}\n\n${para('Intro', 8)}\n\n${[1, 2, 3].map(section).join('\n\n')}`)
+      .join('\n\n');
+    const out = normalizePdfText(text);
+    expect(chapterLines(out)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5']);
+    const chapters = parseText(out, { format: 'plaintext', extractorVersion: 5 }).chapters;
+    expect(chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5']);
+  });
+});
+
 /* PR #6061 review: a folio drawn first on each page (a header page number) is a lone
    numeral after the page-boundary blank line, on dense pages that clear the median-gap
    bar and, with short chapter-end pages, the uniformity bar. Only page geometry tells it
