@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IconAlertTri, IconChevD, IconClose, IconRefresh, IconWaveform } from '../lib/icons';
 import { Avatar, Pill } from '../components/primitives';
 import { CHAR_COLORS } from '../lib/colors';
@@ -112,6 +112,7 @@ export function DriftReportModal({
   onScopeChange,
   seriesAvailable,
 }: Props) {
+  const titleId = useId();
   /* When a per-character filter is active, prune each book's groups
      down to that character. Empty books drop out so the section
      header doesn't render an empty card. Memoised separately from
@@ -149,7 +150,12 @@ export function DriftReportModal({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-10 h-10 rounded-full bg-amber-50 grid place-items-center text-amber-700">
               <IconAlertTri className="w-5 h-5" />
@@ -158,7 +164,7 @@ export function DriftReportModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Voice drift detector
               </p>
-              <h3 className="text-base font-bold text-ink leading-tight">
+              <h3 id={titleId} className="text-base font-bold text-ink leading-tight">
                 {totalCount} chapter{totalCount === 1 ? '' : 's'} flagged
                 {bookCount > 1 && ` across ${bookCount} books`}
               </h3>

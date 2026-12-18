@@ -11,7 +11,7 @@
    visibility so the backdrop event handler doesn't intercept clicks when
    closed. */
 
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 
@@ -58,6 +58,7 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
+  const titleId = useId();
   if (!open) return null;
   const isInfo = !confirmLabel;
   const isDanger = variant === 'danger';
@@ -65,7 +66,12 @@ export function ConfirmDialog({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             {icon && (
               <span
@@ -80,7 +86,9 @@ export function ConfirmDialog({
                   {eyebrow}
                 </p>
               )}
-              <h3 className="text-base font-bold text-ink truncate">{title}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {title}
+              </h3>
             </div>
             <button
               onClick={onClose}

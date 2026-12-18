@@ -14,6 +14,21 @@ const chapter: Chapter = {
   characters: { narrator: 'done' },
 };
 
+describe('RegenerateModal — dialog semantics (#5997)', () => {
+  it('is a labelled modal dialog named by its chapter title', () => {
+    render(
+      <RegenerateModal
+        chapter={chapter}
+        defaultModelKey="qwen3-tts-0.6b"
+        onClose={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { name: /^CH 01/ });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+});
+
 describe('RegenerateModal — defaultScope', () => {
   /* Header-level "Regenerate" (post-generation) opens the modal pre-set to
      'forward' from chapter 1 so it acts as a whole-book regenerate. The

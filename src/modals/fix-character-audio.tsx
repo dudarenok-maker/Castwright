@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { IconRefresh, IconClose } from '../lib/icons';
 import { PrimaryButton, Checkbox } from '../components/primitives';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -38,6 +38,7 @@ export function FixCharacterAudioModal({
   onClose,
   preScoped,
 }: Props) {
+  const titleId = useId();
   const dispatch = useAppDispatch();
   const chapters = useAppSelector((s) => s.chapters.chapters);
   const modelKey = useAppSelector((s) => s.ui.ttsModelKey);
@@ -113,7 +114,12 @@ export function FixCharacterAudioModal({
         data-testid="fix-audio-backdrop"
       />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full bg-peach/15 grid place-items-center text-magenta">
               <IconRefresh className="w-4 h-4" />
@@ -122,7 +128,9 @@ export function FixCharacterAudioModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Fix audio
               </p>
-              <h3 className="text-base font-bold text-ink truncate">{characterName}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {characterName}
+              </h3>
             </div>
             <button
               onClick={onClose}

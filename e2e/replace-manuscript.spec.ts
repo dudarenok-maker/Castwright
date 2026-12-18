@@ -58,8 +58,7 @@ test.describe('replace manuscript (library card menu)', () => {
     /* After the file is set, the ConfirmDialog (confirmReplace=true) renders.
        The confirm button text is "Replace manuscript" (no trailing ellipsis).
        Use exact: true to distinguish it from the menu item still in the DOM.
-       The ConfirmDialog renders as a plain div (no role="dialog"), so we
-       scope by button name only — exact match is sufficient because the menu
+       Scope by button name only — exact match is sufficient because the menu
        is now closed. */
     await page.getByRole('button', { name: 'Replace manuscript', exact: true }).click();
 

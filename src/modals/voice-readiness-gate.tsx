@@ -9,6 +9,7 @@
    every speaking character needs a designed voice before that book can
    generate. */
 
+import { useId } from 'react';
 import { IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -35,6 +36,7 @@ export function VoiceReadinessGateModal() {
 }
 
 function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
+  const titleId = useId();
   const dispatch = useAppDispatch();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   const { guard: designGuard, modal: designGuardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
@@ -100,6 +102,9 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="voice-readiness-gate"
           className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
         >
@@ -108,7 +113,7 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Voice readiness
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 Some characters still need a voice
               </h3>
             </div>

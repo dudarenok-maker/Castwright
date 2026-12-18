@@ -34,7 +34,7 @@
    repeating. It dispatches `requestStartGeneration` directly, exactly like
    the non-Qwen branch of `startGenerationFlow` does for a plain book. */
 
-import { useState, useRef } from 'react';
+import { useId, useState, useRef } from 'react';
 import { IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -231,6 +231,7 @@ function CloneVerdictRow({
 }
 
 export function CloneReadinessGateModal() {
+  const titleId = useId();
   const dispatch = useAppDispatch();
   const gate = useAppSelector((s) => s.ui.cloneReadinessGate);
   const characters = useAppSelector((s) => s.cast.characters);
@@ -274,6 +275,9 @@ export function CloneReadinessGateModal() {
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="clone-readiness-gate"
           className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden max-h-[calc(100vh-3rem)] flex flex-col"
         >
@@ -282,7 +286,7 @@ export function CloneReadinessGateModal() {
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Voice readiness
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 Some cloned voices may not render
               </h3>
             </div>

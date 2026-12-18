@@ -22,7 +22,7 @@
    - Click-outside / Escape closes the modal — same behaviour as the
      confirm-dialog primitive. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IconClose, IconCopy, IconCheck, IconLink } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { MADE_WITH, DOMAIN } from '../lib/brand';
@@ -44,6 +44,7 @@ export interface ShareLinkModalProps {
 type CopyState = 'idle' | 'copied' | 'failed';
 
 export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkModalProps) {
+  const titleId = useId();
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const copyStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,6 +112,9 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="share-link-modal"
           className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
         >
@@ -122,7 +126,9 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Streaming link
               </p>
-              <h3 className="text-base font-bold text-ink truncate">Share this audiobook</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                Share this audiobook
+              </h3>
             </div>
             <button
               onClick={onClose}

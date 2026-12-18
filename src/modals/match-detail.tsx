@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { IconCheckCircle, IconClose } from '../lib/icons';
 import { Avatar, VoiceSwatch, PrimaryButton } from '../components/primitives';
 import { SYNC_AUTO_THRESHOLD } from '../views/confirm-cast';
@@ -30,6 +30,7 @@ export function MatchDetailDrawer({
   onDecline,
   matchedCharacterName,
 }: Props) {
+  const titleId = useId();
   const playback = useSamplePlayback();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   /* Plan 291 (#4031) — decline writes the cast slice, so it waits for a re-analysis. */
@@ -71,6 +72,9 @@ export function MatchDetailDrawer({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/30 z-60 fade-in" />
       <aside
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="fixed top-0 right-0 bottom-0 w-full max-w-[560px] bg-white shadow-drawer z-70 overflow-y-auto scrollbar-thin slide-in-right"
         style={{ ['--scrollbar-thin-radius' as string]: '0px' } as React.CSSProperties}
       >
@@ -82,7 +86,7 @@ export function MatchDetailDrawer({
             <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
               Match detail
             </p>
-            <h3 className="text-base font-bold text-ink leading-tight truncate">
+            <h3 id={titleId} className="text-base font-bold text-ink leading-tight truncate">
               Why we matched {character.name}
             </h3>
           </div>

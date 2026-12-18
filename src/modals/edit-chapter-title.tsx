@@ -12,7 +12,7 @@
    titleOverridden so subsequent heuristic refresh-titles passes leave
    the title alone. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useStore } from 'react-redux';
 import { IconClose, IconPencil } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
@@ -40,6 +40,7 @@ interface Props {
 }
 
 export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props) {
+  const titleId = useId();
   /* Seed the input from the chapter the pencil was clicked against.
      Keyed by chapter.id at the caller via the `key` prop so flipping
      between two rows re-mounts the form rather than carrying over a
@@ -96,7 +97,12 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full bg-peach/15 grid place-items-center text-magenta">
               <IconPencil className="w-4 h-4" />
@@ -105,7 +111,7 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Edit chapter title
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 {stripChapterPrefix(chapter.title)}
               </h3>
             </div>

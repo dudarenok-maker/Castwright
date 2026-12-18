@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { IconRefresh, IconClose, IconClock } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { REGEN_REASONS } from '../data/regen-reasons';
@@ -54,6 +54,7 @@ export function RegenerateModal({
   onClose,
   onConfirm,
 }: Props) {
+  const titleId = useId();
   const [reason, setReason] = useState('voice');
   const [scope, setScope] = useState<RegenScope>(defaultScope);
   const [note, setNote] = useState('');
@@ -77,7 +78,12 @@ export function RegenerateModal({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full bg-peach/15 grid place-items-center text-magenta">
               <IconRefresh className="w-4 h-4" />
@@ -86,7 +92,7 @@ export function RegenerateModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Regenerate
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 CH {String(chapter.id).padStart(2, '0')} · {stripChapterPrefix(chapter.title)}
               </h3>
             </div>

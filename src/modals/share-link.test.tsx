@@ -33,6 +33,13 @@ describe('share-link modal', () => {
     vi.useRealTimers();
   });
 
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    render(<ShareLinkModal open={true} url="https://example.test/share/ABCDEFGHJKMN" onClose={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Share this audiobook' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('share-link-modal'));
+  });
+
   it('does not mount when open=false', () => {
     render(
       <ShareLinkModal

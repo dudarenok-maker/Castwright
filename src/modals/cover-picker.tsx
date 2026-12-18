@@ -13,7 +13,7 @@
    no book yet. A staged import writes nothing; the picker hands the choice
    to the caller, which sends it with the confirm. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IconClose, IconImage, IconRefresh } from '../lib/icons';
 import { api, UploadCoverError } from '../lib/api';
 import { useAppSelector } from '../store';
@@ -112,6 +112,7 @@ const SOURCE_LABEL: Record<CoverCandidate['source'], string> = {
 };
 
 export function CoverPicker(props: Props) {
+  const titleId = useId();
   const {
     open,
     target,
@@ -377,6 +378,9 @@ export function CoverPicker(props: Props) {
       <div onClick={busy ? undefined : onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="cover-picker"
           className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden"
         >
@@ -388,7 +392,9 @@ export function CoverPicker(props: Props) {
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Cover image
               </p>
-              <h3 className="text-base font-bold text-ink truncate">{bookTitle}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {bookTitle}
+              </h3>
             </div>
             <button
               onClick={onClose}

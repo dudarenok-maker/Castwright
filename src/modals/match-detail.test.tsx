@@ -78,6 +78,14 @@ function renderDrawer(character: Character = TEST_CHARACTER) {
   );
 }
 
+describe('MatchDetailDrawer dialog semantics (#5997)', () => {
+  it('is a labelled modal dialog named by its title', () => {
+    renderDrawer();
+    const dialog = screen.getByRole('dialog', { name: 'Why we matched Narrator' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+});
+
 describe('MatchDetailDrawer stacking contract', () => {
   it('backdrop carries a z-index ≥ 60 (above profile-drawer backdrop at z-40)', () => {
     const { container } = renderDrawer();

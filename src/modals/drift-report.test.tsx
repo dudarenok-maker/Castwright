@@ -97,6 +97,20 @@ function group(events: DriftEvent[], over: Partial<DriftBookGroupView> = {}): Dr
 }
 
 describe('DriftReportModal — auto-queueable severe drift (C1+C2)', () => {
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    render(
+      <DriftReportModal
+        groupsByBook={[group([makeEvent({})])]}
+        onClose={vi.fn()}
+        onRegenerateChapter={vi.fn()}
+        onAutoQueueRegenerate={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { name: '1 chapter flagged' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('renders the Auto-regen now pill for severe + autoQueueable events when the handler is provided', () => {
     const onAutoQueueRegenerate = vi.fn();
     const onRegenerateChapter = vi.fn();

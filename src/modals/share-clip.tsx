@@ -19,7 +19,7 @@
    redirect dance. The server stamps `Content-Disposition: attachment`
    regardless. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { IconShare, IconClose } from '../lib/icons';
 import { formatTime } from '../lib/time';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
@@ -88,6 +88,7 @@ export function ShareClipModal({
   onClose,
   onDownload,
 }: ShareClipModalProps) {
+  const titleId = useId();
   /* Default window: ±15 s around the playhead, clamped to
      [0, durationSec]. When the playhead is null (no play yet) we
      centre on the chapter midpoint so the slider opens somewhere
@@ -178,6 +179,9 @@ export function ShareClipModal({
       />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="share-clip-modal"
           className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden"
         >
@@ -189,7 +193,7 @@ export function ShareClipModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Share clip
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 CH {String(chapter.id).padStart(2, '0')} · {stripChapterPrefix(chapter.title)}
               </h3>
             </div>

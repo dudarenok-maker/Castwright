@@ -21,7 +21,7 @@
    Both actions surface server errors as a red banner inside the modal
    (modal stays open so the user can retry / cancel). */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { api } from '../lib/api';
@@ -84,6 +84,7 @@ export function DuplicateReviewModal({
   loading = false,
   hydrationError = null,
 }: DuplicateReviewModalProps) {
+  const titleId = useId();
   const dispatch = useAppDispatch();
   const readOnly = useCastReadOnly();
   const [busy, setBusy] = useState<'link' | 'variant' | null>(null);
@@ -224,7 +225,12 @@ export function DuplicateReviewModal({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-amber-50 text-amber-700 text-base font-bold">
               !
@@ -233,7 +239,7 @@ export function DuplicateReviewModal({
               <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Review duplicate
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 Same person across books?
               </h3>
             </div>
