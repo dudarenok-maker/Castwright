@@ -82,3 +82,20 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
     expect(v5.chapters.map((c) => c.title)).toEqual(v4.chapters.map((c) => c.title));
   });
 });
+
+/* #6063: calibre-style `N. Title` chapter headings that pdf-parse emits with no blank
+   line before or after, preceded by a contents list of the same lines. The generated,
+   Castwright-owned fixture has 8 numbered chapters plus an unnumbered intro; regenerate
+   it with docs/testing/6063-make-numbered-fixture.mjs. Expected: one chapter per numbered
+   heading (plus the intro if kept), the contents list not counted, every body > 500 chars.
+   it.fails until the parser fix in #6065 lands; that step flips it to a plain it. */
+describe('real pdf-parse 2 - "N. Title" headings with no surrounding blank lines (#6063)', () => {
+  // #6063
+  it.fails('detects one chapter per numbered heading, not counting the contents list', async () => {
+    const pdf = readFileSync(join(here, '__fixtures__', 'numbered-heading-run.pdf'));
+    const out = await parsePdf(pdf, { fileName: 'numbered-heading-run.pdf' });
+    expect(out.chapters.length).toBeGreaterThanOrEqual(8);
+    expect(out.chapters.length).toBeLessThanOrEqual(9);
+    for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
+  });
+});
