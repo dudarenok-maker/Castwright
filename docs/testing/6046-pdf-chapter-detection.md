@@ -209,9 +209,8 @@ comment of `pdf.ts`; in short:
   A chain that opens after another's last opener, within a typical chapter of it, and is shorter,
   at least twice as tightly spaced, or starts within half of its own spacing of that opener, is
   that chapter's own sections and is dropped. The test
-  only applies to a chain that opens after the other, and it is applied both ways, so a section
-  chain taken first is given up when the opener chain turns out to hold it. A book that restarts
-  at 1 per part can get a chain per part, but not always (see the parts limit below). Numbered points or recipe steps shorter than 3,000 characters on average
+  only applies to a chain that opens after the other. A book that restarts
+  at 1 per part can get a chain per part, but not always (see the parts limit below). Numbered points or recipe steps shorter than 3,000 characters (about a page of text) on average
   are not read as chapters; longer ones cannot be told from short chapters and are.
 - **Known limits.** Shapes that still read wrong, by probe (synthetic books and Chromium-printed
   PDFs, not the library):
@@ -223,9 +222,11 @@ comment of `pdf.ts`; in short:
     chapters, a page-top `8` in chapter 7: 12 chapters, one boundary on the stray. Not worse
     than the unrewritten import.
   - A chapter k that has exactly k numbered sections, with section-less chapters after it, is
-    read as extra chapters: the sections run on into the openers k+1 ... n, giving n + k chapters
-    for k = 3, 4, 5 (`Chapter 1, 2, 3, 1, 2, 3, 4, ...` for k = 3); for k = 2 it is n + 1. Other chapters with sections are fine, and on a
-    mostly section-less generator (20% of chapters with 2 to 4 sections) 191 of 200 books are right.
+    read wrong: the sections run on into the openers k+1 ... n. For k = 3, 4, 5 only the k openers
+    are kept (12 chapters read as 3, 4 and 5; the run of k+1 ... n restarts at 1 and is as long
+    as the one kept, so it is dropped), an under-split that is not worse than the unrewritten
+    import's 1. For k = 2 it is n + 1 (12 chapters read as 13). Other chapters with sections are
+    fine, and on a mostly section-less generator (20% of chapters with 2 to 4 sections) 191 of 200 books are right.
   - A last chapter whose opening, before its first section, runs longer than a typical chapter has
     its sections rewritten as extra chapters (14 section-less chapters, then a last chapter with a
     100-sentence opening and 4 sections: 19 chapters).
@@ -234,25 +235,41 @@ comment of `pdf.ts`; in short:
     last opener, so they are taken for its sections. The same rule leaves a part of a multi-part
     book as bare numerals when it starts right after a part whose last chapter is shorter than
     half a typical one (a 15-sentence last chapter among chapters of 30 to 50 sentences, then 9
-    more chapters: 7 chapters, not 16). That is an under-split, never worse than the unrewritten
-    import; the owner's bar prefers it to the over-split the other way (3, 4 and 5 chapters read
-    as 6, 8 and 10).
+    more chapters: 1 chapter, the unrewritten import's count, since chapters that short are
+    refused as too tight in the first place). That is an under-split, never worse than the
+    unrewritten import; the owner's bar prefers it to the over-split the other way (3, 4 and 5
+    chapters read as 6, 8 and 10).
   - Parts that cannot be told from one stitched run: a part's openers 1 to n can be read as the
     sections of the previous part's last chapter followed by its own later openers. Since fix
-    round 4 a later run that restarts at 1 is kept only when it has fewer members than the runs
-    kept before it have together, or when a `Part N` / `Book N` / `Volume N` line stands within
-    two lines above its 1. So an untitled second part that is as long as the first, or longer,
-    is left as bare numerals, and a titled one is rewritten (on the seeded generators:
-    untitled `parts` 17 of 200 exact, down from 56; untitled `partsSections` 9, down from 20;
-    the same books with a `Part N` line above each part 56 and 26 of 200, unchanged). A part that
+    round 5 only the first run is kept, plus any later run with a `Part N` / `Book N` / `Volume N`
+    line within two lines above its 1 and no Notes / Appendix heading before it. So an untitled
+    second part is left as bare numerals whatever its length (fix round 4 kept one with fewer
+    members than the runs before it together: untitled parts of 5, 3 and 6 chapters read as 14
+    chapters there, and as 5 now), and a titled one is rewritten (on the seeded generators:
+    untitled `parts` 0 of 200 exact, down from 17; untitled `partsSections` 0, down from 9; the same
+    books with a `Part N` line above each part 56 and 26 of 200 before, 56 and 41 after). A part that
     is missed keeps its numerals as bare lines; the count never goes above the book's own chapters
     and never below the unrewritten import's.
-  - Numbered notes or an appendix after the last chapter: a notes run with as many members as
-    the chapters before it (or more) is left as bare numerals, so it cannot double the count; one
-    with fewer members is still read as a run, so a book of n chapters and m < n notes reads as n + m
-    (not worse than the unrewritten import, which finds 1, but not exact). 127 of 200 seeded notes
-    books are exact, 0 worse than the unrewritten import (27 were worse before fix round 4).
-  - A numbered list whose points are 3,000 characters or more apart (about a page and a bit) is
+  - Numbered notes, an appendix or any run after the first: left as bare numerals unless a `Part N`
+    divider stands above it outside a Notes / Appendix section, whatever the number of its members.
+    Fix round 4 kept a single notes run with fewer members than the chapters (n + m chapters,
+    against 1 for the unrewritten import), and a running sum of everything kept, so several notes
+    runs (notes per chapter, notes then an appendix, notes grouped under `Part` headings) passed
+    one after the other and a book with P titled parts and one notes run could be worse than v4 = P
+    (fix round 5 seeded families: 136, 37 and 14 of 200 worse before, 0 after). A book of n
+    chapters followed by notes is now exact (200 of 200 seeded notes books, 123 before).
+  - A numbered introduction before chapter 1 (an `Introduction` with 3 numbered sections, then 10
+    chapters): the introduction's sections are the first run, so they are read as `Chapter 1` to
+    `Chapter 3` and the 10 real chapters stay bare numerals (fix round 5: 4 chapters, v4 1, truth
+    11). Not worse than the unrewritten import, but the labels are wrong. It cannot be told from
+    chapters followed by notes longer than the chapters, which the first-run rule must not read.
+  - A short book, with chapters under 3,000 characters apart (about a page of text): too tight to
+    be read as chapters, so nothing is rewritten, and nothing inside it or after it is either: a
+    last or middle chapter's long numbered sections, and notes of almost twice as many members as
+    the chapters (or fewer, when they open right after the last one), would be the book's only
+    run. Such a book imports as the unrewritten import reads it. A `Part N` divider above a run
+    lifts this.
+  - A numbered list whose points are 3,000 characters or more apart (about a page of text) is
     read as chapters: a point that long cannot be told from a short chapter. Below that it is left
     alone (the seeded numbered-list family: 28 of 200 worse before fix round 4, 0 after).
 
@@ -417,3 +434,123 @@ accepted ones; #56 at 92 against the EPUB's 198, up from 8); no other book moves
 from its EPUB's count than at v4 except the accepted #46 and #47. Aggregates, before / after: PDF count
 equals the EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half
 36 / 34, largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
+
+## Fix round 5 (PR #6061, after review pass 6)
+
+Pass 6 found two shapes still worse than the unrewritten import (v4) and three guards that no test
+pinned. Same bar as fix round 4 (owner, 2026-12-19): no book imports further from its true chapter
+count than v4, and where a fix trades untitled-multi-part completeness for that, the
+no-worse-than-v4 side wins.
+
+1. **Back matter of more than one run.** Fix round 4 compared a trailing run with the SUM of
+   everything kept, so after one notes run was kept a second (and a third) passed, and the `Part N`
+   divider exemption also applied to notes grouped under `Part One` / `Part Two` inside a Notes
+   section. Pass 6 measured it: notes per chapter 136 of 200 worse, notes then an appendix 37,
+   notes under `Part` headings 14, titled parts then one notes run 1. No running-sum or
+   first-run-size bound fixes it: whichever of two untitled runs is the wrong one (the first, an
+   introduction's sections, or the second, notes), keeping both is further from the truth than v4
+   in one of the two readings (the seeded `introSections` families, 1 and 5 of 200 worse before). So
+   the rule is now the strict one: of the runs taken, only the FIRST is kept, plus a later run with
+   a `Part N` / `Book N` / `Volume N` line within two lines above its 1 and no Notes / Appendix /
+   Endnotes / Bibliography / ... heading between the first run and it.
+2. **A short book's refused run now stays in force.** The 3,000-character gap gate (round 4)
+   refused a run of short chapters, and a refused run then blocked nothing, so a last chapter's
+   long numbered sections became the book's only run (75 of 200 seeded short books worse; two real
+   Chromium PDFs: 3 chapters + 5 sections read as 6, 4 + 7 as 8, v4 1). A run refused ONLY for
+   being too tight (and not a running folio) is kept in a list, and in the final pass a run is
+   dropped when it lies between two of its openers, opens as its last chapter's sections
+   (`isSectionsOf`), or has no divider and `members + 1 >= 2 x` the refused run's members (a run
+   with fewer members, read alone, is not worse than v4; one with that many or more is). A
+   `Part N` divider lifts the last two.
+3. **The old splice is gone.** "A run taken earlier is given up when a later one holds it as its
+   sections" no longer changes any output once only the first run is kept (a section run always
+   opens after its openers, so it is never the first), and mutating it out left all 104 tests
+   green. Removing it also raised `partsSectionsTitled` from 26 to 41 of 200 exact (the splice was
+   hiding a part's real run in 15 books), 0 worse than v4 either way.
+4. **Tests restored for the three guards the 3,000 gate had been hiding** (heading gate, folio check,
+   column guard): their fixtures now clear 3,000 characters (scenes of 60 sentences, pages of 3,200 to
+   3,500, 60 sentences of body), so the guard, not the gap gate, refuses the run. Each goes red with
+   its check off (3, 2 and 1 cases) and green on.
+5. **New tests:** several back-matter runs (notes per chapter, notes then an appendix, notes under
+   `Part` headings in a titled book, parts plus one notes run, three untitled parts), the short book
+   (last chapter's sections, a middle chapter's sections, notes, 100 seeded books, a Part divider),
+   the round-3 "starts right after" clause with titled 3 + 3 parts whose last chapter has 5 sections,
+   the two-line divider window, and a numbered introduction.
+6. **Numbered introduction** (`Introduction`, 3 numbered sections, then 10 chapters; truth 11, v4 1):
+   head 4 before and after, read as `Chapter 1` to `3` with the 10 real chapters left bare. No
+   cheap fix keeps it inside the bar: reading the longer run instead would read notes longer than the
+   chapters (notes of 2n + 2 after n chapters). Recorded as a known limit.
+
+Stale text corrected in the same round: the known-limits entries for a chapter with k sections
+(n + k was wrong at head: 3, 4, 5 for k = 3, 4, 5) and for the 15-sentence last chapter (1, not 7), the
+mixed numbering of the earlier sections below (the sections are "Review-pass-3/4/5 fix round" and "Fix
+round 4"; read the 4th as pass 5's), the three wordings of the page threshold (now "3,000 characters,
+about a page of text" in `pdf.ts`, the unit test and here), and the PR body's mutation counts.
+
+Harness: the reviewer's `fam6.mts` (notes per chapter, notes then appendix, parts then notes, short
+chapters with long sections or notes, introductions), `notes2.mts`, `partnotes.mts`, `div.mts` (16
+Part-divider formats), `intro.mts`, the `T5-*` Chromium PDFs, and my `fam.mts` (200 books per
+family, layout R) and `last2.mts` (300 books). Before = `32fc5fd1`, after = this head. 200 books per
+family. "Worse" is further from the true count than v4.
+
+| Family | Worse before | Worse after | Exact before | Exact after |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 0 | 0 | 200 | 200 |
+| stray1 | 0 | 0 | 185 | 185 |
+| stray2 | 0 | 0 | 169 | 169 |
+| parts (untitled) | 0 | 0 | 17 | 0 |
+| partsSections (untitled) | 0 | 0 | 9 | 0 |
+| partsTitled | 0 | 0 | 56 | 56 |
+| partsSectionsTitled | 0 | 0 | 26 | 41 |
+| sections | 0 | 0 | 194 | 194 |
+| lastSectioned | 0 | 0 | 200 | 200 |
+| straySections | 0 | 0 | 175 | 175 |
+| folioPaged (truth 1) | 0 | 0 | 0 | 0 |
+| numberedList (truth 1) | 0 | 0 | 0 | 0 |
+| notes (one run) | 0 | 0 | 127 | 199 |
+| last2 (300 books) | 0 | 0 | 300 | 300 |
+| notesBaseline (fam6) | 0 | 0 | 123 | 200 |
+| **notesPerChapter** | **136** | **0** | 2 | 200 |
+| **notesThenAppendix** | **37** | **0** | 27 | 199 |
+| **partsTitledNotes** | **1** | **0** | 27 | 34 |
+| **notesByPartTitled** (partnotes) | **14** | **0** | 6 | 9 |
+| **shortChLastLongSec** | **75** | **0** | 15 | 0 |
+| **shortChMidLongSec** | **55** | **0** | 11 | 0 |
+| **shortChLongNotes** | **71** | **0** | 15 | 13 |
+| **introSections** | **1** | **0** | 12 | 12 |
+| **introSectionsNoHeading** | **5** | **0** | 11 | 11 |
+| nearThreshold | 0 | 0 | 132 | 132 |
+| secondPartLonger | 0 | 0 | 0 | 0 |
+| `div.mts`, 16 divider formats | 0 | 0 | both parts: 166 or 167 of 200 for 8 formats, 0 for the other 8, identical before and after | |
+| `notes2.mts`, 6 notes books (truth 6, 10, 8) | 6 of 6 (18, 22, 21 for v4 1) | 0 | 0 of 6 | 6 of 6 |
+| `intro.mts` (truth 11, v4 1) | 0 (4) | 0 (4) | 0 | 0 |
+| `T5-*` short-chapter PDFs, truth 3, 3, 4, last chapter with 4, 5, 7 sections (v4 1) | 2 of 3 (read as 6 and 8; the third, 5, ties v4) | 0 (1, 1, 1) | 0 | 0 |
+| `T5-6` per-chapter notes PDF (truth 6, v4 1) | 1 (18) | 0 (6) | 0 | 1 |
+
+The cost, stated plainly: an untitled multi-part book now gets its first part only (parts 17 of 200
+exact, down to 0; untitled 5 + 3 + 6 chapters, 14 in fix round 4 and 8 under the first-run-size bound
+the review suggested, is 5), and a short book is left as v4 reads it (exact 15, 11 and 15 of 200 in
+the three short-book families before, 0, 0 and 13 after). Nothing is worse than v4. A `Part N` divider above a part is the one cheap signal that brings it back.
+
+Mutations (each against `pdf-normalize.test.ts`, 104 cases, 105 for the refused-run divider one, which
+needed a case added; red counts): first-run rule off 13,
+divider exemption off 11, Notes-heading check off 1, `MIN_MEDIAN_GAP` back to 2,000 8, refused run not
+recorded 6, inside-one-gap off 1, sections-of-refused off 1, later-run clause off 1, its off-by-one 1,
+refused-run divider exemption off 1, "starts right after" clause off 2, "opens after" condition off 4,
+two-line divider window to one 1, heading gate off 3, folio check off 2, column guard off 1. Heading
+gate, folio check and column guard off leave the slow `pdf-real.test.ts` at 5 of 5 green, as before:
+the real-PDF cases never carried those guards; the unit cases do.
+
+Library re-run (`6046-library-sweep.mjs`, same 84 PDFs, saved as `after-fixround5`): only #46, #47
+and #56 change from the baseline. #46 and #47 are the accepted ones (39 and 46, unchanged). **#56 is at
+52 against the EPUB's 198 (v4 8, fix round 4 92).** It has two untitled runs of 44 and 40 chapters;
+the first is kept and the second, with no divider, is left bare. No book is further from its EPUB's
+count than v4 except #46 and #47. Aggregates, before / after: PDF count equals the EPUB's 14 / 14,
+within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 / 34, largest chapter
+over 50% of the text 36 / 34, single chapter 18 / 18.
+
+**Owner call surfaced:** the strict first-run rule is what puts the `introSections` families and the
+notes shapes at 0 worse than v4, and it costs #56's second run (40 chapters). Allowing a later
+untitled run with fewer members than the first (the pass-6 suggestion; it would keep #56's 40 and the
+5 + 3 + 6 parts at 8) brings back 1 and 5 books of 200 in `introSections` / `introSectionsNoHeading`
+that are worse than v4 (and a notes run shorter than the chapters read as n + m).
