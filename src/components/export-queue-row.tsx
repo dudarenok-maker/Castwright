@@ -61,9 +61,9 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
   }[item.status];
 
   /* Buttons are enabled only when the parent wired a handler. The export
-     modal wires only onDownload for the active job, so Retry and Remove
-     render disabled there; the Listen rail wires onDownload, onCopyLink,
-     onRemove and onRetry. */
+     modal wires onDownload, onRetry and onRemove for the active job (no
+     Copy link); the Listen rail wires onDownload, onCopyLink, onRemove and
+     onRetry. */
   const touchClass =
     'inline-grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0';
   const interactiveClass = `${touchClass} p-1.5 rounded-full text-ink/60 hover:text-ink hover:bg-ink/4`;

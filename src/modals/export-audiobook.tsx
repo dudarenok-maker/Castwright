@@ -413,6 +413,15 @@ export function ExportAudiobookModal({
     void handleSubmit();
   };
 
+  /* Remove on the job row: dismiss the job from the slice (the same action
+     the Listen rail's Remove dispatches) and return the modal to the picker. */
+  const handleRemove = () => {
+    if (!activeJobId) return;
+    dispatch(exportsActions.exportDismissed({ bookId, exportId: activeJobId }));
+    setActiveJobId(null);
+    setMissing(null);
+  };
+
   const lanUrl = lanUrls[0] ?? null;
   const syncFolder = account.exportSyncFolder ?? null;
   const canSubmit =
@@ -580,6 +589,8 @@ export function ExportAudiobookModal({
                   onDownload={() => {
                     if (activeJob.downloadUrl) window.location.assign(activeJob.downloadUrl);
                   }}
+                  onRetry={() => handleRetry()}
+                  onRemove={handleRemove}
                 />
               </div>
             </div>

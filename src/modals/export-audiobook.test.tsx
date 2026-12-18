@@ -9,7 +9,7 @@
    test boundary for createBookExport / cancelBookExport / LAN URLs. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { exportsSlice, exportsActions } from '../store/exports-slice';
@@ -555,6 +555,83 @@ describe('ExportAudiobookModal', () => {
     await waitFor(() => {
       expect(screen.getByTestId('export-active-job')).toBeInTheDocument();
     });
+  });
+});
+
+/* #6068 — the job row's own Retry and Remove are wired in the modal. */
+describe('ExportAudiobookModal — job row Retry and Remove (#6068)', () => {
+  async function renderFailedJob(opts: { retryJob?: boolean } = {}) {
+    mockedApi.createBookExport.mockResolvedValueOnce(
+      makeJob({ id: 'exp_fail', status: 'in_progress', progress: 0 }),
+    );
+    if (opts.retryJob) {
+      mockedApi.createBookExport.mockResolvedValueOnce(
+        makeJob({ id: 'exp_retry', status: 'in_progress', progress: 0 }),
+      );
+    }
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ExportAudiobookModal open={true} bookId="demo__sa__test" onClose={vi.fn()} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('export-format-mp3-zip'));
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    fireEvent.click(submit);
+    await screen.findByTestId('export-active-job');
+    act(() => {
+      store.dispatch(
+        exportsActions.exportUpdated(
+          makeJob({
+            id: 'exp_fail',
+            status: 'failed',
+            errorReason: 'ffmpeg crashed',
+            progress: 0.4,
+          }),
+        ),
+      );
+    });
+    await screen.findByTestId('export-retry');
+    return store;
+  }
+
+  it('(a) the row Retry on a failed job re-submits the same format and destination', async () => {
+    const store = await renderFailedJob({ retryJob: true });
+    const row = screen.getByTestId('export-active-job');
+    fireEvent.click(within(row).getByTitle('Retry'));
+    await waitFor(() => expect(mockedApi.createBookExport).toHaveBeenCalledTimes(2));
+    expect(mockedApi.createBookExport).toHaveBeenNthCalledWith(2, 'demo__sa__test', {
+      format: 'mp3-zip',
+      destination: 'download',
+    });
+    /* The modal follows the new job: its row is shown, not the picker. */
+    await waitFor(() => {
+      expect(screen.getByTestId('export-active-job')).toBeInTheDocument();
+      expect(screen.getByTestId('export-submit')).toHaveTextContent('Exporting');
+    });
+    const state = JSON.stringify(store.getState().exports);
+    expect(state).toContain('exp_retry');
+    expect(state).not.toContain('exp_fail');
+  });
+
+  it('(b) the row Remove dismisses the job from the slice and the picker comes back', async () => {
+    const store = await renderFailedJob();
+    const row = screen.getByTestId('export-active-job');
+    fireEvent.click(within(row).getByTitle('Remove'));
+    await waitFor(() => expect(screen.queryByTestId('export-active-job')).toBeNull());
+    expect(JSON.stringify(store.getState().exports)).not.toContain('exp_fail');
+    expect(screen.getByTestId('export-submit')).toBeInTheDocument();
+  });
+
+  it('(c) Retry and Remove are enabled on the modal row, not greyed out', async () => {
+    await renderFailedJob();
+    const row = screen.getByTestId('export-active-job');
+    expect(within(row).getByTitle('Retry')).toBeEnabled();
+    expect(within(row).getByTitle('Remove')).toBeEnabled();
   });
 });
 
