@@ -51,3 +51,20 @@ describe('real pdf-parse 2 — parsePdf end-to-end', () => {
     }
   });
 });
+
+/* #6046: a PDF whose chapter openers are bare numerals ("1", "2", ...) on their
+   own line, the commonest shape in the library sweep (docs/testing/6046-pdf-chapter-detection.md).
+   Public-domain fixture: Alice chapters I-IV, headings rewritten to numerals by
+   docs/testing/6046-make-fixture.mjs. The expected count is the number of source
+   chapters (4), the way an EPUB of the same book reports it. The TXT twin
+   (gutenberg-alice-bare-numeral.txt) shares the gap through parseText; the fix
+   in #6054 is PDF-side normalisation, so the TXT path stays unchanged. */
+describe('real pdf-parse 2 - bare-numeral chapter headings (#6046)', () => {
+  // #6046: flips to it() in #6054
+  it.fails('detects one chapter per numbered opener, each with a real body', async () => {
+    const pdf = readFileSync(join(here, '__fixtures__', 'gutenberg-alice-bare-numeral.pdf'));
+    const out = await parsePdf(pdf, { fileName: 'gutenberg-alice-bare-numeral.pdf' });
+    expect(out.chapters).toHaveLength(4);
+    for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
+  });
+});

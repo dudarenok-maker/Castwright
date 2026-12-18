@@ -1,8 +1,92 @@
-# #6046 - PDF chapter under-detection: reproduction attempt
+# #6046 - PDF chapter under-detection: reproduction and diagnosis
 
-**Outcome: not reproduced.** No PDF made from a Project Gutenberg book lost chapters
-relative to the same book's TXT, so there is no fixture, no `it.fails` test and no
-fix recommendation yet. The reporter's file is needed (see "What would unblock this").
+**Outcome: reproduced in the owner's own PDF library, not in Gutenberg-derived PDFs.** A
+sweep of 84 local PDFs (81 with a sibling EPUB to compare against) shows the reported shape
+widely. The dominant, fixable mechanism is a chapter opener the extractor delivers as a
+**bare numeral on its own line** (`1`, `2.`), which `parseText` never treats as a heading.
+A committed public-domain fixture and an `it.fails` test reproduce it; #6054 flips the test.
+
+## Library sweep (anonymised aggregates)
+
+Script: [`6046-library-sweep.mjs`](6046-library-sweep.mjs) (`npx tsx`, library root from
+`CALIBRE_LIBRARY_DIR`, output to `SWEEP_OUT_DIR`). The books are commercial; per-book tables
+and text dumps stay outside the repo, and books are referred to only by sorted index. Baseline
+on the unchanged parser, saved for #6054 to compare against: `6046-calibre-sweep/before`
+in the local corpus directory (`results.json`, `results.csv`).
+
+| Measure (81 PDFs with a sibling EPUB) | Count |
+| --- | ---: |
+| PDF chapter count within 20% of the EPUB's | 33 |
+| PDF has at most half the EPUB's chapters (EPUB has 3 or more) | 36 |
+| PDF parsed to a single chapter | 18 |
+| Largest PDF chapter holds 90% or more of the text | 32 |
+| PDF has at least one chapter body under 500 characters | 40 |
+
+The 3 PDFs without an EPUB and 1 unreadable file are not in the table. The EPUB count is a
+reference, not ground truth: some EPUBs split by file, not by chapter.
+
+### Mechanism, by class (the 36 under-detected books)
+
+I looked at the extracted text around each expected opener and classified each book by what
+the text carries. Counts are approximate (heuristic line counts, see `6046-library-sweep.mjs`
+and the classifier run in the corpus directory).
+
+| Class | Books | What the extracted text carries | Why `parseText` rejects it |
+| --- | ---: | --- | --- |
+| A. Bare-numeral openers | 13 | one line holding only a number (`7`, `7.`) or a roman numeral, blank lines around it, then the first paragraph | `CHAPTER_HEADING_RE` (`text.ts` ~:94) needs a keyword plus a number (`Chapter 7`), a standalone word (`Prologue`), a CJK form or a `#` prefix; a lone number matches none, and the loop test at ~:391 never fires |
+| B. Keywordless all-caps openers | 7 | a short all-caps line, typically a character or place name, no `Chapter` word | same regex: no keyword, so no match |
+| C. No recoverable heading | 16 | only scene breaks (`* * *`), dated or timestamped entries, email headers, or nothing between chapters | nothing for any text detector to find; the EPUB's chapters come from file structure or the outline |
+
+Class A is the reported shape ("2 chapters, nearly all text in one" when a stray
+`Prologue` or two matches) and is the one a narrow, safe change can fix. Class B is detectable
+but risky (an all-caps line is also a speaker label, a sign, a shout). Class C is the
+outline/design question in the brief (method step 6): not fixable by heading detection.
+The text carrying a bare numeral also shows drop-cap artefacts (a first letter split from its
+word, `H igh`), a separate cosmetic defect in the extracted text.
+
+**Same-text TXT comparison.** The TXT path shares `parseText`, so a TXT with bare-numeral
+headings is under-detected too; the reporter's "TXT parsed correctly" most likely had
+`Chapter N` headings that the PDF typesets as a bare numeral (a styled number on its own).
+
+## Fixture and test
+
+`server/src/parsers/__fixtures__/gutenberg-alice-bare-numeral.pdf` (77,648 bytes) and
+`.txt`: Project Gutenberg #11 chapters I-IV, headings rewritten to bare numerals set large and
+centred, built by [`6046-make-fixture.mjs`](6046-make-fixture.mjs). The `it.fails` case in
+`pdf-real.test.ts` expects 4 chapters, each with a body over 500 characters. It runs under
+`vitest.config.slow.ts` (the default config excludes `pdf-real.test.ts`). Un-failed it reports
+`expected [ { id: 1, title: 'Chapter 1', ... } ] to have a length of 4 but got 1`.
+The expected count is the number of source chapters (what the EPUB reports), not a TXT
+parse: the TXT twin carries the same numerals and also parses to one chapter.
+
+## Recommended fix for #6054
+
+Add a normalisation step in `pdf.ts`, **before** `parseText`, and nowhere else:
+
+1. Find lines that are only an Arabic number (optionally with a trailing `.` or `)`) with a
+   blank line before and after.
+2. Accept them only as a **run**: at least 3 such lines, values strictly ascending by 1 from
+   1 (or from a starting value within the run), with a body of at least ~200 characters between
+   consecutive ones. This rejects page numbers (which would repeat on every page and sit at
+   page ends), list items and years.
+3. Rewrite each accepted line to `Chapter N` so the existing detector and its subtitle merge
+   apply unchanged.
+
+Why it cannot break the TXT path: it lives in `pdf.ts`, so `text.ts` and the TXT/MD/EPUB
+callers are untouched; the run test keeps a PDF that has running page numbers (a number on
+every page, not ascending-by-chapter spacing) from being rewritten. Roman-numeral-only
+openers (class A, smaller share) can reuse the same run test with a roman-value ascent, but
+need a stricter guard because `I` is also a pronoun. Class B and C are out of scope for #6054.
+
+## Side findings (Gutenberg experiments; not the reported defect)
+
+1. A running header or footer PDF can over-split: a wrapped body line starting with
+   `introduction` or `epilogue` passes `CHAPTER_HEADING_RE` (one extra chapter in two books).
+2. Roman-numeral-only headings are not detected in TXT either; see class A and item 3 below.
+
+## Earlier Gutenberg experiments
+
+See "What was tried"; none of those PDFs reproduced the defect.
 
 ## What was tried
 
@@ -67,26 +151,7 @@ case (for example Pride and Prejudice 29,379 of 737,550 characters; Jane Eyre 59
 4. Calibre/Chromium drop the em-dash subtitle on some headings (`CHAPTER V` instead of
    `CHAPTER V - _Letter..._`). Title only; chapter count unaffected.
 
-## Why this is blocked, not done
-
-The brief's method (step 5) says not to invent a reproduction. Three explanations remain for
-the report, and none can be settled without the reporter's file:
-
-- The reporter's PDF has a producer or layout none of the four routes above emit (for
-  example an OCR'd scan, a Word export with headings set as inline runs, or letter-spaced
-  small caps that pdf.js emits as separate items).
-- The reporter's TXT had headings the PDF text does not carry in `CHAPTER N` form (typeset
-  as `Chapter` + number in two text runs, an image, or a drop cap).
-- The reporter's book is a roman-numeral-only one (item 3) and its TXT only looked correct
-  (for example a hand-edited TXT with `Chapter I` headings).
-
-## What would unblock this
-
-Any one of: the reporter's PDF (or a page range around two chapter starts), or the title and
-edition of the book and how they made the PDF. With the file, the next step is the dump in
-method step 4: three lines either side of each expected heading, run through `parseText`.
-
 ## Not changed
 
-No source file, fixture or test was touched. `pdf.ts` still passes the whole extracted text to
-`parseText`; the only code added is the PDF-making script.
+No source file other than the test, fixture and scripts. `pdf.ts` still passes the whole
+extracted text to `parseText`.
