@@ -18,6 +18,7 @@
    pan + zoom set in the picker carry into the table. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconArrowDn,
   IconChevR,
@@ -278,13 +279,8 @@ function BookRow({
      unset-language affordance (language-focussed, must set one before Save). */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. Mirrors the
-     grid's cache-bust pattern so a fresh fetch from the same URL still
-     paints new bytes. */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
   /* #5968 — gate on the sanitised URL, not the raw one. */
   const coverSrc = safeImageSrc(effectiveCoverUrl);
 
@@ -469,15 +465,16 @@ function BookRow({
           />
           <CoverPicker
             open={coverPickerOpen}
-            bookId={book.bookId}
+            target={{ kind: 'book', bookId: book.bookId }}
+            currentCoverSource={book.coverSource ?? null}
             bookTitle={book.title}
             bookAuthor={book.author}
             currentCoverUrl={effectiveCoverUrl ?? undefined}
             currentFraming={book.coverFraming}
             onClose={() => setCoverPickerOpen(false)}
-            onPicked={(newUrl) => {
+            onPicked={({ coverImageUrl }) => {
               setCoverLoadFailed(false);
-              setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+              setCoverOverride({ url: coverImageUrl });
               void onCoverChanged?.();
             }}
           />

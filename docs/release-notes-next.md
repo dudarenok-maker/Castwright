@@ -32,6 +32,10 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.18.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## ✨ Headline features
+
+- **A new book's cover is settled before analysis starts (#4013).** The details screen shows a cover tile: the EPUB's embedded cover, else the first online match (OpenLibrary, Apple Books, Google Books), else a cover the server designs from the title, author and series. Change opens the picker, including a Designed cover tile and upload. Confirm writes the chosen cover, and it shows on the Analysing screen. Removing a fetched cover now gives the designed one, and a designed cover re-renders when the book's details change. Cover URLs are versioned, so a changed cover reaches the browser at once and now also reaches the Android companion. The server downloads the Chinese and Japanese cover fonts (about 36 MB) in the background on start; `COVER_FONTS_DIR` overrides where they go.
+
 ## 🛠️ Fixes
 
 - **The Coqui installer's weights pre-fetch is download-only and no longer fails the install (#6045).** `install-coqui.mjs` pre-fetched XTTS v2 with `TTS('tts_models/...')`, which downloads and also constructs the whole model on CPU, so a load-time failure read as a download failure and exited 1, although the runtime's on-demand load downloads the same weights fine. It now calls `ModelManager().download_model(...)` (download only, default user-data dir, no `TTS_HOME`) from the exported `COQUI_PREFETCH_CODE`, and a non-zero pre-fetch prints the `WARN:` block from `prefetchOutcomeLines` (weights download on first load; re-run resumes) and the installer exits 0. The install state stays `weights-missing` until the weights land. Pinned in `server/src/tts/install-coqui-steps.test.ts`.

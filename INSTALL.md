@@ -81,6 +81,8 @@ copy server\.env.example server\.env
 npm run start:prod
 ```
 
+On first start the server downloads about 36 MB of Chinese and Japanese cover fonts; after a build, `npm --prefix server run fonts:cover` does it ahead of time.
+
 Browser opens `http://localhost:8080`.
 
 To stop: `npm run stop:prod` in the same folder.
@@ -114,6 +116,8 @@ cp server/.env.example server/.env
 # 5. Run.
 npm run start:prod
 ```
+
+On first start the server downloads about 36 MB of Chinese and Japanese cover fonts; after a build, `npm --prefix server run fonts:cover` does it ahead of time.
 
 > **Apple Silicon TTS device**: no configuration needed — the sidecar auto-detects
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
@@ -154,6 +158,8 @@ cp server/.env.example server/.env
 # 5. Run.
 npm run start:prod
 ```
+
+On first start the server downloads about 36 MB of Chinese and Japanese cover fonts; after a build, `npm --prefix server run fonts:cover` does it ahead of time.
 
 Browser: `http://localhost:8080`.
 

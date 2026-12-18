@@ -59,6 +59,8 @@ import { migrateLegacyChangeLogs } from './workspace/changelog-migrate.js';
 import { runAutolinkAtBoot } from './workspace/clone-copy-autolink.js';
 import { runUpgradeCoordinator } from './workspace/upgrade-coordinator.js';
 import { getAppVersion } from './app-version.js';
+import { atMostEvery, ensureCoverFonts } from './cover/font-install.js';
+import { setFontsPendingHandler } from './cover/fonts.js';
 import { fsckAllBooks } from './workspace/fsck-orphan-audio.js';
 import { replayAllRestructureEditsJournals } from './workspace/restructure-edits-journal.js';
 import { sweepStaleStaging } from './workspace/portable-staging.js';
@@ -583,6 +585,11 @@ async function main(): Promise<void> {
       mdns: mdnsResponderHandle?.isAlive() === true,
       forwarder: portForwarderHandle?.isBound() === true,
     }));
+
+    /* #4013 - fetch any missing CJK cover fonts in the background: never
+       awaited, never throws. A render refused for want of them asks again. */
+    setFontsPendingHandler(atMostEvery(5 * 60_000, () => void ensureCoverFonts()));
+    void ensureCoverFonts();
   };
 
   /* Plan: server-boot orphan sweep for the chapter-generation queue. A restart

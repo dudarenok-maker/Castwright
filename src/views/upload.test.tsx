@@ -31,6 +31,7 @@ vi.mock('../lib/api', () => ({
 }));
 
 import { UploadView } from './upload';
+import { api } from '../lib/api';
 import { manuscriptSlice, manuscriptActions } from '../store/manuscript-slice';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { restructureGuardMiddleware } from '../store/restructure-guard-middleware';
@@ -146,6 +147,35 @@ function mockPhoneViewport() {
     })),
   });
 }
+
+describe('UploadView — embedded EPUB cover (#4013)', () => {
+  it('carries the response-level hasEmbeddedCover into the import candidate', async () => {
+    vi.mocked(api.importManuscript).mockResolvedValueOnce({
+      tempId: 'imp_epub',
+      hasEmbeddedCover: true,
+      candidate: {
+        format: 'epub',
+        title: 'Solway Bay',
+        author: 'Marin Vale',
+        series: null,
+        seriesPosition: null,
+        sourceText: 'text',
+        wordCount: 1,
+        byteSize: 4,
+        chapters: [{ id: 1, title: 'Chapter 1' }],
+      },
+    });
+    const store = makeStore();
+    renderUpload(store);
+    await userEvent.click(screen.getByRole('button', { name: /paste text/i }));
+    await userEvent.type(screen.getByRole('textbox'), 'text');
+    await userEvent.click(screen.getByRole('button', { name: /upload pasted text/i }));
+
+    await waitFor(() =>
+      expect(store.getState().manuscript.importCandidate?.hasEmbeddedCover).toBe(true),
+    );
+  });
+});
 
 describe('UploadView — phone viewport (375×667, Wave 3)', () => {
   beforeEach(() => {

@@ -701,7 +701,7 @@ Design rationale:
   Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. FOURTEEN handlers swallow it
+  `cast.json` and `state.json` never written at all. FIFTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -736,7 +736,9 @@ Design rationale:
   whose journal stays for the next entry point; and the restructure's background relabel retries (`routes/chapters-restructure.ts`, R4-2, #4324), whose next attempt, entry point or the boot fsck finishes the journal; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
   member the next reconcile writes again; and the lazy migration's legacy-reject
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
-  succeeds. A SEVENTEENTH site fails loud in a
+  succeeds; and the designed-cover re-render after a metadata edit
+  (`PUT /:bookId/state` in `routes/book-state.ts`, #4013), whose edit has already
+  landed, so the old cover stays. A SIXTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,
@@ -764,7 +766,7 @@ Design rationale:
   rather than reading as a disk fault; write EBUSY / ENOSPC / EPERM embed the
   absolute path too; ENOSPC / EACCES / EROFS get a sentence that does not promise
   a retry) and is what the whole-request handlers in `book-state`,
-  `chapters-restructure`, `cover`, `voice-library`, `voices`, `import`,
+  `chapters-restructure`, `cover`, `voice-library`, `voices`, `import`, `import-cover`,
   `samples`, `qwen-voice`, `single-design`, `cast-decline-voice-link`,
   `cast-merge` and `cast-merge-suggestions` (its dismiss and accept) and
   `voice-match` (and `voice-style`'s single generate and the per-item reason in
@@ -784,11 +786,11 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and sixty-five call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
-  `chapters-restructure` ×6, `cast-design` ×7
-  (both arms of its defensive outer plus the job's two terminal `error` events
-  and its per-item failure reason, plus the persona fallback's per-item reason and the
-  shared-GPU pre-pass's per-item reason, #4236; its sidecar-down terminal message is
+  one hundred and seventy-seven call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
+  `chapters-restructure` ×6, `cast-design` ×9
+  (the two could-not-start 500s, the job's three terminal `error` frames, and four per-item
+  reasons: the design failure's, the cloned-voice gate's, the persona fallback's and the
+  shared-GPU pre-pass's, #4236; its sidecar-down terminal message is
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
   `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
   catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
@@ -799,7 +801,7 @@ Design rationale:
   failure and the save-findings failure, which composes with `itemFailureReason`),
   `analysis` ×2,
   `revisions` ×2 (the single-book and bulk polls), `qa-report` ×2 (the GET
-  and `resume-scoring`), `import` ×2, `exports-portable`, `samples`, `upgrade` ×2 (the stage route's catch, #4236; the apply IIFE's catch, #4322), `upgrade/apply.ts` (the apply-failure `errorLan` twin, #4322), `series-cast`, `series-roster`,
+  and `resume-scoring`), `import` ×2, `import-cover` ×7 (the four staging cover routes, #4013), `exports-portable`, `samples`, `upgrade` ×2 (the stage route's catch, #4236; the apply IIFE's catch, #4322), `upgrade/apply.ts` (the apply-failure `errorLan` twin, #4322), `series-cast`, `series-roster`,
   `series-memory`, `library-sync-manifest`, `manuscripts`, `models-inventory` (the
   weight-dir removal's 500; an `ollama:` id's `execFile` message carries `ollama rm`'s stderr, so it is
   path-scrubbed line by line with `scrubChildOutput` (#3702); a spawn error is not a disk fault), `annotate-emotion` and `instruct-annotation` (their
@@ -816,10 +818,10 @@ Design rationale:
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),
-  `failure-taxonomy` ×4 (the persist-failure
+  `failure-taxonomy` ×5 (the persist-failure
   sentence of `AnalysisPersistError`, `classifyFailure`'s unmapped-error
   fallback, and the same two for the analysis side: `classifyAnalysisError`'s
-  fallback and `classifyAnalysisFailure`'s final `unknown`, #4236)),
+  fallback and `classifyAnalysisFailure`'s final `unknown`, #4236, plus its permanent-fs-fault branch)),
   alongside the explicit `LOCK_CONTENTION_REQUEST_ERROR` branch of the
   merge-accept route's outer catch and of `restore-unrecorded` in `chapter-audio.ts` (the two
   legacy `…/audio/previous` routes there answer 410 unconditionally since

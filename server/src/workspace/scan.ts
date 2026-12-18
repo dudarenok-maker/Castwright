@@ -17,6 +17,7 @@ import {
   makeBookId,
   stateJsonPath,
 } from './paths.js';
+import { coverImageUrlFor, type CoverImageSource } from '../cover/cover-url.js';
 import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
@@ -50,6 +51,7 @@ import {
   type TakeFields,
 } from './take-fields.js';
 import { describeVoice } from '../tts/voice-mapping.js';
+import { deterministicGradient } from '../cover/gradient.js';
 
 export type LibraryBookStatus =
   | 'not_analysed'
@@ -195,9 +197,13 @@ export interface BookStateJson {
       `source: 'openlibrary'` by the presence of `openLibraryId`. */
   coverImage?: {
     /** Discriminator. Legacy records (pre-multi-source) may carry
-        `openLibraryId` instead of `candidateId`; both are unused at read
-        time (the scan only checks presence + the bytes on disk). */
-    source?: 'openlibrary' | 'apple' | 'google' | 'local';
+        `openLibraryId` instead of `candidateId`. At read time `source` picks
+        what the UI offers (no Remove for a designed cover); `openLibraryId` is
+        unused. */
+    source?: CoverImageSource;
+    /** Epoch ms of the last write of the cover bytes; the `?v=` of the cover
+        URL. Absent on legacy records (see `coverVersion`). */
+    version?: number;
     /** Composite `<source>:<localId>` written by the multi-source fetch. */
     candidateId?: string;
     /** Legacy (plan 36) — OpenLibrary-only id. Read-tolerated, not written. */
@@ -466,6 +472,9 @@ export interface LibraryBook {
       been fetched / picked — the card / Listen header fall back to the
       procedural gradient. */
   coverImageUrl?: string;
+  /** Where the cover on disk came from; null when there is no cover (or a
+      legacy record does not say). */
+  coverSource: CoverImageSource | null;
   /** Plan 40 — optional pan + zoom applied at render time. Absent →
       bare `object-cover` (pre-plan-40 behaviour). Only meaningful
       when `coverImageUrl` is present too. */
@@ -689,22 +698,6 @@ function findManuscriptFile(bookDir: string): string | null {
   return null;
 }
 
-function deterministicGradient(seed: string): [string, string] {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
-  const palette: Array<[string, string]> = [
-    ['#3C194F', '#0F0E0D'],
-    ['#6B6663', '#1A1A1A'],
-    ['#D4A04E', '#7B5A26'],
-    ['#A43C6C', '#3C194F'],
-    ['#1F3A5F', '#0A1628'],
-    ['#5C3A1E', '#2A1810'],
-    ['#3E5F4A', '#162820'],
-    ['#7A2E3C', '#2A0F14'],
-  ];
-  return palette[Math.abs(h) % palette.length];
-}
-
 function relativeTimeFromMs(then: number): string {
   const diffMs = Date.now() - then;
   const m = Math.round(diffMs / 60_000);
@@ -765,8 +758,12 @@ async function scanBook(
      the next user-driven pick. */
   const coverImageUrl =
     state?.coverImage && existsSync(coverImagePath(bookDir))
-      ? `/api/books/${bookId}/cover`
+      ? coverImageUrlFor(bookId, state.coverImage)
       : undefined;
+  /* Legacy (plan 36) records carry no `source`, only `openLibraryId`. */
+  const coverSource = coverImageUrl
+    ? (state?.coverImage?.source ?? (state?.coverImage?.openLibraryId ? 'openlibrary' : null))
+    : null;
   const coverFraming = coverImageUrl ? state?.coverImage?.framing : undefined;
   /* Excluded chapters (front/back-matter the user opted out of narrating)
      don't count toward the chapterCount or completion math — otherwise a
@@ -959,6 +956,7 @@ async function scanBook(
     lastWorkedOn,
     coverGradient,
     coverImageUrl,
+    coverSource,
     coverFraming,
     /* Plan 73 — surface state.json tags onto the wire. Default to []
        so books written before the field landed render an empty chip
