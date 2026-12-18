@@ -148,7 +148,9 @@ describe('CoquiInstallBootstrap', () => {
         asked += 1;
         return false;
       },
-      spawnFn: () => makeFakeChild(1) as never,
+      /* Exit 0 on weights-missing reaches the Download-weights error only if
+         the async probe's false is awaited (#6045). */
+      spawnFn: () => makeFakeChild(0) as never,
       ...OFFLINE,
     });
     const job = b.start();

@@ -32,12 +32,13 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 
 /* Repair on a "installed but fails to load" card must run the installer even
    though the weights + TTS dir are on disk (#6044): consult the live import. */
+export async function coquiImportBroken(): Promise<boolean> {
+  const h = await probeSidecarHealth();
+  return h.coquiImportOk === false || h.status !== 'reachable';
+}
 const defaultBootstrap = new CoquiInstallBootstrap({
   repoRoot: REPO_ROOT,
-  importBrokenFn: async () => {
-    const h = await probeSidecarHealth();
-    return h.coquiImportOk === false || h.status !== 'reachable';
-  },
+  importBrokenFn: coquiImportBroken,
 });
 let bootstrap: CoquiInstallBootstrap = defaultBootstrap;
 
