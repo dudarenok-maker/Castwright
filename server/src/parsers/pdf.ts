@@ -21,7 +21,7 @@
    deps round-3 migration. */
 
 import { PDFParse } from 'pdf-parse';
-import { parseText, parseSeriesFromTitle } from './text.js';
+import { parseText, parseSeriesFromTitle, isNumberedChapterHeading } from './text.js';
 import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
 
@@ -55,8 +55,13 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    detector (and its subtitle merge) applies unchanged. It lives here, not in
    text.ts, so the TXT / Markdown / EPUB paths cannot be affected: they never call it.
 
-   A numeral line is rewritten only inside a RUN that starts at 1: at least MIN_RUN
-   lines, each one more than the last, with at least MIN_BODY characters of text
+   A text that already has MIN_RUN keyword-and-number headings (`CHAPTER I.`, `Chapter
+   One`, `Chapter 3: Title`; text.ts' isNumberedChapterHeading, the test parseText's own
+   split uses) is left alone: parseText splits it already, and numbered sections inside
+   its chapters must not re-split it.
+
+   Otherwise a numeral line is rewritten only inside a RUN that starts at 1: at least
+   MIN_RUN lines, each one more than the last, with at least MIN_BODY characters of text
    between neighbours. (A book that restarts at 1, for example per part, gives
    one run per part.) It is deliberately conservative:
    - a line must be a lone number with a blank line before it (a page number
@@ -64,19 +69,25 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      and must not sit in a column of one- or two-character lines (a vertical text
      extraction or a table of contents);
    - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text),
-     or whose spacing is near-constant over a long run, looks like running page
-     numbers or numbered paragraphs and is left alone;
-   - numbered sections inside the chapters, and list items or recipe steps, each
-     restart at 1 and are tied to the block they sit in, never to another block's
-     numerals, so they neither pass for the opener run nor, when their spacing is
-     under MIN_MEDIAN_GAP, become chapters (a run of openers that covers them wins);
+     or whose spacing is near-constant over a long run and holds no sections, looks like
+     running page numbers or numbered paragraphs and is left alone. Numbered points or recipe steps
+     longer than that are indistinguishable from short chapters and are read as such;
+   - a run is built from its first 1 outwards: the next member is the first later numeral
+     one higher, and the numerals between two members must read as the numbered
+     sections of the first (1, 2, 3, ...). A numeral that would also continue such a
+     section run is a member only when a restart at 1 follows it (an opener with
+     sections of its own); with nothing after it, it is the next section. Sections
+     inside chapters therefore stay in their chapters, whatever their number or length;
+   - a run that starts within a typical chapter past an accepted run's last member and is
+     shorter, at least OPENER_SPACING times as tightly spaced, or begins less than 1/OPENER_SPACING
+     of its own spacing past that member (an intro, not a chapter), is that run's sections,
+     not a second set of chapters;
    - a run whose numerals are the first line of at least FOLIO_PAGE_SHARE of the
-     text-bearing pages it spans is a running folio drawn first on each page, whatever
-     the page length, and is left alone; pages with no text (plates, blanks) are not
-     counted, and chapters of two or more pages, mid-page openers or several openers
-     on one page fall short. This needs the page boundaries, so it applies only when
-     the caller passes them (parsePdf does);
-   - a text that already has MIN_RUN "Chapter N" headings is left alone. */
+     pages it spans is a running folio drawn first on each page, whatever
+     the page length, and is left alone; plates and blanks (a page under PLATE_CHARS
+     that does not open with a numeral) are not counted, and chapters of two or more
+     pages, mid-page openers or several openers on one page fall short. This needs the
+     page boundaries, so it applies only when the caller passes them (parsePdf does). */
 const MIN_RUN = 3;
 const MIN_BODY = 200;
 const MIN_MEDIAN_GAP = 2000;
@@ -84,9 +95,12 @@ const MIN_FOLLOWING_LINE = 3;
 const UNIFORM_RUN = 8;
 const UNIFORM_CV = 0.15;
 const FOLIO_PAGE_SHARE = 0.6;
+const PLATE_CHARS = 600;
 const OPENER_SPACING = 2;
+const MAX_GAP_NUMERALS = 64;
+const MAX_STRAY_NUMERALS = 2;
+const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
-const KEYWORD_HEADING_RE = /^\s*chapter\s+\d+/i;
 
 interface NumeralLine {
   index: number;
@@ -100,8 +114,11 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function looksLikePageNumbers(gaps: number[]): boolean {
-  if (median(gaps) < MIN_MEDIAN_GAP) return true;
+function isTooTight(gaps: number[]): boolean {
+  return median(gaps) < MIN_MEDIAN_GAP;
+}
+
+function isTooUniform(gaps: number[]): boolean {
   if (gaps.length + 1 < UNIFORM_RUN) return false;
   const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
   const variance = gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length;
@@ -124,7 +141,7 @@ function pageOf(pageStarts: number[], offset: number): number {
    `${page}\n\n`, so a page's start is the sum of the earlier pages' lengths + 2). */
 export function normalizePdfText(text: string, pageStarts?: number[]): string {
   const lines = text.split('\n');
-  if (lines.filter((l) => KEYWORD_HEADING_RE.test(l)).length >= MIN_RUN) return text;
+  if (lines.filter(isNumberedChapterHeading).length >= MIN_RUN) return text;
 
   const offsets: number[] = [];
   let offset = 0;
@@ -142,21 +159,6 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     candidates.push({ index: i, value: Number(m[1]), offset: offsets[i] });
   }
 
-  /* Every candidate keeps one predecessor: an earlier numeral one lower with MIN_BODY of
-     text between them. Candidates are taken in text order and each numeral claims the
-     NEAREST one lower that nothing has claimed yet, so the numbered sections or list
-     items inside a chapter chain to the numeral just before them and stay in their own
-     run: a section numeral is never stitched to an earlier chapter's or list's, and a
-     chapter opener never stands in for a section. A numeral followed straight away by a
-     restart at 1 is an opener with sections after it; when the nearest unclaimed numeral
-     ends a section run, the run of openers (at least OPENER_SPACING times as widely
-     spaced) is the one it continues. A lone 1 starts a chain but displaces nothing: a
-     stray 1 inside a chapter leaves the run it interrupts open. */
-  const pred = new Map<number, number>();
-  const hasSuccessor = new Set<number>();
-  const byValue = new Map<number, number[]>();
-  const headOffset: number[] = [];
-  const runLength: number[] = [];
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
     /* Walks the whitespace-collapsed text from p and stops once it has enough, so the cost
        is about MIN_BODY characters however far apart the two numerals are. */
@@ -174,91 +176,100 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     }
     return false;
   };
-  const spacingOf = (p: number): number =>
-    runLength[p] > 1 ? (candidates[p].offset - headOffset[p]) / (runLength[p] - 1) : Infinity;
-  candidates.forEach((c, k) => {
-    if (c.value === 1) {
-      pred.set(k, -1);
-      headOffset[k] = c.offset;
-      runLength[k] = 1;
-    } else {
-      /* Having MIN_BODY between is monotone in distance, so every earlier numeral does
-         once the nearest one does: scan back from the nearest only to find that edge. */
-      const earlier = byValue.get(c.value - 1) ?? [];
-      let edge = earlier.length - 1;
-      while (edge >= 0 && !hasBody(candidates[earlier[edge]], c)) edge--;
-      if (edge < 0) return;
-      let nearest = edge;
-      while (nearest >= 0 && hasSuccessor.has(earlier[nearest])) nearest--;
-      let chosen: number;
-      if (nearest < 0) {
-        chosen = earlier[edge];
-      } else {
-        chosen = earlier[nearest];
-        /* An opener has sections after it (a restart at 1) or sits a chapter away from
-           the next numeral; a section numeral has its next one a section away. */
-        const next = candidates[k + 1];
-        const opener =
-          !next ||
-          next.value === 1 ||
-          (next.value === c.value + 1 &&
-            next.offset - c.offset >= OPENER_SPACING * spacingOf(chosen));
-        if (opener) {
-          if (!Number.isFinite(spacingOf(chosen))) {
-            for (let i = 0; i < nearest; i++) {
-              if (hasSuccessor.has(earlier[i])) continue;
-              chosen = earlier[i];
-              break;
-            }
-          } else {
-            let widest = OPENER_SPACING * spacingOf(chosen);
-            for (let i = nearest - 1; i >= 0; i--) {
-              const p = earlier[i];
-              if (hasSuccessor.has(p) || spacingOf(p) < widest) continue;
-              chosen = p;
-              widest = spacingOf(p);
-            }
+
+  /* The best run each candidate can head, as the next member of one. A run goes on with a
+     later numeral one higher than its last member, reading the numerals in between as that
+     member's own sections (a stray one is let through, a few at most). A numeral that would
+     also be the next section (1, 2, 3 ... then 4 after a run of three) is the next member
+     only when a restart at 1 follows it, or the run goes on beyond it and a restart comes
+     later in the text: an opener with sections of its own, or one followed by more openers.
+     (Numerals past the last restart only ever go on as the last chapter's sections.) A run may stop at any member.
+     Runs are weighed by the numerals they leave unexplained (those in their gaps, and in the
+     next TAIL_WINDOW after their last member, that are neither a section nor a restart),
+     fewest first: openers whose sections follow them explain every numeral, while a run
+     through some of the sections leaves the next opener unexplained. Of equal costs the
+     longer run wins, then one that does not rest on a numeral that could be a section, then
+     the earlier. Candidates are read last to first, so a member's own
+     best run is known when it is weighed. */
+  const lastRestart = candidates.map((c) => c.value).lastIndexOf(1);
+  const cost = new Array<number>(candidates.length).fill(0);
+  const runLength = new Array<number>(candidates.length).fill(1);
+  const nextMember = new Array<number>(candidates.length).fill(-1);
+  for (let at = candidates.length - 1; at >= 0; at--) {
+    let tail = 0;
+    let open = 0;
+    for (let j = at + 1; j < candidates.length && j - at <= TAIL_WINDOW; j++) {
+      const v = candidates[j].value;
+      if (v === open + 1) open = v;
+      else if (v === 1) open = 1;
+      else tail++;
+    }
+    cost[at] = tail;
+    const want = candidates[at].value + 1;
+    let section = 0;
+    let stray = 0;
+    for (let j = at + 1; j < candidates.length && j - at <= MAX_GAP_NUMERALS; j++) {
+      const v = candidates[j].value;
+      if (v === want && hasBody(candidates[at], candidates[j])) {
+        const asSection = section > 0 && v === section + 1;
+        if (!asSection || candidates[j + 1]?.value === 1 || (runLength[j] > 1 && j < lastRestart)) {
+          const viaCost = stray + cost[j];
+          const longer = runLength[j] + 1 - runLength[at];
+          if (viaCost < cost[at] || (viaCost === cost[at] && (longer > 0 || (longer === 0 && !asSection)))) {
+            cost[at] = viaCost;
+            runLength[at] = runLength[j] + 1;
+            nextMember[at] = j;
           }
+          if (!asSection) break;
         }
       }
-      pred.set(k, chosen);
-      hasSuccessor.add(chosen);
-      headOffset[k] = headOffset[chosen];
-      runLength[k] = runLength[chosen] + 1;
+      if (v === section + 1) section = v;
+      else if (v === 1) section = 1;
+      else if (v < want || ++stray > MAX_STRAY_NUMERALS) break;
     }
-    const same = byValue.get(c.value);
-    if (same) same.push(k);
-    else byValue.set(c.value, [k]);
-  });
-
-  /* A chain is a path back from a numeral nothing builds on. Longest first; one whose
-     span overlaps an accepted run is dropped (numbered sections inside the chapters of
-     a longer run). A run that fails the page-number checks claims no span. */
-  const chains: NumeralLine[][] = [];
-  for (const k of pred.keys()) {
-    if (hasSuccessor.has(k)) continue;
-    const chain: NumeralLine[] = [];
-    for (let at = k; at >= 0; at = pred.get(at)!) chain.unshift(candidates[at]);
-    if (chain.length >= MIN_RUN) chains.push(chain);
   }
-  chains.sort((a, b) => b.length - a.length || a[0].offset - b[0].offset);
+
+  const chains: NumeralLine[][] = [];
+  const chainCost = new Map<NumeralLine[], number>();
+  candidates.forEach((c, k) => {
+    if (c.value !== 1 || runLength[k] < MIN_RUN) return;
+    const chain: NumeralLine[] = [];
+    for (let at = k; at >= 0; at = nextMember[at]) chain.push(candidates[at]);
+    chains.push(chain);
+    chainCost.set(chain, cost[k]);
+  });
+  const gapsOf = (chain: NumeralLine[]) => chain.slice(1).map((c, k) => c.offset - chain[k].offset);
+  /* The run that leaves the fewest numerals unexplained first, then the earliest: it is the
+     chapters, and a run starting inside it is its sections (or a stitching of them). */
+  const medians = new Map(chains.map((chain) => [chain, median(gapsOf(chain))]));
+  chains.sort(
+    (a, b) => chainCost.get(a)! - chainCost.get(b)! || a[0].offset - b[0].offset || b.length - a.length,
+  );
 
   /* Text-bearing pages before each page, counted once and only when a chain needs them. */
   let textPagesBefore: number[] | undefined;
   /* A running folio is the first line of nearly every page that carries text, so a chain
      is one when its members (all but the last, whose chapter has no end here) open at
-     least FOLIO_PAGE_SHARE of the text-bearing pages from its first member's page to its
-     last's. Pages with no text (a plate, a blank) do not count, so an unnumbered page
-     after each text page leaves a folio a folio; chapters of two or more pages, or
-     openers that sit mid-page, fall short. */
+     least FOLIO_PAGE_SHARE of the pages from its first member's page to its last's. A page
+     counts when it opens with a numeral or holds PLATE_CHARS of text: a plate or a blank
+     (a picture with a caption) after each text page leaves a folio a folio; chapters of
+     two or more pages, or openers that sit mid-page, fall short. */
   const isFolio = (chain: NumeralLine[], starts: number[]): boolean => {
     if (!textPagesBefore) {
       textPagesBefore = [0];
       for (let p = 0; p < starts.length; p++) {
         const end = p + 1 < starts.length ? starts[p + 1] : text.length;
         let chars = 0;
-        for (let i = starts[p]; i < end && chars < MIN_BODY; i++) if (!/\s/.test(text[i])) chars++;
-        textPagesBefore.push(textPagesBefore[p] + (chars >= MIN_BODY ? 1 : 0));
+        for (let i = starts[p]; i < end && chars < PLATE_CHARS; i++) if (!/\s/.test(text[i])) chars++;
+        let counts = chars >= PLATE_CHARS;
+        if (!counts) {
+          let first = starts[p];
+          while (first < end && /\s/.test(text[first])) first++;
+          let last = first;
+          while (last < end && text[last] !== '\n') last++;
+          counts = NUMERAL_LINE_RE.test(text.slice(first, last));
+        }
+        textPagesBefore.push(textPagesBefore[p] + (counts ? 1 : 0));
       }
     }
     const first = pageOf(starts, chain[0].offset);
@@ -276,23 +287,39 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   };
 
   const rewrite = new Map<number, number>();
-  const spans: Array<{ start: number; end: number; reach: number; length: number }> = [];
+  const spans: Array<{ start: number; end: number; reach: number; median: number; length: number }> = [];
   for (const chain of chains) {
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
-    /* A shorter run starting within the last chapter of an accepted run is that chapter's
-       own numbered sections, so the claim reaches a typical chapter past the last opener. */
+    const gaps = gapsOf(chain);
+    const mid = median(gaps);
+    /* Inside an accepted run, or starting within a typical chapter past its last opener
+       and shorter, much tighter or right after it: that chapter's own sections. */
     if (
       spans.some(
-        (s) => (start <= s.end && end >= s.start) || (chain.length < s.length && start <= s.reach),
+        (s) =>
+          (start <= s.end && end >= s.start) ||
+          (start <= s.reach &&
+            (chain.length < s.length ||
+              mid * OPENER_SPACING <= s.median ||
+              start - s.end < mid / OPENER_SPACING)),
       )
     ) {
       continue;
     }
-    const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
-    if (looksLikePageNumbers(gaps)) continue;
+    if (isTooTight(gaps)) continue;
+    /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of
+       its own (a tighter run inside it): that is chapters of a similar length. */
+    if (
+      isTooUniform(gaps) &&
+      !chains.some(
+        (o) => o[0].offset >= start && o[o.length - 1].offset <= end && medians.get(o)! * OPENER_SPACING <= mid,
+      )
+    ) {
+      continue;
+    }
     if (pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts)) continue;
-    spans.push({ start, end, reach: end + median(gaps), length: chain.length });
+    spans.push({ start, end, reach: end + mid, median: mid, length: chain.length });
     for (const c of chain) rewrite.set(c.index, c.value);
   }
 

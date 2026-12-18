@@ -167,36 +167,45 @@ byte-identically). A candidate is a lone-numeral line with a blank line before i
 line follows, one of at least 3 characters. It rewrites an ascending run of candidates to
 `Chapter N` when: the run starts at 1 (one run per restart), has at least 3 lines, at least
 200 characters between neighbours, a median spacing of at least 2,000 characters, and (for
-runs of 8 or more) spacing that is not near-constant. A text that already has 3 `Chapter N`
-headings is left alone. The first attempt (any ascending run from any start, median spacing
+runs of 8 or more) spacing that is not near-constant, unless the run holds numbered sections of
+its own. A text that already has 3 keyword-and-number chapter headings (`CHAPTER I.`, `Chapter
+One`, `Chapter 3: Title`; the test `parseText` itself splits on, exported from `text.ts` as
+`isNumberedChapterHeading`, minus Part / Book / Act / Section / Scene, the divisions above
+chapters) is left alone: `parseText` splits it already, and numbered sections inside its chapters
+must not re-split it (the v4-to-v5 regression found in review pass 3, 6 chapters becoming 16 on a
+real PDF). The first attempt (any ascending run from any start, median spacing
 1,200) rewrote two books that were already right, so the final rule is stricter; the stricter
-rule is why so few books change. Two guards were added after PR review (the rule below is
-the one at head `31f39362`, described by the header comment of `pdf.ts`):
+rule is why so few books change. The guards added after PR review are described by the header
+comment of `pdf.ts`; in short:
 
 - **Header folios.** `parsePdf` passes the page boundaries (`pageStarts`, derived from
   pdf-parse 2's per-page text lengths). A chain is a running folio, and is rejected, when its
   members (all but the last, whose chapter has no end here) are the first line of at least 60%
-  of the text-bearing pages it spans, from its first member's page to its last's. A page with
-  fewer than 200 non-space characters (a plate, a blank) does not count, so an unnumbered page
-  after each text page leaves a folio a folio. Chapters of two or more pages, openers that sit
-  mid-page and several openers on one page fall short of the share, so short chapters are
-  rewritten; an earlier version of this guard compared the median page step with one page and
-  is gone. Without `pageStarts` (direct callers, unit tests) this check is skipped.
-- **Chain linking.** A lone `1` starts a chain but does not cut off the open one, so a stray
-  `1` inside a chapter leaves the opener chain intact. Numerals are taken in text order and each
-  continues the nearest earlier numeral one lower, with at least 200 characters of text
-  between them (checked linearly, stopping once there is enough), that no numeral has
-  continued yet, so the numbered sections or list items inside a chapter chain to the one just
-  before them and stay in their own chain, whatever their length. The exception is an
-  opener with sections after it (a numeral followed by a restart at 1, or a chapter away from the
-  next numeral): when the nearest free numeral ends a section chain, it continues the chain of
-  openers instead (at least twice as widely spaced). Chains are tried longest first and one
-  overlapping an accepted chain, or a shorter one starting within a typical chapter past its last
-  opener (the last chapter's own sections), is dropped, so numbered sections do not stand in for
-  the openers and a list of numbered points or recipe steps is not read as chapters.
+  of the pages it spans, from its first member's page to its last's. A page counts when it opens
+  with a numeral or holds at least 600 non-space characters, so a plate or blank after each text
+  page, even one with a two-sentence caption, leaves a folio a folio. Chapters of two or more
+  pages, openers that sit mid-page and several openers on one page fall short of the share, so
+  short chapters are rewritten. Without `pageStarts` (direct callers, unit tests) this check is
+  skipped.
+- **Chain building.** A chain starts at a lone `1` and goes on with the first later numeral one
+  higher, reading the numerals between two members as the first one's own sections (1, 2, 3 ...).
+  A numeral that could equally be the next section is a member only when a restart at 1 follows
+  it, or the chain goes on beyond it and a restart comes later in the text. Where readings differ,
+  the chain that leaves the fewest numerals unexplained wins, then the longer one. Chains are
+  taken fewest-unexplained first, earliest first; one overlapping an accepted chain, or one
+  starting within a typical chapter past its last opener that is shorter, at least twice as
+  tightly spaced, or begins right after it (an intro, not a chapter), is that chapter's own
+  sections and is dropped. Numbered points or recipe steps shorter than 2,000 characters on average
+  are not read as chapters; longer ones cannot be told from short chapters and are.
+- **Known limits.** Two shapes of sectioned books still read as a missing chapter or a few extra
+  chapters: a final chapter with no sections that follows a chapter with exactly its own number
+  of sections (the last opener is read as that chapter's next section, so one chapter is missing),
+  and some books with many consecutive section-less chapters. A seeded generator of 400 books of
+  4 to 15 chapters with 0 to 7 sections each reads 397 of them right.
 
 The library sweep below was run at head `31f3936299470a9755ec754e55fff7d414df10a1`
-(`6046-library-sweep.mjs`, extractor version 5) against the same 84 PDFs as the baseline, and
+(`6046-library-sweep.mjs`, extractor version 5), before the review-pass-3 fix round (see the
+fix-round section at the end for the re-run) against the same 84 PDFs as the baseline, and
 replaces the figures taken on the first shipped rule.
 
 Library sweep, 84 PDFs (83 parsed, 1 unreadable before and after; 81 with a sibling EPUB):
@@ -242,6 +251,15 @@ The other class A books are not fixed: their numerals are not preceded by a blan
 sit in runs that start above 1, or are mixed with page numbers, so the guards (correctly)
 reject them. Outline splitting or a smarter page-number test is the next design question;
 it is out of scope here.
+
+## Review-pass-3 fix round: library re-run
+
+Re-run of `6046-library-sweep.mjs` at the fix-round head, same 84 PDFs, against the baseline
+(unchanged v4 parser). Three books change; the other 81 are identical to before. #56 moves from
+8 to 92 chapters against the EPUB's 198 (closer); #46 and #47 are the two already accepted above
+(EPUB text checked, owner decision 2026-12-18), unchanged at 39 and 46. No other book moves
+further from its EPUB count than at v4. The fix round's first gate counted `Book N` / `Part N`
+lines as chapter headings and so also blocked #56; the gate now ignores those divisions.
 
 ## Not changed by #6053
 

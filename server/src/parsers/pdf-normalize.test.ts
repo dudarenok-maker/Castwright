@@ -248,6 +248,8 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
     ['a captioned plate after every text page', (n) => `Plate ${n + 1}. The harbour.`, 1],
     ['a captioned plate after every 2nd text page', (n) => `Plate ${n + 1}. The harbour.`, 2],
     ['a captioned plate after every 3rd text page', (n) => `Plate ${n + 1}. The harbour.`, 3],
+    ['a 260-character caption on a plate after every text page', (n) => longPara(`Cap${n}`, 260), 1],
+    ['a 400-character caption on a plate after every text page', (n) => longPara(`Cap${n}`, 400), 1],
   ];
   for (const [label, plate, every] of plates) {
     it(`leaves a header folio alone with ${label}`, () => {
@@ -327,5 +329,95 @@ describe('normalizePdfText on books with many numbered sections (#6046)', () => 
     for (let i = 0; i < 1500; i++) parts.push('2', prose(30));
     const { ms } = timed(parts.join('\n\n'));
     expect(ms).toBeLessThan(BOUND_MS);
+  });
+});
+
+/* PR #6061 review pass 3: every sectioned test asserts WHICH lines are rewritten (each one
+   opens a chapter: the intro paragraph follows it), not only how many; a book whose
+   chapters already carry real headings is left alone; a long-captioned plate is not a
+   text page. Shapes are driven by a seeded generator as well as fixed fixtures. */
+describe('normalizePdfText sectioned chapters, asserted by position (#6046)', () => {
+  const chapterLines = (out: string) => out.split('\n').filter((l) => /^Chapter \d+$/.test(l));
+  /* sections[i] numbered sections after chapter i+1's opener and intro */
+  function sectioned(sections: number[], sectionSentences: (i: number) => number, intro = 8): string {
+    return sections
+      .map((m, i) => {
+        const body = Array.from(
+          { length: m },
+          (_, k) => `${k + 1}\n\n${para(`Sec${i}x${k}`, sectionSentences(i))}`,
+        ).join('\n\n');
+        return `${i + 1}\n\n${para('Intro', intro + (i % 3))}${m ? `\n\n${body}` : ''}`;
+      })
+      .join('\n\n');
+  }
+  function expectOpenersOnly(text: string, chapters: number) {
+    const out = normalizePdfText(text);
+    expect(chapterLines(out)).toEqual(Array.from({ length: chapters }, (_, i) => `Chapter ${i + 1}`));
+    /* every rewritten line is an opener: the intro paragraph follows it, never a section body */
+    expect(out.match(/Chapter \d+\n\nIntro sentence 0/g)).toHaveLength(chapters);
+    expect(parseText(out, { format: 'plaintext', extractorVersion: 5 }).chapters).toHaveLength(chapters);
+  }
+  /* small seeded generator (mulberry32), so a failing shape can be replayed */
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  it('keeps the openers when the number of sections differs from chapter to chapter', () => {
+    expectOpenersOnly(sectioned([3, 0, 2, 4, 1, 3, 2], (i) => 40 + 4 * i), 7);
+  });
+
+  it('keeps the openers when the last chapter has more sections than there are chapters', () => {
+    expectOpenersOnly(sectioned([3, 3, 3, 3, 3, 7], (i) => 30 + i), 6);
+  });
+
+  it('keeps the openers of 4 chapters with 4 sections each', () => {
+    expectOpenersOnly(sectioned([4, 4, 4, 4], (i) => 30 + 3 * i), 4);
+  });
+
+  it('keeps the openers of 3 parts of 10 numbered scenes each', () => {
+    expectOpenersOnly(sectioned([10, 10, 10], (i) => 25 + 5 * i), 3);
+  });
+
+  it('keeps the openers of 8 near-equal chapters of 3 scenes each', () => {
+    expectOpenersOnly(sectioned([3, 3, 3, 3, 3, 3, 3, 3], () => 40), 8);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    'keeps the openers of a seeded book of chapters and scenes (seed %i)',
+    (seed) => {
+      const next = rng(seed);
+      const chapters = 4 + Math.floor(next() * 12);
+      const sections = Array.from({ length: chapters }, () => Math.floor(next() * 8));
+      const sizes = Array.from({ length: chapters }, () => 20 + Math.floor(next() * 100));
+      expectOpenersOnly(sectioned(sections, (i) => sizes[i]), chapters);
+    },
+  );
+});
+
+describe('normalizePdfText on a text that already has chapter headings (#6046)', () => {
+  const scenes = (seed: string) =>
+    [1, 2, 3].map((n) => `${n}\n\n${para(`${seed}s${n}`, 45)}`).join('\n\n');
+
+  it.each([
+    ['roman numerals', ['I', 'II', 'III', 'IV'].map((r) => `CHAPTER ${r}.`)],
+    ['spelled-out numbers', ['One', 'Two', 'Three', 'Four'].map((w) => `Chapter ${w}`)],
+    ['titled headings', ['IV', 'V', 'VI', 'VII'].map((r) => `CHAPTER ${r}\nThe Title Of ${r}`)],
+  ])('leaves a book with %s headings and numbered scenes alone', (_label, headings) => {
+    const text = headings.map((h, i) => `${h}\n\n${scenes(`H${i}`)}`).join('\n\n');
+    expect(normalizePdfText(text)).toBe(text);
+  });
+
+  it('still rewrites bare numerals when the only headings are Book or Part divisions', () => {
+    const divisions = ['Book One', 'Book Two', 'Part III', 'Part IV'].map((h, i) => `${h}\n\n${para(`Div${i}`, 4)}`);
+    const text = `${divisions.join('\n\n')}\n\n${book(['1', '2', '3', '4'])}`;
+    expect(normalizePdfText(text).split('\n').filter((l) => /^Chapter \d$/.test(l))).toHaveLength(4);
+  });
+
+  it('still rewrites bare numerals when the only headings are standalone ones', () => {
+    const text = `Prologue\n\n${para('Pro')}\n\n${book(['1', '2', '3']) }\n\nEpilogue\n\n${para('Epi')}\n\nPreface\n\n${para('Pre')}`;
+    expect(normalizePdfText(text)).toContain('Chapter 3');
   });
 });
