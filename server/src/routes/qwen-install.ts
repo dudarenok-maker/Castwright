@@ -32,9 +32,9 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
    though the package + weights are on disk (#6044): consult the live import. */
 const defaultBootstrap = new QwenInstallBootstrap({
   repoRoot: REPO_ROOT,
-  importBrokenFn: async (unreachableIsBroken) => {
+  importBrokenFn: async () => {
     const h = await probeSidecarHealth();
-    return h.qwenImportOk === false || (unreachableIsBroken && h.status !== 'reachable');
+    return h.qwenImportOk === false || h.status !== 'reachable';
   },
 });
 let bootstrap: QwenInstallBootstrap = defaultBootstrap;

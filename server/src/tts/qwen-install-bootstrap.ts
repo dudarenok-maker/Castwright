@@ -73,11 +73,10 @@ export interface QwenInstallOptions {
       (qwenImportOk === false). The on-disk probe cannot see a package that
       installed but fails to load, so it reads 'ready'; when this says broken,
       the installer runs anyway so Repair actually repairs (#6044). Defaults to
-      never broken (no live signal). `unreachableIsBroken` is true from run() —
-      an explicit install/repair click, where an unanswering sidecar is "not
-      known good" — and from recheck(), which promotes a job only once the
-      sidecar answers and reports the import OK. */
-  importBrokenFn?: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
+      never broken (no live signal). An unanswering sidecar counts as broken,
+      for run() — an explicit install/repair click — and for recheck(), which
+      promotes a job only once the sidecar answers and reports the import OK. */
+  importBrokenFn?: () => boolean | Promise<boolean>;
   /** Install flags forwarded to install-qwen3.mjs (e.g. ['--cpu']). The full
       install (Base + VoiceDesign) is the default — bespoke voices need the
       VoiceDesign model, so we do NOT pass --skip-design. */
@@ -111,7 +110,7 @@ export class QwenInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: QwenSpawnFn;
   private readonly detectFn: () => QwenInstallState | Promise<QwenInstallState>;
-  private readonly importBrokenFn: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
+  private readonly importBrokenFn: () => boolean | Promise<boolean>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -182,7 +181,7 @@ export class QwenInstallBootstrap {
        import: the disk probe cannot see a package that installed but fails to
        load, and short-circuiting would report it as repaired (#6044). */
     const before = await this.detectFn();
-    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn(true))) {
+    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -303,7 +302,7 @@ export class QwenInstallBootstrap {
     if (
       (state === 'ready' || state === 'loaded') &&
       job.status !== 'installed' &&
-      !(await this.importBrokenFn(true))
+      !(await this.importBrokenFn())
     ) {
       this.transition(job, 'installed', { step: 'Done. Qwen3-TTS installed.' });
     }

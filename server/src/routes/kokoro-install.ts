@@ -28,9 +28,9 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
    though the weights are on disk (#6044): consult the live import. */
 const defaultBootstrap = new KokoroInstallBootstrap({
   repoRoot: REPO_ROOT,
-  importBrokenFn: async (unreachableIsBroken) => {
+  importBrokenFn: async () => {
     const h = await probeSidecarHealth();
-    return h.kokoroImportOk === false || (unreachableIsBroken && h.status !== 'reachable');
+    return h.kokoroImportOk === false || h.status !== 'reachable';
   },
 });
 let bootstrap: KokoroInstallBootstrap = defaultBootstrap;

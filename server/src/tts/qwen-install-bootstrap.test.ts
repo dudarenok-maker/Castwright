@@ -138,14 +138,14 @@ describe('QwenInstallBootstrap', () => {
     expect(b.getJob(job.id)?.step).toBe('Already installed.');
   });
 
-  it('asks importBrokenFn to treat an unreachable sidecar as broken for both run() and recheck() (#6044)', async () => {
-    const asked: boolean[] = [];
+  it('consults importBrokenFn from both run() and recheck() (#6044)', async () => {
+    let asked = 0;
     let state: QwenInstallState = 'weights-missing';
     const b = new QwenInstallBootstrap({
       repoRoot: '/repo',
       detectFn: () => state,
-      importBrokenFn: async (unreachableIsBroken) => {
-        asked.push(unreachableIsBroken);
+      importBrokenFn: async () => {
+        asked += 1;
         return false;
       },
       spawnFn: () => makeFakeChild(0) as never,
@@ -155,10 +155,10 @@ describe('QwenInstallBootstrap', () => {
     await until(() => b.getJob(job.id)?.status === 'error');
     state = 'ready';
     await b.recheck(job.id);
-    expect(asked).toEqual([true]);
+    expect(asked).toBe(1);
     const run2 = b.start();
     await until(() => b.getJob(run2.id)?.status === 'installed');
-    expect(asked).toEqual([true, true]);
+    expect(asked).toBe(2);
   });
 
   it('recheck does not promote a job while the sidecar is unreachable, even with the disk ready (#6044)', async () => {
@@ -167,8 +167,8 @@ describe('QwenInstallBootstrap', () => {
     const b = new QwenInstallBootstrap({
       repoRoot: '/repo',
       detectFn: () => state,
-      /* Mirrors the route's probe: unreachable reads as broken only when asked to. */
-      importBrokenFn: async (unreachableIsBroken) => unreachable && unreachableIsBroken,
+      /* Mirrors the route's probe: an unreachable sidecar reads as broken. */
+      importBrokenFn: async () => unreachable,
       spawnFn: () => makeFakeChild(0) as never,
       ...OFFLINE,
     });
