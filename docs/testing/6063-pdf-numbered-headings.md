@@ -58,5 +58,14 @@ Every `N. Title` line, lengths and booleans only (rows 1-8 are the contents list
 | before | 14 | 23 | 34 |
 | after | 13 | 22 | 32 |
 
-Two books moved further from their EPUB's count (book #61: 5 -> 32 against 11; book #63: 5 -> 29 against 5). Both carry the target shape (a run of 24 and of 27 `N. Title` lines ascending from 1, about 25,000-30,000 characters apart, one contents list); the EPUB count may be the one that is off. This is reported on #6065 for an owner decision.
+Two books moved further from their EPUB's count (book #61: 5 -> 32 against 11; book #63: 5 -> 29 against 5). Both carry the target shape (a run of 24 and of 27 `N. Title` lines ascending from 1, about 25,000-30,000 characters apart, one contents list); the EPUB count may be the one that is off. The owner accepted both after an EPUB text check (see below).
 
+
+### Owner decision on books #61 and #63 (2026-12-19): EPUB TOC coarser than its text
+
+The owner asked for the EPUB text to be checked before deciding. Counts only, no titles or text:
+
+- **book #61** (EPUB count 11): the EPUB text carries 27 body `N. Title` heading lines ascending from 1, spread over eight of its chapters (3-5 per chapter), plus a 27-line contents list in its last chapter. The PDF's 27 headings match. EPUB TOC coarser than its text; the new PDF count is right.
+- **book #63** (EPUB count 5): the EPUB text carries the 24-entry contents list (all within about 370 characters) at the head of its second chapter, and the same 24 titles appear inline in the body text after it (each at least once), but not as separate heading lines, so the EPUB's own chapter split merges them. The PDF's 24 chapters are 18,000-37,000 characters each. EPUB TOC coarser than its text; the new PDF count is accepted. Evidence is weaker than for #61 (headings merged into running text, not on their own lines).
+
+Both are recorded in the aggregates as "EPUB TOC coarser than its text". No tightening was needed, so book #60's gain (12 -> 19, EPUB 17) is kept.
