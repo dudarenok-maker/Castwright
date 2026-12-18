@@ -109,11 +109,11 @@ const ALLOWLIST_PATH = join(LIB_DIR, 'faded-text-allowlist.json');
    `(--var)` shorthand) is counted: an arbitrary value this guard cannot read is not shown
    to be >= 0.60. */
 const TEXT_TOKEN_FADE =
-  /\btext-(?:ink(?:-soft|-mute)?|canvas(?:-warm|-mute)?|cream|magenta(?:-on-dark)?|purple-deep|peach-ink)\/(\[[^\]\s]*\]|\([^)\s]*\)|\d+)(?![\w.%[\]()/-])/g;
+  /\btext-(?:ink(?:-soft|-mute)?|canvas(?:-warm|-mute)?|cream|magenta(?:-on-dark)?|purple-deep|peach-ink)\/(\[[^\]\s]*\]|\([^)\s]*\)|\d+(?:\.\d+)?)(?![\w.%[\]()/-])/g;
 /* `opacity-<n>` / `opacity-[<value>]` / `opacity-(<var>)` with its variant prefix. `bg-opacity-*`
    and `text-opacity-*` are not matched (the lookbehind rejects a preceding `-`). */
 const OPACITY_FADE =
-  /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\([^)\s]*\)|\d+)(?![\w.%[\]()/-])/g;
+  /(?<![\w-])((?:[\w\-[\]=.]+:)*)opacity-(\[[^\]\s]*\]|\([^)\s]*\)|\d+(?:\.\d+)?)(?![\w.%[\]()/-])/g;
 const FLOOR_PERCENT = 60;
 /* The only final variants that mark a disabled or inactive control (the owner ruling). A
    variant that merely contains the word (`not-disabled:`, `data-[disabled=false]:`) fades an
@@ -257,6 +257,14 @@ describe('faded-text guard', () => {
     expect(countFaded('hover:text-cream/(--fade)')).toBe(1);
     expect(countFaded('opacity-(--fade)')).toBe(1);
     expect(countFaded('md:opacity-(--fade)')).toBe(1);
+  });
+
+  it('counts a decimal step (Tailwind v4 compiles text-ink/42.5 and opacity-42.5) like an integer one', () => {
+    expect(countFaded('text-ink/42.5')).toBe(1);
+    expect(countFaded('text-ink/5.5')).toBe(1);
+    expect(countFaded('opacity-42.5')).toBe(1);
+    expect(countFaded('opacity-55.5 hover:opacity-42.5')).toBe(2);
+    expect(countFaded('text-ink/60.5 opacity-100.5 hover:opacity-70.5')).toBe(0);
   });
 
   it('fails cream and canvas text fades below /60, prefixed or bracketed, like text-ink', () => {
