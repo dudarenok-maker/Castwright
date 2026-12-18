@@ -101,6 +101,43 @@ describe('CoquiInstallBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
+  it('runs the installer on a ready disk state when the live import is broken (#6044 repair)', async () => {
+    /* Weights + a TTS dir on disk read 'ready' even when `import TTS` fails
+       (pre-fix installs lacked `six`). Repair must not short-circuit then. */
+    let spawned = 0;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      importBrokenFn: async () => true,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0, { stdout: '[install-coqui] Installing coqui-tts\n' }) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(1);
+    expect(b.getJob(job.id)?.step).not.toBe('Already installed.');
+  });
+
+  it('still short-circuits on ready when the live import is not reported broken', async () => {
+    let spawned = 0;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      importBrokenFn: async () => false,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(0);
+  });
+
   it('errors with the stderr tail when the installer exits non-zero', async () => {
     const b = new CoquiInstallBootstrap({
       repoRoot: '/repo',

@@ -65,6 +65,13 @@ export interface CoquiInstallOptions {
   /** Stubbable install-state probe (offline tests). Defaults to the on-disk
       detector against repoRoot. */
   detectFn?: () => CoquiInstallState | Promise<CoquiInstallState>;
+  /** "Does the live sidecar report the installed package failing to import"
+      (coquiImportOk === false). The on-disk probe only checks that a TTS dir
+      and the weights exist, so a venv whose pip install landed without a
+      dependency (#6044: `six`) reads 'ready'; when this says broken, the
+      installer runs anyway so Repair actually repairs. Defaults to never
+      broken (no live signal). */
+  importBrokenFn?: () => boolean | Promise<boolean>;
   /** Install flags forwarded to install-coqui.mjs. */
   installArgs?: readonly string[];
   /** Runs `fn` with the sidecar held down. Defaults to the active
@@ -93,6 +100,7 @@ export class CoquiInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: CoquiSpawnFn;
   private readonly detectFn: () => CoquiInstallState | Promise<CoquiInstallState>;
+  private readonly importBrokenFn: () => boolean | Promise<boolean>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -108,6 +116,7 @@ export class CoquiInstallBootstrap {
         'CoquiInstallBootstrap: real spawn refused under vitest (#3712); inject spawnFn',
       );
     this.detectFn = opts.detectFn ?? (() => detectCoquiInstallStateOnDisk(this.repoRoot));
+    this.importBrokenFn = opts.importBrokenFn ?? (() => false);
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
     this.restoreOrtFn = opts.restoreOrtFn ?? (() => this.restoreOrtInSidecarVenv());
@@ -158,9 +167,12 @@ export class CoquiInstallBootstrap {
   private async run(job: CoquiInstallJob): Promise<void> {
     /* Already installed? short-circuit (idempotent — the install script is also
        idempotent, but skipping the multi-minute spawn is the common path on a
-       box where XTTS was already pre-fetched or auto-downloaded). */
+       box where XTTS was already pre-fetched or auto-downloaded) — unless the
+       live sidecar says the package does not import: the disk probe cannot see
+       a missing dependency, and short-circuiting would report a broken install
+       as repaired (#6044). */
     const before = await this.detectFn();
-    if (before === 'ready' || before === 'loaded') {
+    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
