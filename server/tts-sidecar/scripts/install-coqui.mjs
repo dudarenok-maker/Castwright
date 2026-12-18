@@ -288,9 +288,12 @@ export const COQUI_VERIFY_CODE = [
 // failed the install, although the runtime's on-demand load (CoquiEngine
 // ._ensure_loaded) downloads the same weights fine. ModelManager.download_model
 // only fetches the files into the default user-data dir (no TTS_HOME).
+// progress_bar=True is load-bearing: ModelManager defaults to False (TTS(name)
+// passed True), and the in-app installer's idle watchdog kills a child that is
+// silent for 30 min, so a slow download must keep writing tqdm to stderr.
 export const COQUI_PREFETCH_CODE = [
   'from TTS.utils.manage import ModelManager',
-  "ModelManager().download_model('tts_models/multilingual/multi-dataset/xtts_v2')",
+  "ModelManager(progress_bar=True).download_model('tts_models/multilingual/multi-dataset/xtts_v2')",
   'print("[install-coqui] prefetch ok")',
 ].join('\n');
 

@@ -184,6 +184,10 @@ describe('COQUI_PREFETCH_CODE / prefetchOutcomeLines (#6045)', () => {
     expect(COQUI_PREFETCH_CODE).toContain('[install-coqui] prefetch ok');
   });
 
+  it('enables the tqdm progress bar so the installer idle watchdog sees output', () => {
+    expect(COQUI_PREFETCH_CODE).toContain('ModelManager(progress_bar=True)');
+  });
+
   it('a failed pre-fetch is a WARN that points at the first load, not a FAIL', () => {
     const lines = prefetchOutcomeLines(1);
     expect(lines[0]).toMatch(/^WARN:/);
