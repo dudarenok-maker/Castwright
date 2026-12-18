@@ -4,7 +4,8 @@
 sweep of 84 local PDFs (81 with a sibling EPUB to compare against) shows the reported shape
 widely. The dominant, fixable mechanism is a chapter opener the extractor delivers as a
 **bare numeral on its own line** (`1`, `2.`), which `parseText` never treats as a heading.
-A committed public-domain fixture and an `it.fails` test reproduce it; #6054 flips the test.
+A committed public-domain fixture reproduced it; the fix (#6054) shipped in the same PR and
+the fixture's test (`pdf-real.test.ts`) is now a plain `it` that passes.
 
 ## Library sweep (anonymised aggregates)
 
@@ -52,23 +53,30 @@ headings is under-detected too; the reporter's "TXT parsed correctly" most likel
 
 `server/src/parsers/__fixtures__/gutenberg-alice-bare-numeral.pdf` (77,648 bytes) and
 `.txt`: Project Gutenberg #11 chapters I-IV, headings rewritten to bare numerals set large and
-centred, built by [`6046-make-fixture.mjs`](6046-make-fixture.mjs). The `it.fails` case in
+centred, built by [`6046-make-fixture.mjs`](6046-make-fixture.mjs). The case in
 `pdf-real.test.ts` expects 4 chapters, each with a body over 500 characters. It runs under
-`vitest.config.slow.ts` (the default config excludes `pdf-real.test.ts`). Un-failed it reports
-`expected [ { id: 1, title: 'Chapter 1', ... } ] to have a length of 4 but got 1`.
+`vitest.config.slow.ts` (the default config excludes `pdf-real.test.ts`). It was first
+committed as an `it.fails` that reproduced the defect (`expected [ { id: 1, title:
+'Chapter 1', ... } ] to have a length of 4 but got 1`); the fix flipped it to a plain `it`.
 The expected count is the number of source chapters (what the EPUB reports), not a TXT
 parse: the TXT twin carries the same numerals and also parses to one chapter.
 
-## Recommended fix for #6054
+A second fixture, `folio-header-roman.pdf` (built by
+[`6046-make-folio-fixture.mjs`](6046-make-folio-fixture.mjs)), is a roman-headed book with a
+page number drawn first on every page. Its case in `pdf-real.test.ts` asserts that version 5
+keeps the version 4 chapter split instead of cutting one chapter per page.
+
+## Recommended fix for #6054 (as proposed; what shipped differs, see "The fix")
 
 Add a normalisation step in `pdf.ts`, **before** `parseText`, and nowhere else:
 
 1. Find lines that are only an Arabic number (optionally with a trailing `.` or `)`) with a
-   blank line before and after.
+   blank line before and after. (Shipped: a blank line before only, plus a following line of
+   at least 3 characters.)
 2. Accept them only as a **run**: at least 3 such lines, values strictly ascending by 1 from
    1 (or from a starting value within the run), with a body of at least ~200 characters between
    consecutive ones. This rejects page numbers (which would repeat on every page and sit at
-   page ends), list items and years.
+   page ends), list items and years. (Shipped: the run must start at 1.)
 3. Rewrite each accepted line to `Chapter N` so the existing detector and its subtitle merge
    apply unchanged.
 
@@ -153,15 +161,31 @@ case (for example Pride and Prejudice 29,379 of 737,550 characters; Jane Eyre 59
 
 ## The fix (#6054) and its effect on the library
 
-`normalizePdfText` (`server/src/parsers/pdf.ts`) runs before `parseText`, only at extractor
-version 5 (`MANUSCRIPT_EXTRACTOR_VERSION` 4 -> 5; books pinned to 1-4 re-read byte-identically).
-It rewrites an ascending run of lone-numeral lines to `Chapter N` when: the run starts at 1
-(one run per restart), has at least 3 lines, at least 200 characters between neighbours, a
-blank line before each numeral, a following line of at least 3 characters, a median spacing of
-at least 2,000 characters, and (for runs of 8 or more) spacing that is not near-constant. A text
-that already has 3 `Chapter N` headings is left alone. The first attempt (any ascending run
-from any start, median spacing 1,200) rewrote two books that were already right, so the final
-rule is stricter; the stricter rule is why so few books change.
+`normalizePdfText(text, pageStarts?)` (`server/src/parsers/pdf.ts`) runs before `parseText`,
+only at extractor version 5 (`MANUSCRIPT_EXTRACTOR_VERSION` 4 -> 5; books pinned to 1-4 re-read
+byte-identically). A candidate is a lone-numeral line with a blank line before it and, if a
+line follows, one of at least 3 characters. It rewrites an ascending run of candidates to
+`Chapter N` when: the run starts at 1 (one run per restart), has at least 3 lines, at least
+200 characters between neighbours, a median spacing of at least 2,000 characters, and (for
+runs of 8 or more) spacing that is not near-constant. A text that already has 3 `Chapter N`
+headings is left alone. The first attempt (any ascending run from any start, median spacing
+1,200) rewrote two books that were already right, so the final rule is stricter; the stricter
+rule is why so few books change. Two guards were added after PR review:
+
+- **Header folios.** `parsePdf` passes the page boundaries (`pageStarts`, derived from
+  pdf-parse 2's per-page text lengths). A run whose median step is exactly one page is a page
+  number drawn first on every page, whatever the page length, and is rejected; openers that
+  sit several pages apart still pass. Without `pageStarts` (direct callers, unit tests) this
+  check is skipped.
+- **Run selection.** A lone `1` starts a chain but no longer cuts off the open one, so a stray
+  `1` inside a chapter leaves the opener run intact. Each numeral links to the nearest earlier
+  numeral one lower with at least 200 characters between them, preferring one at least 2,000
+  characters back, so a chapter opener wins over a section numeral inside the chapter. Chains
+  are tried longest first and one overlapping an accepted run is dropped, so numbered sections
+  inside the chapters of a longer run do not stand in for it.
+
+The library sweep below was measured on the first shipped rule; it was not re-run after these
+two guards.
 
 Library sweep, 84 PDFs (83 parsed, 1 unreadable before and after; 81 with a sibling EPUB):
 
