@@ -163,9 +163,12 @@ function runCapture(python, pyArgs, env) {
  * #6044 — `six` is installed explicitly alongside coqui-tts. `TTS/tts/utils/
  * text/punctuation.py` does `import six` at module level (reached from
  * `import TTS.tts.models.xtts`), but coqui-tts does not declare it: it is an
- * undeclared transitive dependency that other packages (e.g. python-dateutil)
- * happen to provide. A fresh profile where none of them is present failed with
- * `ModuleNotFoundError: No module named 'six'`.
+ * undeclared transitive dependency. It used to arrive via coqui-tts ->
+ * matplotlib -> python-dateutil (<= 2.9 requires `six`), but python-dateutil
+ * 4.0 declares only `tzdata` and base.txt does not cap it, so a fresh resolve
+ * gets no `six` and failed with `ModuleNotFoundError: No module named 'six'`.
+ * An older venv that resolved dateutil 2.9 still has it, which is why it did
+ * not reproduce there.
  */
 export function coquiPipInstallSteps(constraints) {
   return [
