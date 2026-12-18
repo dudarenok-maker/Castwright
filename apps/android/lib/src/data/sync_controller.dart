@@ -89,6 +89,7 @@ class SyncController {
         series: b.series,
         seriesPosition: b.seriesPosition,
         downloadState: state,
+        coverUrl: b.coverUrl,
       ));
     }
     return result;
@@ -205,6 +206,7 @@ class SyncController {
           series: b.series,
           seriesPosition: b.seriesPosition?.toDouble(),
           downloadState: BookDownloadState.downloaded,
+          coverUrl: null,
         ),
       );
     }

@@ -19,7 +19,7 @@
    missing-chapter slug list with a "Re-open Generate view" CTA. */
 
 import QRCode from 'qrcode';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IconClose, IconDownload, IconExternal } from '../lib/icons';
 import { ExportQueueRow } from '../components/export-queue-row';
 import { bookExportJobToQueueItem } from '../lib/export-queue-adapter';
@@ -177,6 +177,7 @@ export function ExportAudiobookModal({
      can drop the format/destination toggles and surface tile-specific
      header/body/submit/footer copy from `TILE_HINTS`. */
   const tileHint = tileHintFor(prefill?.appHint);
+  const titleId = useId();
   const [tab, setTab] = useState<TabId>(prefill?.destination ?? initialTab);
   const [format, setFormat] = useState<FormatId>(prefill?.format ?? 'm4b');
   const [captionFileFormat, setCaptionFileFormat] = useState<'srt' | 'vtt'>('srt');
@@ -300,7 +301,19 @@ export function ExportAudiobookModal({
     activeJobId ? (s.exports.byBookId[bookId] ?? []).find((j) => j.id === activeJobId) : undefined,
   );
 
+  /* A job in flight: Cancel shows and Submit is disabled as "Exporting…" (#5971). */
+  const running =
+    !!activeJob && (activeJob.status === 'in_progress' || activeJob.status === 'queued');
+
   if (!open) return null;
+
+  /* #5971 — Cancel's slot is reserved from the first render and the primary has
+     a fixed width (narrower below sm so the group fits a phone), so the
+     controls keep their places along the footer row when a job starts or
+     settles; the row itself can move vertically when the job row appears
+     and labels wrap inside the primary. The invariant is that what sits
+     under the cursor never changes role. */
+  const primaryBox = ' w-[7.75rem] sm:w-48 shrink-0 min-h-[44px] fine-pointer:min-h-0';
 
   const handleSubmit = async () => {
     setMissing(null);
@@ -411,18 +424,21 @@ export function ExportAudiobookModal({
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
-          className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden"
+          className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden flex flex-col max-h-[calc(100dvh-3rem)]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="export-audiobook-modal"
         >
-          <header className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
+          <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 shrink-0">
             <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-peach/15 text-magenta">
               <IconDownload className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Export audiobook
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 {tileHint?.headerTitle ?? 'Sideload to your phone or sync folder'}
               </h3>
             </div>
@@ -433,122 +449,130 @@ export function ExportAudiobookModal({
             >
               <IconClose className="w-4 h-4" />
             </button>
-          </header>
+          </div>
 
-          {!tileHint && (
-            <div className="px-6 pt-4 flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs">
-                {(
-                  [
-                    { id: 'download', label: 'Download to phone' },
-                    { id: 'sync-folder', label: 'Save to sync folder' },
-                  ] as Array<{ id: TabId; label: string }>
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    data-testid={`export-tab-${t.id}`}
-                    onClick={() => setTab(t.id)}
-                    className={`px-3 py-1.5 rounded-full font-medium transition-colors ${tab === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60'}`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
-                  Format
-                </span>
+          {/* #5971 — the body scrolls, header and footer stay put, so a short
+              phone can always reach the footer's buttons. */}
+          <div className="overflow-y-auto min-h-0">
+            {!tileHint && (
+              <div className="px-6 pt-4 flex items-center justify-between gap-4 flex-wrap">
                 <div className="flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs">
                   {(
                     [
-                      { id: 'm4b', label: 'M4B' },
-                      { id: 'mp3-zip', label: 'MP3.ZIP' },
-                      { id: 'aac-m4a-zip', label: 'AAC (M4A)' },
-                      { id: 'opus-ogg-zip', label: 'Opus (Ogg)' },
-                      { id: 'captions', label: 'Captions' },
-                    ] as Array<{ id: FormatId; label: string }>
-                  ).map((f) => (
+                      { id: 'download', label: 'Download to phone' },
+                      { id: 'sync-folder', label: 'Save to sync folder' },
+                    ] as Array<{ id: TabId; label: string }>
+                  ).map((t) => (
                     <button
-                      key={f.id}
-                      data-testid={`export-format-${f.id}`}
-                      onClick={() => setFormat(f.id)}
-                      className={`px-3 py-1.5 rounded-full font-medium transition-colors ${format === f.id ? 'bg-white text-ink shadow-card' : 'text-ink/60'}`}
+                      key={t.id}
+                      data-testid={`export-tab-${t.id}`}
+                      onClick={() => setTab(t.id)}
+                      className={`px-3 py-1.5 rounded-full font-medium transition-colors ${tab === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60'}`}
                     >
-                      {f.label}
+                      {t.label}
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
+                    Format
+                  </span>
+                  <div className="flex items-center gap-1 flex-wrap bg-ink/4 rounded-full p-0.5 text-xs">
+                    {(
+                      [
+                        { id: 'm4b', label: 'M4B' },
+                        { id: 'mp3-zip', label: 'MP3.ZIP' },
+                        { id: 'aac-m4a-zip', label: 'AAC (M4A)' },
+                        { id: 'opus-ogg-zip', label: 'Opus (Ogg)' },
+                        { id: 'captions', label: 'Captions' },
+                      ] as Array<{ id: FormatId; label: string }>
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        data-testid={`export-format-${f.id}`}
+                        onClick={() => setFormat(f.id)}
+                        className={`px-3 py-1.5 rounded-full font-medium transition-colors ${format === f.id ? 'bg-white text-ink shadow-card' : 'text-ink/60'}`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
+            )}
+
+            <div className="px-6 py-5 text-sm text-ink/75 leading-relaxed">
+              {format === 'captions' && (
+                <CaptionsOptions
+                  fileFormat={captionFileFormat}
+                  setFileFormat={setCaptionFileFormat}
+                  granularity={captionGranularity}
+                  setGranularity={setCaptionGranularity}
+                  scope={captionScope}
+                  setScope={setCaptionScope}
+                  wordAvailable={whisperAvailable}
+                />
+              )}
+              {tileHint ? (
+                <TileBody
+                  hint={tileHint}
+                  hintKey={prefill?.appHint as string}
+                  format={format}
+                  setFormat={setFormat}
+                  draft={syncFolderDraft}
+                  setDraft={setSyncFolderDraft}
+                  saved={syncFolder}
+                  saving={syncFolderSaving}
+                  onSave={handleSaveSyncFolder}
+                  onBlur={handleSyncFolderBlur}
+                  saveError={account.error}
+                />
+              ) : tab === 'download' ? (
+                <DownloadTab url={lanUrl} qrDataUrl={qrDataUrl} />
+              ) : (
+                <SyncFolderTab
+                  draft={syncFolderDraft}
+                  setDraft={setSyncFolderDraft}
+                  saved={syncFolder}
+                  saving={syncFolderSaving}
+                  onSave={handleSaveSyncFolder}
+                  onBlur={handleSyncFolderBlur}
+                  saveError={account.error}
+                />
+              )}
+
+              {missing && missing.length > 0 && (
+                <div
+                  data-testid="export-missing-banner"
+                  className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"
+                >
+                  <p className="font-semibold text-sm">
+                    {missingAllNoText
+                      ? 'No narratable text to export.'
+                      : 'Some chapters still need audio.'}
+                  </p>
+                  <ul className="mt-1 text-xs list-disc list-inside">
+                    {missing.slice(0, 6).map((slug) => (
+                      <li key={slug}>{slug}</li>
+                    ))}
+                    {missing.length > 6 && <li>… and {missing.length - 6} more.</li>}
+                  </ul>
+                  <p className="mt-2 text-xs">
+                    {missingAllNoText
+                      ? 'These chapters have no text to narrate, so there is no audio to put in the file.'
+                      : 'Generate those chapters from the Generate view, then try the export again.'}
+                  </p>
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
-          <div className="px-6 py-5 text-sm text-ink/75 leading-relaxed">
-            {format === 'captions' && (
-              <CaptionsOptions
-                fileFormat={captionFileFormat}
-                setFileFormat={setCaptionFileFormat}
-                granularity={captionGranularity}
-                setGranularity={setCaptionGranularity}
-                scope={captionScope}
-                setScope={setCaptionScope}
-                wordAvailable={whisperAvailable}
-              />
-            )}
-            {tileHint ? (
-              <TileBody
-                hint={tileHint}
-                hintKey={prefill?.appHint as string}
-                format={format}
-                setFormat={setFormat}
-                draft={syncFolderDraft}
-                setDraft={setSyncFolderDraft}
-                saved={syncFolder}
-                saving={syncFolderSaving}
-                onSave={handleSaveSyncFolder}
-                onBlur={handleSyncFolderBlur}
-                saveError={account.error}
-              />
-            ) : tab === 'download' ? (
-              <DownloadTab url={lanUrl} qrDataUrl={qrDataUrl} />
-            ) : (
-              <SyncFolderTab
-                draft={syncFolderDraft}
-                setDraft={setSyncFolderDraft}
-                saved={syncFolder}
-                saving={syncFolderSaving}
-                onSave={handleSaveSyncFolder}
-                onBlur={handleSyncFolderBlur}
-                saveError={account.error}
-              />
-            )}
-
-            {missing && missing.length > 0 && (
+          {/* The job row sits outside the scrolling body so a short phone
+              always shows the export's progress next to its buttons. */}
+          {activeJob && (
+            <div className="px-6 pb-4 shrink-0">
               <div
-                data-testid="export-missing-banner"
-                className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"
-              >
-                <p className="font-semibold text-sm">
-                  {missingAllNoText
-                    ? 'No narratable text to export.'
-                    : 'Some chapters still need audio.'}
-                </p>
-                <ul className="mt-1 text-xs list-disc list-inside">
-                  {missing.slice(0, 6).map((slug) => (
-                    <li key={slug}>{slug}</li>
-                  ))}
-                  {missing.length > 6 && <li>… and {missing.length - 6} more.</li>}
-                </ul>
-                <p className="mt-2 text-xs">
-                  {missingAllNoText
-                    ? 'These chapters have no text to narrate, so there is no audio to put in the file.'
-                    : 'Generate those chapters from the Generate view, then try the export again.'}
-                </p>
-              </div>
-            )}
-
-            {activeJob && (
-              <div
-                className="mt-5 bg-canvas rounded-2xl border border-ink/10 overflow-hidden"
+                className="bg-canvas rounded-2xl border border-ink/10 overflow-hidden"
                 data-testid="export-active-job"
               >
                 <ExportQueueRow
@@ -558,11 +582,14 @@ export function ExportAudiobookModal({
                   }}
                 />
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          <footer className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <p className="text-xs text-ink/55">
+          <div
+            data-testid="export-footer"
+            className="px-5 sm:px-6 py-4 border-t border-ink/10 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0"
+          >
+            <p className="text-xs text-ink/60">
               {tileHint
                 ? tileHint.footerNote
                 : format === 'm4b'
@@ -577,50 +604,59 @@ export function ExportAudiobookModal({
                           ? 'Captions: .srt/.vtt from your book’s render-time alignment. Word mode needs the sidecar’s Whisper model.'
                           : 'MP3 folder: per-chapter tagged MP3s mirrored into your sync folder. Folder-scanning apps pick them up.'}
             </p>
-            <div className="flex items-center gap-3">
-              <button onClick={onClose} className="text-sm font-medium text-ink/60 hover:text-ink">
+            <div className="flex items-center justify-end gap-2 sm:gap-3 shrink-0">
+              <button
+                onClick={onClose}
+                className="text-sm font-medium text-ink/60 hover:text-ink min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0"
+              >
                 Close
               </button>
-              {activeJob &&
-              (activeJob.status === 'in_progress' || activeJob.status === 'queued') ? (
-                /* EXPORTING — Cancel signals the server to abort and
-                   returns the picker. Building copy stays as "Starting…"
-                   for the brief window before the first poll lands. */
-                <button
-                  onClick={handleCancel}
-                  data-testid="export-cancel"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200"
-                >
-                  Cancel
-                </button>
-              ) : activeJob && activeJob.status === 'failed' ? (
+              {/* #5971 — Cancel has its own slot and never shares one with
+                  Submit. The slot exists from the first render; outside a
+                  running job the button is hidden and disabled, so its box
+                  stays reserved and nothing under the cursor changes role.
+                  Signals the server to abort and returns the picker. */}
+              <button
+                onClick={handleCancel}
+                disabled={!running}
+                aria-hidden={!running}
+                tabIndex={running ? undefined : -1}
+                data-testid="export-cancel"
+                className={`px-3 sm:px-5 py-2 rounded-full font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200 min-h-[44px] fine-pointer:min-h-0${running ? '' : ' invisible'}`}
+              >
+                Cancel
+              </button>
+              {activeJob && activeJob.status === 'failed' ? (
                 /* FAILED — Retry re-POSTs the same format/destination
-                   without re-opening the picker. */
+                   without re-opening the picker. Same intent as Submit, so
+                   it keeps the primary slot. */
                 <button
                   onClick={handleRetry}
                   data-testid="export-retry"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft"
+                  className={`px-2 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft${primaryBox}`}
                 >
                   Retry
                 </button>
               ) : (
                 <button
                   onClick={handleSubmit}
-                  disabled={!canSubmit}
+                  disabled={running || !canSubmit}
                   data-testid="export-submit"
-                  className="px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={`px-2 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryBox}`}
                 >
-                  {submitting
-                    ? 'Starting…'
-                    : tileHint
-                      ? tileHint.submitLabel
-                      : tab === 'download'
-                        ? 'Build download'
-                        : 'Build and save'}
+                  {running
+                    ? 'Exporting…'
+                    : submitting
+                      ? 'Starting…'
+                      : tileHint
+                        ? tileHint.submitLabel
+                        : tab === 'download'
+                          ? 'Build download'
+                          : 'Build and save'}
                 </button>
               )}
             </div>
-          </footer>
+          </div>
         </div>
       </div>
     </>
@@ -655,7 +691,7 @@ function CaptionsOptions({
   return (
     <div className="space-y-4 mb-4" data-testid="captions-options">
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           File format
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -673,7 +709,7 @@ function CaptionsOptions({
         </div>
       </div>
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Granularity
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -703,7 +739,7 @@ function CaptionsOptions({
         </div>
       </div>
       <div>
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Scope
         </span>
         <div className="mt-1 flex items-center gap-1 bg-ink/4 rounded-full p-0.5 text-xs w-fit">
@@ -739,8 +775,8 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
     );
   }
   return (
-    <div className="grid grid-cols-[1fr_180px] gap-5 items-center">
-      <div>
+    <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-5 items-center">
+      <div className="min-w-0">
         <p>
           Open the link below in Chrome on your Android phone, then tap the downloaded file and
           choose <strong>Open with PocketBook Reader</strong>. The audiobook arrives with chapter
@@ -752,12 +788,12 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
           </a>
           <IconExternal className="w-3.5 h-3.5 text-ink/50" />
         </div>
-        <p className="mt-3 text-xs text-ink/55">
+        <p className="mt-3 text-xs text-ink/60">
           The "Build download" button below stages a zip on the server, then the link above takes
           you to it.
         </p>
       </div>
-      <div className="flex justify-end">
+      <div className="flex justify-center sm:justify-end">
         {qrDataUrl ? (
           <img
             src={qrDataUrl}
@@ -765,7 +801,7 @@ function DownloadTab({ url, qrDataUrl }: { url: string | null; qrDataUrl: string
             className="w-[160px] h-[160px] rounded-xl border border-ink/10 bg-white p-1"
           />
         ) : (
-          <div className="w-[160px] h-[160px] rounded-xl border border-dashed border-ink/15 grid place-items-center text-xs text-ink/40">
+          <div className="w-[160px] h-[160px] rounded-xl border border-dashed border-ink/15 grid place-items-center text-xs text-ink/60">
             QR…
           </div>
         )}
@@ -805,7 +841,7 @@ function SyncFolderTab({
         finished archive lands there and your phone picks it up automatically.
       </p>
       <label className="block">
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           Sync folder
         </span>
         <input
@@ -889,12 +925,12 @@ function TileBody({
         </div>
       )}
       {saved && !isDirty ? (
-        <p className="text-xs text-ink/55" data-testid={captionTestId}>
+        <p className="text-xs text-ink/60" data-testid={captionTestId}>
           {hint.savedCaption(saved)}
         </p>
       ) : null}
       <label className="block">
-        <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+        <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
           {hint.folderInputLabel}
         </span>
         <input
@@ -977,17 +1013,11 @@ function SyncFolderControls({
       </div>
       {probe ? (
         probe.ok ? (
-          <p
-            className="text-xs text-emerald-700"
-            data-testid="sync-folder-probe-ok"
-          >
+          <p className="text-xs text-emerald-700" data-testid="sync-folder-probe-ok">
             ✓ Folder is writable.
           </p>
         ) : (
-          <p
-            className="text-xs text-rose-700"
-            data-testid="sync-folder-probe-fail"
-          >
+          <p className="text-xs text-rose-700" data-testid="sync-folder-probe-fail">
             ✗ Cannot write to this folder
             {probe.code ? ` (${probe.code})` : ''}
             {probe.message ? `: ${probe.message}` : '.'}

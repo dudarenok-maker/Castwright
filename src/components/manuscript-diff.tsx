@@ -92,7 +92,7 @@ export function ManuscriptDiffModal({
           {/* Header */}
           <div className="px-6 py-4 border-b border-ink/10 flex items-start gap-4">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Manuscript diff
               </p>
               <h3
@@ -171,7 +171,7 @@ export function ManuscriptDiffModal({
               </p>
             ) : (
               <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-4 text-[10px] uppercase tracking-widest text-ink/50 font-semibold pb-2 border-b border-ink/10">
+                <div className="grid grid-cols-2 gap-4 text-[10px] uppercase tracking-widest text-ink/60 font-semibold pb-2 border-b border-ink/10">
                   <div>Current</div>
                   <div>New</div>
                 </div>
@@ -186,7 +186,7 @@ export function ManuscriptDiffModal({
 
           {/* Footer — Discard + Apply */}
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <p className="text-[11px] text-ink/50">
+            <p className="text-[11px] text-ink/60">
               <kbd className="px-1.5 py-0.5 rounded bg-ink/5 text-[10px] font-mono">Esc</kbd>{' '}
               discard ·{' '}
               <kbd className="px-1.5 py-0.5 rounded bg-ink/5 text-[10px] font-mono">
@@ -241,7 +241,7 @@ function DiffRow({ entry }: { entry: SentenceDiff }) {
         className="grid grid-cols-2 gap-4 text-sm px-3 py-1.5 rounded-lg bg-peach/10"
         data-testid="diff-row-insert"
       >
-        <p className="text-ink/30 italic">—</p>
+        <p className="text-ink/60 italic">—</p>
         <p className="text-ink/90">
           <mark className="bg-peach/40 px-1 rounded">{entry.newText}</mark>
         </p>
@@ -259,7 +259,7 @@ function DiffRow({ entry }: { entry: SentenceDiff }) {
             {entry.oldText}
           </del>
         </p>
-        <p className="text-ink/30 italic">—</p>
+        <p className="text-ink/60 italic">—</p>
       </li>
     );
   }

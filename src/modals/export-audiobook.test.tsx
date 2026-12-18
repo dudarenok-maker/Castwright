@@ -110,6 +110,13 @@ beforeEach(() => {
 });
 
 describe('ExportAudiobookModal', () => {
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: 'Sideload to your phone or sync folder' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('export-audiobook-modal'));
+  });
+
   it('renders both tabs and the LAN URL on the Download tab', async () => {
     renderModal();
     expect(screen.getByTestId('export-tab-download')).toBeInTheDocument();
@@ -175,6 +182,53 @@ describe('ExportAudiobookModal', () => {
        useSyncExternalStore only refreshes its snapshot reader there), so the
        store change above can land without a synchronous render (#5969). */
     expect(await screen.findByText(/done/i)).toBeInTheDocument();
+  });
+
+  /* #5971 — Cancel used to share the primary slot with Submit, so the click a
+     user aimed at Cancel could land on Submit the instant the job finished and
+     start a new export. Cancel now has its own element; the primary slot stays
+     a disabled Submit for the whole run. */
+  it('keeps Cancel and Submit as distinct elements while a job runs (#5971)', async () => {
+    const started = makeJob({ id: 'exp_split', status: 'in_progress', progress: 0 });
+    mockedApi.createBookExport.mockResolvedValue(started);
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ExportAudiobookModal open={true} bookId="demo__sa__test" onClose={vi.fn()} />
+      </Provider>,
+    );
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    /* Cancel's slot exists from the first render, hidden and disabled. */
+    expect(screen.getByTestId('export-cancel')).toBeDisabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancel = screen.getByTestId('export-cancel');
+    const runningSubmit = screen.getByTestId('export-submit') as HTMLButtonElement;
+    expect(cancel).not.toBe(runningSubmit);
+    expect(runningSubmit).toBeDisabled();
+    expect(runningSubmit).toHaveTextContent('Exporting…');
+
+    act(() => {
+      store.dispatch(
+        exportsActions.exportUpdated(
+          makeJob({ id: 'exp_split', status: 'done', progress: 1, downloadUrl: 'blob:demo' }),
+        ),
+      );
+    });
+    /* Cancel keeps its box (so nothing reflows under the cursor) but is
+       hidden, disabled and never re-labelled into Submit. The layout itself
+       is pinned by e2e/exports-cancel-position.spec.ts (jsdom has none). */
+    await waitFor(() => expect(cancel).toBeDisabled());
+    expect(screen.getByTestId('export-cancel')).toBe(cancel);
+    expect(cancel).toHaveClass('invisible');
+    expect(cancel).toHaveAttribute('aria-hidden', 'true');
+    expect(cancel).toHaveTextContent('Cancel');
+    expect(mockedApi.createBookExport).toHaveBeenCalledTimes(1);
   });
 
   it('switches the export format to MP3.ZIP and submits with that format', async () => {
@@ -270,8 +324,9 @@ describe('ExportAudiobookModal', () => {
     });
     fireEvent.click(submit);
 
-    /* Wait for the EXPORTING state to render the Cancel button. */
-    const cancelBtn = await screen.findByTestId('export-cancel');
+    /* Cancel is always mounted; wait for the EXPORTING state to enable it. */
+    await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+    const cancelBtn = screen.getByTestId('export-cancel');
     fireEvent.click(cancelBtn);
 
     await waitFor(() => {
@@ -344,7 +399,8 @@ describe('ExportAudiobookModal', () => {
         return btn;
       });
       fireEvent.click(submit);
-      fireEvent.click(await screen.findByTestId('export-cancel'));
+      await waitFor(() => expect(screen.getByTestId('export-cancel')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('export-cancel'));
       await waitFor(() => {
         expect(screen.queryByTestId('export-active-job')).toBeNull();
         expect(screen.getByTestId('export-submit')).toBeInTheDocument();

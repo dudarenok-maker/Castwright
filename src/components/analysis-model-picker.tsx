@@ -89,7 +89,7 @@ export function AnalysisModelPicker({
                 {ctx.active && <IconCheck className="w-3.5 h-3.5 text-ink/60 shrink-0" />}
               </span>
               {m.hint && (
-                <span className="block text-[10px] text-ink/50 italic truncate">
+                <span className="block text-[10px] text-ink/60 italic truncate">
                   {m.hint}
                 </span>
               )}

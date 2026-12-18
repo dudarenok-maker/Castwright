@@ -7,13 +7,17 @@
    The initial tab honours the user's `coverPickerDefaultTab` account
    setting; Frame is always disabled until a cover is pinned. Successful
    uploads auto-switch to Frame so the user can immediately reframe
-   their new image (it's the next action 90% of the time). */
+   their new image (it's the next action 90% of the time).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+   #4013 (plan 302): the target is either a book or a staged import that has
+   no book yet. A staged import writes nothing; the picker hands the choice
+   to the caller, which sends it with the confirm. */
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IconClose, IconImage, IconRefresh } from '../lib/icons';
 import { api, UploadCoverError } from '../lib/api';
 import { useAppSelector } from '../store';
-import type { CoverCandidate } from '../lib/types';
+import type { CoverCandidate, LibraryBook } from '../lib/types';
 import {
   type CoverFraming,
   DEFAULT_FRAMING,
@@ -21,23 +25,60 @@ import {
   computeCoverStyle,
 } from '../lib/cover-framing';
 import { safeImageSrc } from '../lib/safe-url';
+import { designedCoverFailureMessage, type CoverFontScript } from '../lib/designed-cover-copy';
+
+export type CoverImageSource = NonNullable<LibraryBook['coverSource']>;
+
+export type ChoiceKey = 'embedded' | 'upload' | `candidate:${string}`;
+
+export type CoverPickerTarget =
+  | { kind: 'book'; bookId: string }
+  | {
+      kind: 'staging';
+      tempId: string;
+      /** A null `series` is a standalone book. */
+      fields: {
+        title: string;
+        author: string | null;
+        series: string | null;
+        seriesPosition: number | null;
+        language: string | null;
+      };
+    };
+
+export interface CoverPickerChoice {
+  /** What to paint now. Null in book mode means the gradient: no cover could
+      be drawn in place of the removed one. */
+  coverImageUrl: string | null;
+  /** Staging mode only: what to send with the confirm. */
+  cover?: { kind: 'preview'; choiceKey: ChoiceKey; framing?: CoverFraming } | { kind: 'designed' };
+}
+
+/** The choice a staged preview URL stands for; null for any other URL. */
+function stagedKeyFromUrl(url: string | undefined): ChoiceKey | null {
+  const key = url?.match(/\/cover\/preview\/([^?]+)/)?.[1];
+  return key ? (decodeURIComponent(key) as ChoiceKey) : null;
+}
 
 interface Props {
   open: boolean;
-  bookId: string;
+  target: CoverPickerTarget;
+  /** Where the current cover came from; hides Remove for a designed one. */
+  currentCoverSource: CoverImageSource | null;
   bookTitle: string;
   bookAuthor: string;
-  /** Currently-selected cover URL (server-relative). When present, the
-      Frame tab is enabled and the modal renders a Remove cover button. */
+  /** Currently-selected cover URL (server-relative). When present, the Frame
+      tab is enabled and, unless the cover is a designed one, the modal renders
+      a Remove cover button. */
   currentCoverUrl?: string;
   /** Currently-saved framing (from `LibraryBook.coverFraming`). Seeds the
       Frame tab's controls; absent → DEFAULT_FRAMING. */
   currentFraming?: CoverFraming;
   onClose: () => void;
-  /** Fires after pick / upload / remove. Empty string means "the user
-      removed the cover". Parent should refresh the library so cards +
-      Listen header repaint. */
-  onPicked: (coverImageUrl: string) => void;
+  /** Fires after pick / upload / remove / designed, and in staging mode after
+      a Frame-tab edit. A book-mode parent should refresh the library so cards
+      + Listen header repaint. */
+  onPicked: (choice: CoverPickerChoice) => void;
   /** Optional — fires after a successful framing PATCH so the parent can
       update its local LibraryBook.coverFraming for instant feedback in
       other surfaces (BookCard, CoverArt) without re-fetching. */
@@ -67,12 +108,15 @@ const SOURCE_LABEL: Record<CoverCandidate['source'], string> = {
   openlibrary: 'OpenLibrary',
   apple: 'Apple',
   google: 'Google',
+  epub: 'Your EPUB',
 };
 
 export function CoverPicker(props: Props) {
+  const titleId = useId();
   const {
     open,
-    bookId,
+    target,
+    currentCoverSource,
     bookTitle,
     bookAuthor,
     currentCoverUrl,
@@ -108,10 +152,13 @@ export function CoverPicker(props: Props) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
+  /* Search-tab state: why the Designed tile failed, shown under the grid. */
+  const [designedError, setDesignedError] = useState<string | null>(null);
+
   /* Effective cover URL — starts from prop, updated locally on upload so
      the Frame tab can render the just-uploaded image without waiting for
-     the parent to refresh. Cache-bust via ?t= on update so the browser
-     fetches new bytes from the same path. */
+     the parent to refresh. The server's URL is versioned, so new bytes
+     arrive under a new URL. */
   const [liveCoverUrl, setLiveCoverUrl] = useState<string | undefined>(currentCoverUrl);
 
   /* Frame-tab state. Initialise from prop; PATCH debounced. */
@@ -120,6 +167,30 @@ export function CoverPicker(props: Props) {
 
   const [removing, setRemoving] = useState(false);
 
+  const bookId = target.kind === 'book' ? target.bookId : null;
+  const tempId = target.kind === 'staging' ? target.tempId : null;
+  const searchTitle = target.kind === 'staging' ? target.fields.title : '';
+  const searchAuthor = target.kind === 'staging' ? (target.fields.author ?? '') : '';
+  const designedPreviewUrl =
+    target.kind === 'staging'
+      ? api.stagedDesignedPreviewUrl(target.tempId, {
+          title: target.fields.title,
+          author: target.fields.author ?? '',
+          series: target.fields.series ?? '',
+          seriesPosition: target.fields.seriesPosition,
+          isStandalone: target.fields.series === null,
+          language: target.fields.language,
+        })
+      : undefined;
+
+  /* Staging only: the choice behind the current cover, which a Frame edit
+     returns. Read from the preview URL; `lastPick` covers a preview URL that
+     does not name its key (mock mode). */
+  const [stagedKey, setStagedKey] = useState<ChoiceKey | null>(() =>
+    stagedKeyFromUrl(currentCoverUrl),
+  );
+  const lastPick = useRef<{ url: string; key: ChoiceKey } | null>(null);
+
   /* Re-sync local state whenever the modal opens or props change. */
   useEffect(() => {
     if (open) {
@@ -127,8 +198,13 @@ export function CoverPicker(props: Props) {
       setRemoving(false);
       setUploadError(null);
       setUploading(false);
+      setDesignedError(null);
       setTab(accountDefaultTab === 'upload' ? 'upload' : 'search');
       setLiveCoverUrl(currentCoverUrl);
+      setStagedKey(
+        stagedKeyFromUrl(currentCoverUrl) ??
+          (lastPick.current?.url === currentCoverUrl ? (lastPick.current?.key ?? null) : null),
+      );
       setFraming(currentFraming ?? DEFAULT_FRAMING);
       void loadCandidates();
     } else {
@@ -144,20 +220,41 @@ export function CoverPicker(props: Props) {
   const loadCandidates = useCallback(async () => {
     setState({ kind: 'loading' });
     try {
-      const { candidates } = await api.findCoverCandidates(bookId);
+      const { candidates } =
+        tempId !== null
+          ? await api.findStagedCoverCandidates(tempId, {
+              title: searchTitle,
+              author: searchAuthor,
+            })
+          : await api.findCoverCandidates(bookId!);
       setState({ kind: 'ready', candidates });
     } catch (e) {
       setState({ kind: 'error', message: (e as Error).message || 'Failed to load covers.' });
     }
-  }, [bookId]);
+  }, [bookId, tempId, searchTitle, searchAuthor]);
 
   if (!open) return null;
 
+  /** Staging mode: point the picker at a new preview and tell the caller. */
+  function stagePreview(coverImageUrl: string, choiceKey: ChoiceKey) {
+    lastPick.current = { url: coverImageUrl, key: choiceKey };
+    setStagedKey(choiceKey);
+    setLiveCoverUrl(coverImageUrl);
+    setFraming(DEFAULT_FRAMING);
+    onPicked({ coverImageUrl, cover: { kind: 'preview', choiceKey } });
+  }
+
   async function pickFromSearch(candidate: CoverCandidate) {
+    if (target.kind === 'staging') {
+      const key: ChoiceKey = candidate.id === 'embedded' ? 'embedded' : `candidate:${candidate.id}`;
+      stagePreview(api.stagedCoverPreviewUrl(target.tempId, key), key);
+      onClose();
+      return;
+    }
     setSubmitting(candidate.id);
     try {
-      const { coverImageUrl } = await api.setCover(bookId, candidate.id);
-      onPicked(coverImageUrl);
+      const { coverImageUrl } = await api.setCover(target.bookId, candidate.id);
+      onPicked({ coverImageUrl });
       onClose();
     } catch (e) {
       setSubmitting(null);
@@ -165,11 +262,36 @@ export function CoverPicker(props: Props) {
     }
   }
 
+  async function pickDesigned() {
+    if (target.kind === 'staging') {
+      onPicked({ coverImageUrl: designedPreviewUrl!, cover: { kind: 'designed' } });
+      onClose();
+      return;
+    }
+    setSubmitting('designed');
+    setDesignedError(null);
+    try {
+      const { coverImageUrl } = await api.setDesignedCover(target.bookId);
+      onPicked({ coverImageUrl });
+      onClose();
+    } catch (e) {
+      setSubmitting(null);
+      /* Inline, so the candidates stay to pick from. */
+      const { code, script, serverError } = e as {
+        code?: string;
+        script?: CoverFontScript;
+        serverError?: string;
+      };
+      setDesignedError(designedCoverFailureMessage(code, script, serverError));
+    }
+  }
+
   async function remove() {
+    if (bookId === null) return;
     setRemoving(true);
     try {
-      await api.removeCover(bookId);
-      onPicked('');
+      const { coverImageUrl } = await api.removeCover(bookId);
+      onPicked({ coverImageUrl });
       onClose();
     } catch (e) {
       setRemoving(false);
@@ -191,13 +313,22 @@ export function CoverPicker(props: Props) {
     }
     setUploading(true);
     try {
-      const { coverImageUrl } = await api.uploadCover(bookId, file);
-      const busted = `${coverImageUrl}?t=${Date.now()}`;
-      setLiveCoverUrl(busted);
-      /* Fresh image deserves a fresh frame (server already reset
-         coverImage.framing — mirror locally). */
-      setFraming(DEFAULT_FRAMING);
-      onPicked(coverImageUrl);
+      if (target.kind === 'staging') {
+        const { choiceKey } = await api.uploadStagedCover(target.tempId, file);
+        /* The preview URL is the same for every upload, so version it or a
+           second upload paints the first one's bytes. */
+        stagePreview(
+          `${api.stagedCoverPreviewUrl(target.tempId, choiceKey)}?v=${Date.now()}`,
+          choiceKey,
+        );
+      } else {
+        const { coverImageUrl } = await api.uploadCover(target.bookId, file);
+        setLiveCoverUrl(coverImageUrl);
+        /* Fresh image deserves a fresh frame (server already reset
+           coverImage.framing — mirror locally). */
+        setFraming(DEFAULT_FRAMING);
+        onPicked({ coverImageUrl });
+      }
       setTab('frame');
     } catch (e) {
       const msg =
@@ -208,7 +339,7 @@ export function CoverPicker(props: Props) {
     }
   }
 
-  function scheduleFramingPatch(next: CoverFraming) {
+  function scheduleFramingPatch(bookId: string, next: CoverFraming) {
     if (framingTimer.current) clearTimeout(framingTimer.current);
     framingTimer.current = setTimeout(() => {
       void api
@@ -225,7 +356,14 @@ export function CoverPicker(props: Props) {
   function updateFraming(next: CoverFraming) {
     const clamped = clampFraming(next);
     setFraming(clamped);
-    scheduleFramingPatch(clamped);
+    if (bookId !== null) {
+      scheduleFramingPatch(bookId, clamped);
+    } else if (stagedKey !== null && liveCoverUrl) {
+      onPicked({
+        coverImageUrl: liveCoverUrl,
+        cover: { kind: 'preview', choiceKey: stagedKey, framing: clamped },
+      });
+    }
   }
 
   function resetFraming() {
@@ -233,13 +371,16 @@ export function CoverPicker(props: Props) {
   }
 
   const busy = submitting !== null || removing || uploading;
-  const hasCover = !!safeImageSrc(liveCoverUrl);
+  const hasCover = !!safeImageSrc(liveCoverUrl) && (target.kind === 'book' || stagedKey !== null);
 
   return (
     <>
       <div onClick={busy ? undefined : onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="cover-picker"
           className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden"
         >
@@ -248,10 +389,12 @@ export function CoverPicker(props: Props) {
               <IconImage className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Cover image
               </p>
-              <h3 className="text-base font-bold text-ink truncate">{bookTitle}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {bookTitle}
+              </h3>
             </div>
             <button
               onClick={onClose}
@@ -302,6 +445,9 @@ export function CoverPicker(props: Props) {
                 bookAuthor={bookAuthor}
                 busy={busy}
                 submitting={submitting}
+                designedPreviewUrl={designedPreviewUrl}
+                designedError={designedError}
+                onPickDesigned={() => void pickDesigned()}
                 onPick={(c) => void pickFromSearch(c)}
                 onRetry={() => void loadCandidates()}
               />
@@ -324,7 +470,7 @@ export function CoverPicker(props: Props) {
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-[11px] text-ink/50">
+            <p className="text-[11px] text-ink/60">
               {tab === 'search' && (
                 <>
                   Covers from{' '}
@@ -345,7 +491,7 @@ export function CoverPicker(props: Props) {
               {tab === 'frame' && <>Drag and zoom to reframe. Saves automatically.</>}
             </p>
             <div className="flex items-center gap-3">
-              {currentCoverUrl && (
+              {bookId !== null && currentCoverUrl && currentCoverSource !== 'designed' && (
                 <button
                   onClick={() => void remove()}
                   disabled={busy}
@@ -390,7 +536,7 @@ function TabButton({
       data-testid={id}
       onClick={onClick}
       disabled={disabled}
-      className={`px-3 py-2 border-b-2 -mb-px font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${active ? 'border-magenta text-ink' : 'border-transparent text-ink/55 hover:text-ink'}`}
+      className={`px-3 py-2 border-b-2 -mb-px font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${active ? 'border-magenta text-ink' : 'border-transparent text-ink/60 hover:text-ink'}`}
     >
       {children}
     </button>
@@ -403,6 +549,9 @@ function SearchPanel({
   bookAuthor,
   busy,
   submitting,
+  designedPreviewUrl,
+  designedError,
+  onPickDesigned,
   onPick,
   onRetry,
 }: {
@@ -411,12 +560,56 @@ function SearchPanel({
   bookAuthor: string;
   busy: boolean;
   submitting: string | null;
+  designedPreviewUrl?: string;
+  designedError: string | null;
+  onPickDesigned: () => void;
   onPick: (c: CoverCandidate) => void;
   onRetry: () => void;
 }) {
+  const candidates = state.kind === 'ready' ? state.candidates : [];
   return (
     <>
-      {state.kind === 'loading' && <CoverGridSkeleton />}
+      <div data-testid="cover-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <DesignedTile
+          previewUrl={designedPreviewUrl}
+          busy={busy}
+          saving={submitting === 'designed'}
+          onPick={onPickDesigned}
+        />
+        {state.kind === 'loading' && <CoverTileSkeletons />}
+        {candidates.map((c) => (
+          <button
+            key={c.id}
+            data-testid={`cover-candidate-${c.id}`}
+            onClick={() => onPick(c)}
+            disabled={busy}
+            className={`group relative rounded-2xl overflow-hidden border bg-canvas aspect-2/3 focus:outline-hidden transition-shadow ${submitting === c.id ? 'border-magenta ring-2 ring-magenta/30' : 'border-ink/10 hover:shadow-card hover:border-ink/20'} disabled:cursor-not-allowed disabled:opacity-50`}
+          >
+            <img
+              src={safeImageSrc(c.coverUrl)}
+              alt={c.edition ? `${bookTitle} — ${c.edition}` : bookTitle}
+              className="absolute inset-0 w-full h-full object-cover"
+              loading="lazy"
+            />
+            <span
+              data-testid={`cover-source-${c.id}`}
+              className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-white text-[9px] font-semibold uppercase tracking-wide"
+            >
+              {SOURCE_LABEL[c.source]}
+            </span>
+            {c.edition && (
+              <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight truncate">
+                {c.edition}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      {designedError && (
+        <p data-testid="designed-error" role="alert" className="mt-3 text-sm text-red-700">
+          {designedError}
+        </p>
+      )}
       {state.kind === 'error' && (
         <div className="py-6 text-center">
           <p className="text-sm text-red-700 mb-4">{state.message}</p>
@@ -429,7 +622,7 @@ function SearchPanel({
         </div>
       )}
       {state.kind === 'ready' && state.candidates.length === 0 && (
-        <p className="py-10 text-center text-sm text-ink/60">
+        <p className="py-6 text-center text-sm text-ink/60">
           No covers found for <span className="font-semibold text-ink">{bookTitle}</span>
           {bookAuthor ? (
             <>
@@ -440,41 +633,47 @@ function SearchPanel({
           across OpenLibrary, Apple Books, and Google Books.
         </p>
       )}
-      {state.kind === 'ready' && state.candidates.length > 0 && (
-        <div data-testid="cover-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {state.candidates.map((c) => (
-            <button
-              key={c.id}
-              data-testid={`cover-candidate-${c.id}`}
-              onClick={() => onPick(c)}
-              disabled={busy}
-              className={`group relative rounded-2xl overflow-hidden border bg-canvas aspect-2/3 focus:outline-hidden transition-shadow ${submitting === c.id ? 'border-magenta ring-2 ring-magenta/30' : 'border-ink/10 hover:shadow-card hover:border-ink/20'} disabled:cursor-not-allowed disabled:opacity-50`}
-            >
-              <img
-                src={safeImageSrc(c.coverUrl)}
-                alt={c.edition ? `${bookTitle} — ${c.edition}` : bookTitle}
-                className="absolute inset-0 w-full h-full object-cover"
-                loading="lazy"
-              />
-              <span
-                data-testid={`cover-source-${c.id}`}
-                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-white text-[9px] font-semibold uppercase tracking-wide"
-              >
-                {SOURCE_LABEL[c.source]}
-              </span>
-              {c.edition && (
-                <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight truncate">
-                  {c.edition}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
     </>
   );
 }
 
+function DesignedTile({
+  previewUrl,
+  busy,
+  saving,
+  onPick,
+}: {
+  /** Staging mode only; a book has no designed preview to show. */
+  previewUrl?: string;
+  busy: boolean;
+  saving: boolean;
+  onPick: () => void;
+}) {
+  /* The URL that failed, so edited details get a fresh try. */
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return (
+    <button
+      type="button"
+      data-testid="cover-designed"
+      onClick={onPick}
+      disabled={busy}
+      className={`relative min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 rounded-2xl overflow-hidden border bg-canvas aspect-2/3 grid place-items-center focus:outline-hidden transition-shadow ${saving ? 'border-magenta ring-2 ring-magenta/30' : 'border-ink/10 hover:shadow-card hover:border-ink/20'} disabled:cursor-not-allowed disabled:opacity-50`}
+    >
+      <IconImage className="w-8 h-8 text-ink/30" />
+      {previewUrl && previewUrl !== failedUrl && (
+        <img
+          src={safeImageSrc(previewUrl)}
+          alt=""
+          className="absolute inset-0 w-full h-full object-cover"
+          onError={() => setFailedUrl(previewUrl)}
+        />
+      )}
+      <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight">
+        Designed cover
+      </span>
+    </button>
+  );
+}
 function UploadPanel({
   uploading,
   error,
@@ -527,7 +726,7 @@ function UploadPanel({
             e.target.value = '';
           }}
         />
-        <p className="mt-3 text-[11px] text-ink/45">JPEG or PNG · max {MAX_UPLOAD_MB} MB</p>
+        <p className="mt-3 text-[11px] text-ink/60">JPEG or PNG · max {MAX_UPLOAD_MB} MB</p>
       </div>
       {error && (
         <p data-testid="upload-error" className="mt-3 text-sm text-red-700">
@@ -610,7 +809,7 @@ function FramePanel({
         </div>
         <div className="flex sm:flex-col gap-3 items-start text-sm">
           <label className="block w-full">
-            <span className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55">
+            <span className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60">
               Zoom · {framing.zoom.toFixed(2)}×
             </span>
             <input
@@ -638,12 +837,12 @@ function FramePanel({
   );
 }
 
-function CoverGridSkeleton() {
+function CoverTileSkeletons() {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" aria-hidden>
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="rounded-2xl bg-ink/6 aspect-2/3 pulse-bar" />
+    <>
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} aria-hidden className="rounded-2xl bg-ink/6 aspect-2/3 pulse-bar" />
       ))}
-    </div>
+    </>
   );
 }

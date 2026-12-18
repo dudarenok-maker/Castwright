@@ -18,6 +18,7 @@
    pan + zoom set in the picker carry into the table. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconArrowDn,
   IconChevR,
@@ -161,11 +162,11 @@ export function LibraryTable({
                   ) : (
                     <IconArrowDn className="w-3.5 h-3.5 text-ink/60" />
                   )}
-                  <span className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/55 truncate">
+                  <span className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/60 truncate">
                     {group.label}
                   </span>
                 </span>
-                <span className="text-[11px] text-ink/40 shrink-0">
+                <span className="text-[11px] text-ink/60 shrink-0">
                   {group.books.length} {group.books.length === 1 ? 'book' : 'books'}
                 </span>
               </button>
@@ -184,7 +185,7 @@ export function LibraryTable({
                 className="rounded-2xl border border-ink/10 bg-white overflow-hidden shadow-card"
               >
                 <table className="w-full text-sm">
-                  <thead className="bg-ink/2 text-[11px] uppercase tracking-wider text-ink/55">
+                  <thead className="bg-ink/2 text-[11px] uppercase tracking-wider text-ink/60">
                     <tr>
                       <th scope="col" className="w-[60px] py-2 pl-3 text-left font-semibold">
                         <span className="sr-only">Cover</span>
@@ -278,13 +279,8 @@ function BookRow({
      unset-language affordance (language-focussed, must set one before Save). */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. Mirrors the
-     grid's cache-bust pattern so a fresh fetch from the same URL still
-     paints new bytes. */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
   /* #5968 — gate on the sanitised URL, not the raw one. */
   const coverSrc = safeImageSrc(effectiveCoverUrl);
 
@@ -305,7 +301,7 @@ function BookRow({
   ) : (
     <span className="font-semibold text-ink">
       {book.seriesPosition != null && (
-        <span className="text-ink/45 tabular-nums mr-2">#{book.seriesPosition}</span>
+        <span className="text-ink/60 tabular-nums mr-2">#{book.seriesPosition}</span>
       )}
       {book.title}
     </span>
@@ -469,15 +465,16 @@ function BookRow({
           />
           <CoverPicker
             open={coverPickerOpen}
-            bookId={book.bookId}
+            target={{ kind: 'book', bookId: book.bookId }}
+            currentCoverSource={book.coverSource ?? null}
             bookTitle={book.title}
             bookAuthor={book.author}
             currentCoverUrl={effectiveCoverUrl ?? undefined}
             currentFraming={book.coverFraming}
             onClose={() => setCoverPickerOpen(false)}
-            onPicked={(newUrl) => {
+            onPicked={({ coverImageUrl }) => {
               setCoverLoadFailed(false);
-              setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+              setCoverOverride({ url: coverImageUrl });
               void onCoverChanged?.();
             }}
           />

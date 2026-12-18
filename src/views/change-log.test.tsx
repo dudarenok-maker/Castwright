@@ -176,6 +176,17 @@ describe('ChangeLogView filter', () => {
     expect(screen.getByRole('button', { name: 'Cast (0)' })).toBeInTheDocument();
   });
 
+  it('marks an empty-bucket pill with a dashed border, not a no-op hover colour', () => {
+    render(<ChangeLogView events={[makeEvent({ id: 1, type: 'cast_confirm', title: 'Cast' })]} />);
+    const empty = screen.getByRole('button', { name: 'Voice (0)' });
+    expect(empty.className).toContain('border-dashed');
+    expect(empty.className).not.toContain('hover:text-ink/60');
+    /* A non-empty inactive pill carries no dashed cue. */
+    expect(screen.getByRole('button', { name: 'Cast (1)' }).className).not.toContain(
+      'border-dashed',
+    );
+  });
+
   it('drops the entire Today bucket when its events do not match the active filter', () => {
     /* Reproduces the symptom the user reported: a Today bucket full of
        generation events (chapter_complete, regenerate, generation_started)

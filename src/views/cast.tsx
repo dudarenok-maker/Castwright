@@ -1881,7 +1881,7 @@ export function CastView({
                   }`}
                 >
                   <span>{CHIP_LABELS[b.key] ?? b.key}</span>
-                  <span className={`tabular-nums ${active ? 'text-canvas/70' : 'text-ink/40'}`}>
+                  <span className={`tabular-nums ${active ? 'text-canvas/70' : 'text-ink/60'}`}>
                     {b.count}
                   </span>
                 </button>
@@ -1901,7 +1901,7 @@ export function CastView({
 
         {/* Plan 81 wave 3 — md:+ table layout (legacy, unchanged contract). */}
         <div className="hidden md:block bg-white rounded-3xl border border-ink/10 shadow-card overflow-hidden">
-          <div className="grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-3 text-[11px] uppercase tracking-wider font-semibold text-ink/50 border-b border-ink/10">
+          <div className="grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-3 text-[11px] uppercase tracking-wider font-semibold text-ink/60 border-b border-ink/10">
             <span></span>
             <span>Character</span>
             <span>Role</span>
@@ -1989,7 +1989,7 @@ export function CastView({
                         </span>
                       )}
                     </span>
-                    <span className="block text-xs text-ink/50 truncate">
+                    <span className="block text-xs text-ink/60 truncate">
                       {c.attributes?.slice(0, 2).join(' · ')}
                     </span>
                   </span>
@@ -2191,7 +2191,7 @@ export function CastView({
                   </div>
                   <span className="shrink-0 tabular-nums text-xs text-ink/60 self-center">
                     {c.lines}{' '}
-                    <span className="text-ink/40">{c.lines === 1 ? 'line' : 'lines'}</span>
+                    <span className="text-ink/60">{c.lines === 1 ? 'line' : 'lines'}</span>
                   </span>
                 </div>
                 <div
@@ -2305,7 +2305,7 @@ export function CastView({
           })}
         </div>
 
-        <p className="mt-4 text-xs text-ink/50 text-center hidden md:block">
+        <p className="mt-4 text-xs text-ink/60 text-center hidden md:block">
           {draggingVoiceId
             ? 'Drop the voice on any character row to reassign.'
             : 'Drag a voice from the library onto a character to reuse it across this book and others in the series.'}
@@ -2602,7 +2602,7 @@ function TtsVoiceLine({ ttsVoice }: TtsVoiceLineProps) {
             ? `Cloned voice — ${ttsVoice.description}`
             : `Prebuilt ${ttsVoice.provider} voice — ${ttsVoice.description}`
       }
-      className="block text-[11px] text-ink/50 truncate"
+      className="block text-[11px] text-ink/60 truncate"
     >
       {isQwen ? (
         <>
@@ -2611,18 +2611,18 @@ function TtsVoiceLine({ ttsVoice }: TtsVoiceLineProps) {
               self-explanatory without opening the profile drawer. Omit the
               segment when no voice has been designed yet — keeps the line
               reading "Qwen · No voice designed yet". */}
-          {ttsVoice.name && <span className="text-ink/40"> · {ttsVoice.name}</span>}
-          <span className="text-ink/40"> · {ttsVoice.description}</span>
+          {ttsVoice.name && <span className="text-ink/60"> · {ttsVoice.name}</span>}
+          <span className="text-ink/60"> · {ttsVoice.description}</span>
         </>
       ) : isCoquiClone ? (
         <>
           <span className="font-semibold text-ink/70">Cloned voice</span>
-          <span className="text-ink/40"> · {ttsVoice.description}</span>
+          <span className="text-ink/60"> · {ttsVoice.description}</span>
         </>
       ) : (
         <>
           <span className="font-semibold text-ink/70">{ttsVoice.name}</span>
-          <span className="text-ink/40"> · {ttsVoice.description}</span>
+          <span className="text-ink/60"> · {ttsVoice.description}</span>
         </>
       )}
     </span>

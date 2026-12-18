@@ -16,7 +16,7 @@ export function StatTile({ label, value }: { label: string; value: number | stri
       className="bg-white rounded-2xl border border-ink/10 p-4"
       data-testid={`stat-tile-${label.toLowerCase().replace(/\s+/g, '-')}`}
     >
-      <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">{label}</p>
       <p className="text-2xl font-bold text-ink tabular-nums mt-1">{value}</p>
     </div>
   );
@@ -35,7 +35,7 @@ export function Stat({
 }) {
   return (
     <div>
-      <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-1">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-1">{label}</p>
       <p
         className={`${small ? 'text-base' : 'text-2xl'} font-bold tabular-nums ${danger && typeof value === 'number' && value > 0 ? 'text-magenta' : 'text-ink'}`}
       >

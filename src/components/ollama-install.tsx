@@ -178,7 +178,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             {job.status === 'installed' && 'Ollama installed.'}
             {job.status === 'error' && 'Install failed.'}
           </p>
-          <span className="text-xs font-mono text-ink/55">
+          <span className="text-xs font-mono text-ink/60">
             {job.platform}/{job.arch}
           </span>
         </div>
@@ -234,7 +234,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     >
       <div>
         <p className="text-sm font-semibold text-ink">Ollama is not installed</p>
-        <p className="mt-1 text-xs text-ink/55">
+        <p className="mt-1 text-xs text-ink/60">
           The local analyzer needs Ollama to run on-device. Install it here, or set the analyzer
           engine to Gemini above.
         </p>

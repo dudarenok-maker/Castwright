@@ -46,7 +46,7 @@ export function LibraryLanguageAffordance({ book, onSetLanguage }: Props) {
         e.stopPropagation();
         onSetLanguage?.();
       }}
-      className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink/50 border border-dashed border-ink/25 rounded-full px-2.5 py-0.5 hover:text-magenta hover:border-magenta/40 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-magenta/40 min-h-[44px] fine-pointer:min-h-0"
+      className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink/60 border border-dashed border-ink/25 rounded-full px-2.5 py-0.5 hover:text-magenta hover:border-magenta/40 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-magenta/40 min-h-[44px] fine-pointer:min-h-0"
     >
       <IconPencil className="w-3 h-3" />
       Language unset

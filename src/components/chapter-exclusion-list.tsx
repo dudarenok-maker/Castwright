@@ -68,14 +68,14 @@ export function ChapterExclusionList({
         className="w-full flex items-center justify-between px-4 py-3 text-left disabled:opacity-50"
       >
         <div>
-          <p className="text-xs uppercase tracking-[0.12em] text-ink/55 font-semibold">{heading}</p>
+          <p className="text-xs uppercase tracking-[0.12em] text-ink/60 font-semibold">{heading}</p>
           <p className="mt-0.5 text-[12px] text-ink/70">
             {excluded === 0
               ? `All ${total} chapters will be analyzed.`
               : `${total - excluded} of ${total} chapters will be analyzed — ${excluded} excluded.`}
           </p>
         </div>
-        <span className="text-ink/40 text-sm">{expanded ? '▲' : '▼'}</span>
+        <span className="text-ink/60 text-sm">{expanded ? '▲' : '▼'}</span>
       </button>
       {expanded && (
         <div className="border-t border-ink/10 px-4 py-3 space-y-3">
@@ -121,12 +121,12 @@ export function ChapterExclusionList({
                     onChange={(value) => onToggle(slug, value)}
                   />
                   <span
-                    className={`flex-1 text-[13px] ${included ? 'text-ink' : 'text-ink/40 line-through decoration-1'}`}
+                    className={`flex-1 text-[13px] ${included ? 'text-ink' : 'text-ink/60 line-through decoration-1'}`}
                   >
                     {ch.title}
                   </span>
                   {typeof ch.wordCount === 'number' && (
-                    <span className="text-[11px] text-ink/45 tabular-nums">
+                    <span className="text-[11px] text-ink/60 tabular-nums">
                       {ch.wordCount.toLocaleString()} {ch.wordCount === 1 ? 'word' : 'words'}
                     </span>
                   )}

@@ -23,6 +23,12 @@ const chapters = [
 ];
 
 describe('CharacterRegenerateModal', () => {
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    render(<CharacterRegenerateModal character={marlow} chapters={chapters} onClose={() => {}} onConfirm={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Marlow Halden' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('lists only the chapters the character speaks in (skipped/absent excluded)', () => {
     render(<CharacterRegenerateModal character={marlow} chapters={chapters} onClose={() => {}} onConfirm={() => {}} />);
     const chips = screen.getByTestId('regen-affected-chapters');

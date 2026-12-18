@@ -154,7 +154,7 @@ export function RedesignLibraryVoiceModal({ entry, onClose }: Props) {
           aria-label="Side A: Current voice"
           className="bg-white rounded-2xl border border-ink/10 p-5 space-y-4"
         >
-          <header>
+          <div>
             <p className="font-bold text-ink">Current voice</p>
             {entry.persona && (
               <p
@@ -164,7 +164,7 @@ export function RedesignLibraryVoiceModal({ entry, onClose }: Props) {
                 {entry.persona}
               </p>
             )}
-          </header>
+          </div>
           <PlayButton
             testId="redesign-library-voice-play-old"
             label="Play current"
@@ -180,9 +180,9 @@ export function RedesignLibraryVoiceModal({ entry, onClose }: Props) {
           aria-label="Side B: Proposed voice"
           className="bg-white rounded-2xl border border-ink/10 p-5 space-y-4"
         >
-          <header>
+          <div>
             <p className="font-bold text-ink">Proposed voice</p>
-          </header>
+          </div>
           <div>
             <label
               className="text-[11px] text-ink/60 font-medium mb-1 block"

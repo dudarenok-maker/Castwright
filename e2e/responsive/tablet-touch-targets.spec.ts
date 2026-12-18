@@ -315,7 +315,7 @@ test.describe('tablet-range touch targets — revision-diff view (#4002)', () =>
     const player = page.getByTestId('revision-diff-player');
     await expect(player).toBeVisible({ timeout: 10_000 });
 
-    const headerButtons = player.locator('header button');
+    const headerButtons = player.getByTestId('revision-diff-header').locator('button');
     await assertTouchTarget(headerButtons.first(), 'back button', true);
     await assertTouchTarget(headerButtons.last(), 'close button', true);
     await assertTouchTarget(

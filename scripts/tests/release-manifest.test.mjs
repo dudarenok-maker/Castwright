@@ -47,6 +47,12 @@ const INCLUDED = [
   'server/src/routes/user-settings.ts',
   'server/dist/index.js',
 
+  // #4013 - the committed cover fonts and the CJK download manifest
+  'server/assets/fonts/Lora-Regular.ttf',
+  'server/assets/fonts/Lora-SemiBold.ttf',
+  'server/assets/fonts/OFL.txt',
+  'server/assets/fonts/cjk-manifest.json',
+
   // Sidecar (everything except .venv, tests, kokoro weights)
   'server/tts-sidecar/main.py',
   'server/tts-sidecar/requirements.txt',
@@ -111,6 +117,8 @@ const EXCLUDED = [
   'docs/features/archive/49-release-package.md',
   'scripts/tests/bump-version.test.mjs',
   'server/tts-sidecar/tests/test_smoke.py',
+  'server/src/cover/__fixtures__/fonts/NotoSerifSC-Regular.subset.otf',
+  'server/src/cover/__fixtures__/fonts/make-subsets.md',
   'CLAUDE.md',
   'CONTRIBUTING.md',
 
@@ -533,4 +541,22 @@ test('every file a server/package.json `node ../…` script runs is shipped', ()
   }
   assert.ok(judged > 0, 'sanity: server/package.json has tracked node-script targets to judge');
   assert.deepEqual(failures, [], failures.join('\n'));
+});
+
+// #4013 - judged over the tracked and staged files, not over made-up paths: the
+// zip carries Lora and the CJK manifest, and no CJK font (the server downloads
+// those) or test fixture.
+test('the zip list carries the cover fonts and no .otf or font fixture', () => {
+  const shipped = trackedFiles().filter((rel) => matchesManifest(rel));
+  for (const rel of [
+    'server/assets/fonts/Lora-Regular.ttf',
+    'server/assets/fonts/Lora-SemiBold.ttf',
+    'server/assets/fonts/cjk-manifest.json',
+  ]) {
+    assert.ok(shipped.includes(rel), `${rel} is not in the zip list`);
+  }
+  assert.deepEqual(
+    shipped.filter((rel) => rel.endsWith('.otf') || rel.includes('__fixtures__/fonts/')),
+    [],
+  );
 });

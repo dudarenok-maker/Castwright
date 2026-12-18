@@ -48,6 +48,9 @@ import {
 import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { selectIsOpenBook, stageNamesBook } from '../store/open-book';
+import { useBookCoverMeta } from '../hooks/use-book-cover-meta';
+import { computeCoverStyle } from '../lib/cover-framing';
+import { safeImageSrc } from '../lib/safe-url';
 
 /* Heuristic estimate matched to the server's analysis pacing (server/src/
    routes/analysis.ts: STAGE1_BASELINE_RATE × STAGE2_STRETCH ≈ 4 ms per input
@@ -62,6 +65,39 @@ const MS_PER_WORD = 22;
 const isHelpLinkable = (code: string | undefined): boolean =>
   code != null && HELP_FAILURE_ENTRIES.some((e) => e.code === code);
 
+/* Shown until the library entry (and with it the book's own gradient) loads. */
+const FALLBACK_COVER_GRADIENT = ['#3C194F', '#0F0E0D'];
+
+/* Plan 302 Task 11 (#4013) — the book's cover beside the heading: the image
+   when there is one, else the book's gradient. */
+function AnalysingCoverTile({ bookId }: { bookId: string }) {
+  const { coverImageUrl, searching } = useBookCoverMeta(bookId);
+  const book = useAppSelector((s) => s.library?.books.find((b) => b.bookId === bookId));
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [from, to] = book?.coverGradient ?? FALLBACK_COVER_GRADIENT;
+  const url = coverImageUrl !== failedUrl ? coverImageUrl : null;
+  return (
+    <div
+      data-testid="analysing-cover"
+      className="relative w-32 shrink-0 aspect-square rounded-2xl overflow-hidden border border-ink/10 grid place-items-center"
+      style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
+    >
+      {url ? (
+        <img
+          data-testid="analysing-cover-image"
+          src={safeImageSrc(url)}
+          alt=""
+          className="absolute inset-0 w-full h-full object-cover"
+          style={computeCoverStyle(book?.coverFraming)}
+          onError={() => setFailedUrl(url)}
+        />
+      ) : (
+        searching && <p className="px-3 text-xs font-medium text-white">Finding a cover…</p>
+      )}
+    </div>
+  );
+}
+
 /* PhaseCard, plus the per-phase helpers (HeartbeatRow / ThrottleRow /
    LiveCastPreview / SeriesPriorPill / DroppedQuotesPanel / ActivePhaseLog),
    live under `src/components/analysing/phase-card.tsx` — pulled out of this
@@ -70,7 +106,7 @@ const isHelpLinkable = (code: string | undefined): boolean =>
 
 function ConnPill({ state, sinceLastSec }: { state: ConnState; sinceLastSec: number | null }) {
   const meta = (() => {
-    if (state === 'idle') return { label: 'Idle', tone: 'text-ink/50', dot: 'bg-ink/30' };
+    if (state === 'idle') return { label: 'Idle', tone: 'text-ink/60', dot: 'bg-ink/30' };
     if (state === 'connecting')
       return {
         label: 'Connecting to server…',
@@ -1732,7 +1768,8 @@ export function AnalysingView({
       <div className="relative max-w-2xl w-full">
         <div className="text-center mb-10">
           <SectionLabel>Analysing</SectionLabel>
-          <div className="mt-5">
+          <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6">
+            {bookId && <AnalysingCoverTile bookId={bookId} />}
             <MixedHeading level="h1" regular="Reading" bold={title || 'your manuscript'} />
           </div>
           <p className="mt-4 text-ink/70">
@@ -1740,7 +1777,7 @@ export function AnalysingView({
               ? describeRemaining(remainingMs, wordCount)
               : describeSize(wordCount)}
           </p>
-          <p className="mt-2 text-sm text-ink/50">{MANIFESTO}</p>
+          <p className="mt-2 text-sm text-ink/60">{MANIFESTO}</p>
           {/* Analyzer Load/Stop control. Rendered even without a manuscript
               so the user can pre-warm Ollama from the Analysing screen (the
               page-refresh / deep-link case where manuscriptId is null lands
@@ -1826,9 +1863,9 @@ export function AnalysingView({
                   >
                     {label}
                   </button>
-                  {restructuring && <p className="text-[11px] text-ink/50">{RESTRUCTURING_REASON}</p>}
+                  {restructuring && <p className="text-[11px] text-ink/60">{RESTRUCTURING_REASON}</p>}
                   {isLocalAnalyzer && !isAnalyzerReady && !isRunning && (
-                    <p className="text-[11px] text-ink/50">
+                    <p className="text-[11px] text-ink/60">
                       The model needs to be resident in VRAM before analysis can run.
                       {pendingAnalyzerPill === 'loading'
                         ? ' Loading now…'
@@ -2183,7 +2220,7 @@ export function AnalysingView({
                         {title}
                       </p>
                       {failedPanel.mixed && (
-                        <p className="text-[11px] font-medium uppercase tracking-wide text-ink/50">
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-ink/60">
                           {(f.phase ?? 'cast') === 'cast' ? 'Cast detection' : 'Speaker attribution'}
                         </p>
                       )}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { IconPlay, IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import type { TtsModelKey } from '../lib/types';
@@ -38,6 +38,7 @@ export function StartGenerationModal({
   onClose,
   onConfirm,
 }: Props) {
+  const titleId = useId();
   const tierAvailable = (id: TtsModelKey) => id !== 'qwen3-tts-1.7b' || qwen17bInstalled;
   /* If the cast is pinned to a tier not in TIERS (shouldn't happen), or to
      1.7B whose weights are no longer installed, fall back to 0.6B so the
@@ -51,16 +52,23 @@ export function StartGenerationModal({
     <>
       <div onClick={busy ? undefined : onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden flex flex-col">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full bg-peach/15 grid place-items-center text-magenta">
               <IconPlay className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Start generation
               </p>
-              <h3 className="text-base font-bold text-ink truncate">Choose the voice model</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                Choose the voice model
+              </h3>
             </div>
             <button
               onClick={onClose}
@@ -90,9 +98,9 @@ export function StartGenerationModal({
                     className={`text-left p-3 rounded-2xl border transition-all min-h-[44px] disabled:opacity-40 disabled:cursor-not-allowed ${tier === t.id ? 'border-peach bg-peach/6' : 'border-ink/10 hover:border-ink/20'}`}
                   >
                     <p className="text-sm font-semibold text-ink">{t.label}</p>
-                    <p className="text-xs text-ink/55 mt-0.5">{t.hint}</p>
+                    <p className="text-xs text-ink/60 mt-0.5">{t.hint}</p>
                     {!available && (
-                      <p className="text-xs text-ink/40 mt-0.5">
+                      <p className="text-xs text-ink/60 mt-0.5">
                         Not downloaded — add it from Model Manager
                       </p>
                     )}

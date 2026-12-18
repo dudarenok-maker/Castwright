@@ -27,7 +27,10 @@ type MockCall = {
 type Win = {
   __store__: {
     getState: () => {
-      cast: { characters: Array<{ id: string; name: string }>; analysisEra?: Record<string, unknown> };
+      cast: {
+        characters: Array<{ id: string; name: string }>;
+        analysisEra?: Record<string, unknown>;
+      };
       notifications: { toasts: Array<{ dedupeKey?: string }> };
       analysis: { activeStream: { phaseId: number } | null };
     };
@@ -71,7 +74,9 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
      queued save has landed), then take the baseline. */
   await page.evaluate(async (id) => {
     const { flushBookPersistence } = await import('/src/store/persistence-middleware.ts');
-    await ((window as unknown as Win).__store__.dispatch(flushBookPersistence(id)) as unknown as Promise<void>);
+    await ((window as unknown as Win).__store__.dispatch(
+      flushBookPersistence(id),
+    ) as unknown as Promise<void>);
   }, BOOK);
   const putsBeforeRun = await putCount(page);
   /* Hold the finished mock run open (busy stays `['analysis']`) until the spec
@@ -98,7 +103,8 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
      landed, #5161) before leaving and keeps asserting the whole roster, independent of the
      roster-follows-run behaviour that cast-roster-follows-run.spec.ts covers. */
   await page.waitForFunction(
-    () => ((window as unknown as Win).__store__.getState().analysis.activeStream?.phaseId ?? 0) >= 1,
+    () =>
+      ((window as unknown as Win).__store__.getState().analysis.activeStream?.phaseId ?? 0) >= 1,
     undefined,
     { timeout: 15_000 },
   );
@@ -140,7 +146,7 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
   }, BOOK);
   await waitForRouteReady(page);
   await page.getByRole('button', { name: /Open profile for Captain Halloran/i }).click();
-  const drawer = page.getByRole('complementary');
+  const drawer = page.getByRole('dialog', { name: / profile$/ });
   const rename = drawer.getByRole('button', { name: 'Rename character' });
   await expect(rename).toHaveAttribute('aria-disabled', 'true');
   await expect(drawer.getByRole('button', { name: /^Save changes$/ })).toHaveAttribute(
@@ -161,7 +167,11 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
     await expect(drawer.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
   await drawer.getByRole('button', { name: /Merge Captain into another character/i }).click();
   await drawer.getByRole('button', { name: /Merge target/i }).click();
-  await page.getByRole('dialog', { name: /Reassign speaker/i }).getByRole('option').first().click();
+  await page
+    .getByRole('dialog', { name: /Reassign speaker/i })
+    .getByRole('option')
+    .first()
+    .click();
   const merge = drawer.getByRole('button', { name: /^Merge$/ });
   await expect(merge).toHaveAttribute('aria-disabled', 'true');
   await merge.click({ force: true });
@@ -170,7 +180,9 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
   await expect(drawer.getByRole('button', { name: 'Rename character' })).toBeVisible();
   expect(
     await page.evaluate(() =>
-      (window as unknown as Win).__store__.getState().cast.characters.some((c) => c.name === 'Captain Halloran'),
+      (window as unknown as Win).__store__
+        .getState()
+        .cast.characters.some((c) => c.name === 'Captain Halloran'),
     ),
   ).toBe(true);
 
@@ -255,7 +267,9 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
 
   /* A rename now persists. Only the PUT carrying the new name is the edit. */
   await page.getByRole('button', { name: /Open profile for Captain Halloran/i }).click();
-  const renameNow = page.getByRole('complementary').getByRole('button', { name: 'Rename character' });
+  const renameNow = page
+    .getByRole('dialog', { name: / profile$/ })
+    .getByRole('button', { name: 'Rename character' });
   await expect(renameNow).not.toHaveAttribute('aria-disabled', 'true');
   await renameNow.click();
   const input = drawer.getByRole('textbox', { name: 'Character name' });

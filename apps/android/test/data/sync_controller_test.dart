@@ -122,6 +122,31 @@ void main() {
     expect(await lib.chapterFingerprints('b1'), isEmpty);
   });
 
+  test('loadLibrary carries the manifest coverUrl; the local build has none',
+      () async {
+    const url = '/api/books/b1/cover?v=42';
+    final api = _FakeApi(
+      SyncManifestIndex(schemaVersion: 1, books: [
+        const SyncManifestIndexBook(
+          bookId: 'b1',
+          updatedAt: 't',
+          title: 'B',
+          author: 'A',
+          series: '',
+          seriesPosition: null,
+          chapterCount: 1,
+          coverUrl: url,
+        ),
+      ], activeBookIds: ['b1']),
+      const {},
+    );
+    final c = make(api, {});
+
+    expect((await c.loadLibrary()).single.coverUrl, url);
+    await lib.recordChapter('b1', 'u1', 'fp1', 'audio.mp3');
+    expect((await c.loadLocalLibrary()).single.coverUrl, isNull);
+  });
+
   test('downloadBook pulls the book\'s chapters and records them', () async {
     final api = _FakeApi(
       SyncManifestIndex(schemaVersion: 1, books: [idx('b1', 'B')], activeBookIds: ['b1']),

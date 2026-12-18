@@ -112,7 +112,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
               <IconQrCode className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Castwright Companion
               </p>
               <h3 className="text-base font-bold text-ink truncate">Pair a device</h3>
@@ -171,7 +171,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
             )}
 
             {status === 'loading' && (
-              <p data-testid="pair-device-loading" className="text-center py-8 text-ink/50">
+              <p data-testid="pair-device-loading" className="text-center py-8 text-ink/60">
                 Loading pairing details…
               </p>
             )}
@@ -224,7 +224,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
                   </div>
                 </details>
 
-                <p className="flex items-start gap-2 text-xs text-ink/50">
+                <p className="flex items-start gap-2 text-xs text-ink/60">
                   <IconShield className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   <span>
                     The app verifies the certificate fingerprint before trusting your server — no
@@ -267,7 +267,7 @@ function CopyRow({ label, value, mono }: { label: string; value: string; mono?: 
   };
   return (
     <div>
-      <p className="text-[11px] uppercase tracking-wide text-ink/45 font-semibold mb-1">{label}</p>
+      <p className="text-[11px] uppercase tracking-wide text-ink/60 font-semibold mb-1">{label}</p>
       <div className="flex items-center gap-2">
         <span
           className={`flex-1 min-w-0 break-all text-xs text-ink/80 ${mono ? 'font-mono' : ''}`}

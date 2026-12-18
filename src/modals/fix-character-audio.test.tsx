@@ -63,6 +63,12 @@ describe('FixCharacterAudioModal', () => {
     return { store, lastStartBatch };
   }
 
+  it('is a labelled modal dialog named by the character (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: 'Castor Allred' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('offers only rendered chapters the character appears in', () => {
     renderModal();
     // 2 candidates (ch1, ch2); ch3 unrendered + ch4 no-castor excluded.

@@ -42,7 +42,7 @@ function CarriedRow({ c, bookCount }: { c: CarriedCharacter; bookCount: number }
     <div className="grid grid-cols-[1fr_auto] gap-3 items-center py-2 border-t border-white/10">
       <div>
         <div className="font-serif text-cream">{c.character}</div>
-        <div className="text-[11px] text-cream/55">
+        <div className="text-[11px] text-cream/60">
           {c.voiceLabel}
           {c.voiceKind !== 'preset' && (
             <span className="ml-1.5 rounded px-1 py-0.5 bg-magenta-on-dark/10 text-magenta-on-dark text-[10px] font-semibold">
@@ -50,7 +50,7 @@ function CarriedRow({ c, bookCount }: { c: CarriedCharacter; bookCount: number }
             </span>
           )}
           {!c.carriedFullSpan && (
-            <span className="text-cream/40"> · from Bk {c.bookIndices[0]}</span>
+            <span className="text-cream/60"> · from Bk {c.bookIndices[0]}</span>
           )}
         </div>
       </div>

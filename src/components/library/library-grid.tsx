@@ -14,6 +14,7 @@
    the already-filtered authors prop. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useCoverOverride } from '../../hooks/use-cover-override';
 import {
   IconPlus,
   IconStar,
@@ -96,7 +97,7 @@ export function LibraryGrid({
             {author.series.map((series) => (
               <div key={series.name}>
                 <div className="flex items-start justify-between mb-4">
-                  <h3 className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/55 pt-0.5">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink/60 pt-0.5">
                     {series.name}
                   </h3>
                   <div className="flex flex-col items-end gap-2">
@@ -108,7 +109,7 @@ export function LibraryGrid({
                           onOpen={() => onOpenSeriesMemory?.(series)}
                         />
                       )}
-                      <span className="text-[11px] text-ink/40">
+                      <span className="text-[11px] text-ink/60">
                         {series.books.length} {series.books.length === 1 ? 'book' : 'books'}
                       </span>
                     </div>
@@ -193,23 +194,13 @@ function BookCard({
      field set is editable. */
   const [editLangGuard, setEditLangGuard] = useState<LanguageGuardShape | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  /* Locally-overridden cover URL after the picker resolves. The library
-     slice re-hydrates async via onCoverChanged, but a same-URL refetch
-     (`/api/books/:bookId/cover`) is fronted by the browser's HTTP cache —
-     append a busting timestamp so the new bytes paint immediately. Empty
-     string means "the user just removed the cover; ignore book.coverImageUrl
-     until the slice catches up". */
-  const [coverOverride, setCoverOverride] = useState<string | null>(null);
   /* Plan 40 — local framing override mirrors coverOverride pattern so
      the BookCard repaints framing immediately after a Frame-tab gesture,
      ahead of the library slice rehydrate. */
   const [framingOverride, setFramingOverride] = useState<CoverFraming | null>(null);
   const effectiveFraming = framingOverride ?? book.coverFraming;
-  /* Tracks <img> load failures so we can fall back to the gradient
-     skeleton without leaving a stale broken image rendered on top. */
-  const [coverLoadFailed, setCoverLoadFailed] = useState(false);
-  const effectiveCoverUrl =
-    coverOverride !== null ? coverOverride || null : (book.coverImageUrl ?? null);
+  const { effectiveCoverUrl, setCoverOverride, coverLoadFailed, setCoverLoadFailed } =
+    useCoverOverride(book.coverImageUrl ?? null);
   /* #5968 — gate on the sanitised URL: an unusable one (blob:, javascript:) must
      fall back to the title, not render a src-less <img> that never fires error. */
   const coverSrc = safeImageSrc(effectiveCoverUrl);
@@ -355,7 +346,7 @@ function BookCard({
             both pieces the moment a cover image rendered. */}
         <div data-testid={`book-meta-strip-${book.bookId}`} className="mb-3">
           <p className="text-sm font-semibold text-ink leading-snug truncate">{book.title}</p>
-          <p className="text-xs text-ink/55 leading-snug truncate">{seriesLine}</p>
+          <p className="text-xs text-ink/60 leading-snug truncate">{seriesLine}</p>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the settings modal in guard mode so the risk
               this book's unset language represents is fixable from the card. */}
@@ -376,7 +367,7 @@ function BookCard({
               {meta.label}
             </span>
           </Pill>
-          <span className="text-[11px] text-ink/50">{book.lastWorkedOn}</span>
+          <span className="text-[11px] text-ink/60">{book.lastWorkedOn}</span>
         </div>
 
         {book.status === 'generating' && book.progress != null && (
@@ -474,18 +465,16 @@ function BookCard({
         />
         <CoverPicker
           open={coverPickerOpen}
-          bookId={book.bookId}
+          target={{ kind: 'book', bookId: book.bookId }}
+          currentCoverSource={book.coverSource ?? null}
           bookTitle={book.title}
           bookAuthor={book.author}
           currentCoverUrl={effectiveCoverUrl ?? undefined}
           currentFraming={effectiveFraming}
           onClose={() => setCoverPickerOpen(false)}
-          onPicked={(newUrl) => {
-            /* Empty string = the user picked "Remove cover". Bust the
-               cache when setting a fresh URL so the browser fetches the
-               new bytes from the same `/api/books/:bookId/cover` path. */
+          onPicked={({ coverImageUrl }) => {
             setCoverLoadFailed(false);
-            setCoverOverride(newUrl ? `${newUrl}?t=${Date.now()}` : '');
+            setCoverOverride({ url: coverImageUrl });
             /* Fresh image → drop framing override so the slice's value wins. */
             setFramingOverride(null);
             void onCoverChanged?.();
@@ -595,7 +584,7 @@ function NewBookCard({ onStartNew }: { onStartNew: () => void }) {
           <IconPlus className="w-6 h-6" />
         </span>
         <p className="mt-4 text-base font-bold text-ink">Add another book</p>
-        <p className="mt-1 text-xs text-ink/55 max-w-[280px] mx-auto leading-relaxed">
+        <p className="mt-1 text-xs text-ink/60 max-w-[280px] mx-auto leading-relaxed">
           Drop in a manuscript and we'll meet your cast within a couple of minutes.
         </p>
       </div>

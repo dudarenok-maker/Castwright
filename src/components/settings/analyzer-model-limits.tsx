@@ -59,7 +59,7 @@ export function AnalyzerModelLimits() {
 
   return (
     <div data-testid="analyzer-model-limits" className="py-3 space-y-4">
-      <p className="text-xs text-ink/55">
+      <p className="text-xs text-ink/60">
         Leave a field blank to use the default: Gemini models use the GEMINI_RPM/TPM/RPD_&lt;model&gt; env vars, then the
         built-in free-tier limits; OpenAI-compatible endpoint models are unlimited. TPM 0 means unlimited. Local Ollama
         models have no rate limit and only offer Test.

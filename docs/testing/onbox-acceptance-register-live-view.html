@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="258" data-publish-id="648d64d9369a"></div>
+  <div hidden data-published-as="259" data-publish-id="3d014d8975e0"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->15<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1008,7 +1008,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">15 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1215,6 +1215,23 @@
         <p><strong>Proven so far:</strong> Not yet run. The 10 to 11 Android storage compatibility is argued from both packages&#39; source in <code>docs/testing/android-secure-storage-10-to-11.md</code>, and a unit test pins the pairing store&#39;s keys and JSON shape (chain <a href="https://github.com/dudarenok-maker/Castwright/issues/5919">#5919</a>); neither exercises a real install-over.</p>
         <p><strong>Setup:</strong> The companion keystore files (<code>apps/android/android/key.properties</code> and the upload keystore, present only on the operator&#39;s box), <code>adb</code>, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; evidence doc <code>docs/testing/android-secure-storage-10-to-11.md</code>; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4726">#4726</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E128</span><span class="iname">Designed covers render on real installs, with the CJK fonts fetched by the server</span><span class="risk">a Windows machine or VM with network and a non-ASCII versioned install path, and a Pinokio install; no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>CI proves layout and rendering on ubuntu, macOS and Windows from committed font subsets, and downloads nothing. It does not show the real font download into a versioned install, a non-ASCII install path, the server&#39;s memory use, or a Pinokio install. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Upgrade.</strong> After an in-app upgrade into this release, on a versioned install whose path contains non-ASCII characters (for example a user profile folder named <code>Тест</code>), <code>&lt;install&gt;/models/fonts/</code> holds the four Noto files within a few minutes of the first start, and their sha256s match <code>cjk-manifest.json</code>.</li>
+        <li><strong>Three scripts.</strong> Importing <code>server/src/__fixtures__/the-coalfall-commission.zh.md</code> with cover search finding nothing shows a designed cover in Chinese type on the details screen; a <code>ja</code> import shows one in Japanese type; an English book&#39;s designed cover renders on the same install.</li>
+        <li><strong>Fonts missing.</strong> With the fonts directory emptied and the network blocked, start the server and import the <code>zh</code> fixture: the tile says the Chinese cover fonts are still downloading. Unblock the network and press <code>Try again</code> after the 5-minute window: the Chinese designed cover appears without a restart.</li>
+        <li><strong>Memory.</strong> After rendering <code>en</code>, <code>zh</code> and <code>ja</code> covers, the server&#39;s resident memory is within 200 MB of what it was before the first render (Task Manager or <code>Get-Process</code>).</li>
+        <li><strong>Pinokio.</strong> A Pinokio install and a Pinokio update both run the font step; with the network blocked, both still complete.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run.</p>
+        <p><strong>Setup:</strong> A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 302, section &quot;On-box acceptance&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>.</p>
       </div>
     </details>
 

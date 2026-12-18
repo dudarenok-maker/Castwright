@@ -184,7 +184,7 @@ export function CoquiInstall({
             <p className="text-sm font-semibold text-ink">
               Coqui XTTS v2 is installed — voice weights not downloaded
             </p>
-            <p className="mt-1 text-xs text-ink/55">
+            <p className="mt-1 text-xs text-ink/60">
               The Coqui package is ready; pre-fetch the XTTS v2 model (~1.8 GB) to enable its
               zero-shot voice cloning.
             </p>
@@ -204,7 +204,7 @@ export function CoquiInstall({
       >
         <div>
           <p className="text-sm font-semibold text-ink">Coqui XTTS v2 is not installed</p>
-          <p className="mt-1 text-xs text-ink/55">
+          <p className="mt-1 text-xs text-ink/60">
             Coqui XTTS v2 is an alternate engine — zero-shot voice cloning from a short reference clip,
             plus ~30 baked multilingual voices. Installing pre-fetches the model (~1.8 GB) and it needs
             ~3 GB VRAM to run. Optional: Kokoro and Qwen cover the defaults — install Coqui only if you

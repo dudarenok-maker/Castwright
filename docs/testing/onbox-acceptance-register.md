@@ -62,7 +62,7 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 15 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
@@ -882,7 +882,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E128 -->
+<!-- next-id: E129 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1105,6 +1105,24 @@ The companion's pairing (the token, and the pinned CA PEM saved under a second k
 **Setup:** The companion keystore files (`apps/android/android/key.properties` and the upload keystore, present only on the operator's box), `adb`, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.
 
 **Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
+
+### E128 · Designed covers render on real installs, with the CJK fonts fetched by the server ([#4013](https://github.com/dudarenok-maker/Castwright/issues/4013)) · **a Windows machine or VM with network and a non-ASCII versioned install path, and a Pinokio install; no GPU needed**
+
+CI proves layout and rendering on ubuntu, macOS and Windows from committed font subsets, and downloads nothing. It does not show the real font download into a versioned install, a non-ASCII install path, the server's memory use, or a Pinokio install.
+
+**Owed:**
+
+- **Upgrade.** After an in-app upgrade into this release, on a versioned install whose path contains non-ASCII characters (for example a user profile folder named `Тест`), `<install>/models/fonts/` holds the four Noto files within a few minutes of the first start, and their sha256s match `cjk-manifest.json`.
+- **Three scripts.** Importing `server/src/__fixtures__/the-coalfall-commission.zh.md` with cover search finding nothing shows a designed cover in Chinese type on the details screen; a `ja` import shows one in Japanese type; an English book's designed cover renders on the same install.
+- **Fonts missing.** With the fonts directory emptied and the network blocked, start the server and import the `zh` fixture: the tile says the Chinese cover fonts are still downloading. Unblock the network and press `Try again` after the 5-minute window: the Chinese designed cover appears without a restart.
+- **Memory.** After rendering `en`, `zh` and `ja` covers, the server's resident memory is within 200 MB of what it was before the first render (Task Manager or `Get-Process`).
+- **Pinokio.** A Pinokio install and a Pinokio update both run the font step; with the network blocked, both still complete.
+
+**Proven so far:** Not yet run.
+
+**Setup:** A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.
+
+**Criteria:** The bullets above; plan [302, section "On-box acceptance"](../features/302-cover-before-analysis.md); issue [#4013](https://github.com/dudarenok-maker/Castwright/issues/4013).
 
 ## Group G — GitHub Actions itself
 

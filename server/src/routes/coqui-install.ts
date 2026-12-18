@@ -22,13 +22,22 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CoquiInstallBootstrap, type CoquiInstallJob } from '../tts/coqui-install-bootstrap.js';
 import { setLastKnownCoquiInstallState } from '../workspace/user-settings.js';
+import { probeSidecarHealth } from './sidecar-health.js';
 
 export const coquiInstallRouter = Router();
 
 /* server/src/routes/coqui-install.ts → repo root is three levels up. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-const defaultBootstrap = new CoquiInstallBootstrap({ repoRoot: REPO_ROOT });
+/* Repair on a "installed but fails to load" card must run the installer even
+   though the weights + TTS dir are on disk (#6044): consult the live import. */
+const defaultBootstrap = new CoquiInstallBootstrap({
+  repoRoot: REPO_ROOT,
+  importBrokenFn: async () => {
+    const h = await probeSidecarHealth();
+    return h.coquiImportOk === false || h.status !== 'reachable';
+  },
+});
 let bootstrap: CoquiInstallBootstrap = defaultBootstrap;
 
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */
