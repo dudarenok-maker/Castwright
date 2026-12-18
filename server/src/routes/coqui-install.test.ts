@@ -116,6 +116,24 @@ describe('POST /api/coqui/install + poll', () => {
     expect(getLastKnownCoquiInstallState()).toBe('ready');
   });
 
+  it('records weights-missing, not ready, when a fresh install lands without its weights (#6045)', async () => {
+    const detectStates: CoquiInstallState[] = ['not-installed', 'weights-missing'];
+    let i = 0;
+    setCoquiInstallBootstrap(
+      new CoquiInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => detectStates[Math.min(i++, detectStates.length - 1)],
+        spawnFn: () => fakeChild(0) as never,
+        ...OFFLINE,
+      }),
+    );
+    const app = makeApp();
+    const start = await request(app).post('/api/coqui/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('installed');
+    expect(getLastKnownCoquiInstallState()).toBe('weights-missing');
+  });
+
   it('404s polling an unknown job id', async () => {
     setCoquiInstallBootstrap(
       new CoquiInstallBootstrap({ repoRoot: '/repo', detectFn: () => 'ready' }),

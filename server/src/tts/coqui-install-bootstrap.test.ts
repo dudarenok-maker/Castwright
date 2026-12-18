@@ -148,18 +148,18 @@ describe('CoquiInstallBootstrap', () => {
         asked += 1;
         return false;
       },
-      spawnFn: () => makeFakeChild(0) as never,
+      spawnFn: () => makeFakeChild(1) as never,
       ...OFFLINE,
     });
     const job = b.start();
     await until(() => b.getJob(job.id)?.status === 'error');
     state = 'ready';
     await b.recheck(job.id);
-    expect(asked).toBe(1);
+    expect(asked).toBe(2); // run() on weights-missing (#6045) + recheck()
     state = 'ready';
     const run2 = b.start();
     await until(() => b.getJob(run2.id)?.status === 'installed');
-    expect(asked).toBe(2);
+    expect(asked).toBe(3);
   });
 
   it('recheck does not promote a job while the sidecar is unreachable, even with the disk ready (#6044)', async () => {
@@ -170,7 +170,7 @@ describe('CoquiInstallBootstrap', () => {
       detectFn: () => state,
       /* Mirrors the route's probe: an unreachable sidecar reads as broken. */
       importBrokenFn: async () => unreachable,
-      spawnFn: () => makeFakeChild(0) as never,
+      spawnFn: () => makeFakeChild(1) as never,
       ...OFFLINE,
     });
     const job = b.start();
@@ -209,6 +209,23 @@ describe('CoquiInstallBootstrap', () => {
     expect(b.getJob(job.id)?.error).not.toMatch(/resume/i);
   });
 
+  it('Repair from weights-missing with the import broken (or the sidecar unreachable, ruling B) finishes installed when the pre-fetch fails (#6045)', async () => {
+    const { fn: detectFn } = detectSequence(['weights-missing', 'weights-missing']);
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn,
+      importBrokenFn: async () => true,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+    expect(b.getJob(job.id)?.status).toBe('installed');
+    expect(b.getJob(job.id)?.error).toBeFalsy();
+    expect(b.getJob(job.id)?.step).toMatch(/weights.*first load/i);
+    expect(b.getJob(job.id)?.finalState).toBe('weights-missing');
+  });
+
   it('finishes as installed when a fresh install exits 0 but weights are still missing (#6045)', async () => {
     const { fn: detectFn } = detectSequence(['not-installed', 'weights-missing']);
     const b = new CoquiInstallBootstrap({
@@ -245,7 +262,7 @@ describe('CoquiInstallBootstrap', () => {
       repoRoot: '/repo',
       detectFn: () => state,
       importBrokenFn: async () => broken,
-      spawnFn: () => makeFakeChild(0) as never,
+      spawnFn: () => makeFakeChild(1) as never,
       ...OFFLINE,
     });
     const job = b.start();

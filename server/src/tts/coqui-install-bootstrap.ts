@@ -48,6 +48,10 @@ export interface CoquiInstallJob {
       (there's no byte total to drive a percentage bar). */
   step: string | null;
   error: string | null;
+  /** The on-disk state an `installed` job ended in (`ready`, or
+      `weights-missing` when the optional pre-fetch did not land, #6045), so
+      the route's resolver cache records what the disk holds. */
+  finalState?: CoquiInstallState;
   startedAt: number;
   updatedAt: number;
 }
@@ -175,6 +179,10 @@ export class CoquiInstallBootstrap {
        a missing dependency, and short-circuiting would report a broken install
        as repaired (#6044). */
     const before = await this.detectFn();
+    /* weights-missing is a Download-weights click UNLESS the import is broken
+       or the sidecar does not answer (owner ruling B): that is #6044's Repair,
+       whose reinstall is the point, so a failed pre-fetch must not fail it. */
+    const downloadOnly = before === 'weights-missing' && !(await this.importBrokenFn());
     if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
@@ -276,8 +284,8 @@ export class CoquiInstallBootstrap {
        other state is still an error. */
     const after = await this.detectFn();
     if (after === 'ready' || after === 'loaded') {
-      this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
-    } else if (after === 'weights-missing' && before === 'weights-missing') {
+      this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.', finalState: after });
+    } else if (after === 'weights-missing' && downloadOnly) {
       /* A Download-weights click: the download is the only thing the user asked
          for, so finishing "installed" would look identical to a click that
          never ran. */
@@ -288,6 +296,7 @@ export class CoquiInstallBootstrap {
     } else if (after === 'weights-missing') {
       this.transition(job, 'installed', {
         step: 'Coqui XTTS v2 installed. The voice weights were not downloaded; they will download on first load.',
+        finalState: 'weights-missing',
       });
     } else {
       this.transition(job, 'error', {

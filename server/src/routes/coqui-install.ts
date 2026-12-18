@@ -21,6 +21,7 @@ import { jobForClient } from '../lan-paths.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CoquiInstallBootstrap, type CoquiInstallJob } from '../tts/coqui-install-bootstrap.js';
+import type { CoquiInstallState } from '../tts/coqui-install-detect.js';
 import { setLastKnownCoquiInstallState } from '../workspace/user-settings.js';
 import { probeSidecarHealth } from './sidecar-health.js';
 
@@ -51,8 +52,9 @@ export function _resetCoquiInstallBootstrap(): void {
 /* Sync the resolver's cache from a job/detect snapshot so a freshly-installed
    Coqui is visible without a poll round-trip. Mirrors qwen-install.ts's
    syncResolverCache. */
-function syncResolverCache(job: CoquiInstallJob | { status: string }): void {
-  if (job.status === 'installed') setLastKnownCoquiInstallState('ready');
+function syncResolverCache(job: CoquiInstallJob | { status: string; finalState?: CoquiInstallState }): void {
+  /* An install that landed without its weights (#6045) is not 'ready'. */
+  if (job.status === 'installed') setLastKnownCoquiInstallState(job.finalState ?? 'ready');
 }
 
 coquiInstallRouter.get('/detect', async (_req: Request, res: Response) => {
