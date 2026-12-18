@@ -1603,6 +1603,17 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
     expect(speech(body, 'ru')).toEqual([]);
     expect(kinds(body, 'ru')).toEqual([['narration', body]]);
   });
+  // Review pass 1: an all-embedded paragraph has no emitted run, so its whole-paragraph
+  // narration span must never be reclassified `tag`, whatever speech/beat stem it holds.
+  it('(a) an all-embedded paragraph holding a beat or speech stem stays one narration span', () => {
+    const ruBeat = 'Он улыбнулся и купил лодку, которую все звали «Ласточка».';
+    // The speech stem sits outside the quote's lookback window, so the run stays embedded.
+    const ruSpeech = 'Он сказал об этом давно, а потом купил лодку, которую все звали «Ласточка».';
+    const frBeat = 'Paul sourit en regardant le bateau «Hirondelle».';
+    expect(kinds(ruBeat, 'ru')).toEqual([['narration', ruBeat]]);
+    expect(kinds(ruSpeech, 'ru')).toEqual([['narration', ruSpeech]]);
+    expect(kinds(frBeat, 'fr')).toEqual([['narration', frBeat]]);
+  });
   it('(c) ru: a quote introduced by a speech verb and a colon is still speech', () => {
     expect(kinds('Он сказал: «Иди» и ушёл.', 'ru')).toEqual([
       ['tag', 'Он сказал: '],

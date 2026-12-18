@@ -887,10 +887,12 @@ function parseQuoteParagraph(line: string, base: number, index: NameIndex): Para
   const runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
   const spans: SpanEvidence[] = [];
   let cursor = 0;
+  let emitted = 0;
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
     if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;
     const interiorEnd = run.end - run.closeLen;
@@ -900,11 +902,12 @@ function parseQuoteParagraph(line: string, base: number, index: NameIndex): Para
   if (cursor < line.length) spans.push({ kind: 'narration', start: base + cursor, end: base + line.length });
 
   // Only a gap ADJACENT TO A REAL QUOTE RUN may be reclassified `narration`→`tag`.
-  // When `runs` is empty, `spans` holds only the whole-paragraph fallback
+  // When no run was emitted (none found, or every one skipped as embedded),
+  // `spans` holds only the whole-paragraph fallback
   // span above (plain prose with no dialogue at all) — it must never be
   // reclassified, however many verb/beat stems ("smiled", "added", …) it
   // happens to contain.
-  if (runs.length > 0) {
+  if (emitted > 0) {
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
       const gap = line.slice(s.start - base, s.end - base);
