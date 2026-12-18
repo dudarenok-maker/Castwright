@@ -138,7 +138,7 @@ describe('CoquiInstallBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
-  it('asks importBrokenFn to treat an unreachable sidecar as broken for run() but not recheck()', async () => {
+  it('asks importBrokenFn to treat an unreachable sidecar as broken for both run() and recheck()', async () => {
     const asked: boolean[] = [];
     let state: CoquiInstallState = 'weights-missing';
     const b = new CoquiInstallBootstrap({
@@ -155,11 +155,30 @@ describe('CoquiInstallBootstrap', () => {
     await until(() => b.getJob(job.id)?.status === 'error');
     state = 'ready';
     await b.recheck(job.id);
-    expect(asked).toEqual([false]);
+    expect(asked).toEqual([true]);
     state = 'ready';
     const run2 = b.start();
     await until(() => b.getJob(run2.id)?.status === 'installed');
-    expect(asked).toEqual([false, true]);
+    expect(asked).toEqual([true, true]);
+  });
+
+  it('recheck does not promote a job while the sidecar is unreachable, even with the disk ready (#6044)', async () => {
+    let state: CoquiInstallState = 'weights-missing';
+    let unreachable = true;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      /* Mirrors the route's probe: unreachable reads as broken only when asked to. */
+      importBrokenFn: async (unreachableIsBroken) => unreachable && unreachableIsBroken,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    unreachable = false;
+    expect((await b.recheck(job.id))?.status).toBe('installed');
   });
 
   it('errors with the stderr tail when the installer exits non-zero', async () => {

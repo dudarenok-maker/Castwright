@@ -72,7 +72,8 @@ export interface CoquiInstallOptions {
       installer runs anyway so Repair actually repairs. Defaults to never
       broken (no live signal). `unreachableIsBroken` is true from run() — an
       explicit install/repair click, where an unanswering sidecar (restarting
-      after a failed Repair) is "not known good" — and false from recheck(). */
+      after a failed Repair) is "not known good" — and from recheck(), which
+      promotes a job only once the sidecar answers and reports the import OK. */
   importBrokenFn?: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
   /** Install flags forwarded to install-coqui.mjs. */
   installArgs?: readonly string[];
@@ -290,11 +291,11 @@ export class CoquiInstallBootstrap {
     if (!job) return null;
     const state = await this.detectFn();
     /* A ready disk state cannot see a missing dependency (#6044), so a job is
-       not promoted while the live sidecar still reports the import broken. */
+       not promoted while the live sidecar reports the import broken or does not answer. */
     if (
       (state === 'ready' || state === 'loaded') &&
       job.status !== 'installed' &&
-      !(await this.importBrokenFn(false))
+      !(await this.importBrokenFn(true))
     ) {
       this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
     }
