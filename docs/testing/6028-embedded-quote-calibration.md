@@ -269,7 +269,7 @@ Speech it wrongly reclassifies (the 2 borderline ones above): `es` "…a la voz 
 
 ## Replay
 
-Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and over the sitting book, once before the change and once after it, and compares speech spans paragraph by paragraph. The rule replayed is #6030's rule as extended by #6060 (a quote followed directly by a tag verb stays speech, for `fr` and `es`; commit `11672c93`) and by the #6062 review fixes ("#6062 re-measure" below). The figures in this section are re-run for that final rule; before #6062 the corpus table read `es` 1,105 paragraphs / 27,810 after / 1,401 removed, `fr` 1,167 / 32,210 / 1,511, `ru` 33 / 132 / 64, total 2,305 / 360,545 / 2,976.
+Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and over the sitting book, once before the change and once after it, and compares speech spans paragraph by paragraph. The rule replayed is #6030's rule as extended by #6060 (a quote followed directly by a tag verb stays speech, for `fr` and `es`; commit `11672c93`) and by the #6062 review fixes ("#6062 re-measure" below). The figures in this section were re-run at head `008a8be4` (the final rule: the #6062 review fixes plus the follow-up that removed the conventions' stem union); before #6062 the corpus table read `es` 1,105 paragraphs / 27,810 after / 1,401 removed, `fr` 1,167 / 32,210 / 1,511, `ru` 33 / 132 / 64, total 2,305 / 360,545 / 2,976.
 
 **Method.** The "before" parser is `git show 95592d51~1:server/src/analyzer/dialogue-structure/parser.ts`, the file as it was immediately before #6030, exported to a scratch directory with its relative imports pointed at the worktree's files. The "after" parser is the worktree's. Nothing is toggled behind a flag. A paragraph is "changed" when its span kinds or its set of `speech` spans differ.
 
@@ -279,25 +279,25 @@ Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and
 |---|--:|--:|--:|--:|--:|--:|--:|
 | de | 40 | 0 | 0 | 36,636 | 36,636 | 0 | 0 |
 | en | 40 | 0 | 0 | 88,397 | 88,397 | 0 | 0 |
-| es | 40 | 37 | 1,084 | 29,211 | 27,845 | 1,366 | 0 |
-| fr | 40 | 35 | 1,143 | 33,721 | 32,241 | 1,480 | 0 |
+| es | 40 | 37 | 1,096 | 29,211 | 27,824 | 1,387 | 0 |
+| fr | 40 | 35 | 1,145 | 33,721 | 32,238 | 1,483 | 0 |
 | ja | 22 | 0 | 0 | 13,587 | 13,587 | 0 | 0 |
 | ru | 9 | 8 | 32 | 196 | 133 | 63 | 0 |
 | zh | 40 | 0 | 0 | 161,773 | 161,773 | 0 | 0 |
-| total | 231 | 80 | 2,259 | 363,521 | 360,612 | 2,909 | **0** |
+| total | 231 | 80 | 2,273 | 363,521 | 360,588 | 2,933 | **0** |
 
-Speech spans added: 0 in every language and in every book. Against the first replay of #6030 alone (removed 1,406 `es`, 1,523 `fr`, 64 `ru`), #6060 gave back 5 `es` and 12 `fr` spans (the genuine turns with a tag verb right after the closing mark) and the #6062 fixes give back a further 35 `es`, 31 `fr` and 1 `ru`.
+Speech spans added: 0 in every language and in every book. Against the first replay of #6030 alone (removed 1,406 `es`, 1,523 `fr`, 64 `ru`), #6060 gave back 5 `es` and 12 `fr` spans (the genuine turns with a tag verb right after the closing mark) and the #6062 fixes give back a further 14 `es`, 28 `fr` and 1 `ru` (19 `es`, 40 `fr` and 1 `ru` in all, 60 spans; the 5 and 12 are the #6060 measurement at `11672c93`, the rest is the difference to this head's figures).
 
 **The sitting book (manuscript id `mns_oyK7Po6BiT`), chapters 7 and 8, parser level.** Only counts leave the process. All 34 labelled spans of chapter 7 and all 19 of chapter 8 were found in the book's chapters.
 
 | | speech before | speech after | removed | added | labelled fragments still speech | labelled genuine speech still speech |
 |---|--:|--:|--:|--:|--:|--:|
-| chapter 7 | 163 | 144 | 19 | 0 | 6 of 24 | 10 of 10 |
+| chapter 7 | 163 | 143 | 20 | 0 | 4 of 24 | 10 of 10 |
 | chapter 8 | 170 | 154 | 16 | 0 | 1 of 17 | none labelled |
 
-The fragments fall from 24 to 6 and from 17 to 1 as speech spans, and every labelled genuine line stays speech. (Before #6062 chapter 7 read 143 / 20 removed / 4 of 24: the widened tag test now keeps two more chapter-7 fragments as speech; see "#6062 re-measure".) These are parser-level counts of `speech` spans in the structure the parser emits; the analyzer-level figures (23 of 163 and 17 of 170 narrator-read spoken spans before) are owed by the on-box row B113.
+The fragments fall from 24 to 4 and from 17 to 1 as speech spans, and every labelled genuine line stays speech. (Chapter 7 reads the same as it did before #6062; a build that joined the conventions' stems whole kept two more chapter-7 fragments as speech, 6 of 24, see "#6062 re-measure".) These are parser-level counts of `speech` spans in the structure the parser emits; the analyzer-level figures (23 of 163 and 17 of 170 narrator-read spoken spans before) are owed by the on-box row B113.
 
-**Sample check.** A fresh seeded draw (`mulberry32(6062)`) of 54 spans from the 2,909 removed (14 `ru`, 20 `es`, 20 `fr`) was read in context after the #6062 fixes. 53 of 54 are embedded fragments by the #5982 definition: a name, a nickname, a title, a term, a one-word gloss, a defined term in licence boilerplate, or an English gloss in a footnote. One is a genuine spoken line: `es` `"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón`, whose tag verb sits behind a footnote marker `[8]`, so it is not the first word after the closer (not fixed here; see the findings of PR #6062). (The first replay, before #6060, drew one genuine turn in 54 and found at least 7 in a heuristic scan.) The earlier version of this paragraph claimed that a scan for "a quote followed within a few characters by a speech verb" found 0 among the removed spans; that scan could not see a verb the rule's own list misses, so its 0 measured the stem list, not the loss, and is withdrawn. The check that does not depend on the list is grammatical: a French inversion (`<verb>(-t)-il/-elle/-ils/-elles/-on/-je/-tu/-nous/-vous`) straight after the closer is a tag by construction, and 0 of the removed `fr` spans have one. Neither check is a full audit: a lost turn with no tag verb beside it would not be found.
+**Sample check.** A fresh seeded draw (`mulberry32(6062)`) of 54 spans from the 2,933 removed at head `008a8be4` (14 `ru`, 20 `es`, 20 `fr`) was read in context. All 54 are embedded fragments by the #5982 definition: a name, a nickname, a title, a term, a one-word gloss, a defined term in licence boilerplate, or an English gloss in a footnote. The genuine spoken line the earlier draw found, `es` `"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón` (its tag verb sits behind a footnote marker `[8]`), is no longer among the removed spans (addition G keeps it speech). (The first replay, before #6060, drew one genuine turn in 54 and found at least 7 in a heuristic scan.) The earlier version of this paragraph claimed that a scan for "a quote followed within a few characters by a speech verb" found 0 among the removed spans; that scan could not see a verb the rule's own list misses, so its 0 measured the stem list, not the loss, and is withdrawn. The check that does not depend on the list is grammatical: a French inversion (`<verb>(-t)-il/-elle/-ils/-elles/-on/-je/-tu/-nous/-vous`) straight after the closer is a tag by construction, and 0 of the removed `fr` spans have one at this head. Neither check is a full audit: a lost turn with no tag verb beside it would not be found.
 
 **Not done here.** The replay cannot say what the analyzer does with the changed structure on a real book; B113 in `docs/testing/onbox-acceptance-register.md` owes that.
 
@@ -324,7 +324,7 @@ The review of PR #6062 found genuine turns the tag-verb test still dropped: a cl
 | 3, all fixes | 61/67 | 0/34 | 36/41 | 0/10 |
 | **4, all fixes (chosen)** | **61/67** | **0/34** | **36/41** | **0/10** |
 
-N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars hold at N=4 with the same 6 fragments missed as at N=3. The owner's two bars are on the corpus sample; the sitting book is reported for completeness: it stays at 36 of 41 fragments caught, at N=3 and at N=4. An earlier build that joined the conventions' stems whole fell to 35: a Russian `поезда, "Ташкент-Москва", пожалуй, одного …` has `пожалуй` in its tag window, which the Russian beat stem `пожа` (`ru.ts`, `beatVerbStems`) starts as a word start. The curated list has only whole-word `пожал$`/`пожала$`/`пожали$` (`пожал плечами`), which `пожалуй` does not match. (The replay table above was run before this change and has not been re-run.) Against the span diff of a no-join build the shipped list differs by 0 spans in either direction on the corpus.
+N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars hold at N=4 with the same 6 fragments missed as at N=3. The owner's two bars are on the corpus sample; the sitting book is reported for completeness: it stays at 36 of 41 fragments caught, at N=3 and at N=4. An earlier build that joined the conventions' stems whole fell to 35: a Russian `поезда, "Ташкент-Москва", пожалуй, одного …` has `пожалуй` in its tag window, which the Russian beat stem `пожа` (`ru.ts`, `beatVerbStems`) starts as a word start. The curated list has only whole-word `пожал$`/`пожала$`/`пожали$` (`пожал плечами`), which `пожалуй` does not match. Against the span diff of a no-join build the shipped list differs by 0 spans in either direction on the corpus.
 
 The new rows are pinned as tests in `server/src/analyzer/dialogue-structure/parser.test.ts` (`#6062`, one per reported input).
 
