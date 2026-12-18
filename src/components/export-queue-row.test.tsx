@@ -64,19 +64,35 @@ describe('ExportQueueRow — warning display (fs-52)', () => {
 });
 
 describe('ExportQueueRow — phone layout (#6016)', () => {
-  it('stacks in two columns by default and uses the six-column grid from sm up', () => {
+  /* The row keys its layout to its OWN container's width, not the viewport:
+     the six-column grid needs 664px plus room for a title (120px), and the
+     modal's job card is never wider than 624px. */
+  const WIDE = '@[784px]:';
+
+  it('is a size container whose grid stacks in two columns until the container fits six', () => {
     const { container } = render(<ExportQueueRow item={item()} />);
-    const root = container.firstElementChild as HTMLElement;
-    expect(root.classList.contains('grid-cols-[44px_1fr]')).toBe(true);
-    expect(root.classList.contains('sm:grid-cols-[44px_1fr_120px_120px_140px_120px]')).toBe(true);
+    const outer = container.firstElementChild as HTMLElement;
+    expect(outer.classList.contains('@container')).toBe(true);
+    const grid = outer.firstElementChild as HTMLElement;
+    expect(grid.classList.contains('grid-cols-[44px_1fr]')).toBe(true);
+    expect(grid.classList.contains(`${WIDE}grid-cols-[44px_1fr_120px_120px_140px_120px]`)).toBe(
+      true,
+    );
+    for (const c of grid.classList) expect(c.startsWith('sm:')).toBe(false);
   });
 
-  it('lets a failed row’s error reason wrap below sm and truncate from sm up', () => {
+  it('keys every column placement to the container, not the viewport', () => {
+    const { container } = render(<ExportQueueRow item={item({ status: 'failed' })} />);
+    expect(container.innerHTML).not.toMatch(/\bsm:/);
+    expect(container.querySelectorAll(`[class~="${WIDE}col-start-auto"]`).length).toBe(5);
+  });
+
+  it('lets a failed row’s error reason wrap while stacked and truncate once the grid applies', () => {
     render(<ExportQueueRow item={item({ status: 'failed', errorReason: 'Build failed.' })} />);
     const reason = screen.getByText('Build failed.');
     expect(reason.classList.contains('whitespace-normal')).toBe(true);
     expect(reason.classList.contains('break-words')).toBe(true);
-    expect(reason.classList.contains('sm:truncate')).toBe(true);
+    expect(reason.classList.contains(`${WIDE}truncate`)).toBe(true);
     expect(reason.classList.contains('truncate')).toBe(false);
   });
 

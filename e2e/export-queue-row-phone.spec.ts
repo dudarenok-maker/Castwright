@@ -4,8 +4,11 @@ import { waitForListenViewReady } from './helpers';
 /**
  * #6016 — the export queue row stays usable on a phone.
  *
- * Below `sm` (640 px) the row stacks status, error reason and actions under
- * the title instead of clipping them inside the export modal's card. This spec
+ * The row is a container-query size container: it stacks status, error reason
+ * and actions under the title whenever ITS OWN width is under 784 px (the
+ * six-column grid's 664 px of tracks plus room for the title), instead of
+ * clipping them. The export modal's card is never wider than 624 px, so it
+ * stacks at every viewport; the viewport width is irrelevant. This spec
  * proves it in a real browser, in both places the shared row renders:
  *  - the export modal's active-job row (a done row, then the same job turned
  *    failed with an error reason);
@@ -13,8 +16,10 @@ import { waitForListenViewReady } from './helpers';
  *
  * At 412 px and coarse-pointer 360 px every part of the row is visible and
  * inside its container, the row does not overflow sideways, and (360 coarse)
- * each action button is a 44x44 touch target. At 1280 px the row is still one
- * line. Viewports follow e2e/exports-cancel-position.spec.ts.
+ * each action button is a 44x44 touch target. At 640, 700 and 1280 px (landscape
+ * phones, tablets, desktop) the title and reason keep real width, nothing
+ * overflows sideways and the actions stay inside the card, in the modal and the
+ * rail. Viewports follow e2e/exports-cancel-position.spec.ts.
  *
  * A failed job: mock mode has no path that fails an export, so once the mock
  * job is done (terminal, so the poller no longer touches it) the spec turns
@@ -201,35 +206,79 @@ for (const vp of PHONES) {
   });
 }
 
-test.describe('export queue row on desktop — 1280x900', () => {
-  test.use({ viewport: { width: 1280, height: 900 } });
+/* Wider than a phone, narrower than the row's own container threshold: the
+   modal's job card is never wider than 624px, so the row must stack there at
+   every viewport, and the title and reason must keep real width (#6016 review:
+   the six-column grid used to squeeze them to 0px from 640px up). */
+async function expectTitleAndReasonReadable(row: Locator, where: string, reason: string) {
+  const title = await box(row.locator('span.font-semibold').first(), 'title');
+  expect(title.width, `title is ${title.width}px wide in ${where}`).toBeGreaterThan(0);
+  const r = await box(row.getByText(reason), 'error reason');
+  expect(r.width, `error reason is ${r.width}px wide in ${where}`).toBeGreaterThan(0);
+}
 
-  test('modal: the row is one line with the status beside the title', async ({ page }) => {
-    await openGenericModal(page);
-    const job = await runExportToDone(page);
-    await failTheJob(page, FAIL_REASON);
-    await expect(job).toContainText(/Failed/);
+async function expectRowFits(row: Locator, where: string) {
+  await expectNoSidewaysOverflow(row, where);
+  await expectNoSidewaysOverflow(row.locator('> div').first(), `${where} grid`);
+}
 
-    const rowRoot = job.locator('> div');
-    const row = await box(rowRoot, 'row');
-    expect(
-      row.height,
-      `desktop row is ${row.height}px tall, so it wrapped to several lines`,
-    ).toBeLessThan(80);
-    /* The title block is two lines (title + reason), so the status, centred on
-       the row, sits a little under the title's own top. "Same line" means the
-       status lies within the title block's vertical extent, not stacked below. */
-    const titleBlock = await box(
-      rowRoot.locator('span.font-semibold').first().locator('..'),
-      'title block',
-    );
-    const status = await box(rowRoot.getByText('Failed', { exact: true }), 'Failed status');
-    expect(status.y, 'desktop status starts above the title block').toBeGreaterThanOrEqual(
-      titleBlock.y - SLACK,
-    );
-    expect(
-      status.y + status.height,
-      'desktop status ends below the title block, so it is stacked under the title instead of beside it',
-    ).toBeLessThanOrEqual(titleBlock.y + titleBlock.height + SLACK);
+for (const vp of [
+  { width: 640, height: 900 },
+  { width: 700, height: 900 },
+  { width: 1280, height: 900 },
+]) {
+  const label = `${vp.width}x${vp.height}`;
+  test.describe(`export queue row at tablet and desktop widths — ${label}`, () => {
+    test.use({ viewport: vp });
+
+    test('modal: the failed row stacks, shows its reason and keeps its actions inside the card', async ({
+      page,
+    }) => {
+      await openGenericModal(page);
+      const job = await runExportToDone(page);
+      await failTheJob(page, FAIL_REASON);
+      await expect(job).toContainText(/Failed/);
+
+      const rowRoot = job.locator('> div');
+      const where = `the export modal at ${label}`;
+      await expectRowFits(rowRoot, where);
+      await expectTitleAndReasonReadable(rowRoot, where, FAIL_REASON);
+      await expectRowParts(rowRoot, await box(job, 'job card'), where, label, {
+        status: 'Failed',
+        reason: FAIL_REASON,
+      });
+    });
+
+    test('listen rail: the failed row shows its reason and does not overflow', async ({ page }) => {
+      await openGenericModal(page);
+      await runExportToDone(page);
+      await failTheJob(page, FAIL_REASON);
+      await page
+        .getByTestId('export-audiobook-modal')
+        .locator('footer')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await expect(page.getByTestId('export-audiobook-modal')).toBeHidden();
+
+      const rail = page.getByTestId('export-queue-rail');
+      await rail.scrollIntoViewIfNeeded();
+      const row = rail.locator('div.divide-y > div').first();
+      const where = `the Listen rail at ${label}`;
+      await expectRowFits(row, where);
+      await expectTitleAndReasonReadable(row, where, FAIL_REASON);
+      /* The row keys its layout to its own width: once the rail is wide enough for
+         the six-column grid it is one line, otherwise it stays stacked. */
+      const rowBox = await box(row, 'rail row');
+      if (rowBox.width >= 784) {
+        expect(
+          rowBox.height,
+          `rail row is ${rowBox.height}px tall at ${label}, so it did not use the one-line grid`,
+        ).toBeLessThan(80);
+      }
+      await expectRowParts(row, await box(rail, 'export queue rail'), where, label, {
+        status: 'Failed',
+        reason: FAIL_REASON,
+      });
+    });
   });
-});
+}
