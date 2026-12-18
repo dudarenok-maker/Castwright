@@ -232,6 +232,42 @@ Speech it wrongly reclassifies (the 2 borderline ones above): `es` "…a la voz 
 - The rule is blind outside `es`, `fr`, `ru`. In `de` and `en` the quote mark is the dialogue convention, and the all-language rules (R2, R4, R9) lost 4 to 15 real turns on the sample at N=5.
 - The dash-reopen case (narration reopened as speech by a dash, the 40th entry of #5982) is a different mechanism and out of scope, as is the metric in `server/src/store/attribution-health.ts`.
 
+## Replay
+
+Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and over the sitting book, once before the change and once after it, and compares speech spans paragraph by paragraph. The rule replayed is #6030's rule as extended by #6060 (a quote followed directly by a tag verb stays speech, for `fr` and `es`; commit `11672c93`).
+
+**Method.** The "before" parser is `git show 95592d51~1:server/src/analyzer/dialogue-structure/parser.ts`, the file as it was immediately before #6030, exported to a scratch directory with its relative imports pointed at the worktree's files. The "after" parser is the worktree's. Nothing is toggled behind a flag. A paragraph is "changed" when its span kinds or its set of `speech` spans differ.
+
+**Corpus (231 books, 484,223 paragraphs, 363,521 speech spans before).**
+
+| lang | books | books changed | paragraphs changed | speech before | speech after | removed | added |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| de | 40 | 0 | 0 | 36,636 | 36,636 | 0 | 0 |
+| en | 40 | 0 | 0 | 88,397 | 88,397 | 0 | 0 |
+| es | 40 | 37 | 1,105 | 29,211 | 27,810 | 1,401 | 0 |
+| fr | 40 | 35 | 1,167 | 33,721 | 32,210 | 1,511 | 0 |
+| ja | 22 | 0 | 0 | 13,587 | 13,587 | 0 | 0 |
+| ru | 9 | 8 | 33 | 196 | 132 | 64 | 0 |
+| zh | 40 | 0 | 0 | 161,773 | 161,773 | 0 | 0 |
+| total | 231 | 80 | 2,305 | 363,521 | 360,545 | 2,976 | **0** |
+
+Speech spans added: 0 in every language and in every book. Against the first replay of #6030 alone (removed 1,406 `es`, 1,523 `fr`, 64 `ru`), #6060 gives back 5 `es` and 12 `fr` spans, which are the genuine turns that the first replay found with a tag verb right after the closing mark.
+
+**The sitting book (manuscript id `mns_oyK7Po6BiT`), chapters 7 and 8, parser level.** Only counts leave the process. All 34 labelled spans of chapter 7 and all 19 of chapter 8 were found in the book's chapters.
+
+| | speech before | speech after | removed | added | labelled fragments still speech | labelled genuine speech still speech |
+|---|--:|--:|--:|--:|--:|--:|
+| chapter 7 | 163 | 143 | 20 | 0 | 4 of 24 | 10 of 10 |
+| chapter 8 | 170 | 154 | 16 | 0 | 1 of 17 | none labelled |
+
+The fragments fall from 24 to 4 and from 17 to 1 as speech spans, and every labelled genuine line stays speech. These are parser-level counts of `speech` spans in the structure the parser emits; the analyzer-level figures (23 of 163 and 17 of 170 narrator-read spoken spans before) are owed by the on-box row B113.
+
+**Sample check.** A seeded draw of 54 removed spans (14 `ru`, 20 `es`, 20 `fr`) was read in context. All 54 are embedded fragments by the #5982 definition: a name, a nickname, a title, a term, a one-word gloss, a defined term in licence boilerplate, or an English gloss in a footnote. None is a genuine spoken line. (The first replay, before #6060, drew one genuine turn in 54 and found at least 7 in a heuristic scan; that scan, a quote followed within a few characters by a speech verb, now finds 0 among the removed spans of `es` and `fr`.) A scan of the removed spans is a heuristic, not a full audit: a lost turn with no tag verb beside it would not be found.
+
+**Not done here.** The replay cannot say what the analyzer does with the changed structure on a real book; B113 in `docs/testing/onbox-acceptance-register.md` owes that.
+
+The re-run command is under "How to re-run".
+
 ## How to re-run
 
 The harness is `C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts`, outside the repo, beside the earlier harnesses. It imports the parser from the worktree through `2288-corpus-lib.mts` (set `CW_REPO`). From the worktree as working directory:
@@ -244,3 +280,11 @@ npx tsx C:\Claude\castwright-corpus\6028-embedded-quote-sweep.mts detail R21 6  
 ```
 
 Inputs: the corpus under `C:\Claude\castwright-corpus\books\<lang>\*.txt`; the labels `6028-labels.json` (corpus, keyed by index into `6028-sample.json`; the first-pass labels are kept as `6028-labels.v1.json`) and `6028-sitting-labels.json`; and `6028-sitting-ch78.json`, a private scratch extract of the sitting book's chapters 7 and 8, located by manuscript id `mns_oyK7Po6BiT` with a read-only search of the workspace's `state.json` files. That scratch file is never committed. Two runs of `sweep` print the identical summary line, and the sample and counts files hash identically.
+
+The replay (#6031) is `C:\Claude\castwright-corpus\6028-replay.mts`. Export the pre-#6030 parser (`git show 95592d51~1:server/src/analyzer/dialogue-structure/parser.ts`) to a scratch file with its relative imports rewritten to the worktree's files, then from the worktree's `server` directory:
+
+```
+npx tsx C:\Claude\castwright-corpus\6028-replay.mts <path to the exported pre-#6030 parser> sitting
+```
+
+It prints the per-language and per-book counts, and with `sitting` the chapter 7 and 8 counts (counts only; the sitting book is found by manuscript id and read-only). It writes `6028-replay-removed.json` (corpus text only) and `6028-replay-summary.json` beside itself.
