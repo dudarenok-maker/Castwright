@@ -276,8 +276,8 @@ const LANGS: Record<string, [string, string]> = {
    measurement against this file's own generated shapes, not copied from any
    other report — see the comment above each assertion for what "differs"
    proves and why 0 would mean the tier silently no-ops. */
-const F2_DIFFERS: Record<string, number> = { es: 74, ru: 253, en: 130, de: 190 };
-const F3_DIFFERS: Record<string, number> = { es: 124, ru: 632, en: 277, de: 230 };
+const F2_DIFFERS: Record<string, number> = { es: 52, ru: 241, en: 130, de: 190 };
+const F3_DIFFERS: Record<string, number> = { es: 124, ru: 628, en: 277, de: 230 };
 
 describe('gap-tier straddle sweeps (#2288 M2 Task 5)', () => {
   for (const [lang, addedPair] of Object.entries(LANGS)) {

@@ -709,6 +709,119 @@ function scanQuoteRuns(line: string, pairs: Array<[string, string]>): QuoteRun[]
   return runs;
 }
 
+/* #6028 — tag-verb stems for `isEmbeddedNarrationQuote`. A stem matches the START
+   of a word; a stem ending in `$` must equal the whole word. Only the languages
+   the rule applies to (dash-dialogue: es, fr, ru) have a list. Copied verbatim
+   from docs/testing/6028-embedded-quote-calibration.md (`TAG_STEMS`). */
+const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
+  fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', "s'écri", 'écria', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
+    'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
+    "s'exclam", 'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl'],
+  es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
+    'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensab', 'declar',
+    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
+  ru: ['сказа', 'говор', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
+    'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
+    'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
+    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв'],
+};
+
+const EMBEDDED_QUOTE_MAX_WORDS = 6;
+const EMBEDDED_QUOTE_FINAL_P = /[.!?…。！？]/u;
+const EMBEDDED_QUOTE_LETTER = /[\p{L}\p{N}]/u;
+const EMBEDDED_QUOTE_AFTER_MARK = /["»”’」』)]/u;
+
+const embeddedQuoteNorm = (t: string): string => t.toLowerCase().replace(/ё/g, 'е').replace(/[’]/g, "'");
+const embeddedQuoteTokens = (t: string): string[] =>
+  embeddedQuoteNorm(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const embeddedQuoteWordStart = (toks: string[], stems: string[]): boolean =>
+  toks.some((w) => stems.some((s) => (s.endsWith('$') ? w === s.slice(0, -1) : w.startsWith(s))));
+/* A Russian infinitive before a quote ("love to say: «…»") introduces a saying, not a turn. */
+const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
+  lang === 'ru' ? toks.filter((w) => !/(ть|ти|ться|тись)$/u.test(w)) : toks;
+
+/** #6028 (rule chosen in docs/testing/6028-embedded-quote-calibration.md, "R21 at
+    N=6"). True when a quoted run found in a NON-dash paragraph is a fragment
+    embedded in a narration sentence (a nickname, title, brand, term, saying), not
+    a spoken line; `parseQuoteParagraph` then leaves it inside the surrounding
+    `narration` span.
+
+    Applies only to a language whose conventions set `dialogueOpen` (es, fr, ru);
+    every other language (en, de, ja, zh) returns false: there the quote mark IS
+    the dialogue convention, and the all-language rules lost 4 to 15 real turns
+    on the labelled sample. A run is an embedded fragment when ALL hold:
+      1. narration (a letter or digit) sits left or right of it in its sentence;
+      2. no tag verb is joined to it (after a comma or dash on the right, before a
+         colon or comma on the left, or among the 3 words just before it);
+      3. its interior does not open with a dash;
+      4. if a colon introduces it, it is at most 2 words and no dash turn follows
+         it in the paragraph;
+      5. its text does not end in a comma or semicolon (a tag follows the closer);
+      6. it is at most 6 words;
+      7. it holds no sentence-final punctuation.
+    Calibration (labelled sample over es/fr/ru plus the sitting book, chapters 7
+    and 8): corpus fragments caught 61/67 (91.0%), corpus speech lost 0/34;
+    sitting fragments caught 36/41, sitting speech lost 0/10. An out-of-sample
+    audit read 321 spans the rule touches and found 2 borderline (a called reply
+    written as a noun phrase; a quotation formula `«…» dit la Bible`): the rule
+    is NOT lossless, it lost none of 34 labelled and about 2 of 321 audited.
+    Not solved: whole-sentence quotations with no narration beside them, and any
+    run with sentence-final punctuation inside (5 of 41 sitting fragments). */
+function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
+  if (!conv.dialogueOpen) return false;
+  const lang = conv.language;
+  const stems = EMBEDDED_QUOTE_TAG_STEMS[lang] ?? []; // every dash-dialogue language has a list
+
+  const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
+  const trimmed = interior.trim();
+  const units = trimmed.split(/\s+/u).filter(Boolean).length;
+  // Cheap exits first: the length and punctuation bounds need no sentence context.
+  if (units > EMBEDDED_QUOTE_MAX_WORDS) return false;
+  if (EMBEDDED_QUOTE_FINAL_P.test(interior)) return false;
+  if (/[,，、;]\s*$/u.test(trimmed)) return false;
+  if (/^\s*(--|—|–)/u.test(interior)) return false;
+
+  // The run's sentence on each side: cut at the nearest sentence-final mark that
+  // is followed by whitespace or the end (closing quotes/brackets after it skipped).
+  const leftAll = line.slice(0, run.start);
+  const rightAll = line.slice(run.end);
+  let cut = 0;
+  for (let i = leftAll.length - 1; i >= 0; i--) {
+    if (!EMBEDDED_QUOTE_FINAL_P.test(leftAll[i])) continue;
+    let j = i + 1;
+    while (j < leftAll.length && EMBEDDED_QUOTE_AFTER_MARK.test(leftAll[j])) j++;
+    if (j >= leftAll.length || /\s/u.test(leftAll[j])) { cut = j; break; }
+  }
+  const left = leftAll.slice(cut);
+  let rcut = rightAll.length;
+  for (let i = 0; i < rightAll.length; i++) {
+    if (!EMBEDDED_QUOTE_FINAL_P.test(rightAll[i])) continue;
+    let j = i + 1;
+    while (j < rightAll.length && EMBEDDED_QUOTE_AFTER_MARK.test(rightAll[j])) j++;
+    if (j >= rightAll.length || /\s/u.test(rightAll[j])) { rcut = i; break; }
+  }
+  const right = rightAll.slice(0, rcut);
+  if (!EMBEDDED_QUOTE_LETTER.test(left) && !EMBEDDED_QUOTE_LETTER.test(right)) return false;
+
+  const ltAll = embeddedQuoteTokens(left);
+  const rtAll = embeddedQuoteTokens(right);
+  const colonL = /[:：]\s*[-—–―]*\s*$/u.test(left);
+  const connR = /^\s*[,;–—―-]/u.test(right);
+  const connL = /[:：,，]\s*[-—–―]*\s*$/u.test(left);
+  const tagAdj =
+    (connR && embeddedQuoteWordStart(embeddedQuoteFinite(lang, rtAll.slice(0, 3)), stems)) ||
+    (connL && embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(colonL ? -8 : -4)), stems)) ||
+    embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(-3)), stems);
+  if (tagAdj) return false;
+
+  if (colonL) {
+    const dashRight = /(^|[\s.!?…,;:»”)])(--|—|–)(?=[\s\p{L}«"“¿¡])/u.test(rightAll);
+    if (dashRight || units > 2) return false;
+  }
+  return true;
+}
+
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
     scan the paragraph for quoted runs → `speech` (recursively re-parsed for
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
@@ -720,6 +833,9 @@ function parseQuoteParagraph(line: string, base: number, index: NameIndex): Para
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   for (const run of runs) {
+    /* #6028: an embedded fragment stays inside the surrounding narration span —
+       `cursor` does not advance, so the next gap starts where this one did. */
+    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;
     const interiorEnd = run.end - run.closeLen;

@@ -343,8 +343,10 @@ describe('parser — #2279 added quote pairs (closer-driven)', () => {
     expect(spoken(body, 'fr')).toEqual(['Bonjour', 'Fermé', 'Au revoir']);
   });
   it('ru: two turns around a quoted term stay three separate runs', () => {
-    const body = '«Privet», skazal on. Znak glasil ‘Zakryto’. «Poka», skazala ona.';
-    expect(spoken(body, 'ru')).toEqual(['Privet', 'Zakryto', 'Poka']);
+    const body = '«Привет», сказал он. Знак гласил ‘Закрыто’. «Пока», сказала она.';
+    // #6028: the quoted sign is an embedded fragment in ru narration, so it is no longer
+    // a run of its own; the two genuine turns still are.
+    expect(spoken(body, 'ru')).toEqual(['Привет', 'Пока']);
   });
   it('zh: two turns around a quoted term stay three separate runs', () => {
     const body = '「你好」他说。牌子写着‘停’。「再见」她说。';
@@ -458,8 +460,9 @@ describe('parser — #2286 residual: accepted spurious spans under the gap tier 
   it('en: a title quoted with the secondary «…» pair, alone in narration, still reads as spoken', () => {
     expect(spoken('He read «Faust» on the cover.', 'en')).toEqual(['Faust']);
   });
-  it('ru: a sign quoted with the secondary ‘…’ pair, alone in narration, still reads as spoken', () => {
-    expect(spoken('Знак гласил ‘Закрыто’.', 'ru')).toEqual(['Закрыто']);
+  it('ru: a sign quoted with the secondary ‘…’ pair, alone in narration, is an embedded fragment (#6028)', () => {
+    // #6028 closes this residual for ru (and es/fr): one quoted word beside narration, no tag.
+    expect(spoken('Знак гласил ‘Закрыто’.', 'ru')).toEqual([]);
   });
 });
 
@@ -1176,8 +1179,10 @@ describe('parser — #2288 M2: a quoted TITLE in narration must not suppress dia
 
   it('es: a «title» in narration leaves both "…" turns intact', () => {
     const es: LanguageConventions = { ...conventionsFor('es')!, secondaryQuotePairs: [['"', '"']] };
+    // #6028: the title is an embedded fragment (one word in narration, no tag), so it is
+    // no longer speech; what this test guards — both genuine turns survive — is unchanged.
     expect(speechOf('Leía «Fausto» en la portada. "Hola", dijo él. "Adiós", dijo ella.', es)).toEqual([
-      'Fausto', 'Hola', 'Adiós',
+      'Hola', 'Adiós',
     ]);
   });
   it('ja: a 「title」 in narration leaves both “…” turns intact', () => {
@@ -1575,5 +1580,80 @@ describe('parser — #2315 PR #2340 review finding 3: the re-open bound is not q
     parseChapterStructure(line, idx);
     const ms = performance.now() - start;
     expect(ms, `took ${ms.toFixed(1)}ms`).toBeLessThan(750);
+  });
+});
+
+describe('parser — #6028 a quoted fragment embedded in narration is not speech (dash-dialogue languages)', () => {
+  /* Rule R21 at N=6, docs/testing/6028-embedded-quote-calibration.md. All sentences
+     below are synthetic; the rule only applies to es, fr, ru (conventions with
+     `dialogueOpen`). `kinds` returns [kind, text] per span. */
+  const kinds = (body: string, lang: string) =>
+    spansOf(parseChapterStructure(body, buildNameIndex([], conventionsFor(lang)!))).map((s) => [
+      s.kind,
+      body.slice(s.start, s.end),
+    ]);
+  const speech = (body: string, lang: string) => kinds(body, lang).filter(([k]) => k === 'speech').map(([, t]) => t);
+
+  it('(a) ru: a quoted nickname mid-sentence is one narration span, no speech', () => {
+    const body = 'Он купил лодку, которую все звали «Ласточка», и вышел в море.';
+    expect(kinds(body, 'ru')).toEqual([['narration', body]]);
+  });
+  it('(b) ru: a quoted short saying in narration yields no speech', () => {
+    const body = 'Над дверью висела табличка с надписью «без стука не входить» и никто не смел её снять.';
+    expect(speech(body, 'ru')).toEqual([]);
+    expect(kinds(body, 'ru')).toEqual([['narration', body]]);
+  });
+  it('(c) ru: a quote introduced by a speech verb and a colon is still speech', () => {
+    expect(kinds('Он сказал: «Иди» и ушёл.', 'ru')).toEqual([
+      ['tag', 'Он сказал: '],
+      ['speech', 'Иди'],
+      ['narration', ' и ушёл.'],
+    ]);
+  });
+  it('(c) fr: a quote followed by a comma and a tag verb is still speech', () => {
+    expect(speech('Le bateau «Hirondelle», dit Paul, partit.', 'fr')).toEqual(['Hirondelle']);
+  });
+  it('(d) a dash turn keeps its speech; an embedded quote in a neighbouring narration paragraph does not become speech', () => {
+    const body = '— Мы плывём на «Ласточке», — сказал Антон.\nОн купил лодку, которую все звали «Ласточка», и вышел в море.';
+    expect(speech(body, 'ru')).toEqual(['Мы плывём на «Ласточке»,']);
+  });
+  it('(d) a dash paragraph is never touched by the rule (parseDashParagraph is unchanged)', () => {
+    expect(kinds('— Мы плывём, — сказал Антон, — на «Ласточке» к берегу.', 'ru')).toEqual([
+      ['speech', 'Мы плывём,'],
+      ['tag', ' — сказал Антон, — на «Ласточке» к берегу.'],
+    ]);
+  });
+  it('(e) en, the same shape, is unchanged: a quote is a run there', () => {
+    expect(speech('He bought a boat everyone called «Swallow» and sailed.', 'en')).toEqual(['Swallow']);
+  });
+  it('(e) en/de: the rule does not apply (no dialogueOpen) even for a fragment with no tag', () => {
+    expect(speech('He bought the boat «Swallow» and sailed.', 'en')).toEqual(['Swallow']);
+    expect(speech('Er kaufte das Boot „Schwalbe“ und fuhr los.', 'de')).toEqual(['Schwalbe']);
+  });
+  it('(f) es/fr: the same fragment shape is embedded narration', () => {
+    expect(speech('Compró un barco que todos llamaban «la Golondrina» y se fue.', 'es')).toEqual([]);
+    expect(speech('Elle acheta un bateau que tous appelaient «Hirondelle» et partit.', 'fr')).toEqual([]);
+  });
+  it('(f) word count: 6 words is embedded, 7 words stays speech', () => {
+    expect(speech('Il acheta le bateau «Hirondelle blanche de la mer bleue» et partit.', 'fr')).toEqual([]);
+    expect(speech('Il acheta le bateau «Hirondelle blanche de la mer bleue claire» et partit.', 'fr')).toEqual([
+      'Hirondelle blanche de la mer bleue claire',
+    ]);
+  });
+  it('(f) sentence-final punctuation inside the run keeps it speech', () => {
+    expect(speech('Il acheta le bateau «Quelle belle hirondelle!» et partit.', 'fr')).toEqual(['Quelle belle hirondelle!']);
+  });
+  it('(f) a run ending in a comma inside the closer (a tag follows) stays speech', () => {
+    expect(speech('«Je ne pars pas,» implora Paul.', 'fr')).toEqual(['Je ne pars pas,']);
+  });
+  it('(f) a colon-introduced run over 2 words stays speech; up to 2 words is embedded', () => {
+    expect(speech('Il lut le mot suivant: «bateau de pêche» et partit.', 'fr')).toEqual(['bateau de pêche']);
+    expect(speech('Il lut le mot suivant: «bateau» et partit.', 'fr')).toEqual([]);
+  });
+  it('(f) a run that opens with a dash is never a fragment', () => {
+    expect(speech('Il acheta le bateau «— Hirondelle» et partit.', 'fr')).toEqual(['— Hirondelle']);
+  });
+  it('(f) a quote with no narration beside it in its sentence stays speech', () => {
+    expect(speech('«Hirondelle»', 'fr')).toEqual(['Hirondelle']);
   });
 });
