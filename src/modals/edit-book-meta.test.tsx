@@ -68,6 +68,12 @@ function renderModal(
 }
 
 describe('EditBookMetaModal — mount smoke', () => {
+  it('is a labelled modal dialog named by the book title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: 'The Northern Star' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('seeds the form fields from the open book', () => {
     renderModal();
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('The Northern Star');

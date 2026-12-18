@@ -102,7 +102,7 @@ export function StepFfmpeg({ readiness, onRefetch }: Props) {
               <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
                 {'sudo apt install ffmpeg'}
               </pre>
-              <p className="text-xs text-ink/50">
+              <p className="text-xs text-ink/60">
                 Ubuntu 24.04+ and Debian 13+ ship a supported build. Ubuntu 22.04 tops out
                 at 4.4 — you’ll need to upgrade the OS, or install a newer ffmpeg yourself.
               </p>

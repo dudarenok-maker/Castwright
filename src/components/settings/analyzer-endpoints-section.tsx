@@ -362,7 +362,7 @@ export function AnalyzerEndpointsSection() {
           <div key={e.id} data-testid={`endpoint-row-${e.id}`} className="rounded-xl border border-ink/10 p-3 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium text-ink flex-1">{e.name}</span>
-              <span className="text-xs text-ink/55">{e.baseUrl} · {e.gpu} · {e.contextTokens.toLocaleString()} ctx · key {keyStatus[e.id] ?? 'unset'}</span>
+              <span className="text-xs text-ink/60">{e.baseUrl} · {e.gpu} · {e.contextTokens.toLocaleString()} ctx · key {keyStatus[e.id] ?? 'unset'}</span>
               <button type="button" data-testid={`endpoint-edit-${e.id}`} onClick={() => open(e)} className="px-3 py-1 rounded-full border border-ink/15 text-xs min-h-[44px] fine-pointer:min-h-0">Edit</button>
               <button type="button" data-testid={`endpoint-delete-${e.id}`} onClick={() => void remove(e.id)} className="px-3 py-1 rounded-full border border-rose-300 text-xs text-rose-700 min-h-[44px] fine-pointer:min-h-0">Delete</button>
             </div>

@@ -86,7 +86,7 @@ export function CloneVoiceWizard({ onClose }: Props) {
         <div className="bg-white sm:rounded-3xl shadow-float w-full h-full sm:h-auto sm:max-w-lg sm:max-h-[90vh] pointer-events-auto fade-in flex flex-col">
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 sticky top-0 bg-white/95 backdrop-blur-md">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">My voices</p>
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">My voices</p>
               <h3 className="text-base font-bold text-ink">Clone a voice</h3>
             </div>
             <button
@@ -101,7 +101,7 @@ export function CloneVoiceWizard({ onClose }: Props) {
           <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1">
             {!ready && (
               <>
-                <p data-testid="clone-voice-wizard-language-hint" className="text-[11px] text-ink/50">
+                <p data-testid="clone-voice-wizard-language-hint" className="text-[11px] text-ink/60">
                   Record or upload in the language you want this voice to read — voices
                   here can be cast as any character voiced by an engine that can perform
                   a clone (Qwen3-TTS or Coqui XTTS, not Kokoro or Gemini), and a clip in
@@ -116,7 +116,7 @@ export function CloneVoiceWizard({ onClose }: Props) {
                 <div>
                   <label
                     htmlFor="clone-voice-wizard-name"
-                    className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1"
+                    className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60 mb-1"
                   >
                     Name
                   </label>

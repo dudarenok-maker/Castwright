@@ -285,7 +285,7 @@ export function ConfirmCastView({
           </PrimaryButton>
         </div>
 
-        <p className="text-center text-xs text-ink/40 mt-6 max-w-lg mx-auto">
+        <p className="text-center text-xs text-ink/60 mt-6 max-w-lg mx-auto">
           Next you'll design voices for the cast, then review the manuscript. You can refine the
           cast or regenerate any chapter later from inside the app.
         </p>
@@ -483,7 +483,7 @@ function ConfirmCharacterCard({
             )}
           </div>
           <p className="text-sm text-ink/60 truncate">{character.role}</p>
-          <div className="flex items-center gap-3 mt-2 text-xs text-ink/50">
+          <div className="flex items-center gap-3 mt-2 text-xs text-ink/60">
             <span className="tabular-nums">
               <span className="font-semibold text-ink/70">{character.lines}</span> lines
             </span>
@@ -512,9 +512,9 @@ function ConfirmCharacterCard({
             className="mt-2 text-[11px] truncate"
             title={`${capitalise(ttsVoice.provider)} voice — ${ttsVoice.description}`}
           >
-            <span className="text-ink/40">{capitalise(ttsVoice.provider)} · </span>
+            <span className="text-ink/60">{capitalise(ttsVoice.provider)} · </span>
             <span className="font-semibold text-ink/70">{ttsVoice.name}</span>
-            <span className="text-ink/40"> · {ttsVoice.description}</span>
+            <span className="text-ink/60"> · {ttsVoice.description}</span>
           </p>
         </div>
 
@@ -618,7 +618,7 @@ function ConfirmCharacterCard({
                     {syncBlockedReason}
                   </span>
                 )}
-                <span className="text-ink/40">
+                <span className="text-ink/60">
                   {' '}
                   Description, attributes, and aliases get merged — both books inherit the richer
                   profile. Voices and already-generated chapter audio don't change — but the matched
@@ -691,7 +691,7 @@ function DecisionTile({
               </span>
             )}
           </div>
-          <p className="text-[11px] text-ink/55 truncate">{subtitle}</p>
+          <p className="text-[11px] text-ink/60 truncate">{subtitle}</p>
           <div className="mt-1.5">{badge}</div>
         </div>
       </div>

@@ -151,12 +151,12 @@ function StatsBody({ stats, today }: { stats: LibraryStats; today: string }) {
                   className={`w-full rounded-t-sm ${isPeak ? 'bg-magenta' : 'bg-ink/15'}`}
                   style={{ height: `${heightPct}%` }}
                 />
-                <small className="text-[10px] text-ink/55 tabular-nums">{dayInitial(d.date)}</small>
+                <small className="text-[10px] text-ink/60 tabular-nums">{dayInitial(d.date)}</small>
               </div>
             );
           })}
         </div>
-        <p className="mt-1.5 text-xs text-ink/55">
+        <p className="mt-1.5 text-xs text-ink/60">
           Last 7 days
           {peakSeconds > 0 && (
             <> · {formatHours(Math.round(peakSeconds / 60))} on {fullWeekday(week[peakIndex].date)}</>
@@ -167,7 +167,7 @@ function StatsBody({ stats, today }: { stats: LibraryStats; today: string }) {
       {/* Books in progress. */}
       {inProgress.length > 0 && (
         <div className="border-t border-line pt-5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-ink/50 mb-2">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-ink/60 mb-2">
             Books in progress
           </p>
           <div className="space-y-1">
@@ -198,7 +198,7 @@ function StatsBody({ stats, today }: { stats: LibraryStats; today: string }) {
       {/* By series. */}
       {stats.perSeries.length > 0 && (
         <div className="border-t border-line pt-5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-ink/50 mb-2">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-ink/60 mb-2">
             By series
           </p>
           <div className="space-y-1">

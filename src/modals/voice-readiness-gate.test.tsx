@@ -91,6 +91,21 @@ describe('VoiceReadinessGateModal', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    const store = makeStore({
+      characters: [qwenChar({ id: 'a', name: 'Alice', lines: 3 })],
+      language: 'en',
+    });
+    render(
+      <Provider store={store}>
+        <VoiceReadinessGateModal />
+      </Provider>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Some characters still need a voice' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('voice-readiness-gate'));
+  });
+
   it('English book shows the proceed-anyway affordance', () => {
     const store = makeStore({
       characters: [qwenChar({ id: 'a', name: 'Alice', lines: 3 })],

@@ -639,12 +639,12 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         className="fixed inset-0 z-50 grid place-items-center p-0 sm:p-6 pointer-events-none"
       >
         <div className="bg-white w-full h-full sm:h-auto sm:rounded-3xl shadow-float sm:max-w-2xl pointer-events-auto fade-in overflow-hidden sm:max-h-[90vh] flex flex-col">
-          <header className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
+          <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-10 h-10 rounded-full bg-magenta/10 grid place-items-center text-magenta shrink-0">
               <IconSparkle className="w-5 h-5" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Rebaseline the series
               </p>
               <h3 className="text-base font-bold text-ink leading-tight">
@@ -658,7 +658,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             >
               <IconClose className="w-4 h-4" />
             </button>
-          </header>
+          </div>
 
           <div className="p-6 overflow-y-auto scrollbar-thin flex-1">
             {loadingCast ? (
@@ -705,10 +705,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             )}
           </div>
 
-          <footer className="px-6 py-4 border-t border-ink/10 flex items-center gap-3 flex-wrap">
+          <div className="px-6 py-4 border-t border-ink/10 flex items-center gap-3 flex-wrap">
             {status === 'setup' && (
               <>
-                <span className="text-xs text-ink/55">
+                <span className="text-xs text-ink/60">
                   {selectedCharacterIds.length} character
                   {selectedCharacterIds.length === 1 ? '' : 's'} selected
                 </span>
@@ -726,7 +726,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
               <>
                 <span
                   data-testid="rebaseline-progress"
-                  className="text-xs text-ink/55 inline-flex items-center gap-1.5"
+                  className="text-xs text-ink/60 inline-flex items-center gap-1.5"
                 >
                   {proposeBusy || designing ? (
                     <>
@@ -766,7 +766,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             )}
             {(status === 'approving' || status === 'done') && (
               <>
-                <span className="text-xs text-ink/55">
+                <span className="text-xs text-ink/60">
                   {status === 'approving'
                     ? 'Writing series overrides…'
                     : `Rebaselined ${appliedCount} character${appliedCount === 1 ? '' : 's'}.`}
@@ -781,7 +781,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 </button>
               </>
             )}
-          </footer>
+          </div>
         </div>
       </div>
       {designGuardModal}
@@ -868,14 +868,14 @@ function CharacterToggleRow({
           <p className="text-sm font-bold text-ink truncate">
             {character.name}
             {narratorRow && (
-              <span className="ml-2 text-[10px] uppercase tracking-wider text-ink/40 font-semibold">
+              <span className="ml-2 text-[10px] uppercase tracking-wider text-ink/60 font-semibold">
                 Narrator
               </span>
             )}
           </p>
-          <p className="text-xs text-ink/50 truncate">{character.role}</p>
+          <p className="text-xs text-ink/60 truncate">{character.role}</p>
         </div>
-        <span className="text-xs text-ink/50 tabular-nums shrink-0">
+        <span className="text-xs text-ink/60 tabular-nums shrink-0">
           {lines} line{lines === 1 ? '' : 's'}
         </span>
       </label>
@@ -946,7 +946,7 @@ function ProposeStep({
                 <div className="flex items-center gap-2 flex-wrap mb-2">
                   <h4 className="text-sm font-bold text-ink">{character.name}</h4>
                   {p.status === 'pending' && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-ink/45">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-ink/60">
                       <IconSpinner className="w-3 h-3" /> Queued…
                     </span>
                   )}
@@ -961,7 +961,7 @@ function ProposeStep({
                     </span>
                   )}
                   {p.status === 'unchanged' && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-ink/45">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-ink/60">
                       <IconCheck className="w-3 h-3" /> Already on Qwen — kept
                     </span>
                   )}
@@ -980,7 +980,7 @@ function ProposeStep({
                 {/* current vs proposed, side-by-side per row */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="rounded-xl border border-ink/10 bg-canvas/50 p-3">
-                    <p className="text-[10px] uppercase tracking-wider font-semibold text-ink/45 mb-1">
+                    <p className="text-[10px] uppercase tracking-wider font-semibold text-ink/60 mb-1">
                       Current voice
                     </p>
                     <p className="text-xs text-ink/70 truncate" title={currentVoiceName}>
@@ -1004,7 +1004,7 @@ function ProposeStep({
                         <IconSpinner className="w-3 h-3" /> Designing voice…
                       </p>
                     ) : p.status === 'pending' ? (
-                      <p className="text-xs text-ink/45 inline-flex items-center gap-1.5">
+                      <p className="text-xs text-ink/60 inline-flex items-center gap-1.5">
                         <IconSpinner className="w-3 h-3" /> Queued…
                       </p>
                     ) : (

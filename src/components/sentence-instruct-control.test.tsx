@@ -99,7 +99,7 @@ describe('fs-56 SentenceInstructControl', () => {
       </Provider>,
     );
     const chip = screen.getByTestId('instruct-chip');
-    expect(chip.className).not.toContain('opacity-50'); // audible
+    expect(chip.className).not.toContain('border-dashed'); // audible
   });
 
   it('mutes the instruct when the speaker is on the 0.6B default', () => {
@@ -109,6 +109,11 @@ describe('fs-56 SentenceInstructControl', () => {
           character={{ id: 'n', name: 'N' } as Character} />
       </Provider>,
     );
-    expect(screen.getByTestId('instruct-chip').className).toContain('opacity-50');
+    const cls = screen.getByTestId('instruct-chip').className;
+    // #5997: an enabled chip with real text is held to text-ink/60, so the muted state is a
+    // dashed border, never an opacity fade.
+    expect(cls).toContain('border-dashed');
+    expect(cls).toContain('text-ink/60');
+    expect(cls).not.toMatch(/(?:^|\s)opacity-/);
   });
 });

@@ -69,7 +69,7 @@ export function VoiceNudgeToast({ toast }: { toast: Toast }) {
           {label}
         </button>
         {designRunning && (
-          <span className="text-xs text-ink/55">A voice design is already running…</span>
+          <span className="text-xs text-ink/60">A voice design is already running…</span>
         )}
       </div>
       {designGuardModal}

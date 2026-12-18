@@ -94,7 +94,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
               {item.warning}
             </span>
           ) : (
-            <span className="block text-[11px] text-ink/55 truncate mt-0.5">
+            <span className="block text-[11px] text-ink/60 truncate mt-0.5">
               {item.destination}
             </span>
           )}
@@ -112,7 +112,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
         <span className="text-xs tabular-nums text-ink/60 col-start-2 @[784px]:col-start-auto">
           {item.size}
         </span>
-        <span className="text-xs text-ink/55 inline-flex items-center gap-1.5 col-start-2 @[784px]:col-start-auto">
+        <span className="text-xs text-ink/60 inline-flex items-center gap-1.5 col-start-2 @[784px]:col-start-auto">
           <IconClock className="w-3 h-3" />
           {item.timestamp}
         </span>

@@ -269,6 +269,27 @@ const baseChar: Character = {
   scenes: 5,
 };
 
+/* The drawer is itself a role="dialog" (#5997), so a picker opened inside it is
+   the OTHER dialog on the page. */
+const pickerDialog = () =>
+  screen
+    .getAllByRole('dialog')
+    .find((d) => d.getAttribute('data-tour-id') !== 'profile-drawer') as HTMLElement;
+
+describe('ProfileDrawer dialog semantics (#5997)', () => {
+  it('is a dialog named for the character, and not aria-modal (the top bar stays interactive)', () => {
+    renderDrawer({ ...baseChar });
+    const dialog = screen.getByRole('dialog', { name: 'Captain Halloran profile' });
+    expect(dialog).not.toHaveAttribute('aria-modal');
+  });
+
+  it('is not an <aside> (ARIA in HTML does not allow role="dialog" on aside; axe aria-allowed-role)', () => {
+    renderDrawer({ ...baseChar });
+    const dialog = screen.getByRole('dialog', { name: 'Captain Halloran profile' });
+    expect(dialog.tagName).not.toBe('ASIDE');
+  });
+});
+
 describe('ProfileDrawer sticky header', () => {
   it('blurs content scrolling under the header (dark-mode bg-white/95 is ~8% opaque)', () => {
     renderDrawer({ ...baseChar });
@@ -445,7 +466,7 @@ describe('ProfileDrawer cast roster (merge + aliases)', () => {
     fireEvent.change(searchInput, { target: { value: 'sparrow' } });
     /* Scope to the picker dialog — the drawer also renders native
        <select>s (gender, age) whose <option>s share the option role. */
-    const dialog = screen.getByRole('dialog');
+    const dialog = pickerDialog();
     const options = within(dialog).getAllByRole('option');
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent(/Wren Sparrow/i);
@@ -505,7 +526,7 @@ describe('ProfileDrawer manual continuity link (prior-series optgroup)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Merge Hartwell into another character/i }));
     fireEvent.click(screen.getByRole('button', { name: /Merge target/i }));
-    const dialog = screen.getByRole('dialog');
+    const dialog = pickerDialog();
     /* The prior-books separator labels the second group. */
     expect(within(dialog).getByText('From prior books in this series')).toBeInTheDocument();
     /* Both options reachable inside the portalled popover. */
@@ -2011,13 +2032,13 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(await screen.findByRole('dialog', { name: /compare/i })).toBeInTheDocument();
   });
 
-  it('portals the compare modal OUTSIDE the clip-path drawer aside (regression: compare rendered clipped underneath the drawer)', async () => {
-    /* The drawer aside carries `scrollbar-thin`, whose `clip-path: inset(...)`
+  it('portals the compare modal OUTSIDE the clip-path drawer panel (regression: compare rendered clipped underneath the drawer)', async () => {
+    /* The drawer panel carries `scrollbar-thin`, whose `clip-path: inset(...)`
        clips ALL descendants — including `position: fixed` ones. If the
-       full-screen A/B compare overlay renders as a DOM child of the aside it is
+       full-screen A/B compare overlay renders as a DOM child of the panel it is
        clipped to the ~520px drawer column ("rendered underneath the drawer"),
        so it MUST be portaled out to document.body. jsdom can't see clip-path,
-       but it CAN assert the overlay is not nested in the clipped aside. */
+       but it CAN assert the overlay is not nested in the clipped panel. */
     const { store } = renderWithBook({
       ...baseChar,
       ttsEngine: 'qwen',

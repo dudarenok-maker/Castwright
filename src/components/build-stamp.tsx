@@ -12,7 +12,7 @@ export function BuildStamp() {
     <footer
       aria-label={stamp}
       data-testid="build-stamp"
-      className="px-4 py-3 text-center text-xs text-ink/55 select-text"
+      className="px-4 py-3 text-center text-xs text-ink/60 select-text"
     >
       {stamp}
     </footer>

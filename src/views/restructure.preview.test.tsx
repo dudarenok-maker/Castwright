@@ -1097,3 +1097,13 @@ describe('RestructureView - #5145 mismatch refusal names a chapter', () => {
     }
   });
 });
+
+describe('RestructureView - #5997 landmarks', () => {
+  it('adds no banner landmark next to the top bar\'s own', () => {
+    const store = makeStore();
+    const { container } = render(<Provider store={store}><RestructureView bookId="b1" /></Provider>);
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(container.querySelector('header')).toBeNull();
+    expect(screen.getByTestId('restructure-header')).toBeInTheDocument();
+  });
+});

@@ -37,6 +37,13 @@ function renderModal(overrides: Partial<React.ComponentProps<typeof ShareClipMod
 }
 
 describe('ShareClipModal', () => {
+  it('is a labelled modal dialog named by its chapter title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: /^CH 02/ });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('share-clip-modal'));
+  });
+
   it('renders nothing when closed', () => {
     renderModal({ open: false });
     expect(screen.queryByTestId('share-clip-modal')).toBeNull();

@@ -52,7 +52,7 @@ export function AboutView() {
 
         {/* 2 — What it is */}
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">
             What it is
           </h2>
           <p className="text-ink/70 max-w-prose">
@@ -73,7 +73,7 @@ export function AboutView() {
         {/* 3 — Coming next (teaser — MUST carry the in-development flag) */}
         <section className="space-y-3">
           <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">
               Coming next
             </h2>
             <span className="inline-flex items-center rounded-full bg-magenta/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-magenta">
@@ -89,7 +89,7 @@ export function AboutView() {
 
         {/* 4 — Engine credits */}
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">Voices</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">Voices</h2>
           <p className="text-ink/70 max-w-prose">
             Voices by{' '}
             {ENGINES.map((e, i) => (
@@ -104,7 +104,7 @@ export function AboutView() {
 
         {/* 5 — Licence */}
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">Licence</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">Licence</h2>
           <p className="text-ink/70 max-w-prose">
             Source-available under the Functional Source License (
             <ExternalLink href="https://fsl.software/">FSL-1.1-Apache-2.0</ExternalLink>) — it
@@ -115,7 +115,7 @@ export function AboutView() {
 
         {/* 6 — What's new */}
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">
             What&rsquo;s new
           </h2>
           <p className="text-sm text-ink/60">
@@ -128,7 +128,7 @@ export function AboutView() {
 
         {/* 7 — Alpha ask */}
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/50">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-ink/60">
             Help shape it
           </h2>
           <p className="text-ink/70 max-w-prose">

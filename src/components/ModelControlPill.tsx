@@ -87,7 +87,7 @@ interface Tone {
 
 const TONES: Record<ModelControlState, Tone> = {
   idle: {
-    pill: 'bg-white/70 text-ink/55 border border-ink/10',
+    pill: 'bg-white/70 text-ink/60 border border-ink/10',
     dot: 'bg-ink/30',
     pulse: false,
     button: 'bg-peach text-ink hover:bg-peach/90',
@@ -197,7 +197,7 @@ export function ModelControlPill({
       <span
         className={
           leadWithAction
-            ? 'inline-flex items-center gap-1.5 text-[10px] text-ink/40'
+            ? 'inline-flex items-center gap-1.5 text-[10px] text-ink/60'
             : `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums ${tone.pill}`
         }
       >

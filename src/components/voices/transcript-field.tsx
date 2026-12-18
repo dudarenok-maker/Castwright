@@ -26,7 +26,7 @@ export function TranscriptField({
     <div>
       <label
         htmlFor={id}
-        className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1"
+        className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60 mb-1"
       >
         Transcript
       </label>

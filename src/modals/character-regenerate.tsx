@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { IconClose, IconRefresh, IconAB } from '../lib/icons';
 import { Avatar } from '../components/primitives';
 import { CHAR_COLORS } from '../lib/colors';
@@ -27,6 +27,7 @@ interface Props {
 }
 
 export function CharacterRegenerateModal({ character, chapters, onClose, onConfirm }: Props) {
+  const titleId = useId();
   const [reason, setReason] = useState('voice');
   const [note, setNote] = useState('');
   if (!character) return null;
@@ -60,14 +61,21 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <Avatar name={character.name} color={character.color as CharColor} size={40} />
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Regenerate character
               </p>
-              <h3 className="text-base font-bold text-ink truncate">{character.name}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {character.name}
+              </h3>
             </div>
             <button onClick={onClose} className="p-2 rounded-full hover:bg-ink/5 text-ink/60">
               <IconClose className="w-4 h-4" />
@@ -76,7 +84,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
 
           <div className="p-6 space-y-6 overflow-y-auto scrollbar-thin">
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
                 Affected chapters
               </p>
               {n === 0 ? (
@@ -117,7 +125,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
             </section>
 
             <section>
-              <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-3">
+              <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-3">
                 What changed?
               </p>
               <div className="space-y-2">
@@ -163,7 +171,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
                   <IconRefresh className="w-4 h-4" />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs uppercase tracking-wider text-ink/50 font-semibold">
+                  <p className="text-xs uppercase tracking-wider text-ink/60 font-semibold">
                     Will re-render
                   </p>
                   <p className="text-sm font-bold text-ink">
@@ -171,7 +179,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
                   </p>
                 </div>
                 <span className="text-right">
-                  <p className="text-[10px] uppercase tracking-wider text-ink/50 font-semibold">
+                  <p className="text-[10px] uppercase tracking-wider text-ink/60 font-semibold">
                     ETA
                   </p>
                   <p className="text-sm font-bold text-ink tabular-nums">{eta}</p>

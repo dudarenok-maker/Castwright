@@ -424,7 +424,7 @@ function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
       return (
         <p
           data-testid={`voice-library-provenance-${entry.voiceUuid}`}
-          className="text-[10px] uppercase tracking-wide text-ink/40 font-semibold"
+          className="text-[10px] uppercase tracking-wide text-ink/60 font-semibold"
         >
           My voice
         </p>

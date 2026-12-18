@@ -120,7 +120,7 @@ function ContinueCard({
           <p className="text-[13px] font-semibold text-ink leading-snug line-clamp-2 mb-1">
             {item.title}
           </p>
-          <p className="text-[11px] text-ink/55 mb-2">
+          <p className="text-[11px] text-ink/60 mb-2">
             Ch {item.chapterId} · {remaining} left
           </p>
 

@@ -249,7 +249,7 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
           </span>
         )}
       </div>
-      <p className="mt-1 text-xs text-ink/55">
+      <p className="mt-1 text-xs text-ink/60">
         Disk sizes are read directly from the model files. Load / Unload moves a model in and out of
         GPU memory.
       </p>
@@ -336,7 +336,7 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
           <div className="mt-4 space-y-5">
             {standardRows.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/45 mb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/60 mb-2">
                   Standard
                 </p>
                 <ul className="space-y-3">
@@ -348,7 +348,7 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
             )}
             {ttsSecondary.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/45 mb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/60 mb-2">
                   Optional add-ons
                 </p>
                 <ul className="space-y-3">
@@ -360,7 +360,7 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
             )}
             {analyzerRows.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/45 mb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/60 mb-2">
                   Analyzer models (Ollama)
                 </p>
                 <ul className="space-y-3">
@@ -368,14 +368,14 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
                     <ModelRow key={item.id} {...rowProps(item)} />
                   ))}
                 </ul>
-                <p className="mt-2 text-[11px] text-ink/45">
+                <p className="mt-2 text-[11px] text-ink/60">
                   0 = unload now · -1 = keep forever · RAM-heavy models unload on CPU regardless
                 </p>
               </div>
             )}
             {asrRows.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/45 mb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink/60 mb-2">
                   Speech recognition (ASR)
                 </p>
                 <ul className="space-y-3">
@@ -513,7 +513,7 @@ function ResidencyBadge({
   }
   if (engineStatus?.packageFault === 'missing') {
     return (
-      <span className="text-[11px] font-semibold text-ink/45 bg-ink/4 border border-ink/10 rounded-full px-2.5 py-1">
+      <span className="text-[11px] font-semibold text-ink/60 bg-ink/4 border border-ink/10 rounded-full px-2.5 py-1">
         Not installed
       </span>
     );
@@ -539,7 +539,7 @@ function ResidencyBadge({
   }
   if (!item.present) {
     return (
-      <span className="text-[11px] font-semibold text-ink/45 bg-ink/4 border border-ink/10 rounded-full px-2.5 py-1">
+      <span className="text-[11px] font-semibold text-ink/60 bg-ink/4 border border-ink/10 rounded-full px-2.5 py-1">
         Not installed
       </span>
     );
@@ -584,7 +584,7 @@ function IntegrityChip({ integrity }: { integrity: NonNullable<ModelInventoryIte
   /* unpinned */
   return (
     <span
-      className="text-[10px] font-semibold text-ink/55 bg-ink/5 border border-ink/10 rounded-full px-2 py-0.5"
+      className="text-[10px] font-semibold text-ink/60 bg-ink/5 border border-ink/10 rounded-full px-2 py-0.5"
       title="Integrity pinning applies to fixed-file models"
       aria-label="integrity: unpinned"
     >
@@ -740,18 +740,18 @@ function ModelRow({
               </span>
             )}
             {item.isFallbackEngine && (
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-ink/55 bg-ink/5 rounded-full px-2 py-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-ink/60 bg-ink/5 rounded-full px-2 py-0.5">
                 Fallback
               </span>
             )}
             {item.integrity != null && <IntegrityChip integrity={item.integrity} />}
           </div>
-          <div className="mt-1 text-xs text-ink/55">
+          <div className="mt-1 text-xs text-ink/60">
             {item.present ? formatBytes(item.sizeBytes) : 'not installed'}
             {item.diskPath && (
               <>
                 {' · '}
-                <span className="font-mono break-all text-ink/45">{item.diskPath}</span>
+                <span className="font-mono break-all text-ink/60">{item.diskPath}</span>
               </>
             )}
           </div>
@@ -805,7 +805,7 @@ function ModelRow({
                     delete next[analyzerModel];
                     saveKeepAlive(next);
                   }}
-                  className="min-h-[44px] fine-pointer:min-h-0 min-w-[44px] fine-pointer:min-w-0 flex items-center justify-center text-ink/45 hover:text-ink"
+                  className="min-h-[44px] fine-pointer:min-h-0 min-w-[44px] fine-pointer:min-w-0 flex items-center justify-center text-ink/60 hover:text-ink"
                   aria-label="Reset to default"
                 >
                   ↺
