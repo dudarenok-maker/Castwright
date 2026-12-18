@@ -228,6 +228,56 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
     expect(normalizePdfText(text, pageStarts)).toBe(text);
   });
 
+  /* PR #6061 review pass 2: 4 chapters of 4 pages, a folio first on each text page, and
+     a page without a folio after every text page (a plate facing each page) used to
+     read as a median step of 2 and split the book one chapter per page. */
+  function folioBook(plate: ((n: number) => string) | null, plateEvery = 1): string[] {
+    const pages: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const ch = Math.floor(i / 4);
+      const heading = i % 4 === 0 ? `CHAPTER ${['I', 'II', 'III', 'IV'][ch]}.\n` : '';
+      pages.push(`${i + 1}\n${heading}${longPara(`F${i}`, i % 4 === 3 ? 900 : 2700)}`);
+      if (plate && (i + 1) % plateEvery === 0) pages.push(plate(i));
+    }
+    return pages;
+  }
+
+  const plates: Array<[string, ((n: number) => string) | null, number]> = [
+    ['no plate pages', null, 1],
+    ['an empty page after every text page', () => '', 1],
+    ['a captioned plate after every text page', (n) => `Plate ${n + 1}. The harbour.`, 1],
+    ['a captioned plate after every 2nd text page', (n) => `Plate ${n + 1}. The harbour.`, 2],
+    ['a captioned plate after every 3rd text page', (n) => `Plate ${n + 1}. The harbour.`, 3],
+  ];
+  for (const [label, plate, every] of plates) {
+    it(`leaves a header folio alone with ${label}`, () => {
+      const { text, pageStarts } = paged(folioBook(plate, every));
+      expect(normalizePdfText(text, pageStarts)).toBe(text);
+    });
+  }
+
+  it('leaves a header folio alone when a text page without a folio sits after every 3rd page', () => {
+    const pages: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      pages.push(`${i + 1}\n${longPara(`G${i}`, 2700)}`);
+      if (i % 3 === 2) pages.push(longPara(`U${i}`, 2700));
+    }
+    const { text, pageStarts } = paged(pages);
+    expect(normalizePdfText(text, pageStarts)).toBe(text);
+  });
+
+  it('rewrites 30 short run-on chapters of one to two 3000-character pages', () => {
+    const chapters: string[] = [];
+    for (let ch = 1; ch <= 30; ch++) {
+      chapters.push(`${ch}\n${longPara(`R${ch}`, 2100 + ((ch * 1337) % 2900))}`);
+    }
+    const text = chapters.join('\n\n');
+    const pageStarts: number[] = [];
+    for (let at = 0; at < text.length; at += 3002) pageStarts.push(at);
+    const out = normalizePdfText(text, pageStarts);
+    expect(out.split('\n').filter((l) => /^Chapter \d+$/.test(l))).toHaveLength(30);
+  });
+
   it('still rewrites openers that sit several pages apart', () => {
     const pages: string[] = [];
     for (let ch = 1; ch <= 3; ch++) {

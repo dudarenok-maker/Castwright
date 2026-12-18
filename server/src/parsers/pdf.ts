@@ -70,9 +70,11 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      restart at 1 and are tied to the block they sit in, never to another block's
      numerals, so they neither pass for the opener run nor, when their spacing is
      under MIN_MEDIAN_GAP, become chapters (a run of openers that covers them wins);
-   - a run whose numerals sit on consecutive pages (a median step of exactly one
-     page; several openers on one page is no folio) is a running folio drawn first on each page, whatever the page length,
-     and is left alone. This needs the page boundaries, so it applies only when
+   - a run whose numerals are the first line of at least FOLIO_PAGE_SHARE of the
+     text-bearing pages it spans is a running folio drawn first on each page, whatever
+     the page length, and is left alone; pages with no text (plates, blanks) are not
+     counted, and chapters of two or more pages, mid-page openers or several openers
+     on one page fall short. This needs the page boundaries, so it applies only when
      the caller passes them (parsePdf does);
    - a text that already has MIN_RUN "Chapter N" headings is left alone. */
 const MIN_RUN = 3;
@@ -81,7 +83,7 @@ const MIN_MEDIAN_GAP = 2000;
 const MIN_FOLLOWING_LINE = 3;
 const UNIFORM_RUN = 8;
 const UNIFORM_CV = 0.15;
-const MAX_FOLIO_PAGE_STEP = 1;
+const FOLIO_PAGE_SHARE = 0.6;
 const OPENER_SPACING = 2;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
 const KEYWORD_HEADING_RE = /^\s*chapter\s+\d+/i;
@@ -241,6 +243,38 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   }
   chains.sort((a, b) => b.length - a.length || a[0].offset - b[0].offset);
 
+  /* Text-bearing pages before each page, counted once and only when a chain needs them. */
+  let textPagesBefore: number[] | undefined;
+  /* A running folio is the first line of nearly every page that carries text, so a chain
+     is one when its members (all but the last, whose chapter has no end here) open at
+     least FOLIO_PAGE_SHARE of the text-bearing pages from its first member's page to its
+     last's. Pages with no text (a plate, a blank) do not count, so an unnumbered page
+     after each text page leaves a folio a folio; chapters of two or more pages, or
+     openers that sit mid-page, fall short. */
+  const isFolio = (chain: NumeralLine[], starts: number[]): boolean => {
+    if (!textPagesBefore) {
+      textPagesBefore = [0];
+      for (let p = 0; p < starts.length; p++) {
+        const end = p + 1 < starts.length ? starts[p + 1] : text.length;
+        let chars = 0;
+        for (let i = starts[p]; i < end && chars < MIN_BODY; i++) if (!/\s/.test(text[i])) chars++;
+        textPagesBefore.push(textPagesBefore[p] + (chars >= MIN_BODY ? 1 : 0));
+      }
+    }
+    const first = pageOf(starts, chain[0].offset);
+    const last = pageOf(starts, chain[chain.length - 1].offset);
+    const textPages = textPagesBefore[last] - textPagesBefore[first];
+    if (textPages === 0) return false;
+    let opening = 0;
+    for (const c of chain.slice(0, -1)) {
+      let at = c.offset - 1;
+      const pageStart = starts[pageOf(starts, c.offset)];
+      while (at >= pageStart && /\s/.test(text[at])) at--;
+      if (at < pageStart) opening++;
+    }
+    return opening / textPages >= FOLIO_PAGE_SHARE;
+  };
+
   const rewrite = new Map<number, number>();
   const spans: Array<{ start: number; end: number; reach: number; length: number }> = [];
   for (const chain of chains) {
@@ -257,11 +291,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     }
     const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
     if (looksLikePageNumbers(gaps)) continue;
-    if (pageStarts && pageStarts.length > 0) {
-      const pages = chain.map((c) => pageOf(pageStarts, c.offset));
-      const step = median(pages.slice(1).map((p, k) => p - pages[k]));
-      if (step >= 1 && step <= MAX_FOLIO_PAGE_STEP) continue;
-    }
+    if (pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts)) continue;
     spans.push({ start, end, reach: end + median(gaps), length: chain.length });
     for (const c of chain) rewrite.set(c.index, c.value);
   }
