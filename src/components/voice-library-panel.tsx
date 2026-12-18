@@ -207,11 +207,11 @@ export function VoiceLibraryPanel({
       <div className="p-5 pb-0">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-sm font-bold text-ink">Voice library</h2>
-          <span className="text-xs text-ink/50">
+          <span className="text-xs text-ink/60">
             {library.length} voices · {bookCount} {bookCount === 1 ? 'book' : 'books'}
           </span>
         </div>
-        <p className="text-xs text-ink/50 mb-3">
+        <p className="text-xs text-ink/60 mb-3">
           {onTapAssign
             ? 'Drag a voice onto a character, or tap "Assign" then tap a character.'
             : 'Drag onto a character to reuse.'}
@@ -248,7 +248,7 @@ export function VoiceLibraryPanel({
             data-testid="voice-library-my-voices-group"
             className="mb-3 pb-3 border-b border-ink/10 space-y-2"
           >
-            <p className="text-[11px] uppercase tracking-widest text-ink/40 font-semibold px-1">
+            <p className="text-[11px] uppercase tracking-widest text-ink/60 font-semibold px-1">
               My voices
             </p>
             {myVoices.map((entry) => (
@@ -350,7 +350,7 @@ export function VoiceLibraryPanel({
           </div>
         )}
         {shown.length === 0 && q ? (
-          <p className="text-center text-xs text-ink/40 py-6">
+          <p className="text-center text-xs text-ink/60 py-6">
             No voices match “{query.trim()}”
           </p>
         ) : (
@@ -379,7 +379,7 @@ export function VoiceLibraryPanel({
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="w-full text-center text-xs text-ink/50 hover:text-ink py-2 min-h-[44px] fine-pointer:min-h-0"
+            className="w-full text-center text-xs text-ink/60 hover:text-ink py-2 min-h-[44px] fine-pointer:min-h-0"
           >
             {hiddenCount} hidden · can&apos;t read {languageLabel} ·{' '}
             <span className="underline">show all</span>
@@ -548,7 +548,7 @@ export function VoiceCard({
             className="text-[11px] mt-0.5 truncate"
           >
             <span className="font-semibold text-ink/70">Voice · {voice.ttsVoice.name}</span>
-            <span className="text-ink/40"> · {voice.ttsVoice.description}</span>
+            <span className="text-ink/60"> · {voice.ttsVoice.description}</span>
           </p>
         )}
         {!compact && (

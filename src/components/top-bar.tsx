@@ -435,7 +435,7 @@ export function TopBar({
             data-testid="topbar-title"
             className="flex items-center gap-2 text-sm text-ink/60 hover:text-ink transition-colors min-w-[44px] md:min-w-[64px] min-h-[44px]"
           >
-            <span className="text-ink/40 shrink-0">/</span>
+            <span aria-hidden="true" className="text-ink/40 shrink-0">/</span>
             <span className="font-medium text-ink truncate min-w-[3ch] max-w-[140px] lg:max-w-[240px] xl:max-w-none">
               {projectTitle}
             </span>

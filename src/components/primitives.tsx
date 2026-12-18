@@ -171,7 +171,7 @@ export function Checkbox({
         box
       )}
       {description && (
-        <span id={descId} className="pl-8 text-[11px] text-ink/50">
+        <span id={descId} className="pl-8 text-[11px] text-ink/60">
           {description}
         </span>
       )}

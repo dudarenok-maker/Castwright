@@ -19,7 +19,7 @@
    redirect dance. The server stamps `Content-Disposition: attachment`
    regardless. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { IconShare, IconClose } from '../lib/icons';
 import { formatTime } from '../lib/time';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
@@ -88,6 +88,7 @@ export function ShareClipModal({
   onClose,
   onDownload,
 }: ShareClipModalProps) {
+  const titleId = useId();
   /* Default window: ±15 s around the playhead, clamped to
      [0, durationSec]. When the playhead is null (no play yet) we
      centre on the chapter midpoint so the slider opens somewhere
@@ -178,6 +179,9 @@ export function ShareClipModal({
       />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="share-clip-modal"
           className="bg-white rounded-3xl shadow-float w-full max-w-xl pointer-events-auto fade-in overflow-hidden"
         >
@@ -186,10 +190,10 @@ export function ShareClipModal({
               <IconShare className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Share clip
               </p>
-              <h3 className="text-base font-bold text-ink truncate">
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
                 CH {String(chapter.id).padStart(2, '0')} · {stripChapterPrefix(chapter.title)}
               </h3>
             </div>
@@ -210,7 +214,7 @@ export function ShareClipModal({
 
             <div className="grid grid-cols-2 gap-4">
               <label className="block">
-                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/50 mb-1">
+                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/60 mb-1">
                   Start
                 </span>
                 <div className="flex items-center gap-2">
@@ -245,7 +249,7 @@ export function ShareClipModal({
               </label>
 
               <label className="block">
-                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/50 mb-1">
+                <span className="block text-[11px] uppercase tracking-wider font-semibold text-ink/60 mb-1">
                   End
                 </span>
                 <div className="flex items-center gap-2">
@@ -324,7 +328,7 @@ export function ShareClipModal({
                   {formatTime(clipDuration)}
                 </span>
               </span>
-              <span className="text-ink/40">Max {MAX_CLIP_DURATION_SEC}s · no re-encode</span>
+              <span className="text-ink/60">Max {MAX_CLIP_DURATION_SEC}s · no re-encode</span>
             </p>
             {overCap && (
               <p
@@ -338,7 +342,7 @@ export function ShareClipModal({
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-ink/40">{`${MADE_WITH} · ${DOMAIN}`}</span>
+            <span className="text-[11px] text-ink/60">{`${MADE_WITH} · ${DOMAIN}`}</span>
             <div className="flex items-center gap-3">
               <button
                 onClick={onClose}

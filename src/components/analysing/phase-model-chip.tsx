@@ -135,7 +135,7 @@ export function PhaseModelChip({
       return { tone: 'text-emerald-700 bg-emerald-100/70', dot: 'bg-emerald-500 animate-pulse' };
     }
     if (state === 'warming') {
-      return { tone: 'text-ink/50 bg-ink/5', dot: 'bg-ink/30' };
+      return { tone: 'text-ink/60 bg-ink/5', dot: 'bg-ink/30' };
     }
     if (state === 'done') {
       return { tone: 'text-emerald-700 bg-emerald-100/70', dot: 'bg-emerald-500' };
@@ -149,7 +149,7 @@ export function PhaseModelChip({
     if (state === 'needs-action') {
       return { tone: 'text-ink/70 bg-ink/6', dot: 'bg-ink/40' };
     }
-    return { tone: 'text-ink/50 bg-ink/5', dot: 'bg-ink/30' };
+    return { tone: 'text-ink/60 bg-ink/5', dot: 'bg-ink/30' };
   })();
 
   /* Warm-up only means something when the split is actually engaged — Phase 1
@@ -172,11 +172,11 @@ export function PhaseModelChip({
         {prefix ? `${prefix} · ` : ''}
         {displayLabel}
       </span>
-      {state === 'streaming' && <span className="text-ink/40">· streaming</span>}
-      {state === 'paused' && <span className="text-ink/40">· paused</span>}
-      {state === 'halted' && <span className="text-ink/40">· halted</span>}
-      {state === 'needs-action' && <span className="text-ink/40">· needs input</span>}
-      {showWarmup && <span className="text-ink/40">· warms up after ch. {minLag}</span>}
+      {state === 'streaming' && <span className="text-ink/60">· streaming</span>}
+      {state === 'paused' && <span className="text-ink/60">· paused</span>}
+      {state === 'halted' && <span className="text-ink/60">· halted</span>}
+      {state === 'needs-action' && <span className="text-ink/60">· needs input</span>}
+      {showWarmup && <span className="text-ink/60">· warms up after ch. {minLag}</span>}
     </span>
   );
 }

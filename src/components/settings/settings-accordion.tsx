@@ -104,7 +104,7 @@ export function SettingsSection({
             <span className="text-base font-semibold text-ink">{group.label}</span>
             <RiskBadge risk={group.risk} />
             {overriddenCount > 0 && (
-              <span className="text-xs text-ink/55 font-normal">· {overriddenCount} overridden</span>
+              <span className="text-xs text-ink/60 font-normal">· {overriddenCount} overridden</span>
             )}
           </span>
         </button>
@@ -130,7 +130,7 @@ export function SettingsSection({
 
       {/* Hint line */}
       {group.help && open && (
-        <p className="px-6 pb-2 text-xs text-ink/55">{group.help}</p>
+        <p className="px-6 pb-2 text-xs text-ink/60">{group.help}</p>
       )}
 
       {/* Body */}

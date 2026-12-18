@@ -68,7 +68,7 @@ export function StepFinish({ readiness: _readiness, onFinish, onTryDemoBook, lib
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium text-ink">Hear a test line</span>
         </div>
-        <p className="text-xs text-ink/55">
+        <p className="text-xs text-ink/60">
           We'll generate one short sentence through your voice engine — proof the whole
           pipeline works end to end before you start a full book.
         </p>
@@ -114,7 +114,7 @@ export function StepFinish({ readiness: _readiness, onFinish, onTryDemoBook, lib
         <div className="rounded-2xl border border-ink/10 bg-canvas px-4 py-4 space-y-3">
           <div>
             <span className="text-sm font-medium text-ink">Listen to the demo audiobook</span>
-            <p className="mt-1 text-xs text-ink/55">
+            <p className="mt-1 text-xs text-ink/60">
               Generate the bundled demo book end to end — a complete, full-cast example you
               can play in a couple of minutes.
             </p>

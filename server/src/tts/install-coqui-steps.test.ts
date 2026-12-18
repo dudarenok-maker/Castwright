@@ -31,6 +31,10 @@ describe('coquiPipInstallSteps', () => {
     expect(pkgs).toEqual(['coqui-tts', 'torchcodec', 'pypinyin']);
   });
 
+  it('installs six in the same constrained step as coqui-tts (#6044: undeclared transitive dependency)', () => {
+    expect(steps[0].args).toEqual(['-m', 'pip', 'install', 'coqui-tts', 'six', '-c', CONSTRAINTS]);
+  });
+
   it('installs torchcodec (without it, import TTS raises on torch>=2.9)', () => {
     const codec = steps.find((s: { args: string[] }) => s.args.includes('torchcodec'));
     expect(codec, 'torchcodec step must exist').toBeTruthy();
@@ -154,6 +158,13 @@ describe('COQUI_VERIFY_CODE', () => {
     expect(COQUI_VERIFY_CODE).toMatch(/get_conditioning_latents|load_audio/);
   });
 
+  it('imports six before the marker print, so a missing six fails at the verify step (#6044)', () => {
+    const six = COQUI_VERIFY_CODE.indexOf('import six');
+    const marker = COQUI_VERIFY_CODE.indexOf('print(');
+    expect(six, 'import six must be present').toBeGreaterThan(-1);
+    expect(six).toBeLessThan(marker);
+  });
+
   it('needs no model weights, so it can run before the prefetch', () => {
     expect(COQUI_VERIFY_CODE).not.toContain('xtts_v2');
   });
@@ -173,6 +184,19 @@ describe('COQUI_VERIFY_CODE', () => {
     const prefetchAt = src.indexOf('Pre-fetching XTTS v2');
     expect(verifyAt, 'verification step must be invoked').toBeGreaterThan(-1);
     expect(verifyAt, 'must run BEFORE the 1.8 GB prefetch').toBeLessThan(prefetchAt);
+  });
+
+  it('does not tell the user to re-run the install for a missing module; it points at the report (#6044)', () => {
+    // A missing module is deterministic: step 1 already installed six, so a
+    // module still missing is a different undeclared dependency and a re-run
+    // repeats the same pip steps and fails the same way.
+    const src = readFileSync(
+      new URL('../../tts-sidecar/scripts/install-coqui.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(src).not.toMatch(/run the install again/i);
+    expect(src).toContain('names a missing module');
+    expect(src).toContain('https://github.com/dudarenok-maker/Castwright/issues');
   });
 });
 

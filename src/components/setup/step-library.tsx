@@ -68,10 +68,10 @@ export function StepLibrary({ readiness: _readiness, onLibrarySaved }: Props) {
 
       {/* Read-only resolved path (NOT the input's value). */}
       <div className="rounded-2xl border border-ink/10 bg-canvas px-4 py-3">
-        <p className="text-xs text-ink/55">Your audiobooks will be saved to</p>
+        <p className="text-xs text-ink/60">Your audiobooks will be saved to</p>
         <p className="text-sm font-medium text-ink break-all">{account.workspaceRoot || '(unknown)'}</p>
         {account.workspaceSource === 'override' && (
-          <p className="mt-1 text-xs text-ink/50">Using a saved location from your Castwright settings.</p>
+          <p className="mt-1 text-xs text-ink/60">Using a saved location from your Castwright settings.</p>
         )}
       </div>
 
@@ -93,7 +93,7 @@ export function StepLibrary({ readiness: _readiness, onLibrarySaved }: Props) {
             Restart the server to apply this change.
           </p>
         )}
-        <p className="mt-2 text-xs text-ink/55">
+        <p className="mt-2 text-xs text-ink/60">
           {hasBooks
             ? 'You already have audiobooks here. Changing this does not move existing files — you would need to copy them across yourself.'
             : 'Your library is empty, so there is nothing to move. On a Pinokio install, Stop and Start to apply.'}

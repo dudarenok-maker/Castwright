@@ -96,6 +96,19 @@ describe('CloneReadinessGateModal', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('is a labelled modal dialog named by its title (#5997)', () => {
+    mockVerdicts = [verdict({ characterId: 'c1', characterName: 'Alice', engine: 'qwen', reason: 'derive-failed' })];
+    const store = makeStore({ characters: [char({ id: 'c1', name: 'Alice' })] });
+    render(
+      <Provider store={store}>
+        <CloneReadinessGateModal />
+      </Provider>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Some cloned voices may not render' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toBe(screen.getByTestId('clone-readiness-gate'));
+  });
+
   it('names the character and the engine the render will use', () => {
     mockVerdicts = [verdict({ characterId: 'c1', characterName: 'Alice', engine: 'qwen', reason: 'derive-failed' })];
     const store = makeStore({ characters: [char({ id: 'c1', name: 'Alice' })] });

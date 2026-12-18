@@ -38,5 +38,7 @@ describe('SeriesShareCard', () => {
   it('caps the wall past 45 names', () => {
     render(<SeriesShareCard detail={detail} seriesName="X" />);
     expect(screen.getByText(/and \d+ more of your cast/)).toBeInTheDocument();
+    /* #5997 - cream/50 on the #1b1714 card is below the /60 floor held for essential text. */
+    expect(screen.getByText(/and \d+ more of your cast/).className).toMatch(/text-cream\/60/);
   });
 });

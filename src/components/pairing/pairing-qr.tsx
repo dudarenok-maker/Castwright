@@ -53,7 +53,7 @@ export function PairingQr({ payload, expiresAt, onRegenerate }: PairingQrProps) 
               style={{ imageRendering: 'pixelated' }}
             />
           ) : (
-            <div className="w-72 h-72 grid place-items-center text-ink/40">
+            <div className="w-72 h-72 grid place-items-center text-ink/60">
               Generating…
             </div>
           )}
@@ -65,7 +65,7 @@ export function PairingQr({ payload, expiresAt, onRegenerate }: PairingQrProps) 
       >
         Regenerate code
       </button>
-      <p data-testid="pair-code-countdown" className="text-xs text-ink/50">
+      <p data-testid="pair-code-countdown" className="text-xs text-ink/60">
         {remainingMs > 0
           ? `This code expires in ${mm}:${ss.toString().padStart(2, '0')}.`
           : 'This code has expired — tap Regenerate code.'}

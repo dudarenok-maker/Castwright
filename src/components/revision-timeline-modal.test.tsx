@@ -172,6 +172,10 @@ describe('RevisionTimelineModal — plan 55', () => {
     );
     const stale = screen.getByTestId('revision-timeline-entry-r1');
     expect(stale.className).toMatch(/line-through/);
+    /* #5997 - slate-400 on the near-white stale row is 2.6:1; slate-500 is
+       4.7:1 (AA) and the line-through already carries the stale state. */
+    expect(stale.className).toMatch(/(^|\s)text-slate-500(\s|$)/);
+    expect(stale.className).not.toMatch(/(^|\s)text-slate-400(\s|$)/);
   });
 
   it('clicking the close button invokes onClose', () => {
@@ -198,5 +202,17 @@ describe('RevisionTimelineModal — plan 55', () => {
       </Provider>,
     );
     expect(screen.getByTestId('revision-timeline-empty')).toBeInTheDocument();
+  });
+
+  it('#5997 - adds no banner or contentinfo landmark next to the app shell\'s own', () => {
+    const store = makeStore({});
+    const { baseElement } = render(
+      <Provider store={store}>
+        <RevisionTimelineModal chapterId={1} chapterTitle="Solway Bay" characters={[halloran]} onClose={() => undefined} />
+      </Provider>,
+    );
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByRole('contentinfo')).toBeNull();
+    expect(baseElement.querySelector('header, footer')).toBeNull();
   });
 });

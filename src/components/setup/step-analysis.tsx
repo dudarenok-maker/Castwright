@@ -92,7 +92,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
       {/* ① Local via Ollama (primary, first) */}
       <section className="space-y-4">
         <SectionHeading>Local via Ollama</SectionHeading>
-        <p className="text-xs text-ink/55">
+        <p className="text-xs text-ink/60">
           Runs the analyzer on your machine — no API key, needs a capable GPU and a one-time
           model download.
         </p>
@@ -108,7 +108,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
       {/* ② Online via Gemini (second) */}
       <section className="space-y-4">
         <SectionHeading>Online via Gemini</SectionHeading>
-        <p className="text-xs text-ink/55">
+        <p className="text-xs text-ink/60">
           Uses Google's free Gemini tier — no local GPU required. Just paste an API key.
         </p>
         <div className="rounded-2xl border border-ink/10 bg-white p-4">

@@ -72,19 +72,19 @@ function LiveChapterRow({
         <span className="font-semibold">
           Chapter {chapter.chapterIndex}/{totalChapters}
         </span>
-        <span className="text-ink/30">·</span>
+        <span className="text-ink/30" aria-hidden="true">·</span>
         <span className="truncate max-w-[220px]" title={chapter.chapterTitle}>
           {chapter.chapterTitle}
         </span>
-        <span className="text-ink/30">·</span>
+        <span className="text-ink/30" aria-hidden="true">·</span>
         <span>
           {humanSecondsCompact(displayMs)}
           {chapter.estMs > 0 ? ` of ~${humanSecondsCompact(chapter.estMs)}` : ''}
         </span>
         {showSections && (
           <>
-            <span className="text-ink/30">·</span>
-            <span className="text-ink/50">
+            <span className="text-ink/30" aria-hidden="true">·</span>
+            <span className="text-ink/60">
               section {currentSection.toLocaleString()}/{chapter.sectionsTotal!.toLocaleString()}
             </span>
           </>
@@ -263,7 +263,7 @@ function DroppedQuotesPanel({
       <summary className="cursor-pointer select-none font-semibold text-ink/80">
         Verifier dropped {latest.totalDropped} quote{latest.totalDropped === 1 ? '' : 's'} across{' '}
         {latest.affectedCharacters} character{latest.affectedCharacters === 1 ? '' : 's'}
-        <span className="ml-2 font-normal text-ink/50">· latest batch</span>
+        <span className="ml-2 font-normal text-ink/60">· latest batch</span>
       </summary>
       <ul className="mt-2 space-y-2">
         {groups.map(([name, entries]) => (
@@ -274,9 +274,9 @@ function DroppedQuotesPanel({
                 <li key={i} className="border-l-2 border-amber-300/70 pl-2">
                   <div className="font-mono text-ink/70 italic wrap-break-word">
                     "{e.quote}"
-                    {e.truncated && <span className="ml-1 text-ink/40">[truncated]</span>}
+                    {e.truncated && <span className="ml-1 text-ink/60">[truncated]</span>}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-ink/40">
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-ink/60">
                     <span>
                       {e.reason === 'not_in_source' ? 'not in source' : 'empty after normalisation'}
                     </span>
@@ -320,15 +320,15 @@ function HeartbeatRow({
         className={`w-1.5 h-1.5 rounded-full ${stalled ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`}
       />
       <span className="font-semibold">{stalled ? 'Stalled' : 'Receiving response'}</span>
-      <span className="text-ink/30">·</span>
+      <span className="text-ink/30" aria-hidden="true">·</span>
       <span>{sizeText}</span>
       {hb.charsPerSec > 0 && (
         <>
-          <span className="text-ink/30">·</span>
+          <span className="text-ink/30" aria-hidden="true">·</span>
           <span>{hb.charsPerSec.toLocaleString()} chars/s</span>
         </>
       )}
-      <span className="text-ink/30">·</span>
+      <span className="text-ink/30" aria-hidden="true">·</span>
       <span>last chunk {sinceLastSec}s ago</span>
     </div>
   );
@@ -371,10 +371,10 @@ function ThrottleRow({
     <div className="mt-2 inline-flex items-center gap-2 text-[11px] font-mono tabular-nums text-amber-700">
       <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
       <span className="font-semibold">Throttling {modelLabelText}</span>
-      <span className="text-ink/30">·</span>
+      <span className="text-ink/30" aria-hidden="true">·</span>
       <span>resuming in {remainingSec}s</span>
-      <span className="text-ink/30">·</span>
-      <span className="text-ink/50">{reasonText}</span>
+      <span className="text-ink/30" aria-hidden="true">·</span>
+      <span className="text-ink/60">{reasonText}</span>
     </div>
   );
 }
@@ -529,7 +529,7 @@ export function PhaseCard({
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <p
-            className={`font-semibold min-w-0 flex-1 ${isDone || isActive || isPaused || isHalted || isNeedsAction ? 'text-ink' : 'text-ink/40'}`}
+            className={`font-semibold min-w-0 flex-1 ${isDone || isActive || isPaused || isHalted || isNeedsAction ? 'text-ink' : 'text-ink/60'}`}
           >
             {p.label}
           </p>
@@ -554,7 +554,7 @@ export function PhaseCard({
             beneath the label — keeping the model chip/dropdown out of its
             flow so it never wraps into a cramped two- or three-line block. */}
         <p
-          className={`text-sm mt-0.5 ${isDone || isActive || isPaused || isHalted || isNeedsAction ? 'text-ink/60' : 'text-ink/30'}`}
+          className={`text-sm mt-0.5 ${isDone || isActive || isPaused || isHalted || isNeedsAction ? 'text-ink/60' : 'text-ink/60'}`}
         >
           {p.detail}
         </p>
@@ -573,7 +573,7 @@ export function PhaseCard({
                 Start is spent in getOrHydrateManuscript re-parsing the EPUB —
                 silence during that window made the screen look frozen. */}
             {p.id === 0 && phaseLogs.length === 0 && analysisStarted && conn === 'connecting' && (
-              <p className="mt-3 text-xs font-mono text-ink/50 italic">
+              <p className="mt-3 text-xs font-mono text-ink/60 italic">
                 Reading the manuscript (parsing chapters)…
               </p>
             )}
@@ -584,7 +584,7 @@ export function PhaseCard({
                 the elapsed never reads as blank/lost — the real rows replace it
                 the moment the replay arrives. */}
             {isResuming && (!live || live.chapters.length === 0) && (
-              <p className="mt-3 inline-flex items-center gap-2 text-xs font-mono text-ink/50 italic">
+              <p className="mt-3 inline-flex items-center gap-2 text-xs font-mono text-ink/60 italic">
                 <IconSpinner className="w-3 h-3 text-magenta" />
                 Reconnecting to the running analysis…
               </p>
@@ -616,7 +616,7 @@ export function PhaseCard({
           (isActive ? (
             <ActivePhaseLog lines={phaseLogs} />
           ) : (
-            <ul className="mt-3 space-y-1.5 text-xs font-mono text-ink/50">
+            <ul className="mt-3 space-y-1.5 text-xs font-mono text-ink/60">
               {phaseLogs.slice(-COMPLETED_PHASE_TAIL).map((s, i) => (
                 <li key={i}>{s}</li>
               ))}

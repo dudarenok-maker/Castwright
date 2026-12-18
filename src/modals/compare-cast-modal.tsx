@@ -399,16 +399,16 @@ function SidePanel({
       aria-label={`Side ${side.toUpperCase()}: ${character.name}`}
       className="bg-white rounded-2xl border border-ink/10 p-5 space-y-4"
     >
-      <header className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-3 min-w-0">
         <Avatar name={character.name} color={character.color as CharColor} size={40} />
         <div className="min-w-0">
           <p className="font-bold text-ink truncate">{character.name}</p>
           <p className="text-xs text-ink/60 truncate">{character.role}</p>
         </div>
-        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/40">
+        <span className="ml-auto text-[10px] uppercase tracking-wider font-semibold text-ink/60">
           Side {side.toUpperCase()}
         </span>
-      </header>
+      </div>
 
       {propagatesAcrossSeries && (
         <p
@@ -463,7 +463,7 @@ function SidePanel({
 
       <div className="border-t border-ink/10 pt-3 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-xs uppercase tracking-wider font-semibold text-ink/50">Tone</span>
+          <span className="text-xs uppercase tracking-wider font-semibold text-ink/60">Tone</span>
           {differsTone && <Pill color="library">≠ differs</Pill>}
         </div>
         <ToneSlider
@@ -498,7 +498,7 @@ function SidePanel({
 
       {onlyInThis.length > 0 && (
         <div className="border-t border-ink/10 pt-3">
-          <p className="text-xs uppercase tracking-wider font-semibold text-ink/50 mb-2">
+          <p className="text-xs uppercase tracking-wider font-semibold text-ink/60 mb-2">
             Attributes only on this side
           </p>
           <div className="flex flex-wrap gap-1">
@@ -543,7 +543,7 @@ function SidePanel({
         {dirty && (
           <button
             onClick={onReset}
-            className="text-[11px] text-ink/50 hover:text-ink underline-offset-2 hover:underline"
+            className="text-[11px] text-ink/60 hover:text-ink underline-offset-2 hover:underline"
             aria-label={`Reset edits for ${character.name}`}
           >
             Reset
@@ -564,7 +564,7 @@ function SidePanel({
 
       <button
         onClick={onOpenProfile}
-        className="block text-[11px] text-ink/50 hover:text-ink underline-offset-2 hover:underline"
+        className="block text-[11px] text-ink/60 hover:text-ink underline-offset-2 hover:underline"
       >
         Open full profile (for engine-specific voice overrides)
       </button>
@@ -580,7 +580,7 @@ interface DiffRowProps {
 function DiffRow({ label, value, differs }: DiffRowProps) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <span className="text-xs text-ink/50">{label}</span>
+      <span className="text-xs text-ink/60">{label}</span>
       <span className="flex items-center gap-1.5 min-w-0">
         {differs && (
           <span

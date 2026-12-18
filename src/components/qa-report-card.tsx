@@ -57,7 +57,7 @@ function TranscriptRow({ report }: { report: BookQaReport }) {
     return (
       <div className="flex items-center justify-between py-2">
         <span className="text-sm text-ink/70">Transcript</span>
-        <span className="text-sm text-ink/50">Not run for this book — turn on transcript verification before your next render.</span>
+        <span className="text-sm text-ink/60">Not run for this book — turn on transcript verification before your next render.</span>
       </div>
     );
   }
@@ -90,7 +90,7 @@ function VoiceMatchRow({
     return (
       <div className="flex items-center justify-between py-2">
         <span className="text-sm text-ink/70">Voice match</span>
-        <span className="text-sm text-ink/50">No stochastic-voiced characters in this book — nothing for this check to do.</span>
+        <span className="text-sm text-ink/60">No stochastic-voiced characters in this book — nothing for this check to do.</span>
       </div>
     );
   }
@@ -115,7 +115,7 @@ function VoiceMatchRow({
     return (
       <div className="flex items-center justify-between py-2">
         <span className="text-sm text-ink/70">Voice match</span>
-        <span data-testid="qa-speaker-check-off" className="text-sm text-ink/50">Render-integrity QA (voice match) is off. Turn it on in Advanced settings → Per-sentence QA gates to check character voices.</span>
+        <span data-testid="qa-speaker-check-off" className="text-sm text-ink/60">Render-integrity QA (voice match) is off. Turn it on in Advanced settings → Per-sentence QA gates to check character voices.</span>
       </div>
     );
   }
@@ -134,7 +134,7 @@ function VoiceMatchRow({
             {vd.chaptersScored} of {vd.chaptersEligible} eligible chapters fully checked, more pending
           </span>
           {resumed ? (
-            <span className="text-xs text-ink/50">Resuming — check back in a few minutes</span>
+            <span className="text-xs text-ink/60">Resuming — check back in a few minutes</span>
           ) : (
             <button
               onClick={async () => {
@@ -188,7 +188,7 @@ function VoiceMatchRow({
     return (
       <div className="flex items-center justify-between py-2">
         <span className="text-sm text-ink/70">Voice match</span>
-        <span className="text-sm text-ink/50">Not run for this book yet — no voice match has been scored.</span>
+        <span className="text-sm text-ink/60">Not run for this book yet — no voice match has been scored.</span>
       </div>
     );
   }
@@ -268,16 +268,16 @@ function CastContinuityRow({ report }: { report: BookQaReport }) {
 
 export function QaReportCard({ report, loading, error, bookTitle, bookId, scoringProgress, jobStartBlockedReason, characterNames }: QaReportCardProps) {
   if (loading) {
-    return <div className="bg-white rounded-3xl border border-ink/10 shadow-card p-6 text-sm text-ink/50">Loading QA report…</div>;
+    return <div className="bg-white rounded-3xl border border-ink/10 shadow-card p-6 text-sm text-ink/60">Loading QA report…</div>;
   }
   if (error || !report) {
-    return <div className="bg-white rounded-3xl border border-ink/10 shadow-card p-6 text-sm text-ink/50">QA report unavailable.</div>;
+    return <div className="bg-white rounded-3xl border border-ink/10 shadow-card p-6 text-sm text-ink/60">QA report unavailable.</div>;
   }
   const { before, bold, after } = headline(report);
 
   return (
     <div className="bg-white rounded-3xl border border-ink/10 shadow-card p-6">
-      <p className="text-sm uppercase tracking-widest text-ink/45 font-semibold mb-2">Quality gate</p>
+      <p className="text-sm uppercase tracking-widest text-ink/60 font-semibold mb-2">Quality gate</p>
       <h3 className="text-lg font-medium text-ink mb-1">
         {before}<span className="font-bold">{bold}</span>{after}
       </h3>

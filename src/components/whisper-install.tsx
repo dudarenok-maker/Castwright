@@ -184,7 +184,7 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
     >
       <div>
         <p className="text-sm font-semibold text-ink">Whisper ASR is not installed</p>
-        <p className="mt-1 text-xs text-ink/55">
+        <p className="mt-1 text-xs text-ink/60">
           The ASR content-QA gate transcribes each sentence and re-records "fluent but wrong words"
           generations the signal checks can't catch. Installing downloads faster-whisper + the{' '}
           <code className="font-mono">{asrModel}</code> model (the one configured for Content-QA;

@@ -22,7 +22,7 @@
    - Click-outside / Escape closes the modal — same behaviour as the
      confirm-dialog primitive. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IconClose, IconCopy, IconCheck, IconLink } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
 import { MADE_WITH, DOMAIN } from '../lib/brand';
@@ -44,6 +44,7 @@ export interface ShareLinkModalProps {
 type CopyState = 'idle' | 'copied' | 'failed';
 
 export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkModalProps) {
+  const titleId = useId();
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const copyStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,6 +112,9 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           data-testid="share-link-modal"
           className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
         >
@@ -119,10 +123,12 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
               <IconLink className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Streaming link
               </p>
-              <h3 className="text-base font-bold text-ink truncate">Share this audiobook</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                Share this audiobook
+              </h3>
             </div>
             <button
               onClick={onClose}
@@ -175,7 +181,7 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
                 )}
               </button>
             </div>
-            <p className="text-xs text-ink/55">
+            <p className="text-xs text-ink/60">
               The link resolves to the latest M4B export for this book. If no M4B has finished yet,
               the recipient will see a "Build an M4B first" message — kick off the M4B export from
               this page to make the link live.
@@ -183,7 +189,7 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-ink/40">{`${MADE_WITH} · ${DOMAIN}`}</span>
+            <span className="text-[11px] text-ink/60">{`${MADE_WITH} · ${DOMAIN}`}</span>
             <div className="flex items-center gap-3">
               <PrimaryButton variant="dark" onClick={onClose}>
                 Done

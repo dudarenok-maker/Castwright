@@ -8,7 +8,7 @@
    Plan 73 — also owns the per-book tag chip editor. Tags round-trip
    through the same `slice: 'state'` PUT path as the other fields. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IconClose, IconPencil } from '../lib/icons';
 import { PrimaryButton, Checkbox } from '../components/primitives';
 import { useAppSelector } from '../store';
@@ -145,6 +145,7 @@ export function EditBookMetaModal({
   onSaveError,
   sseSource,
 }: Props) {
+  const titleId = useId();
   /* Seed every field from the book the menu was opened against. State is
      keyed by `book.bookId` (via the `key` prop on the caller) so flipping
      between two cards re-mounts the form rather than carrying over stale
@@ -311,16 +312,23 @@ export function EditBookMetaModal({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-9 h-9 rounded-full bg-peach/15 grid place-items-center text-magenta">
               <IconPencil className="w-4 h-4" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 {guard ? getGuardCopy(guard, sseSource).eyebrow : 'Edit details'}
               </p>
-              <h3 className="text-base font-bold text-ink truncate">{initial.title}</h3>
+              <h3 id={titleId} className="text-base font-bold text-ink truncate">
+                {initial.title}
+              </h3>
             </div>
             <button
               onClick={onClose}
@@ -411,7 +419,7 @@ export function EditBookMetaModal({
               </select>
             </Field>
             <div className="md:col-span-2">
-              <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                 Tags
               </span>
               <div
@@ -486,14 +494,14 @@ export function EditBookMetaModal({
                   ))}
                 </ul>
               )}
-              <p className="mt-1 text-[11px] text-ink/50">
+              <p className="mt-1 text-[11px] text-ink/60">
                 Use tags to filter the library view. Press Enter or comma to add.
               </p>
             </div>
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-between gap-3">
-            <p className="text-[11px] text-ink/50">
+            <p className="text-[11px] text-ink/60">
               Renames also move the folder on disk so the layout stays in sync.
             </p>
             <div className="flex items-center gap-3">
@@ -563,7 +571,7 @@ const inputClasses =
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+      <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
         {label}
       </span>
       {children}

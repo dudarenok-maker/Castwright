@@ -101,6 +101,86 @@ describe('CoquiInstallBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
+  it('runs the installer on a ready disk state when the live import is broken (#6044 repair)', async () => {
+    /* Weights + a TTS dir on disk read 'ready' even when `import TTS` fails
+       (pre-fix installs lacked `six`). Repair must not short-circuit then. */
+    let spawned = 0;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      importBrokenFn: async () => true,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0, { stdout: '[install-coqui] Installing coqui-tts\n' }) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(1);
+    expect(b.getJob(job.id)?.step).not.toBe('Already installed.');
+  });
+
+  it('still short-circuits on ready when the live import is not reported broken', async () => {
+    let spawned = 0;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      importBrokenFn: async () => false,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(0);
+  });
+
+  it('consults importBrokenFn from both run() and recheck()', async () => {
+    let asked = 0;
+    let state: CoquiInstallState = 'weights-missing';
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      importBrokenFn: async () => {
+        asked += 1;
+        return false;
+      },
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    await b.recheck(job.id);
+    expect(asked).toBe(1);
+    state = 'ready';
+    const run2 = b.start();
+    await until(() => b.getJob(run2.id)?.status === 'installed');
+    expect(asked).toBe(2);
+  });
+
+  it('recheck does not promote a job while the sidecar is unreachable, even with the disk ready (#6044)', async () => {
+    let state: CoquiInstallState = 'weights-missing';
+    let unreachable = true;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      /* Mirrors the route's probe: an unreachable sidecar reads as broken. */
+      importBrokenFn: async () => unreachable,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    unreachable = false;
+    expect((await b.recheck(job.id))?.status).toBe('installed');
+  });
+
   it('errors with the stderr tail when the installer exits non-zero', async () => {
     const b = new CoquiInstallBootstrap({
       repoRoot: '/repo',
@@ -156,6 +236,24 @@ describe('CoquiInstallBootstrap', () => {
     state = 'ready';
     const rechecked = await b.recheck(job.id);
     expect(rechecked?.status).toBe('installed');
+  });
+
+  it('recheck does not promote a job while the live import is broken (#6044)', async () => {
+    let state: CoquiInstallState = 'weights-missing';
+    let broken = true;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      importBrokenFn: async () => broken,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    broken = false;
+    expect((await b.recheck(job.id))?.status).toBe('installed');
   });
 
   it('installs coqui-tts then weights when starting from not-installed', async () => {

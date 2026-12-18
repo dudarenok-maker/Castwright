@@ -223,7 +223,7 @@ export function ListenHeader({
       <div>
         <SectionLabel>Audiobook · ready to listen</SectionLabel>
         <h1 className="mt-4 text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold leading-[1.05] tracking-tight font-serif">
-          {title || <span className="text-ink/30">Loading…</span>}
+          {title || <span className="text-ink/60">Loading…</span>}
         </h1>
         <p className="mt-3 text-ink/70">
           By <span className="font-semibold text-ink">{author || '—'}</span>
@@ -240,7 +240,7 @@ export function ListenHeader({
             </>
           ) : null}
         </p>
-        <p className="mt-2 text-xs text-ink/50">Full-cast audiobook · made with Castwright</p>
+        <p className="mt-2 text-xs text-ink/60">Full-cast audiobook · made with Castwright</p>
         <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink/60">
           <span>
             <span className="font-semibold text-ink tabular-nums">{formatTime(totalSec)}</span>{' '}
@@ -327,7 +327,7 @@ export function ListenHeader({
             <IconChevR className="w-4 h-4 text-ink/60" />
           )}
           <div className="flex-1 min-w-0">
-            <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+            <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
               Notes
             </p>
             <p className="text-sm text-ink/70 truncate">
@@ -382,7 +382,7 @@ export function ListenMetadataEditor({
       <section>
         <div className="bg-white rounded-3xl border border-ink/10 p-5 sm:p-8 shadow-card">
           <SectionLabel>Metadata</SectionLabel>
-          <p className="mt-4 text-sm text-ink/50">Loading metadata…</p>
+          <p className="mt-4 text-sm text-ink/60">Loading metadata…</p>
         </div>
       </section>
     );
@@ -424,7 +424,7 @@ export function ListenMetadataEditor({
           />
           <div className="md:col-span-2">
             <label className="block">
-              <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                 Description
               </span>
               <textarea
@@ -433,13 +433,13 @@ export function ListenMetadataEditor({
                 placeholder="About this audiobook — travels into M4B desc/ldes atoms on export."
                 rows={4}
                 data-testid="meta-description"
-                className="mt-1.5 w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink placeholder:text-ink/30 focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
+                className="mt-1.5 w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink placeholder:text-ink/60 focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
               />
             </label>
           </div>
           <div className="md:col-span-2">
             <label className="block">
-              <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
                 Notes
               </span>
               {/* Plan 67 — workspace-internal editorial scratchpad
@@ -455,12 +455,12 @@ export function ListenMetadataEditor({
                 placeholder="Editorial notes — source attribution, license, narration intent. Workspace-internal (never exported)."
                 rows={4}
                 data-testid="meta-notes"
-                className="mt-1.5 w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink placeholder:text-ink/30 focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
+                className="mt-1.5 w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink placeholder:text-ink/60 focus:outline-hidden focus:ring-2 focus:ring-magenta/30 resize-y"
               />
             </label>
           </div>
           <div className="md:col-span-2">
-            <p className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold mb-2">
+            <p className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold mb-2">
               Cover art
             </p>
             <div className="flex items-center gap-4">
@@ -515,7 +515,7 @@ interface MetaFieldProps {
 function MetaField({ label, value, onChange, type = 'text' }: MetaFieldProps) {
   return (
     <label className="block">
-      <span className="text-[11px] uppercase tracking-wider text-ink/50 font-semibold">
+      <span className="text-[11px] uppercase tracking-wider text-ink/60 font-semibold">
         {label}
       </span>
       <input

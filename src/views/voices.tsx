@@ -1288,14 +1288,14 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
               type="button"
               onClick={() => setShowIgnored((v) => !v)}
               data-testid="toggle-ignored-duplicates"
-              className="self-start inline-flex items-center gap-1.5 text-xs font-medium text-ink/55 hover:text-ink min-h-[44px] fine-pointer:min-h-0"
+              className="self-start inline-flex items-center gap-1.5 text-xs font-medium text-ink/60 hover:text-ink min-h-[44px] fine-pointer:min-h-0"
             >
               {showIgnored ? '▾' : '▸'} {showIgnored ? 'Hide' : 'Show'} ignored duplicate suggestions
             </button>
             {showIgnored && (
               <div className="rounded-2xl border border-ink/10 bg-white px-4 py-3">
                 {ignoredPairs.length === 0 ? (
-                  <p className="text-xs text-ink/50">
+                  <p className="text-xs text-ink/60">
                     No ignored pairs — nothing has been marked “different on purpose” yet.
                   </p>
                 ) : (
@@ -1313,12 +1313,12 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
                             <span className="font-semibold text-ink">
                               {pair.a.voice.character}
                             </span>{' '}
-                            <span className="text-ink/40">({pair.a.voice.bookTitle})</span>{' '}
-                            <span className="text-ink/40">↮</span>{' '}
+                            <span className="text-ink/60">({pair.a.voice.bookTitle})</span>{' '}
+                            <span className="text-ink/60">↮</span>{' '}
                             <span className="font-semibold text-ink">
                               {pair.b.voice.character}
                             </span>{' '}
-                            <span className="text-ink/40">({pair.b.voice.bookTitle})</span>
+                            <span className="text-ink/60">({pair.b.voice.bookTitle})</span>
                           </span>
                           <button
                             type="button"
@@ -1346,7 +1346,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
               role="group"
               aria-label="Filter by language"
             >
-              <span className="text-xs text-ink/50">Language:</span>
+              <span className="text-xs text-ink/60">Language:</span>
               {([null, ...languages] as Array<string | null>).map((code) => {
                 const label = code === null ? 'All' : (FACET_LANGUAGE_LABELS[code] ?? code);
                 const active = activeLanguageFilter === code;
@@ -1374,7 +1374,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
               role="group"
               aria-label="Filter by emotion variants"
             >
-              <span className="text-xs text-ink/50">Variants:</span>
+              <span className="text-xs text-ink/60">Variants:</span>
               {(['all', 'has', 'needs'] as const).map((key) => {
                 const label =
                   key === 'all' ? 'All' : key === 'has' ? 'Has variants' : 'Needs variants';
@@ -1396,7 +1396,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
                 );
               })}
               {activeVariantFilter !== 'all' && (
-                <span className="text-[11px] text-ink/45">Counts fill in as other books load.</span>
+                <span className="text-[11px] text-ink/60">Counts fill in as other books load.</span>
               )}
             </div>
           )}
@@ -1910,14 +1910,14 @@ function VoiceFamilySection({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-bold text-ink truncate">{family.name}</h2>
-              <span className="text-[11px] uppercase tracking-wider font-semibold text-ink/40 shrink-0">
+              <span className="text-[11px] uppercase tracking-wider font-semibold text-ink/60 shrink-0">
                 {ENGINE_LABEL[family.engine]}
               </span>
               {family.description && (
-                <span className="text-xs text-ink/50 truncate">· {family.description}</span>
+                <span className="text-xs text-ink/60 truncate">· {family.description}</span>
               )}
             </div>
-            <p className="text-xs text-ink/50">
+            <p className="text-xs text-ink/60">
               {family.members.length} {family.members.length === 1 ? 'cast member' : 'cast members'}{' '}
               · {seriesGroups.length}{' '}
               {seriesGroups.length === 1 ? 'series/standalone bucket' : 'series/standalone buckets'}
@@ -1965,7 +1965,7 @@ function VoiceFamilySection({
             <div key={sg.series ?? '~standalone'} className="pl-2 border-l-2 border-ink/6">
               {sg.series && (
                 <div className="flex items-center justify-between gap-3 mb-2 pl-2 flex-wrap">
-                  <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/40">
+                  <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60">
                     {sg.series}
                   </p>
                   {repBookId && (
@@ -2105,11 +2105,11 @@ function QwenStatusSection({
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-bold text-ink truncate">{group.title}</h2>
-            <span className="text-[11px] uppercase tracking-wider font-semibold text-ink/40 shrink-0">
+            <span className="text-[11px] uppercase tracking-wider font-semibold text-ink/60 shrink-0">
               {ENGINE_LABEL.qwen}
             </span>
           </div>
-          <p className="text-xs text-ink/50">
+          <p className="text-xs text-ink/60">
             {group.members.length} {group.members.length === 1 ? 'cast member' : 'cast members'}{' '}
             · {seriesGroups.length}{' '}
             {seriesGroups.length === 1 ? 'series/standalone bucket' : 'series/standalone buckets'}
@@ -2123,7 +2123,7 @@ function QwenStatusSection({
             <div key={sg.series ?? '~standalone'} className="pl-2 border-l-2 border-ink/6">
               {sg.series && (
                 <div className="flex items-center justify-between gap-3 mb-2 pl-2 flex-wrap">
-                  <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/40">
+                  <p className="text-[11px] uppercase tracking-wider font-semibold text-ink/60">
                     {sg.series}
                   </p>
                   {repBookId && (
@@ -2322,7 +2322,7 @@ function BaseVoiceCatalogPanel({
         <section key={engine} aria-label={ENGINE_LABEL[engine]}>
           <header className="mb-3 flex items-baseline gap-3">
             <h2 className="text-base font-bold text-ink">{ENGINE_LABEL[engine]}</h2>
-            <span className="text-xs text-ink/50">{list.length} voices</span>
+            <span className="text-xs text-ink/60">{list.length} voices</span>
             {engine !== activeEngine && (
               <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                 Not the active engine — switch your voice engine to assign these
@@ -2360,7 +2360,7 @@ function BaseVoiceCatalogPanel({
                   </span>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-bold text-ink truncate">{bv.name}</p>
-                    <p className="text-[11px] text-ink/50">
+                    <p className="text-[11px] text-ink/60">
                       {inUse > 0
                         ? `Used by ${inUse} cast ${inUse === 1 ? 'member' : 'members'}`
                         : 'Unused'}

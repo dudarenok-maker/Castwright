@@ -69,7 +69,7 @@ type Box = { x: number; y: number; width: number; height: number };
 async function expectFooterFits(page: Page, state: string) {
   const m = await page.evaluate(() => {
     const modal = document.querySelector('[data-testid="export-audiobook-modal"]')!;
-    const footer = modal.querySelector('footer')!;
+    const footer = modal.querySelector('[data-testid="export-footer"]')!;
     const primary = (modal.querySelector('[data-testid="export-submit"]') ??
       modal.querySelector('[data-testid="export-retry"]'))!;
     const cancel = modal.querySelector('[data-testid="export-cancel"]')!;
