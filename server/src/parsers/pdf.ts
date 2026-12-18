@@ -70,7 +70,7 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      glued under a paragraph, a list item or a year inside prose is no candidate),
      and must not sit in a column of one- or two-character lines (a vertical text
      extraction or a table of contents);
-   - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text, 3,000 characters),
+   - a run whose median spacing is under MIN_MEDIAN_GAP (3,000 characters, about a page of text),
      or whose spacing is near-constant over a long run and holds no sections, looks like
      running page numbers or numbered paragraphs or points and is left alone. Numbered points or
      recipe steps longer than that are indistinguishable from short chapters and are read as such;
@@ -83,23 +83,24 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      sections of its own); with nothing after it, it is the next section. Sections
      inside chapters therefore stay in their chapters, whatever their number or length;
    - a run that opens past an accepted run's last member, within a typical chapter of it, and
-     is shorter or at least OPENER_SPACING times as tightly spaced, is that run's sections,
-     not a second set of chapters. Only a run that opens after the other can be its sections,
-     and runs are weighed in cost order, so a run taken earlier is given up when a later one
-     turns out to hold it as its sections (an opener run with a stray in it costs more than
-     the sections of its last chapter);
+     is shorter, at least OPENER_SPACING times as tightly spaced or starts right after it, is
+     that run's sections, not a second set of chapters. Only a run that opens after the other
+     can be its sections, so a run lying before an accepted one is never dropped;
    - a run whose numerals are the first line of at least FOLIO_PAGE_SHARE of the
      pages it spans is a running folio drawn first on each page, whatever
      the page length, and is left alone; plates and blanks (a page under PLATE_CHARS
      that does not open with a numeral) are not counted, and chapters of two or more
      pages, mid-page openers or several openers on one page fall short. This needs the
      page boundaries, so it applies only when the caller passes them (parsePdf does);
-   - of the runs taken, in text order, a later one that restarts at 1 (a second part, or numbered
-     notes or an appendix after the last chapter) is kept only when it has fewer members than the
-     runs kept before it have together, or when a `Part N` / `Book N` / `Volume N` line stands within
-     two lines above its 1. As many notes as chapters would double the count, further from the truth
-     than the unrewritten import, and an untitled part cannot be told from notes; a dropped part is
-     an under-split, never worse than not rewriting. */
+   - of the runs taken, in text order, only the first is kept, and a later one that restarts at 1
+     (a second part, numbered notes, an appendix, notes per chapter) only when a `Part N` / `Book N` /
+     `Volume N` line stands within two lines above its 1 and no Notes / Appendix heading comes before
+     it. Whichever of two untitled runs is the wrong one, rewriting both can be further from the truth
+     than the unrewritten import, and an untitled part cannot be told from notes (nor an introduction's
+     sections from the chapters after them); a dropped run is an under-split, never worse than not
+     rewriting. A run too tight to be chapters (under MIN_MEDIAN_GAP, a short book) is not rewritten but
+     still counts: a run between two of its openers, or opening as its last chapter's sections, or with
+     almost twice its members after it, is dropped too, since read alone it would be the book's only run. */
 const MIN_RUN = 3;
 const MIN_BODY = 200;
 const MIN_MEDIAN_GAP = 3000;
@@ -113,6 +114,7 @@ const MAX_GAP_NUMERALS = 64;
 const MAX_STRAY_NUMERALS = 2;
 const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
+const BACK_MATTER_RE = /^(notes?|endnotes?|end notes?|footnotes?|appendix|appendices|bibliography|references|glossary)\b[^.!?]{0,40}$/i;
 const DIVIDER_LINE_RE = /^(part|book|volume)\s+(\d{1,2}|[ivxl]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten)\b/i;
 
 interface NumeralLine {
@@ -318,6 +320,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     length: number;
   }
   const spans: Span[] = [];
+  const refused: Span[] = [];
   /* Whether the run `after`, which opens past the last opener of `of`, is that run's own
      sections: it starts within a typical chapter of it and is shorter, much tighter or
      starts right after it (within half of its own spacing). Only a run that opens after the
@@ -336,7 +339,12 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     const span: Span = { chain, start, end, reach: end + mid, median: mid, length: chain.length };
     /* Inside an accepted run, or its sections: not a second set of chapters. */
     if (spans.some((s) => (start <= s.end && end >= s.start) || isSectionsOf(span, s))) continue;
-    if (isTooTight(gaps)) continue;
+    if (isTooTight(gaps)) {
+      /* Too tight to trust as chapters, yet a run of chapters all the same (a short book): what
+         it holds or follows is not read as chapters on its own, below. A running folio is not. */
+      if (!(pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts))) refused.push(span);
+      continue;
+    }
     /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of
        its own (a tighter run inside it): that is chapters of a similar length. */
     if (
@@ -348,17 +356,19 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
       continue;
     }
     if (pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts)) continue;
-    /* Runs are weighed by cost, not in text order, so a run taken earlier may turn out to
-       be the sections of this one (it opens past this run's last opener): this one wins. */
-    for (let k = spans.length - 1; k >= 0; k--) if (isSectionsOf(spans[k], span)) spans.splice(k, 1);
     spans.push(span);
   }
-  /* A run that restarts at 1 after the runs before it (a second part, or numbered notes or an
-     appendix after the last chapter) is taken only when it has fewer members than those runs
-     have together, or a `Part N` / `Book N` divider stands right above its 1: a trailing run
-     as long as everything before it can put the count further from the truth than the
-     unrewritten import is, and an untitled part cannot be told from numbered notes. A dropped
-     part is an under-split, never worse than not rewriting. */
+  /* Of the runs taken, only the first, and any run with a `Part N` / `Book N` divider right
+     above its 1 (and no Notes / Appendix heading before it), are kept. A run that restarts at
+     1 after the first (a second part, numbered notes, an appendix, notes per chapter) cannot
+     be told from the book's real chapters when it has no divider, and whichever of two runs
+     is the wrong one, rewriting both puts the count further from the truth than the
+     unrewritten import is, in one reading or the other. A dropped run is an under-split,
+     never worse than not rewriting. A run too tight to be chapters (a short book) still
+     stands for chapters: a run between two of its openers, or opening as its last chapter's
+     sections, is dropped, and so is a run with no divider that has almost twice its members
+     (read alone, a short last chapter's long sections, or notes, would be the book's only run
+     and the count would pass twice the chapters). */
   spans.sort((a, b) => a.start - b.start);
   const hasDivider = (s: Span): boolean => {
     let seen = 0;
@@ -369,10 +379,27 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     }
     return false;
   };
-  let taken = 0;
+  /* A divider inside a Notes / Appendix section groups the notes, not the chapters. */
+  const afterBackMatter = (s: Span, from: Span): boolean => {
+    for (let i = from.chain[0].index; i < s.chain[0].index; i++) if (BACK_MATTER_RE.test(lines[i].trim())) return true;
+    return false;
+  };
+  /* Whether `s` lies between two openers of `r`: the sections of one of its chapters. */
+  const insideOneGap = (s: Span, r: Span): boolean =>
+    r.chain.some((c, k) => k + 1 < r.chain.length && c.offset < s.start && s.end < r.chain[k + 1].offset);
+  const kept: Span[] = [];
   for (const s of spans) {
-    if (taken > 0 && s.length >= taken && !hasDivider(s)) continue;
-    taken += s.length;
+    if (
+      refused.some(
+        (r) =>
+          !hasDivider(s) &&
+          (insideOneGap(s, r) || isSectionsOf(s, r) || (r.end < s.start && s.length + 1 >= 2 * r.length)),
+      )
+    ) {
+      continue;
+    }
+    if (kept.length > 0 && !(hasDivider(s) && !afterBackMatter(s, kept[0]))) continue;
+    kept.push(s);
     for (const c of s.chain) rewrite.set(c.index, c.value);
   }
 

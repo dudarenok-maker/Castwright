@@ -76,7 +76,7 @@ describe('normalizePdfText (#6046)', () => {
   });
 
   it('leaves a numeral inside a column of one-character lines alone', () => {
-    const text = [1, 2, 3].map((n) => `${n}\nx\nx\n\n${para('Body', 40)}`).join('\n\n');
+    const text = [1, 2, 3].map((n) => `${n}\nx\nx\n\n${para('Body', 60)}`).join('\n\n');
     expect(normalizePdfText(text)).toBe(text);
   });
 });
@@ -223,7 +223,7 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
   const longPara = (seed: string, chars: number) => para(seed, Math.ceil(chars / 40)).slice(0, chars);
 
   it('leaves a header folio on every dense page alone, short chapter-end pages included', () => {
-    const lengths = [2700, 2800, 900, 2600, 2900, 1500, 2700, 2800, 2600, 700, 2750, 2650];
+    const lengths = [3300, 3400, 900, 3200, 3500, 1500, 3300, 3400, 3200, 700, 3350, 3250];
     const { text, pageStarts } = paged(lengths.map((n, i) => `${i + 1}\n${longPara(`P${i}`, n)}`));
     expect(normalizePdfText(text, pageStarts)).toBe(text);
   });
@@ -236,7 +236,7 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
     for (let i = 0; i < 16; i++) {
       const ch = Math.floor(i / 4);
       const heading = i % 4 === 0 ? `CHAPTER ${['I', 'II', 'III', 'IV'][ch]}.\n` : '';
-      pages.push(`${i + 1}\n${heading}${longPara(`F${i}`, i % 4 === 3 ? 900 : 2700)}`);
+      pages.push(`${i + 1}\n${heading}${longPara(`F${i}`, i % 4 === 3 ? 900 : 3300)}`);
       if (plate && (i + 1) % plateEvery === 0) pages.push(plate(i));
     }
     return pages;
@@ -261,8 +261,8 @@ describe('normalizePdfText with page boundaries (#6046)', () => {
   it('leaves a header folio alone when a text page without a folio sits after every 3rd page', () => {
     const pages: string[] = [];
     for (let i = 0; i < 12; i++) {
-      pages.push(`${i + 1}\n${longPara(`G${i}`, 2700)}`);
-      if (i % 3 === 2) pages.push(longPara(`U${i}`, 2700));
+      pages.push(`${i + 1}\n${longPara(`G${i}`, 3300)}`);
+      if (i % 3 === 2) pages.push(longPara(`U${i}`, 3300));
     }
     const { text, pageStarts } = paged(pages);
     expect(normalizePdfText(text, pageStarts)).toBe(text);
@@ -404,7 +404,7 @@ describe('normalizePdfText sectioned chapters, asserted by position (#6046)', ()
 
 describe('normalizePdfText on a text that already has chapter headings (#6046)', () => {
   const scenes = (seed: string) =>
-    [1, 2, 3].map((n) => `${n}\n\n${para(`${seed}s${n}`, 45)}`).join('\n\n');
+    [1, 2, 3].map((n) => `${n}\n\n${para(`${seed}s${n}`, 60)}`).join('\n\n');
 
   it.each([
     ['roman numerals', ['I', 'II', 'III', 'IV'].map((r) => `CHAPTER ${r}.`)],
@@ -494,23 +494,27 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
     expectRuns(normalizePdfText(text), [12]);
   });
 
-  it('rewrites both parts of a book whose chapters carry 2-3 numbered sections each', () => {
+  it('rewrites both parts of a book whose chapters carry 2-3 numbered sections each, under a Part divider', () => {
     const part = (seed: string, count: number) =>
       Array.from({ length: count }, (_, i) =>
         chapter(i + 1, 10 + i, sections(2 + (i % 2), (k) => 20 + 6 * k + 3 * i, `${seed}${i}s`)),
       ).join('\n\n');
-    expectRuns(normalizePdfText(`${part('A', 5)}\n\n${part('B', 4)}`), [5, 4]);
+    expectRuns(normalizePdfText(`${part('A', 5)}\n\nPart Two\n\n${part('B', 4)}`), [5, 4]);
+    /* untitled, the second part cannot be told from notes: only the first is read */
+    expectRuns(normalizePdfText(`${part('A', 5)}\n\n${part('B', 4)}`), [5]);
   });
 
   /* Parts of one size, each chapter with 0-3 numbered sections of 20-80 sentences, a
      `Part N` divider above each. A part that starts right after a short last chapter reads
-     as that chapter's sections, so a second part is often left as bare numerals (an
-     under-split, never worse than today's single chapter): this pins that a book gets at
-     least one part's worth of chapters, never more than it has, and that a minority of
+     as that chapter's sections, so a part is often left as bare numerals (an under-split,
+     never worse than today's import): this pins that no book ends up further from its chapter
+     count than the unrewritten import, never more chapters than it has, and that a minority of
      books still get every part. */
-  it('rewrites at least one part of 2-4 equal titled parts with sections, and a minority of them all', () => {
+  it('never reads 2-4 equal titled parts with sections further from the truth than today, and a minority of them whole', () => {
     let all = 0;
     const seeds = 100;
+    const count5 = (text: string) => parseText(text, { format: 'plaintext', extractorVersion: 5 }).chapters.length;
+    const count4 = (text: string) => parseText(text, { format: 'plaintext', extractorVersion: 4 }).chapters.length;
     for (let seed = 1; seed <= seeds; seed++) {
       const next = rng(seed);
       const parts = 2 + Math.floor(next() * 3);
@@ -524,9 +528,8 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       ).join('\n\n');
       const out = normalizePdfText(text);
       const lines = chapterLines(out);
-      /* seed 30 of 100 loses one opener of a part of 8 (7 chapters): never worse than 1 */
-      expect(lines.length).toBeGreaterThanOrEqual(count - 1);
       expect(lines.length).toBeLessThanOrEqual(parts * count);
+      expect(Math.abs(count5(out) - parts * count)).toBeLessThanOrEqual(Math.abs(count4(text) - parts * count));
       if (lines.length === parts * count) all++;
     }
     expect(all).toBeGreaterThanOrEqual(5);
@@ -603,13 +606,14 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
     expectRuns(normalizePdfText(text), [count]);
   });
 
-  /* The same notes, fewer than the chapters, are taken for a second run: not worse than
-     today's import (n + m chapters against n, where the unrewritten import finds 1). */
-  it('does not count more chapters than the book has when fewer notes than chapters follow it', () => {
+  /* Fewer notes than chapters are left as bare numerals too: a trailing run is a second run
+     only under a divider, because one notes run could be kept (n + m chapters, against 1 for
+     the unrewritten import) but several could not (fix round 5: notes per chapter, notes and an
+     appendix), and whichever of two untitled runs is the wrong one, rewriting both is further
+     from the truth than today's import in one of the readings. */
+  it('keeps only the chapters when fewer notes than chapters follow them', () => {
     const chapters = Array.from({ length: 10 }, (_, i) => chapter(i + 1, 70 + 20 * (i % 5))).join('\n\n');
-    const out = normalizePdfText(`${chapters}\n\nNotes\n\n${sections(4, (k) => 40 + 11 * k, 'Note')}`);
-    expect(chapterLines(out).length).toBeLessThan(2 * 10 - 1);
-    expect(chapterLines(out).slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => `Chapter ${i + 1}`));
+    expectRuns(normalizePdfText(`${chapters}\n\nNotes\n\n${sections(4, (k) => 40 + 11 * k, 'Note')}`), [10]);
   });
 
   /* Untitled parts of one size cannot be told from notes either: only the first is read. */
@@ -619,10 +623,134 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
     expectRuns(normalizePdfText(`${part()}\n\nPART TWO\n\n${part()}`), [6, 6]);
   });
 
+  /* PR #6061 review pass 6, finding 1: back matter of more than one run. The first run bounds
+     what follows, not a running sum of what was kept: notes grouped per chapter (a run each,
+     restarting at 1), notes and then an appendix, and notes grouped under `Part` headings
+     inside the Notes section all gave n + m chapters and more against 1 for today's import. */
+  describe('with several back-matter runs after the chapters', () => {
+    const chapters = (n: number) => Array.from({ length: n }, (_, i) => chapter(i + 1, 70 + 20 * (i % 5))).join('\n\n');
+    const notesRun = (m: number, seed: string) => sections(m, (k) => 40 + 11 * (k % 7), seed);
+
+    it('keeps only the chapters when the notes come in a run per chapter', () => {
+      const notes = ['The Long Road', 'The Harbour', 'Winter Wells', 'Iron Gate'].map((h, i) => `${h}\n\n${notesRun(4, `N${i}`)}`);
+      expectRuns(normalizePdfText(`${chapters(8)}\n\nNotes\n\n${notes.join('\n\n')}`), [8]);
+    });
+
+    it('keeps only the chapters when notes are followed by a numbered appendix', () => {
+      expectRuns(normalizePdfText(`${chapters(8)}\n\nNotes\n\n${notesRun(6, 'N')}\n\nAppendix\n\n${notesRun(5, 'A')}`), [8]);
+    });
+
+    it('keeps the parts of a titled book, not the notes grouped under Part headings in its Notes section', () => {
+      const part = (n: number, name: string) => `${name}\n\n${chapters(n)}`;
+      const notes = `Notes\n\nPart One\n\n${notesRun(4, 'NA')}\n\nPart Two\n\n${notesRun(4, 'NB')}`;
+      expectRuns(normalizePdfText(`${part(5, 'Part One')}\n\n${part(5, 'Part Two')}\n\n${notes}`), [5, 5]);
+    });
+
+    it('keeps only the parts of a titled book when one run of notes follows them', () => {
+      const part = (n: number, name: string) => `${name}\n\n${chapters(n)}`;
+      expectRuns(normalizePdfText(`${part(3, 'Part One')}\n\n${part(3, 'Part Two')}\n\nNotes\n\n${notesRun(5, 'N')}`), [3, 3]);
+    });
+
+    /* the cost: untitled parts of 5, 3 and 6 chapters read as the first part alone (5 of 14) */
+    it('reads only the first of three untitled parts', () => {
+      expectRuns(normalizePdfText([5, 3, 6].map(chapters).join('\n\n')), [5]);
+    });
+  });
+
+  /* PR #6061 review pass 6, finding 2: a short book (chapters under 3,000 characters apart) is
+     refused as too tight to be chapters, and a last chapter with long numbered sections must
+     not then become the book's only run. The run refused stays in force against what lies
+     inside it and after it: the book is left as today's import reads it, never further. */
+  describe('in a short book', () => {
+    const shortChapter = (n: number, secs = '') => chapter(n, 38, secs);
+    const countOf = (text: string, v: number) => parseText(text, { format: 'plaintext', extractorVersion: v }).chapters.length;
+
+    it.each([
+      [3, 4],
+      [3, 5],
+      [4, 7],
+    ])('leaves %i short chapters alone when the last has %i long sections', (count, secs) => {
+      const text = Array.from({ length: count }, (_, i) =>
+        i < count - 1 ? shortChapter(i + 1) : chapter(i + 1, 6, sections(secs, () => 65, 'Sec')),
+      ).join('\n\n');
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it('leaves short chapters alone when a middle chapter has long sections', () => {
+      const text = Array.from({ length: 6 }, (_, i) =>
+        i === 2 ? chapter(i + 1, 6, sections(9, (k) => 50 + ((k * 13) % 40), 'Sec')) : shortChapter(i + 1),
+      ).join('\n\n');
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it('leaves short chapters alone when as many long notes follow them', () => {
+      const text = `${Array.from({ length: 4 }, (_, i) => shortChapter(i + 1)).join('\n\n')}\n\nNotes\n\n${sections(7, () => 90, 'Note')}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    /* a Part divider lifts it: a titled second part right after short chapters is not their sections */
+    it('still reads a part under a Part divider that opens right after short chapters', () => {
+      const first = Array.from({ length: 4 }, (_, i) => chapter(i + 1, i === 3 ? 25 : 38)).join('\n\n');
+      const second = Array.from({ length: 4 }, (_, i) => chapter(i + 1, 100)).join('\n\n');
+      expectRuns(normalizePdfText(`Part One\n\n${first}\n\nPart Two\n\n${second}`), [4]);
+      const bare = `${first}\n\n${second}`;
+      expect(normalizePdfText(bare)).toBe(bare);
+    });
+
+    it('is never further from the truth than today, over 100 seeded books', () => {
+      for (let seed = 1; seed <= 100; seed++) {
+        const next = rng(seed);
+        const n = 3 + Math.floor(next() * 6);
+        const k = 2 + Math.floor(next() * (2 * n + 1));
+        const long = (j: number) => 50 + ((j * 7 + seed) % 70);
+        const text = Array.from({ length: n }, (_, i) =>
+          i < n - 1 ? chapter(i + 1, 30 + Math.floor(next() * 15)) : chapter(i + 1, 3 + Math.floor(next() * 18), sections(k, long, 'Sec')),
+        ).join('\n\n');
+        expect(Math.abs(countOf(normalizePdfText(text), 5) - n)).toBeLessThanOrEqual(Math.abs(countOf(text, 4) - n));
+      }
+    });
+  });
+
+  /* A last chapter's long sections inside a book whose chapters clear the 3,000-character bar
+     are the sections of that chapter, in a book of titled parts too (the shape the round-3
+     "starts right after" clause of isSectionsOf alone settles: without it the second part's
+     chapters and the sections both pass as a part and the count reads 11 for 6). */
+  it('keeps both titled parts when the last chapter of the second has numbered sections', () => {
+    const part = (name: string, last: boolean) =>
+      `${name}\n\n${Array.from({ length: 3 }, (_, i) =>
+        last && i === 2 ? chapter(i + 1, 10, sections(5, () => 80, 'Sec')) : chapter(i + 1, 100),
+      ).join('\n\n')}`;
+    expectRuns(normalizePdfText(`${part('Part One', false)}\n\n${part('Part Two', true)}`), [3, 3]);
+  });
+
+  /* The divider counts only within two lines above the 1: `Part Two` and a subtitle line, but
+     not a subtitle and a third line. */
+  it('reads a Part divider two lines above the 1, and not three', () => {
+    const part = (head: string) => `${head}\n\n${Array.from({ length: 4 }, (_, i) => chapter(i + 1, 100)).join('\n\n')}`;
+    expectRuns(normalizePdfText(`${part('Chapters')}\n\nPart Two\nThe Return\n\n${part('').trimStart()}`), [4, 4]);
+    expectRuns(normalizePdfText(`${part('Chapters')}\n\nPart Two\nThe Return\nA third line\n\n${part('').trimStart()}`), [4]);
+  });
+
+  /* PR #6061 review pass 6, finding 5: an introduction with numbered sections of its own, then
+     the chapters. The sections are the first run and the chapters a restart at 1 with nothing
+     above it, so only the sections are read (Chapter 1 to 3 for the introduction's sections):
+     the wrong labels, though not further from the truth than today's single chapter. */
+  it('reads the numbered sections of an introduction, not the chapters after it', () => {
+    const intro = `Introduction\n\n${para('Pre', 10)}\n\n${sections(3, () => 60, 'IntroSec')}`;
+    const chapters = Array.from({ length: 10 }, (_, i) => chapter(i + 1, 100)).join('\n\n');
+    const text = `${intro}\n\n${chapters}`;
+    const out = normalizePdfText(text);
+    expect(chapterLines(out)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+    const count = (t: string, v: number) => parseText(t, { format: 'plaintext', extractorVersion: v }).chapters.length;
+    expect(Math.abs(count(out, 5) - 11)).toBeLessThanOrEqual(Math.abs(count(text, 4) - 11));
+  });
+
   /* PR #6061 review pass 5, round 4: an essay or a recipe book of numbered points, each a page
-     or so long, has no chapters at all (today's import: 1). Points that stay under two pages
-     read as list items, not chapters, whatever their number (seed 16 of the numbered-list
-     family: 10 points, 10 chapters). */
+     or so long, has no chapters at all (today's import: 1). Points that stay under about a page
+     of text (3,000 characters apart) read as list items, not chapters, whatever their number
+     (seed 16 of the numbered-list family: 10 points, 10 chapters). The 3 and 6 are refused by
+     the 3,000-character bar; 10 and 12 are refused as near-constant spacing (UNIFORM_RUN), not
+     by the bar. */
   it.each([3, 6, 10, 12])('leaves %i numbered points of 34 to 40 sentences alone', (count) => {
     const points = Array.from({ length: count }, (_, k) => `${k + 1}\n${para(`Point${k}`, 34 + ((k * 5) % 7))}`);
     const text = `${para('Preface', 20)}\n\n${points.join('\n\n')}`;
