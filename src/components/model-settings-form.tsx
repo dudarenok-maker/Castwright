@@ -634,7 +634,7 @@ function ModelsCardBody() {
       {readiness && <AnalyzerReadinessBadge diagnosis={readiness.blockers.analyzer} />}
       <div>
         <h3 className="text-sm font-medium text-ink">Local analyzer (Ollama)</h3>
-        <p className="mt-1 mb-3 text-xs text-ink/55">
+        <p className="mt-1 mb-3 text-xs text-ink/60">
           Required when "Analyzer engine" above is set to Local.
         </p>
         <OllamaInstall />
@@ -642,7 +642,7 @@ function ModelsCardBody() {
 
       <div>
         <h3 className="text-sm font-medium text-ink">Analyzer models</h3>
-        <p className="mt-1 mb-3 text-xs text-ink/55">
+        <p className="mt-1 mb-3 text-xs text-ink/60">
           Pulled tags appear in the Analysis-model dropdown above. The configured default is
           highlighted.
         </p>

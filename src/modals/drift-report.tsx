@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IconAlertTri, IconChevD, IconClose, IconRefresh, IconWaveform } from '../lib/icons';
 import { Avatar, Pill } from '../components/primitives';
 import { CHAR_COLORS } from '../lib/colors';
@@ -112,6 +112,7 @@ export function DriftReportModal({
   onScopeChange,
   seriesAvailable,
 }: Props) {
+  const titleId = useId();
   /* When a per-character filter is active, prune each book's groups
      down to that character. Empty books drop out so the section
      header doesn't render an empty card. Memoised separately from
@@ -149,16 +150,21 @@ export function DriftReportModal({
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
-        <div className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col">
+        <div
+          className="bg-white rounded-3xl shadow-float w-full max-w-2xl pointer-events-auto fade-in overflow-hidden max-h-[90vh] flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <span className="w-10 h-10 rounded-full bg-amber-50 grid place-items-center text-amber-700">
               <IconAlertTri className="w-5 h-5" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 Voice drift detector
               </p>
-              <h3 className="text-base font-bold text-ink leading-tight">
+              <h3 id={titleId} className="text-base font-bold text-ink leading-tight">
                 {totalCount} chapter{totalCount === 1 ? '' : 's'} flagged
                 {bookCount > 1 && ` across ${bookCount} books`}
               </h3>
@@ -179,7 +185,7 @@ export function DriftReportModal({
                   data-testid="drift-report-scope-book"
                   aria-pressed={scope !== 'series'}
                   className={`px-3 py-1 rounded-full transition-colors ${
-                    scope !== 'series' ? 'bg-white shadow-sm text-ink' : 'text-ink/55 hover:text-ink'
+                    scope !== 'series' ? 'bg-white shadow-sm text-ink' : 'text-ink/60 hover:text-ink'
                   }`}
                 >
                   This book
@@ -189,7 +195,7 @@ export function DriftReportModal({
                   data-testid="drift-report-scope-series"
                   aria-pressed={scope === 'series'}
                   className={`px-3 py-1 rounded-full transition-colors ${
-                    scope === 'series' ? 'bg-white shadow-sm text-ink' : 'text-ink/55 hover:text-ink'
+                    scope === 'series' ? 'bg-white shadow-sm text-ink' : 'text-ink/60 hover:text-ink'
                   }`}
                 >
                   Series
@@ -233,7 +239,7 @@ export function DriftReportModal({
             ))}
           </div>
 
-          <div className="px-6 py-3 border-t border-ink/10 flex items-center justify-between text-xs text-ink/50">
+          <div className="px-6 py-3 border-t border-ink/10 flex items-center justify-between text-xs text-ink/60">
             <span>Drift detection runs after every regeneration.</span>
             <span>Last check: 30 min ago</span>
           </div>
@@ -321,15 +327,15 @@ function DriftBookSection({
 
   return (
     <section className="space-y-4">
-      <header className="flex items-center gap-3 pb-2 border-b border-ink/10">
-        <span className="text-[10px] uppercase tracking-widest text-ink/45 font-semibold">
+      <div className="flex items-center gap-3 pb-2 border-b border-ink/10">
+        <span className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
           Book
         </span>
         <h4 className="text-sm font-bold text-ink leading-tight flex-1 truncate">
           {view.bookTitle}
         </h4>
-        <span className="text-xs text-ink/50 tabular-nums">{totalChapters} flagged</span>
-      </header>
+        <span className="text-xs text-ink/60 tabular-nums">{totalChapters} flagged</span>
+      </div>
 
       {severityOrder.map((sev) => {
         const items = bySeverity[sev];
@@ -341,7 +347,7 @@ function DriftBookSection({
             <div className="flex items-center gap-3 mb-3">
               <Pill color={severityColor[sev]}>{severityLabel[sev]}</Pill>
               <span className="flex-1 h-px bg-ink/10" />
-              <span className="text-xs text-ink/50 tabular-nums">{items.length}</span>
+              <span className="text-xs text-ink/60 tabular-nums">{items.length}</span>
             </div>
             <div className="space-y-2">
               {visibleItems.map((g) => {
@@ -368,7 +374,7 @@ function DriftBookSection({
         <div
           ref={sentinelRef}
           data-testid={`drift-book-load-more-${view.bookId}`}
-          className="py-3 text-center text-xs text-ink/45"
+          className="py-3 text-center text-xs text-ink/60"
         >
           Loading more…
         </div>
@@ -421,12 +427,12 @@ const DriftGroupCard = memo(function DriftGroupCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-1">
             <h4 className="text-sm font-bold text-ink">{displayName}</h4>
-            <span className="text-xs text-ink/50">·</span>
+            <span aria-hidden="true" className="text-xs text-ink/50">·</span>
             <span className="text-xs font-semibold text-ink tabular-nums">
               {group.chapters.length} chapter{group.chapters.length === 1 ? '' : 's'}
             </span>
             {!single && (
-              <span className="text-[10px] text-ink/45 tabular-nums">
+              <span className="text-[10px] text-ink/60 tabular-nums">
                 {group.severityCounts.severe > 0 && (
                   <span className="mr-1">{group.severityCounts.severe}× severe</span>
                 )}
@@ -540,7 +546,7 @@ const DriftGroupCard = memo(function DriftGroupCard({
                     for (const e of group.events) onDismiss(e.id);
                   }}
                   data-testid={`drift-group-dismiss-all-${group.groupId}`}
-                  className="ml-auto text-xs font-medium text-ink/50 hover:text-ink/80"
+                  className="ml-auto text-xs font-medium text-ink/60 hover:text-ink/80"
                 >
                   Dismiss all
                 </button>
@@ -635,7 +641,7 @@ function ChapterEntryRow({
           for (const id of entry.eventIds) onDismiss(id);
         }}
         data-testid={`drift-dismiss-${eventTestId}`}
-        className="text-[11px] font-medium text-ink/50 hover:text-ink/80"
+        className="text-[11px] font-medium text-ink/60 hover:text-ink/80"
       >
         Dismiss
       </button>
@@ -764,7 +770,7 @@ const ProfileCompareCard = memo(function ProfileCompareCard({
 
   return (
     <div className="rounded-xl border border-ink/10 bg-canvas/50 overflow-hidden text-xs">
-      <div className="grid grid-cols-[6.5rem_1fr_1fr] gap-x-3 py-2 px-3 bg-ink/5 text-[10px] uppercase tracking-wider font-semibold text-ink/55">
+      <div className="grid grid-cols-[6.5rem_1fr_1fr] gap-x-3 py-2 px-3 bg-ink/5 text-[10px] uppercase tracking-wider font-semibold text-ink/60">
         <span></span>
         <span>When rendered</span>
         <span>Now</span>
@@ -803,7 +809,7 @@ const ProfileCompareRow = memo(function ProfileCompareRow({
       data-testid={`drift-compare-row-${row.factor}`}
       data-changed={changed ? 'true' : 'false'}
     >
-      <span className="text-ink/55 font-medium">{row.label}</span>
+      <span className="text-ink/60 font-medium">{row.label}</span>
       {row.kind === 'tone' ? (
         <>
           <ToneBar value={row.before} muted />
@@ -845,7 +851,7 @@ const ToneBar = memo(function ToneBar({
   highlight?: boolean;
 }) {
   if (typeof value !== 'number') {
-    return <span className="text-ink/40">—</span>;
+    return <span className="text-ink/60">—</span>;
   }
   const pct = Math.max(0, Math.min(100, value));
   return (
@@ -860,7 +866,7 @@ const ToneBar = memo(function ToneBar({
       </div>
       <span
         className={`tabular-nums w-7 text-right ${
-          highlight ? 'font-semibold text-ink' : muted ? 'text-ink/55' : 'text-ink/70'
+          highlight ? 'font-semibold text-ink' : muted ? 'text-ink/60' : 'text-ink/70'
         }`}
       >
         {pct}
@@ -894,12 +900,12 @@ const AttributeList = memo(function AttributeList({
     };
   }, [values, diffAgainst]);
   if (values.length === 0 && (!diffAgainst || diffAgainst.length === 0)) {
-    return <span className="text-ink/40">—</span>;
+    return <span className="text-ink/60">—</span>;
   }
   if (!diff) {
     /* Plain "before" rendering — comma-separated. */
     return (
-      <span className={`${muted ? 'text-ink/55' : 'text-ink/70'} truncate`}>
+      <span className={`${muted ? 'text-ink/60' : 'text-ink/70'} truncate`}>
         {values.join(', ')}
       </span>
     );
@@ -922,7 +928,7 @@ const AttributeList = memo(function AttributeList({
         </span>
       ))}
       {diff.removed.map((v) => (
-        <span key={`r-${v}`} className="text-ink/40 line-through">
+        <span key={`r-${v}`} className="text-ink/60 line-through">
           {v}
         </span>
       ))}

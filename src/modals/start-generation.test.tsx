@@ -4,6 +4,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { StartGenerationModal } from './start-generation';
 
+describe('StartGenerationModal — dialog semantics (#5997)', () => {
+  it('is a labelled modal dialog named by its title', () => {
+    render(
+      <StartGenerationModal defaultTier="qwen3-tts-0.6b" onClose={() => {}} onConfirm={() => {}} />,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Choose the voice model' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+});
+
 describe('StartGenerationModal — 1.7B gated on installed weights (#1841)', () => {
   it('disables the 1.7B tier when its weights are not installed', () => {
     render(

@@ -87,6 +87,12 @@ beforeEach(() => {
 });
 
 describe('EditChapterTitleModal — mount + seed', () => {
+  it('is a labelled modal dialog named by the chapter title (#5997)', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: /Awkward Heuristic/ });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('renders the current chapter title in the input', () => {
     renderModal();
     const input = screen.getByTestId('edit-chapter-title-input') as HTMLInputElement;

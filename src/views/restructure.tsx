@@ -389,15 +389,15 @@ export function RestructureView({ bookId }: Props) {
 
   return (
     <div className="max-w-3xl mx-auto py-6">
-      <header className="flex items-center justify-between mb-5">
+      <div data-testid="restructure-header" className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-xl font-semibold text-ink">Restructure chapters</h1>
-          <p className="text-sm text-ink/55 mt-0.5">
+          <p className="text-sm text-ink/60 mt-0.5">
             Merge, split, or reorder chapters. Sentence attribution and voice
             assignments are preserved across structural edits.
           </p>
         </div>
-      </header>
+      </div>
       {errorBanner && (
         <div className="mb-4 rounded-xl border border-magenta/30 bg-magenta/5 px-4 py-3 text-sm text-magenta">
           {errorBanner}

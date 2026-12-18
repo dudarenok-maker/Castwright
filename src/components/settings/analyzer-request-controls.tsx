@@ -154,12 +154,12 @@ export function AnalyzerRequestControls() {
     >
       <div>
         <h2 className="text-base font-semibold text-ink">Analyzer request controls</h2>
-        <p className="mt-1 text-xs text-ink/55">{REASONING_HELP}</p>
+        <p className="mt-1 text-xs text-ink/60">{REASONING_HELP}</p>
       </div>
 
       <div className="space-y-3">
         <span className="block text-sm font-medium text-ink">Ollama reasoning, per model</span>
-        <span className="block text-xs text-ink/55">
+        <span className="block text-xs text-ink/60">
           Sent as &quot;think&quot;. Off is today&apos;s default. Low / Medium / High appear for a model once that model&apos;s own Test accepted them; a model that doesn&apos;t think rejects On and every level.
         </span>
         {ollamaRows.map((row) => (
@@ -215,7 +215,7 @@ export function AnalyzerRequestControls() {
         return (
           <label key={engine} className="block">
             <span className="block text-sm font-medium text-ink">{label} custom parameters</span>
-            <span className="block text-xs text-ink/55 mt-0.5">
+            <span className="block text-xs text-ink/60 mt-0.5">
               {engine === 'ollama'
                 ? 'JSON merged last into every Ollama request, e.g. {"options": {"min_p": 0.05}}. "options" merges key by key; null removes a key. A temperature here sets the first attempt only.'
                 : 'JSON with a "config" object merged key by key into every Gemini request, e.g. {"config": {"topK": 40}}. Only temperature, topP, topK, maxOutputTokens, presencePenalty, frequencyPenalty, seed and safetySettings are accepted. A temperature here sets the first attempt only.'}{' '}

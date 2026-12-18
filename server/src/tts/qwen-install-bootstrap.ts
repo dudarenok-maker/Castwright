@@ -69,6 +69,14 @@ export interface QwenInstallOptions {
   /** Stubbable install-state probe (offline tests). Defaults to the on-disk
       detector against repoRoot. */
   detectFn?: () => QwenInstallState | Promise<QwenInstallState>;
+  /** "Does the live sidecar report the installed package failing to import"
+      (qwenImportOk === false). The on-disk probe cannot see a package that
+      installed but fails to load, so it reads 'ready'; when this says broken,
+      the installer runs anyway so Repair actually repairs (#6044). Defaults to
+      never broken (no live signal). An unanswering sidecar counts as broken,
+      for run() — an explicit install/repair click — and for recheck(), which
+      promotes a job only once the sidecar answers and does not report the import broken. */
+  importBrokenFn?: () => boolean | Promise<boolean>;
   /** Install flags forwarded to install-qwen3.mjs (e.g. ['--cpu']). The full
       install (Base + VoiceDesign) is the default — bespoke voices need the
       VoiceDesign model, so we do NOT pass --skip-design. */
@@ -102,6 +110,7 @@ export class QwenInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: QwenSpawnFn;
   private readonly detectFn: () => QwenInstallState | Promise<QwenInstallState>;
+  private readonly importBrokenFn: () => boolean | Promise<boolean>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -117,6 +126,7 @@ export class QwenInstallBootstrap {
         'QwenInstallBootstrap: real spawn refused under vitest (#3712); inject spawnFn',
       );
     this.detectFn = opts.detectFn ?? (() => detectQwenInstallStateOnDisk(this.repoRoot));
+    this.importBrokenFn = opts.importBrokenFn ?? (() => false);
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
     this.restoreOrtFn = opts.restoreOrtFn ?? (() => this.restoreOrtInSidecarVenv());
@@ -167,9 +177,11 @@ export class QwenInstallBootstrap {
   private async run(job: QwenInstallJob): Promise<void> {
     /* Already installed? short-circuit (idempotent — the install script is
        also idempotent, but skipping the multi-minute spawn is the common
-       upgrade-flow path). */
+       upgrade-flow path) — unless the live sidecar says the package does not
+       import: the disk probe cannot see a package that installed but fails to
+       load, and short-circuiting would report it as repaired (#6044). */
     const before = await this.detectFn();
-    if (before === 'ready' || before === 'loaded') {
+    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -284,7 +296,14 @@ export class QwenInstallBootstrap {
     const job = this.jobs.get(id);
     if (!job) return null;
     const state = await this.detectFn();
-    if ((state === 'ready' || state === 'loaded') && job.status !== 'installed') {
+    /* A ready disk state cannot see a package that fails to load (#6044), so a
+       job is not promoted while the live sidecar reports the import broken or
+       does not answer. */
+    if (
+      (state === 'ready' || state === 'loaded') &&
+      job.status !== 'installed' &&
+      !(await this.importBrokenFn())
+    ) {
       this.transition(job, 'installed', { step: 'Done. Qwen3-TTS installed.' });
     }
     return this.jobs.get(id) ?? null;

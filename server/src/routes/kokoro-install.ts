@@ -17,13 +17,22 @@ import { jobForClient } from '../lan-paths.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KokoroInstallBootstrap } from '../tts/kokoro-install-bootstrap.js';
+import { probeSidecarHealth } from './sidecar-health.js';
 
 export const kokoroInstallRouter = Router();
 
 /* server/src/routes/kokoro-install.ts → repo root is three levels up. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-const defaultBootstrap = new KokoroInstallBootstrap({ repoRoot: REPO_ROOT });
+/* Repair on a "installed but fails to load" card must run the installer even
+   though the weights are on disk (#6044): consult the live import. */
+const defaultBootstrap = new KokoroInstallBootstrap({
+  repoRoot: REPO_ROOT,
+  importBrokenFn: async () => {
+    const h = await probeSidecarHealth();
+    return h.kokoroImportOk === false || h.status !== 'reachable';
+  },
+});
 let bootstrap: KokoroInstallBootstrap = defaultBootstrap;
 
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */

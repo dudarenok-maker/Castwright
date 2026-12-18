@@ -1371,6 +1371,13 @@ describe('MiniPlayer - phone arrangement (#5804)', () => {
     expect(input).toHaveClass('sm:basis-0');
   });
 
+  it('holds the marker form label and placeholder to the /60 faded-text floor on the dark bar (#5997)', () => {
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    fireEvent.click(screen.getByTestId('mini-player-add-marker'));
+    expect(screen.getByTestId('mini-player-marker-input')).toHaveClass('placeholder:text-canvas/60');
+    expect(screen.getByText(/^Marker · CH/)).toHaveClass('text-canvas/60');
+  });
+
   it('gives every popover item (speed, sleep, Cancel timer, volume slider) a 44 px height floor that a mouse drops', () => {
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
     const pin = (el: HTMLElement) => {

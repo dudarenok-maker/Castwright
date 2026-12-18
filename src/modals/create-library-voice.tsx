@@ -108,7 +108,7 @@ export function CreateLibraryVoiceModal({ onClose }: Props) {
         >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3 sticky top-0 bg-white/95 backdrop-blur-md">
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+              <p className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
                 My voices
               </p>
               <h3 className="text-base font-bold text-ink">Create a voice</h3>
@@ -126,7 +126,7 @@ export function CreateLibraryVoiceModal({ onClose }: Props) {
             <div>
               <label
                 htmlFor="create-library-voice-name"
-                className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1"
+                className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60 mb-1"
               >
                 Name
               </label>
@@ -144,7 +144,7 @@ export function CreateLibraryVoiceModal({ onClose }: Props) {
             <div>
               <label
                 htmlFor="create-library-voice-persona"
-                className="block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1"
+                className="block text-[11px] font-semibold uppercase tracking-widest text-ink/60 mb-1"
               >
                 Voice persona
               </label>

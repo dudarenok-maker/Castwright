@@ -112,12 +112,14 @@ export function SetupWizard({ readiness, mode, onRefetch, onFinish, onTryDemoBoo
 
   return (
     <div className="max-w-[960px] mx-auto px-4 sm:px-6 py-10">
-      <header className="mb-8">
+      {/* A <div>, not <header>: /setup renders inside Layout, whose TopBar
+          already owns the page's single banner landmark (#5997). */}
+      <div className="mb-8">
         <MixedHeading regular="Set up" bold="Castwright" level="h1" />
         <p className="mt-3 text-ink/60 max-w-xl">
           A quick check that everything needed to produce an audiobook is in place.
         </p>
-      </header>
+      </div>
 
       {mode === 'guided' ? (
         <GuidedWizard
@@ -210,7 +212,7 @@ function GuidedWizard({
             />
           ))}
         </div>
-        <span className="text-xs font-medium text-ink/55">
+        <span className="text-xs font-medium text-ink/60">
           Step {stepIndex + 1} of {STEPS.length}
         </span>
       </div>
@@ -472,7 +474,7 @@ function SetupSummary({
             />
             <span className="font-semibold text-ink text-sm w-36 shrink-0">{r.label}</span>
             <span className="text-sm text-ink/60 min-w-0 flex-1 truncate">{r.detail}</span>
-            <span className="text-xs font-medium text-ink/40 group-hover:text-magenta group-active:text-magenta shrink-0">
+            <span className="text-xs font-medium text-ink/60 group-hover:text-magenta group-active:text-magenta shrink-0">
               Review &rsaquo;
             </span>
           </button>

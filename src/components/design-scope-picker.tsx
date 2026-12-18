@@ -73,7 +73,7 @@ export function DesignScopePicker({
       >
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-bold text-ink">{title}</span>
-          <span className="block text-xs text-ink/55">{desc}</span>
+          <span className="block text-xs text-ink/60">{desc}</span>
         </span>
         <span className={badgeClass(count > 0)}>{count === 0 ? 'all done' : `${count} ${unit}`}</span>
       </button>
@@ -88,7 +88,7 @@ export function DesignScopePicker({
       className="absolute right-0 top-full mt-2 w-80 bg-white rounded-2xl shadow-float border border-ink/10 overflow-hidden z-50 fade-in"
     >
       <div className="flex items-center justify-between px-4 pt-3 pb-1">
-        <span className="text-[10px] uppercase tracking-widest text-ink/50 font-semibold">
+        <span className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
           What should I design?
         </span>
         <button type="button" onClick={onClose} aria-label="Close" className="text-ink/40 hover:text-ink p-1 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center">
@@ -119,7 +119,7 @@ export function DesignScopePicker({
           <span className={`block text-sm font-bold ${variantReady === 0 ? 'text-ink/40' : 'text-ink'}`}>
             Emotion variants
           </span>
-          <span className={`block text-xs ${variantReady === 0 ? 'text-ink/35' : 'text-ink/55'}`}>
+          <span className={`block text-xs ${variantReady === 0 ? 'text-ink/35' : 'text-ink/60'}`}>
             Tagged emotions missing a variant
           </span>
           {variantTotal > 0 && (
@@ -163,7 +163,7 @@ export function DesignScopePicker({
         count={bothCount}
         unit="tasks"
       />
-      <p className="px-4 py-2.5 text-[11px] text-ink/50 bg-canvas/60 border-t border-ink/8 inline-flex items-center gap-1.5">
+      <p className="px-4 py-2.5 text-[11px] text-ink/60 bg-canvas/60 border-t border-ink/8 inline-flex items-center gap-1.5">
         <IconSparkle className="w-3 h-3" /> One at a time on the GPU · safe to close — the pill
         keeps it going
       </p>

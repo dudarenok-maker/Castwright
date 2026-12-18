@@ -486,7 +486,7 @@ function KnobControl({
           ))}
         </select>
         {engineState?.sourceNote && (
-          <p data-testid="analyzer-engine-source-note" className="mt-1.5 text-xs text-ink/55">
+          <p data-testid="analyzer-engine-source-note" className="mt-1.5 text-xs text-ink/60">
             {engineState.sourceNote}
           </p>
         )}
@@ -721,7 +721,7 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
       </div>
 
       {/* Help text */}
-      <p className="text-xs text-ink/55 mb-2">{descriptor.help}</p>
+      <p className="text-xs text-ink/60 mb-2">{descriptor.help}</p>
 
       {/* Control row */}
       <div className="flex items-center gap-3 flex-wrap">
@@ -742,7 +742,7 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
 
         {/* Env-locked indicator */}
         {locked && (
-          <span className="text-xs text-ink/55 flex items-center gap-1">
+          <span className="text-xs text-ink/60 flex items-center gap-1">
             <span>🔒</span>
             <span>set in .env</span>
           </span>
@@ -751,7 +751,7 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
         {/* Revert button + default value — only when overridden and not locked */}
         {!locked && value.overridden && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-ink/50">
+            <span className="text-xs text-ink/60">
               default: <span className="font-mono">{String(descriptor.default)}</span>
             </span>
             <button

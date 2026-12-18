@@ -227,7 +227,7 @@ export function LoudnessReport({ chapters }: LoudnessReportProps) {
       <div className="flex items-center justify-between mb-3">
         <SectionLabel>Audio loudness report</SectionLabel>
         {!isEmpty && (
-          <span className="text-xs text-ink/50" data-testid="loudness-report-summary">
+          <span className="text-xs text-ink/60" data-testid="loudness-report-summary">
             {onTargetCount} of {measuredCount} chapter
             {measuredCount === 1 ? '' : 's'} within ±2 LU of {formatLufs(target)}
           </span>
@@ -287,7 +287,7 @@ export function LoudnessReport({ chapters }: LoudnessReportProps) {
               >
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-left text-[11px] uppercase tracking-wider text-ink/50">
+                    <tr className="text-left text-[11px] uppercase tracking-wider text-ink/60">
                       <th className="py-2 pr-3 font-semibold">Chapter</th>
                       <th className="py-2 px-3 font-semibold tabular-nums">Measured</th>
                       <th className="py-2 px-3 font-semibold tabular-nums">Drift</th>
@@ -312,7 +312,7 @@ export function LoudnessReport({ chapters }: LoudnessReportProps) {
                           className="border-t border-ink/5"
                         >
                           <td className="py-2 pr-3">
-                            <span className="text-ink/50 tabular-nums mr-2">
+                            <span className="text-ink/60 tabular-nums mr-2">
                               CH {String(chapter.id).padStart(2, '0')}
                             </span>
                             <span className="text-ink">
@@ -329,7 +329,7 @@ export function LoudnessReport({ chapters }: LoudnessReportProps) {
                             <Pill color={copy.pillColor}>{copy.label}</Pill>
                           </td>
                           <td
-                            className="py-2 pl-3 text-right text-ink/50 text-xs"
+                            className="py-2 pl-3 text-right text-ink/60 text-xs"
                             title={lufs?.measuredAt ?? ''}
                           >
                             {lufs?.measuredAt ? formatRelative(lufs.measuredAt) : '—'}
@@ -339,7 +339,7 @@ export function LoudnessReport({ chapters }: LoudnessReportProps) {
                     })}
                   </tbody>
                 </table>
-                <p className="text-[11px] text-ink/50 mt-3 leading-relaxed">
+                <p className="text-[11px] text-ink/60 mt-3 leading-relaxed">
                   Drift is measured against the target integrated loudness using
                   a real EBU R128 measurement of the finished chapter. A chapter
                   shows "No measurement" when it hasn't rendered since this

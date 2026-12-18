@@ -83,7 +83,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
         ) : item.warning ? (
           <span className="block text-[11px] text-amber-700 truncate mt-0.5">{item.warning}</span>
         ) : (
-          <span className="block text-[11px] text-ink/55 truncate mt-0.5">{item.destination}</span>
+          <span className="block text-[11px] text-ink/60 truncate mt-0.5">{item.destination}</span>
         )}
         {item.status === 'in_progress' && (
           <div className="mt-1.5 h-1 rounded-full bg-ink/6 overflow-hidden max-w-[280px] relative">
@@ -97,7 +97,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
         )}
       </span>
       <span className="text-xs tabular-nums text-ink/60">{item.size}</span>
-      <span className="text-xs text-ink/55 inline-flex items-center gap-1.5">
+      <span className="text-xs text-ink/60 inline-flex items-center gap-1.5">
         <IconClock className="w-3 h-3" />
         {item.timestamp}
       </span>

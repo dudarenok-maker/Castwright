@@ -99,7 +99,7 @@ export function VenvBootstrap({
           {job.step ??
             'This downloads ~2 GB of Python packages and can take several minutes.'}
         </p>
-        <p className="text-xs text-ink/40">
+        <p className="text-xs text-ink/60">
           This downloads ~2 GB of Python packages and can take several minutes.
         </p>
       </div>
@@ -160,7 +160,7 @@ export function VenvBootstrap({
       >
         <div>
           <p className="text-sm font-semibold text-ink">Python 3.11 not found</p>
-          <p className="mt-1 text-xs text-ink/55">
+          <p className="mt-1 text-xs text-ink/60">
             The voice engine runtime requires Python 3.11. Install it from{' '}
             <span className="font-medium text-ink">python.org</span>, then run these
             commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
@@ -204,7 +204,7 @@ export function VenvBootstrap({
     >
       <div>
         <p className="text-sm font-semibold text-ink">Voice engine runtime not set up</p>
-        <p className="mt-1 text-xs text-ink/55">
+        <p className="mt-1 text-xs text-ink/60">
           Voice engines need a Python runtime with their dependencies installed.
           This is a one-time setup (~2 GB download).
         </p>

@@ -157,7 +157,7 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
   return (
     <div data-testid="model-pull-status" className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-xs text-ink/55">
+        <p className="text-xs text-ink/60">
           Models currently on disk (via <code className="font-mono">ollama list</code>).
         </p>
         <button
@@ -198,7 +198,7 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
               />
               <div className="flex-1">
                 <p className="text-sm font-mono text-ink">{model}</p>
-                <p className="text-xs text-ink/55">
+                <p className="text-xs text-ink/60">
                   {present ? 'On disk' : 'Not pulled yet'}
                   {isDefault ? ' · configured default' : ''}
                 </p>
@@ -232,13 +232,13 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
               <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden />
               <div className="flex-1">
                 <p className="text-sm font-mono text-ink">{model}</p>
-                <p className="text-xs text-ink/55">
+                <p className="text-xs text-ink/60">
                   On disk · installed{isDefault ? ' · configured default' : ''}
                 </p>
               </div>
               <span
                 data-testid={`model-installed-${model}`}
-                className="px-3 py-1.5 rounded-full border border-ink/10 bg-ink/5 text-xs text-ink/50"
+                className="px-3 py-1.5 rounded-full border border-ink/10 bg-ink/5 text-xs text-ink/60"
               >
                 Installed
               </span>
@@ -273,7 +273,7 @@ function PullProgress({ job }: { job: PullJob }) {
           style={{ width: `${pct ?? 5}%` }}
         />
       </div>
-      <p className="text-[10px] font-mono text-ink/55">
+      <p className="text-[10px] font-mono text-ink/60">
         {job.lastStatusMessage}
         {' · '}
         {pct !== null

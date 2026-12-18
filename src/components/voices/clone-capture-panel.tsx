@@ -24,7 +24,7 @@ const ATTEST_SENTENCE: Record<Relationship, string> = {
 /* #4874 — the app's existing patterns, copied rather than invented.
    Label above field, and the text input: clone-voice-wizard.tsx's Name field.
    The same input classes go on the <select>, as in profile-drawer.tsx. */
-const FIELD_LABEL = 'block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1';
+const FIELD_LABEL = 'block text-[11px] font-semibold uppercase tracking-widest text-ink/60 mb-1';
 const FIELD_INPUT =
   'w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30 min-h-[44px] fine-pointer:min-h-0';
 

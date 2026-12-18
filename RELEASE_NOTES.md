@@ -3,8 +3,11 @@
 **What's new in 1.18.0**
 
 - **Some PDFs whose chapters open with a plain number now split into chapters.** If each chapter starts with just a number on its own line, like 7, and your PDF came through as one or two long chapters, it can now split. A PDF where those numbers sit among page numbers, or don't start at 1, is not changed yet.
+- **Installing Coqui XTTS no longer fails with a missing `six` package.** The installer now adds it, and checks it before it downloads the voice model. (#6044)
+- **Repair on a Coqui XTTS, Kokoro or Qwen3-TTS card that says it's installed but won't load now actually does something.** It used to answer "Already installed." and do nothing. Coqui and Qwen3-TTS now run their installer again; Kokoro re-checks and downloads its voice files, restores the ONNX runtime, then checks the package loads, and tells you plainly if it still doesn't. Either way, the engine is only reported repaired once it loads, and if the speech engine isn't answering when you press Repair, it doesn't assume all is well. (#6044)
 - **Your book's cover now shows up before analysis.** Found online, pulled from your EPUB, or designed for you, and yours to change before you start. A changed cover now reaches your phone too.
 - **The export window's Cancel button no longer turns into "Build download" under your cursor.** While a book is exporting, the main button stays where it is, greyed out and reading "Exporting…", and Cancel sits beside it in a spot the window holds for it from the moment it opens. When the export finishes, Cancel disappears and its spot stays empty, so a late click or a double tap can't land on the wrong button and start or stop an export by accident. On a phone the buttons now sit on their own row under the note, and on a short phone the window scrolls, with the export's progress and the buttons always in view. The Format pills (Captions included) now wrap instead of running off the side of a narrow screen. (#5971)
+- **Secondary text is easier to read.** Hints, labels, counts and other quieter text across the app are now darker, so you don't have to squint at them.
 
 # Castwright 1.17.0
 

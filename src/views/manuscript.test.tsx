@@ -959,6 +959,23 @@ describe('ManuscriptView — guided-tour demonstrations (fe-38)', () => {
     expect(screen.queryByLabelText('Close inspector')).toBeNull();
   });
 
+  /* #5997 — a speaker filter is not a disabled state: the non-matching rows
+     stay clickable, so they must not be faded with `opacity-*` (that compounds
+     below /60 over the article's text-ink/90 and over their own /60 links).
+     The cue is a flat `text-ink/60` instead. */
+  it('s4 filter marks non-matching rows with text-ink/60, never an opacity at or below 60', () => {
+    const { container } = renderAtStep('s4-line');
+    const rows = Array.from(container.querySelectorAll('[data-sentence-id]')).map(
+      (el) => el.closest('.group') as HTMLElement,
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const faded = row.className.split(/\s+/).filter((c) => /^opacity-(\d+)$/.test(c));
+      expect(faded).toEqual([]);
+    }
+    expect(rows.filter((r) => r.classList.contains('text-ink/60'))).toHaveLength(1);
+  });
+
   it('s5 "Chapters & paragraphs" opens the side-drawer on a character line', () => {
     renderAtStep('s5-boundary');
     expect(screen.getAllByLabelText('Close inspector').length).toBeGreaterThan(0);

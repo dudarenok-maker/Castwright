@@ -79,6 +79,9 @@ describe('SeriesMemoryReveal', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Marrow')).toBeInTheDocument();
     expect(screen.getByText(/from Bk 2/)).toBeInTheDocument(); // Sela late joiner
+    /* #5997 - cream/40 on the #1b1714 panel is 3.5:1; essential text holds to /60. */
+    expect(screen.getByText(/from Bk 2/).className).toMatch(/text-cream\/60/);
+    expect(screen.getByText('Marrow').nextElementSibling?.className).toMatch(/text-cream\/60/);
     expect(screen.queryByText(/Kokoro|Qwen/)).toBeNull(); // no engine names
     expect(screen.queryByText(/bf_|am_|af_/)).toBeNull(); // no catalogue slugs (P2-3)
     expect(screen.getByLabelText(/in books 2.3/)).toBeInTheDocument(); // Sela's range-collapsed aria, unique (regex dodges the en-dash U+2013 codepoint trap; P0-5)
