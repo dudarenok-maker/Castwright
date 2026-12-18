@@ -199,34 +199,58 @@ comment of `pdf.ts`; in short:
   strays: up to two other numerals of any value, below or above the next one, are let through
   (a page-top numeral inside a chapter, whatever its value, no longer ends the run). Of two
   numerals that tie as the next member, the one that stands apart from its text (a blank line
-  after it) wins, then the earlier.
+  after it) wins, then the earlier. pdf-parse glues an opener to its first line just as it glues
+  a page-top stray, so on its output neither stands apart and the tie goes to the earlier one:
+  see the first limit below.
   A numeral that could equally be the next section is a member only when a restart at 1 follows
   it, or the chain goes on beyond it and a restart comes later in the text. Where readings differ,
   the chain that leaves the fewest numerals unexplained wins, then the longer one. Chains are
   taken fewest-unexplained first, earliest first; one overlapping an accepted chain is dropped.
-  A chain that opens after another's last opener, within a typical chapter of it, and is shorter
-  or at least twice as tightly spaced, is that chapter's own sections and is dropped. The test
+  A chain that opens after another's last opener, within a typical chapter of it, and is shorter,
+  at least twice as tightly spaced, or starts within half of its own spacing of that opener, is
+  that chapter's own sections and is dropped. The test
   only applies to a chain that opens after the other, and it is applied both ways, so a section
   chain taken first is given up when the opener chain turns out to hold it. A book that restarts
-  at 1 per part therefore gets a chain per part, however many sections its chapters hold. Numbered points or recipe steps shorter than 2,000 characters on average
+  at 1 per part can get a chain per part, but not always (see the parts limit below). Numbered points or recipe steps shorter than 2,000 characters on average
   are not read as chapters; longer ones cannot be told from short chapters and are.
 - **Known limits.** Shapes that still read wrong, by probe (synthetic books and Chromium-printed
   PDFs, not the library):
+  - A stray page-top numeral equal to the next chapter's number, inside the chapter before it,
+    takes that chapter's place on pdf-parse output, where openers and strays are both glued to
+    their next line (the tie-break on a blank line after the numeral cannot tell them apart).
+    The chapter count holds, but the boundary lands on the stray, the real numeral stays in the
+    text as a bare line, and the end of the chapter before moves into the next one. Probe: 12
+    chapters, a page-top `8` in chapter 7: 12 chapters, one boundary on the stray. Not worse
+    than the unrewritten import.
   - A chapter k that has exactly k numbered sections, with section-less chapters after it, is
     read as extra chapters: the sections run on into the openers k+1 ... n, giving n + k chapters
-    (`Chapter 1, 2, 3, 1, 2, 3, 4, ...` for k = 3). Other chapters with sections are fine, and on a
+    for k = 3, 4, 5 (`Chapter 1, 2, 3, 1, 2, 3, 4, ...` for k = 3); for k = 2 it is n + 1. Other chapters with sections are fine, and on a
     mostly section-less generator (20% of chapters with 2 to 4 sections) 191 of 200 books are right.
   - A last chapter whose opening, before its first section, runs longer than a typical chapter has
     its sections rewritten as extra chapters (14 section-less chapters, then a last chapter with a
     100-sentence opening and 4 sections: 19 chapters).
+  - A last chapter with a short opening and as many long numbered sections as the book has
+    chapters (a short book, 3 to 6 chapters) is read whole: the sections start right after the
+    last opener, so they are taken for its sections. The same rule leaves a part of a multi-part
+    book as bare numerals when it starts right after a part whose last chapter is shorter than
+    half a typical one (a 15-sentence last chapter among chapters of 30 to 50 sentences, then 9
+    more chapters: 7 chapters, not 16). That is an under-split, never worse than the unrewritten
+    import; the owner's bar prefers it to the over-split the other way (3, 4 and 5 chapters read
+    as 6, 8 and 10).
   - Parts that cannot be told from one stitched run: a part's openers 1 to n can be read as the
     sections of the previous part's last chapter followed by its own later openers. On a seeded
     generator of 2 to 4 parts with 0 to 3 sections per chapter, equal-size parts come out
     exactly right in about 3 books of 4 (146 of 200), parts of different sizes in about 1 of 4
-    (51 of 200). A part that is missed keeps its numerals as bare lines; the count never drops
-    below the unrewritten import's.
+    (51 of 200), measured before the short-last-chapter rule above. With that rule, every part
+    is rewritten in only about 1 book in 8 (13 of 100) on the unit test's generator (short
+    chapters carrying long sections). A part that is missed keeps its numerals as bare lines;
+    the count never drops below the unrewritten import's.
   - Numbered notes or an appendix after the last chapter are read as one more run of chapters
-    (`Chapter 1, 2, 3` after the real ones) when they are as widely spaced as the chapters.
+    (`Chapter 1, 2, 3` after the real ones) when the last chapter is longer than a typical one and
+    the notes are several and much tighter (12 chapters, the last 300 sentences, then 3 notes of
+    40 to 50 sentences: 15 chapters; the last chapter 100 sentences and notes of 140 to 160
+    sentences: 12). What decides it is the last chapter's length and the number of notes, not
+    their spacing.
 
 The library sweep below was run at head `31f3936299470a9755ec754e55fff7d414df10a1`
 (`6046-library-sweep.mjs`, extractor version 5), before the review-pass-3 fix round (see the
@@ -305,5 +329,32 @@ review-pass-3 round, book by book: only #46, #47 and #56 change from the baselin
 moves further from its EPUB count than at the previous head. #56 is at 92 chapters against the
 EPUB's 198 (it was 102 at `31f3936299470a9755ec754e55fff7d414df10a1`; which numerals dropped out
 between the two has still not been diagnosed). Aggregates, before / after: PDF count equals the
+EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 /
+34, largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
+
+## Review-pass-5 fix round
+
+Pass 5 found that deleting the "right after it" clause (pass 4) brought back an over-split worse
+than the unrewritten import: a short book whose last chapter opens briefly and then holds as many
+long numbered sections as the book has chapters had every section rewritten as a chapter (3, 4
+and 5 chapters read as 6, 8 and 10; 62 of 300 seeded books worse than v4). The clause is back,
+with a direction: a run that opens after another's last opener, within half of its own spacing of
+it, is that chapter's sections. The 300-book seeded family (3 to 15 chapters of 60 to 300
+sentences, the last a 3 to 30 sentence opening plus 2 to n + 1 sections of 40 to 200) is now 300
+of 300 exact and 0 worse than v4; the 200-book `lastSectioned` family is 200 of 200 and 0 worse.
+
+The trade is an under-split: a part of a multi-part book that starts right after a part whose last
+chapter is shorter than half a typical one is left as bare numerals (the 15-sentence case of the
+7 + 9 chapters test now gives 7 chapters, not 16). Every part is rewritten in 13 of 100 books on
+the unit test's generator, 20 of 200 on the `partsSections` family; none is worse than v4.
+The release note, the PR body and the limits above no longer say that every part is rewritten,
+or that a stray of every value is skipped: on pdf-parse output a stray equal to the next
+chapter's number takes that chapter's place (the opener and the stray are both glued to their
+next line, so the blank-line tie-break only discriminates on text that keeps it).
+
+`6046-library-sweep.mjs` was re-run on the same 84 PDFs after this round. The result is identical
+to the review-pass-3 and pass-4 rounds, book by book: only #46, #47 and #56 change from the
+baseline (#46 and #47 are the accepted ones; #56 is at 92 against the EPUB's 198, up from 8), and
+no other book moves from its baseline count. Aggregates, before / after: PDF count equals the
 EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 /
 34, largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
