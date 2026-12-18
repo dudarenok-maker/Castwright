@@ -282,6 +282,12 @@ describe('ProfileDrawer dialog semantics (#5997)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Captain Halloran profile' });
     expect(dialog).not.toHaveAttribute('aria-modal');
   });
+
+  it('is not an <aside> (ARIA in HTML does not allow role="dialog" on aside; axe aria-allowed-role)', () => {
+    renderDrawer({ ...baseChar });
+    const dialog = screen.getByRole('dialog', { name: 'Captain Halloran profile' });
+    expect(dialog.tagName).not.toBe('ASIDE');
+  });
 });
 
 describe('ProfileDrawer sticky header', () => {
@@ -2026,13 +2032,13 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(await screen.findByRole('dialog', { name: /compare/i })).toBeInTheDocument();
   });
 
-  it('portals the compare modal OUTSIDE the clip-path drawer aside (regression: compare rendered clipped underneath the drawer)', async () => {
-    /* The drawer aside carries `scrollbar-thin`, whose `clip-path: inset(...)`
+  it('portals the compare modal OUTSIDE the clip-path drawer panel (regression: compare rendered clipped underneath the drawer)', async () => {
+    /* The drawer panel carries `scrollbar-thin`, whose `clip-path: inset(...)`
        clips ALL descendants — including `position: fixed` ones. If the
-       full-screen A/B compare overlay renders as a DOM child of the aside it is
+       full-screen A/B compare overlay renders as a DOM child of the panel it is
        clipped to the ~520px drawer column ("rendered underneath the drawer"),
        so it MUST be portaled out to document.body. jsdom can't see clip-path,
-       but it CAN assert the overlay is not nested in the clipped aside. */
+       but it CAN assert the overlay is not nested in the clipped panel. */
     const { store } = renderWithBook({
       ...baseChar,
       ttsEngine: 'qwen',

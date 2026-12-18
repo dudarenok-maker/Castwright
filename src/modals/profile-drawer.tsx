@@ -1208,7 +1208,7 @@ export function ProfileDrawer({
           Status pill no longer lands on this backdrop and dismisses the drawer.
           Clicking the dimmed area below the header still closes it. */}
       <div onClick={onClose} className="fixed inset-x-0 top-16 bottom-0 bg-ink/30 z-40 fade-in" />
-      <aside
+      <div
         role="dialog"
         aria-label={`${character.name} profile`}
         data-tour-id="profile-drawer"
@@ -1556,7 +1556,7 @@ export function ProfileDrawer({
               />
             )}
 
-            {/* Portaled to document.body: the drawer aside carries
+            {/* Portaled to document.body: the drawer panel carries
                 `scrollbar-thin`, whose `clip-path` clips ALL descendants —
                 including `position: fixed` ones — so a nested full-screen A/B
                 compare overlay renders clipped to the ~520px drawer column.
@@ -2357,7 +2357,7 @@ export function ProfileDrawer({
             Save changes
           </PrimaryButton>
         </div>
-      </aside>
+      </div>
       {personaGuardModal}
       {unlinkDialogAlias && onUnlinkAlias && (
         <UnlinkAliasDialog

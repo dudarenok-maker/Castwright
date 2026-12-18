@@ -71,7 +71,7 @@ export function MatchDetailDrawer({
   return (
     <>
       <div onClick={onClose} className="fixed inset-0 bg-ink/30 z-60 fade-in" />
-      <aside
+      <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -212,7 +212,7 @@ export function MatchDetailDrawer({
             Confirm match
           </PrimaryButton>
         </div>
-      </aside>
+      </div>
     </>
   );
 }
