@@ -138,6 +138,30 @@ describe('CoquiInstallBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
+  it('asks importBrokenFn to treat an unreachable sidecar as broken for run() but not recheck()', async () => {
+    const asked: boolean[] = [];
+    let state: CoquiInstallState = 'weights-missing';
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      importBrokenFn: async (unreachableIsBroken) => {
+        asked.push(unreachableIsBroken);
+        return false;
+      },
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    await b.recheck(job.id);
+    expect(asked).toEqual([false]);
+    state = 'ready';
+    const run2 = b.start();
+    await until(() => b.getJob(run2.id)?.status === 'installed');
+    expect(asked).toEqual([false, true]);
+  });
+
   it('errors with the stderr tail when the installer exits non-zero', async () => {
     const b = new CoquiInstallBootstrap({
       repoRoot: '/repo',

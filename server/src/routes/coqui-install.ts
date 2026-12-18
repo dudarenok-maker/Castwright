@@ -33,7 +33,10 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
    though the weights + TTS dir are on disk (#6044): consult the live import. */
 const defaultBootstrap = new CoquiInstallBootstrap({
   repoRoot: REPO_ROOT,
-  importBrokenFn: async () => (await probeSidecarHealth()).coquiImportOk === false,
+  importBrokenFn: async (unreachableIsBroken) => {
+    const h = await probeSidecarHealth();
+    return h.coquiImportOk === false || (unreachableIsBroken && h.status !== 'reachable');
+  },
 });
 let bootstrap: CoquiInstallBootstrap = defaultBootstrap;
 

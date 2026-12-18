@@ -70,8 +70,10 @@ export interface CoquiInstallOptions {
       and the weights exist, so a venv whose pip install landed without a
       dependency (#6044: `six`) reads 'ready'; when this says broken, the
       installer runs anyway so Repair actually repairs. Defaults to never
-      broken (no live signal). */
-  importBrokenFn?: () => boolean | Promise<boolean>;
+      broken (no live signal). `unreachableIsBroken` is true from run() — an
+      explicit install/repair click, where an unanswering sidecar (restarting
+      after a failed Repair) is "not known good" — and false from recheck(). */
+  importBrokenFn?: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
   /** Install flags forwarded to install-coqui.mjs. */
   installArgs?: readonly string[];
   /** Runs `fn` with the sidecar held down. Defaults to the active
@@ -100,7 +102,7 @@ export class CoquiInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: CoquiSpawnFn;
   private readonly detectFn: () => CoquiInstallState | Promise<CoquiInstallState>;
-  private readonly importBrokenFn: () => boolean | Promise<boolean>;
+  private readonly importBrokenFn: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -172,7 +174,7 @@ export class CoquiInstallBootstrap {
        a missing dependency, and short-circuiting would report a broken install
        as repaired (#6044). */
     const before = await this.detectFn();
-    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn())) {
+    if ((before === 'ready' || before === 'loaded') && !(await this.importBrokenFn(true))) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -292,7 +294,7 @@ export class CoquiInstallBootstrap {
     if (
       (state === 'ready' || state === 'loaded') &&
       job.status !== 'installed' &&
-      !(await this.importBrokenFn())
+      !(await this.importBrokenFn(false))
     ) {
       this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
     }

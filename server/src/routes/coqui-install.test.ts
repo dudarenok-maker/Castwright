@@ -18,7 +18,7 @@ import {
   getLastKnownCoquiInstallState,
 } from '../workspace/user-settings.js';
 
-let probeResult: { coquiImportOk?: boolean } = {};
+let probeResult: { status?: 'reachable' | 'unreachable'; coquiImportOk?: boolean } = {};
 vi.mock('./sidecar-health.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./sidecar-health.js')>()),
   probeSidecarHealth: async () => probeResult,
@@ -152,7 +152,19 @@ describe('POST /api/coqui/install/:id/recheck', () => {
    that gets past the "Already installed." short-circuit ends in an error. */
 describe('default bootstrap wiring to probeSidecarHealth (#6044)', () => {
   it('does not short-circuit to "Already installed." when the sidecar reports coquiImportOk:false', async () => {
-    probeResult = { coquiImportOk: false };
+    probeResult = { status: 'reachable', coquiImportOk: false };
+    const app = makeApp();
+    const start = await request(app).post('/api/coqui/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('error');
+    expect(done.step).not.toBe('Already installed.');
+  });
+
+  /* Right after a failed Repair the sidecar is still restarting (socket closed
+     while _pin_coqui_import_order runs), so the probe answers unreachable with
+     no coquiImportOk — absent evidence must not read as "import fine". */
+  it('does not short-circuit to "Already installed." when the sidecar is unreachable', async () => {
+    probeResult = { status: 'unreachable' };
     const app = makeApp();
     const start = await request(app).post('/api/coqui/install');
     const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
@@ -161,7 +173,7 @@ describe('default bootstrap wiring to probeSidecarHealth (#6044)', () => {
   });
 
   it('short-circuits to "Already installed." when the sidecar import is fine', async () => {
-    probeResult = { coquiImportOk: true };
+    probeResult = { status: 'reachable', coquiImportOk: true };
     const app = makeApp();
     const start = await request(app).post('/api/coqui/install');
     const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
