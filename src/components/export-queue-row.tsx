@@ -76,7 +76,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
      hence the outer wrapper. */
   return (
     <div className="@container">
-      <div className="grid grid-cols-[44px_1fr] @[784px]:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start @[784px]:items-center gap-x-4 gap-y-1 @[784px]:gap-4 px-5 py-3 @[784px]:py-3.5 text-sm hover:bg-ink/2 transition-colors">
+      <div className="relative grid grid-cols-[44px_1fr] @[784px]:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start @[784px]:items-center gap-x-4 gap-y-1 @[784px]:gap-4 px-5 py-3 @[784px]:py-3.5 text-sm hover:bg-ink/2 transition-colors">
         <span
           className="w-10 h-10 rounded-xl grid place-items-center text-white font-bold text-[10px] tracking-wider"
           style={{ background: formatBadge.color }}
@@ -98,8 +98,10 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
               {item.destination}
             </span>
           )}
+          {/* Stacked, the bar is pinned along the row's bottom edge so a running row is
+              as tall as a done one (#6016 pass 3); from @[784px] it is in flow again. */}
           {item.status === 'in_progress' && (
-            <div className="mt-1.5 h-1 rounded-full bg-ink/6 overflow-hidden max-w-[280px] relative">
+            <div className="absolute inset-x-0 bottom-0 h-1 bg-ink/6 overflow-hidden @[784px]:relative @[784px]:inset-x-auto @[784px]:bottom-auto @[784px]:mt-1.5 @[784px]:rounded-full @[784px]:max-w-[280px]">
               <div
                 className="h-full rounded-full bg-gradient-progress pulse-bar"
                 style={{ width: `${(item.progress || 0) * 100}%` }}

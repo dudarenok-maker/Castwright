@@ -72,6 +72,24 @@ async function failTheJob(page: Page, reason: string) {
   }, reason);
 }
 
+/** Turn the (terminal) done job in the store into a running one with a progress bar. */
+async function runTheJob(page: Page) {
+  await page.evaluate(() => {
+    type Job = Record<string, unknown> & { bookId: string };
+    const w = window as unknown as {
+      __store__: {
+        getState: () => { exports: { byBookId: Record<string, Job[]> } };
+        dispatch: (a: unknown) => void;
+      };
+    };
+    const [job] = Object.values(w.__store__.getState().exports.byBookId).flat();
+    w.__store__.dispatch({
+      type: 'exports/exportUpdated',
+      payload: { ...job, status: 'in_progress', progress: 0.4, downloadUrl: null, completedAt: null },
+    });
+  });
+}
+
 async function box(el: Locator, what: string): Promise<Box> {
   const b = await el.boundingBox();
   expect(b, `${what} has no box (not rendered)`).not.toBeNull();
@@ -232,6 +250,22 @@ test.describe('export modal job row on a landscape phone — 844x390 coarse', ()
     expect(
       body.height,
       `modal scroller is ${body.height}px tall, under ${MIN_SCROLLER}px`,
+    ).toBeGreaterThanOrEqual(MIN_SCROLLER);
+
+    /* The running row is the state the user sees longest, and carries the progress
+       bar: turn the (terminal) job back into a running one and hold it to the same
+       bounds (pass 3: it was 122 px with a 55 px scroller). */
+    await runTheJob(page);
+    await expect(job).toContainText(/Running/);
+    const running = await box(job, 'running job row');
+    expect(running.height, `running row is ${running.height}px tall`).toBeLessThanOrEqual(
+      MAX_STACKED_ROW,
+    );
+    expectInside(await box(footer, 'footer'), await box(modal, 'modal'), 'the footer', 'the modal');
+    const runningBody = await box(scroller, 'modal scroller');
+    expect(
+      runningBody.height,
+      `modal scroller is ${runningBody.height}px tall while running, under ${MIN_SCROLLER}px`,
     ).toBeGreaterThanOrEqual(MIN_SCROLLER);
 
     await failTheJob(page, FAIL_REASON);
