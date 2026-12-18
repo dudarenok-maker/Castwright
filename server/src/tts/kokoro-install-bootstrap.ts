@@ -66,6 +66,15 @@ export interface KokoroInstallOptions {
   /** Stubbable install-state probe (offline tests). Defaults to the on-disk
       detector against repoRoot. Returns true if installed, false otherwise. */
   detectFn?: () => boolean | Promise<boolean>;
+  /** "Does the live sidecar report the installed package failing to import"
+      (kokoroImportOk === false). The on-disk probe only checks the weight
+      files, so an install that landed but fails to load reads installed; when
+      this says broken, the installer runs anyway so Repair actually repairs
+      (#6044). Defaults to never broken (no live signal). `unreachableIsBroken`
+      is true from run() — an explicit install/repair click, where an
+      unanswering sidecar is "not known good" — and from recheck(), which
+      promotes a job only once the sidecar answers and reports the import OK. */
+  importBrokenFn?: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
   /** Install flags forwarded to install-kokoro.mjs. */
   installArgs?: readonly string[];
   /** Runs `fn` with the sidecar held down. Defaults to the active
@@ -94,6 +103,7 @@ export class KokoroInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: KokoroSpawnFn;
   private readonly detectFn: () => boolean | Promise<boolean>;
+  private readonly importBrokenFn: (unreachableIsBroken: boolean) => boolean | Promise<boolean>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -109,6 +119,7 @@ export class KokoroInstallBootstrap {
         'KokoroInstallBootstrap: real spawn refused under vitest (#3712); inject spawnFn',
       );
     this.detectFn = opts.detectFn ?? (() => detectKokoroInstalledOnDisk(this.repoRoot));
+    this.importBrokenFn = opts.importBrokenFn ?? (() => false);
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
     this.restoreOrtFn = opts.restoreOrtFn ?? (() => this.restoreOrtInSidecarVenv());
@@ -160,9 +171,12 @@ export class KokoroInstallBootstrap {
   private async run(job: KokoroInstallJob): Promise<void> {
     /* Already installed? short-circuit (idempotent — the install script is also
        idempotent, but skipping the multi-minute spawn is the common path on a
-       box where Kokoro weights were already pre-fetched). */
+       box where Kokoro weights were already pre-fetched) — unless the live
+       sidecar says the package does not import: the disk probe only checks the
+       weight files, and short-circuiting would report a broken install as
+       repaired (#6044). */
     const before = await this.detectFn();
-    if (before) {
+    if (before && !(await this.importBrokenFn(true))) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -275,7 +289,10 @@ export class KokoroInstallBootstrap {
     const job = this.jobs.get(id);
     if (!job) return null;
     const installed = await this.detectFn();
-    if (installed && job.status !== 'installed') {
+    /* Weight files on disk cannot show the package failing to load (#6044), so
+       a job is not promoted while the live sidecar reports the import broken
+       or does not answer. */
+    if (installed && job.status !== 'installed' && !(await this.importBrokenFn(true))) {
       this.transition(job, 'installed', { step: 'Done. Kokoro installed.' });
     }
     return this.jobs.get(id) ?? null;

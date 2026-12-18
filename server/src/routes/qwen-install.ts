@@ -21,13 +21,22 @@ import {
   type QwenInstallJob,
 } from '../tts/qwen-install-bootstrap.js';
 import { setLastKnownQwenInstallState } from '../workspace/user-settings.js';
+import { probeSidecarHealth } from './sidecar-health.js';
 
 export const qwenInstallRouter = Router();
 
 /* server/src/routes/qwen-install.ts → repo root is three levels up. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-const defaultBootstrap = new QwenInstallBootstrap({ repoRoot: REPO_ROOT });
+/* Repair on a "installed but fails to load" card must run the installer even
+   though the package + weights are on disk (#6044): consult the live import. */
+const defaultBootstrap = new QwenInstallBootstrap({
+  repoRoot: REPO_ROOT,
+  importBrokenFn: async (unreachableIsBroken) => {
+    const h = await probeSidecarHealth();
+    return h.qwenImportOk === false || (unreachableIsBroken && h.status !== 'reachable');
+  },
+});
 let bootstrap: QwenInstallBootstrap = defaultBootstrap;
 
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */

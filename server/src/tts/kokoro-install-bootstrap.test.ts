@@ -102,6 +102,84 @@ describe('KokoroInstallBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
+  it('runs the installer instead of "Already installed." when weights are on disk but importBrokenFn says broken (#6044)', async () => {
+    let spawned = 0;
+    const b = new KokoroInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => true,
+      importBrokenFn: async () => true,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(1);
+    expect(b.getJob(job.id)?.step).not.toBe('Already installed.');
+  });
+
+  it('still short-circuits when the weights are on disk and importBrokenFn says fine (#6044)', async () => {
+    let spawned = 0;
+    const b = new KokoroInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => true,
+      importBrokenFn: async () => false,
+      spawnFn: () => {
+        spawned++;
+        return makeFakeChild(0) as never;
+      },
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(spawned).toBe(0);
+    expect(b.getJob(job.id)?.step).toBe('Already installed.');
+  });
+
+  it('asks importBrokenFn to treat an unreachable sidecar as broken for both run() and recheck() (#6044)', async () => {
+    const asked: boolean[] = [];
+    let installed = false;
+    const b = new KokoroInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => installed,
+      importBrokenFn: async (unreachableIsBroken) => {
+        asked.push(unreachableIsBroken);
+        return false;
+      },
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    installed = true;
+    await b.recheck(job.id);
+    expect(asked).toEqual([true]);
+    const run2 = b.start();
+    await until(() => b.getJob(run2.id)?.status === 'installed');
+    expect(asked).toEqual([true, true]);
+  });
+
+  it('recheck does not promote a job while the sidecar is unreachable, even with the weights on disk (#6044)', async () => {
+    let installed = false;
+    let unreachable = true;
+    const b = new KokoroInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => installed,
+      /* Mirrors the route's probe: unreachable reads as broken only when asked to. */
+      importBrokenFn: async (unreachableIsBroken) => unreachable && unreachableIsBroken,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    installed = true;
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    unreachable = false;
+    expect((await b.recheck(job.id))?.status).toBe('installed');
+  });
+
   it('errors with the stderr tail when the installer exits non-zero', async () => {
     const b = new KokoroInstallBootstrap({
       repoRoot: '/repo',
