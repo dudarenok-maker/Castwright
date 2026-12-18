@@ -1679,4 +1679,59 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
     expect(speech('Le mot «tva» revient souvent dans ce livre.', 'fr')).toEqual([]);
     expect(speech('La palabra «tva» vuelve a menudo en el libro.', 'es')).toEqual([]);
   });
+
+  // #6028 review pass 1: genuine turns the tag-verb test dropped, each speech on `main`.
+  describe('(#6062) a tag the verb test used to miss keeps the quote as speech, speaker anchored', () => {
+    const named = (lang: string, ...people: Array<[string, string]>) =>
+      buildNameIndex(people.map(([id, name]) => ({ id, name })), conventionsFor(lang)!);
+    const anchored = (body: string, index: ReturnType<typeof named>) =>
+      spansOf(parseChapterStructure(body, index))
+        .filter((s) => s.kind === 'speech')
+        .map((s) => [body.slice(s.start, s.end), s.speaker?.characterId]);
+    const fr = named('fr', ['paul', 'Paul'], ['porthos', 'Porthos'], ['aramis', 'Aramis']);
+    const es = named('es', ['pedro', 'Pedro']);
+
+    it('row 1: a clitic before the verb (`lui dit`) does not hide it', () => {
+      expect(anchored('«Viens» lui dit Paul.', fr)).toEqual([['Viens', 'paul']]);
+    });
+    it('row 2: `lui répondit`', () => {
+      expect(anchored('«Bien» lui répondit Paul.', fr)).toEqual([['Bien', 'paul']]);
+    });
+    it('row 3: a reflexive before the verb (`se demanda`)', () => {
+      expect(anchored('«Pourquoi pas» se demanda Paul.', fr)).toEqual([['Pourquoi pas', 'paul']]);
+    });
+    it('row 4: es `le dijo`', () => {
+      expect(anchored('«Vámonos ya» le dijo Pedro.', es)).toEqual([['Vámonos ya', 'pedro']]);
+    });
+    it('row 5: a tag verb 4 words before the run (the owner-decided look-back)', () => {
+      expect(
+        anchored('Paul se tourna vers elle et lui dit à voix basse «Viens» avant de partir.', fr),
+      ).toEqual([['Viens', 'paul']]);
+    });
+    it('row 6: a French inversion after the closer is a tag, whatever the verb', () => {
+      expect(anchored('Paul hésita. «Bien», sourit-il en se levant.', fr).map(([t]) => t)).toEqual(['Bien']);
+      expect(speech('«Bien», sourit-il en se levant.', 'fr')).toEqual(['Bien']);
+      expect(speech('«En l’honneur du vivant», lut-il à voix haute.', 'fr')).toEqual(['En l’honneur du vivant']);
+      expect(speech('«Bien», sourit-t-elle en se levant.', 'fr')).toEqual(['Bien']);
+    });
+    it('row 7: s’écrièrent (the apostrophe splits the word, the stem is `écri`)', () => {
+      expect(
+        anchored('«Et vous avez eu raison», s’écrièrent Porthos et Aramis.', fr).map(([t]) => t),
+      ).toEqual(['Et vous avez eu raison']);
+      expect(speech('«Quel beau jour» s’écria Paul.', 'fr')).toEqual(['Quel beau jour']);
+    });
+    it('row 8: es `pensé` (first person) is a tag verb', () => {
+      expect(speech('«Tiene razón», pensé recordando la escena.', 'es')).toEqual(['Tiene razón']);
+    });
+    it('row 9: ru `», — <verb>` is an author\'s-words construction, a tag', () => {
+      const ruIdx = named('ru', ['anton', 'Антон']);
+      expect(anchored('Антон вздохнул. «Ладно», — улыбнулся Антон.', ruIdx)).toEqual([['Ладно', 'anton']]);
+    });
+    it('the language\'s own speech/beat verb stems join the list (es `sonrió`)', () => {
+      expect(speech('«Gracias» sonrió Pedro a todos.', 'es')).toEqual(['Gracias']);
+    });
+    it('guard: a clitic followed by a non-tag word is still an embedded fragment', () => {
+      expect(speech('Le mot «tva» le premier revient souvent.', 'fr')).toEqual([]);
+    });
+  });
 });
