@@ -353,7 +353,8 @@ function main() {
       step('      https://github.com/dudarenok-maker/Castwright/issues/1967');
     } else {
       step('FAIL: the clone-path verification could not run; check that coqui-tts imported cleanly.');
-      step('      If the error above names a missing module (e.g. six), run the install again; report it on GitHub if it persists.');
+      step('      If the error above names a missing module, re-running will not fix it (six is already installed by now), so another dependency is undeclared;');
+      step('      report it at https://github.com/dudarenok-maker/Castwright/issues');
     }
     process.exit(1);
   }

@@ -185,6 +185,19 @@ describe('COQUI_VERIFY_CODE', () => {
     expect(verifyAt, 'verification step must be invoked').toBeGreaterThan(-1);
     expect(verifyAt, 'must run BEFORE the 1.8 GB prefetch').toBeLessThan(prefetchAt);
   });
+
+  it('does not tell the user to re-run the install for a missing module; it points at the report (#6044)', () => {
+    // A missing module is deterministic: step 1 already installed six, so a
+    // module still missing is a different undeclared dependency and a re-run
+    // repeats the same pip steps and fails the same way.
+    const src = readFileSync(
+      new URL('../../tts-sidecar/scripts/install-coqui.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(src).not.toMatch(/run the install again/i);
+    expect(src).toContain('names a missing module');
+    expect(src).toContain('https://github.com/dudarenok-maker/Castwright/issues');
+  });
 });
 
 /* #4961 review S1 — the versioned-directory layout keeps the venv at
