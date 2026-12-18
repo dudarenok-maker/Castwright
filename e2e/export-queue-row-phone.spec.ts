@@ -180,7 +180,7 @@ for (const vp of PHONES) {
       await failTheJob(page, FAIL_REASON);
       await page
         .getByTestId('export-audiobook-modal')
-        .locator('footer')
+        .getByTestId('export-footer')
         .getByRole('button', { name: 'Close', exact: true })
         .click();
       await expect(page.getByTestId('export-audiobook-modal')).toBeHidden();
@@ -255,7 +255,7 @@ for (const vp of [
       await failTheJob(page, FAIL_REASON);
       await page
         .getByTestId('export-audiobook-modal')
-        .locator('footer')
+        .getByTestId('export-footer')
         .getByRole('button', { name: 'Close', exact: true })
         .click();
       await expect(page.getByTestId('export-audiobook-modal')).toBeHidden();
