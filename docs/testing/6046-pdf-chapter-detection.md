@@ -185,8 +185,16 @@ Only 3 books change at all; 64 books are wrong by the EPUB's count and stay exac
 on its own line after a blank line and before a body line, spaced 12,000 to 35,000 characters
 apart (long sections, not pages). The EPUB has 8 entries, which looks like a part- or
 file-level split, so the new PDF count is plausibly the book's real numbered sections and the
-EPUB a coarse reference; the sweep cannot tell. Deciding between "accept" and "tighten the
-rule for books whose numerals outnumber the EPUB several times over" needs the owner.
+EPUB a coarse reference; the sweep alone cannot tell.
+
+**Resolved (owner decision 2026-12-18): accepted.** The EPUB's text, not its table of contents,
+was checked. #46 and #47 have the same sibling EPUB (one book, two PDFs). Its raw HTML carries
+38 elements whose whole text is a bare numeral: a rising 1 to 37 plus one stray value, spread
+over 9 HTML files, and its parsed text still holds 30 of those numeral lines. So the EPUB text
+has roughly the same numbered sections (about 37) as the new PDF counts (39 and 46), and its 8
+entries are a coarse part/file split. Both books are recorded as "EPUB TOC coarser than its
+text": the new PDF count is right and these two are not regressions. (#47's 46 is above the
+EPUB's 37, so a few of its numerals may be extra splits; not pursued.)
 
 The other class A books are not fixed: their numerals are not preceded by a blank line, or
 sit in runs that start above 1, or are mixed with page numbers, so the guards (correctly)
