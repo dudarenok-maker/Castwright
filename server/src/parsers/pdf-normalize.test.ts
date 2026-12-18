@@ -80,3 +80,37 @@ describe('normalizePdfText (#6046)', () => {
     expect(normalizePdfText(text)).toBe(text);
   });
 });
+
+/* PR #6061 review: a folio drawn first on each page (a header page number) is a lone
+   numeral after the page-boundary blank line, on dense pages that clear the median-gap
+   bar and, with short chapter-end pages, the uniformity bar. Only page geometry tells it
+   from a chapter opener: it recurs on every page. */
+describe('normalizePdfText with page boundaries (#6046)', () => {
+  /* pdf-parse 2 with pageJoiner '' joins pages as `${page}\n\n`. */
+  function paged(pages: string[]): { text: string; pageStarts: number[] } {
+    const pageStarts: number[] = [];
+    let text = '';
+    for (const p of pages) {
+      pageStarts.push(text.length);
+      text += `${p}\n\n`;
+    }
+    return { text, pageStarts };
+  }
+  const longPara = (seed: string, chars: number) => para(seed, Math.ceil(chars / 40)).slice(0, chars);
+
+  it('leaves a header folio on every dense page alone, short chapter-end pages included', () => {
+    const lengths = [2700, 2800, 900, 2600, 2900, 1500, 2700, 2800, 2600, 700, 2750, 2650];
+    const { text, pageStarts } = paged(lengths.map((n, i) => `${i + 1}\n${longPara(`P${i}`, n)}`));
+    expect(normalizePdfText(text, pageStarts)).toBe(text);
+  });
+
+  it('still rewrites openers that sit several pages apart', () => {
+    const pages: string[] = [];
+    for (let ch = 1; ch <= 3; ch++) {
+      pages.push(`${ch}\n${longPara(`A${ch}`, 2700)}`, longPara(`B${ch}`, 2700), longPara(`C${ch}`, 1200));
+    }
+    const { text, pageStarts } = paged(pages);
+    const out = normalizePdfText(text, pageStarts);
+    expect(out.split('\n').filter((l) => /^Chapter \d$/.test(l))).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  });
+});

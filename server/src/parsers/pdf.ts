@@ -66,6 +66,10 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text),
      or whose spacing is near-constant over a long run, looks like running page
      numbers or numbered paragraphs and is left alone;
+   - a run whose numerals sit on consecutive pages (a median step of exactly one
+     page; several openers on one page is no folio) is a running folio drawn first on each page, whatever the page length,
+     and is left alone. This needs the page boundaries, so it applies only when
+     the caller passes them (parsePdf does);
    - a text that already has MIN_RUN "Chapter N" headings is left alone. */
 const MIN_RUN = 3;
 const MIN_BODY = 200;
@@ -73,6 +77,7 @@ const MIN_MEDIAN_GAP = 2000;
 const MIN_FOLLOWING_LINE = 3;
 const UNIFORM_RUN = 8;
 const UNIFORM_CV = 0.15;
+const MAX_FOLIO_PAGE_STEP = 1;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
 const KEYWORD_HEADING_RE = /^\s*chapter\s+\d+/i;
 
@@ -96,7 +101,21 @@ function looksLikePageNumbers(gaps: number[]): boolean {
   return Math.sqrt(variance) / mean < UNIFORM_CV;
 }
 
-export function normalizePdfText(text: string): string {
+/* Index of the page holding a text offset: the last page starting at or before it. */
+function pageOf(pageStarts: number[], offset: number): number {
+  let lo = 0;
+  let hi = pageStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pageStarts[mid] <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/* pageStarts: the text offset where each page begins (pdf-parse 2 joins pages as
+   `${page}\n\n`, so a page's start is the sum of the earlier pages' lengths + 2). */
+export function normalizePdfText(text: string, pageStarts?: number[]): string {
   const lines = text.split('\n');
   if (lines.filter((l) => KEYWORD_HEADING_RE.test(l)).length >= MIN_RUN) return text;
 
@@ -121,6 +140,11 @@ export function normalizePdfText(text: string): string {
     if (chain.length < MIN_RUN) return;
     const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
     if (looksLikePageNumbers(gaps)) return;
+    if (pageStarts && pageStarts.length > 0) {
+      const pages = chain.map((c) => pageOf(pageStarts, c.offset));
+      const step = median(pages.slice(1).map((p, k) => p - pages[k]));
+      if (step >= 1 && step <= MAX_FOLIO_PAGE_STEP) return;
+    }
     for (const c of chain) rewrite.set(c.index, c.value);
   };
   let chain: NumeralLine[] = [];
@@ -151,13 +175,22 @@ export async function parsePdf(
      to its worker) — so the caller's `buffer` is never detached. */
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
   let text: string;
+  let pageStarts: number[];
   let info: unknown;
   let outline: unknown;
   try {
     /* pageJoiner:'' suppresses pdf-parse 2's default '-- N of M --' per-page
        marker, which would otherwise be appended to every page and pollute
        chapter detection (pdf-parse 1 used bare form-feed page breaks). */
-    text = (await parser.getText({ pageJoiner: '' })).text;
+    const textResult = await parser.getText({ pageJoiner: '' });
+    text = textResult.text;
+    /* pdf-parse 2 appends `${page.text}\n\n` per page, so offsets follow from the lengths. */
+    pageStarts = [];
+    let at = 0;
+    for (const p of textResult.pages) {
+      pageStarts.push(at);
+      at += p.text.length + 2;
+    }
     /* getInfo().info is the raw PDF Info dictionary — the same Title/Author
        keys pdf-parse 1 returned as `info`. .outline is the bookmark tree. */
     const infoResult = await parser.getInfo();
@@ -168,7 +201,7 @@ export async function parsePdf(
   }
   /* Extractor version 5 (#6046): bare-numeral openers become "Chapter N". Books
      pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
-  if (opts.extractorVersion >= 5) text = normalizePdfText(text);
+  if (opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
   const parsed = parseText(text, {
     fileName: opts.fileName,
     format: 'plaintext',

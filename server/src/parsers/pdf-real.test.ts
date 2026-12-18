@@ -67,3 +67,18 @@ describe('real pdf-parse 2 - bare-numeral chapter headings (#6046)', () => {
     for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
   });
 });
+
+/* #6046 (PR #6061 review): a folio drawn FIRST on each page (a header page number)
+   reaches pdf-parse 2 as a lone numeral after the page-boundary blank line, so it is a
+   bare-numeral candidate on every page. The roman-headed book below splits correctly
+   at v4; v5 must not turn its 22 pages into 22 "chapters". Regenerate the fixture with
+   docs/testing/6046-make-folio-fixture.mjs. */
+describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046)', () => {
+  it('keeps the v4 chapter split instead of one chapter per page', async () => {
+    const pdf = readFileSync(join(here, '__fixtures__', 'folio-header-roman.pdf'));
+    const v4 = await parsePdfAt(pdf, { fileName: 'folio-header-roman.pdf', extractorVersion: 4 });
+    const v5 = await parsePdf(pdf, { fileName: 'folio-header-roman.pdf' });
+    expect(v4.chapters.length).toBeLessThan(10);
+    expect(v5.chapters.map((c) => c.title)).toEqual(v4.chapters.map((c) => c.title));
+  });
+});

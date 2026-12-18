@@ -26,7 +26,8 @@ const setPdf = (r: { text: string; info: unknown; outline?: unknown }) => {
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
     async getText() {
-      return { text: pdfResult.text };
+      /* The mocked text is one page (the real v2 returns a `pages` array beside `text`). */
+      return { text: pdfResult.text, pages: [{ num: 1, text: pdfResult.text }] };
     }
     async getInfo() {
       return { info: pdfResult.info, outline: pdfResult.outline };
