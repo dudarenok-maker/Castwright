@@ -98,10 +98,11 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
               {item.destination}
             </span>
           )}
-          {/* Stacked, the bar is pinned along the row's bottom edge so a running row is
-              as tall as a done one (#6016 pass 3); from @[784px] it is in flow again. */}
+          {/* Stacked, the bar is pinned in the row's bottom padding, inset clear of the card's
+              rounded corners (40px modal, 56px rail), so a running row is as tall as a done
+              one (#6016 passes 3-4); from @[784px] it is in flow again. */}
           {item.status === 'in_progress' && (
-            <div className="absolute inset-x-0 bottom-0 h-1 bg-ink/6 overflow-hidden @[784px]:relative @[784px]:inset-x-auto @[784px]:bottom-auto @[784px]:mt-1.5 @[784px]:rounded-full @[784px]:max-w-[280px]">
+            <div className="absolute inset-x-8 bottom-1.5 h-1 rounded-full bg-ink/6 overflow-hidden @[784px]:relative @[784px]:inset-x-auto @[784px]:bottom-auto @[784px]:mt-1.5 @[784px]:max-w-[280px]">
               <div
                 className="h-full rounded-full bg-gradient-progress pulse-bar"
                 style={{ width: `${(item.progress || 0) * 100}%` }}
