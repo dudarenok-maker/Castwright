@@ -313,11 +313,14 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   const spans: Span[] = [];
   /* Whether the run `after`, which opens past the last opener of `of`, is that run's own
      sections: it starts within a typical chapter of it and is shorter, much tighter or
-     right after it. Only a run that opens after the other can be its sections. */
+     starts right after it (within half of its own spacing). Only a run that opens after the
+     other can be its sections, so a run lying before an accepted one is never dropped. */
   const isSectionsOf = (after: Span, of: Span): boolean =>
     after.start > of.end &&
     after.start <= of.reach &&
-    (after.length < of.length || after.median * OPENER_SPACING <= of.median);
+    (after.length < of.length ||
+      after.median * OPENER_SPACING <= of.median ||
+      after.start - of.end < after.median / OPENER_SPACING);
   for (const chain of chains) {
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
