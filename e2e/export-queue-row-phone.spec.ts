@@ -22,8 +22,7 @@ import { waitForListenViewReady } from './helpers';
  * rail. Viewports follow e2e/exports-cancel-position.spec.ts.
  *
  * A failed job: mock mode has no path that fails an export, so once the mock
- * job is done (terminal, so the poller no longer touches it) the spec turns
- * that job into a failed one through `window.__store__`, the same job record
+ * job is done the spec turns that job into a failed one through `window.__store__`, the same job record
  * the server would report. No mock change is needed.
  */
 const PHONES: Array<{ name: string; width: number; height: number; touch?: boolean }> = [
@@ -72,7 +71,9 @@ async function failTheJob(page: Page, reason: string) {
   }, reason);
 }
 
-/** Turn the (terminal) done job in the store into a running one with a progress bar. */
+/** Turn the done job in the store into a running one with a progress bar. The state
+ *  lasts ONE poll interval (~900 ms): the dispatch restarts the poller and the mock
+ *  writes the job back to done. Re-assert "Running" after measuring. */
 async function runTheJob(page: Page) {
   await page.evaluate(() => {
     type Job = Record<string, unknown> & { bookId: string };
@@ -85,7 +86,13 @@ async function runTheJob(page: Page) {
     const [job] = Object.values(w.__store__.getState().exports.byBookId).flat();
     w.__store__.dispatch({
       type: 'exports/exportUpdated',
-      payload: { ...job, status: 'in_progress', progress: 0.4, downloadUrl: null, completedAt: null },
+      payload: {
+        ...job,
+        status: 'in_progress',
+        progress: 0.4,
+        downloadUrl: null,
+        completedAt: null,
+      },
     });
   });
 }
@@ -263,6 +270,8 @@ test.describe('export modal job row on a landscape phone — 844x390 coarse', ()
     );
     expectInside(await box(footer, 'footer'), await box(modal, 'modal'), 'the footer', 'the modal');
     const runningBody = await box(scroller, 'modal scroller');
+    // The running state lasts one poll interval: prove it was still running when measured.
+    await expect(job).toContainText(/Running/);
     expect(
       runningBody.height,
       `modal scroller is ${runningBody.height}px tall while running, under ${MIN_SCROLLER}px`,
@@ -277,6 +286,83 @@ test.describe('export modal job row on a landscape phone — 844x390 coarse', ()
     expectInside(await box(footer, 'footer'), await box(modal, 'modal'), 'the footer', 'the modal');
   });
 });
+
+/* #6016 pass 4: the stacked progress bar is pinned in the row's bottom padding and
+   must stay clear of the card's rounded corners (40 px modal, 56 px rail), or the
+   first and last tenth of an export draw no fill. Dispatch and measure in ONE
+   evaluate (the running state lasts a single poll interval): hit-test the fill's
+   first and last pixel with elementFromPoint. */
+async function fillEndsHit(page: Page, scope: string, progress: number) {
+  return page.evaluate(
+    async ({ scope, progress }) => {
+      type Job = Record<string, unknown>;
+      const w = window as unknown as {
+        __store__: {
+          getState: () => { exports: { byBookId: Record<string, Job[]> } };
+          dispatch: (a: unknown) => void;
+        };
+      };
+      const [job] = Object.values(w.__store__.getState().exports.byBookId).flat();
+      w.__store__.dispatch({
+        type: 'exports/exportUpdated',
+        payload: { ...job, status: 'in_progress', progress, downloadUrl: null, completedAt: null },
+      });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))));
+      const root = document.querySelector(`[data-testid="${scope}"]`)!;
+      const fills = root.querySelectorAll('.pulse-bar');
+      const fill = fills[fills.length - 1] as HTMLElement | undefined;
+      if (!fill) return { error: 'no progress fill rendered', running: false };
+      const r = fill.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      const hit = (x: number) => {
+        const el = document.elementFromPoint(x, y);
+        return !!el && fill.contains(el);
+      };
+      return {
+        running: /Running/.test(root.textContent ?? ''),
+        width: r.width,
+        first: hit(r.left + 0.5),
+        last: hit(r.right - 0.5),
+      };
+    },
+    { scope, progress },
+  );
+}
+
+for (const progress of [0.02, 0.98]) {
+  test.describe(`export queue progress fill at ${progress} — 360x640 coarse`, () => {
+    test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
+
+    test('modal: the fill is visible at both ends', async ({ page }) => {
+      await openGenericModal(page);
+      await runExportToDone(page);
+      const m = await fillEndsHit(page, 'export-active-job', progress);
+      expect(m, `fill measured: ${JSON.stringify(m)}`).toMatchObject({
+        running: true,
+        first: true,
+        last: true,
+      });
+    });
+
+    test('listen rail: the last row shows the fill at both ends', async ({ page }) => {
+      await openGenericModal(page);
+      await runExportToDone(page);
+      await page
+        .getByTestId('export-audiobook-modal')
+        .getByTestId('export-footer')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await expect(page.getByTestId('export-audiobook-modal')).toBeHidden();
+      await page.getByTestId('export-queue-rail').scrollIntoViewIfNeeded();
+      const m = await fillEndsHit(page, 'export-queue-rail', progress);
+      expect(m, `fill measured: ${JSON.stringify(m)}`).toMatchObject({
+        running: true,
+        first: true,
+        last: true,
+      });
+    });
+  });
+}
 
 /* Wider than a phone, narrower than the row's own container threshold: the
    modal's job card is never wider than 624px, so the row must stack there at
@@ -343,9 +429,10 @@ for (const vp of [
          narrowing the rail fails here); at 640 and 700 it stays stacked. */
       const rowBox = await box(row, 'rail row');
       if (vp.width >= 1280) {
-        expect(rowBox.width, `rail row is ${rowBox.width}px wide at ${label}`).toBeGreaterThanOrEqual(
-          784,
-        );
+        expect(
+          rowBox.width,
+          `rail row is ${rowBox.width}px wide at ${label}`,
+        ).toBeGreaterThanOrEqual(784);
         expect(
           rowBox.height,
           `rail row is ${rowBox.height}px tall at ${label}, so it did not use the one-line grid`,
