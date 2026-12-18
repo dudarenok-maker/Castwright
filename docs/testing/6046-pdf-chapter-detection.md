@@ -166,7 +166,7 @@ only at extractor version 5 (`MANUSCRIPT_EXTRACTOR_VERSION` 4 -> 5; books pinned
 byte-identically). A candidate is a lone-numeral line with a blank line before it and, if a
 line follows, one of at least 3 characters. It rewrites an ascending run of candidates to
 `Chapter N` when: the run starts at 1 (one run per restart), has at least 3 lines, at least
-200 characters between neighbours, a median spacing of at least 2,000 characters, and (for
+200 characters between neighbours, a median spacing of at least 3,000 characters (2,000 until fix round 4), and (for
 runs of 8 or more) spacing that is not near-constant, unless the run holds numbered sections of
 its own. A text that already has 3 keyword-and-number chapter headings (`CHAPTER I.`, `Chapter
 One`, `Chapter 3: Title`; the test `parseText` itself splits on, exported from `text.ts` as
@@ -211,7 +211,7 @@ comment of `pdf.ts`; in short:
   that chapter's own sections and is dropped. The test
   only applies to a chain that opens after the other, and it is applied both ways, so a section
   chain taken first is given up when the opener chain turns out to hold it. A book that restarts
-  at 1 per part can get a chain per part, but not always (see the parts limit below). Numbered points or recipe steps shorter than 2,000 characters on average
+  at 1 per part can get a chain per part, but not always (see the parts limit below). Numbered points or recipe steps shorter than 3,000 characters on average
   are not read as chapters; longer ones cannot be told from short chapters and are.
 - **Known limits.** Shapes that still read wrong, by probe (synthetic books and Chromium-printed
   PDFs, not the library):
@@ -238,19 +238,23 @@ comment of `pdf.ts`; in short:
     import; the owner's bar prefers it to the over-split the other way (3, 4 and 5 chapters read
     as 6, 8 and 10).
   - Parts that cannot be told from one stitched run: a part's openers 1 to n can be read as the
-    sections of the previous part's last chapter followed by its own later openers. On a seeded
-    generator of 2 to 4 parts with 0 to 3 sections per chapter, equal-size parts come out
-    exactly right in about 3 books of 4 (146 of 200), parts of different sizes in about 1 of 4
-    (51 of 200), measured before the short-last-chapter rule above. With that rule, every part
-    is rewritten in only about 1 book in 8 (13 of 100) on the unit test's generator (short
-    chapters carrying long sections). A part that is missed keeps its numerals as bare lines;
-    the count never drops below the unrewritten import's.
-  - Numbered notes or an appendix after the last chapter are read as one more run of chapters
-    (`Chapter 1, 2, 3` after the real ones) when the last chapter is longer than a typical one and
-    the notes are several and much tighter (12 chapters, the last 300 sentences, then 3 notes of
-    40 to 50 sentences: 15 chapters; the last chapter 100 sentences and notes of 140 to 160
-    sentences: 12). What decides it is the last chapter's length and the number of notes, not
-    their spacing.
+    sections of the previous part's last chapter followed by its own later openers. Since fix
+    round 4 a later run that restarts at 1 is kept only when it has fewer members than the runs
+    kept before it have together, or when a `Part N` / `Book N` / `Volume N` line stands within
+    two lines above its 1. So an untitled second part that is as long as the first, or longer,
+    is left as bare numerals, and a titled one is rewritten (on the seeded generators:
+    untitled `parts` 17 of 200 exact, down from 56; untitled `partsSections` 9, down from 20;
+    the same books with a `Part N` line above each part 56 and 26 of 200, unchanged). A part that
+    is missed keeps its numerals as bare lines; the count never goes above the book's own chapters
+    and never below the unrewritten import's.
+  - Numbered notes or an appendix after the last chapter: a notes run with as many members as
+    the chapters before it (or more) is left as bare numerals, so it cannot double the count; one
+    with fewer members is still read as a run, so a book of n chapters and m < n notes reads as n + m
+    (not worse than the unrewritten import, which finds 1, but not exact). 127 of 200 seeded notes
+    books are exact, 0 worse than the unrewritten import (27 were worse before fix round 4).
+  - A numbered list whose points are 3,000 characters or more apart (about a page and a bit) is
+    read as chapters: a point that long cannot be told from a short chapter. Below that it is left
+    alone (the seeded numbered-list family: 28 of 200 worse before fix round 4, 0 after).
 
 The library sweep below was run at head `31f3936299470a9755ec754e55fff7d414df10a1`
 (`6046-library-sweep.mjs`, extractor version 5), before the review-pass-3 fix round (see the
@@ -358,3 +362,58 @@ baseline (#46 and #47 are the accepted ones; #56 is at 92 against the EPUB's 198
 no other book moves from its baseline count. Aggregates, before / after: PDF count equals the
 EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 /
 34, largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
+
+## Fix round 4 (PR #6061, after review pass 5)
+
+Pass 5 left two seeded families worse than the unrewritten import (v4): numbered notes after the
+last chapter (27 of 200 books) and books made of long numbered points or recipe steps (28 of 200).
+Owner decision 2026-12-19: another fix round, gating where the evidence is ambiguous, with the bar
+that no book imports further from its true chapter count than v4. Two gates, both stated in the
+`pdf.ts` header:
+
+1. **Trailing runs.** Of the runs taken, in text order, a later one is kept only when it has fewer
+   members than the runs kept before it have together, or when a `Part N` / `Book N` / `Volume N`
+   line stands within two lines above its 1. With m notes after n chapters the count is n + m
+   against a truth of n and a v4 of 1, so m >= n is worse than v4; the rule keeps m < n. The divider
+   exemption keeps titled parts. It does not tell untitled parts from notes, so an untitled part as
+   long as the one before is now left as bare numerals (the trade-off below).
+2. **Point sizing.** `MIN_MEDIAN_GAP` goes from 2,000 to 3,000 characters. The numbered-list family
+   draws points of 10 to 40 sentences (at most about 2,700 characters), so a median under 3,000
+   reads as list items. This is a size threshold, not structure: a numbered point of a page or
+   more is still taken for a short chapter. The unit-test fixtures that sat between 2,000 and
+   3,000 characters were enlarged (a first try at 4,000 broke far more of them and book #56 fell
+   from 92 chapters to 48).
+
+Harness: the pass-5 seeded families (`fam.mts`, 200 books each, layout R, with `pageStarts` now
+passed to `folioPaged` so the folio check runs) and `last2.mts` (300 books); before = head
+`c4e1442b`. `partsTitled` and `partsSectionsTitled` are new: the same books as `parts` and
+`partsSections` with a `Part N` / `PART ONE` line above each part.
+
+| Family | Exact before | Exact after | Worse than v4 before | Worse than v4 after |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 200 | 200 | 0 | 0 |
+| stray1 | 185 | 185 | 0 | 0 |
+| stray2 | 169 | 169 | 0 | 0 |
+| parts (untitled) | 56 | 17 | 0 | 0 |
+| partsSections (untitled) | 20 | 9 | 0 | 0 |
+| partsTitled | 56 | 56 | 0 | 0 |
+| partsSectionsTitled | 26 | 26 | 0 | 0 |
+| sections | 194 | 194 | 0 | 0 |
+| lastSectioned | 200 | 200 | 0 | 0 |
+| straySections | 175 | 175 | 0 | 0 |
+| folioPaged (truth 1) | 0 | 0 | 0 | 0 |
+| numberedList (truth 1) | 0 | 0 | 28 | **0** |
+| notes | 99 | 127 | 27 | **0** |
+| last2 (300 books) | 300 | 300 | 0 | 0 |
+
+The cost, stated plainly: an untitled multi-part book now gets its first part only, where it used to
+get every part in about 1 book of 4 (parts) or 1 of 10 (partsSections). Nothing is worse than v4. The
+cheap signal that raises it again is a part title above each part, which the new gate reads; no signal
+we have tells an untitled part from numbered notes, so no gate that stops the notes keeps the part.
+
+Library re-run (`6046-library-sweep.mjs`, same 84 PDFs, saved as `after-fixround4`): identical to
+fix rounds 3 to 5, book by book. Only #46, #47 and #56 change from the baseline (#46 and #47 are the
+accepted ones; #56 at 92 against the EPUB's 198, up from 8); no other book moves. No book is further
+from its EPUB's count than at v4 except the accepted #46 and #47. Aggregates, before / after: PDF count
+equals the EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half
+36 / 34, largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
