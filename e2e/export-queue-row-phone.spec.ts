@@ -304,14 +304,20 @@ for (const vp of [
       const where = `the Listen rail at ${label}`;
       await expectRowFits(row, where);
       await expectTitleAndReasonReadable(row, where, FAIL_REASON);
-      /* The row keys its layout to its own width: once the rail is wide enough for
-         the six-column grid it is one line, otherwise it stays stacked. */
+      /* The row keys its layout to its own width: at 1280 the rail is wide enough
+         for the six-column grid, so it must be one line (asserted, not skipped, so
+         narrowing the rail fails here); at 640 and 700 it stays stacked. */
       const rowBox = await box(row, 'rail row');
-      if (rowBox.width >= 784) {
+      if (vp.width >= 1280) {
+        expect(rowBox.width, `rail row is ${rowBox.width}px wide at ${label}`).toBeGreaterThanOrEqual(
+          784,
+        );
         expect(
           rowBox.height,
           `rail row is ${rowBox.height}px tall at ${label}, so it did not use the one-line grid`,
         ).toBeLessThan(80);
+      } else {
+        expect(rowBox.width, `rail row is ${rowBox.width}px wide at ${label}`).toBeLessThan(784);
       }
       await expectRowParts(row, await box(rail, 'export queue rail'), where, label, {
         status: 'Failed',
