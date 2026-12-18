@@ -32,10 +32,10 @@ test.describe('cast view → profile drawer → rename + promote alias', () => {
     await expect(card).toBeVisible({ timeout: 10_000 });
     await card.click();
 
-    /* Scope assertions to the drawer (an <aside>, role=complementary) — the
+    /* Scope assertions to the drawer (an <aside role="dialog">) — the
        cast card behind it carries the same name heading once the rename
        propagates through redux. */
-    const drawer = page.getByRole('complementary');
+    const drawer = page.getByRole('dialog', { name: / profile$/ });
 
     /* Header rename: the affordance sits next to the name in the sticky
        header. Clicking reveals the inline input seeded with the current
@@ -64,7 +64,7 @@ test.describe('cast view → profile drawer → rename + promote alias', () => {
     await expect(card).toBeVisible({ timeout: 10_000 });
     await card.click();
 
-    const drawer = page.getByRole('complementary');
+    const drawer = page.getByRole('dialog', { name: / profile$/ });
 
     /* Seed an alias to promote. */
     await expect(drawer.getByText('Also known as')).toBeVisible({ timeout: 10_000 });
