@@ -185,7 +185,7 @@ All of these only ever turn a would-be reclassification back into speech (the re
 - **C. Clitic skip (#6062).** Clitic and reflexive pronouns after the closer are skipped before addition A's first-word test: fr `me te se lui leur nous vous le la les`, `m' t' s' l'`; es `me te se le les lo la los las nos os` (`«…» lui dit Paul`, `«…» se demanda Paul`, `«…» le dijo Pedro`).
 - **D. fr inversion (#6062).** Any fr `<verb>(-t)-il/-elle/-ils/-elles/-on` straight after the closer is a tag, whatever the verb.
 - **E. ru `», —` (#6062).** For `ru`, a comma, a dash and then a word straight after the closer is the author's-words tag construction, so the run stays speech.
-- **F. Conventions' stems joined (#6062).** The stem list of a language is the list below plus that language's `speechVerbStems` and `beatVerbStems` (`lang/<lang>.ts`, normalised the same way as the words).
+- **F. Beat-verb entries in the stem list (#6062).** The conventions' `speechVerbStems` and `beatVerbStems` (`lang/<lang>.ts`) are NOT joined to the list: they are written for a substring test, not for a word start, so a join re-adds `cont` (`contra`), `rí` (`río`), `cri` (`crime`), `rit`, `пожа` (`пожар`, `пожалуй`) and `отрез` (`отрезок`), and a fragment beside one of those becomes speech again. The list below already covers the speech verbs word-shaped; addition F is only the beat verbs it lacked, written as word-shaped entries at the end of each language's list: es `asintió sonrió suspiró frunció encogió rió$`, fr `hocha sourit soupira fronça haussa rit$`, ru `кивн улыбн вздохн нахмур помолча покача` and the whole words `пожал$ пожала$ пожали$`.
 - **G. `[n]` footnote skip (#6062).** A bracketed numeric footnote marker (`[8]`, `[12]`; digits only) straight after the closer is skipped before addition A's first-word test, so `"…"[8] comenzó a gritar Plutón` keeps its tag verb as the first word.
 
 Pseudo-code of the shipped rule, with the calibrated `tagAdj` extended by B and the additions applied in the order the code applies them (all after conditions 1, 3, 5, 6 and 7, which are cheap exits):
@@ -204,24 +204,27 @@ reclassify(run) =
   && !(colon2 && (dashRight || units > 2))
 ```
 
-Both `speechVerbStems` and `beatVerbStems` are in the stem list the code tests (F), which is the list below plus those two.
+The stem list the code tests is the list below, beat-verb entries (F) included, and nothing else.
 
 ### The tag-verb stems the rule uses (`TAG_STEMS`)
 
-A stem matches the start of a word. A stem ending in `$` must equal the whole word. Words are the sentence side lower-cased, `ё` folded to `е`, split on anything that is not a letter or digit. The `en` and `de` lists in the harness are not used by this rule (it does not apply to those languages) and are not reproduced here. This block is the code's list exactly (`EMBEDDED_QUOTE_TAG_STEMS` in `parser.ts`, before the conventions' stems of addition F are joined); `server/src/analyzer/dialogue-structure/embedded-quote-stems-doc.test.ts` fails if the two differ. Relative to the harness copy the calibration ran on, `s'écri` and `s'exclam` are gone (the tokenizer splits on the apostrophe, so they never matched), `écri` and es `pensé` are added, the fr `rican`, `disoit` stems are added, and the duplicate `ответил` is dropped.
+A stem matches the start of a word. A stem ending in `$` must equal the whole word. Words are the sentence side lower-cased, `ё` folded to `е`, split on anything that is not a letter or digit. The `en` and `de` lists in the harness are not used by this rule (it does not apply to those languages) and are not reproduced here. This block is the code's list exactly (`EMBEDDED_QUOTE_TAG_STEMS` in `parser.ts`, the beat-verb entries of addition F at the end of each list); `server/src/analyzer/dialogue-structure/embedded-quote-stems-doc.test.ts` fails if the two differ. Relative to the harness copy the calibration ran on, `s'écri` and `s'exclam` are gone (the tokenizer splits on the apostrophe, so they never matched), `écri` and es `pensé` are added, the fr `rican`, `disoit` stems are added, and the duplicate `ответил` is dropped.
 
 ```ts
   fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', 'écri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
     'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
-    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit'],
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit',
+    'hocha', 'sourit', 'soupira', 'fronça', 'haussa', 'rit$'],
   es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
     'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensé', 'pensab', 'declar',
-    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
+    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri',
+    'asintió', 'sonrió', 'suspiró', 'frunció', 'encogió', 'rió$'],
   ru: ['сказа', 'говор', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
     'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
     'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
-    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв'],
+    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв',
+    'кивн', 'улыбн', 'вздохн', 'нахмур', 'помолча', 'покача', 'пожал$', 'пожала$', 'пожали$'],
 ```
 
 Cyrillic appears in this document only in the code blocks (the Russian stem list above, the infinitive endings and the `ё` fold) and in two prose mentions of the letter `ё`: it is the rule's own vocabulary, not text from any book.
@@ -305,10 +308,10 @@ The re-run command is under "How to re-run".
 The review of PR #6062 found genuine turns the tag-verb test still dropped: a clitic or reflexive pronoun before the verb (`«Viens» lui dit Paul`, `«Pourquoi pas» se demanda Paul`, es `«Vámonos ya» le dijo Pedro`), a verb on no list (fr `sourit-il`, `lut-il`, es `pensé`, ru `улыбнулся` after `», —`), the dead stems `s'écri` and `s'exclam` (the tokenizer splits on the apostrophe, so no token ever contained one: `s’écrièrent` never matched), and a tag verb more than 3 words before the run. The fixes, all in `isEmbeddedNarrationQuote`:
 
 - clitic and reflexive pronouns after the closer are skipped before the first-word test (fr `me te se lui leur nous vous le la les`, `m' t' s' l'`; es `me te se le les lo la los las nos os`);
-- a bracketed numeric footnote marker straight after the closer is skipped too (`"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón`, `[12]`; numeric brackets only), so the verb behind it is still the first word; re-measured after this change: corpus 61/67 fragments caught, 0/34 speech lost, sitting 35/41 and 0/10, unchanged;
+- a bracketed numeric footnote marker straight after the closer is skipped too (`"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón`, `[12]`; numeric brackets only), so the verb behind it is still the first word; re-measured after this change: corpus 61/67 fragments caught, 0/34 speech lost, sitting 36/41 and 0/10, unchanged;
 - any fr inversion `<verb>(-t)-il/elle/on/ils/elles` straight after the closer is a tag, whatever the verb (`fait`/`font` no longer need a special case);
 - ru `», —` followed by a word is a tag (the author's-words construction);
-- the language's own `speechVerbStems` and `beatVerbStems` are joined to the rule's list;
+- the beat verbs of the language's own `beatVerbStems` (`sourit`, `sonrió`, `кивн` and the rest) are added to the rule's list as word-shaped entries (addition F). Joining the conventions' `speechVerbStems` and `beatVerbStems` whole was tried first and reverted after review: those lists are written for a substring test, and as word-start stems `cont`, `rí`, `cri`, `rit`, `пожа` and `отрез` made a fragment beside `contra`, `río`, `crime`, `пожар` or `отрезок` speech again (`dit` likewise, where the rule's own list deliberately has `dit$`). Against a build with no join at all, the joined build kept 25 more spans as speech on the corpus (22 `es`, 3 `fr`), about 24 of them fragments, and lost the sitting book one fragment; the word-shaped entries keep 0 more spans than the no-join build (measured with the same span diff), so every figure below is the no-join figure;
 - `s'écri` and `s'exclam` are dropped, `écri` and es `pensé` added.
 
 **The owner's decision (2026-12-19), for the left look-back:** widen it from 3 words to the smallest N (4, then 5) that still meets the bars on this corpus: 0 genuine speech lost, and fragment catches no lower than the N=3 figure (61 of 67). Both are measured here with all the fixes above applied.
@@ -318,10 +321,10 @@ The review of PR #6062 found genuine turns the tag-verb test still dropped: a cl
 | look-back N | corpus fragments caught | corpus speech lost | sitting fragments caught | sitting speech lost |
 |--:|--:|--:|--:|--:|
 | the head before #6062 (N=3, no fixes) | 61/67 | 0/34 | 36/41 | 0/10 |
-| 3, all fixes | 61/67 | 0/34 | 35/41 | 0/10 |
-| **4, all fixes (chosen)** | **61/67** | **0/34** | **35/41** | **0/10** |
+| 3, all fixes | 61/67 | 0/34 | 36/41 | 0/10 |
+| **4, all fixes (chosen)** | **61/67** | **0/34** | **36/41** | **0/10** |
 
-N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars hold at N=4 with the same 6 fragments missed as at N=3. The owner's two bars are on the corpus sample; the sitting book is reported for completeness: it falls from 36 to 35 of 41 fragments caught. The one that flipped (not caused by N: it is the same at N=3 with the fixes) is a Russian `поезда, "Ташкент-Москва", пожалуй, одного …`, whose tag window now contains `пожалуй`, which the Russian beat stem `пожа` (`ru.ts`, `beatVerbStems`) starts. The replay above counts that run in chapter 7 (6 of 24 still speech instead of 4) and gets 34 of 41 caught by its own counting; the original bar of 35 sitting fragments was set for the R21 selection, not for this fix.
+N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars hold at N=4 with the same 6 fragments missed as at N=3. The owner's two bars are on the corpus sample; the sitting book is reported for completeness: it stays at 36 of 41 fragments caught, at N=3 and at N=4. An earlier build that joined the conventions' stems whole fell to 35: a Russian `поезда, "Ташкент-Москва", пожалуй, одного …` has `пожалуй` in its tag window, which the Russian beat stem `пожа` (`ru.ts`, `beatVerbStems`) starts as a word start. The curated list has only whole-word `пожал$`/`пожала$`/`пожали$` (`пожал плечами`), which `пожалуй` does not match. (The replay table above was run before this change and has not been re-run.) Against the span diff of a no-join build the shipped list differs by 0 spans in either direction on the corpus.
 
 The new rows are pinned as tests in `server/src/analyzer/dialogue-structure/parser.test.ts` (`#6062`, one per reported input).
 

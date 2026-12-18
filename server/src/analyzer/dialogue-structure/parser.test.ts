@@ -1755,4 +1755,34 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
       expect(speech('Le mot «tva» le premier revient souvent.', 'fr')).toEqual([]);
     });
   });
+
+  // #6062 pass 2: the conventions' stems are substring-shaped (`cont`, `rí`, `cri`,
+  // `dit`, `пожа`), so they must not be matched as word starts next to a fragment.
+  describe('(#6062) word-shaped stems: a look-alike word before a fragment is not a tag verb', () => {
+    it('es `río` is not the beat stem `rí`', () => {
+      expect(speech('Pescaban en el río «Manzanares» cada verano.', 'es')).toEqual([]);
+    });
+    it('es `contra` is not the speech stem `cont`', () => {
+      expect(speech('Luchaba contra el «spleen» cada tarde.', 'es')).toEqual([]);
+    });
+    it('fr `crime` is not the speech stem `cri`', () => {
+      expect(speech('Il fut accusé du crime de «séduction» devant tous.', 'fr')).toEqual([]);
+    });
+    it('fr `dite` is not the whole word `dit`', () => {
+      expect(
+        speech('Le cachalot donne une huile dite «blanc de baleine» très recherchée.', 'fr'),
+      ).toEqual([]);
+    });
+    it('ru `отрезок` is not the speech stem `отрез`', () => {
+      expect(speech('Он взял отрезок «Ласточка» и ушёл.', 'ru')).toEqual([]);
+    });
+    it('ru `пожар` is not the beat stem `пожа`', () => {
+      expect(speech('Был пожар на барже «Ласточка» вчера.', 'ru')).toEqual([]);
+    });
+    it('the beat verbs the conventions list still tag a turn', () => {
+      expect(speech('«Bien», sourit Paul.', 'fr')).toEqual(['Bien']);
+      expect(speech('«Vamos», sonrió Pedro.', 'es')).toEqual(['Vamos']);
+      expect(speech('«Ладно» — кивнул Антон.', 'ru')).toEqual(['Ладно']);
+    });
+  });
 });

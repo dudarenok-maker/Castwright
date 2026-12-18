@@ -718,14 +718,17 @@ export const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
   fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', 'écri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
     'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
-    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit'],
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit',
+    'hocha', 'sourit', 'soupira', 'fronça', 'haussa', 'rit$'],
   es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
     'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensé', 'pensab', 'declar',
-    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
+    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri',
+    'asintió', 'sonrió', 'suspiró', 'frunció', 'encogió', 'rió$'],
   ru: ['сказа', 'говор', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
     'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
     'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
-    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв'],
+    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв',
+    'кивн', 'улыбн', 'вздохн', 'нахмур', 'помолча', 'покача', 'пожал$', 'пожала$', 'пожали$'],
 };
 
 const EMBEDDED_QUOTE_MAX_WORDS = 6;
@@ -740,20 +743,6 @@ const EMBEDDED_QUOTE_LOOKBACK = 4;
 const EMBEDDED_QUOTE_CLITICS: Record<string, RegExp> = {
   fr: /^(?:(?:me|te|se|lui|leur|nous|vous|le|la|les)\s+|[mtsl]['’])/iu,
   es: /^(?:(?:me|te|se|le|les|lo|la|los|las|nos|os)\s+)/iu,
-};
-const embeddedQuoteStemCache = new Map<string, string[]>();
-/* The rule's own list plus the language's `speechVerbStems`/`beatVerbStems`. */
-const embeddedQuoteStems = (conv: LanguageConventions): string[] => {
-  let stems = embeddedQuoteStemCache.get(conv.language);
-  if (!stems) {
-    stems = [
-      ...(EMBEDDED_QUOTE_TAG_STEMS[conv.language] ?? []),
-      ...conv.speechVerbStems.map(embeddedQuoteNorm),
-      ...conv.beatVerbStems.map(embeddedQuoteNorm),
-    ];
-    embeddedQuoteStemCache.set(conv.language, stems);
-  }
-  return stems;
 };
 const EMBEDDED_QUOTE_FINAL_P = /[.!?…。！？]/u;
 const EMBEDDED_QUOTE_LETTER = /[\p{L}\p{N}]/u;
@@ -803,12 +792,13 @@ const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
     #6062 (PR review) widens it again: clitic/reflexive pronouns before
     that verb are skipped (`«…» lui dit Paul`); any fr inversion `<verb>(-t)-il/elle/
     on/ils/elles` after the closer is a tag; ru `», — <word>` is a tag; the stem list
-    is joined by the language's own `speechVerbStems`/`beatVerbStems`; and the
+    gains word-shaped beat-verb entries (the conventions' own stems are substring-shaped
+    and NOT joined: `cont` would match `contra`, `rí` `río`, `пожа` `пожар`); and the
     look-back before the run is 4 words, not 3. */
 function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
   if (!conv.dialogueOpen) return false;
   const lang = conv.language;
-  const stems = embeddedQuoteStems(conv);
+  const stems = EMBEDDED_QUOTE_TAG_STEMS[lang] ?? [];
 
   const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
   const trimmed = interior.trim();
