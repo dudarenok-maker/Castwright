@@ -84,7 +84,21 @@ describe('ExportQueueRow — phone layout (#6016)', () => {
   it('keys every column placement to the container, not the viewport', () => {
     const { container } = render(<ExportQueueRow item={item({ status: 'failed' })} />);
     expect(container.innerHTML).not.toMatch(/\bsm:/);
-    expect(container.querySelectorAll(`[class~="${WIDE}col-start-auto"]`).length).toBe(5);
+    expect(container.querySelectorAll(`[class~="${WIDE}col-start-auto"]`).length).toBe(1);
+  });
+
+  it('stacks to two lines: title and reason, then size, time, status and actions on one wrapping line', () => {
+    const noop = () => {};
+    render(<ExportQueueRow item={item({ status: 'done' })} onDownload={noop} onRemove={noop} />);
+    const meta = screen.getByText('4 KB').parentElement as HTMLElement;
+    for (const c of ['flex', 'flex-wrap', 'col-start-2', `${WIDE}contents`]) {
+      expect(meta.classList.contains(c), c).toBe(true);
+    }
+    expect(meta.contains(screen.getByText('just now'))).toBe(true);
+    expect(meta.contains(screen.getByText('Done'))).toBe(true);
+    expect(meta.contains(screen.getByTitle('Download'))).toBe(true);
+    expect(meta.contains(screen.getByTitle('Remove'))).toBe(true);
+    expect(meta.contains(screen.getByText('book.srt'))).toBe(false);
   });
 
   it('lets a failed row’s error reason wrap while stacked and truncate once the grid applies', () => {

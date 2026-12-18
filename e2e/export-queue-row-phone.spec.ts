@@ -206,6 +206,44 @@ for (const vp of PHONES) {
   });
 }
 
+/* #6016 pass 2 (owner ruling): the stacked row is compact (title and reason, then
+   size, time, status and actions on one wrapping line, about 100-110 px) so on a
+   landscape phone the job row pinned outside the modal's scroller does not eat
+   the body or push the footer past the modal's clipped edge. iPhone 13 landscape
+   is 844x390 with a coarse pointer, the tightest case (44 px touch targets). */
+const MAX_STACKED_ROW = 120;
+const MIN_SCROLLER = 60;
+test.describe('export modal job row on a landscape phone — 844x390 coarse', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+  test('the footer stays inside the modal, the scroller keeps room and the row is compact', async ({
+    page,
+  }) => {
+    await openGenericModal(page);
+    const job = await runExportToDone(page);
+    const modal = page.getByTestId('export-audiobook-modal');
+    const footer = modal.getByTestId('export-footer');
+    const scroller = modal.locator('div.overflow-y-auto.min-h-0').first();
+
+    const row = await box(job, 'job row');
+    expect(row.height, `stacked row is ${row.height}px tall`).toBeLessThanOrEqual(MAX_STACKED_ROW);
+    expectInside(await box(footer, 'footer'), await box(modal, 'modal'), 'the footer', 'the modal');
+    const body = await box(scroller, 'modal scroller');
+    expect(
+      body.height,
+      `modal scroller is ${body.height}px tall, under ${MIN_SCROLLER}px`,
+    ).toBeGreaterThanOrEqual(MIN_SCROLLER);
+
+    await failTheJob(page, FAIL_REASON);
+    await expect(job).toContainText(/Failed/);
+    const failed = await box(job, 'failed job row');
+    expect(failed.height, `failed row is ${failed.height}px tall`).toBeLessThanOrEqual(
+      MAX_STACKED_ROW,
+    );
+    expectInside(await box(footer, 'footer'), await box(modal, 'modal'), 'the footer', 'the modal');
+  });
+});
+
 /* Wider than a phone, narrower than the row's own container threshold: the
    modal's job card is never wider than 624px, so the row must stack there at
    every viewport, and the title and reason must keep real width (#6016 review:

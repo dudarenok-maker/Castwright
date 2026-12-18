@@ -76,7 +76,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
      hence the outer wrapper. */
   return (
     <div className="@container">
-      <div className="grid grid-cols-[44px_1fr] @[784px]:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start @[784px]:items-center gap-x-4 gap-y-1 @[784px]:gap-4 px-5 py-3.5 text-sm hover:bg-ink/2 transition-colors">
+      <div className="grid grid-cols-[44px_1fr] @[784px]:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start @[784px]:items-center gap-x-4 gap-y-1 @[784px]:gap-4 px-5 py-3 @[784px]:py-3.5 text-sm hover:bg-ink/2 transition-colors">
         <span
           className="w-10 h-10 rounded-xl grid place-items-center text-white font-bold text-[10px] tracking-wider"
           style={{ background: formatBadge.color }}
@@ -109,62 +109,66 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
             </div>
           )}
         </span>
-        <span className="text-xs tabular-nums text-ink/60 col-start-2 @[784px]:col-start-auto">
-          {item.size}
-        </span>
-        <span className="text-xs text-ink/60 inline-flex items-center gap-1.5 col-start-2 @[784px]:col-start-auto">
-          <IconClock className="w-3 h-3" />
-          {item.timestamp}
-        </span>
-        <span className="text-xs col-start-2 @[784px]:col-start-auto">{statusUI}</span>
-        <span className="flex flex-wrap items-center justify-start @[784px]:justify-end gap-1 col-start-2 @[784px]:col-start-auto">
-          {item.status === 'done' &&
-            (item.url ? (
-              onCopyLink ? (
+        {/* Stacked, size, time, status and actions share one wrapping line under the
+            title (#6016, owner ruling: about 100-110px a row so the modal body keeps
+            room on a landscape phone); from @[784px] the wrapper dissolves and its
+            four children are grid cells again. */}
+        <span className="col-start-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 @[784px]:contents">
+          <span className="text-xs tabular-nums text-ink/60">{item.size}</span>
+          <span className="text-xs text-ink/60 inline-flex items-center gap-1.5">
+            <IconClock className="w-3 h-3" />
+            {item.timestamp}
+          </span>
+          <span className="text-xs">{statusUI}</span>
+          <span className="flex flex-wrap items-center justify-start @[784px]:justify-end gap-1 ml-auto @[784px]:ml-0">
+            {item.status === 'done' &&
+              (item.url ? (
+                onCopyLink ? (
+                  <button
+                    onClick={() => onCopyLink(item)}
+                    title="Copy link"
+                    className={interactiveClass}
+                  >
+                    <IconCopy className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button disabled title="Copy link — coming soon" className={disabledClass}>
+                    <IconCopy className="w-4 h-4" />
+                  </button>
+                )
+              ) : onDownload ? (
                 <button
-                  onClick={() => onCopyLink(item)}
-                  title="Copy link"
+                  onClick={() => onDownload(item)}
+                  title="Download"
                   className={interactiveClass}
                 >
-                  <IconCopy className="w-4 h-4" />
+                  <IconDownload className="w-4 h-4" />
                 </button>
               ) : (
-                <button disabled title="Copy link — coming soon" className={disabledClass}>
-                  <IconCopy className="w-4 h-4" />
+                <button disabled title="Download — coming soon" className={disabledClass}>
+                  <IconDownload className="w-4 h-4" />
                 </button>
-              )
-            ) : onDownload ? (
-              <button
-                onClick={() => onDownload(item)}
-                title="Download"
-                className={interactiveClass}
-              >
-                <IconDownload className="w-4 h-4" />
+              ))}
+            {item.status === 'failed' &&
+              (onRetry ? (
+                <button onClick={() => onRetry(item)} title="Retry" className={interactiveClass}>
+                  <IconRefresh className="w-4 h-4" />
+                </button>
+              ) : (
+                <button disabled title="Retry — coming soon" className={disabledClass}>
+                  <IconRefresh className="w-4 h-4" />
+                </button>
+              ))}
+            {onRemove ? (
+              <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
+                <IconTrash className="w-4 h-4" />
               </button>
             ) : (
-              <button disabled title="Download — coming soon" className={disabledClass}>
-                <IconDownload className="w-4 h-4" />
+              <button disabled title="Remove — coming soon" className={disabledClass}>
+                <IconTrash className="w-4 h-4" />
               </button>
-            ))}
-          {item.status === 'failed' &&
-            (onRetry ? (
-              <button onClick={() => onRetry(item)} title="Retry" className={interactiveClass}>
-                <IconRefresh className="w-4 h-4" />
-              </button>
-            ) : (
-              <button disabled title="Retry — coming soon" className={disabledClass}>
-                <IconRefresh className="w-4 h-4" />
-              </button>
-            ))}
-          {onRemove ? (
-            <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
-              <IconTrash className="w-4 h-4" />
-            </button>
-          ) : (
-            <button disabled title="Remove — coming soon" className={disabledClass}>
-              <IconTrash className="w-4 h-4" />
-            </button>
-          )}
+            )}
+          </span>
         </span>
       </div>
     </div>
