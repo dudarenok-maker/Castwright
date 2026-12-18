@@ -46,3 +46,17 @@ Every `N. Title` line, lengths and booleans only (rows 1-8 are the contents list
 `parsePdf` on the fixture at the current extractor version returns **1 chapter** (`Chapter 1`, 13,347 characters). The expected count is 8 (or 9 if the intro is kept as its own chapter), so the whole book is merged into one chapter.
 
 `pdf-real.test.ts` carries the case as `it.fails` (marked `// #6063`); the parser fix in #6065 turns it into a plain `it`.
+
+## The fix (#6065, extractor version 6)
+
+`normalizePdfText` in `pdf.ts` gains a titled-run pass (`rewriteTitledRuns`) ahead of the bare-numeral pass. It reads lines of the shape `N. Title` (title starts with a letter, at most 59 characters, no ending `.,;:!?`), chains them ascending by 1 from 1, keeps a chain of at least 3 whose median spacing is at least 200 characters (a contents list or a numbered list in prose has almost none), and rewrites each member to `Chapter N: Title` between blank lines. It runs only at extractor version 6; a book pinned to 5 or below keeps its text. The fixture now splits into 8 chapters plus the intro, and `pdf-real.test.ts` carries the case as a plain `it`.
+
+## Library sweep (aggregates only; 81 PDFs with an EPUB count)
+
+| | exact EPUB count | within +-1 | one chapter over 50% of text |
+|---|---|---|---|
+| before | 14 | 23 | 34 |
+| after | 13 | 22 | 32 |
+
+Two books moved further from their EPUB's count (book #61: 5 -> 32 against 11; book #63: 5 -> 29 against 5). Both carry the target shape (a run of 24 and of 27 `N. Title` lines ascending from 1, about 25,000-30,000 characters apart, one contents list); the EPUB count may be the one that is off. This is reported on #6065 for an owner decision.
+

@@ -56,9 +56,14 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         (an ascending run of at least three) has each rewritten to `Chapter N`
         before chapter detection (`normalizePdfText` in pdf.ts), so the book no
         longer collapses to one or two chapters. Only PDF output changes at 5;
-        books pinned to 1-4 keep their text. */
+        books pinned to 1-4 keep their text.
+   - 6: #6063: a PDF whose chapter openers are `N. Title` lines (an ascending
+        run from 1 of at least three, with no blank lines needed around them)
+        has each rewritten to `Chapter N: Title` on a line of its own; a
+        contents list of the same lines is left alone. Only PDF output changes
+        at 6; books pinned to 1-5 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 5;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 6;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

@@ -88,10 +88,9 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
    Castwright-owned fixture has 8 numbered chapters plus an unnumbered intro; regenerate
    it with docs/testing/6063-make-numbered-fixture.mjs. Expected: one chapter per numbered
    heading (plus the intro if kept), the contents list not counted, every body > 500 chars.
-   it.fails until the parser fix in #6065 lands; that step flips it to a plain it. */
+   Fixed by #6065 (extractor version 6). */
 describe('real pdf-parse 2 - "N. Title" headings with no surrounding blank lines (#6063)', () => {
-  // #6063
-  it.fails('detects one chapter per numbered heading, not counting the contents list', async () => {
+  it('detects one chapter per numbered heading, not counting the contents list', async () => {
     const pdf = readFileSync(join(here, '__fixtures__', 'numbered-heading-run.pdf'));
     const out = await parsePdf(pdf, { fileName: 'numbered-heading-run.pdf' });
     expect(out.chapters.length).toBeGreaterThanOrEqual(8);

@@ -2,6 +2,7 @@
 
 **What's new in 1.18.0**
 
+- **PDF books whose chapters start with a numbered title now split into the right chapters.** If each chapter opens with a line like "7. The Title" and your PDF came through as one or two long chapters, it can now split.
 - **Some PDFs whose chapters open with a plain number now split into chapters.** If each chapter starts with just a number on its own line, like 7, and your PDF came through as one or two long chapters, it can now split. A PDF where those numbers sit among page numbers, or don't start at 1, is not changed yet.
 - **Installing Coqui XTTS no longer fails with a missing `six` package.** The installer now adds it, and checks it before it downloads the voice model. (#6044)
 - **Repair on a Coqui XTTS, Kokoro or Qwen3-TTS card that says it's installed but won't load now actually does something.** It used to answer "Already installed." and do nothing. Coqui and Qwen3-TTS now run their installer again; Kokoro re-checks and downloads its voice files, restores the ONNX runtime, then checks the package loads, and tells you plainly if it still doesn't. Either way, the engine is only reported repaired once it loads, and if the speech engine isn't answering when you press Repair, it doesn't assume all is well. (#6044)

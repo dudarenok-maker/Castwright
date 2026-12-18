@@ -24,6 +24,7 @@ import { PDFParse } from 'pdf-parse';
 import { parseText, parseSeriesFromTitle, isNumberedChapterHeading } from './text.js';
 import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 
 interface OutlineEntry {
   title?: unknown;
@@ -101,6 +102,9 @@ const MAX_GAP_NUMERALS = 64;
 const MAX_STRAY_NUMERALS = 2;
 const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
+/* `N. Title` (#6063): a number, a dot, a short title that starts with a letter. */
+const TITLED_LINE_RE = /^\s*(\d{1,3})\.\s+(\p{L}.{0,58})$/u;
+const SENTENCE_END_RE = /[.,;:!?]\s*$/;
 
 interface NumeralLine {
   index: number;
@@ -137,11 +141,66 @@ function pageOf(pageStarts: number[], offset: number): number {
   return lo;
 }
 
+/* `N. Title` heading runs (#6063). calibre-style PDFs open a chapter with `7. Title` on a
+   line with no blank line around it, so neither the keyword headings nor the bare-numeral
+   pass above sees it. A run is an ascending-by-1 chain from 1 of at least MIN_RUN such
+   lines; a chain whose median spacing is under MIN_BODY characters (a contents list, or a
+   numbered list inside prose: almost no text between its entries) is not chapters and
+   stays as it is. Each member becomes
+   `Chapter N: Title` on a line of its own, blank lines around it. Returns null when no run
+   qualifies. */
+function rewriteTitledRuns(lines: string[]): string[] | null {
+  const found: Array<{ index: number; value: number; title: string; offset: number }> = [];
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = TITLED_LINE_RE.exec(lines[i]);
+    if (m) {
+      const title = m[2].trim();
+      if (!SENTENCE_END_RE.test(title)) found.push({ index: i, value: Number(m[1]), title, offset });
+    }
+    offset += lines[i].length + 1;
+  }
+  const chains: typeof found[] = [];
+  let chain: typeof found = [];
+  for (const f of found) {
+    if (chain.length > 0 && f.value === chain[chain.length - 1].value + 1) chain.push(f);
+    else if (f.value === 1) {
+      chain = [f];
+      chains.push(chain);
+    }
+  }
+  const accepted = new Map<number, { value: number; title: string }>();
+  for (const c of chains) {
+    if (c.length < MIN_RUN) continue;
+    const gaps = c.slice(1).map((m, k) => m.offset - c[k].offset);
+    /* The contents list: the same lines with almost no text between them. */
+    if (median(gaps) < MIN_BODY) continue;
+    for (const m of c) accepted.set(m.index, m);
+  }
+  if (accepted.size === 0) return null;
+  const out: string[] = [];
+  lines.forEach((l, i) => {
+    const m = accepted.get(i);
+    if (m) out.push('', `Chapter ${m.value}: ${m.title}`, '');
+    else out.push(l);
+  });
+  return out;
+}
+
 /* pageStarts: the text offset where each page begins (pdf-parse 2 joins pages as
    `${page}\n\n`, so a page's start is the sum of the earlier pages' lengths + 2). */
-export function normalizePdfText(text: string, pageStarts?: number[]): string {
+export function normalizePdfText(
+  text: string,
+  pageStarts?: number[],
+  extractorVersion: number = MANUSCRIPT_EXTRACTOR_VERSION,
+): string {
   const lines = text.split('\n');
   if (lines.filter(isNumberedChapterHeading).length >= MIN_RUN) return text;
+  /* Extractor version 6 (#6063): `N. Title` runs. Pinned books at 5 keep the text they have. */
+  if (extractorVersion >= 6) {
+    const titled = rewriteTitledRuns(lines);
+    if (titled) return titled.join('\n');
+  }
 
   const offsets: number[] = [];
   let offset = 0;
@@ -361,9 +420,10 @@ export async function parsePdf(
   } finally {
     await parser.destroy();
   }
-  /* Extractor version 5 (#6046): bare-numeral openers become "Chapter N". Books
-     pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
-  if (opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
+  /* Extractor version 5 (#6046): bare-numeral openers become "Chapter N"; version 6
+     (#6063) adds `N. Title` runs. Books pinned below re-read byte-identically, since
+     saved offsets index this text. */
+  if (opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts, opts.extractorVersion);
   const parsed = parseText(text, {
     fileName: opts.fileName,
     format: 'plaintext',

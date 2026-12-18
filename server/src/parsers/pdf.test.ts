@@ -66,6 +66,16 @@ describe('parsePdf', () => {
     expect(v5.chapters).toHaveLength(3);
   });
 
+  it('rewrites "N. Title" heading runs at extractor version 6 only (#6063)', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `Sentence ${i} runs on at a reasonable length for a paragraph.`).join(' ');
+    const text = [1, 2, 3].map((n) => `${n}. Heading ${'ab'[0]}${n}\n${body}\n${body}\n${body}`).join('\n');
+    setPdf({ text, info: {} });
+    const v5 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 5 });
+    const v6 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 6 });
+    expect(v5.chapters).toHaveLength(1);
+    expect(v6.chapters).toHaveLength(3);
+  });
+
   it('returns format: "pdf"', async () => {
     setPdf({ text: 'Chapter 1\nHello.', info: {} });
     const out = await parsePdf(Buffer.from(''), { fileName: 'x.pdf' });

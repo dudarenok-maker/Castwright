@@ -421,3 +421,44 @@ describe('normalizePdfText on a text that already has chapter headings (#6046)',
     expect(normalizePdfText(text)).toContain('Chapter 3');
   });
 });
+
+/* #6063: `N. Title` heading runs, with no blank line around the heading, and a contents list. */
+describe('normalizePdfText with "N. Title" heading runs (#6063)', () => {
+  const titles = ['Salt Road', 'Lamp Keepers', 'Winter Grain', 'Low Tide', 'Open Gate'];
+  const chapterBody = (n: number) => `${para(`Part ${n} a`, 20)}\n${para(`Part ${n} b`, 20)}`;
+  const headings = (n: number) => titles.slice(0, n).map((t, i) => `${i + 1}. ${t}`);
+  const run = (n: number) => headings(n).map((h, i) => `${h}\n${chapterBody(i + 1)}`).join('\n');
+
+  it('(a) rewrites a run with no blank lines around the headings', () => {
+    const out = normalizePdfText(`Intro text.\n${run(5)}`);
+    expect(out).toContain('\n\nChapter 3: Winter Grain\n\n');
+    const chapters = parseText(out, { format: 'plaintext', extractorVersion: 6 }).chapters;
+    expect(chapters).toHaveLength(6);
+    expect(chapters.map((c) => c.title).filter((t) => titles.some((x) => t.includes(x)))).toHaveLength(5);
+  });
+
+  it('(b) a contents list followed by the same headings in the body adds no chapters', () => {
+    const toc = headings(5).join('\n');
+    const out = normalizePdfText(`Front matter.\n${toc}\nA short intro.\n${run(5)}`);
+    expect(out.match(/^Chapter \d+: /gm)).toHaveLength(5);
+    expect(out.startsWith(`Front matter.\n${toc}\nA short intro.\n`)).toBe(true);
+  });
+
+  it('(c) leaves a numbered list inside prose and a run of two headings alone', () => {
+    const list = `${para('Intro', 6)}\n1. Buy milk\n2. Buy bread\n3. Buy eggs\n${para('After', 6)}`;
+    expect(normalizePdfText(list)).toBe(list);
+    const two = run(2);
+    expect(normalizePdfText(two)).toBe(two);
+  });
+
+  it('rewrites only from extractor version 6', () => {
+    const text = run(5);
+    expect(normalizePdfText(text, undefined, 5)).toBe(text);
+    expect(normalizePdfText(text, undefined, 6)).not.toBe(text);
+  });
+
+  it('does not take a sentence-like line as a title', () => {
+    const text = [1, 2, 3, 4].map((n) => `${n}. Then it ended.\n${chapterBody(n)}`).join('\n');
+    expect(normalizePdfText(text)).toBe(text);
+  });
+});
