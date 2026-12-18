@@ -178,11 +178,16 @@ rule is why so few books change. Two guards were added after PR review:
   sit several pages apart still pass. Without `pageStarts` (direct callers, unit tests) this
   check is skipped.
 - **Run selection.** A lone `1` starts a chain but no longer cuts off the open one, so a stray
-  `1` inside a chapter leaves the opener run intact. Each numeral links to the nearest earlier
-  numeral one lower with at least 200 characters between them, preferring one at least 2,000
-  characters back, so a chapter opener wins over a section numeral inside the chapter. Chains
-  are tried longest first and one overlapping an accepted run is dropped, so numbered sections
-  inside the chapters of a longer run do not stand in for it.
+  `1` inside a chapter leaves the opener run intact. Numerals are taken in text order and each
+  continues the nearest earlier numeral one lower (at least 200 characters between them) that
+  no numeral has continued yet, so the numbered sections or list items inside a chapter chain to
+  the one just before them and stay in their own run, whatever their length. The exception is an
+  opener with sections after it (a numeral followed by a restart at 1, or a chapter away from the
+  next numeral): when the nearest free numeral ends a section run, it continues the run of
+  openers instead (at least twice as widely spaced). Chains are tried longest first and one
+  overlapping an accepted run, or a shorter one starting within a typical chapter past its last
+  opener (the last chapter's own sections), is dropped, so numbered sections do not stand in for
+  the openers and a list of numbered points or recipe steps is not read as chapters.
 
 The library sweep below was measured on the first shipped rule; it was not re-run after these
 two guards.

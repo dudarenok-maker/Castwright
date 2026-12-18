@@ -66,6 +66,10 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    - a run whose median spacing is under MIN_MEDIAN_GAP (about a page of text),
      or whose spacing is near-constant over a long run, looks like running page
      numbers or numbered paragraphs and is left alone;
+   - numbered sections inside the chapters, and list items or recipe steps, each
+     restart at 1 and are tied to the block they sit in, never to another block's
+     numerals, so they neither pass for the opener run nor, when their spacing is
+     under MIN_MEDIAN_GAP, become chapters (a run of openers that covers them wins);
    - a run whose numerals sit on consecutive pages (a median step of exactly one
      page; several openers on one page is no folio) is a running folio drawn first on each page, whatever the page length,
      and is left alone. This needs the page boundaries, so it applies only when
@@ -78,6 +82,7 @@ const MIN_FOLLOWING_LINE = 3;
 const UNIFORM_RUN = 8;
 const UNIFORM_CV = 0.15;
 const MAX_FOLIO_PAGE_STEP = 1;
+const OPENER_SPACING = 2;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
 const KEYWORD_HEADING_RE = /^\s*chapter\s+\d+/i;
 
@@ -135,33 +140,80 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     candidates.push({ index: i, value: Number(m[1]), offset: offsets[i] });
   }
 
-  /* Every candidate keeps one predecessor: the nearest earlier numeral one lower with
-     MIN_BODY of text between them, preferring one at least MIN_MEDIAN_GAP back (a
-     chapter opener, not a section numeral inside the chapter). A lone 1 starts a chain
-     but displaces nothing: a stray 1 inside a chapter leaves the run it interrupts open. */
+  /* Every candidate keeps one predecessor: an earlier numeral one lower with MIN_BODY of
+     text between them. Candidates are taken in text order and each numeral claims the
+     NEAREST one lower that nothing has claimed yet, so the numbered sections or list
+     items inside a chapter chain to the numeral just before them and stay in their own
+     run: a section numeral is never stitched to an earlier chapter's or list's, and a
+     chapter opener never stands in for a section. A numeral followed straight away by a
+     restart at 1 is an opener with sections after it; when the nearest unclaimed numeral
+     ends a section run, the run of openers (at least OPENER_SPACING times as widely
+     spaced) is the one it continues. A lone 1 starts a chain but displaces nothing: a
+     stray 1 inside a chapter leaves the run it interrupts open. */
   const pred = new Map<number, number>();
   const hasSuccessor = new Set<number>();
   const byValue = new Map<number, number[]>();
+  const headOffset: number[] = [];
+  const runLength: number[] = [];
+  const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
+    const between = text.slice(p.offset, c.offset).replace(/\s+/g, ' ').trim();
+    return between.length - String(p.value).length >= MIN_BODY;
+  };
+  const spacingOf = (p: number): number =>
+    runLength[p] > 1 ? (candidates[p].offset - headOffset[p]) / (runLength[p] - 1) : Infinity;
   candidates.forEach((c, k) => {
     if (c.value === 1) {
       pred.set(k, -1);
+      headOffset[k] = c.offset;
+      runLength[k] = 1;
     } else {
-      let near = -1;
-      let far = -1;
-      for (const p of byValue.get(c.value - 1) ?? []) {
-        if (!pred.has(p)) continue;
-        const last = candidates[p];
-        const between = text.slice(last.offset, c.offset).replace(/\s+/g, ' ').trim();
-        if (between.length - String(last.value).length < MIN_BODY) continue;
-        near = p;
-        if (c.offset - last.offset >= MIN_MEDIAN_GAP) far = p;
+      /* Having MIN_BODY between is monotone in distance, so every earlier numeral does
+         once the nearest one does: scan back from the nearest only to find that edge. */
+      const earlier = byValue.get(c.value - 1) ?? [];
+      let edge = earlier.length - 1;
+      while (edge >= 0 && !hasBody(candidates[earlier[edge]], c)) edge--;
+      if (edge < 0) return;
+      let nearest = edge;
+      while (nearest >= 0 && hasSuccessor.has(earlier[nearest])) nearest--;
+      let chosen: number;
+      if (nearest < 0) {
+        chosen = earlier[edge];
+      } else {
+        chosen = earlier[nearest];
+        /* An opener has sections after it (a restart at 1) or sits a chapter away from
+           the next numeral; a section numeral has its next one a section away. */
+        const next = candidates[k + 1];
+        const opener =
+          !next ||
+          next.value === 1 ||
+          (next.value === c.value + 1 &&
+            next.offset - c.offset >= OPENER_SPACING * spacingOf(chosen));
+        if (opener) {
+          if (!Number.isFinite(spacingOf(chosen))) {
+            for (let i = 0; i < nearest; i++) {
+              if (hasSuccessor.has(earlier[i])) continue;
+              chosen = earlier[i];
+              break;
+            }
+          } else {
+            let widest = OPENER_SPACING * spacingOf(chosen);
+            for (let i = nearest - 1; i >= 0; i--) {
+              const p = earlier[i];
+              if (hasSuccessor.has(p) || spacingOf(p) < widest) continue;
+              chosen = p;
+              widest = spacingOf(p);
+            }
+          }
+        }
       }
-      const chosen = far >= 0 ? far : near;
-      if (chosen < 0) return;
       pred.set(k, chosen);
       hasSuccessor.add(chosen);
+      headOffset[k] = headOffset[chosen];
+      runLength[k] = runLength[chosen] + 1;
     }
-    byValue.set(c.value, [...(byValue.get(c.value) ?? []), k]);
+    const same = byValue.get(c.value);
+    if (same) same.push(k);
+    else byValue.set(c.value, [k]);
   });
 
   /* A chain is a path back from a numeral nothing builds on. Longest first; one whose
@@ -177,11 +229,19 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   chains.sort((a, b) => b.length - a.length || a[0].offset - b[0].offset);
 
   const rewrite = new Map<number, number>();
-  const spans: Array<[number, number]> = [];
+  const spans: Array<{ start: number; end: number; reach: number; length: number }> = [];
   for (const chain of chains) {
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
-    if (spans.some(([s, e]) => start <= e && end >= s)) continue;
+    /* A shorter run starting within the last chapter of an accepted run is that chapter's
+       own numbered sections, so the claim reaches a typical chapter past the last opener. */
+    if (
+      spans.some(
+        (s) => (start <= s.end && end >= s.start) || (chain.length < s.length && start <= s.reach),
+      )
+    ) {
+      continue;
+    }
     const gaps = chain.slice(1).map((c, k) => c.offset - chain[k].offset);
     if (looksLikePageNumbers(gaps)) continue;
     if (pageStarts && pageStarts.length > 0) {
@@ -189,7 +249,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
       const step = median(pages.slice(1).map((p, k) => p - pages[k]));
       if (step >= 1 && step <= MAX_FOLIO_PAGE_STEP) continue;
     }
-    spans.push([start, end]);
+    spans.push({ start, end, reach: end + median(gaps), length: chain.length });
     for (const c of chain) rewrite.set(c.index, c.value);
   }
 

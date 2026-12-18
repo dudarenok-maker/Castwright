@@ -112,6 +112,99 @@ describe('normalizePdfText with stray and sectioned numerals (#6046)', () => {
   });
 });
 
+/* PR #6061 review pass 2: a numeral continues the nearest one lower that no tighter run
+   has claimed, so numbered sections or list items cannot be stitched into a chain of their
+   own across blocks, whatever their length. */
+describe('normalizePdfText with numbered sections and lists (#6046)', () => {
+  const chapterLines = (out: string) => out.split('\n').filter((l) => /^Chapter \d+$/.test(l));
+  const numberedBlock = (count: number, size: number, seed: string) =>
+    Array.from({ length: count }, (_, k) => `${k + 1}\n\n${para(seed, size)}`).join('\n\n');
+
+  it.each([10, 12, 20, 30, 60, 100])(
+    'rewrites only the chapter openers when each chapter holds 3 sections of %i sentences',
+    (size) => {
+      const text = [1, 2, 3, 4, 5, 6]
+        .map((n) => `${n}\n\n${para('Intro', 8)}\n\n${numberedBlock(3, size + n, 'Section')}`)
+        .join('\n\n');
+      const out = normalizePdfText(text);
+      expect(chapterLines(out)).toEqual([
+        'Chapter 1',
+        'Chapter 2',
+        'Chapter 3',
+        'Chapter 4',
+        'Chapter 5',
+        'Chapter 6',
+      ]);
+      /* every rewritten line is an opener: the intro follows it, never a section body */
+      expect(out.match(/Chapter \d\n\nIntro sentence 0/g)).toHaveLength(6);
+      const titles = parseText(out, { format: 'plaintext', extractorVersion: 5 }).chapters.map(
+        (c) => c.title,
+      );
+      expect(titles).toEqual([
+        'Chapter 1',
+        'Chapter 2',
+        'Chapter 3',
+        'Chapter 4',
+        'Chapter 5',
+        'Chapter 6',
+      ]);
+    },
+  );
+
+  it.each([1, 2, 4, 5])(
+    'keeps the openers when each chapter holds %i numbered sections',
+    (sections) => {
+      const text = [1, 2, 3, 4, 5, 6, 7]
+        .map(
+          (n) => `${n}\n\n${para('Intro', 8)}\n\n${numberedBlock(sections, 36 + 5 * n, 'Section')}`,
+        )
+        .join('\n\n');
+      expect(chapterLines(normalizePdfText(text))).toEqual(
+        [1, 2, 3, 4, 5, 6, 7].map((n) => `Chapter ${n}`),
+      );
+    },
+  );
+
+  it('keeps the openers when the number of sections differs from chapter to chapter', () => {
+    const sections = [3, 0, 2, 4, 1, 3, 2];
+    const text = sections
+      .map(
+        (m, i) =>
+          `${i + 1}\n\n${para('Intro', 10 + 3 * i)}${m ? `\n\n${numberedBlock(m, 40 + 4 * i, 'Section')}` : ''}`,
+      )
+      .join('\n\n');
+    expect(chapterLines(normalizePdfText(text))).toEqual(
+      sections.map((_, i) => `Chapter ${i + 1}`),
+    );
+  });
+
+  it('does not take the numbered sections of the last chapter for a second run', () => {
+    const text = [1, 2, 3, 4, 5]
+      .map((n) => `${n}\n\n${para('Intro', 8)}\n\n${numberedBlock(3, 60, 'Section')}`)
+      .join('\n\n');
+    expect(chapterLines(normalizePdfText(text))).toHaveLength(5);
+  });
+
+  it('leaves a how-to text of titled sections, each with numbered points, alone', () => {
+    const text = Array.from(
+      { length: 12 },
+      (_, s) => `Heading ${s + 1}\n\n${numberedBlock(5, 5, 'Point')}`,
+    ).join('\n\n');
+    expect(text.length).toBeGreaterThan(19000);
+    expect(normalizePdfText(text)).toBe(text);
+  });
+
+  it('leaves recipes with numbered steps alone, whatever the step length', () => {
+    for (const size of [5, 12, 20]) {
+      const text = Array.from(
+        { length: 50 },
+        (_, r) => `Recipe ${r + 1}\n\n${numberedBlock(6, size, 'Step')}`,
+      ).join('\n\n');
+      expect(normalizePdfText(text)).toBe(text);
+    }
+  });
+});
+
 /* PR #6061 review: a folio drawn first on each page (a header page number) is a lone
    numeral after the page-boundary blank line, on dense pages that clear the median-gap
    bar and, with short chapter-end pages, the uniformity bar. Only page geometry tells it
