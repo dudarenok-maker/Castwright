@@ -159,12 +159,22 @@ function runCapture(python, pyArgs, env) {
  * `get_spacy_lang('ja')` resolves with these installed (previously
  * `ImportError`, per `main.py`'s `_infer_from_latents` catch, which still
  * logs the #2038 explanation if a stale/broken venv somehow lacks them).
+ *
+ * #6044 — `six` is installed explicitly alongside coqui-tts. `TTS/tts/utils/
+ * text/punctuation.py` does `import six` at module level (reached from
+ * `import TTS.tts.models.xtts`), but coqui-tts does not declare it: it is an
+ * undeclared transitive dependency. It used to arrive via coqui-tts ->
+ * matplotlib -> python-dateutil (<= 2.9 requires `six`), but python-dateutil
+ * 4.0 declares only `tzdata` and base.txt does not cap it, so a fresh resolve
+ * gets no `six` and failed with `ModuleNotFoundError: No module named 'six'`.
+ * An older venv that resolved dateutil 2.9 still has it, which is why it did
+ * not reproduce there.
  */
 export function coquiPipInstallSteps(constraints) {
   return [
     {
       label: 'Installing coqui-tts (opt-in)...',
-      args: ['-m', 'pip', 'install', 'coqui-tts', '-c', constraints],
+      args: ['-m', 'pip', 'install', 'coqui-tts', 'six', '-c', constraints],
       failMsg: 'FAIL: pip install coqui-tts failed. Check network + sidecar venv.',
     },
     {
@@ -263,6 +273,8 @@ export const COQUI_VERIFY_MARKER = '[install-coqui] entering clone-path patch';
  */
 export const COQUI_VERIFY_CODE = [
   'import os, sys, tempfile, wave',
+  // #6044: coqui-tts imports six without declaring it; fail here, by name.
+  'import six',
   'import numpy as np',
   'from xtts_audio_io import patched_xtts_load_audio',
   'import TTS.tts.models.xtts as _x',
@@ -344,6 +356,8 @@ function main() {
       step('      https://github.com/dudarenok-maker/Castwright/issues/1967');
     } else {
       step('FAIL: the clone-path verification could not run; check that coqui-tts imported cleanly.');
+      step('      If the error above names a missing module, re-running will not fix it (six is already installed by now), so another dependency is undeclared;');
+      step('      report it at https://github.com/dudarenok-maker/Castwright/issues');
     }
     process.exit(1);
   }
