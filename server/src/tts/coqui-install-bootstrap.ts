@@ -236,8 +236,8 @@ export class CoquiInstallBootstrap {
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
               'The CPU Coqui may run until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
-              'Then retry the install (downloads resume).'
-            : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+              'Then retry the install.'
+            : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
       });
       return;
     }

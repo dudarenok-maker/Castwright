@@ -18,8 +18,8 @@
 #   directory already exists -- the Python lib handles idempotency.
 #
 # Idempotent: re-runs skip when XTTS-v2 is already present.
-# Failure-tolerant: a half-finished download leaves a partial dir that
-# the Python lib will resume on next run.
+# Failure-tolerant: a failed download is retried from scratch on the next
+# run (the Python lib does not resume partial downloads).
 #
 # Cross-platform: tested on macOS (zsh + bash) and Ubuntu/Debian. The
 # .ps1 variant remains the Windows path.

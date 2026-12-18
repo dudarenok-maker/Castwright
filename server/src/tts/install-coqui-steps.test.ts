@@ -195,6 +195,10 @@ describe('COQUI_PREFETCH_CODE / prefetchOutcomeLines (#6045)', () => {
     expect(lines.join('\n')).not.toContain('FAIL:');
   });
 
+  it('does not claim downloads resume (ModelManager restarts each file from zero)', () => {
+    expect(prefetchOutcomeLines(1).join('\n')).not.toMatch(/resume/i);
+  });
+
   it('a successful pre-fetch prints nothing extra', () => {
     expect(prefetchOutcomeLines(0)).toEqual([]);
   });

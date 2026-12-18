@@ -11,10 +11,12 @@
 //      .venv/bin/python elsewhere). Fail with a clear bootstrap hint if absent.
 //   2. pip-install `coqui-tts` constrained by requirements/base.txt (opt-in:
 //      coqui-tts is no longer a base requirement — it must be installed here).
-//   3. Trigger the `coqui-tts` (import `TTS`) auto-downloader for XTTS v2 via
-//      `from TTS.api import TTS; TTS('tts_models/multilingual/multi-dataset/
-//      xtts_v2')`, with COQUI_TOS_AGREED=1 so the license click-through is
-//      auto-accepted (running this script IS the consent).
+//   3. Pre-fetch the XTTS v2 weights through `TTS.utils.manage.ModelManager`
+//      (`download_model('tts_models/multilingual/multi-dataset/xtts_v2')`; see
+//      COQUI_PREFETCH_CODE) without constructing the model, with
+//      COQUI_TOS_AGREED=1 so the license click-through is auto-accepted
+//      (running this script IS the consent). A failed pre-fetch is a WARN, not a
+//      FAIL: the weights then download on first load.
 //
 // Crucially we do NOT set TTS_HOME: the sidecar runtime never sets it either,
 // so the weights must land in the lib's DEFAULT user-data dir
@@ -27,8 +29,9 @@
 // Usage:
 //   node server/tts-sidecar/scripts/install-coqui.mjs
 //
-// Idempotent: from_pretrained / TTS() is a no-op when the model dir already has
-// the weights.
+// Idempotent: ModelManager.download_model is a no-op when the model dir already
+// has the weights. Downloads do NOT resume: ModelManager sends no Range header
+// and wipes the model dir on a failed download, so a retry starts from zero.
 //
 // `--extras-only` (#4961): run ONLY the third pip step (CJK phonemizers + spacy +
 // SudachiPy) and exit — no coqui-tts install, no clone-path verify, no ~1.8 GB
@@ -308,7 +311,7 @@ export function prefetchOutcomeLines(status) {
   return [
     'WARN: XTTS v2 weights pre-fetch did not complete.',
     '      Coqui is installed; its weights (~1.8 GB) will download the first time you load it.',
-    '      You can also re-run this install later; downloads resume.',
+    '      You can also re-run this install later; the download restarts from the beginning.',
   ];
 }
 

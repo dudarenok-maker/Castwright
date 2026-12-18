@@ -485,6 +485,8 @@ describe('CoquiInstallBootstrap', () => {
       expect(error).not.toMatch(/install-ort\.mjs/);
       expect(error).toMatch(/runtime was checked and is intact/);
       expect(error).toMatch(/Retry the install/);
+      // ModelManager has no Range support: a retry restarts the download.
+      expect(error).not.toMatch(/resume/i);
     });
 
     it('installer FAILS + restore FAILS: reports the installer failure AND names the runtime repair', async () => {
@@ -507,6 +509,7 @@ describe('CoquiInstallBootstrap', () => {
       // Both facts present, in that order — the installer's first.
       expect(error).toMatch(/pip uninstall onnxruntime exited with code 1/);
       expect(error).toMatch(/install-ort\.mjs/);
+      expect(error).not.toMatch(/resume/i);
       expect(error.indexOf('XTTS v2 pre-fetch')).toBeLessThan(error.indexOf('pip uninstall'));
     });
 
