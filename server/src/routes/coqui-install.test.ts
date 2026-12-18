@@ -8,6 +8,7 @@ import express from 'express';
 import request from 'supertest';
 import {
   coquiInstallRouter,
+  coquiImportBroken,
   setCoquiInstallBootstrap,
   _resetCoquiInstallBootstrap,
 } from './coqui-install.js';
@@ -18,7 +19,7 @@ import {
   getLastKnownCoquiInstallState,
 } from '../workspace/user-settings.js';
 
-let probeResult: { status?: 'reachable' | 'unreachable'; coquiImportOk?: boolean } = {};
+let probeResult: { status?: 'reachable' | 'unreachable'; coquiImportOk?: boolean | null } = {};
 vi.mock('./sidecar-health.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./sidecar-health.js')>()),
   probeSidecarHealth: async () => probeResult,
@@ -116,6 +117,24 @@ describe('POST /api/coqui/install + poll', () => {
     expect(getLastKnownCoquiInstallState()).toBe('ready');
   });
 
+  it('records weights-missing, not ready, when a fresh install lands without its weights (#6045)', async () => {
+    const detectStates: CoquiInstallState[] = ['not-installed', 'weights-missing'];
+    let i = 0;
+    setCoquiInstallBootstrap(
+      new CoquiInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => detectStates[Math.min(i++, detectStates.length - 1)],
+        spawnFn: () => fakeChild(0) as never,
+        ...OFFLINE,
+      }),
+    );
+    const app = makeApp();
+    const start = await request(app).post('/api/coqui/install');
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('installed');
+    expect(getLastKnownCoquiInstallState()).toBe('weights-missing');
+  });
+
   it('404s polling an unknown job id', async () => {
     setCoquiInstallBootstrap(
       new CoquiInstallBootstrap({ repoRoot: '/repo', detectFn: () => 'ready' }),
@@ -127,7 +146,7 @@ describe('POST /api/coqui/install + poll', () => {
 
 describe('POST /api/coqui/install/:id/recheck', () => {
   it('promotes a stuck job to installed once weights are present', async () => {
-    let cur: CoquiInstallState = 'weights-missing';
+    let cur: CoquiInstallState = 'not-installed';
     setCoquiInstallBootstrap(
       new CoquiInstallBootstrap({
         repoRoot: '/repo',
@@ -138,11 +157,28 @@ describe('POST /api/coqui/install/:id/recheck', () => {
     );
     const app = makeApp();
     const start = await request(app).post('/api/coqui/install');
-    await poll(app, start.body.id, (s) => s === 'error'); // exit 0 but still weights-missing → error
+    await poll(app, start.body.id, (s) => s === 'error'); // exit 0 but package still not importable → error
     cur = 'ready';
     const res = await request(app).post(`/api/coqui/install/${start.body.id}/recheck`);
     expect(res.body.status).toBe('installed');
     expect(getLastKnownCoquiInstallState()).toBe('ready');
+  });
+});
+
+/* The probe's truth table (#6045). `coquiImportOk: null` is the common wire
+   value on a weights-missing box (the sidecar never imports TTS at boot), and
+   with a reachable sidecar it must read "not broken" so Download weights errors
+   instead of silently reinstalling. */
+describe('coquiImportBroken', () => {
+  it.each([
+    [{ status: 'reachable', coquiImportOk: false }, true],
+    [{ status: 'unreachable' }, true],
+    [{ status: 'unreachable', coquiImportOk: null }, true],
+    [{ status: 'reachable', coquiImportOk: true }, false],
+    [{ status: 'reachable', coquiImportOk: null }, false],
+  ] as const)('%j -> broken=%s', async (probe, broken) => {
+    probeResult = { ...probe };
+    expect(await coquiImportBroken()).toBe(broken);
   });
 });
 
