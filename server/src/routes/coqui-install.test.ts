@@ -116,7 +116,7 @@ describe('POST /api/coqui/install + poll', () => {
 
 describe('POST /api/coqui/install/:id/recheck', () => {
   it('promotes a stuck job to installed once weights are present', async () => {
-    let cur: CoquiInstallState = 'weights-missing';
+    let cur: CoquiInstallState = 'not-installed';
     setCoquiInstallBootstrap(
       new CoquiInstallBootstrap({
         repoRoot: '/repo',
@@ -127,7 +127,7 @@ describe('POST /api/coqui/install/:id/recheck', () => {
     );
     const app = makeApp();
     const start = await request(app).post('/api/coqui/install');
-    await poll(app, start.body.id, (s) => s === 'error'); // exit 0 but still weights-missing → error
+    await poll(app, start.body.id, (s) => s === 'error'); // exit 0 but package still not importable → error
     cur = 'ready';
     const res = await request(app).post(`/api/coqui/install/${start.body.id}/recheck`);
     expect(res.body.status).toBe('installed');

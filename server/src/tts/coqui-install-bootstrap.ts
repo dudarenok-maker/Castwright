@@ -254,17 +254,21 @@ export class CoquiInstallBootstrap {
     }
 
     /* Re-probe: the script exited 0, confirm the weights actually landed. A
-       0-exit with weights still missing is surfaced as an error so the UI
-       doesn't claim success on a partial download. */
+       0-exit with weights still missing means the optional pre-fetch failed
+       (#6045): the package is installed, so the job finishes as installed and
+       the UI's weights-missing card offers the download. Any other state is
+       still an error. */
     const after = await this.detectFn();
     if (after === 'ready' || after === 'loaded') {
       this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
+    } else if (after === 'weights-missing') {
+      this.transition(job, 'installed', {
+        step: 'Coqui XTTS v2 installed. The voice weights were not downloaded; they will download on first load.',
+      });
     } else {
       this.transition(job, 'error', {
         error:
-          after === 'weights-missing'
-            ? 'Installer finished but the XTTS v2 weights are still missing — the download may have been interrupted. Retry (downloads resume).'
-            : 'Installer finished but the coqui-tts (TTS) package is still not importable. Retry the install, or repair the sidecar venv.',
+          'Installer finished but the coqui-tts (TTS) package is still not importable. Retry the install, or repair the sidecar venv.',
       });
     }
   }

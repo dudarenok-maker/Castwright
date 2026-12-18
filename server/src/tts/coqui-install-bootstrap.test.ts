@@ -115,7 +115,7 @@ describe('CoquiInstallBootstrap', () => {
     expect(b.getJob(job.id)?.error).toMatch(/pre-fetch failed/);
   });
 
-  it('errors when the installer exits 0 but weights are still missing', async () => {
+  it('finishes as installed when the installer exits 0 but weights are still missing (#6045)', async () => {
     const { fn: detectFn } = detectSequence(['weights-missing', 'weights-missing']);
     const b = new CoquiInstallBootstrap({
       repoRoot: '/repo',
@@ -124,12 +124,13 @@ describe('CoquiInstallBootstrap', () => {
       ...OFFLINE,
     });
     const job = b.start();
-    await until(() => b.getJob(job.id)?.status === 'error');
-    expect(b.getJob(job.id)?.error).toMatch(/weights are still missing/i);
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(b.getJob(job.id)?.error).toBeFalsy();
+    expect(b.getJob(job.id)?.step).toMatch(/weights.*first load/i);
   });
 
   it('recheck promotes a job to installed once the weights are present', async () => {
-    let state: CoquiInstallState = 'weights-missing';
+    let state: CoquiInstallState = 'not-installed';
     const b = new CoquiInstallBootstrap({
       repoRoot: '/repo',
       detectFn: () => state,
