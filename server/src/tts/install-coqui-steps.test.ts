@@ -241,3 +241,32 @@ describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
     }
   });
 });
+
+/* #6045 review pass 2 — the shipped install-coqui.sh / .ps1 once ran their own
+   `TTS(...)` pre-fetch (constructs the model; a failure exited 1) with TTS_HOME
+   pointed at voices/coqui, a directory the runtime and the detector never read.
+   They are now thin wrappers that delegate to install-coqui.mjs, so there is one
+   installer with one pre-fetch and one weights location. */
+describe('install-coqui.sh / install-coqui.ps1 wrappers', () => {
+  const scriptsDir = join(__dirname, '..', '..', 'tts-sidecar', 'scripts');
+  for (const name of ['install-coqui.sh', 'install-coqui.ps1']) {
+    const src = readFileSync(join(scriptsDir, name), 'utf8');
+    // Strip comment lines so the explanatory header may still name what it replaced.
+    const code = src
+      .split(/\r?\n/)
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n');
+
+    it(`${name} delegates to install-coqui.mjs`, () => {
+      expect(code).toContain('install-coqui.mjs');
+      expect(code).toMatch(/\bnode\b/);
+    });
+
+    it(`${name} no longer constructs TTS(...) or sets TTS_HOME`, () => {
+      expect(code).not.toMatch(/TTS\s*\(/);
+      expect(code).not.toContain('TTS_HOME');
+      expect(code).not.toContain('voices/coqui');
+      expect(code).not.toContain('voices\\coqui');
+    });
+  }
+});
