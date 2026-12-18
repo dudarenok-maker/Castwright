@@ -170,27 +170,34 @@ line follows, one of at least 3 characters. It rewrites an ascending run of cand
 runs of 8 or more) spacing that is not near-constant. A text that already has 3 `Chapter N`
 headings is left alone. The first attempt (any ascending run from any start, median spacing
 1,200) rewrote two books that were already right, so the final rule is stricter; the stricter
-rule is why so few books change. Two guards were added after PR review:
+rule is why so few books change. Two guards were added after PR review (the rule below is
+the one at head `31f39362`, described by the header comment of `pdf.ts`):
 
 - **Header folios.** `parsePdf` passes the page boundaries (`pageStarts`, derived from
-  pdf-parse 2's per-page text lengths). A run whose median step is exactly one page is a page
-  number drawn first on every page, whatever the page length, and is rejected; openers that
-  sit several pages apart still pass. Without `pageStarts` (direct callers, unit tests) this
-  check is skipped.
-- **Run selection.** A lone `1` starts a chain but no longer cuts off the open one, so a stray
-  `1` inside a chapter leaves the opener run intact. Numerals are taken in text order and each
-  continues the nearest earlier numeral one lower (at least 200 characters between them) that
-  no numeral has continued yet, so the numbered sections or list items inside a chapter chain to
-  the one just before them and stay in their own run, whatever their length. The exception is an
+  pdf-parse 2's per-page text lengths). A chain is a running folio, and is rejected, when its
+  members (all but the last, whose chapter has no end here) are the first line of at least 60%
+  of the text-bearing pages it spans, from its first member's page to its last's. A page with
+  fewer than 200 non-space characters (a plate, a blank) does not count, so an unnumbered page
+  after each text page leaves a folio a folio. Chapters of two or more pages, openers that sit
+  mid-page and several openers on one page fall short of the share, so short chapters are
+  rewritten; an earlier version of this guard compared the median page step with one page and
+  is gone. Without `pageStarts` (direct callers, unit tests) this check is skipped.
+- **Chain linking.** A lone `1` starts a chain but does not cut off the open one, so a stray
+  `1` inside a chapter leaves the opener chain intact. Numerals are taken in text order and each
+  continues the nearest earlier numeral one lower, with at least 200 characters of text
+  between them (checked linearly, stopping once there is enough), that no numeral has
+  continued yet, so the numbered sections or list items inside a chapter chain to the one just
+  before them and stay in their own chain, whatever their length. The exception is an
   opener with sections after it (a numeral followed by a restart at 1, or a chapter away from the
-  next numeral): when the nearest free numeral ends a section run, it continues the run of
+  next numeral): when the nearest free numeral ends a section chain, it continues the chain of
   openers instead (at least twice as widely spaced). Chains are tried longest first and one
-  overlapping an accepted run, or a shorter one starting within a typical chapter past its last
+  overlapping an accepted chain, or a shorter one starting within a typical chapter past its last
   opener (the last chapter's own sections), is dropped, so numbered sections do not stand in for
   the openers and a list of numbered points or recipe steps is not read as chapters.
 
-The library sweep below was measured on the first shipped rule; it was not re-run after these
-two guards.
+The library sweep below was run at head `31f3936299470a9755ec754e55fff7d414df10a1`
+(`6046-library-sweep.mjs`, extractor version 5) against the same 84 PDFs as the baseline, and
+replaces the figures taken on the first shipped rule.
 
 Library sweep, 84 PDFs (83 parsed, 1 unreadable before and after; 81 with a sibling EPUB):
 
@@ -202,11 +209,17 @@ Library sweep, 84 PDFs (83 parsed, 1 unreadable before and after; 81 with a sibl
 | largest PDF chapter holds over 50% of the text | 36 | 34 |
 | PDF parsed to a single chapter | 18 | 18 |
 
-Only 3 books change at all; 64 books are wrong by the EPUB's count and stay exactly as wrong.
+Only 3 books change at all (the same 3 as on the first shipped rule, so the page-share folio
+guard rejects none of them); 64 books are wrong by the EPUB's count and stay exactly as wrong.
+Book #56, the one that moved closest to its EPUB, now parses to 102 chapters instead of 138
+(138 was measured on the first shipped rule; the later rule changes cut it, and I did not
+diagnose which numerals dropped out), against the EPUB's 198. It has about 200 chapters, the
+short-chapter shape the earlier folio guard could have rejected, and the page-share guard at
+this head does not reject it.
 
 | Book | PDF before | PDF after | EPUB | Reading |
 | --- | ---: | ---: | ---: | --- |
-| #56 | 8 | 138 | 198 | closer to the EPUB |
+| #56 | 8 | 102 | 198 | closer to the EPUB |
 | #46 | 2 | 39 | 8 | **further from the EPUB** |
 | #47 | 4 | 46 | 8 | **further from the EPUB** |
 
