@@ -717,7 +717,7 @@ const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
   fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', "s'écri", 'écria', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
     "s'exclam", 'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
-    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl'],
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit'],
   es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
     'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensab', 'declar',
     'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
@@ -767,7 +767,12 @@ const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
     written as a noun phrase; a quotation formula `«…» dit la Bible`): the rule
     is NOT lossless, it lost none of 34 labelled and about 2 of 321 audited.
     Not solved: whole-sentence quotations with no narration beside them, and any
-    run with sentence-final punctuation inside (5 of 41 sitting fragments). */
+    run with sentence-final punctuation inside (5 of 41 sitting fragments).
+    #6031 replay: the tag-verb test missed a tag verb straight after the closing
+    mark with no comma (`«…» dit-il`, `«…» répondit`, `«…» pensa X`) and French
+    inversion; 7+ genuine fr turns were removed. #6060 extends condition 2: for fr
+    and es a tag verb as the first word after the closer (comma/dash optional,
+    inverted pronoun allowed) also joins the quote to a tag, so it stays speech. */
 function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
   if (!conv.dialogueOpen) return false;
   const lang = conv.language;
@@ -814,6 +819,18 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
     (connL && embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(colonL ? -8 : -4)), stems)) ||
     embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(-3)), stems);
   if (tagAdj) return false;
+
+  /* #6028/#6060 postposed tag: the first word right after the closing mark (a
+     comma or dash optional) is a tag verb: «…» dit-il, «…», fait-il, «…» pensa X,
+     «…» dijo Pedro. fr and es only. fr inversion (`<verb>-il/-elle/-ils/-elles/-on`,
+     `-t-il`) also takes `fait`/`font`, kept out of the stem list because `fait` as
+     a stem would also match "il fait «…»" on the left. */
+  if (lang === 'fr' || lang === 'es') {
+    const after = right.replace(/^[\s,;–—―-]+/u, '').replace(/^s['’]/iu, ''); // «…» s'écria X
+    const first = embeddedQuoteTokens(after)[0];
+    const inverted = lang === 'fr' ? /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after) : false;
+    if (first && (embeddedQuoteWordStart([first], stems) || (inverted && /^(fait|font)$/u.test(first)))) return false;
+  }
 
   if (colonL) {
     const dashRight = /(^|[\s.!?…,;:»”)])(--|—|–)(?=[\s\p{L}«"“¿¡])/u.test(rightAll);

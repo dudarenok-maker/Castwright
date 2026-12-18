@@ -1656,4 +1656,27 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
   it('(f) a quote with no narration beside it in its sentence stays speech', () => {
     expect(speech('«Hirondelle»', 'fr')).toEqual(['Hirondelle']);
   });
+
+  // #6060: a tag verb straight after the closing mark keeps the quote as speech.
+  it.each([
+    ['«Montez sur cette table» dit-il à Dantès.', 'Montez sur cette table'],
+    ['«Gardär» dit-il seulement.', 'Gardär'],
+    ['«Je ne crois pas» répondit sur le même ton la première', 'Je ne crois pas'],
+    ['«Tva», fait-il.', 'Tva'],
+    ['«La vérité en marche», ricanait-il...', 'La vérité en marche'],
+    ['«Faisons semblant de dormir» pensa Iliine.', 'Faisons semblant de dormir'],
+    ['«Tu bois l\'eau de ta citerne» dit la Bible.', 'Tu bois l\'eau de ta citerne'],
+    ['«C\'est le rêve d\'un géant» s\'écriait le peintre.', 'C\'est le rêve d\'un géant'],
+  ])('(#6060) fr: postposed tag verb keeps speech: %s', (body, quote) => {
+    expect(speech(body, 'fr')).toEqual([quote]);
+  });
+  it('(#6060) es: a postposed dijo keeps the quote as speech, with or without a comma', () => {
+    expect(speech('«Vámonos ya» dijo Pedro a todos.', 'es')).toEqual(['Vámonos ya']);
+    expect(speech('«Vámonos ya», respondió Pedro a todos.', 'es')).toEqual(['Vámonos ya']);
+    expect(speech('«Qué raro» pensó Pedro en la puerta.', 'es')).toEqual(['Qué raro']);
+  });
+  it('(#6060) guard: an embedded fragment followed by a non-tag word is still narration', () => {
+    expect(speech('Le mot «tva» revient souvent dans ce livre.', 'fr')).toEqual([]);
+    expect(speech('La palabra «tva» vuelve a menudo en el libro.', 'es')).toEqual([]);
+  });
 });
