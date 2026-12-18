@@ -287,7 +287,13 @@ export class CoquiInstallBootstrap {
     const job = this.jobs.get(id);
     if (!job) return null;
     const state = await this.detectFn();
-    if ((state === 'ready' || state === 'loaded') && job.status !== 'installed') {
+    /* A ready disk state cannot see a missing dependency (#6044), so a job is
+       not promoted while the live sidecar still reports the import broken. */
+    if (
+      (state === 'ready' || state === 'loaded') &&
+      job.status !== 'installed' &&
+      !(await this.importBrokenFn())
+    ) {
       this.transition(job, 'installed', { step: 'Done. Coqui XTTS v2 installed.' });
     }
     return this.jobs.get(id) ?? null;

@@ -180,6 +180,24 @@ describe('CoquiInstallBootstrap', () => {
     expect(rechecked?.status).toBe('installed');
   });
 
+  it('recheck does not promote a job while the live import is broken (#6044)', async () => {
+    let state: CoquiInstallState = 'weights-missing';
+    let broken = true;
+    const b = new CoquiInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => state,
+      importBrokenFn: async () => broken,
+      spawnFn: () => makeFakeChild(0) as never,
+      ...OFFLINE,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    state = 'ready';
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    broken = false;
+    expect((await b.recheck(job.id))?.status).toBe('installed');
+  });
+
   it('installs coqui-tts then weights when starting from not-installed', async () => {
     let spawned = 0;
     const { fn: detectFn } = detectSequence(['not-installed', 'ready']);
