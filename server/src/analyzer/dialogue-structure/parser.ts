@@ -712,8 +712,9 @@ function scanQuoteRuns(line: string, pairs: Array<[string, string]>): QuoteRun[]
 /* #6028 — tag-verb stems for `isEmbeddedNarrationQuote`. A stem matches the START
    of a word; a stem ending in `$` must equal the whole word. Only the languages
    the rule applies to (dash-dialogue: es, fr, ru) have a list. Copied verbatim
-   from docs/testing/6028-embedded-quote-calibration.md (`TAG_STEMS`). */
-const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
+   from docs/testing/6028-embedded-quote-calibration.md (`TAG_STEMS`); the test
+   embedded-quote-stems-doc.test.ts fails if the two lists differ. */
+export const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
   fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', 'écri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
     'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',

@@ -1,6 +1,6 @@
 # #6028: calibrating a rule for quoted fragments embedded in narration
 
-**Result: the rule below (R21 at N=6) meets every bar of the brief, so it is chosen and #6030 implements exactly it.** This is the second pass. The first pass (commit a765eb8c) found no rule that met the bar; the owner chose "improve the inputs first, then re-run" on #6029 (2026-12-18), and this document holds both passes side by side. No parser file was changed.
+**Result: the rule below (R21 at N=6) meets every bar of the brief, so it is chosen and #6030 implements exactly it.** This is the second pass. The first pass (commit a765eb8c) found no rule that met the bar; the owner chose "improve the inputs first, then re-run" on #6029 (2026-12-18), and this document holds both passes side by side. The measurement itself changed no parser file; the rule shipped in #6030, was extended by #6060 and by the PR #6062 review fixes, and the sections "The chosen rule" and "#6062 re-measure" describe it as shipped (`server/src/analyzer/dialogue-structure/parser.ts`, `isEmbeddedNarrationQuote`). R21 at N=6 below is the calibrated core; the shipped rule differs from it only by the additions listed there.
 
 ## What was measured
 
@@ -75,6 +75,8 @@ The owner asked that the lists not be tuned to the labelled sample alone. After 
 For the chosen rule, audits 4 and "delta" leave **2 borderline spans of 321 read**: a Spanish `a la voz de «pasen» entró …` (a called reply written as a noun phrase) and a French `«Tu bois l'eau de ta citerne» dit la Bible` (a quotation formula). Neither is a clear loss, and the figure is under 1%, but it is not 0: a different reader could count more. #6030 must not claim the rule is lossless, only that it lost none of 34 labelled and about 2 of 321 audited spans.
 
 ## The chosen rule: R21 at N=6, in precise words
+
+**What ships is R21 plus the #6060 and #6062 additions, listed under "Shipped additions" at the end of this section.** Conditions 1 to 7 and the pseudo-code are R21 as calibrated; the code blocks that follow are the harness's copy of it (3-word left look-back). The shipped function is `isEmbeddedNarrationQuote` in `server/src/analyzer/dialogue-structure/parser.ts`, and the stem list below is the shipped one.
 
 The rule applies only to a quoted run that `parseQuoteParagraph` found in a paragraph that does **not** open with the dialogue dash, in a language whose conventions have `dialogueOpen` set (today `es`, `fr`, `ru`). For every other language nothing changes. A run is reclassified from `speech` to `narration` when **all** of these hold:
 
@@ -174,19 +176,49 @@ const finite = (lang: string, toks: string[]) => (lang === 'ru' ? toks.filter((w
 
 Only `tagAdj`, `colon2`, `dashRight`, `dashOpen`, `endComma`, `anyPunct`, `units`, `narrL`, `narrR` are used by the chosen rule (`tagAny`, `tagNear`, `governed` and `colonBefore`, `speechVerb` belong to the other candidates). `endComma` is `/[,，、;]\s*$/u.test(trimmed)` on the trimmed interior, and `anyPunct` is `FINAL_P.test(interior)` with `FINAL_P = /[.!?…。！？]/u`.
 
+### Shipped additions to R21 (#6060 and the #6062 review fixes)
+
+All of these only ever turn a would-be reclassification back into speech (the replay below shows 0 speech spans added in any book). They are measured under "#6062 re-measure".
+
+- **A. Postposed tag (#6060, fr and es only).** The first word right after the closing mark is a tag verb (a stem from the list below): a comma or dash may sit between, and a French inversion pronoun may follow. `«…» dit-il`, `«…» pensa X`, `«…» dijo Pedro` stay speech.
+- **B. Left look-back N=4 (#6062).** Condition 2's last clause reads the 4 words before the run, not 3 (`EMBEDDED_QUOTE_LOOKBACK = 4`). The 3-word and 8-word windows after a colon and the 4-word window after a comma are unchanged.
+- **C. Clitic skip (#6062).** Clitic and reflexive pronouns after the closer are skipped before addition A's first-word test: fr `me te se lui leur nous vous le la les`, `m' t' s' l'`; es `me te se le les lo la los las nos os` (`«…» lui dit Paul`, `«…» se demanda Paul`, `«…» le dijo Pedro`).
+- **D. fr inversion (#6062).** Any fr `<verb>(-t)-il/-elle/-ils/-elles/-on` straight after the closer is a tag, whatever the verb.
+- **E. ru `», —` (#6062).** For `ru`, a comma, a dash and then a word straight after the closer is the author's-words tag construction, so the run stays speech.
+- **F. Conventions' stems joined (#6062).** The stem list of a language is the list below plus that language's `speechVerbStems` and `beatVerbStems` (`lang/<lang>.ts`, normalised the same way as the words).
+- **G. `[n]` footnote skip (#6062).** A bracketed numeric footnote marker (`[8]`, `[12]`; digits only) straight after the closer is skipped before addition A's first-word test, so `"…"[8] comenzó a gritar Plutón` keeps its tag verb as the first word.
+
+Pseudo-code of the shipped rule, with the calibrated `tagAdj` extended by B and the additions applied in the order the code applies them (all after conditions 1, 3, 5, 6 and 7, which are cheap exits):
+
+```
+reclassify(run) =
+     conv.dialogueOpen is set
+  && (narrL || narrR)
+  && units <= 6 && !anyPunct && !endComma && !dashOpen
+  && !tagAdj                       // right: comma/dash then a stem in the next 3 words;
+                                   // left: after a colon the 8 words before, after a comma the 4,
+                                   //       and in any case the 4 words before (B)
+  && !(ru && right matches `, —` word)                          // E
+  && !(fr/es && first word after the closer is a stem           // A, with G, C and D:
+       or fr inversion)             //   skip `[n]`, skip clitics, then test
+  && !(colon2 && (dashRight || units > 2))
+```
+
+Both `speechVerbStems` and `beatVerbStems` are in the stem list the code tests (F), which is the list below plus those two.
+
 ### The tag-verb stems the rule uses (`TAG_STEMS`)
 
-A stem matches the start of a word. A stem ending in `$` must equal the whole word. Words are the sentence side lower-cased, `ё` folded to `е`, split on anything that is not a letter or digit. Duplicates in the lists are harmless. The `en` and `de` lists in the harness are not used by this rule (it does not apply to those languages) and are not reproduced here.
+A stem matches the start of a word. A stem ending in `$` must equal the whole word. Words are the sentence side lower-cased, `ё` folded to `е`, split on anything that is not a letter or digit. The `en` and `de` lists in the harness are not used by this rule (it does not apply to those languages) and are not reproduced here. This block is the code's list exactly (`EMBEDDED_QUOTE_TAG_STEMS` in `parser.ts`, before the conventions' stems of addition F are joined); `server/src/analyzer/dialogue-structure/embedded-quote-stems-doc.test.ts` fails if the two differ. Relative to the harness copy the calibration ran on, `s'écri` and `s'exclam` are gone (the tokenizer splits on the apostrophe, so they never matched), `écri` and es `pensé` are added, the fr `rican`, `disoit` stems are added, and the duplicate `ответил` is dropped.
 
 ```ts
-  fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', "s'écri", 'écria', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
+  fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', 'écri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
-    "s'exclam", 'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
-    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl'],
+    'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit'],
   es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
-    'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensab', 'declar',
+    'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensé', 'pensab', 'declar',
     'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri'],
-  ru: ['сказа', 'говор', 'ответил', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
+  ru: ['сказа', 'говор', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
     'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
     'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
     'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв'],
