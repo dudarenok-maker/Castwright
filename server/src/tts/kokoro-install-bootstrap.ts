@@ -73,7 +73,8 @@ export interface KokoroInstallOptions {
       (#6044). Defaults to never broken (no live signal). An unanswering
       sidecar counts as broken, for run() — an explicit install/repair click —
       and for recheck(), which promotes a job only once the sidecar answers
-      and reports the import OK. */
+      and does not report the import broken (a `null`, the usual value after a
+      respawn, counts as not broken). */
   importBrokenFn?: () => boolean | Promise<boolean>;
   /** Proves `from kokoro_onnx import Kokoro` works in the sidecar venv, run
       inside the hold after the installer and the ORT restore; rejects with
@@ -297,7 +298,7 @@ export class KokoroInstallBootstrap {
       this.transition(job, 'error', {
         error:
           'The Kokoro files are in place, but the kokoro_onnx package still fails to import, so Kokoro will not load: ' +
-          `${ort.importError.message} Reinstall it in the sidecar venv (pip install kokoro-onnx), then press Repair again.`,
+          `${ort.importError.message} Reinstall it in the sidecar venv (pip install kokoro-onnx), then press Try again.`,
       });
       return;
     }

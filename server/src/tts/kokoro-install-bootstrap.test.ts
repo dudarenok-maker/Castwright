@@ -132,13 +132,14 @@ describe('KokoroInstallBootstrap', () => {
       spawnFn: () => makeFakeChild(0) as never,
       ...OFFLINE,
       verifyImportFn: async () => {
-        throw new Error("ModuleNotFoundError: No module named 'kokoro_onnx'");
+        throw new Error("No module named 'kokoro_onnx' [import-marker-6044]");
       },
     });
     const job = b.start();
     await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
     expect(b.getJob(job.id)?.status).toBe('error');
-    expect(b.getJob(job.id)?.error).toContain('kokoro_onnx');
+    expect(b.getJob(job.id)?.error).toContain('import-marker-6044');
+    expect(b.getJob(job.id)?.error).toContain('press Try again');
     expect(b.getJob(job.id)?.step).not.toBe('Done. Kokoro installed.');
   });
 
