@@ -406,9 +406,10 @@ export function ExportAudiobookModal({
   /* Retry from FAILED: drop the failed job from the slice and re-submit
      the job's own format/destination (and caption fields) immediately, not
      the picker's live state, which the user may have changed since — the
-     same body the Listen rail's Retry sends (retryExport). The picker
-     doesn't reappear mid-flight because handleSubmit synchronously sets the
-     new activeJobId on success. */
+     same body the Listen rail's Retry sends (retryExport). Until the
+     POST answers there is no active job: the job row is gone and the primary
+     button reads "Starting…" (submitting is set); handleSubmit sets the new
+     activeJobId only on success, after the await. */
   const handleRetry = () => {
     const failed = activeJob;
     if (activeJobId) {
