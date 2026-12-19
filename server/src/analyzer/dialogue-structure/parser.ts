@@ -732,12 +732,12 @@ export const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
 };
 
 /* #6062 pass 3: es speech verbs whose form the list above does not enumerate
-   (`advirtió`, `repetía`, `repetían`, `reflexionaba`). Tested ONLY against the first
-   word after the closing mark: added to the shared list they would also join a
+   (`advirtió`, `repetía`, `reflexionaba`; `repetía` also covers `repetían`). Tested ONLY
+   against the first word after the closing mark: added to the shared list they would also join a
    fragment to a look-back verb (`repetía entre sollozos el «mea culpa»`). Not part of
-   the doc's `TAG_STEMS`, so the stems-doc test does not read it. */
-const EMBEDDED_QUOTE_POSTPOSED_STEMS: Record<string, string[]> = {
-  es: ['advirt', 'repetía', 'repetían', 'reflexionaba'],
+   the doc's `TAG_STEMS`; the stems-doc test pins it to its own doc block. */
+export const EMBEDDED_QUOTE_POSTPOSED_STEMS: Record<string, string[]> = {
+  es: ['advirt', 'repetía', 'reflexionaba'],
 };
 
 const EMBEDDED_QUOTE_MAX_WORDS = 6;
@@ -843,9 +843,11 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   if (!EMBEDDED_QUOTE_LETTER.test(left) && !EMBEDDED_QUOTE_LETTER.test(right)) return false;
 
   const ltAll = embeddedQuoteTokens(left);
-  const rtAll = embeddedQuoteTokens(right);
+  // A `[n]` footnote marker straight after the closer is not a word: skip it for the tag tests below.
+  const tagRight = right.replace(/^\s*\[\d{1,3}\]/u, '');
+  const rtAll = embeddedQuoteTokens(tagRight);
   const colonL = /[:：]\s*[-—–―]*\s*$/u.test(left);
-  const connR = /^\s*[,;–—―-]/u.test(right);
+  const connR = /^\s*[,;–—―-]/u.test(tagRight);
   const connL = /[:：,，]\s*[-—–―]*\s*$/u.test(left);
   const tagAdj =
     (connR && embeddedQuoteWordStart(embeddedQuoteFinite(lang, rtAll.slice(0, 3)), stems)) ||
@@ -855,7 +857,7 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
 
   /* #6062 ru author's words: «…», — улыбнулся Антон. A comma then a dash then a
      word straight after the closer is the `, —` tag construction. */
-  if (lang === 'ru' && /^\s*,\s*[—–―-]\s*\p{L}/u.test(right)) return false;
+  if (lang === 'ru' && /^\s*,\s*[—–―-]\s*\p{L}/u.test(tagRight)) return false;
 
   /* #6028/#6060 postposed tag: the first word right after the closing mark (a
      comma or dash optional, a `[n]` footnote marker and clitic/reflexive

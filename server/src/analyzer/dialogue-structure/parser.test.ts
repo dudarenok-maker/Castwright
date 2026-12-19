@@ -1803,6 +1803,11 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
     it('`repetían` straight after the closer keeps the quote as speech', () => {
       expect(speech('«Esta noche baile», repetían las vecinas del pueblo.', 'es')).toEqual(['Esta noche baile']);
     });
+    it('a `[n]` footnote marker after the closer does not hide a comma-right tag verb', () => {
+      const line = 'empezó a gritar la fiera boca.';
+      expect(speech(`«Raphel mai», ${line}`, 'es')).toEqual(['Raphel mai']);
+      expect(speech(`«Raphel mai»[40], ${line}`, 'es')).toEqual(['Raphel mai']);
+    });
     it('the same verbs BEFORE a fragment (the look-back) do not make it speech', () => {
       expect(speech('Repetía entre sollozos el «mea culpa» cada noche.', 'es')).toEqual([]);
       expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);
