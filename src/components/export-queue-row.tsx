@@ -63,7 +63,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
   /* Buttons are enabled only when the parent wired a handler. The export
      modal wires onDownload, onRetry and onRemove for the active job (no
      Copy link); the Listen rail wires onDownload, onCopyLink, onRemove and
-     onRetry. */
+     onRetry. Remove is drawn only on a done or failed row. */
   const touchClass =
     'inline-grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0';
   const interactiveClass = `${touchClass} p-1.5 rounded-full text-ink/60 hover:text-ink hover:bg-ink/4`;
@@ -162,15 +162,19 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
                   <IconRefresh className="w-4 h-4" />
                 </button>
               ))}
-            {onRemove ? (
-              <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
-                <IconTrash className="w-4 h-4" />
-              </button>
-            ) : (
-              <button disabled title="Remove — coming soon" className={disabledClass}>
-                <IconTrash className="w-4 h-4" />
-              </button>
-            )}
+            {/* Remove only hides the row (no DELETE), so on a running build it would leave
+                the job working with nothing on screen: it shows on finished or failed rows
+                only, and the footer Cancel stops a running one (#6068). */}
+            {(item.status === 'done' || item.status === 'failed') &&
+              (onRemove ? (
+                <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ) : (
+                <button disabled title="Remove — coming soon" className={disabledClass}>
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ))}
           </span>
         </span>
       </div>

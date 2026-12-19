@@ -633,6 +633,26 @@ describe('ExportAudiobookModal — job row Retry and Remove (#6068)', () => {
     expect(within(row).getByTitle('Retry')).toBeEnabled();
     expect(within(row).getByTitle('Remove')).toBeEnabled();
   });
+
+  it('(d) a running job’s row has no Remove (it would hide the build, not stop it)', async () => {
+    mockedApi.createBookExport.mockResolvedValueOnce(
+      makeJob({ id: 'exp_run', status: 'in_progress', progress: 0.2 }),
+    );
+    render(
+      <Provider store={makeStore()}>
+        <ExportAudiobookModal open={true} bookId="demo__sa__test" onClose={vi.fn()} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('export-format-mp3-zip'));
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    fireEvent.click(submit);
+    const row = await screen.findByTestId('export-active-job');
+    expect(within(row).queryByTitle(/Remove/)).toBeNull();
+  });
 });
 
 /* Plan 33 — Voice tile opens the modal in Voice mode: format radio
