@@ -710,7 +710,7 @@ headings that `1998e177` recognised. Same bar as the earlier rounds (owner, 2026
 imports further from its true chapter count than v4, apart from the two documented limits. Owner
 ruling: apply the reviewer's measured fix, nothing broader.
 
-1. **Finding 1: a cut can only under-split.** When a back-matter heading cuts a run, the start of
+1. **Finding 1: a cut mostly under-splits** (fix round 8 corrects "can only under-split": a cut lifted the near-constant-spacing refusal, and the exemption below hid a heading under a running folio). When a back-matter heading cuts a run, the start of
    the run it cut is recorded (`cutRunStart`), and no run that opens past it can be the book's
    first. A cut run that is dropped (one or two members left) therefore still blocks what follows:
    the notes or appendix behind a real heading, or a chapter's own sections, no longer stand in for
@@ -723,15 +723,15 @@ ruling: apply the reviewer's measured fix, nothing broader.
    count) where `1998e177` read all four, and the owner's bar says those PDFs must read 4. So the
    reviewer's second direction is taken as well, narrowly: a heading-shaped line that is the first
    non-blank line under a numeral line is not a back-matter heading (back matter comes after body
-   text, never straight under a numeral). It applies to the cut and to the divider scan alike.
+   text; fix round 8 narrows this to a numeral that belongs to the run, because a running folio drawn first on a page is a numeral candidate too and `16`, then `Notes` is a real heading, not a title). It applies to the cut and to the divider scan alike.
 3. **Finding 2: the matcher is generous again.** The capital-letter rule and the small-words list
    are gone. A back-matter heading is a short line (50 characters, 7 words, no `.`, `!` or `?`)
    that starts with a notes word (after an optional `A` / `An`) or ends in `notes`, in any case:
    `Notes and references`, `Notes on sources`, `Notes on the text`, `Notes and further reading`,
    `Appendix: tables`, `Notes or Sources`, `Explanatory notes`, `A note on sources`, `Translator's
    notes`. The two prose guards stay and each is pinned (length, sentence punctuation); a sentence
-   that starts or ends with a notes word and carries no full stop is now a heading, which the cut
-   makes an under-split at worst.
+   that starts or ends with a notes word and carries no full stop is now a heading; the cut makes that
+   an under-split in most books (fix round 8: not in a run of near-constant spacing, which it used to unlock).
 4. **Minor items.** `RELEASE_NOTES.md` now names both documented limits. The PR body declares the
    `docs/BACKLOG.md` sync (`c1e4ac87`, fs-81 / #5958: generator output, no hand edit). The stale
    "last chapter's long opening" bullet is removed from Known limits (its example reads 15, the true
@@ -764,7 +764,9 @@ layout R unless marked; "worse" is further from the true count than v4.
 | word-titled chapters with numbered sections | 7 | 7 | 7 | 35 |
 
 No family is further from the truth than v4 anywhere outside the three documented-limit rows, and
-none is worse than at `1998e177` or `c1e4ac87`.
+none is worse than at `1998e177` or `c1e4ac87` in the families measured up to fix round 7. Fix round 8
+found this false for two routes pass 8 did not probe (a folio above a heading, a cut numbered-points
+run): see below.
 
 Mutations (each against `pdf-normalize.test.ts`, now 203 cases; the file and `pdf.ts` byte-identical
 before and after the battery, which builds each mutant in a scratch copy). Red cases this round: the
@@ -799,5 +801,106 @@ chapter over 50% of the text 36 / 34, single chapter 18 / 18.
 
 What this still costs: a heading-shaped line in the body of an early chapter (`Field Notes` as its
 own paragraph) or a sentence-like line that carries no full stop and starts or ends with a notes word
-leaves the book unread (an under-split to v4's count, never further from the truth than v4). A
-chapter *title* of that shape is not one (it sits straight under the numeral).
+leaves the book unread when it is in chapter 1 or 2 (an under-split to v4's count); in a later
+chapter the chapters before it are rewritten and the rest stay bare (fix round 8: `fhb` late, 0 worse
+than v4, 46 of 200 exact). A chapter *title* of that shape is not one when the numeral above it is an
+opener of the run being cut.
+
+## Fix round 8 (PR #6061, after review pass 9)
+
+Pass 9 found two more routes by which a book can import further from its true chapter count than
+v4, both introduced by earlier rounds of this PR. Owner ruling (2026-12-19): apply both of the
+reviewer's measured directions, plus a test that only the near-constant-spacing rule decides.
+
+1. **Finding 1: a running folio above a back-matter heading.** pdf-parse emits a folio drawn first on
+   a page as `...\n\n16\nNotes`, so the `Notes` heading sat straight under a numeral candidate and the
+   fix-round-7 exemption took it for a chapter title: it cut nothing, and the chapter run read on into
+   the notes (4 chapters, notes per chapter: truth 4, v4 1, read 8 on a real Chromium PDF). A heading
+   is now exempt only when the numeral above it is a member of the run being cut (and, in the
+   back-matter check before a later part, a member of a kept run). A folio is never a member of the
+   chapter run. The fix-round-7 claim "back matter comes after body text, never straight under a
+   numeral" was false and is corrected above and in `pdf.ts`.
+2. **Finding 2: a cut lifted the near-constant-spacing refusal.** The refusal of runs of 8 or more
+   near-constant numerals (numbered points, an essay or recipe book: no chapters at all) ran on the
+   cut chain only. A heading-shaped line in point 3 to 7 cut the run to 3 to 7 members, below the
+   rule's 8, and the points were rewritten as 3 to 7 chapters (truth 1, v4 1). Since round 6's cut
+   this happened for `Notes`; fix round 7's wider matcher extended it to `Notes on serving`,
+   `Sources and further reading` and `notes from the kitchen`. The refusal (with its sections
+   exception) is now also applied to the whole uncut run (`isRefusedAsUniform`). "A cut only ever
+   under-splits" was false and is corrected (`pdf.ts`, release notes, above).
+3. **Minor: "only leaves the book unread"** is true only for a heading-shaped line in chapter 1 or 2.
+   In chapter 3 or later the chapters before it are rewritten and the rest stay bare (`fhb` late: 0
+   worse than v4, 46 of 200 exact for the plain shape). Corrected in the release notes and `pdf.ts`.
+4. **Test comment.** `pdf-normalize.test.ts` credited the near-constant-spacing rule for refusing
+   10 and 12 numbered points of 34 to 40 sentences; their median gap is about 2,400 characters, so
+   the 3,000-character bar refuses them. The comment is fixed and the rule now has its own cases,
+   with points of 50 to 52 sentences that clear the bar.
+
+**Tests** (216 cases in `pdf-normalize.test.ts`, 13 new). At the previous head (`b36f8f9f`) 9 of the
+13 are red and the other 4 are green controls (8, 10, 12 and 14 numbered points with no heading-
+shaped line); an observed failure at that head was `expected [ 'Chapter 1', 'Chapter 2', ...(6) ] to
+deeply equal [ 'Chapter 1', 'Chapter 2', ...(2) ]` for the folio-above-`Notes` case and
+`expected 'Preface sentence 0 carries on ...' to be 'Preface sentence 0 carries on ...'` (the
+numbered points rewritten) for the cut points. All 13 are green after.
+
+**Mutations** (scratch copies; `pdf.ts` and the test file sha256-identical before and after):
+unmutated 216/216; cut exemption without numeral ownership 4 red; kept-run ownership off 1 red;
+whole-run uniform refusal off 5 red; `isTooUniform` always false 9 red (the 4 controls and the 5
+cut cases, so the spacing rule now has cases of its own); and the earlier mutants re-run: the
+recorded-cut block off 5, the cut not recorded 5, the exemption never applied 9, its blank-line skip
+off 1, the 7-word limit off 1, the 50-character limit off 1, the sentence-punctuation check off 1.
+
+**Harness.** Every earlier harness (`p6`, `p6r`, `p7r`, `p8r`, `fam6/7/8`, `fh`, `fhb`, `partnotes7/8`,
+`stitch7/8`, `lines`, `limits`, `repro`, `intro`, `notes2`, `div`, `misc`, `last2`) re-run with the
+comparator in the "prev" slot at `1998e177`, `c1e4ac87` and `b36f8f9f` and after = this head, plus
+the reviewer's pass-9 `e1` (folio layouts f0 to f3, `Notes` and `Appendix` headings) and `e3`
+(numbered points: `Notes`, `Notes on serving`, `Sources and further reading`, `notes from the
+kitchen`, 100 books each). 200 books per family unless stated; "worse" is further from the true count
+than v4.
+
+| Family | Worse: `1998e177` | Worse: `c1e4ac87` | Worse: `b36f8f9f` | Worse: head |
+| --- | ---: | ---: | ---: | ---: |
+| e1 f1 (folio only above the heading), notes per chapter / parts stitched into notes / notes under `Part` headings | 60 / 14 / 0 | 0 / 0 / 0 | 60 / 17 / 2 | **0 / 0 / 0** |
+| e1 f2 (folios on every continuation page and above the heading), same three | 10 / 1 / 0 | 8 / 1 / 0 | 10 / 9 / 1 | **8 / 1 / 0** |
+| e1 f3 (control: no folio above the heading) | 10 / 1 / 0 | 8 / 1 / 0 | 8 / 1 / 0 | 8 / 1 / 0 |
+| e1 f1 / f2 with `Appendix` | as `Notes` | | | 0 / 0 / 0 and 8 / 0 / 0 |
+| e3 numbered points, line in point 3 to 7: `Notes`, `Notes on serving`, `Sources and further reading`, `notes from the kitchen` (100 each) | 0 | 100 each | 100 each | **0 each** |
+| e3 control (no line), and the 34-sentence points | 0 | 0 | 0 | 0 |
+| fh early, late and none, 7 shapes each | 0 to 4 | 0 to 33 | 0 | 0 |
+| fhb early, late and none, 7 shapes each | 0 to 4 | 0 to 33 | 0 | 0 |
+| nine phrasings, notes under `Part` headings and the first run stitched into the notes (`partnotes8`, `stitch8`) | 0 to 67 | 0 to 77 | 0 | 0 |
+| p6, p6r, p7r and p8r families (plain, strays, parts, sections, folio, numbered list, notes, dividers, intro, limits, misc, last2) | 0 | 0 | 0 | 0 |
+| **Documented limits**, unchanged: word-titled chapters then notes / then an appendix; `Part N`-titled sections with unnumbered chapters; word-titled chapters with numbered sections | 32 / 31, 198, 7 | same | same | **same** (32 / 31, 198, 7) |
+
+**Not at the bar.** Two f2 / f3 rows are above 0 worse than v4: notes per chapter 8 of 200 and notes
+stitched into a first part 1 of 200, in the layouts where every continuation page carries a folio
+(f2 with a folio above the heading, f3 without). These are exactly the `c1e4ac87` figures (8 and 1;
+`1998e177` has 10 and 1, and `b36f8f9f` 10 and 9 in f2), pass 9 reports them as the residue of its own
+direction, and no direction in pass 9 fixes them; they are reported here rather than hidden. One more
+book, in the fhb late notes-per-chapter family (1 of 200), reads further from the truth than at
+`b36f8f9f` and `c1e4ac87`, still not further than v4 (the whole-run uniform refusal leaves it an
+under-split).
+
+Real Chromium PDFs (real `parsePdf`; truth, v4, `1998e177`, `c1e4ac87`, `b36f8f9f`, after):
+
+| PDF | Truth | v4 | `1998e177` | `c1e4ac87` | `b36f8f9f` | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `P8-a` (5 chapters, `Field Notes`, appendix of 8) | 5 | 1 | 5 | 1 | 5 | **5** |
+| `P8-b`, `P8-c`, `P8-d` | 5, 4, 4 | 1 | 5, 4, 4 | 1, 8, 8 | 5, 4, 4 | **5, 4, 4** |
+| four P8 controls | 5, 5, 4, 4 | 1 | | | 5, 5, 4, 4 | **5, 5, 4, 4** |
+| `R7-a*` (2 x 4 chapters, notes by part, 6 files) | 8 | 4 | 8 to 13 | 10 | 10 | 10 |
+| `R7-b` (documented) | 3 | 1 | 7 | 7 | 7 | 7 |
+| `P9-perChapter-folio-heading` (4 chapters, folio above `Notes`, notes per chapter) | 4 | 1 | 8 | 4 | 8 | **4** |
+| `P9-stitch-folio-heading` (3 + 4 chapters in two parts, notes under `Part` headings, folio above `Notes`) | 7 | 4 | 9 | 7 | 9 | **7** |
+| `P9-byPart-folio-*` (2 x 4 chapters, notes by part, the R7-a shape) | 8 | 4 | 8 to 10 | 10 | 8 to 10 | 10 |
+| `P9-*` without the folio, `F9-*` header / footer folio files | | | | | | unchanged from `b36f8f9f` |
+
+Library re-run (`6046-library-sweep.mjs`, the same 84 PDFs, saved as `after-fixround8`): identical to
+fix round 7, book by book. Only #46, #47 and #56 change from the baseline (#46 and #47 are the
+accepted ones; #56 is at 52 against the EPUB's 198, v4 8). No book is further from its EPUB's count
+than v4 except #46 and #47. Aggregates, before / after: PDF count equals the EPUB's 14 / 14, within
++-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 / 34, largest chapter over 50%
+of the text 36 / 34, single chapter 18 / 18.
+
+Server: `vitest run src/parsers src/routes/import` 1158 passed (18 skipped); `pdf-real.test.ts` under
+the slow config 5/5; `npm run typecheck` and eslint on the changed files clean.
