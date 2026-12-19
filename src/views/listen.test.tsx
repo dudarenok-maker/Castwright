@@ -732,6 +732,50 @@ describe('ListenView — export-queue per-row actions (plan 18a)', () => {
 
     expect(store.getState().exports.byBookId['demo__sa__test']).toHaveLength(0);
   });
+
+  it('a running row in the rail has no Remove (it would hide the build, not stop it)', () => {
+    const store = configureStore({
+      reducer: {
+        exports: exportsSlice.reducer,
+        account: accountSlice.reducer,
+        ui: uiSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: castSlice.reducer,
+      },
+    });
+    const job: BookExportJob = {
+      id: 'job-3',
+      bookId: 'demo__sa__test',
+      status: 'in_progress',
+      format: 'm4b',
+      destination: 'download',
+      createdAt: new Date().toISOString(),
+      progress: 0.3,
+      filename: 'Demo — Full audiobook.m4b',
+      sizeBytes: 0,
+    };
+    store.dispatch(exportsActions.exportStarted(job));
+
+    render(
+      <Provider store={store}>
+        <ListenView
+          bookId="demo__sa__test"
+          chapters={chapters}
+          characters={characters}
+          library={voices}
+          currentTrack={null}
+          bookMeta={baseMeta()}
+          bookCoverGradient={['#2C7A4B', '#0F3A23']}
+          bookCoverImageUrl={null}
+          isMetaDirty={false}
+          {...baseHandlers()}
+        />
+      </Provider>,
+    );
+
+    expect(screen.queryByTitle(/Remove/)).not.toBeInTheDocument();
+    expect(store.getState().exports.byBookId['demo__sa__test']).toHaveLength(1);
+  });
 });
 
 describe('ListenView — "Play from the start" vs. a skipped no-text chapter (#3507)', () => {
