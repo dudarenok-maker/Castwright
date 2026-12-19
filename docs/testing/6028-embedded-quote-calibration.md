@@ -186,8 +186,8 @@ All of these only ever turn a would-be reclassification back into speech (the re
 - **D. fr inversion (#6062).** Any fr `<verb>(-t)-il/-elle/-ils/-elles/-on` straight after the closer is a tag, whatever the verb.
 - **E. ru `», —` (#6062).** For `ru`, a comma, a dash and then a word straight after the closer is the author's-words tag construction, so the run stays speech.
 - **F. Beat-verb entries in the stem list (#6062).** The conventions' `speechVerbStems` and `beatVerbStems` (`lang/<lang>.ts`) are NOT joined to the list: they are written for a substring test, not for a word start, so a join re-adds `cont` (`contra`), `rí` (`río`), `cri` (`crime`), `rit`, `пожа` (`пожар`, `пожалуй`) and `отрез` (`отрезок`), and a fragment beside one of those becomes speech again. The list below already covers the speech verbs word-shaped; addition F is only the beat verbs it lacked, written as word-shaped entries at the end of each language's list: es `asintió sonrió suspiró frunció encogió rió$`, fr `hocha sourit soupira fronça haussa rit$`, ru `кивн улыбн вздохн нахмур помолча покача` and the whole words `пожал$ пожала$ пожали$`.
-- **G. `[n]` footnote skip (#6062).** A bracketed numeric footnote marker (`[8]`, `[12]`; digits only) straight after the closer is skipped before addition A's first-word test, so `"…"[8] comenzó a gritar Plutón` keeps its tag verb as the first word.
-- **H. es postposed-only verbs (#6062 pass 3).** `advirt`, `repetía`, `repetían` and `reflexionaba` (forms the list does not enumerate: `advirtió`, the imperfects) count as a tag only as the first word after the closer, in addition A's test. They are a separate constant (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), not part of the list below, and are not tested in the look-back: joined to the list they would also keep `repetía entre sollozos el «mea culpa»` and `advirtió á los «camaradas»` as speech (two fragments lost). Four corpus lines read as narration before this (`pg/es/52597.txt` ×2, `55514.txt`, `25640.txt`) and read as speech now.
+- **G. `[n]` footnote skip (#6062).** A bracketed numeric footnote marker (`[8]`, `[12]`; digits only) straight after the closer is skipped before addition A's first-word test, so `"…"[8] comenzó a gritar Plutón` keeps its tag verb as the first word. Pass 4 extended the same skip to the comma-right test (the tag verb within 3 words after a comma or dash) and to the ru `», —` test: `"Raphel mai amech isabi almi"[40], empezó a gritar la fiera boca` (`pg/es/57303.txt`) was narration with the marker unskipped there, and is speech now (0 fragments lost; bars unchanged).
+- **H. es postposed-only verbs (#6062 pass 3).** `advirt`, `repetía` and `reflexionaba` (forms the list does not enumerate: `advirtió`, the imperfects; `repetía` also covers `repetían` as a word start) count as a tag only as the first word after the closer, in addition A's test. They are a separate constant (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), not part of the list below, and are not tested in the look-back: joined to the list they would also keep `repetía entre sollozos el «mea culpa»` and `advirtió á los «camaradas»` as speech (two fragments lost). Five corpus lines read as narration before this (`pg/es/52597.txt` ×2, `55514.txt`, `25640.txt`, `61851.txt`) and read as speech now. The list is pinned to the block under "The es postposed-only stems" below by `embedded-quote-stems-doc.test.ts`.
 
 Pseudo-code of the shipped rule, with the calibrated `tagAdj` extended by B and the additions applied in the order the code applies them (all after conditions 1, 3, 5, 6 and 7, which are cheap exits):
 
@@ -230,6 +230,14 @@ A stem matches the start of a word. A stem ending in `$` must equal the whole wo
 
 Cyrillic appears in this document only in the code blocks (the Russian stem list above, the infinitive endings and the `ё` fold) and in two prose mentions of the letter `ё`: it is the rule's own vocabulary, not text from any book.
 
+### The es postposed-only stems (addition H)
+
+Tested only against the first word after the closer, in addition to `TAG_STEMS`. This block is the code's list exactly (`EMBEDDED_QUOTE_POSTPOSED_STEMS` in `parser.ts`); the same test fails if the two differ.
+
+```ts
+  es: ['advirt', 'repetía', 'reflexionaba'],
+```
+
 ## Corpus-wide effect of the chosen rule
 
 All quoted spans the parser emits from non-dash paragraphs, and how many R21 at N=6 would turn into narration:
@@ -270,7 +278,7 @@ Speech it wrongly reclassifies (the 2 borderline ones above): `es` "…a la voz 
 
 ## Replay
 
-Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and over the sitting book, once before the change and once after it, and compares speech spans paragraph by paragraph. The rule replayed is #6030's rule as extended by #6060 (a quote followed directly by a tag verb stays speech, for `fr` and `es`; commit `11672c93`) and by the #6062 review fixes ("#6062 re-measure" below). The figures in this section were re-run after the pass-3 fix (the final rule: the #6062 review fixes, the follow-up that removed the conventions' stem union, and addition H); before #6062 the corpus table read `es` 1,105 paragraphs / 27,810 after / 1,401 removed, `fr` 1,167 / 32,210 / 1,511, `ru` 33 / 132 / 64, total 2,305 / 360,545 / 2,976.
+Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and over the sitting book, once before the change and once after it, and compares speech spans paragraph by paragraph. The rule replayed is #6030's rule as extended by #6060 (a quote followed directly by a tag verb stays speech, for `fr` and `es`; commit `11672c93`) and by the #6062 review fixes ("#6062 re-measure" below). The figures in this section were re-run after the pass-4 fix (the final rule: the #6062 review fixes, the follow-up that removed the conventions' stem union, addition H, and the footnote skip extended to the comma-right test); before #6062 the corpus table read `es` 1,105 paragraphs / 27,810 after / 1,401 removed, `fr` 1,167 / 32,210 / 1,511, `ru` 33 / 132 / 64, total 2,305 / 360,545 / 2,976.
 
 **Method.** The "before" parser is `git show 95592d51~1:server/src/analyzer/dialogue-structure/parser.ts`, the file as it was immediately before #6030, exported to a scratch directory with its relative imports pointed at the worktree's files. The "after" parser is the worktree's. Nothing is toggled behind a flag. A paragraph is "changed" when its span kinds or its set of `speech` spans differ.
 
@@ -280,14 +288,14 @@ Step 3 of the chain (#6031) replays the shipped parser over the whole corpus and
 |---|--:|--:|--:|--:|--:|--:|--:|
 | de | 40 | 0 | 0 | 36,636 | 36,636 | 0 | 0 |
 | en | 40 | 0 | 0 | 88,397 | 88,397 | 0 | 0 |
-| es | 40 | 37 | 1,093 | 29,211 | 27,829 | 1,382 | 0 |
+| es | 40 | 37 | 1,092 | 29,211 | 27,830 | 1,381 | 0 |
 | fr | 40 | 35 | 1,145 | 33,721 | 32,238 | 1,483 | 0 |
 | ja | 22 | 0 | 0 | 13,587 | 13,587 | 0 | 0 |
 | ru | 9 | 8 | 32 | 196 | 133 | 63 | 0 |
 | zh | 40 | 0 | 0 | 161,773 | 161,773 | 0 | 0 |
-| total | 231 | 80 | 2,270 | 363,521 | 360,593 | 2,928 | **0** |
+| total | 231 | 80 | 2,269 | 363,521 | 360,594 | 2,927 | **0** |
 
-Speech spans added: 0 in every language and in every book. Against the first replay of #6030 alone (removed 1,406 `es`, 1,523 `fr`, 64 `ru`), #6060 gave back 5 `es` and 12 `fr` spans (the genuine turns with a tag verb right after the closing mark) and the #6062 fixes give back a further 19 `es`, 28 `fr` and 1 `ru` (24 `es`, 40 `fr` and 1 `ru` in all, 65 spans; the 5 and 12 are the #6060 measurement at `11672c93`, the rest is the difference to this head's figures; 5 of the `es` 19 are addition H).
+Speech spans added: 0 in every language and in every book. Against the first replay of #6030 alone (removed 1,406 `es`, 1,523 `fr`, 64 `ru`), #6060 gave back 5 `es` and 12 `fr` spans (the genuine turns with a tag verb right after the closing mark) and the #6062 fixes give back a further 20 `es`, 28 `fr` and 1 `ru` (25 `es`, 40 `fr` and 1 `ru` in all, 66 spans; the 5 and 12 are the #6060 measurement at `11672c93`, the rest is the difference to this head's figures; 5 of the `es` 20 are addition H and 1 is the pass-4 footnote skip).
 
 **The sitting book (manuscript id `mns_oyK7Po6BiT`), chapters 7 and 8, parser level.** Only counts leave the process. All 34 labelled spans of chapter 7 and all 19 of chapter 8 were found in the book's chapters.
 
@@ -327,7 +335,7 @@ The review of PR #6062 found genuine turns the tag-verb test still dropped: a cl
 
 N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars hold at N=4 with the same 6 fragments missed as at N=3. The owner's two bars are on the corpus sample; the sitting book is reported for completeness: it stays at 36 of 41 fragments caught, at N=3 and at N=4. An earlier build that joined the conventions' stems whole fell to 35: a Russian `поезда, "Ташкент-Москва", пожалуй, одного …` has `пожалуй` in its tag window, which the Russian beat stem `пожа` (`ru.ts`, `beatVerbStems`) starts as a word start. The curated list has only whole-word `пожал$`/`пожала$`/`пожали$` (`пожал плечами`), which `пожалуй` does not match. Against the span diff of a no-join build the shipped list differs by 0 spans in either direction on the corpus.
 
-Pass 3 (addition H) re-measured through the shipped parser: corpus 61/67 fragments caught, 0/34 speech lost; sitting 36/41 and 0/10, all unchanged.
+Pass 3 (addition H) re-measured through the shipped parser: corpus 61/67 fragments caught, 0/34 speech lost; sitting 36/41 and 0/10, all unchanged. Pass 4 (the `[n]` skip extended to the comma-right and ru `», —` tests) re-measured with `6028-shipped-score.mts` (`CW_REPO` set to the worktree): corpus 61/67 and 0/34, sitting 36/41 and 0/10, unchanged; the replay against pre-#6030 `main` gives removed `es` 1,381, `fr` 1,483, `ru` 63 (2,927), added 0.
 
 The new rows are pinned as tests in `server/src/analyzer/dialogue-structure/parser.test.ts` (`#6062`, one per reported input).
 
