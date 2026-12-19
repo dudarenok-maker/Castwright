@@ -194,16 +194,18 @@ Pseudo-code of the shipped rule, with the calibrated `tagAdj` extended by B and 
 ```
 reclassify(run) =
      conv.dialogueOpen is set
-  && (narrL || narrR)
+  && (narrL || narrR)              // narrR reads the right side with a leading `[n]` skipped (G)
   && units <= 6 && !anyPunct && !endComma && !dashOpen
-  && !tagAdj                       // right: comma/dash then a stem in the next 3 words;
+  && !tagAdj                       // right (`[n]` skipped, G): comma/dash then a stem in the next 3 words;
                                    // left: after a colon the 8 words before, after a comma the 4,
                                    //       and in any case the 4 words before (B)
-  && !(ru && right matches `, —` word)                          // E
+  && !(ru && right (`[n]` skipped) matches `, —` word)          // E, with G
   && !(fr/es && first word after the closer is a stem           // A, with G, C and D:
        or fr inversion)             //   skip `[n]`, skip clitics, then test
   && !(colon2 && (dashRight || units > 2))
 ```
+
+Known limit: a stand-alone spoken sentence followed by a footnote marker (`«Ven aquí»[3].`) is not fully covered. The `[n]` skip reaches condition 1, the comma-right and ru tests and addition A, but the sentence cut (it does not end a sentence at `.[3] `) and the left look-back (it counts a marker as a word) still count the marker. Measured at 0 real-corpus spans.
 
 The stem list the code tests is the list below, beat-verb entries (F) included, plus the first-word-only es entries of H.
 
@@ -306,7 +308,7 @@ Speech spans added: 0 in every language and in every book. Against the first rep
 
 The fragments fall from 24 to 4 and from 17 to 1 as speech spans, and every labelled genuine line stays speech. (Chapter 7 reads the same as it did before #6062; a build that joined the conventions' stems whole kept two more chapter-7 fragments as speech, 6 of 24, see "#6062 re-measure".) These are parser-level counts of `speech` spans in the structure the parser emits; the analyzer-level figures (23 of 163 and 17 of 170 narrator-read spoken spans before) are owed by the on-box row B113.
 
-**Sample check.** A fresh seeded draw (`mulberry32(6062)`) of 54 spans from the 2,933 removed at head `008a8be4` (before addition H; 5 of those spans are now speech) (14 `ru`, 20 `es`, 20 `fr`) was read in context. All 54 are embedded fragments by the #5982 definition: a name, a nickname, a title, a term, a one-word gloss, a defined term in licence boilerplate, or an English gloss in a footnote. The genuine spoken line the earlier draw found, `es` `"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón` (its tag verb sits behind a footnote marker `[8]`), is no longer among the removed spans (addition G keeps it speech). (The first replay, before #6060, drew one genuine turn in 54 and found at least 7 in a heuristic scan.) The earlier version of this paragraph claimed that a scan for "a quote followed within a few characters by a speech verb" found 0 among the removed spans; that scan could not see a verb the rule's own list misses, so its 0 measured the stem list, not the loss, and is withdrawn. The check that does not depend on the list is grammatical: a French inversion (`<verb>(-t)-il/-elle/-ils/-elles/-on/-je/-tu/-nous/-vous`) straight after the closer is a tag by construction, and 0 of the removed `fr` spans have one at this head. Neither check is a full audit: a lost turn with no tag verb beside it would not be found.
+**Sample check.** A fresh seeded draw (`mulberry32(6062)`) of 54 spans from the 2,933 removed at head `008a8be4` (before addition H; 6 of those spans are now speech) (14 `ru`, 20 `es`, 20 `fr`) was read in context. All 54 are embedded fragments by the #5982 definition: a name, a nickname, a title, a term, a one-word gloss, a defined term in licence boilerplate, or an English gloss in a footnote. The genuine spoken line the earlier draw found, `es` `"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón` (its tag verb sits behind a footnote marker `[8]`), is no longer among the removed spans (addition G keeps it speech). (The first replay, before #6060, drew one genuine turn in 54 and found at least 7 in a heuristic scan.) The earlier version of this paragraph claimed that a scan for "a quote followed within a few characters by a speech verb" found 0 among the removed spans; that scan could not see a verb the rule's own list misses, so its 0 measured the stem list, not the loss, and is withdrawn. The check that does not depend on the list is grammatical: a French inversion (`<verb>(-t)-il/-elle/-ils/-elles/-on/-je/-tu/-nous/-vous`) straight after the closer is a tag by construction, and 0 of the removed `fr` spans have one at this head. Neither check is a full audit: a lost turn with no tag verb beside it would not be found.
 
 **Not done here.** The replay cannot say what the analyzer does with the changed structure on a real book; B113 in `docs/testing/onbox-acceptance-register.md` owes that.
 
