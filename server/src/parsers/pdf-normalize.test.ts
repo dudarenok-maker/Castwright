@@ -985,4 +985,77 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       expect(normalizePdfText(text)).toBe(text);
     });
   });
+
+  /* PR #6061 review pass 10, finding 1: the cut run was tested for the median-gap bar on its own, and
+     the early points are the long ones, so numbered points under a page apart on the whole, with a
+     notes-shaped line in point 4, were rewritten as 4 chapters (truth 1, v4 1). The uncut run is
+     tested too: too tight uncut, a cut leaves it unread. */
+  describe('with short numbered points that a notes-shaped line cuts (pass 10)', () => {
+    /* the first 4 points run about 3,600 characters each, the last 6 about 1,600: the points before the
+       line clear the 3,000-character bar alone, the whole run does not, and its spacing is not near-constant */
+    const LENS = [56, 58, 52, 54, 24, 26, 22, 25, 23, 27];
+    const points = (line: string | null, at = 3) =>
+      LENS.map((n, k) =>
+        line && k === at
+          ? `${k + 1}\n\n${para(`Pa${k}`, n >> 1)}\n\n${line}\n\n${para(`Pb${k}`, n - (n >> 1))}`
+          : `${k + 1}\n\n${para(`P${k}`, n)}`,
+      ).join('\n\n');
+
+    it('leaves the points alone with no heading-shaped line', () => {
+      const text = `${para('Preface', 20)}\n\n${points(null)}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it.each([
+      ['Notes', 3],
+      ['Notes', 2],
+      ['Sources and further reading', 3],
+      ['Sources and further reading', 6],
+      ['notes from the kitchen', 4],
+    ])('leaves the points alone when "%s" stands inside the point at index %i', (line, at) => {
+      const text = `${para('Preface', 20)}\n\n${points(line, at)}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+  });
+
+  /* PR #6061 review pass 10, minor 3 (owner decision): a heading-shaped line under the numeral of any run
+     is that numeral's title, not back matter: a chapter's own numbered section titled `Sources` or
+     `Notes` sits under a section numeral, which is a member of the sections run and no member of the
+     chapter run, and must not cut the chapters short. */
+  describe('with a heading-shaped title under a section numeral (pass 10)', () => {
+    const secs = (n: number, title: string | null) =>
+      Array.from({ length: 3 }, (_, k) => `${k + 1}\n${k === 1 && title ? `${title}\n\n` : ''}${para(`S${n}${k}`, 40)}`).join('\n\n');
+
+    it.each(['Sources', 'Notes', 'Glossary'])('reads the 4 chapters when a section of chapter 2 is titled "%s"', (title) => {
+      const text = [chapter(1, 70), chapter(2, 70, secs(2, title)), chapter(3, 85), chapter(4, 100)].join('\n\n');
+      expectRuns(normalizePdfText(text), [4]);
+    });
+  });
+
+  /* PR #6061 review pass 10, minor 1: two branches no test pinned. */
+  describe('with the exemptions of the cut and of the kept runs (pass 10)', () => {
+    const titled = (n: number, title: string, intro: number) => `${n}\n${title}\n${para('Intro', intro)}`;
+
+    /* a heading-shaped chapter title in the first part is no back matter that stands between the parts:
+       Part Two, under its divider, is still read (afterBackMatter exempts a heading under a kept numeral) */
+    it('keeps Part Two when a chapter of Part One is titled "Field Notes"', () => {
+      const one = ['The Long Road', 'Field Notes', 'Winter Wells', 'Iron Gate'].map((t, i) => titled(i + 1, t, 70 + 20 * i)).join('\n\n');
+      const two = [1, 2, 3, 4].map((n) => chapter(n, 70 + 20 * n)).join('\n\n');
+      expect(chapterLines(normalizePdfText(`Part One\n\n${one}\n\nPart Two\n\n${two}`))).toEqual(
+        [1, 2, 3, 4, 1, 2, 3, 4].map((n) => `Chapter ${n}`),
+      );
+    });
+
+    /* 8 chapters of near-equal length would be refused as numbered paragraphs, but each holds 3 tighter
+       sections (chapters of a similar length): a notes-shaped line in chapter 5 cuts the run to its first
+       5 chapters, which are read, and the whole run is not refused as uniform (the sections exception) */
+    it.each([4, 5, 6])('reads the chapters before a "Notes" line in chapter %i of 8 near-equal chapters with sections', (inChapter) => {
+      const secs = (n: number) => sections(3, () => 12, `s${n}`);
+      const text = Array.from({ length: 8 }, (_, i) => {
+        const body = chapter(i + 1, 70, secs(i));
+        return i + 1 === inChapter ? `${body}\n\nNotes\n\n${para('Mid', 10)}` : body;
+      }).join('\n\n');
+      expect(chapterLines(normalizePdfText(text))).toEqual(Array.from({ length: inChapter }, (_, i) => `Chapter ${i + 1}`));
+    });
+  });
 });

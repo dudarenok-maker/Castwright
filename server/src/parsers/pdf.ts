@@ -95,10 +95,11 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    - a run stops at a back-matter heading (`Notes`, `Explanatory notes`, `A note on sources`,
      `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Appendix`, `Afterword`: a short title
      line without sentence punctuation, see isBackMatterHeading): a numeral past one is a note
-     or an appendix section, not a chapter. The first line under a numeral of the run being cut is
-     that chapter's title, not a heading (a folio above it is not such a numeral), no run that opens
+     or an appendix section, not a chapter. The first line under a numeral that belongs to a run
+     (a chapter's, or a chapter's own section's) is that numeral's title, not a heading (a page
+     number that takes no place in any run does not make it a title), no run that opens
      past the start of a run that a heading cut is the book's first, and a run refused as
-     near-constant spacing stays refused when a heading cuts it. A heading-shaped line in a
+     near-constant spacing or as too tight stays refused when a heading cuts it. A heading-shaped line in a
      chapter's body in chapter 1 or 2 leaves the book unread; in a later chapter the chapters
      before it are rewritten and the rest stay bare. Back matter that is the book's only numbered
      run, or word-titled chapters with numbered sections, are not told apart from chapters (see
@@ -204,10 +205,10 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   }
 
   /* The lines that head the back matter. A heading-shaped line that is the first line under a
-     numeral of the run it would cut is that chapter's title (`7`, then `Field Notes`), not back
-     matter. A numeral that is not a member of that run (a running folio drawn first on a page,
-     `16`, then `Notes`) does not make it a title, so `titleUnder` keeps which numeral stands
-     above each heading and the cut and the back-matter check ask whether it belongs to the run. */
+     numeral of a run is that numeral's title (`7`, then `Field Notes`; a chapter's own section `2`,
+     then `Sources`), not back matter. A numeral that is a member of no run (a running folio drawn
+     first on a page, `16`, then `Notes`) does not make it a title, so `titleUnder` keeps which numeral
+     stands above each heading and the cut and the back-matter check ask whether it belongs to a run. */
   const numeralAt = new Set(candidates.map((c) => c.index));
   const backMatter = new Set<number>();
   const titleUnder = new Map<number, number>();
@@ -378,8 +379,9 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      and a heading-shaped line in a chapter's body (`Field Notes`) is then no back matter at all:
      the numbered notes or appendix behind a real heading, or a chapter's own sections, must not
      become the book's chapters in its place, so no run that opens past this point is the first
-     one kept. A cut under-splits: the run keeps its members before the heading, and a run
-     refused as near-constant spacing is refused whole, not only its cut part. */
+     one kept. A cut keeps the run's members before the heading, so a cut run is read only
+     if its whole passes the refusals: one refused as near-constant spacing or as too tight is
+     refused whole, not only in its cut part, which can pass those rules on its own. */
   let cutRunStart = Infinity;
   /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of its
      own (a tighter run inside it): that is chapters of a similar length. */
@@ -395,21 +397,25 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
       )
     );
   };
+  /* The numerals of every run, whichever is cut or kept: a heading under one of them is that
+     section's or chapter's title. */
+  const inAnyRun = new Set(chains.flatMap((chain) => chain.map((c) => c.index)));
   for (const whole of chains) {
     /* A run stops at a back-matter heading: a numeral past it is a note or an appendix
        section, not a chapter, however well it fits on the run. */
     let cut = whole.length;
     for (let i = whole[0].index + 1; i < whole[cut - 1].index; i++) {
       if (!backMatter.has(i)) continue;
-      if (titleUnder.has(i) && whole.some((c) => c.index === titleUnder.get(i))) continue;
+      if (titleUnder.has(i) && inAnyRun.has(titleUnder.get(i)!)) continue;
       cutRunStart = Math.min(cutRunStart, whole[0].index);
       cut = whole.findIndex((c) => c.index > i);
       break;
     }
     if (cut < MIN_RUN) continue;
-    /* A heading that cut the run must not lift the near-constant-spacing refusal of the whole
-       run: numbered points with a notes-shaped line in one of them stay unrewritten. */
-    if (cut < whole.length && isRefusedAsUniform(whole)) continue;
+    /* A heading that cut the run must not lift the refusals of the whole run (near-constant spacing,
+       median gap under MIN_MEDIAN_GAP): numbered points with a notes-shaped line in one of them stay
+       unrewritten, however long the points before the line are. */
+    if (cut < whole.length && (isRefusedAsUniform(whole) || isTooTight(gapsOf(whole)))) continue;
     const chain = whole.slice(0, cut);
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
