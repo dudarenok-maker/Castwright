@@ -560,7 +560,9 @@ describe('ExportAudiobookModal', () => {
 
 /* #6068 — the job row's own Retry and Remove are wired in the modal. */
 describe('ExportAudiobookModal — job row Retry and Remove (#6068)', () => {
-  async function renderFailedJob(opts: { retryJob?: boolean } = {}) {
+  async function renderFailedJob(
+    opts: { retryJob?: boolean; failed?: Partial<BookExportJob> } = {},
+  ) {
     mockedApi.createBookExport.mockResolvedValueOnce(
       makeJob({ id: 'exp_fail', status: 'in_progress', progress: 0 }),
     );
@@ -591,6 +593,7 @@ describe('ExportAudiobookModal — job row Retry and Remove (#6068)', () => {
             status: 'failed',
             errorReason: 'ffmpeg crashed',
             progress: 0.4,
+            ...opts.failed,
           }),
         ),
       );
@@ -616,6 +619,53 @@ describe('ExportAudiobookModal — job row Retry and Remove (#6068)', () => {
     const state = JSON.stringify(store.getState().exports);
     expect(state).toContain('exp_retry');
     expect(state).not.toContain('exp_fail');
+  });
+
+  it('(e) Retry re-submits the failed job’s own format, not the picker’s live one', async () => {
+    await renderFailedJob({ retryJob: true });
+    /* The picker pills stay clickable while the job row shows. */
+    fireEvent.click(screen.getByTestId('export-format-m4b'));
+    const row = screen.getByTestId('export-active-job');
+    fireEvent.click(within(row).getByTitle('Retry'));
+    await waitFor(() => expect(mockedApi.createBookExport).toHaveBeenCalledTimes(2));
+    expect(mockedApi.createBookExport).toHaveBeenNthCalledWith(2, 'demo__sa__test', {
+      format: 'mp3-zip',
+      destination: 'download',
+    });
+  });
+
+  it('(f) the footer Retry re-submits the failed job’s own format too', async () => {
+    await renderFailedJob({ retryJob: true });
+    fireEvent.click(screen.getByTestId('export-format-m4b'));
+    fireEvent.click(screen.getByTestId('export-retry'));
+    await waitFor(() => expect(mockedApi.createBookExport).toHaveBeenCalledTimes(2));
+    expect(mockedApi.createBookExport).toHaveBeenNthCalledWith(2, 'demo__sa__test', {
+      format: 'mp3-zip',
+      destination: 'download',
+    });
+  });
+
+  it('(g) Retry re-submits a failed captions job’s own caption fields and destination', async () => {
+    await renderFailedJob({
+      retryJob: true,
+      failed: {
+        format: 'captions',
+        destination: 'sync-folder',
+        captionFileFormat: 'vtt',
+        captionGranularity: 'sentence',
+        captionScope: 'per-chapter',
+      },
+    });
+    const row = screen.getByTestId('export-active-job');
+    fireEvent.click(within(row).getByTitle('Retry'));
+    await waitFor(() => expect(mockedApi.createBookExport).toHaveBeenCalledTimes(2));
+    expect(mockedApi.createBookExport).toHaveBeenNthCalledWith(2, 'demo__sa__test', {
+      format: 'captions',
+      destination: 'sync-folder',
+      captionFileFormat: 'vtt',
+      captionGranularity: 'sentence',
+      captionScope: 'per-chapter',
+    });
   });
 
   it('(b) the row Remove dismisses the job from the slice and the picker comes back', async () => {
