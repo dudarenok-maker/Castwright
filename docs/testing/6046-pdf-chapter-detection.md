@@ -248,6 +248,12 @@ comment of `pdf.ts`; in short:
     books with a `Part N` line above each part 56 and 26 of 200 before, 56 and 41 after). A part that
     is missed keeps its numerals as bare lines; the count never goes above the book's own chapters
     and never below the unrewritten import's.
+  - A last chapter whose own numbered sections outnumber the book's chapters, with a section
+    titled like back matter (`Sources`, `Notes`, `Glossary`) and one run of notes after the book:
+    the title rule exempts the heading (its numeral belongs to the sections run), so the sections
+    after it read as further chapters (seeded `C1`, one notes run: 1 of 200, 3 chapters read as 6,
+    v4 1). Accepted by the owner for the any-run rule's exact counts (fix round 9); #6074's
+    outline and typography tiers are the planned fix.
   - Numbered notes, an appendix or any run after the first: left as bare numerals unless a `Part N`
     divider stands above it outside a Notes / Appendix section (any back-matter heading since fix
     round 6: `Explanatory Notes`, `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Afterword` ...),
@@ -1009,7 +1015,7 @@ unless stated.
 | p6, p6r, p7r, p8r families | 0 | 0 | 0 | 0 |
 | **Documented limits**: word-titled chapters then notes / appendix; `Part N`-titled sections with unnumbered chapters; word-titled chapters with numbered sections | 32 / 31, 198, 7 | same | same | **same** |
 
-**Not at the bar: one book.** In `C1` with one run of notes (`once`), seed 183 (3 chapters, the last
+**One book further than v4, accepted (owner, 2026-12-20).** In `C1` with one run of notes (`once`), seed 183 (3 chapters, the last
 with 6 numbered sections, section 3 titled `Sources`) reads 6 at this head and 3 at `3424efb7` (truth 3, v4
 1; `1998e177` reads 6 as well). Under round 8's rule the `Sources` heading cut the chapter run to its first 3
 members; under the any-run rule the heading is exempt (its numeral belongs to the chapter's sections
@@ -1017,8 +1023,10 @@ run), so the chapter run goes on through sections 4 to 6, which look like opener
 because a restart at 1 (the notes) follows. That is the "last chapter with more sections than the book
 has chapters" shape the first-run rule does not tell apart, previously masked by the cut. 1 of 200 in one
 of the three notes layouts of `C1`; not fixed, no third rule invented. Seeds in
-`C1` with notes under `Part` headings and with no notes stay at 0 worse. The owner can still choose
-round 8's rule (32 / 50 / 45 exact, 0 worse everywhere in `C1`).
+`C1` with notes under `Part` headings and with no notes stay at 0 worse. The owner kept the any-run
+rule (180 / 185 / 177 exact) over round 8's (32 / 50 / 45 exact, 0 worse everywhere in `C1`) and
+recorded this book under Known limits; the owner also accepted the one-page (19 of 200) and 1-to-2-page
+(1 of 200) per-chapter-notes layouts as part of the page-number limit.
 
 Real Chromium PDFs (real `parsePdf`; truth, v4, `1998e177`, `c1e4ac87`, `3424efb7`, head):
 
