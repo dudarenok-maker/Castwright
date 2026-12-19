@@ -60,8 +60,11 @@ export const exportsSlice = createSlice({
       else list[idx] = job;
     },
 
-    /* Remove a job from the rail. The modal exposes this via a "Dismiss"
-       button on done/failed rows. */
+    /* Remove a job from the rail. Dispatched by the row's Remove (shown
+       only on done/failed rows) in the export modal and the Listen rail, by
+       both Retry paths (retryExport and the modal's handleRetry) to drop the
+       failed row before re-submitting, and by the poller when a user-cancelled
+       job settles. */
     exportDismissed: (s, a: PayloadAction<{ bookId: string; exportId: string }>) => {
       const list = s.byBookId[a.payload.bookId];
       if (!list) return;
