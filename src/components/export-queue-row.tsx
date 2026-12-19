@@ -61,9 +61,9 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
   }[item.status];
 
   /* Buttons are enabled only when the parent wired a handler. The export
-     modal wires only onDownload for the active job, so Retry and Remove
-     render disabled there; the Listen rail wires onDownload, onCopyLink,
-     onRemove and onRetry. */
+     modal wires onDownload, onRetry and onRemove for the active job (no
+     Copy link); the Listen rail wires onDownload, onCopyLink, onRemove and
+     onRetry. Remove is drawn only on a done or failed row. */
   const touchClass =
     'inline-grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0';
   const interactiveClass = `${touchClass} p-1.5 rounded-full text-ink/60 hover:text-ink hover:bg-ink/4`;
@@ -99,7 +99,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
             </span>
           )}
           {/* Stacked, the bar is pinned in the row's bottom padding, inset clear of the card's
-              rounded corners (40px modal, 56px rail), so a running row is as tall as a done
+              rounded corners (40px modal, 56px rail), so a running row is no taller than a done
               one (#6016 passes 3-4); from @[784px] it is in flow again. */}
           {item.status === 'in_progress' && (
             <div className="absolute inset-x-8 bottom-1.5 h-1 rounded-full bg-ink/6 overflow-hidden @[784px]:relative @[784px]:inset-x-auto @[784px]:bottom-auto @[784px]:mt-1.5 @[784px]:max-w-[280px]">
@@ -162,15 +162,21 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
                   <IconRefresh className="w-4 h-4" />
                 </button>
               ))}
-            {onRemove ? (
-              <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
-                <IconTrash className="w-4 h-4" />
-              </button>
-            ) : (
-              <button disabled title="Remove — coming soon" className={disabledClass}>
-                <IconTrash className="w-4 h-4" />
-              </button>
-            )}
+            {/* Remove only hides the row (no DELETE), so on a running build it would leave
+                the job working with nothing on screen: it shows on finished or failed rows
+                only. A running build is stopped from the export modal's footer Cancel, which
+                acts only on the job that modal started (reopening it resets its active job);
+                the Listen rail has no Cancel (#6068). */}
+            {(item.status === 'done' || item.status === 'failed') &&
+              (onRemove ? (
+                <button onClick={() => onRemove(item)} title="Remove" className={interactiveClass}>
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ) : (
+                <button disabled title="Remove — coming soon" className={disabledClass}>
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ))}
           </span>
         </span>
       </div>

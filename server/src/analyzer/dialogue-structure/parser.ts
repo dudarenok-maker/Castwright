@@ -709,6 +709,181 @@ function scanQuoteRuns(line: string, pairs: Array<[string, string]>): QuoteRun[]
   return runs;
 }
 
+/* #6028 — tag-verb stems for `isEmbeddedNarrationQuote`. A stem matches the START
+   of a word; a stem ending in `$` must equal the whole word. Only the languages
+   the rule applies to (dash-dialogue: es, fr, ru) have a list. Copied verbatim
+   from docs/testing/6028-embedded-quote-calibration.md (`TAG_STEMS`); the test
+   embedded-quote-stems-doc.test.ts fails if the two lists differ. */
+export const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
+  fr: ['dit$', 'dites$', 'disent', 'disant', 'admit', 'admet', 'dis$', 'disai', 'disa$', 'dire', 'dira', 'demand', 'répond', 'répon', 'réplique', 'répliqu', 'murmur', 'cria', 'crie', 'écri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
+    'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclar', 'pensa', 'pensai', 'pense$', 'songea', 'fit$', 'fis$', 'balbuti', 'bégay', 'proféra', 'gémi', 'hurl', 'prononç',
+    'exclam', 'riposta', 'insist', 'conclu', 'poursuiv', 'objecta', 'ordonn', 'suppli', 'chuchot', 'grommel', 'marmott', 'sanglot', 'rugi', 'répét', 'répèt', 'expliqu', 'raconta', 'avoua', 'confia',
+    'reprit', 'dirent', 'commenç', 'commenc', 'poursuivit', 'enchaîn', 'rugit', 'lâcha', 'jeta$', 'cria$', 'ditil', 'dit-', 'questionn', 'interrog', 'siffl', 'souffl', 'glapi', 'beugl', 'rican', 'disoit',
+    'hocha', 'sourit', 'soupira', 'fronça', 'haussa', 'rit$'],
+  es: ['dijo', 'dije', 'dice', 'dicho', 'decir', 'dicie', 'dicen', 'decía', 'decia', 'diciendo', 'pregunt', 'respond', 'respuesta$', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist', 'coment', 'contó', 'cont$',
+    'continu', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'advier', 'advert', 'replic', 'repit', 'rugi', 'gimi', 'balbuce', 'tartamude', 'ordenó', 'mandó', 'suplic', 'pensó', 'pensé', 'pensab', 'declar',
+    'explic', 'objet', 'prosigu', 'sollozó', 'rezong', 'cantó', 'comenzó', 'prosiguió', 'repuso', 'replicó', 'gruñ', 'bram', 'chill', 'vocifer', 'llamó', 'lloró', 'sugiri', 'propus', 'inquiri',
+    'asintió', 'sonrió', 'suspiró', 'frunció', 'encogió', 'rió$'],
+  ru: ['сказа', 'говор', 'ответил', 'отвеч', 'ответ$', 'спрос', 'спраш', 'переспрос', 'прошепт', 'шепн', 'шепт', 'крикн', 'крича', 'кричал', 'воскликн', 'восклиц', 'произнес', 'произнос', 'поинтерес',
+    'пробормот', 'бормот', 'буркн', 'отрезал', 'заметил', 'замеч', 'добавил', 'добавл', 'продолжил', 'продолж', 'протянул', 'оборвал', 'согласил', 'возразил', 'возраж', 'предложил', 'попросил', 'прошипел',
+    'рявкн', 'отозвал', 'откликн', 'подтвердил', 'объяснил', 'пояснил', 'промолвил', 'заявил', 'осведомил', 'уточнил', 'отмахн', 'проворчал', 'заворч', 'проворч', 'промямл', 'выдохн', 'повторил', 'напомнил',
+    'поправил', 'перебил', 'вмешал', 'признал', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'молвил', 'вскричал', 'вскрикн', 'подумал', 'сообщил', 'спрашив', 'шепнул', 'рассказ', 'разсказ', 'изрек', 'изреч', 'вымолв', 'отозв',
+    'кивн', 'улыбн', 'вздохн', 'нахмур', 'помолча', 'покача', 'пожал$', 'пожала$', 'пожали$'],
+};
+
+/* #6062 pass 3: es speech verbs whose form the list above does not enumerate
+   (`advirtió`, `repetía`, `reflexionaba`; `repetía` also covers `repetían`). Tested ONLY
+   against the first word after the closing mark: added to the shared list they would also join a
+   fragment to a look-back verb (`repetía entre sollozos el «mea culpa»`). Not part of
+   the doc's `TAG_STEMS`; the stems-doc test pins it to its own doc block. */
+export const EMBEDDED_QUOTE_POSTPOSED_STEMS: Record<string, string[]> = {
+  es: ['advirt', 'repetía', 'reflexionaba'],
+};
+
+const EMBEDDED_QUOTE_MAX_WORDS = 6;
+/* #6062: how many words before a run may hold its tag verb. The calibration's R21
+   used 3; the owner widened it (2026-12-19) to the smallest N that kept the bars:
+   N=4 (0/34 speech lost, 61/67 fragments caught, as at N=3; calibration doc,
+   "#6062 re-measure"). */
+const EMBEDDED_QUOTE_LOOKBACK = 4;
+/* Clitic/reflexive pronouns that may sit between the closing mark and a postposed
+   verb («…» lui dit Paul, «…» se demanda Paul, «…» le dijo Pedro). `s'`/`m'`/`l'`
+   need the apostrophe, so a bare letter is never eaten. */
+const EMBEDDED_QUOTE_CLITICS: Record<string, RegExp> = {
+  fr: /^(?:(?:me|te|se|lui|leur|nous|vous|le|la|les)\s+|[mtsl]['’])/iu,
+  es: /^(?:(?:me|te|se|le|les|lo|la|los|las|nos|os)\s+)/iu,
+};
+const EMBEDDED_QUOTE_FINAL_P = /[.!?…。！？]/u;
+const EMBEDDED_QUOTE_LETTER = /[\p{L}\p{N}]/u;
+const EMBEDDED_QUOTE_AFTER_MARK = /["»”’」』)]/u;
+
+const embeddedQuoteNorm = (t: string): string => t.toLowerCase().replace(/ё/g, 'е').replace(/[’]/g, "'");
+const embeddedQuoteTokens = (t: string): string[] =>
+  embeddedQuoteNorm(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const embeddedQuoteWordStart = (toks: string[], stems: string[]): boolean =>
+  toks.some((w) => stems.some((s) => (s.endsWith('$') ? w === s.slice(0, -1) : w.startsWith(s))));
+/* A Russian infinitive before a quote ("love to say: «…»") introduces a saying, not a turn. */
+const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
+  lang === 'ru' ? toks.filter((w) => !/(ть|ти|ться|тись)$/u.test(w)) : toks;
+
+/** #6028 (rule chosen in docs/testing/6028-embedded-quote-calibration.md, "R21 at
+    N=6"). True when a quoted run found in a NON-dash paragraph is a fragment
+    embedded in a narration sentence (a nickname, title, brand, term, saying), not
+    a spoken line; `parseQuoteParagraph` then leaves it inside the surrounding
+    `narration` span.
+
+    Applies only to a language whose conventions set `dialogueOpen` (es, fr, ru);
+    every other language (en, de, ja, zh) returns false: there the quote mark IS
+    the dialogue convention, and the all-language rules lost 4 to 15 real turns
+    on the labelled sample. A run is an embedded fragment when ALL hold:
+      1. narration (a letter or digit) sits left or right of it in its sentence;
+      2. no tag verb is joined to it (after a comma or dash on the right, before a
+         colon or comma on the left, or among the 4 words just before it);
+      3. its interior does not open with a dash;
+      4. if a colon introduces it, it is at most 2 words and no dash turn follows
+         it in the paragraph;
+      5. its text does not end in a comma or semicolon (a tag follows the closer);
+      6. it is at most 6 words;
+      7. it holds no sentence-final punctuation.
+    Calibration (labelled sample over es/fr/ru plus the sitting book, chapters 7
+    and 8): corpus fragments caught 61/67 (91.0%), corpus speech lost 0/34;
+    sitting fragments caught 36/41, sitting speech lost 0/10. An out-of-sample
+    audit read 321 spans the rule touches and found 2 borderline (a called reply
+    written as a noun phrase; a quotation formula `«…» dit la Bible`): the rule
+    is NOT lossless, it lost none of 34 labelled and about 2 of 321 audited.
+    Not solved: whole-sentence quotations with no narration beside them, and any
+    run with sentence-final punctuation inside (5 of 41 sitting fragments).
+    #6031 replay: the tag-verb test missed a tag verb straight after the closing
+    mark with no comma (`«…» dit-il`, `«…» répondit`, `«…» pensa X`) and French
+    inversion; 7+ genuine fr turns were removed. #6060 extends condition 2: for fr
+    and es a tag verb as the first word after the closer (comma/dash optional,
+    inverted pronoun allowed) also joins the quote to a tag, so it stays speech.
+    #6062 (PR review) widens it again: clitic/reflexive pronouns before
+    that verb are skipped (`«…» lui dit Paul`); any fr inversion `<verb>(-t)-il/elle/
+    on/ils/elles` after the closer is a tag; ru `», — <word>` is a tag; the stem list
+    gains word-shaped beat-verb entries (the conventions' own stems are substring-shaped
+    and NOT joined: `cont` would match `contra`, `rí` `río`, `пожа` `пожар`); and the
+    look-back before the run is 4 words, not 3. Pass 3 adds es postposed-only stems
+    (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), tested against the first word after the closer
+    and never the look-back. */
+function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
+  if (!conv.dialogueOpen) return false;
+  const lang = conv.language;
+  const stems = EMBEDDED_QUOTE_TAG_STEMS[lang] ?? [];
+
+  const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
+  const trimmed = interior.trim();
+  const units = trimmed.split(/\s+/u).filter(Boolean).length;
+  // Cheap exits first: the length and punctuation bounds need no sentence context.
+  if (units > EMBEDDED_QUOTE_MAX_WORDS) return false;
+  if (EMBEDDED_QUOTE_FINAL_P.test(interior)) return false;
+  if (/[,，、;]\s*$/u.test(trimmed)) return false;
+  if (/^\s*(--|—|–)/u.test(interior)) return false;
+
+  // The run's sentence on each side: cut at the nearest sentence-final mark that
+  // is followed by whitespace or the end (closing quotes/brackets after it skipped).
+  const leftAll = line.slice(0, run.start);
+  const rightAll = line.slice(run.end);
+  let cut = 0;
+  for (let i = leftAll.length - 1; i >= 0; i--) {
+    if (!EMBEDDED_QUOTE_FINAL_P.test(leftAll[i])) continue;
+    let j = i + 1;
+    while (j < leftAll.length && EMBEDDED_QUOTE_AFTER_MARK.test(leftAll[j])) j++;
+    if (j >= leftAll.length || /\s/u.test(leftAll[j])) { cut = j; break; }
+  }
+  const left = leftAll.slice(cut);
+  let rcut = rightAll.length;
+  for (let i = 0; i < rightAll.length; i++) {
+    if (!EMBEDDED_QUOTE_FINAL_P.test(rightAll[i])) continue;
+    let j = i + 1;
+    while (j < rightAll.length && EMBEDDED_QUOTE_AFTER_MARK.test(rightAll[j])) j++;
+    if (j >= rightAll.length || /\s/u.test(rightAll[j])) { rcut = i; break; }
+  }
+  const right = rightAll.slice(0, rcut);
+  // A `[n]` footnote marker straight after the closer is not a word: skip it for the narration and tag tests.
+  const tagRight = right.replace(/^\s*\[\d{1,3}\]/u, '');
+  if (!EMBEDDED_QUOTE_LETTER.test(left) && !EMBEDDED_QUOTE_LETTER.test(tagRight)) return false;
+
+  const ltAll = embeddedQuoteTokens(left);
+  const rtAll = embeddedQuoteTokens(tagRight);
+  const colonL = /[:：]\s*[-—–―]*\s*$/u.test(left);
+  const connR = /^\s*[,;–—―-]/u.test(tagRight);
+  const connL = /[:：,，]\s*[-—–―]*\s*$/u.test(left);
+  const tagAdj =
+    (connR && embeddedQuoteWordStart(embeddedQuoteFinite(lang, rtAll.slice(0, 3)), stems)) ||
+    (connL && embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(colonL ? -8 : -4)), stems)) ||
+    embeddedQuoteWordStart(embeddedQuoteFinite(lang, ltAll.slice(-EMBEDDED_QUOTE_LOOKBACK)), stems);
+  if (tagAdj) return false;
+
+  /* #6062 ru author's words: «…», — улыбнулся Антон. A comma then a dash then a
+     word straight after the closer is the `, —` tag construction. */
+  if (lang === 'ru' && /^\s*,\s*[—–―-]\s*\p{L}/u.test(tagRight)) return false;
+
+  /* #6028/#6060 postposed tag: the first word right after the closing mark (a
+     comma or dash optional, a `[n]` footnote marker and clitic/reflexive
+     pronouns skipped) is a tag verb:
+     «…» dit-il, «…» lui dit Paul, «…» se demanda Paul, «…» pensa X, «…» dijo
+     Pedro. fr and es only. A fr inversion (`<verb>-il/-elle/-ils/-elles/-on`,
+     `-t-il`) is a tag whatever the verb (incise inversion is a tag by grammar), so
+     `fait`/`font` need no stem (`fait` as a stem would also match "il fait «…»"). */
+  const clitics = EMBEDDED_QUOTE_CLITICS[lang];
+  if (clitics) {
+    // A bracketed numeric footnote marker (`"…"[8] comenzó`) sits between the closer and the verb.
+    let after = right.replace(/^[\s,;–—―-]*(?:\[\d{1,3}\][\s,;–—―-]*)?/u, '');
+    for (let m = clitics.exec(after); m; m = clitics.exec(after)) after = after.slice(m[0].length);
+    const first = embeddedQuoteTokens(after)[0];
+    const inverted = lang === 'fr' && /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after);
+    const postposed = EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? [];
+    if (inverted || (first && embeddedQuoteWordStart([first], [...stems, ...postposed]))) return false;
+  }
+
+  if (colonL) {
+    const dashRight = /(^|[\s.!?…,;:»”)])(--|—|–)(?=[\s\p{L}«"“¿¡])/u.test(rightAll);
+    if (dashRight || units > 2) return false;
+  }
+  return true;
+}
+
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
     scan the paragraph for quoted runs → `speech` (recursively re-parsed for
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
@@ -719,7 +894,12 @@ function parseQuoteParagraph(line: string, base: number, index: NameIndex): Para
   const runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
   const spans: SpanEvidence[] = [];
   let cursor = 0;
+  let emitted = 0;
   for (const run of runs) {
+    /* #6028: an embedded fragment stays inside the surrounding narration span —
+       `cursor` does not advance, so the next gap starts where this one did. */
+    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;
     const interiorEnd = run.end - run.closeLen;
@@ -729,11 +909,12 @@ function parseQuoteParagraph(line: string, base: number, index: NameIndex): Para
   if (cursor < line.length) spans.push({ kind: 'narration', start: base + cursor, end: base + line.length });
 
   // Only a gap ADJACENT TO A REAL QUOTE RUN may be reclassified `narration`→`tag`.
-  // When `runs` is empty, `spans` holds only the whole-paragraph fallback
+  // When no run was emitted (none found, or every one skipped as embedded),
+  // `spans` holds only the whole-paragraph fallback
   // span above (plain prose with no dialogue at all) — it must never be
   // reclassified, however many verb/beat stems ("smiled", "added", …) it
   // happens to contain.
-  if (runs.length > 0) {
+  if (emitted > 0) {
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
       const gap = line.slice(s.start - base, s.end - base);

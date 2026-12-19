@@ -450,3 +450,34 @@ for (const vp of [
     });
   });
 }
+
+/* #6068 — the modal row's Retry and Remove are wired. */
+test.describe('export modal job row actions (#6068)', () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test("a failed job's row Retry starts a new job; its row Remove returns the modal to the picker", async ({
+    page,
+  }) => {
+    await openGenericModal(page);
+    const job = await runExportToDone(page);
+    await failTheJob(page, FAIL_REASON);
+    await expect(job).toContainText(/Failed/);
+
+    const retry = job.getByTitle('Retry');
+    const remove = job.getByTitle('Remove');
+    await expect(retry).toBeEnabled();
+    await expect(remove).toBeEnabled();
+
+    /* Retry: the failed job is replaced by a new one that runs to done. */
+    await retry.click();
+    await expect(page.getByTestId('export-active-job')).toContainText(/Done/, { timeout: 15_000 });
+    await expect(page.getByTestId('export-active-job')).not.toContainText(/Failed/);
+
+    /* Fail the new job too, then Remove: the picker comes back. */
+    await failTheJob(page, FAIL_REASON);
+    await expect(page.getByTestId('export-active-job')).toContainText(/Failed/);
+    await page.getByTestId('export-active-job').getByTitle('Remove').click();
+    await expect(page.getByTestId('export-active-job')).toBeHidden();
+    await expect(page.getByTestId('export-submit')).toBeEnabled();
+  });
+});

@@ -139,3 +139,24 @@ describe('ExportQueueRow — phone layout (#6016)', () => {
     expectTouchTargets(screen.getAllByRole('button'));
   });
 });
+
+describe('ExportQueueRow — Remove only on a finished export (#6068)', () => {
+  /* Remove only hides the row; it sends no DELETE, so on a running build it would
+     leave the job working with nothing on screen. The footer Cancel covers it. */
+  const noop = () => {};
+
+  it.each(['in_progress', 'cancelling'] as const)('renders no Remove on a %s row', (status) => {
+    render(<ExportQueueRow item={item({ status, progress: 0.4 })} onRemove={noop} />);
+    expect(screen.queryByTitle(/Remove/)).not.toBeInTheDocument();
+  });
+
+  it('renders no Remove on a running row with no handler either (no greyed-out stub)', () => {
+    render(<ExportQueueRow item={item({ status: 'in_progress', progress: 0.4 })} />);
+    expect(screen.queryByTitle(/Remove/)).not.toBeInTheDocument();
+  });
+
+  it.each(['done', 'failed'] as const)('still renders an enabled Remove on a %s row', (status) => {
+    render(<ExportQueueRow item={item({ status })} onRemove={noop} />);
+    expect(screen.getByTitle('Remove')).toBeEnabled();
+  });
+});
