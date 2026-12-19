@@ -731,6 +731,15 @@ export const EMBEDDED_QUOTE_TAG_STEMS: Record<string, string[]> = {
     'кивн', 'улыбн', 'вздохн', 'нахмур', 'помолча', 'покача', 'пожал$', 'пожала$', 'пожали$'],
 };
 
+/* #6062 pass 3: es speech verbs whose form the list above does not enumerate
+   (`advirtió`, `repetía`, `repetían`, `reflexionaba`). Tested ONLY against the first
+   word after the closing mark: added to the shared list they would also join a
+   fragment to a look-back verb (`repetía entre sollozos el «mea culpa»`). Not part of
+   the doc's `TAG_STEMS`, so the stems-doc test does not read it. */
+const EMBEDDED_QUOTE_POSTPOSED_STEMS: Record<string, string[]> = {
+  es: ['advirt', 'repetía', 'repetían', 'reflexionaba'],
+};
+
 const EMBEDDED_QUOTE_MAX_WORDS = 6;
 /* #6062: how many words before a run may hold its tag verb. The calibration's R21
    used 3; the owner widened it (2026-12-19) to the smallest N that kept the bars:
@@ -794,7 +803,9 @@ const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
     on/ils/elles` after the closer is a tag; ru `», — <word>` is a tag; the stem list
     gains word-shaped beat-verb entries (the conventions' own stems are substring-shaped
     and NOT joined: `cont` would match `contra`, `rí` `río`, `пожа` `пожар`); and the
-    look-back before the run is 4 words, not 3. */
+    look-back before the run is 4 words, not 3. Pass 3 adds es postposed-only stems
+    (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), tested against the first word after the closer
+    and never the look-back. */
 function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
   if (!conv.dialogueOpen) return false;
   const lang = conv.language;
@@ -860,7 +871,8 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
     for (let m = clitics.exec(after); m; m = clitics.exec(after)) after = after.slice(m[0].length);
     const first = embeddedQuoteTokens(after)[0];
     const inverted = lang === 'fr' && /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after);
-    if (inverted || (first && embeddedQuoteWordStart([first], stems))) return false;
+    const postposed = EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? [];
+    if (inverted || (first && embeddedQuoteWordStart([first], [...stems, ...postposed]))) return false;
   }
 
   if (colonL) {

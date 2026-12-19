@@ -1785,4 +1785,27 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
       expect(speech('«Ладно» — кивнул Антон.', 'ru')).toEqual(['Ладно']);
     });
   });
+
+  // #6062 pass 3: postposed es speech verbs whose form the stem list does not
+  // enumerate. They tag a turn only as the first word after the closer.
+  describe('(#6062) es postposed speech verbs the shared stem list lacks', () => {
+    it('`advirtió` straight after the closer keeps the quote as speech', () => {
+      expect(speech('Pedro dudó. «No me conviene», advirtió.', 'es')).toEqual(['No me conviene']);
+    });
+    it('`reflexionaba` straight after the closer keeps the quote as speech', () => {
+      expect(speech('«Dios nos conserve el juicio», reflexionaba la señora.', 'es')).toEqual([
+        'Dios nos conserve el juicio',
+      ]);
+    });
+    it('`repetía` straight after the closer keeps the quote as speech', () => {
+      expect(speech('Ana miró el camino. «Feo cuando llueve», repetía.', 'es')).toEqual(['Feo cuando llueve']);
+    });
+    it('`repetían` straight after the closer keeps the quote as speech', () => {
+      expect(speech('«Esta noche baile», repetían las vecinas del pueblo.', 'es')).toEqual(['Esta noche baile']);
+    });
+    it('the same verbs BEFORE a fragment (the look-back) do not make it speech', () => {
+      expect(speech('Repetía entre sollozos el «mea culpa» cada noche.', 'es')).toEqual([]);
+      expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);
+    });
+  });
 });
