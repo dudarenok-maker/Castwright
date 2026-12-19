@@ -1058,4 +1058,63 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       expect(chapterLines(normalizePdfText(text))).toEqual(Array.from({ length: inChapter }, (_, i) => `Chapter ${i + 1}`));
     });
   });
+
+  /* PR #6061 review pass 11, finding 1: the last chapter holds more numbered sections than the book has
+     chapters, and numbered notes follow behind a `Notes` heading. `lastRestart` was the last 1 anywhere
+     in the text, the first note, so sections n + 1 to k joined the chapter run and the book read k
+     chapters (truth 4, v4 1, read 9). Only a restart before the first back-matter heading counts. */
+  describe('with a last chapter whose sections outnumber the chapters, then notes (pass 11)', () => {
+    const body = (title: string | null) => {
+      const secs = Array.from({ length: 9 }, (_, k) => `${k + 1}\n${k === 1 && title ? `${title}\n` : ''}\n${para(`S${k}`, 30 + 7 * (k % 5))}`).join('\n\n');
+      return [chapter(1, 70), chapter(2, 85), chapter(3, 100), chapter(4, 90, secs)].join('\n\n');
+    };
+    const notes = `Notes\n\n${sections(6, (k) => 20 + 9 * (k % 4), 'Nt')}`;
+
+    it('reads 4 chapters when no section is titled', () => {
+      expectRuns(normalizePdfText(`${body(null)}\n\n${notes}`), [4]);
+    });
+
+    it.each(['Sources', 'Notes', 'Glossary', 'Field Notes', 'Bibliography', 'Appendix'])(
+      'reads 4 chapters when a section is titled "%s"',
+      (title) => {
+        expectRuns(normalizePdfText(`${body(title)}\n\n${notes}`), [4]);
+      },
+    );
+  });
+
+  /* PR #6061 review pass 11, finding 2: chapters followed by a `Notes` heading and short notes grouped per
+     chapter. The chapter run reads on into the first group past the heading, the heading cuts it back
+     to the 4 chapters, and the uncut run's median gap (set by the short notes) tripped the whole-run
+     tight refusal: the 4 chapters read as 1 (truth 4, v4 1). */
+  describe('with short notes grouped per chapter behind a heading (pass 11)', () => {
+    const chapters = [1, 2, 3, 4].map((n) => chapter(n, 70 + 15 * n)).join('\n\n');
+    const group = (m: number, seed: string) => sections(m, () => 4, seed);
+
+    it.each([
+      [[14, 5]],
+      [[12, 9, 4, 6]],
+      [[8, 5]],
+      [[8, 5, 4, 6]],
+    ])('reads the 4 chapters when the notes come in groups of %j', (groups) => {
+      const notes = groups.map((m, g) => group(m, `G${g}x`)).join('\n\n');
+      expectRuns(normalizePdfText(`${chapters}\n\nNotes\n\n${notes}`), [4]);
+    });
+
+    /* each group has exactly one note more than the last numeral the run has reached and the next group
+       restarts at 1, so the chapter run reads on through one note of each group (the restart after it
+       lets it): the uncut run is made mostly of short gaps, and the restart behind the heading lifts the
+       tight refusal (the V2 exemption: a later numbered run, not chapters, lies past the heading) */
+    it('reads 3 chapters when the notes come in groups of 4, 5, 6, 7, 8 and 9', () => {
+      const three = [1, 2, 3].map((n) => chapter(n, 70 + 15 * n)).join('\n\n');
+      const notes = [4, 5, 6, 7, 8, 9].map((m, g) => group(m, `R${g}x`)).join('\n\n');
+      expectRuns(normalizePdfText(`${three}\n\nNotes\n\n${notes}`), [3]);
+    });
+
+    it('reads the 4 chapters when each group sits under its chapter title', () => {
+      const notes = ['The Long Road', 'The Harbour', 'Winter Wells', 'Iron Gate']
+        .map((t, g) => `${t}\n\n${group(g === 0 ? 9 : 4, `T${g}x`)}`)
+        .join('\n\n');
+      expectRuns(normalizePdfText(`${chapters}\n\nNotes\n\n${notes}`), [4]);
+    });
+  });
 });

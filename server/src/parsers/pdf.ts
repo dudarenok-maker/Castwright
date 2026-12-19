@@ -95,11 +95,14 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    - a run stops at a back-matter heading (`Notes`, `Explanatory notes`, `A note on sources`,
      `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Appendix`, `Afterword`: a short title
      line without sentence punctuation, see isBackMatterHeading): a numeral past one is a note
-     or an appendix section, not a chapter. The first line under a numeral that belongs to a run
-     (a chapter's, or a chapter's own section's) is that numeral's title, not a heading (a page
-     number that takes no place in any run does not make it a title), no run that opens
+     or an appendix section, not a chapter. The first line under a numeral that belongs to any
+     run found (chapters, sections, notes, a running folio's page numbers, a refused run) is that
+     numeral's title, not a heading (a page number that belongs to no run does not make it a
+     title), no run that opens
      past the start of a run that a heading cut is the book's first, and a run refused as
-     near-constant spacing or as too tight stays refused when a heading cuts it. A heading-shaped line in a
+     near-constant spacing stays refused when a heading cuts it, and so does one refused as too tight, unless
+     a restart at 1 lies between the heading and the run's next member (short notes grouped behind the
+     heading made the uncut run tight, not the chapters). A heading-shaped line in a
      chapter's body in chapter 1 or 2 leaves the book unread; in a later chapter the chapters
      before it are rewritten and the rest stay bare. Back matter that is the book's only numbered
      run, or word-titled chapters with numbered sections, are not told apart from chapters (see
@@ -206,9 +209,9 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
 
   /* The lines that head the back matter. A heading-shaped line that is the first line under a
      numeral of a run is that numeral's title (`7`, then `Field Notes`; a chapter's own section `2`,
-     then `Sources`), not back matter. A numeral that is a member of no run (a running folio drawn
-     first on a page, `16`, then `Notes`) does not make it a title, so `titleUnder` keeps which numeral
-     stands above each heading and the cut and the back-matter check ask whether it belongs to a run. */
+     then `Sources`), not back matter. A numeral that is a member of no run (a page number that the
+     runs found do not take in, `16`, then `Notes`) does not make it a title, so `titleUnder` keeps which
+     numeral stands above each heading and the cut and the back-matter check ask whether it belongs to a run. */
   const numeralAt = new Set(candidates.map((c) => c.index));
   const backMatter = new Set<number>();
   const titleUnder = new Map<number, number>();
@@ -244,7 +247,9 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      also be the next section (1, 2, 3 ... then 4 after a run of three) is the next member
      only when a restart at 1 follows it, or the run goes on beyond it and a restart comes
      later in the text: an opener with sections of its own, or one followed by more openers.
-     (Numerals past the last restart only ever go on as the last chapter's sections.) A run may stop at any member.
+     (Numerals past the last restart only ever go on as the last chapter's sections; a restart behind
+     the first back-matter heading, the first of numbered notes, is not counted, or a last chapter's
+     sections would read on as chapters whenever notes follow.) A run may stop at any member.
      Runs are weighed by the numerals they leave unexplained (those in their gaps, and in the
      next TAIL_WINDOW after their last member, that are neither a section nor a restart),
      fewest first: openers whose sections follow them explain every numeral, while a run
@@ -252,7 +257,8 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      longer run wins, then one that does not rest on a numeral that could be a section, then
      one that stands apart from its text, then the earlier. Candidates are read last to first, so a member's own
      best run is known when it is weighed. */
-  const lastRestart = candidates.map((c) => c.value).lastIndexOf(1);
+  const firstBack = lines.findIndex((_, i) => backMatter.has(i) && !titleUnder.has(i));
+  const lastRestart = candidates.map((c) => (firstBack < 0 || c.index < firstBack ? c.value : 0)).lastIndexOf(1);
   const cost = new Array<number>(candidates.length).fill(0);
   const runLength = new Array<number>(candidates.length).fill(1);
   const nextMember = new Array<number>(candidates.length).fill(-1);
@@ -404,18 +410,26 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     /* A run stops at a back-matter heading: a numeral past it is a note or an appendix
        section, not a chapter, however well it fits on the run. */
     let cut = whole.length;
+    /* the heading line that cut it */
+    let cutLine = -1;
     for (let i = whole[0].index + 1; i < whole[cut - 1].index; i++) {
       if (!backMatter.has(i)) continue;
       if (titleUnder.has(i) && inAnyRun.has(titleUnder.get(i)!)) continue;
       cutRunStart = Math.min(cutRunStart, whole[0].index);
       cut = whole.findIndex((c) => c.index > i);
+      cutLine = i;
       break;
     }
     if (cut < MIN_RUN) continue;
     /* A heading that cut the run must not lift the refusals of the whole run (near-constant spacing,
        median gap under MIN_MEDIAN_GAP): numbered points with a notes-shaped line in one of them stay
        unrewritten, however long the points before the line are. */
-    if (cut < whole.length && (isRefusedAsUniform(whole) || isTooTight(gapsOf(whole)))) continue;
+    /* Short notes grouped per chapter pull the uncut run's median gap under the bar: when a restart at 1
+       lies between the heading and the run's next member, what lies past the heading is a later numbered
+       run (notes), not chapters, and the chapters before it are tested on their own. */
+    const throughRestart =
+      cut < whole.length && candidates.some((c) => c.value === 1 && c.index > cutLine && c.index < whole[cut].index);
+    if (cut < whole.length && (isRefusedAsUniform(whole) || (!throughRestart && isTooTight(gapsOf(whole))))) continue;
     const chain = whole.slice(0, cut);
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
