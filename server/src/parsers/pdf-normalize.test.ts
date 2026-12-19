@@ -784,6 +784,17 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       'Appendix',
       'Appendices',
       'Afterword',
+      /* pass 8, finding 2: sentence case and lower-case continuation words are headings too
+         (the notes of academic books), as they were before the capital-letter rule */
+      'Explanatory notes',
+      'A note on sources',
+      "Translator's notes",
+      'Notes and references',
+      'Notes on sources',
+      'Notes on the text',
+      'Notes and further reading',
+      'Appendix: tables',
+      'Notes or Sources',
     ];
 
     it.each(HEADINGS)('keeps the parts of a titled book, not the notes grouped under Part headings in its "%s" section', (heading) => {
@@ -809,15 +820,16 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       expectRuns(normalizePdfText(`${front}\n\n${part(4, 'Part One')}\n\n${part(4, 'Part Two')}`), [4, 4]);
     });
 
-    /* the heading is a short title line: prose that happens to start or end with a notes or
-       sources word, a line wrapped mid-sentence, or one in lower case, is not one */
-    it('does not take a line of prose for a heading', () => {
+    /* the heading is a short title line without sentence punctuation: a sentence that happens
+       to start or end with a notes or sources word is not one (pass 8: the capital-letter test
+       is gone, the punctuation guard stays, and it is what keeps these out) */
+    it('does not take a sentence for a heading', () => {
       const prose = [
-        'He kept careful notes',
-        'Notes were taken at every stop',
-        'Sources of income were scarce',
-        'notes on the way',
-        'Sources said the harbour was shut',
+        'He kept careful notes.',
+        'Notes were taken at every stop.',
+        'Sources of income were scarce!',
+        'notes on the way.',
+        'Were the sources said to be shut?',
         'Sources Of The Nile.',
       ];
       const text = Array.from({ length: 7 }, (_, i) => `${chapter(i + 1, 40)}\n\n${prose[i] ?? 'Quiet Water'}\n\n${para('More', 30)}`).join('\n\n');
@@ -858,6 +870,70 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       }
       const out = normalizePdfText(text, pageStarts);
       expect(chapterLines(out)).toEqual(Array.from({ length: 6 }, (_, i) => `Chapter ${i + 1}`));
+    });
+  });
+
+  /* PR #6061 review pass 8, finding 1: an ordinary line in chapter 1 or 2 that reads as a back-matter
+     heading (a chapter titled `Field Notes`) cut the chapter run to one or two members, which was
+     dropped without a trace; the numbered notes or appendix behind a real heading then became the
+     book's only run (truth 4, v4 1, read 8). A cut may only ever under-split. */
+  describe('with a back-matter-shaped line in an ordinary chapter (pass 8)', () => {
+    const titled = (n: number, title: string, intro: number) => `${n}\n${title}\n${para('Intro', intro)}`;
+    const TITLES = ['The Long Road', 'The Harbour', 'Winter Wells', 'Iron Gate'];
+    const withTitle = (at: number, title: string) =>
+      TITLES.map((t, i) => titled(i + 1, i === at ? title : t, 70 + 20 * i)).join('\n\n');
+    const numbered = (m: number, seed: string) => sections(m, (k) => 60 + 9 * (k % 5), seed);
+    const four = ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'];
+
+    /* the real PDFs: a numbered chapter titled `Field Notes` (chapter 2) or `Love Notes` (chapter 1),
+       then an appendix or notes of 7 numbered sections */
+    it.each([
+      ['Field Notes', 1, 'Appendix'],
+      ['Love Notes', 0, 'Notes'],
+      ['Grace Notes', 1, 'Appendix'],
+      ['A Note from Home', 0, 'Notes'],
+      ['Sources', 1, 'Appendix'],
+      ['Footnotes', 0, 'Notes'],
+      ['NOTES', 1, 'Appendix'],
+      ['Notes —', 0, 'Notes'],
+    ])('reads the 4 chapters when chapter title "%s" sits at %i, before a "%s" of 7', (title, at, heading) => {
+      const text = `${withTitle(at, title)}\n\n${heading}\n\n${numbered(7, 'BM')}`;
+      expect(chapterLines(normalizePdfText(text))).toEqual(four);
+    });
+
+    /* an opener that stands apart (a blank line after the numeral) keeps its title the same */
+    it('reads the 4 chapters when the numeral stands apart from its title "Field Notes"', () => {
+      const text = TITLES.map((t, i) => `${i + 1}\n\n${i === 1 ? 'Field Notes' : t}\n\n${para('Intro', 70 + 20 * i)}`).join('\n\n');
+      expect(chapterLines(normalizePdfText(`${text}\n\nAppendix\n\n${numbered(7, 'BM')}`))).toEqual(four);
+    });
+
+    /* the same line inside a chapter's body, not its title: the chapter run is cut to two members
+       and dropped, and the appendix behind the real heading must not stand in for it */
+    it.each(['Field Notes', 'Sources', 'NOTES'])('reads nothing when "%s" stands in chapter 2 and 7 numbered notes follow', (line) => {
+      const body = [
+        chapter(1, 70),
+        `${chapter(2, 70)}\n\n${line}\n\n${para('Mid', 20)}`,
+        chapter(3, 70),
+        chapter(4, 70),
+      ].join('\n\n');
+      const text = `${body}\n\nAppendix\n\n${numbered(7, 'BM')}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    /* chapter 1's own numbered sections open before the line in chapter 2's body: they are no more
+       the book's chapters than the notes behind a real heading are (truth 3, v4 1, read 6 or 7) */
+    it('reads nothing when "Field Notes" stands in chapter 2 and chapter 1 carries three numbered sections', () => {
+      const text = [
+        chapter(1, 70, sections(3, () => 60, 'Sec')),
+        `${chapter(2, 70)}\n\nField Notes\n\n${para('Mid', 20)}`,
+        chapter(3, 70),
+      ].join('\n\n');
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it('reads nothing when "Field Notes" stands in chapter 1 and the book has only numbered notes after it', () => {
+      const text = `${chapter(1, 70)}\n\nField Notes\n\n${para('Mid', 20)}\n\n${[2, 3, 4].map((n) => chapter(n, 70)).join('\n\n')}\n\nNotes\n\n${numbered(8, 'BM')}`;
+      expect(normalizePdfText(text)).toBe(text);
     });
   });
 });

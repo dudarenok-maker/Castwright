@@ -92,10 +92,13 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      that does not open with a numeral) are not counted, and chapters of two or more
      pages, mid-page openers or several openers on one page fall short. This needs the
      page boundaries, so it applies only when the caller passes them (parsePdf does);
-   - a run stops at a back-matter heading (`Notes`, `Explanatory Notes`, `A Note on Sources`,
+   - a run stops at a back-matter heading (`Notes`, `Explanatory notes`, `A note on sources`,
      `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Appendix`, `Afterword`: a short title
-     line, see isBackMatterHeading): a numeral past one is a note or an appendix section, not
-     a chapter. Back matter that is the book's only numbered run, or word-titled chapters
+     line without sentence punctuation, see isBackMatterHeading): a numeral past one is a note
+     or an appendix section, not a chapter. The first line under a numeral is that chapter's
+     title, not a heading, and no run that opens past the start of a run that a heading cut
+     is the book's first, so a cut (a heading-shaped line in a chapter's body) only ever
+     under-splits. Back matter that is the book's only numbered run, or word-titled chapters
      with numbered sections, are not told apart from chapters (see the write-up);
    - of the runs taken, in text order, only the first is kept, and a later one that restarts at 1
      (a second part, numbered notes, an appendix, notes per chapter) only when a `Part N` / `Book N` /
@@ -119,25 +122,22 @@ const MAX_GAP_NUMERALS = 64;
 const MAX_STRAY_NUMERALS = 2;
 const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
-/* A back-matter heading is a short title line: one of these words leading it (`Notes on the Text`,
-   `A Note on Sources`, `Appendix A`), or `Notes` ending it (`Explanatory Notes`, `Translator's Notes`,
-   `Chapter Notes`), with every word but the small ones capitalised, so that a line of prose
-   (`He kept careful notes`, `Sources of income were scarce`) is not one. */
+/* A back-matter heading is a short title line without sentence punctuation: one of these words
+   leading it (`Notes on the text`, `A note on sources`, `Appendix: tables`), or `notes` ending it
+   (`Explanatory notes`, `Translator's Notes`, `Chapter Notes`), in any case. A line of prose is
+   not one: it is long, or it carries a full stop, a question or an exclamation mark. The
+   matcher is generous because a cut at a heading can only under-split (see the cut below), and
+   a title word that reads as a heading (`Field Notes`) is then no more than a missed split. */
 const BACK_MATTER_LEAD_RE =
   /^(?:an?\s+)?(?:notes?|endnotes?|end notes?|footnotes?|appendix|appendices|bibliography|references|glossary|sources|afterword)\b/i;
 const BACK_MATTER_TAIL_RE = /\bnotes$/i;
 const HEADING_MAX_CHARS = 50;
 const HEADING_MAX_WORDS = 7;
-const SMALL_WORDS = new Set(['a', 'an', 'the', 'of', 'on', 'and', 'to', 'for', 'in', 'from', 'by', 'with', '&']);
 function isBackMatterHeading(raw: string): boolean {
   const line = raw.trim();
   if (line.length === 0 || line.length > HEADING_MAX_CHARS || /[.!?]/.test(line)) return false;
   if (!BACK_MATTER_LEAD_RE.test(line) && !BACK_MATTER_TAIL_RE.test(line)) return false;
-  const words = line.split(/\s+/);
-  return (
-    words.length <= HEADING_MAX_WORDS &&
-    words.every((w) => SMALL_WORDS.has(w.toLowerCase()) || /^[^a-z]/.test(w))
-  );
+  return line.split(/\s+/).length <= HEADING_MAX_WORDS;
 }
 const DIVIDER_LINE_RE = /^(part|book|volume)\s+(\d{1,2}|[ivxl]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten)\b/i;
 
@@ -200,10 +200,17 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     candidates.push({ index: i, value: Number(m[1]), offset: offsets[i], apart: !next });
   }
 
-  /* The lines that head the back matter. */
+  /* The lines that head the back matter. A heading-shaped line that is the first line under a
+     numeral is that chapter's title (`7`, then `Field Notes`), not back matter: the numbered
+     notes or appendix that follow a real heading come after body text, never straight under
+     a numeral. */
+  const numeralAt = new Set(candidates.map((c) => c.index));
   const backMatter = new Set<number>();
   lines.forEach((l, i) => {
-    if (isBackMatterHeading(l)) backMatter.add(i);
+    if (!isBackMatterHeading(l)) return;
+    let above = i - 1;
+    while (above >= 0 && lines[above].trim() === '') above--;
+    if (!numeralAt.has(above)) backMatter.add(i);
   });
 
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
@@ -361,12 +368,19 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     (after.length < of.length ||
       after.median * OPENER_SPACING <= of.median ||
       after.start - of.end < after.median / OPENER_SPACING);
+  /* Where the first run that a heading cut opens. A cut can erase a run (one or two members left),
+     and a heading-shaped line in a chapter's body (`Field Notes`) is then no back matter at all:
+     the numbered notes or appendix behind a real heading, or a chapter's own sections, must not
+     become the book's chapters in its place, so no run that opens past this point is the first
+     one kept. A cut only ever under-splits. */
+  let cutRunStart = Infinity;
   for (const whole of chains) {
     /* A run stops at a back-matter heading: a numeral past it is a note or an appendix
        section, not a chapter, however well it fits on the run. */
     let cut = whole.length;
     for (let i = whole[0].index + 1; i < whole[cut - 1].index; i++) {
       if (!backMatter.has(i)) continue;
+      cutRunStart = Math.min(cutRunStart, whole[0].index);
       cut = whole.findIndex((c) => c.index > i);
       break;
     }
@@ -438,6 +452,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     ) {
       continue;
     }
+    if (kept.length === 0 && s.chain[0].index > cutRunStart) continue;
     if (kept.length > 0 && !(hasDivider(s) && !afterBackMatter(s, kept[0]))) continue;
     kept.push(s);
     for (const c of s.chain) rewrite.set(c.index, c.value);
