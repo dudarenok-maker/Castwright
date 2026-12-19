@@ -229,7 +229,8 @@ comment of `pdf.ts`; in short:
     fine, and on a mostly section-less generator (20% of chapters with 2 to 4 sections) 191 of 200 books are right.
   - A last chapter whose opening, before its first section, runs longer than a typical chapter has
     its sections rewritten as extra chapters (14 section-less chapters, then a last chapter with a
-    100-sentence opening and 4 sections: 19 chapters).
+    100-sentence opening and 4 sections: 19 chapters before fix round 5, and 15, the true count,
+    since the first-run rule).
   - A last chapter with a short opening and as many long numbered sections as the book has
     chapters (a short book, 3 to 6 chapters) is read whole: the sections start right after the
     last opener, so they are taken for its sections. The same rule leaves a part of a multi-part
@@ -251,7 +252,10 @@ comment of `pdf.ts`; in short:
     is missed keeps its numerals as bare lines; the count never goes above the book's own chapters
     and never below the unrewritten import's.
   - Numbered notes, an appendix or any run after the first: left as bare numerals unless a `Part N`
-    divider stands above it outside a Notes / Appendix section, whatever the number of its members.
+    divider stands above it outside a Notes / Appendix section (any back-matter heading since fix
+    round 6: `Explanatory Notes`, `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Afterword` ...),
+    whatever the number of its members. A run also stops at such a heading since fix round 6, so
+    notes numbered 4, 5, 6 are not read on from chapters 1 to 3.
     Fix round 4 kept a single notes run with fewer members than the chapters (n + m chapters,
     against 1 for the unrewritten import), and a running sum of everything kept, so several notes
     runs (notes per chapter, notes then an appendix, notes grouped under `Part` headings) passed
@@ -263,6 +267,31 @@ comment of `pdf.ts`; in short:
     `Chapter 3` and the 10 real chapters stay bare numerals (fix round 5: 4 chapters, v4 1, truth
     11). Not worse than the unrewritten import, but the labels are wrong. It cannot be told from
     chapters followed by notes longer than the chapters, which the first-run rule must not read.
+  - **Back matter that is the book's only numbered run (can be worse than the unrewritten import;
+    owner decision 2026-12-19, document and do not fix).** A run stops at a back-matter heading
+    and a later run behind one is dropped, but a run that OPENS behind one, with no chapter run
+    before it, is the first run and is read: word-titled chapters (no numerals) followed by
+    `Notes` or an `Appendix` whose sections are numbered read the sections as `Chapter 1` to `n`
+    (truth 3, v4 1, read 7; a real Chromium PDF with three titled chapters and an appendix of six
+    numbered sections reads 7). Seeded, 200 books each, worse than v4 at this head and at
+    `1998e177` alike: word-titled chapters then notes 32 (16%), then an appendix 31 (15.5%);
+    `Part N`-titled sections with unnumbered chapters then numbered notes (v4 reads the parts
+    exactly) 198 (99%). It is the mechanism of the 3,000-character limit above (numbered points
+    read as chapters); the heading is a signal the code already reads, so a redesign that takes
+    chapters from the outline or from heading typography would not need it. Follow-up: #6074.
+  - **Word-titled chapters with numbered sections (can be worse than the unrewritten import;
+    owner decision 2026-12-19, document and do not fix).** The first run is kept whatever it is, so
+    when the chapters have word titles and each restarts its numbered sections at 1, the first
+    chapter that has sections supplies the first run and its sections are read as chapters. To be
+    worse than v4 the first sectioned chapter needs about twice as many sections as the book has
+    chapters (a book of a few long chapters). Seeded (3 to 12 chapters, 0 to 6 page-long sections
+    each): 7 of 200 worse than v4 (3.5%; 49 at `32fc5fd1`, before the first-run rule). Follow-up:
+    #6074.
+  - A numbered preface or other tight numbered run before the chapters (a preface of 3 or 4
+    numbered points, each under a page, each opening a page, then 5 to 20 numbered chapters)
+    leaves the whole book unrewritten, because a run too tight to be chapters still counts as the
+    book's first run and blocks what follows it. Seeded: 7 of 200 exact (199 at `32fc5fd1`), 0 worse
+    than v4: an under-split, never worse than not rewriting.
   - A short book, with chapters under 3,000 characters apart (about a page of text): too tight to
     be read as chapters, so nothing is rewritten, and nothing inside it or after it is either: a
     last or middle chapter's long numbered sections, and notes of almost twice as many members as
@@ -428,8 +457,7 @@ get every part in about 1 book of 4 (parts) or 1 of 10 (partsSections). Nothing 
 cheap signal that raises it again is a part title above each part, which the new gate reads; no signal
 we have tells an untitled part from numbered notes, so no gate that stops the notes keeps the part.
 
-Library re-run (`6046-library-sweep.mjs`, same 84 PDFs, saved as `after-fixround4`): identical to
-fix rounds 3 to 5, book by book. Only #46, #47 and #56 change from the baseline (#46 and #47 are the
+Library re-run (`6046-library-sweep.mjs`, same 84 PDFs, saved as `after-fixround4`): only #46, #47 and #56 change from the baseline (#46 and #47 are the
 accepted ones; #56 at 92 against the EPUB's 198, up from 8); no other book moves. No book is further
 from its EPUB's count than at v4 except the accepted #46 and #47. Aggregates, before / after: PDF count
 equals the EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half
@@ -554,3 +582,122 @@ notes shapes at 0 worse than v4, and it costs #56's second run (40 chapters). Al
 untitled run with fewer members than the first (the pass-6 suggestion; it would keep #56's 40 and the
 5 + 3 + 6 parts at 8) brings back 1 and 5 books of 200 in `introSections` / `introSectionsNoHeading`
 that are worse than v4 (and a notes run shorter than the chapters read as n + m).
+
+## Fix round 6 (PR #6061, after review pass 7)
+
+Pass 7 found back matter still rewritten as chapters by three routes the round-5 check did not
+reach, one more shape (word-titled chapters with numbered sections), three branches no test pinned
+and two stale or missing lines in Known limits. Same bar as the earlier rounds (owner, 2026-12-19):
+no book imports further from its true chapter count than v4. Owner decisions, final:
+
+1. **Route 1 fixed: a Notes heading the list did not name.** The back-matter heading is now
+   recognised by its shape, not by its first word: a short line (50 characters, 7 words, no
+   sentence punctuation) that either starts with `notes`, `endnotes`, `end notes`, `footnotes`,
+   `appendix`, `appendices`, `bibliography`, `references`, `glossary`, `sources` or `afterword`
+   (after an optional `A` / `An`: `A Note on Sources`) or ends in `Notes` (`Explanatory Notes`,
+   `Source Notes`, `Chapter Notes`, `Translator's Notes`), with every word but the small ones
+   (`of`, `on`, `and` ...) capitalised, so `He kept careful notes`, `Sources of income were
+   scarce` and a lower-case `notes on the way` are not headings.
+2. **Route 2 fixed: the first run stops at a back-matter heading.** A run member after a
+   back-matter heading that lies between its members is not a chapter: the run is cut before it
+   (a run left with fewer than 3 members is dropped). This is also why the notes of 4, 5, 6 can no
+   longer be read on from chapters 1 to 3, which had hidden the second part's run inside the first.
+   A heading before the run's first member (a front-matter `Glossary`) cuts nothing.
+3. **Documented, not fixed (owner): route 3**, back matter that is the book's only numbered run,
+   and **pass-7 finding 2**, word-titled chapters with numbered sections. Both are in Known limits
+   above with their measured rates, and the redesign that would remove them (chapters from the
+   outline and heading typography instead of from numerals alone) is #6074.
+4. **Pass-7 minor items:** the titled-parts test comment no longer claims the "starts right after"
+   clause (the 7 + 9 and short-book cases pin it: 3 red); the three unpinned branches now have
+   tests (the folio exclusion from the refused list, the back-matter scan start, every heading
+   alternative); the stale "19 chapters" limit now reads 15; the tight-run under-split (a numbered
+   preface of tight points before the chapters) is in Known limits.
+
+**What it costs.** A chapter whose own title is a back-matter word, in the middle of the chapters
+(a chapter called `Sources` or `Glossary` between chapters 2 and 3), ends the run there: the
+chapters after it keep their bare numerals. That is an under-split, and the pass-7 bar is met, but
+the book is no longer read whole (such a book was read whole at `1998e177`).
+
+**Harness.** The reviewer's `repro.mts`, `fam7.mts`, `partnotes7.mts`, `stitch7.mts` and the
+`R7-*` Chromium PDFs; my own earlier harnesses (`fam.mts`, `last2.mts`, `fam6.mts`, `notes2.mts`,
+`partnotes.mts`, `div.mts`, `intro.mts`, `limits.mts`, `misc.mts`, both layouts) re-run with
+before = `1998e177` and after = this head; and `fam8.mts`, which runs the route-1 and route-2
+shapes under 18 phrasings (the owner's list, plus `Notes`, `NOTES`, `Notes and Sources`, `End
+Notes`, `Footnotes` and `References`). 200 books per family, layout R unless
+marked; "worse" is further from the true count than v4.
+
+| Family | Worse before | Worse after | Exact before | Exact after |
+| --- | ---: | ---: | ---: | ---: |
+| plain, stray1, stray2, sections, lastSectioned, straySections, notes, last2 (300), numberedList, folioPaged | 0 | 0 | unchanged | unchanged |
+| parts, partsSections (untitled) | 0 | 0 | 0, 0 | 0, 0 |
+| partsTitled, partsSectionsTitled | 0 | 0 | 56, 41 | 56, 41 |
+| fam6: notesBaseline, notesPerChapter, notesThenAppendix, partsTitledNotes | 0 | 0 | 200, 200, 199, 34 | 200, 200, 199, 34 |
+| fam6: shortChLastLongSec, shortChMidLongSec, shortChLongNotes | 0 | 0 | 0, 0, 13 | 0, 0, 13 |
+| fam6: introSections, introSectionsNoHeading, nearThreshold, secondPartLonger | 0 | 0 | 12, 11, 132, 0 | 12, 11, 132, 0 |
+| **notesByPartTitled** (`Explanatory Notes`) | **17** | **0** | 19 | 14 |
+| **notesByPartTitled** (`Source Notes`, `Chapter Notes`) | **9, 9** | **0, 0** | 15, 15 | 16, 11 |
+| **notesByPartTitled** (`A Note on Sources`, `Translator's Notes`, `Sources`) | **17, 12, 7** | **0, 0, 0** | 19, 10, 13 | 14, 12, 12 |
+| notesByPartTitled (`Notes`, `NOTES`, `Endnotes`, `Notes and Sources`) | 0 | 0 | 12, 12, 10, 18 | 10, 10, 9, 14 |
+| **stitchPartNotes** (`Notes`, `Explanatory Notes`) | **13, 62** | **0, 0** | 32, 9 | 36, 53 |
+| **fam8 r1** notes under Part headings, 18 phrasings | **79 in all (up to 15)** | **0 in all** | 10 to 20 | 10 to 20 |
+| **fam8 r2a** first run stitched into notes, parts, 18 phrasings | **634 in all (up to 77)** | **0 in all** | | |
+| **fam8 r2b** first run stitched into per-chapter notes, 18 phrasings | **2,339 in all (up to 173)** | **0 in all** | 5 to 14 (0 for `Afterword`) | 200 (0 for `Afterword`) |
+| `div.mts`, 16 divider formats, both layouts | 0 | 0 | identical before and after (166 or 167 of 200 for 8 formats, 0 for the other 8) | |
+| `notes2.mts`, `intro.mts`, `limits.mts`, `misc.mts` | 0 | 0 | identical | identical |
+| **Documented limits** (unchanged, not fixed): word-titled chapters then notes / then an appendix | 32 / 31 | 32 / 31 | 17 / 24 | 17 / 24 |
+| `Part N`-titled sections with unnumbered chapters, then notes | 198 | 198 | 2 | 2 |
+| word-titled chapters with numbered sections | 7 | 7 | 35 | 35 |
+| numbered preface of tight points, then chapters (a limit; 0 worse than v4) | 0 | 0 | 7 | 7 |
+
+The exact counts for the notes-under-`Part`-headings families move by a few books in either
+direction while the number worse than v4 falls to 0, and the cause is the importer, not the run:
+`parseText` itself splits a `Part One` / `Part Two` line (and an `Afterword`) into a chapter, so a
+book whose notes sit under `Part` headings reads a chapter or two more than the rewritten openers.
+Counting the `Chapter N` lines the rewrite itself writes, which is the number this change controls,
+the first run is exact in more books and never longer than the book: of 200 books with `Notes`
+under `Part` headings, 27 / 43 before / after (`Explanatory Notes` 17 / 42, `Translator's Notes`
+7 / 42), and the books with more `Chapter N` lines than chapters, 11 to 128 per heading over the 10
+headings, fall to 0 in every one.
+
+Mutations (each against `pdf-normalize.test.ts`, now 162 cases; the file and `pdf.ts` are
+byte-identical before and after the battery, which builds each mutant in a scratch copy). Red
+cases: first-run rule off 64, divider exemption off 47, heading check off 35, `MIN_MEDIAN_GAP` back
+to 2,000 9, refused run not recorded 7, inside-one-gap off 1, sections-of-refused off 2, later-run
+clause off 1 (and its off-by-one 1), refused-run divider exemption off 1, "starts right after"
+clause off 3, "opens after" condition off 4, two-line divider window to one 1, heading gate off 3,
+folio check off 2, column guard off 1. New this round: the folio exclusion from the refused list
+off 1, the back-matter scan from the top of the text 1, the leading word list reduced to `notes`
+31, the run no longer cut at the heading 35 (cut scanning from the top 1; the below-3-members drop
+off 1), the `Notes` tail off 12, the `A` / `An` prefix off 3, the capital-letters check off 1, the
+small-words list off 3, the 7-word limit off 1, the 50-character limit off 1, the sentence
+punctuation check off 1, and each leading alternative removed in turn (`notes`, `endnotes`, `end
+notes`, `footnotes`, `appendix`, `appendices`, `bibliography`, `references`, `glossary`,
+`afterword` 3 each, `sources` 4). Every one is red and the unmutated file is green.
+
+Real Chromium PDFs (read with the real `parsePdf`; truth, v4, before / after):
+
+| PDF | Truth | v4 | Before | After |
+| --- | ---: | ---: | ---: | ---: |
+| `R7-a`, 2 parts of 4 chapters, `Explanatory Notes` by part (5.5 x 8.5 in, one note a page) | 8 | 4 | 12 | 10 |
+| `R7-a` control, the same under `Notes` | 8 | 4 | 8 | 10 |
+| `R7-a8`, notes of 8 per part, `Explanatory Notes` and `Notes` | 8 | 4 | 11 | 10, 10 |
+| `R7-a10`, notes of 10 per part, `Explanatory Notes` and `Notes` | 8 | 4 | 13 | 10, 10 |
+| `R7-b`, 3 titled chapters then an `Appendix` of 6 numbered sections (route 3, documented) | 3 | 1 | 7 | 7 |
+
+The 10 in the first five rows is the 8 chapters rewritten correctly plus two chapters `parseText`
+makes of the `Part One` / `Part Two` lines inside the notes (v4 reads the same two lines); every
+one is nearer the truth than v4, and `R7-b` is the documented limit, not fixed. The `Notes` control
+read 8 before only by luck (its first run read on into the notes while the Part lines added the
+rest); it reads 10 now, with all 8 real chapters rewritten and none of the notes.
+
+Library re-run (`6046-library-sweep.mjs`, same 84 PDFs, saved as `after-fixround6`): identical to
+fix round 5, book by book. Only #46, #47 and #56 change from the baseline (#46 and #47 are the
+accepted ones, 39 and 46; **#56 is at 52 against the EPUB's 198**, v4 8). No book is further from
+its EPUB's count than v4 except #46 and #47. Aggregates, before / after: PDF count equals the EPUB's
+14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 / 34,
+largest chapter over 50% of the text 36 / 34, single chapter 18 / 18.
+
+Corrected in the same round: the claims that notes and appendices "are never rewritten" and that
+they "can no longer double or inflate the count" (in the release note and the PR body) overstated
+it. They hold for notes that come after numbered chapters and under a recognised heading; they do
+not for back matter that is the book's only numbered run (Known limits above, #6074).
