@@ -1808,6 +1808,14 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
       expect(speech(`«Raphel mai», ${line}`, 'es')).toEqual(['Raphel mai']);
       expect(speech(`«Raphel mai»[40], ${line}`, 'es')).toEqual(['Raphel mai']);
     });
+    it('a `[n]` footnote marker before the ru `», —` tag construction does not hide it', () => {
+      expect(speech('«Ну и ну», — хохотнул Антон.', 'ru')).toEqual(['Ну и ну']);
+      expect(speech('«Ну и ну»[3], — хохотнул Антон.', 'ru')).toEqual(['Ну и ну']);
+    });
+    it('a `[n]` marker alone beside a stand-alone spoken sentence is not narration (condition 1)', () => {
+      expect(speech('Pedro se volvió. «Ven aquí».', 'es')).toEqual(['Ven aquí']);
+      expect(speech('Pedro se volvió. «Ven aquí»[3]', 'es')).toEqual(['Ven aquí']);
+    });
     it('the same verbs BEFORE a fragment (the look-back) do not make it speech', () => {
       expect(speech('Repetía entre sollozos el «mea culpa» cada noche.', 'es')).toEqual([]);
       expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);

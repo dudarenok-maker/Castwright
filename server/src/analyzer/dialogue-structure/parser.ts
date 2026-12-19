@@ -840,11 +840,11 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
     if (j >= rightAll.length || /\s/u.test(rightAll[j])) { rcut = i; break; }
   }
   const right = rightAll.slice(0, rcut);
-  if (!EMBEDDED_QUOTE_LETTER.test(left) && !EMBEDDED_QUOTE_LETTER.test(right)) return false;
+  // A `[n]` footnote marker straight after the closer is not a word: skip it for the narration and tag tests.
+  const tagRight = right.replace(/^\s*\[\d{1,3}\]/u, '');
+  if (!EMBEDDED_QUOTE_LETTER.test(left) && !EMBEDDED_QUOTE_LETTER.test(tagRight)) return false;
 
   const ltAll = embeddedQuoteTokens(left);
-  // A `[n]` footnote marker straight after the closer is not a word: skip it for the tag tests below.
-  const tagRight = right.replace(/^\s*\[\d{1,3}\]/u, '');
   const rtAll = embeddedQuoteTokens(tagRight);
   const colonL = /[:：]\s*[-—–―]*\s*$/u.test(left);
   const connR = /^\s*[,;–—―-]/u.test(tagRight);
