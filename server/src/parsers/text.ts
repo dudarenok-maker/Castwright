@@ -31,10 +31,12 @@ import { hasCjkChar } from '../util/cjk.js';
 
 /* Union of English + non-English alternatives for language-agnostic parsing. */
 const NE_LEX = nonEnglishHeadingLexicon();
+const DIVISION_KEYWORDS = ['part', 'book', 'act', 'section', 'scene'];
 const ALL_HEADING_KEYWORDS = [
-  ...['chapter', 'day', 'part', 'book', 'act', 'section', 'scene'],
+  ...['chapter', 'day', ...DIVISION_KEYWORDS],
   ...NE_LEX.keywords,
 ].join('|');
+const CHAPTER_KEYWORDS = ['chapter', 'day', ...NE_LEX.keywords].join('|');
 const ALL_NUMBER_WORDS = [
   'one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen',
   'fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty','seventy',
@@ -176,6 +178,26 @@ const MAX_HEADING_LEN = 120;
    markdown branch. Symmetric strip on both ends. */
 function normaliseHeading(line: string): string {
   return line.replace(/^[^\p{L}\p{N}#]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '');
+}
+
+/* True for a line parseText splits on as a chapter KEYWORD + NUMBER heading (`CHAPTER I.`,
+   `Chapter One`, `Chapter 3: The Beginning`, `第3章`) — the same regex and decoration
+   strip the split itself uses, minus the standalone words (Prologue, Preface, …) and the
+   English divisions above chapters (Part, Book, Act, Scene), which say nothing about how
+   the book numbers its chapters: a book of four `Book N` parts is still all chapters to
+   find. The keyword list is `chapter`, `day` and every non-English lexicon keyword, so a
+   non-English division (`Часть 1`, `Parte 1`, `Partie 2`, `Teil 3`, `Libro 1`, `Livre 2`,
+   `Buch 1`) and the French lexicon's `Section 1` count as chapter headings here. That only
+   leaves such a book alone, never worse than before the numeral rewrite.
+   pdf.ts asks it whether a text already has real chapter headings (#6046). */
+const NUMBERED_HEADING_RE = new RegExp(
+  `^(?:(?:${CHAPTER_KEYWORDS})\\s+${NUMBER_PART}\\b|(?=.{1,${CJK_HEADING_MAX_LEN}}$)第${CJK_NUMBER}${CJK_ENDER}${CJK_SEP})`,
+  'iu',
+);
+export function isNumberedChapterHeading(line: string): boolean {
+  if (line.length > MAX_HEADING_LEN) return false;
+  const norm = normaliseHeading(line);
+  return norm.length > 0 && NUMBERED_HEADING_RE.test(norm);
 }
 
 /* Filename pattern used to auto-detect Author / Series / Position / Title.

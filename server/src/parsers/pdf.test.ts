@@ -26,7 +26,8 @@ const setPdf = (r: { text: string; info: unknown; outline?: unknown }) => {
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
     async getText() {
-      return { text: pdfResult.text };
+      /* The mocked text is one page (the real v2 returns a `pages` array beside `text`). */
+      return { text: pdfResult.text, pages: [{ num: 1, text: pdfResult.text }] };
     }
     async getInfo() {
       return { info: pdfResult.info, outline: pdfResult.outline };
@@ -53,6 +54,16 @@ describe('parsePdf', () => {
     const v3 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 3 });
     expect(v2.chapters[0].body).toBe('Stray " here.\n\nHe said "Go now!" and left.');
     expect(v3.chapters[0].body).toBe('Stray " here.\n\nHe said "[excited] Go now!" and left.');
+  });
+
+  it('rewrites bare-numeral openers at extractor version 5 only (#6046)', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `Sentence ${i} runs on at a reasonable length for a paragraph.`).join(' ');
+    const text = [1, 2, 3].map((n) => `${n}\n\n${body}\n\n${body}\n\n${body}`).join('\n\n');
+    setPdf({ text, info: {} });
+    const v4 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 4 });
+    const v5 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 5 });
+    expect(v4.chapters).toHaveLength(1);
+    expect(v5.chapters).toHaveLength(3);
   });
 
   it('returns format: "pdf"', async () => {
