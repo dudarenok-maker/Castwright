@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 15 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -723,7 +723,7 @@ The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B113 -->
+<!-- next-id: B114 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -808,6 +808,20 @@ Recovery (mid-paragraph turn recovery in the structure engine) is on by default 
 **Criteria:** Run sheet [`paragraph-degradation-onbox-acceptance.md`](paragraph-degradation-onbox-acceptance.md) §1 (scan), §2 (capture, measurement, blind hand-check, verdict) and §3 (closing the row); issue [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254).
 
 ---
+
+---
+
+### B113 · A real analyzer run on the sitting book stops attributing quoted fragments in narration, and loses no spoken line ([#6028](https://github.com/dudarenok-maker/Castwright/issues/6028), replay [#6031](https://github.com/dudarenok-maker/Castwright/issues/6031)) · **a real local Ollama analyzer; the sitting book on a scratch copy of the workspace; no TTS**
+
+The dialogue parser no longer emits a quoted fragment inside a narration sentence as a `speech` span (`docs/testing/6028-embedded-quote-calibration.md`). A parser replay over the corpus and over the sitting book's chapters 7 and 8 shows the structure change (speech spans added: 0), but only a real analyzer run shows what the analyzer then does with that structure: whether the narrator-read spoken spans fall and whether any character-attributed spoken line is lost.
+
+**Owed:**
+
+- Re-analyse the sitting book, located by manuscript id and never named, on a scratch copy of the workspace, then run `LIST_NARRATOR_SPOKEN=1 node scripts/measure-attribution.mjs` against the copy. Observe that chapter 7's narrator-read spoken spans fall from 23 of 163 and chapter 8's from 17 of 170 to roughly the one genuine miss each way ([#5982](https://github.com/dudarenok-maker/Castwright/issues/5982)), and that the book's character-attributed spoken lines do not fall. Record the model, the build and the counts before and after.
+
+**Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
+
+**Criteria:** Issue [#6028](https://github.com/dudarenok-maker/Castwright/issues/6028) and its replay write-up in `docs/testing/6028-embedded-quote-calibration.md` ("Replay"); the before figures are in `docs/testing/5982-ch7-ch8-narrator-spoken.md`.
 
 ---
 

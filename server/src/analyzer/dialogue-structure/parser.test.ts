@@ -343,8 +343,10 @@ describe('parser — #2279 added quote pairs (closer-driven)', () => {
     expect(spoken(body, 'fr')).toEqual(['Bonjour', 'Fermé', 'Au revoir']);
   });
   it('ru: two turns around a quoted term stay three separate runs', () => {
-    const body = '«Privet», skazal on. Znak glasil ‘Zakryto’. «Poka», skazala ona.';
-    expect(spoken(body, 'ru')).toEqual(['Privet', 'Zakryto', 'Poka']);
+    const body = '«Привет», сказал он. Знак гласил ‘Закрыто’. «Пока», сказала она.';
+    // #6028: the quoted sign is an embedded fragment in ru narration, so it is no longer
+    // a run of its own; the two genuine turns still are.
+    expect(spoken(body, 'ru')).toEqual(['Привет', 'Пока']);
   });
   it('zh: two turns around a quoted term stay three separate runs', () => {
     const body = '「你好」他说。牌子写着‘停’。「再见」她说。';
@@ -458,8 +460,9 @@ describe('parser — #2286 residual: accepted spurious spans under the gap tier 
   it('en: a title quoted with the secondary «…» pair, alone in narration, still reads as spoken', () => {
     expect(spoken('He read «Faust» on the cover.', 'en')).toEqual(['Faust']);
   });
-  it('ru: a sign quoted with the secondary ‘…’ pair, alone in narration, still reads as spoken', () => {
-    expect(spoken('Знак гласил ‘Закрыто’.', 'ru')).toEqual(['Закрыто']);
+  it('ru: a sign quoted with the secondary ‘…’ pair, alone in narration, is an embedded fragment (#6028)', () => {
+    // #6028 closes this residual for ru (and es/fr): one quoted word beside narration, no tag.
+    expect(spoken('Знак гласил ‘Закрыто’.', 'ru')).toEqual([]);
   });
 });
 
@@ -1176,8 +1179,10 @@ describe('parser — #2288 M2: a quoted TITLE in narration must not suppress dia
 
   it('es: a «title» in narration leaves both "…" turns intact', () => {
     const es: LanguageConventions = { ...conventionsFor('es')!, secondaryQuotePairs: [['"', '"']] };
+    // #6028: the title is an embedded fragment (one word in narration, no tag), so it is
+    // no longer speech; what this test guards — both genuine turns survive — is unchanged.
     expect(speechOf('Leía «Fausto» en la portada. "Hola", dijo él. "Adiós", dijo ella.', es)).toEqual([
-      'Fausto', 'Hola', 'Adiós',
+      'Hola', 'Adiós',
     ]);
   });
   it('ja: a 「title」 in narration leaves both “…” turns intact', () => {
@@ -1575,5 +1580,245 @@ describe('parser — #2315 PR #2340 review finding 3: the re-open bound is not q
     parseChapterStructure(line, idx);
     const ms = performance.now() - start;
     expect(ms, `took ${ms.toFixed(1)}ms`).toBeLessThan(750);
+  });
+});
+
+describe('parser — #6028 a quoted fragment embedded in narration is not speech (dash-dialogue languages)', () => {
+  /* Rule R21 at N=6, docs/testing/6028-embedded-quote-calibration.md. All sentences
+     below are synthetic; the rule only applies to es, fr, ru (conventions with
+     `dialogueOpen`). `kinds` returns [kind, text] per span. */
+  const kinds = (body: string, lang: string) =>
+    spansOf(parseChapterStructure(body, buildNameIndex([], conventionsFor(lang)!))).map((s) => [
+      s.kind,
+      body.slice(s.start, s.end),
+    ]);
+  const speech = (body: string, lang: string) => kinds(body, lang).filter(([k]) => k === 'speech').map(([, t]) => t);
+
+  it('(a) ru: a quoted nickname mid-sentence is one narration span, no speech', () => {
+    const body = 'Он купил лодку, которую все звали «Ласточка», и вышел в море.';
+    expect(kinds(body, 'ru')).toEqual([['narration', body]]);
+  });
+  it('(b) ru: a quoted short saying in narration yields no speech', () => {
+    const body = 'Над дверью висела табличка с надписью «без стука не входить» и никто не смел её снять.';
+    expect(speech(body, 'ru')).toEqual([]);
+    expect(kinds(body, 'ru')).toEqual([['narration', body]]);
+  });
+  // Review pass 1: an all-embedded paragraph has no emitted run, so its whole-paragraph
+  // narration span must never be reclassified `tag`, whatever speech/beat stem it holds.
+  it('(a) an all-embedded paragraph holding a beat or speech stem stays one narration span', () => {
+    const ruBeat = 'Он улыбнулся и купил лодку, которую все звали «Ласточка».';
+    // The speech stem sits outside the quote's lookback window, so the run stays embedded.
+    const ruSpeech = 'Он сказал об этом давно, а потом купил лодку, которую все звали «Ласточка».';
+    const frBeat = 'Paul sourit en regardant le bateau «Hirondelle».';
+    expect(kinds(ruBeat, 'ru')).toEqual([['narration', ruBeat]]);
+    expect(kinds(ruSpeech, 'ru')).toEqual([['narration', ruSpeech]]);
+    expect(kinds(frBeat, 'fr')).toEqual([['narration', frBeat]]);
+  });
+  it('(c) ru: a quote introduced by a speech verb and a colon is still speech', () => {
+    expect(kinds('Он сказал: «Иди» и ушёл.', 'ru')).toEqual([
+      ['tag', 'Он сказал: '],
+      ['speech', 'Иди'],
+      ['narration', ' и ушёл.'],
+    ]);
+  });
+  it('(c) fr: a quote followed by a comma and a tag verb is still speech', () => {
+    expect(speech('Le bateau «Hirondelle», dit Paul, partit.', 'fr')).toEqual(['Hirondelle']);
+  });
+  it('(d) a dash turn keeps its speech; an embedded quote in a neighbouring narration paragraph does not become speech', () => {
+    const body = '— Мы плывём на «Ласточке», — сказал Антон.\nОн купил лодку, которую все звали «Ласточка», и вышел в море.';
+    expect(speech(body, 'ru')).toEqual(['Мы плывём на «Ласточке»,']);
+  });
+  it('(d) a dash paragraph is never touched by the rule (parseDashParagraph is unchanged)', () => {
+    expect(kinds('— Мы плывём, — сказал Антон, — на «Ласточке» к берегу.', 'ru')).toEqual([
+      ['speech', 'Мы плывём,'],
+      ['tag', ' — сказал Антон, — на «Ласточке» к берегу.'],
+    ]);
+  });
+  it('(e) en, the same shape, is unchanged: a quote is a run there', () => {
+    expect(speech('He bought a boat everyone called «Swallow» and sailed.', 'en')).toEqual(['Swallow']);
+  });
+  it('(e) en/de: the rule does not apply (no dialogueOpen) even for a fragment with no tag', () => {
+    expect(speech('He bought the boat «Swallow» and sailed.', 'en')).toEqual(['Swallow']);
+    expect(speech('Er kaufte das Boot „Schwalbe“ und fuhr los.', 'de')).toEqual(['Schwalbe']);
+  });
+  it('(f) es/fr: the same fragment shape is embedded narration', () => {
+    expect(speech('Compró un barco que todos llamaban «la Golondrina» y se fue.', 'es')).toEqual([]);
+    expect(speech('Elle acheta un bateau que tous appelaient «Hirondelle» et partit.', 'fr')).toEqual([]);
+  });
+  it('(f) word count: 6 words is embedded, 7 words stays speech', () => {
+    expect(speech('Il acheta le bateau «Hirondelle blanche de la mer bleue» et partit.', 'fr')).toEqual([]);
+    expect(speech('Il acheta le bateau «Hirondelle blanche de la mer bleue claire» et partit.', 'fr')).toEqual([
+      'Hirondelle blanche de la mer bleue claire',
+    ]);
+  });
+  it('(f) sentence-final punctuation inside the run keeps it speech', () => {
+    expect(speech('Il acheta le bateau «Quelle belle hirondelle!» et partit.', 'fr')).toEqual(['Quelle belle hirondelle!']);
+  });
+  it('(f) a run ending in a comma inside the closer (a tag follows) stays speech', () => {
+    expect(speech('«Je ne pars pas,» implora Paul.', 'fr')).toEqual(['Je ne pars pas,']);
+  });
+  it('(f) a colon-introduced run over 2 words stays speech; up to 2 words is embedded', () => {
+    expect(speech('Il lut le mot suivant: «bateau de pêche» et partit.', 'fr')).toEqual(['bateau de pêche']);
+    expect(speech('Il lut le mot suivant: «bateau» et partit.', 'fr')).toEqual([]);
+  });
+  it('(f) a run that opens with a dash is never a fragment', () => {
+    expect(speech('Il acheta le bateau «— Hirondelle» et partit.', 'fr')).toEqual(['— Hirondelle']);
+  });
+  it('(f) a quote with no narration beside it in its sentence stays speech', () => {
+    expect(speech('«Hirondelle»', 'fr')).toEqual(['Hirondelle']);
+  });
+
+  // #6060: a tag verb straight after the closing mark keeps the quote as speech.
+  it.each([
+    ['«Montez sur cette table» dit-il à Dantès.', 'Montez sur cette table'],
+    ['«Gardär» dit-il seulement.', 'Gardär'],
+    ['«Je ne crois pas» répondit sur le même ton la première', 'Je ne crois pas'],
+    ['«Tva», fait-il.', 'Tva'],
+    ['«La vérité en marche», ricanait-il...', 'La vérité en marche'],
+    ['«Faisons semblant de dormir» pensa Iliine.', 'Faisons semblant de dormir'],
+    ['«Tu bois l\'eau de ta citerne» dit la Bible.', 'Tu bois l\'eau de ta citerne'],
+    ['«C\'est le rêve d\'un géant» s\'écriait le peintre.', 'C\'est le rêve d\'un géant'],
+  ])('(#6060) fr: postposed tag verb keeps speech: %s', (body, quote) => {
+    expect(speech(body, 'fr')).toEqual([quote]);
+  });
+  it('(#6060) es: a postposed dijo keeps the quote as speech, with or without a comma', () => {
+    expect(speech('«Vámonos ya» dijo Pedro a todos.', 'es')).toEqual(['Vámonos ya']);
+    expect(speech('«Vámonos ya», respondió Pedro a todos.', 'es')).toEqual(['Vámonos ya']);
+    expect(speech('«Qué raro» pensó Pedro en la puerta.', 'es')).toEqual(['Qué raro']);
+  });
+  it('(#6060) guard: an embedded fragment followed by a non-tag word is still narration', () => {
+    expect(speech('Le mot «tva» revient souvent dans ce livre.', 'fr')).toEqual([]);
+    expect(speech('La palabra «tva» vuelve a menudo en el libro.', 'es')).toEqual([]);
+  });
+
+  // #6028 review pass 1: genuine turns the tag-verb test dropped, each speech on `main`.
+  describe('(#6062) a tag the verb test used to miss keeps the quote as speech, speaker anchored', () => {
+    const named = (lang: string, ...people: Array<[string, string]>) =>
+      buildNameIndex(people.map(([id, name]) => ({ id, name })), conventionsFor(lang)!);
+    const anchored = (body: string, index: ReturnType<typeof named>) =>
+      spansOf(parseChapterStructure(body, index))
+        .filter((s) => s.kind === 'speech')
+        .map((s) => [body.slice(s.start, s.end), s.speaker?.characterId]);
+    const fr = named('fr', ['paul', 'Paul'], ['porthos', 'Porthos'], ['aramis', 'Aramis']);
+    const es = named('es', ['pedro', 'Pedro']);
+
+    it('row 1: a clitic before the verb (`lui dit`) does not hide it', () => {
+      expect(anchored('«Viens» lui dit Paul.', fr)).toEqual([['Viens', 'paul']]);
+    });
+    it('row 2: `lui répondit`', () => {
+      expect(anchored('«Bien» lui répondit Paul.', fr)).toEqual([['Bien', 'paul']]);
+    });
+    it('row 3: a reflexive before the verb (`se demanda`)', () => {
+      expect(anchored('«Pourquoi pas» se demanda Paul.', fr)).toEqual([['Pourquoi pas', 'paul']]);
+    });
+    it('row 4: es `le dijo`', () => {
+      expect(anchored('«Vámonos ya» le dijo Pedro.', es)).toEqual([['Vámonos ya', 'pedro']]);
+    });
+    it('row 5: a tag verb 4 words before the run (the owner-decided look-back)', () => {
+      expect(
+        anchored('Paul se tourna vers elle et lui dit à voix basse «Viens» avant de partir.', fr),
+      ).toEqual([['Viens', 'paul']]);
+    });
+    it('row 6: a French inversion after the closer is a tag, whatever the verb', () => {
+      expect(anchored('Paul hésita. «Bien», sourit-il en se levant.', fr).map(([t]) => t)).toEqual(['Bien']);
+      expect(speech('«Bien», sourit-il en se levant.', 'fr')).toEqual(['Bien']);
+      expect(speech('«En l’honneur du vivant», lut-il à voix haute.', 'fr')).toEqual(['En l’honneur du vivant']);
+      expect(speech('«Bien», sourit-t-elle en se levant.', 'fr')).toEqual(['Bien']);
+    });
+    it('row 7: s’écrièrent (the apostrophe splits the word, the stem is `écri`)', () => {
+      expect(
+        anchored('«Et vous avez eu raison», s’écrièrent Porthos et Aramis.', fr).map(([t]) => t),
+      ).toEqual(['Et vous avez eu raison']);
+      expect(speech('«Quel beau jour» s’écria Paul.', 'fr')).toEqual(['Quel beau jour']);
+    });
+    it('row 8: es `pensé` (first person) is a tag verb', () => {
+      expect(speech('«Tiene razón», pensé recordando la escena.', 'es')).toEqual(['Tiene razón']);
+    });
+    it('row 9: ru `», — <verb>` is an author\'s-words construction, a tag', () => {
+      const ruIdx = named('ru', ['anton', 'Антон']);
+      expect(anchored('Антон вздохнул. «Ладно», — улыбнулся Антон.', ruIdx)).toEqual([['Ладно', 'anton']]);
+    });
+    it('the language\'s own speech/beat verb stems join the list (es `sonrió`)', () => {
+      expect(speech('«Gracias» sonrió Pedro a todos.', 'es')).toEqual(['Gracias']);
+    });
+    it('a bracketed numeric footnote marker after the closer does not hide the tag verb', () => {
+      expect(
+        speech('"Pape satán, pape satán aleppe"[8] comenzó a gritar Plutón.', 'es'),
+      ).toEqual(['Pape satán, pape satán aleppe']);
+      expect(speech('«Gracias»[12] dijo Pedro a todos.', 'es')).toEqual(['Gracias']);
+      expect(speech('«Viens»[3], lui dit Paul.', 'fr')).toEqual(['Viens']);
+    });
+    it('guard: a footnote marker followed by a non-tag word is still an embedded fragment', () => {
+      expect(speech('Le mot «tva»[8] le premier revient souvent.', 'fr')).toEqual([]);
+    });
+    it('guard: a clitic followed by a non-tag word is still an embedded fragment', () => {
+      expect(speech('Le mot «tva» le premier revient souvent.', 'fr')).toEqual([]);
+    });
+  });
+
+  // #6062 pass 2: the conventions' stems are substring-shaped (`cont`, `rí`, `cri`,
+  // `dit`, `пожа`), so they must not be matched as word starts next to a fragment.
+  describe('(#6062) word-shaped stems: a look-alike word before a fragment is not a tag verb', () => {
+    it('es `río` is not the beat stem `rí`', () => {
+      expect(speech('Pescaban en el río «Manzanares» cada verano.', 'es')).toEqual([]);
+    });
+    it('es `contra` is not the speech stem `cont`', () => {
+      expect(speech('Luchaba contra el «spleen» cada tarde.', 'es')).toEqual([]);
+    });
+    it('fr `crime` is not the speech stem `cri`', () => {
+      expect(speech('Il fut accusé du crime de «séduction» devant tous.', 'fr')).toEqual([]);
+    });
+    it('fr `dite` is not the whole word `dit`', () => {
+      expect(
+        speech('Le cachalot donne une huile dite «blanc de baleine» très recherchée.', 'fr'),
+      ).toEqual([]);
+    });
+    it('ru `отрезок` is not the speech stem `отрез`', () => {
+      expect(speech('Он взял отрезок «Ласточка» и ушёл.', 'ru')).toEqual([]);
+    });
+    it('ru `пожар` is not the beat stem `пожа`', () => {
+      expect(speech('Был пожар на барже «Ласточка» вчера.', 'ru')).toEqual([]);
+    });
+    it('the beat verbs the conventions list still tag a turn', () => {
+      expect(speech('«Bien», sourit Paul.', 'fr')).toEqual(['Bien']);
+      expect(speech('«Vamos», sonrió Pedro.', 'es')).toEqual(['Vamos']);
+      expect(speech('«Ладно» — кивнул Антон.', 'ru')).toEqual(['Ладно']);
+    });
+  });
+
+  // #6062 pass 3: postposed es speech verbs whose form the stem list does not
+  // enumerate. They tag a turn only as the first word after the closer.
+  describe('(#6062) es postposed speech verbs the shared stem list lacks', () => {
+    it('`advirtió` straight after the closer keeps the quote as speech', () => {
+      expect(speech('Pedro dudó. «No me conviene», advirtió.', 'es')).toEqual(['No me conviene']);
+    });
+    it('`reflexionaba` straight after the closer keeps the quote as speech', () => {
+      expect(speech('«Dios nos conserve el juicio», reflexionaba la señora.', 'es')).toEqual([
+        'Dios nos conserve el juicio',
+      ]);
+    });
+    it('`repetía` straight after the closer keeps the quote as speech', () => {
+      expect(speech('Ana miró el camino. «Feo cuando llueve», repetía.', 'es')).toEqual(['Feo cuando llueve']);
+    });
+    it('`repetían` straight after the closer keeps the quote as speech', () => {
+      expect(speech('«Esta noche baile», repetían las vecinas del pueblo.', 'es')).toEqual(['Esta noche baile']);
+    });
+    it('a `[n]` footnote marker after the closer does not hide a comma-right tag verb', () => {
+      const line = 'empezó a gritar la fiera boca.';
+      expect(speech(`«Raphel mai», ${line}`, 'es')).toEqual(['Raphel mai']);
+      expect(speech(`«Raphel mai»[40], ${line}`, 'es')).toEqual(['Raphel mai']);
+    });
+    it('a `[n]` footnote marker before the ru `», —` tag construction does not hide it', () => {
+      expect(speech('«Ну и ну», — хохотнул Антон.', 'ru')).toEqual(['Ну и ну']);
+      expect(speech('«Ну и ну»[3], — хохотнул Антон.', 'ru')).toEqual(['Ну и ну']);
+    });
+    it('a `[n]` marker alone beside a stand-alone spoken sentence is not narration (condition 1)', () => {
+      expect(speech('Pedro se volvió. «Ven aquí».', 'es')).toEqual(['Ven aquí']);
+      expect(speech('Pedro se volvió. «Ven aquí»[3]', 'es')).toEqual(['Ven aquí']);
+    });
+    it('the same verbs BEFORE a fragment (the look-back) do not make it speech', () => {
+      expect(speech('Repetía entre sollozos el «mea culpa» cada noche.', 'es')).toEqual([]);
+      expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);
+    });
   });
 });
