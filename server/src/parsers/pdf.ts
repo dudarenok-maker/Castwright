@@ -95,11 +95,14 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
    - a run stops at a back-matter heading (`Notes`, `Explanatory notes`, `A note on sources`,
      `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Appendix`, `Afterword`: a short title
      line without sentence punctuation, see isBackMatterHeading): a numeral past one is a note
-     or an appendix section, not a chapter. The first line under a numeral is that chapter's
-     title, not a heading, and no run that opens past the start of a run that a heading cut
-     is the book's first, so a cut (a heading-shaped line in a chapter's body) only ever
-     under-splits. Back matter that is the book's only numbered run, or word-titled chapters
-     with numbered sections, are not told apart from chapters (see the write-up);
+     or an appendix section, not a chapter. The first line under a numeral of the run being cut is
+     that chapter's title, not a heading (a folio above it is not such a numeral), no run that opens
+     past the start of a run that a heading cut is the book's first, and a run refused as
+     near-constant spacing stays refused when a heading cuts it. A heading-shaped line in a
+     chapter's body in chapter 1 or 2 leaves the book unread; in a later chapter the chapters
+     before it are rewritten and the rest stay bare. Back matter that is the book's only numbered
+     run, or word-titled chapters with numbered sections, are not told apart from chapters (see
+     the write-up);
    - of the runs taken, in text order, only the first is kept, and a later one that restarts at 1
      (a second part, numbered notes, an appendix, notes per chapter) only when a `Part N` / `Book N` /
      `Volume N` line stands within two lines above its 1 and no Notes / Appendix heading comes before
@@ -126,8 +129,8 @@ const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
    leading it (`Notes on the text`, `A note on sources`, `Appendix: tables`), or `notes` ending it
    (`Explanatory notes`, `Translator's Notes`, `Chapter Notes`), in any case. A line of prose is
    not one: it is long, or it carries a full stop, a question or an exclamation mark. The
-   matcher is generous because a cut at a heading can only under-split (see the cut below), and
-   a title word that reads as a heading (`Field Notes`) is then no more than a missed split. */
+   matcher is generous because a cut at a heading mostly under-splits (see the cut below), and
+   a title word that reads as a heading (`Field Notes`) is then a missed split, not an invented one. */
 const BACK_MATTER_LEAD_RE =
   /^(?:an?\s+)?(?:notes?|endnotes?|end notes?|footnotes?|appendix|appendices|bibliography|references|glossary|sources|afterword)\b/i;
 const BACK_MATTER_TAIL_RE = /\bnotes$/i;
@@ -201,16 +204,19 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   }
 
   /* The lines that head the back matter. A heading-shaped line that is the first line under a
-     numeral is that chapter's title (`7`, then `Field Notes`), not back matter: the numbered
-     notes or appendix that follow a real heading come after body text, never straight under
-     a numeral. */
+     numeral of the run it would cut is that chapter's title (`7`, then `Field Notes`), not back
+     matter. A numeral that is not a member of that run (a running folio drawn first on a page,
+     `16`, then `Notes`) does not make it a title, so `titleUnder` keeps which numeral stands
+     above each heading and the cut and the back-matter check ask whether it belongs to the run. */
   const numeralAt = new Set(candidates.map((c) => c.index));
   const backMatter = new Set<number>();
+  const titleUnder = new Map<number, number>();
   lines.forEach((l, i) => {
     if (!isBackMatterHeading(l)) return;
     let above = i - 1;
     while (above >= 0 && lines[above].trim() === '') above--;
-    if (!numeralAt.has(above)) backMatter.add(i);
+    backMatter.add(i);
+    if (numeralAt.has(above)) titleUnder.set(i, above);
   });
 
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
@@ -372,19 +378,38 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      and a heading-shaped line in a chapter's body (`Field Notes`) is then no back matter at all:
      the numbered notes or appendix behind a real heading, or a chapter's own sections, must not
      become the book's chapters in its place, so no run that opens past this point is the first
-     one kept. A cut only ever under-splits. */
+     one kept. A cut under-splits: the run keeps its members before the heading, and a run
+     refused as near-constant spacing is refused whole, not only its cut part. */
   let cutRunStart = Infinity;
+  /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of its
+     own (a tighter run inside it): that is chapters of a similar length. */
+  const isRefusedAsUniform = (chain: NumeralLine[]): boolean => {
+    const gaps = gapsOf(chain);
+    const mid = median(gaps);
+    const start = chain[0].offset;
+    const end = chain[chain.length - 1].offset;
+    return (
+      isTooUniform(gaps) &&
+      !chains.some(
+        (o) => o[0].offset >= start && o[o.length - 1].offset <= end && medians.get(o)! * OPENER_SPACING <= mid,
+      )
+    );
+  };
   for (const whole of chains) {
     /* A run stops at a back-matter heading: a numeral past it is a note or an appendix
        section, not a chapter, however well it fits on the run. */
     let cut = whole.length;
     for (let i = whole[0].index + 1; i < whole[cut - 1].index; i++) {
       if (!backMatter.has(i)) continue;
+      if (titleUnder.has(i) && whole.some((c) => c.index === titleUnder.get(i))) continue;
       cutRunStart = Math.min(cutRunStart, whole[0].index);
       cut = whole.findIndex((c) => c.index > i);
       break;
     }
     if (cut < MIN_RUN) continue;
+    /* A heading that cut the run must not lift the near-constant-spacing refusal of the whole
+       run: numbered points with a notes-shaped line in one of them stay unrewritten. */
+    if (cut < whole.length && isRefusedAsUniform(whole)) continue;
     const chain = whole.slice(0, cut);
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
@@ -399,16 +424,8 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
       if (!(pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts))) refused.push(span);
       continue;
     }
-    /* Near-constant spacing reads as numbered paragraphs, unless the run holds sections of
-       its own (a tighter run inside it): that is chapters of a similar length. */
-    if (
-      isTooUniform(gaps) &&
-      !chains.some(
-        (o) => o[0].offset >= start && o[o.length - 1].offset <= end && medians.get(o)! * OPENER_SPACING <= mid,
-      )
-    ) {
-      continue;
-    }
+    /* Near-constant spacing reads as numbered paragraphs (see isRefusedAsUniform). */
+    if (isRefusedAsUniform(chain)) continue;
     if (pageStarts && pageStarts.length > 0 && isFolio(chain, pageStarts)) continue;
     spans.push(span);
   }
@@ -433,9 +450,13 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     }
     return false;
   };
+  /* The numerals of the kept runs: a heading under one of them is a chapter's title. */
+  const keptAt = new Set<number>();
   /* A divider inside a Notes / Appendix section groups the notes, not the chapters. */
   const afterBackMatter = (s: Span, from: Span): boolean => {
-    for (let i = from.chain[0].index; i < s.chain[0].index; i++) if (backMatter.has(i)) return true;
+    for (let i = from.chain[0].index; i < s.chain[0].index; i++) {
+      if (backMatter.has(i) && !(titleUnder.has(i) && keptAt.has(titleUnder.get(i)!))) return true;
+    }
     return false;
   };
   /* Whether `s` lies between two openers of `r`: the sections of one of its chapters. */
@@ -455,7 +476,10 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     if (kept.length === 0 && s.chain[0].index > cutRunStart) continue;
     if (kept.length > 0 && !(hasDivider(s) && !afterBackMatter(s, kept[0]))) continue;
     kept.push(s);
-    for (const c of s.chain) rewrite.set(c.index, c.value);
+    for (const c of s.chain) {
+      rewrite.set(c.index, c.value);
+      keptAt.add(c.index);
+    }
   }
 
   if (rewrite.size === 0) return text;

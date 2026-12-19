@@ -750,9 +750,10 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
   /* PR #6061 review pass 5, round 4: an essay or a recipe book of numbered points, each a page
      or so long, has no chapters at all (today's import: 1). Points that stay under about a page
      of text (3,000 characters apart) read as list items, not chapters, whatever their number
-     (seed 16 of the numbered-list family: 10 points, 10 chapters). The 3 and 6 are refused by
-     the 3,000-character bar; 10 and 12 are refused as near-constant spacing (UNIFORM_RUN), not
-     by the bar. */
+     (seed 16 of the numbered-list family: 10 points, 10 chapters). These four are all refused by
+     the 3,000-character bar (their median gap is about 2,400 characters), not by the near-constant
+     spacing rule: that rule is pinned by the pass 9 cases at the end of this file, whose points
+     clear the bar. */
   it.each([3, 6, 10, 12])('leaves %i numbered points of 34 to 40 sentences alone', (count) => {
     const points = Array.from({ length: count }, (_, k) => `${k + 1}\n${para(`Point${k}`, 34 + ((k * 5) % 7))}`);
     const text = `${para('Preface', 20)}\n\n${points.join('\n\n')}`;
@@ -876,7 +877,7 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
   /* PR #6061 review pass 8, finding 1: an ordinary line in chapter 1 or 2 that reads as a back-matter
      heading (a chapter titled `Field Notes`) cut the chapter run to one or two members, which was
      dropped without a trace; the numbered notes or appendix behind a real heading then became the
-     book's only run (truth 4, v4 1, read 8). A cut may only ever under-split. */
+     book's only run (truth 4, v4 1, read 8). The fix keeps a cut from handing the book to its back matter. */
   describe('with a back-matter-shaped line in an ordinary chapter (pass 8)', () => {
     const titled = (n: number, title: string, intro: number) => `${n}\n${title}\n${para('Intro', intro)}`;
     const TITLES = ['The Long Road', 'The Harbour', 'Winter Wells', 'Iron Gate'];
@@ -933,6 +934,54 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
 
     it('reads nothing when "Field Notes" stands in chapter 1 and the book has only numbered notes after it', () => {
       const text = `${chapter(1, 70)}\n\nField Notes\n\n${para('Mid', 20)}\n\n${[2, 3, 4].map((n) => chapter(n, 70)).join('\n\n')}\n\nNotes\n\n${numbered(8, 'BM')}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+  });
+
+  /* PR #6061 review pass 9, finding 1: a running folio drawn first on a page (pdf-parse emits
+     `...\n\n16\nNotes`) is a numeral candidate, so the `Notes` heading under it was taken for a chapter
+     title: it cut nothing and the chapters read on into the notes (truth 4, v4 1, read 8). Only a numeral
+     of the run being cut, or of a kept run, makes the line under it a title. */
+  describe('with a back-matter heading under a running folio (pass 9)', () => {
+    const chapters = (n: number) => Array.from({ length: n }, (_, i) => chapter(i + 1, 70 + 20 * (i % 5))).join('\n\n');
+    const notesRun = (m: number, seed: string) => sections(m, (k) => 40 + 11 * (k % 7), seed);
+
+    it.each(['Notes', 'Appendix', 'Explanatory notes'])('stops 4 chapters at "%s" under a folio, with notes in groups of 8 and 5', (heading) => {
+      const notes = `16\n${heading}\n\nThe Long Road\n\n${notesRun(8, 'NA')}\n\nThe Harbour\n\n${notesRun(5, 'NB')}`;
+      expectRuns(normalizePdfText(`${chapters(4)}\n\n${notes}`), [4]);
+    });
+
+    it('keeps the parts of a titled book, not the notes under Part headings behind a folio and "Notes"', () => {
+      const part = (n: number, name: string) => `${name}\n\n${chapters(n)}`;
+      const notes = `16\nNotes\n\nPart One\n\n${notesRun(6, 'NA')}\n\nPart Two\n\n${notesRun(6, 'NB')}`;
+      expectRuns(normalizePdfText(`${part(3, 'Part One')}\n\n${part(3, 'Part Two')}\n\n${notes}`), [3, 3]);
+    });
+  });
+
+  /* PR #6061 review pass 9, finding 2: a heading cut a near-constant run short and the cut run was
+     no longer tested for near-constant spacing, so numbered points with a notes-shaped line inside one
+     of them were rewritten as 3 to 7 chapters (truth 1, v4 1). The whole run stays refused. */
+  describe('with numbered points that a notes-shaped line cuts (pass 9)', () => {
+    /* points of 50 to 52 sentences: clear the 3,000-character bar, so only the spacing rule can refuse them */
+    const points = (count: number, at: number, line: string) =>
+      Array.from({ length: count }, (_, k) => {
+        const body = para(`Point${k}`, 50 + (k % 3));
+        return `${k + 1}\n\n${k === at ? `${para(`Pre${k}`, 20)}\n\n${line}\n\n${body}` : body}`;
+      }).join('\n\n');
+
+    it.each([8, 10, 12, 14])('leaves %i numbered points alone, with no heading-shaped line', (count) => {
+      const text = `${para('Preface', 20)}\n\n${points(count, -1, '')}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it.each([
+      ['Notes', 2, 8],
+      ['Notes', 4, 10],
+      ['Notes on serving', 3, 12],
+      ['Sources and further reading', 6, 14],
+      ['notes from the kitchen', 4, 9],
+    ])('leaves numbered points alone when "%s" stands inside the point at index %i of %i', (line, at, count) => {
+      const text = `${para('Preface', 20)}\n\n${points(count, at, line)}`;
       expect(normalizePdfText(text)).toBe(text);
     });
   });
