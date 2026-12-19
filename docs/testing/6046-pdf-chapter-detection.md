@@ -227,10 +227,6 @@ comment of `pdf.ts`; in short:
     as the one kept, so it is dropped), an under-split that is not worse than the unrewritten
     import's 1. For k = 2 it is n + 1 (12 chapters read as 13). Other chapters with sections are
     fine, and on a mostly section-less generator (20% of chapters with 2 to 4 sections) 191 of 200 books are right.
-  - A last chapter whose opening, before its first section, runs longer than a typical chapter has
-    its sections rewritten as extra chapters (14 section-less chapters, then a last chapter with a
-    100-sentence opening and 4 sections: 19 chapters before fix round 5, and 15, the true count,
-    since the first-run rule).
   - A last chapter with a short opening and as many long numbered sections as the book has
     chapters (a short book, 3 to 6 chapters) is read whole: the sections start right after the
     last opener, so they are taken for its sections. The same rule leaves a part of a multi-part
@@ -597,7 +593,8 @@ no book imports further from its true chapter count than v4. Owner decisions, fi
    (after an optional `A` / `An`: `A Note on Sources`) or ends in `Notes` (`Explanatory Notes`,
    `Source Notes`, `Chapter Notes`, `Translator's Notes`), with every word but the small ones
    (`of`, `on`, `and` ...) capitalised, so `He kept careful notes`, `Sources of income were
-   scarce` and a lower-case `notes on the way` are not headings.
+   scarce` and a lower-case `notes on the way` are not headings. (The capital-letter rule is gone
+   again in fix round 7: it dropped sentence-case headings that `1998e177` recognised.)
 2. **Route 2 fixed: the first run stops at a back-matter heading.** A run member after a
    back-matter heading that lies between its members is not a chapter: the run is cut before it
    (a run left with fewer than 3 members is dropped). This is also why the notes of 4, 5, 6 can no
@@ -614,9 +611,11 @@ no book imports further from its true chapter count than v4. Owner decisions, fi
    preface of tight points before the chapters) is in Known limits.
 
 **What it costs.** A chapter whose own title is a back-matter word, in the middle of the chapters
-(a chapter called `Sources` or `Glossary` between chapters 2 and 3), ends the run there: the
-chapters after it keep their bare numerals. That is an under-split, and the pass-7 bar is met, but
-the book is no longer read whole (such a book was read whole at `1998e177`).
+(a chapter called `Sources` or `Glossary` between chapters 2 and 3), ended the run there: the
+chapters after it kept their bare numerals. (Pass 8 found this was NOT only an under-split: when the
+title sat in chapter 1 or 2 the run was left with one or two members and dropped, and the numbered
+notes or appendix behind a real heading became the book's chapters, truth 4, v4 1, read 8. Fixed in
+fix round 7 below; this paragraph is left as it was written, with that correction.)
 
 **Harness.** The reviewer's `repro.mts`, `fam7.mts`, `partnotes7.mts`, `stitch7.mts` and the
 `R7-*` Chromium PDFs; my own earlier harnesses (`fam.mts`, `last2.mts`, `fam6.mts`, `notes2.mts`,
@@ -701,3 +700,104 @@ Corrected in the same round: the claims that notes and appendices "are never rew
 they "can no longer double or inflate the count" (in the release note and the PR body) overstated
 it. They hold for notes that come after numbered chapters and under a recognised heading; they do
 not for back matter that is the book's only numbered run (Known limits above, #6074).
+
+## Fix round 7 (PR #6061, after review pass 8)
+
+Pass 8 found two regressions this PR's own matcher and cut introduced: an ordinary line in chapter 1
+or 2 that reads as a back-matter heading dropped the chapter run and handed the chapters to the
+numbered back matter (truth 4, v4 1, read 8), and the capital-letter rule dropped sentence-case
+headings that `1998e177` recognised. Same bar as the earlier rounds (owner, 2026-12-19): no book
+imports further from its true chapter count than v4, apart from the two documented limits. Owner
+ruling: apply the reviewer's measured fix, nothing broader.
+
+1. **Finding 1: a cut can only under-split.** When a back-matter heading cuts a run, the start of
+   the run it cut is recorded (`cutRunStart`), and no run that opens past it can be the book's
+   first. A cut run that is dropped (one or two members left) therefore still blocks what follows:
+   the notes or appendix behind a real heading, or a chapter's own sections, no longer stand in for
+   chapters it erased. The reviewer's first direction recorded the line of the heading; recording
+   the start of the cut run instead closes the two books the line version left (chapter 1's own
+   numbered sections opening before a heading-shaped line in chapter 2's body: truth 3, v4 1, read 6
+   or 7), and nothing else moves.
+2. **The title line under a numeral is that chapter's title, not a heading.** The recorded cut alone
+   leaves a book with a chapter titled `Field Notes` or `Love Notes` read as one chapter (v4's
+   count) where `1998e177` read all four, and the owner's bar says those PDFs must read 4. So the
+   reviewer's second direction is taken as well, narrowly: a heading-shaped line that is the first
+   non-blank line under a numeral line is not a back-matter heading (back matter comes after body
+   text, never straight under a numeral). It applies to the cut and to the divider scan alike.
+3. **Finding 2: the matcher is generous again.** The capital-letter rule and the small-words list
+   are gone. A back-matter heading is a short line (50 characters, 7 words, no `.`, `!` or `?`)
+   that starts with a notes word (after an optional `A` / `An`) or ends in `notes`, in any case:
+   `Notes and references`, `Notes on sources`, `Notes on the text`, `Notes and further reading`,
+   `Appendix: tables`, `Notes or Sources`, `Explanatory notes`, `A note on sources`, `Translator's
+   notes`. The two prose guards stay and each is pinned (length, sentence punctuation); a sentence
+   that starts or ends with a notes word and carries no full stop is now a heading, which the cut
+   makes an under-split at worst.
+4. **Minor items.** `RELEASE_NOTES.md` now names both documented limits. The PR body declares the
+   `docs/BACKLOG.md` sync (`c1e4ac87`, fs-81 / #5958: generator output, no hand edit). The stale
+   "last chapter's long opening" bullet is removed from Known limits (its example reads 15, the true
+   count, at both heads; `limits.mts` re-run confirms). The false "only an under-split" claims (the
+   fix-round-6 "What it costs" paragraph above, `release-notes-next.md` and the PR body) are
+   corrected.
+
+**Harness.** Every earlier harness re-run (`p6`, `p6r`, `p7r`, `p8` and the reviewer's pass-8 files
+`fam6/7/8`, `fh`, `partnotes8`, `stitch8`, `lines`, `limits`, `repro`, `intro`, `notes2`) with
+before = `1998e177` and `c1e4ac87` (two runs, the comparator in the "prev" slot) and after = this
+head; plus `fhb.mts`, my own body-line twin of the reviewer's `fh.mts` (the same line, as its own
+paragraph in the middle of a chapter's body instead of the chapter's title). 200 books per family,
+layout R unless marked; "worse" is further from the true count than v4.
+
+| Family | Worse: `1998e177` | Worse: `c1e4ac87` | Worse: head | Exact: head |
+| --- | ---: | ---: | ---: | ---: |
+| **fh early, title on chapter 1 or 2**: chapters then long notes / mixed notes / appendix / per-chapter notes / numbered sections | 0 / 0 / 0 / 3 / 0 | **33 / 28 / 23 / 9 / 7** | **0 / 0 / 0 / 0 / 0** | 200 / 200 / 200 / 200 / 198 |
+| fh early, parts then notes | 0 | 0 | 0 | 37 |
+| fh late (title on chapter 3 or later), all 7 shapes | 0 to 3 | 0 | 0 | 199 or 200 (parts 40) |
+| fh none (no such title), all 7 shapes | 0 to 4 | 0 | 0 | unchanged |
+| **fhb early, the line in the body of chapter 1 or 2**, 7 shapes | not measured | 0 / 33 / 28 / 23 / 9 / 7 / 21 | **0 in all** (the numbered-sections shape left 2 when the heading's own line was recorded instead) | 0 (the book is left unread: an under-split) |
+| fhb late and none, 7 shapes each | | 0 | 0 | |
+| **notesByPartTitled** under `Notes and references`, `Notes on sources`, `Notes on the text`, `Notes and further reading`, `Appendix: tables`, `Notes or Sources` | 0 each | **13, 14, 17, 9, 14, 14** | **0 each** | 12, 13, 14, 18, 13, 13 |
+| **notesByPartTitled** under `Explanatory notes`, `A note on sources`, `Translator's notes` | 17, 17, 12 | 17, 17, 12 | **0, 0, 0** | 14, 14, 12 |
+| **stitchPartNotes** under the same nine phrasings | 10, 17, 21, 14, 17, 17, 62, 62, 51 | **57, 77, 62, 63, 77, 77, 62, 62, 51** | **0 each** | 44 to 55 |
+| notesByPartTitled and stitchPartNotes under `Notes`, `NOTES`, `Explanatory Notes`, `Source Notes`, `Afterword` and the fam8 18 phrasings | as before | 0 | 0 | unchanged from `c1e4ac87` |
+| p6, p6r and p7r families (plain, stray, parts, sections, folio, numbered list, notes, `div.mts` 16 dividers both layouts, `intro`, `limits`, `misc`, `last2`) | 0 | 0 | 0 | identical to `c1e4ac87` |
+| **Documented limits** (unchanged, not fixed, not worse than `1998e177`): word-titled chapters then notes / then an appendix | 32 / 31 | 32 / 31 | 32 / 31 | 17 / 24 |
+| `Part N`-titled sections with unnumbered chapters, then notes | 198 | 198 | 198 | 2 |
+| word-titled chapters with numbered sections | 7 | 7 | 7 | 35 |
+
+No family is further from the truth than v4 anywhere outside the three documented-limit rows, and
+none is worse than at `1998e177` or `c1e4ac87`.
+
+Mutations (each against `pdf-normalize.test.ts`, now 203 cases; the file and `pdf.ts` byte-identical
+before and after the battery, which builds each mutant in a scratch copy). Red cases this round: the
+recorded-cut block off 5, the cut not recorded 5, the cut recorded at the heading's line instead of
+the cut run's start 1, the title-under-a-numeral exemption off 9, its blank-line skip off 1, the tail
+`notes` rule off 21, the lead word list reduced to `notes` 35, the `A` / `An` prefix off 6, the
+tail rule case-sensitive 15, the lead rule case-sensitive 56, the 7-word limit off 1, the 50-character
+limit off 1, the sentence-punctuation check off 1, and each leading alternative removed in turn (3
+each; `notes` 21, `appendix` 6, `sources` 5). Every earlier mutant of fix rounds 4 to 6 re-run: the
+run no longer cut at the heading 58, the cut scanning from the top 1, the below-3-members drop off
+6, the first-run rule off 100, the divider exemption off 65 and the rest as before. The unmutated file
+is green.
+
+Real Chromium PDFs (read with the real `parsePdf`; truth, v4, `1998e177`, `c1e4ac87`, after):
+
+| PDF | Truth | v4 | `1998e177` | `c1e4ac87` | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `P8-c`, 4 chapters, chapter 2 titled `Field Notes`, then an `Appendix` of 7 sections | 4 | 1 | 4 | 8 | **4** |
+| `P8-d`, 4 chapters, chapter 1 titled `Love Notes`, then `Notes` of 7 | 4 | 1 | 4 | 8 | **4** |
+| `P8-a`, 5 chapters, chapter 2 `Field Notes`, `Appendix` of 8 | 5 | 1 | 5 | 1 | **5** |
+| `P8-b`, 5 chapters, chapter 2 `Sources`, `Notes` of 9 | 5 | 1 | 5 | 1 | **5** |
+| the four controls (an ordinary title on that chapter) | 4, 5 | 1 | 4, 5 | 4, 5 | 4, 5 |
+| `R7-a`, `R7-a8`, `R7-a10` (2 x 4 chapters, notes by part), `Explanatory Notes` and `Notes`, 6 files | 8 | 4 | 12, 8, 11, 11, 13, 13 | 10 | 10 |
+| `R7-b`, 3 titled chapters then an `Appendix` of 6 (route 3, documented) | 3 | 1 | 7 | 7 | 7 |
+
+Library re-run (`6046-library-sweep.mjs`, the same 84 PDFs, saved as `after-fixround7`): identical to
+fix round 6, book by book. Only #46, #47 and #56 change from the baseline (#46 and #47 are the
+accepted ones, 39 and 46; **#56 is at 52 against the EPUB's 198**, v4 8). No book is further from its
+EPUB's count than v4 except #46 and #47. Aggregates, before / after: PDF count equals the EPUB's
+14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 / 34, largest
+chapter over 50% of the text 36 / 34, single chapter 18 / 18.
+
+What this still costs: a heading-shaped line in the body of an early chapter (`Field Notes` as its
+own paragraph) or a sentence-like line that carries no full stop and starts or ends with a notes word
+leaves the book unread (an under-split to v4's count, never further from the truth than v4). A
+chapter *title* of that shape is not one (it sits straight under the numeral).
