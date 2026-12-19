@@ -604,6 +604,12 @@ export const STEPS = [
            test's own POLICY_DOC_PATH which throws on readFileSync. */
         'server/tts-sidecar/main.py',
         'docs/features/264-vram-aware-gpu-placement.md',
+        /* #6028: embedded-quote-stems-doc.test.ts reads the calibration doc at RUNTIME to
+           check its stem list against the parser's — no module-graph edge, same #1847
+           runtime-read trap as the policy doc above. Without this entry, a diff confined
+           to the doc (exactly the shape the guard exists to catch) reported [cached] /
+           out of scope, so a stale stem list merged green and broke the next server PR. */
+        'docs/testing/6028-embedded-quote-calibration.md',
       ],
       includeLockfiles: ['server'],
     },

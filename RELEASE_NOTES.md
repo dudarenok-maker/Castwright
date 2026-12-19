@@ -9,6 +9,7 @@
 - **Your book's cover now shows up before analysis.** Found online, pulled from your EPUB, or designed for you, and yours to change before you start. A changed cover now reaches your phone too.
 - **The export window's Cancel button no longer turns into "Build download" under your cursor.** While a book is exporting, the main button stays where it is, greyed out and reading "Exporting…", and Cancel sits beside it in a spot the window holds for it from the moment it opens. When the export finishes, Cancel disappears and its spot stays empty, so a late click or a double tap can't land on the wrong button and start or stop an export by accident. On a phone the buttons now sit on their own row under the note, and on a short phone the window scrolls, with the export's progress and the buttons always in view. The Format pills (Captions included) now wrap instead of running off the side of a narrow screen. (#5971)
 - **Secondary text is easier to read.** Hints, labels, counts and other quieter text across the app are now darker, so you don't have to squint at them.
+- **A quoted name or saying inside narration now stays with the narrator.** A nickname, a title or a phrase in quotation marks in the middle of a descriptive sentence used to be treated as a line someone speaks; it is now read as part of the narration. A quote with a "he said" beside it still reads as a line someone speaks. This applies to Spanish, French and Russian books. (#6028)
 
 # Castwright 1.17.0
 

@@ -445,6 +445,11 @@ test('stepTouchedByDiff: docs/features/264-vram-aware-gpu-placement.md diff matc
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
 });
 
+test('stepTouchedByDiff: docs/testing/6028-embedded-quote-calibration.md diff matches test:server via extraFiles (embedded-quote-stems-doc.test.ts reads it at runtime, #6028)', () => {
+  const diff = ['docs/testing/6028-embedded-quote-calibration.md'];
+  assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
+});
+
 test('stepTouchedByDiff: a frontend diff is in scope for test, not test:server', () => {
   const diff = ['src/views/listen.tsx'];
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), true);
