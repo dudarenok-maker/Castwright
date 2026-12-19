@@ -712,9 +712,11 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
   });
 
   /* A last chapter's long sections inside a book whose chapters clear the 3,000-character bar
-     are the sections of that chapter, in a book of titled parts too (the shape the round-3
-     "starts right after" clause of isSectionsOf alone settles: without it the second part's
-     chapters and the sections both pass as a part and the count reads 11 for 6). */
+     are the sections of that chapter, in a book of titled parts too: the second part, under its
+     Part divider, is kept as a part and its last chapter's sections are not read as a third run.
+     This pins the divider exemption of the first-run rule (red with it off); the "starts right
+     after" clause of isSectionsOf is pinned by the 7 + 9 case above (22-sentence last chapter),
+     and by the short-book cases below. */
   it('keeps both titled parts when the last chapter of the second has numbered sections', () => {
     const part = (name: string, last: boolean) =>
       `${name}\n\n${Array.from({ length: 3 }, (_, i) =>
@@ -755,5 +757,107 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
     const points = Array.from({ length: count }, (_, k) => `${k + 1}\n${para(`Point${k}`, 34 + ((k * 5) % 7))}`);
     const text = `${para('Preface', 20)}\n\n${points.join('\n\n')}`;
     expect(normalizePdfText(text)).toBe(text);
+  });
+
+  /* PR #6061 review pass 7, finding 1: the first run read on into the back matter, and a Notes
+     heading the list did not name let the notes under Part headings pass as parts. A back-matter
+     heading ends the run before it, and is recognised by the shape of a short title line. */
+  describe('with a back-matter heading (pass 7)', () => {
+    const chapters = (n: number) => Array.from({ length: n }, (_, i) => chapter(i + 1, 70 + 20 * (i % 5))).join('\n\n');
+    const notesRun = (m: number, seed: string) => sections(m, (k) => 40 + 11 * (k % 7), seed);
+    const part = (n: number, name: string) => `${name}\n\n${chapters(n)}`;
+    const HEADINGS = [
+      'Notes',
+      'Explanatory Notes',
+      'Source Notes',
+      'Chapter Notes',
+      "Translator's Notes",
+      'A Note on Sources',
+      'Sources',
+      'Endnotes',
+      'End Notes',
+      'End Note',
+      'Footnotes',
+      'References',
+      'Bibliography',
+      'Glossary',
+      'Appendix',
+      'Appendices',
+      'Afterword',
+    ];
+
+    it.each(HEADINGS)('keeps the parts of a titled book, not the notes grouped under Part headings in its "%s" section', (heading) => {
+      const notes = `${heading}\n\nPart One\n\n${notesRun(4, 'NA')}\n\nPart Two\n\n${notesRun(4, 'NB')}`;
+      expectRuns(normalizePdfText(`${part(5, 'Part One')}\n\n${part(5, 'Part Two')}\n\n${notes}`), [5, 5]);
+    });
+
+    /* groups of 6 notes after parts of 3 chapters: the first run used to go on from Part One's 3
+       into the notes' 4, 5, 6, and Part Two's run, inside it, was never taken (truth 6, v4 4, 9) */
+    it.each(HEADINGS)('stops the first run at "%s", though more notes follow than the first part has chapters', (heading) => {
+      const notes = `${heading}\n\nPart One\n\n${notesRun(6, 'NA')}\n\nPart Two\n\n${notesRun(6, 'NB')}`;
+      expectRuns(normalizePdfText(`${part(3, 'Part One')}\n\n${part(3, 'Part Two')}\n\n${notes}`), [3, 3]);
+    });
+
+    it.each(HEADINGS)('stops the chapters at "%s" when its notes come in groups of 8 and 5 after 4 chapters', (heading) => {
+      const notes = `${heading}\n\nThe Long Road\n\n${notesRun(8, 'NA')}\n\nThe Harbour\n\n${notesRun(5, 'NB')}`;
+      expectRuns(normalizePdfText(`${chapters(4)}\n\n${notes}`), [4]);
+    });
+
+    /* a heading before the first member is front matter: it cuts nothing */
+    it('reads the parts of a titled book that has a Glossary before the first part', () => {
+      const front = `Glossary\n\n${para('Gloss', 8)}`;
+      expectRuns(normalizePdfText(`${front}\n\n${part(4, 'Part One')}\n\n${part(4, 'Part Two')}`), [4, 4]);
+    });
+
+    /* the heading is a short title line: prose that happens to start or end with a notes or
+       sources word, a line wrapped mid-sentence, or one in lower case, is not one */
+    it('does not take a line of prose for a heading', () => {
+      const prose = [
+        'He kept careful notes',
+        'Notes were taken at every stop',
+        'Sources of income were scarce',
+        'notes on the way',
+        'Sources said the harbour was shut',
+        'Sources Of The Nile.',
+      ];
+      const text = Array.from({ length: 7 }, (_, i) => `${chapter(i + 1, 40)}\n\n${prose[i] ?? 'Quiet Water'}\n\n${para('More', 30)}`).join('\n\n');
+      expectRuns(normalizePdfText(text), [7]);
+    });
+
+    /* a heading after the second chapter leaves two members, which are no run: nothing is read */
+    it('reads nothing when a back-matter heading follows only the first two chapters', () => {
+      const text = `${chapter(1, 70)}\n\n${chapter(2, 70)}\n\nSources\n\n${para('Mid', 20)}\n\n${[3, 4, 5, 6].map((n) => chapter(n, 70)).join('\n\n')}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    /* a title of notes in a chapter heading is long: past 7 words or 50 characters it is a title, not a heading */
+    it.each(['Notes On A Quiet Day By The Sea Wall', 'Notes Concerning Extraordinarily Unforgettable Circumstances'])(
+      'does not take the long title line "%s" for a heading',
+      (title) => {
+        const text = Array.from({ length: 5 }, (_, i) => `${chapter(i + 1, 40)}\n\n${i === 2 ? title : 'Quiet Water'}\n\n${para('More', 30)}`).join('\n\n');
+        expectRuns(normalizePdfText(text), [5]);
+      },
+    );
+
+    /* a running folio is not a short book's chapters, so it blocks nothing: the chapters that
+       follow three folio pages are read (the folio run is left out of the refused list) */
+    it('reads chapters that follow a short run of page numbers in the front matter', () => {
+      const pages = [
+        ...[1, 2, 3].map((n) => `${n}\n${para(`Front${n}`, 50).slice(0, 2000)}`),
+        ...Array.from({ length: 6 }, (_, i) => [
+          `${i + 1}\n${para(`Intro${i}`, 90).slice(0, 3300)}`,
+          para(`Mid${i}`, 90).slice(0, 3300),
+          para(`End${i}`, 90).slice(0, 3300),
+        ]).flat(),
+      ];
+      const pageStarts: number[] = [];
+      let text = '';
+      for (const p of pages) {
+        pageStarts.push(text.length);
+        text += `${p}\n\n`;
+      }
+      const out = normalizePdfText(text, pageStarts);
+      expect(chapterLines(out)).toEqual(Array.from({ length: 6 }, (_, i) => `Chapter ${i + 1}`));
+    });
   });
 });

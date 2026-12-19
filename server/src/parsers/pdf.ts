@@ -92,6 +92,11 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      that does not open with a numeral) are not counted, and chapters of two or more
      pages, mid-page openers or several openers on one page fall short. This needs the
      page boundaries, so it applies only when the caller passes them (parsePdf does);
+   - a run stops at a back-matter heading (`Notes`, `Explanatory Notes`, `A Note on Sources`,
+     `Sources`, `Endnotes`, `Bibliography`, `Glossary`, `Appendix`, `Afterword`: a short title
+     line, see isBackMatterHeading): a numeral past one is a note or an appendix section, not
+     a chapter. Back matter that is the book's only numbered run, or word-titled chapters
+     with numbered sections, are not told apart from chapters (see the write-up);
    - of the runs taken, in text order, only the first is kept, and a later one that restarts at 1
      (a second part, numbered notes, an appendix, notes per chapter) only when a `Part N` / `Book N` /
      `Volume N` line stands within two lines above its 1 and no Notes / Appendix heading comes before
@@ -114,7 +119,26 @@ const MAX_GAP_NUMERALS = 64;
 const MAX_STRAY_NUMERALS = 2;
 const TAIL_WINDOW = 64;
 const NUMERAL_LINE_RE = /^\s*(\d{1,4})[.)]?\s*$/;
-const BACK_MATTER_RE = /^(notes?|endnotes?|end notes?|footnotes?|appendix|appendices|bibliography|references|glossary)\b[^.!?]{0,40}$/i;
+/* A back-matter heading is a short title line: one of these words leading it (`Notes on the Text`,
+   `A Note on Sources`, `Appendix A`), or `Notes` ending it (`Explanatory Notes`, `Translator's Notes`,
+   `Chapter Notes`), with every word but the small ones capitalised, so that a line of prose
+   (`He kept careful notes`, `Sources of income were scarce`) is not one. */
+const BACK_MATTER_LEAD_RE =
+  /^(?:an?\s+)?(?:notes?|endnotes?|end notes?|footnotes?|appendix|appendices|bibliography|references|glossary|sources|afterword)\b/i;
+const BACK_MATTER_TAIL_RE = /\bnotes$/i;
+const HEADING_MAX_CHARS = 50;
+const HEADING_MAX_WORDS = 7;
+const SMALL_WORDS = new Set(['a', 'an', 'the', 'of', 'on', 'and', 'to', 'for', 'in', 'from', 'by', 'with', '&']);
+function isBackMatterHeading(raw: string): boolean {
+  const line = raw.trim();
+  if (line.length === 0 || line.length > HEADING_MAX_CHARS || /[.!?]/.test(line)) return false;
+  if (!BACK_MATTER_LEAD_RE.test(line) && !BACK_MATTER_TAIL_RE.test(line)) return false;
+  const words = line.split(/\s+/);
+  return (
+    words.length <= HEADING_MAX_WORDS &&
+    words.every((w) => SMALL_WORDS.has(w.toLowerCase()) || /^[^a-z]/.test(w))
+  );
+}
 const DIVIDER_LINE_RE = /^(part|book|volume)\s+(\d{1,2}|[ivxl]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten)\b/i;
 
 interface NumeralLine {
@@ -175,6 +199,12 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     if (next && next.length < MIN_FOLLOWING_LINE) continue;
     candidates.push({ index: i, value: Number(m[1]), offset: offsets[i], apart: !next });
   }
+
+  /* The lines that head the back matter. */
+  const backMatter = new Set<number>();
+  lines.forEach((l, i) => {
+    if (isBackMatterHeading(l)) backMatter.add(i);
+  });
 
   const hasBody = (p: NumeralLine, c: NumeralLine): boolean => {
     /* Walks the whitespace-collapsed text from p and stops once it has enough, so the cost
@@ -331,7 +361,17 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
     (after.length < of.length ||
       after.median * OPENER_SPACING <= of.median ||
       after.start - of.end < after.median / OPENER_SPACING);
-  for (const chain of chains) {
+  for (const whole of chains) {
+    /* A run stops at a back-matter heading: a numeral past it is a note or an appendix
+       section, not a chapter, however well it fits on the run. */
+    let cut = whole.length;
+    for (let i = whole[0].index + 1; i < whole[cut - 1].index; i++) {
+      if (!backMatter.has(i)) continue;
+      cut = whole.findIndex((c) => c.index > i);
+      break;
+    }
+    if (cut < MIN_RUN) continue;
+    const chain = whole.slice(0, cut);
     const start = chain[0].offset;
     const end = chain[chain.length - 1].offset;
     const gaps = gapsOf(chain);
@@ -381,7 +421,7 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   };
   /* A divider inside a Notes / Appendix section groups the notes, not the chapters. */
   const afterBackMatter = (s: Span, from: Span): boolean => {
-    for (let i = from.chain[0].index; i < s.chain[0].index; i++) if (BACK_MATTER_RE.test(lines[i].trim())) return true;
+    for (let i = from.chain[0].index; i < s.chain[0].index; i++) if (backMatter.has(i)) return true;
     return false;
   };
   /* Whether `s` lies between two openers of `r`: the sections of one of its chapters. */
