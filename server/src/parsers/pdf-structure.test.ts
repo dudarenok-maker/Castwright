@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parsePdf } from './pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+import { parseText } from './text.js';
 import {
   OUTLINE_TRUST_RATIO,
   TYPO_DEFAULTS,
@@ -11,6 +12,7 @@ import {
   locateOutlineChapters,
   readOutlineWithPages,
   readTypographyLines,
+  restoreOutlineTitles,
   rewriteLocatedHeadings,
   selectOutlineChapters,
   type OutlinePageEntry,
@@ -254,6 +256,37 @@ describe('rewriteLocatedHeadings (#6074)', () => {
     const out = rewriteLocatedHeadings(text, located);
     expect(out).toBe(text);
     expect(out).not.toContain('Chapter 1: CHAPTER I');
+  });
+});
+
+describe('restoreOutlineTitles (#6074 review)', () => {
+  const run = (pages: string[], entries: OutlinePageEntry[]) => {
+    const text = pages.map((p) => p + '\n\n').join('');
+    const starts = pages.reduce<number[]>((acc, _p, i) => (acc.push(i === 0 ? 0 : acc[i - 1] + pages[i - 1].length + 2), acc), []);
+    const { located, ratio } = locateOutlineChapters(entries, text, starts);
+    expect(ratio).toBe(1);
+    const rewritten = rewriteLocatedHeadings(text, located);
+    const parsed = parseText(rewritten, { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+    return restoreOutlineTitles(parsed.chapters, text, located).map((c) => c.title);
+  };
+
+  it('keeps every title on its own chapter when a title-only page is dropped and front matter is added', () => {
+    const titles = run(
+      ['My Book\nCopyright 2020. All rights reserved.', 'The Road\nShe walked a long way home.', 'The Letter\nDear Anna, it came.', 'Home\nShe slept at last.', 'The End'],
+      [e('The Road', 1), e('The Letter', 2), e('Home', 3), e('The End', 4)],
+    );
+    expect(titles).toHaveLength(4);
+    expect(titles.slice(1)).toEqual(['The Road', 'The Letter', 'Home']);
+    expect(titles[0]).not.toBe('The Road');
+  });
+
+  it('still restores titles one-to-one, and leaves a kept chapter label alone', () => {
+    expect(
+      run(['The Road\nShe walked.', 'The Letter\nDear Anna.', 'Home\nShe slept.'], [e('The Road', 0), e('The Letter', 1), e('Home', 2)]),
+    ).toEqual(['The Road', 'The Letter', 'Home']);
+    expect(
+      run(['CHAPTER I\nIt began.', 'The Letter\nDear Anna.'], [e('CHAPTER I', 0), e('The Letter', 1)]),
+    ).toEqual(['CHAPTER I', 'The Letter']);
   });
 });
 

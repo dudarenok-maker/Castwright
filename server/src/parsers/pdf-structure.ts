@@ -242,6 +242,42 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
   return out + text.slice(last);
 }
 
+/* Puts each outline title back on the parsed chapter its heading produced. Pairing by
+   position is wrong: parseText drops a heading with no body and adds a preamble chapter
+   for front matter, so either shifts every title before it. A rewritten heading says which
+   entry it was (`Chapter N: <title>` is entry N); a kept chapter label (`CHAPTER I`) is
+   matched to the next kept entry whose line it still is. A chapter that matches no entry
+   keeps its parseText title (and its titleSynthesized flag). sourceText is the text the
+   offsets in `located` index, before rewriteLocatedHeadings. */
+export function restoreOutlineTitles<T extends { title: string; titleSynthesized?: boolean }>(
+  chapters: T[],
+  sourceText: string,
+  located: LocatedChapter[],
+): T[] {
+  const lineOf = (l: LocatedChapter): string => sourceText.slice(l.lineStart, l.lineEnd).trim();
+  const kept = located.map((l) => !l.prefix && isNumberedChapterHeading(lineOf(l)));
+  let keptCursor = 0;
+  return chapters.map((c) => {
+    let at = -1;
+    const m = /^Chapter (\d+): (.*)$/su.exec(c.title);
+    const n = m ? Number(m[1]) - 1 : -1;
+    if (m && n >= 0 && n < located.length && !kept[n] && located[n].title.trim() === m[2].trim()) {
+      at = n;
+    } else {
+      for (let j = keptCursor; j < located.length; j++) {
+        if (kept[j] && fold(lineOf(located[j])) === fold(c.title)) {
+          at = j;
+          keptCursor = j + 1;
+          break;
+        }
+      }
+    }
+    if (at < 0) return c;
+    const { titleSynthesized: _drop, ...rest } = c;
+    return { ...rest, title: located[at].title } as T;
+  });
+}
+
 /* ---- Typography reader and heading detector (task 6, not wired into parsePdf) ---- */
 
 export interface TypoLine {

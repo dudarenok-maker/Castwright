@@ -28,8 +28,10 @@ import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
 import {
   OUTLINE_TRUST_RATIO,
+  type LocatedChapter,
   locateOutlineChapters,
   readOutlineWithPages,
+  restoreOutlineTitles,
   rewriteLocatedHeadings,
   selectOutlineChapters,
 } from './pdf-structure.js';
@@ -568,7 +570,8 @@ export async function parsePdf(
      pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
   /* Extractor version 6 (#6074): a trusted outline drives the chapter split. Books
      pinned to 1-5 re-read byte-identically. */
-  let selectedTitles: string[] | null = null;
+  let selectedLocated: LocatedChapter[] | null = null;
+  let locatedFrom = '';
   if (opts.extractorVersion >= 6) {
     /* The outline tier is an upgrade, never a requirement: a PDF pdfjs cannot open as a
        second reader falls through to the version-5 path. */
@@ -577,12 +580,13 @@ export async function parsePdf(
       const selected = selectOutlineChapters(entries);
       const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
       if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+        locatedFrom = text;
         text = rewriteLocatedHeadings(text, located);
-        selectedTitles = located.map((l) => l.title);
+        selectedLocated = located;
       }
     }
   }
-  if (selectedTitles === null && opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
+  if (selectedLocated === null && opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
   const parsed = parseText(text, {
     fileName: opts.fileName,
     format: 'plaintext',
@@ -597,15 +601,21 @@ export async function parsePdf(
      chapter count. Mismatches are conservative — we keep parseText
      titles rather than risk labelling chapter 5's audio as "The
      Beginning". */
-  const outlineTitles = selectedTitles ?? extractOutlineTitles(outline);
   let chapters = parsed.chapters;
-  if (outlineTitles && outlineTitles.length === chapters.length) {
-    /* Outline titles come from the manuscript, so the parseText
-       `titleSynthesized` flag no longer applies. */
-    chapters = chapters.map((c, i) => {
-      const { titleSynthesized: _drop, ...rest } = c;
-      return { ...rest, title: outlineTitles[i] };
-    });
+  if (selectedLocated) {
+    /* The trusted outline's titles go back by the heading each chapter came from, not by
+       position: parseText drops a body-less heading and adds a preamble chapter. */
+    chapters = restoreOutlineTitles(chapters, locatedFrom, selectedLocated);
+  } else {
+    const outlineTitles = extractOutlineTitles(outline);
+    if (outlineTitles && outlineTitles.length === chapters.length) {
+      /* Outline titles come from the manuscript, so the parseText
+         `titleSynthesized` flag no longer applies. */
+      chapters = chapters.map((c, i) => {
+        const { titleSynthesized: _drop, ...rest } = c;
+        return { ...rest, title: outlineTitles[i] };
+      });
+    }
   }
 
   /* If PDF metadata Title beats the parseText-derived one AND parseText
