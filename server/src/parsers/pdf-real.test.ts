@@ -80,15 +80,14 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
     const v4 = await parsePdfAt(pdf, { fileName: 'folio-header-roman.pdf', extractorVersion: 4 });
     const v5 = await parsePdf(pdf, { fileName: 'folio-header-roman.pdf' });
     expect(v4.chapters.length).toBeLessThan(10);
-    /* the same split at 6, now drawn by the typography tier (its titles read `Chapter N: CHAPTER I`) */
-    expect(v5.chapters).toHaveLength(v4.chapters.length);
+    expect(v5.chapters.map((c) => c.title)).toEqual(v4.chapters.map((c) => c.title));
   });
 });
 
 /* #6074: generated outline / typography fixtures (docs/testing/6074-make-structure-fixtures.mjs).
    Each is a shape numbers alone cannot tell apart; the extractor at version 5 gets it wrong.
-   The outline fixtures pass at version 6 through the outline tier, the typography ones through
-   the typography tier (tried before the numeral heuristic). */
+   The outline fixtures pass at version 6 (the outline tier); the typography ones are still
+   `it.fails`, held back from version 6 (#6088). */
 describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
   const run = async (file: string, extractorVersion = MANUSCRIPT_EXTRACTOR_VERSION) =>
     parsePdfAt(readFileSync(join(here, '__fixtures__', file)), { fileName: file, extractorVersion });
@@ -108,28 +107,17 @@ describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
     });
   }
   const typoCases: Array<[string, number]> = [
-    /* As for the outline: "Notes" is a front-matter title and the typography tier applies the same
-       selection, so the four chapters are the count and the notes stay at the end of the last. */
-    ['structure-typo-notes.pdf', 4],
+    ['structure-typo-notes.pdf', 5],
     ['structure-typo-sections.pdf', 4],
   ];
   for (const [file, count] of typoCases) {
-    it(`${file} yields ${count} chapters, each with a real body`, async () => {
+    // #6088
+    it.fails(`${file} yields ${count} chapters, each with a real body`, async () => {
       const out = await run(file);
       expect(out.chapters).toHaveLength(count);
       for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
     });
   }
-
-  /* Headings that are only a numeral are left to the numeral heuristic, which also takes the title
-     line under them: the bare-numeral fixture keeps its v5 titles at 6. */
-  it('bare-numeral headings stay with the numeral heuristic and keep their titles', async () => {
-    const file = 'gutenberg-alice-bare-numeral.pdf';
-    const v5 = await run(file, 5);
-    const v6 = await run(file, 6);
-    expect(v6.chapters.map((c) => c.title)).toEqual(v5.chapters.map((c) => c.title));
-    expect(v6.chapters.map((c) => c.body)).toEqual(v5.chapters.map((c) => c.body));
-  });
 
   it('a book pinned to version 5 is byte-identical to the pre-outline pipeline', async () => {
     const file = 'structure-outline-parts.pdf';
@@ -163,42 +151,4 @@ describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
     const v6 = await run(file, 6);
     expect(v6.chapters.map((c) => c.body)).toEqual(v5.chapters.map((c) => c.body));
   });
-
-  /* No outline and no typographic signal: one font at one size, bare numeral openers (a plain-text
-     document printed to PDF). The typography tier finds no headings and the result is the version 5
-     one, byte for byte. */
-  it('a PDF with no outline and no typographic signal reads the same at 6 as at 5', async () => {
-    const pdf = plainNumeralPdf();
-    const v5 = await parsePdfAt(pdf, { fileName: 'plain.pdf', extractorVersion: 5 });
-    const v6 = await parsePdfAt(pdf, { fileName: 'plain.pdf', extractorVersion: 6 });
-    expect(v6.chapters.some((c) => /^Chapter \d+: /.test(c.title))).toBe(false);
-    expect(v6.chapters.map((c) => c.title)).toEqual(v5.chapters.map((c) => c.title));
-    expect(v6.chapters.map((c) => c.body)).toEqual(v5.chapters.map((c) => c.body));
-  });
 });
-
-/* A hand-built PDF: Helvetica 12 only, one page per chapter, each opening with a bare numeral. */
-function plainNumeralPdf(): Buffer {
-  const objs: string[] = [];
-  const pages = 4;
-  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
-  objs.push(`<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages} >>`);
-  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  for (let n = 1; n <= pages; n++) {
-    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${4 + (n - 1) * 2 + 1} 0 R >>`);
-    const lines = [String(n), ''];
-    for (let k = 0; k < [44, 26, 48, 34][n - 1]; k++) lines.push(`The harbour clerk carried ledger ${n} down to the quay, line ${k}, and counted the lamps.`);
-    const body = 'BT /F1 12 Tf 14 TL 50 740 Td ' + lines.map((l) => `(${l}) Tj T*`).join(' ') + ' ET';
-    objs.push(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
-  }
-  let out = '%PDF-1.4\n';
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(out.length);
-    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
-}

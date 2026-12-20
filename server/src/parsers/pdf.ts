@@ -28,13 +28,11 @@ import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
 import {
   OUTLINE_TRUST_RATIO,
-  detectTypoHeadings,
   locateOutlineChapters,
-  readPdfStructure,
+  readOutlineWithPages,
   rewriteLocatedHeadings,
   selectOutlineChapters,
 } from './pdf-structure.js';
-import type { OutlinePageEntry } from './pdf-structure.js';
 
 interface OutlineEntry {
   title?: unknown;
@@ -532,8 +530,6 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');
 }
 
-const BARE_NUMERAL_RE = /^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$/;
-
 export async function parsePdf(
   buffer: Buffer,
   opts: { fileName?: string; extractorVersion: number },
@@ -574,41 +570,15 @@ export async function parsePdf(
      pinned to 1-5 re-read byte-identically. */
   let selectedTitles: string[] | null = null;
   if (opts.extractorVersion >= 6) {
-    /* The structural tiers are an upgrade, never a requirement: a PDF pdfjs cannot open as a
-       second reader falls through to the version-5 path. One loaded document serves both the
-       outline and the typography; typography is read only when the outline did not apply. */
-    const outlineApplies = (entries: OutlinePageEntry[] | null): boolean => {
-      if (!entries) return false;
+    /* The outline tier is an upgrade, never a requirement: a PDF pdfjs cannot open as a
+       second reader falls through to the version-5 path. */
+    const entries = await readOutlineWithPages(new Uint8Array(buffer)).catch(() => null);
+    if (entries) {
       const selected = selectOutlineChapters(entries);
-      return selected.length >= 2 && locateOutlineChapters(selected, text, pageStarts).ratio >= OUTLINE_TRUST_RATIO;
-    };
-    const structure = await readPdfStructure(new Uint8Array(buffer), (e) => !outlineApplies(e)).catch(() => null);
-    if (structure) {
-      if (structure.outline) {
-        const selected = selectOutlineChapters(structure.outline);
-        const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
-        if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
-          text = rewriteLocatedHeadings(text, located);
-          selectedTitles = located.map((l) => l.title);
-        }
-      }
-      if (selectedTitles === null && structure.typography) {
-        /* Typographic headings are located by the same function and the same trust ratio. */
-        /* A heading that is only a numeral ("1", "IV") is left to the numeral heuristic, which also
-           takes the title line under it; read here it would leave the chapter titled "1". */
-        const headings = detectTypoHeadings(structure.typography).filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
-        if (headings.length >= 2) {
-          /* The outline's own selection applies: front and back matter (Notes, Contents) is not a
-             chapter, and a Part heading over two or more children is replaced by them. */
-          const entries = selectOutlineChapters(
-            headings.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })),
-          );
-          const { located, ratio } = locateOutlineChapters(entries, text, pageStarts);
-          if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
-            text = rewriteLocatedHeadings(text, located);
-            selectedTitles = located.map((l) => l.title);
-          }
-        }
+      const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
+      if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+        text = rewriteLocatedHeadings(text, located);
+        selectedTitles = located.map((l) => l.title);
       }
     }
   }

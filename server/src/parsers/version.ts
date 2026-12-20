@@ -63,10 +63,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         to `Chapter N: <title>` before chapter detection. Used only when at
         least `OUTLINE_TRUST_RATIO` of the chapter entries are located, and the
         bare-numeral rewrite of 5 is then skipped; otherwise the version-5
-        path runs unchanged. Without a trusted outline, typographic headings
-        (size and bold, running heads excluded) are located the same way and
-        rewritten, ahead of the numeral heuristic. Only PDF output changes at
-        6; books pinned to 1-5 keep their text. */
+        path runs unchanged. Only PDF output changes at 6; books pinned to 1-5
+        keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 6;
 

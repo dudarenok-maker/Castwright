@@ -77,7 +77,7 @@ On-box note: none owed. This is parser-only and is proved by fixtures and the li
 4. outline chapter selection + location, pure;
 5. outline tier wired into `parsePdf` at the new version;
 6. typography line reader + heading detector, pure;
-7. typography tier wired into `parsePdf`;
+7. typography tier wired into `parsePdf` (held back from version 6 by the owner, see Ship notes);
 8. calibration + library sweep + write-up + release notes;
 9. verify;
 10. supervise.
@@ -88,4 +88,16 @@ Anything that is not PDF chapter splitting. EPUB, MOBI and text parsers are unto
 
 ## Ship notes
 
-(Filled in when status flips to `stable`.)
+Status stays `active` until the verify child's PR merges; the SHA is left for it.
+
+What shipped at extractor version 6 is the **outline tier only**: a PDF with a trusted bookmark
+outline (at least `OUTLINE_TRUST_RATIO`, 0.8, of its chapter entries located in the text) is split
+at its outline, Part entries replaced by their children; any other PDF reads exactly as at
+version 5. The typography tier (`readTypographyLines`, `detectTypoHeadings`) was built and wired,
+then unwired by owner ruling 2026-12-20: the Calibre sweep put 23 of 81 books further from their
+EPUB's chapter count, and no `sizeRatio` / `runningPages` setting reached zero. The detector and its
+pure tests stay for #6088, which also takes #6063's titled numbered headings. Sweep, trial table
+and thresholds: `docs/testing/6074-pdf-structural-chapters.md`. Outline-only sweep: 81 books
+compared, 0 worse, 2 closer.
+
+SHA: (left for the verify child)
