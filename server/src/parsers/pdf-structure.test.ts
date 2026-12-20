@@ -6,11 +6,15 @@ import { parsePdf } from './pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 import {
   OUTLINE_TRUST_RATIO,
+  TYPO_DEFAULTS,
+  detectTypoHeadings,
   locateOutlineChapters,
   readOutlineWithPages,
+  readTypographyLines,
   rewriteLocatedHeadings,
   selectOutlineChapters,
   type OutlinePageEntry,
+  type TypoLine,
 } from './pdf-structure.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -127,5 +131,175 @@ describe('rewriteLocatedHeadings (#6074)', () => {
     const out = rewriteLocatedHeadings(text, located);
     expect(out).toBe('Front\n\nChapter 1: The Tide\n\nIt came in.\n\n\nChapter 2: The Reef\n\nSharp.');
     expect(rewriteLocatedHeadings(text, [])).toBe(text);
+  });
+});
+
+const BODY = 11;
+const HEAD = 16.5;
+let yCursor = 700;
+const ln = (text: string, o: { size?: number; bold?: boolean; y?: number } = {}): TypoLine => ({
+  text,
+  size: o.size ?? BODY,
+  bold: o.bold ?? false,
+  y: o.y ?? (yCursor -= 15),
+});
+const prose = (n: number, tag = 'tide'): TypoLine[] =>
+  Array.from({ length: n }, (_, i) => ln(`The harbour clerk counted ${tag} lamps along the quay, line ${i + 1}.`));
+const big = (t: string): TypoLine => ln(t, { size: HEAD, bold: true });
+const boldLine = (t: string): TypoLine => ln(t, { bold: true });
+const titles = (pages: TypoLine[][]): string[] => detectTypoHeadings(pages).map((h) => h.text);
+
+describe('readTypographyLines (#6074)', () => {
+  it('reads larger bold chapter headings and body-size notes (typo-notes fixture)', async () => {
+    const pages = await readTypographyLines(new Uint8Array(load('structure-typo-notes.pdf')));
+    const lines = pages.flat();
+    const heads = lines.filter((l) => l.size > 14);
+    expect(heads.map((l) => l.text)).toEqual([
+      'The Lantern Road',
+      'A Letter From the Coast',
+      'Salt and Copper',
+      'The Night Ferry',
+      'Notes',
+    ]);
+    for (const h of heads) {
+      expect(h.bold).toBe(true);
+      expect(h.size).toBeCloseTo(16.5, 1);
+    }
+    const body = lines.filter((l) => l.size <= 14);
+    expect(body.length).toBeGreaterThan(50);
+    for (const l of body) {
+      expect(l.bold).toBe(false);
+      expect(l.size).toBeCloseTo(11, 1);
+    }
+  });
+
+  it('reads section-number lines at body size and not bold (typo-sections fixture)', async () => {
+    const pages = await readTypographyLines(new Uint8Array(load('structure-typo-sections.pdf')));
+    const lines = pages.flat();
+    const numerals = lines.filter((l) => /^\d+$/.test(l.text));
+    expect(numerals.length).toBeGreaterThanOrEqual(2);
+    for (const l of numerals) {
+      expect(l.bold).toBe(false);
+      expect(l.size).toBeCloseTo(11, 1);
+    }
+    expect(lines.filter((l) => l.size > 14)).toHaveLength(4);
+  });
+});
+
+describe('detectTypoHeadings (#6074)', () => {
+  it('finds size-ratio headings', () => {
+    const pages = [[big('The Tide'), ...prose(8)], [...prose(4), big('The Reef'), ...prose(4)]];
+    expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('finds a bold-only heading at body size on its own line', () => {
+    const pages = [[boldLine('The Tide'), ...prose(8)], [...prose(4), boldLine('The Reef'), ...prose(4)]];
+    expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('does not read a bold inline sentence as a heading', () => {
+    const pages = [
+      [big('The Tide'), ...prose(3), boldLine('She said it twice and meant it.'), ...prose(3)],
+      [boldLine('Three bold lines in a row'), boldLine('are one bold paragraph.'), ...prose(3), big('The Reef'), ...prose(4)],
+    ];
+    expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('excludes a running head repeated on every page', () => {
+    const page = (n: number, head?: string): TypoLine[] => [
+      boldLine('THE LANTERN ROAD'),
+      ...(head ? [big(head)] : []),
+      ...prose(5, `p${n}`),
+    ];
+    const pages = [page(1, 'The Tide'), page(2), page(3, 'The Reef'), page(4), page(5)];
+    for (const p of pages) p[0].y = 760;
+    expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('excludes a page-number footer', () => {
+    const pages = [1, 2, 3, 4, 5].map((n) => [
+      ...(n === 1 ? [big('The Tide')] : n === 4 ? [big('The Reef')] : []),
+      ...prose(5, `p${n}`),
+      ln(`${n}`, { bold: true, y: 30 }),
+    ]);
+    expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('returns [] for a single heading', () => {
+    expect(titles([[big('The Tide'), ...prose(8)], prose(5)])).toEqual([]);
+  });
+
+  it('exposes calibration defaults', () => {
+    expect(TYPO_DEFAULTS.sizeRatio).toBe(1.2);
+    expect(TYPO_DEFAULTS.runningPages).toBe(0.3);
+  });
+
+  it('finds exactly the 5 and the 4 true headings on the typo fixtures', async () => {
+    const notes = await readTypographyLines(new Uint8Array(load('structure-typo-notes.pdf')));
+    expect(titles(notes)).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', 'Notes']);
+    const sections = await readTypographyLines(new Uint8Array(load('structure-typo-sections.pdf')));
+    expect(titles(sections)).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry']);
+  });
+});
+
+describe('detectTypoHeadings: titled numbered headings (#6074, scope from #6063)', () => {
+  const chapterBody = (): TypoLine[] => prose(14);
+  const numberedChapters = (n: number, listAt?: { chapter: number; items: number }): TypoLine[][] =>
+    Array.from({ length: n }, (_, i) => [
+      boldLine(`${i + 1}. ${['Salt Road', 'Stone Harbor', 'Low Tide', 'Red Sail', 'Cold Quay', 'Long Net', 'Dry Dock', 'Last Light'][i]}`),
+      ...chapterBody(),
+      ...(listAt && listAt.chapter === i + 1
+        ? Array.from({ length: listAt.items }, (_, k) => ln(`${k + 1}. Buy item ${k + 1}`))
+        : []),
+    ]);
+
+  it('reads `N. Title` bold lines as chapters', () => {
+    expect(titles(numberedChapters(8))).toEqual([
+      '1. Salt Road', '2. Stone Harbor', '3. Low Tide', '4. Red Sail', '5. Cold Quay', '6. Long Net', '7. Dry Dock', '8. Last Light',
+    ]);
+  });
+
+  it('keeps 6 word-titled chapters, not their restarting numbered sections (6, not 25)', () => {
+    const pages = Array.from({ length: 6 }, (_, c) => [
+      big(`Chapter ${['One', 'Two', 'Three', 'Four', 'Five', 'Six'][c]}: Harbor ${c}`),
+      ...[1, 2, 3, 4].flatMap((k) => [boldLine(`${k}. Section ${k}`), ...prose(10, `c${c}s${k}`)]),
+    ]);
+    expect(detectTypoHeadings(pages)).toHaveLength(6);
+  });
+
+  it('stops at the Notes heading: 8 chapters, not 28', () => {
+    const pages = numberedChapters(8);
+    pages.push([
+      big('Notes'),
+      ...Array.from({ length: 20 }, (_, k) => [boldLine(`${k + 1}. See the discussion of the harbor records`), ln('in the second volume of the register.')]).flat(),
+    ]);
+    const out = titles(pages);
+    expect(out).toHaveLength(8);
+    expect(out[7]).toBe('8. Last Light');
+  });
+
+  for (const items of [2, 3, 5]) {
+    it(`a ${items}-item numbered list inside one chapter leaves 8 chapters and keeps its text out of the headings`, () => {
+      const out = titles(numberedChapters(8, { chapter: 3, items }));
+      expect(out).toHaveLength(8);
+      expect(out.some((t) => /Buy item/.test(t))).toBe(false);
+    });
+  }
+
+  it('does not read ten ~1,500-character numbered points in body type as chapters', () => {
+    const page = Array.from({ length: 10 }, (_, k) => [ln(`${k + 1}. Point ${k + 1}`), ...prose(20, `pt${k}`)]).flat();
+    expect(titles([page])).toEqual([]);
+  });
+
+  it('does not read a contents list whose entries carry a two-line blurb as chapters', () => {
+    const contents = Array.from({ length: 8 }, (_, k) => [
+      boldLine(`${k + 1}. Chapter title ${k + 1}`),
+      ln('A short blurb describing what happens in this chapter of the book,'),
+      ln('and who is in it, set in plain body type under the entry.'),
+    ]).flat();
+    const pages = [contents, ...numberedChapters(8)];
+    const out = titles(pages);
+    expect(out).toHaveLength(8);
+    expect(out[0]).toBe('1. Salt Road');
   });
 });

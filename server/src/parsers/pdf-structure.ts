@@ -167,3 +167,275 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
   });
   return out + text.slice(last);
 }
+
+/* ---- Typography reader and heading detector (task 6, not wired into parsePdf) ---- */
+
+export interface TypoLine {
+  text: string;
+  /* Font size in PDF units: the character-weighted dominant size of the line. */
+  size: number;
+  /* True when most of the line's characters are set in a bold-weight font. */
+  bold: boolean;
+  /* Baseline y of the line (PDF units, origin bottom-left). */
+  y: number;
+}
+
+const BOLD_FONT_RE = /bold|black|heavy|semibold/i;
+
+interface RawTextItem {
+  str: string;
+  transform: number[];
+  height: number;
+  fontName: string;
+  hasEOL: boolean;
+}
+
+interface PendingLine {
+  parts: Array<{ text: string; size: number; bold: boolean }>;
+  y: number;
+}
+
+function finishLine(p: PendingLine): TypoLine | null {
+  const text = p.parts.map((x) => x.text).join('').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  const bySize = new Map<number, number>();
+  let boldChars = 0;
+  let total = 0;
+  for (const part of p.parts) {
+    const n = part.text.trim().length;
+    if (n === 0) continue;
+    total += n;
+    if (part.bold) boldChars += n;
+    const key = Math.round(part.size * 10) / 10;
+    bySize.set(key, (bySize.get(key) ?? 0) + n);
+  }
+  let size = 0;
+  let best = -1;
+  for (const [s, n] of bySize) {
+    if (n > best) {
+      best = n;
+      size = s;
+    }
+  }
+  return { text, size, bold: total > 0 && boldChars * 2 > total, y: p.y };
+}
+
+/* Reads every page into typographic lines. Boldness comes from the loaded font's real
+   name (page.commonObjs, e.g. "Georgia-Bold"): the style's fontFamily is only the generic
+   "serif"/"sans-serif" on the fixtures, so it cannot tell bold from regular. A font that
+   cannot be resolved counts as not bold. */
+export async function readTypographyLines(data: Uint8Array): Promise<TypoLine[][]> {
+  const doc = await getDocument({ data: new Uint8Array(data), verbosity: 0 }).promise;
+  try {
+    const pages: TypoLine[][] = [];
+    const boldByFont = new Map<string, boolean>();
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      await page.getOperatorList();
+      const content = await page.getTextContent();
+      const isBold = (fontName: string): boolean => {
+        let v = boldByFont.get(fontName);
+        if (v === undefined) {
+          let name = '';
+          try {
+            name = String((page.commonObjs.get(fontName) as { name?: string } | null)?.name ?? '');
+          } catch {
+            name = '';
+          }
+          if (!name) name = String((content.styles as Record<string, { fontFamily?: string }>)[fontName]?.fontFamily ?? '');
+          v = BOLD_FONT_RE.test(name);
+          boldByFont.set(fontName, v);
+        }
+        return v;
+      };
+      const lines: TypoLine[] = [];
+      let cur: PendingLine | null = null;
+      const flush = (): void => {
+        if (cur) {
+          const l = finishLine(cur);
+          if (l) lines.push(l);
+        }
+        cur = null;
+      };
+      for (const raw of content.items as unknown[]) {
+        const item = raw as Partial<RawTextItem>;
+        if (typeof item.str !== 'string' || !Array.isArray(item.transform)) continue;
+        const y = item.transform[5];
+        const size = item.height && item.height > 0 ? item.height : Math.hypot(item.transform[2], item.transform[3]);
+        if (cur && item.str.trim() && Math.abs(y - (cur as PendingLine).y) > Math.max(1, size * 0.3)) flush();
+        if (item.str) {
+          if (!cur) cur = { parts: [], y };
+          (cur as PendingLine).parts.push({ text: item.str, size, bold: isBold(String(item.fontName)) });
+        }
+        if (item.hasEOL) flush();
+      }
+      flush();
+      pages.push(lines);
+    }
+    return pages;
+  } finally {
+    await doc.destroy();
+  }
+}
+
+export interface TypoOptions {
+  /* A line this many times the body size is a heading. */
+  sizeRatio: number;
+  /* A normalized line on more than this fraction of pages is a running head or foot. */
+  runningPages: number;
+  /* Longest heading line, in characters. */
+  maxHeadingChars: number;
+  /* A numbered (`N. Title`) heading is read as a chapter only when at least this many
+     characters of text follow it before the next heading. */
+  numberedMinGap: number;
+}
+
+/* Starting values; task 8 calibrates them on the library sweep (see decision 3 in #6074's
+   decision comment). */
+export const TYPO_DEFAULTS: TypoOptions = {
+  sizeRatio: 1.2,
+  runningPages: 0.3,
+  maxHeadingChars: 80,
+  numberedMinGap: 600,
+};
+
+const SENTENCE_END_RE = /[.!?;:,]["')\]”’]*$/u;
+const HEADING_START_RE = /^[\p{L}\p{N}]/u;
+const NUMBERED_RE = /^(\d{1,3})[.)]\s+\S/;
+const NEVER_RUNNING_RE = /^(?:chapter|part|book|volume|section)\b/i;
+const Y_TOLERANCE = 8;
+
+const normalizeLine = (t: string): string => t.toLowerCase().replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+
+function weightedMedianSize(pages: TypoLine[][]): number {
+  const weights = new Map<number, number>();
+  for (const page of pages) for (const l of page) weights.set(l.size, (weights.get(l.size) ?? 0) + l.text.length);
+  const sizes = [...weights.keys()].sort((a, b) => a - b);
+  const total = [...weights.values()].reduce((a, b) => a + b, 0);
+  let acc = 0;
+  for (const s of sizes) {
+    acc += weights.get(s) ?? 0;
+    if (acc * 2 >= total) return s;
+  }
+  return 0;
+}
+
+/* Normalized texts that repeat as running heads or feet. Digits are stripped so "Page 12"
+   and a bare page number both fold. A text counts when it sits at a similar y on more than
+   runningPages of the pages (and at least 3 pages), or on more than 3 pages that are mostly neighbours. Lines that
+   open with Chapter/Part/Book/Volume/Section are never running heads: "Chapter 1" and
+   "Chapter 2" fold together but are chapter openers. */
+function runningHeadKeys(pages: TypoLine[][], opts: TypoOptions): Set<string> {
+  const occ = new Map<string, Array<{ page: number; y: number }>>();
+  pages.forEach((lines, page) => {
+    for (const l of lines) {
+      const key = normalizeLine(l.text);
+      if (NEVER_RUNNING_RE.test(l.text.trim())) continue;
+      const list = occ.get(key) ?? [];
+      list.push({ page, y: l.y });
+      occ.set(key, list);
+    }
+  });
+  const running = new Set<string>();
+  for (const [key, list] of occ) {
+    let best: Set<number> = new Set();
+    for (const a of list) {
+      const near = new Set(list.filter((b) => Math.abs(b.y - a.y) <= Y_TOLERANCE).map((b) => b.page));
+      if (near.size > best.size) best = near;
+    }
+    const ps = [...best].sort((a, b) => a - b);
+    const byFraction = ps.length >= 3 && ps.length > opts.runningPages * pages.length;
+    const gaps = ps.slice(1).map((p, i) => p - ps[i]).sort((a, b) => a - b);
+    const medianGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity;
+    const byCount = ps.length > 3 && medianGap <= 2;
+    if (byFraction || byCount) running.add(key);
+  }
+  return running;
+}
+
+interface Candidate {
+  flat: number;
+  pageIndex: number;
+  text: string;
+  num: number | null;
+}
+
+/* Picks heading lines from typographic lines. Pure. A heading is a short line (<= 80 chars)
+   starting with a letter or digit that is either sizeRatio x the body size, or bold at body
+   size or larger and alone (the next line on the page is not bold, and it ends without
+   sentence punctuation). Running heads and feet are excluded. Fewer than 2 headings gives [].
+
+   Numbered headings (`1. Salt Road`) are subordinate: when 2 or more word-titled headings
+   exist the numbered ones are sections and are dropped. Otherwise only the first chain that
+   counts 1, 2, 3... in order is kept (see firstQualifyingChain). A contents list with blurbs,
+   numbered points and numbered notes therefore do not become chapters. */
+export function detectTypoHeadings(
+  pages: TypoLine[][],
+  opts: TypoOptions = TYPO_DEFAULTS,
+): Array<{ pageIndex: number; text: string }> {
+  const body = weightedMedianSize(pages);
+  if (body <= 0) return [];
+  const running = runningHeadKeys(pages, opts);
+
+  const candidates: Candidate[] = [];
+  const flatLines: TypoLine[] = [];
+  pages.forEach((lines, pageIndex) => {
+    lines.forEach((l, i) => {
+      const flat = flatLines.length;
+      flatLines.push(l);
+      if (l.text.length > opts.maxHeadingChars || !HEADING_START_RE.test(l.text)) return;
+      if (running.has(normalizeLine(l.text))) return;
+      const big = l.size >= opts.sizeRatio * body;
+      const next = lines[i + 1];
+      const alone = l.bold && l.size >= body && !(next && next.bold) && !SENTENCE_END_RE.test(l.text);
+      if (!big && !alone) return;
+      const m = NUMBERED_RE.exec(l.text);
+      candidates.push({ flat, pageIndex, text: l.text, num: m ? Number(m[1]) : null });
+    });
+  });
+
+  const words = candidates.filter((c) => c.num === null);
+  const numbered = candidates.filter((c) => c.num !== null);
+  let picked: Candidate[];
+  if (words.length >= 2) {
+    picked = words;
+  } else {
+    picked = firstQualifyingChain(numbered, candidates, flatLines, opts);
+    if (picked.length < 2) picked = words;
+  }
+  if (picked.length < 2) return [];
+  return picked.map((c) => ({ pageIndex: c.pageIndex, text: c.text }));
+}
+
+const BACK_MATTER_RE =
+  /^(?:notes?|endnotes?|footnotes?|references|bibliography|index|appendix|appendices|acknowledge?ments?|glossary|about the author)\b/i;
+
+/* The numbered headings that are chapters: those with enough text after them (so a contents
+   list with blurbs, numbered points and in-chapter lists drop out), taken before any
+   back-matter heading, as the first chain that counts 1, 2, 3... in order. A restart such as
+   numbered notes cannot extend the chain: it only ever continues from the last number. */
+function firstQualifyingChain(
+  numbered: Candidate[],
+  all: Candidate[],
+  lines: TypoLine[],
+  opts: TypoOptions,
+): Candidate[] {
+  const gapAfter = (c: Candidate): number => {
+    const nextHeading = all.find((o) => o.flat > c.flat)?.flat ?? lines.length;
+    let n = 0;
+    for (let i = c.flat + 1; i < nextHeading; i++) n += lines[i].text.length;
+    return n;
+  };
+  const first = numbered[0]?.flat ?? 0;
+  const cutoff = all.find((c) => c.num === null && c.flat > first && BACK_MATTER_RE.test(c.text))?.flat ?? Infinity;
+  const chain: Candidate[] = [];
+  let expected = 1;
+  for (const c of numbered) {
+    if (c.flat >= cutoff) break;
+    if (c.num === expected && gapAfter(c) >= opts.numberedMinGap) {
+      chain.push(c);
+      expected++;
+    }
+  }
+  return chain.length >= 2 ? chain : [];
+}
