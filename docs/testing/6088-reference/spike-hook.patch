@@ -1,0 +1,93 @@
+diff --git a/server/src/parsers/pdf-structure.ts b/server/src/parsers/pdf-structure.ts
+index 9e82fcb3..ae4251ac 100644
+--- a/server/src/parsers/pdf-structure.ts
++++ b/server/src/parsers/pdf-structure.ts
+@@ -326,15 +326,15 @@ export const TYPO_DEFAULTS: TypoOptions = {
+   numberedMinGap: 600,
+ };
+ 
+-const SENTENCE_END_RE = /[.!?;:,]["')\]”’]*$/u;
+-const HEADING_START_RE = /^[\p{L}\p{N}]/u;
+-const NUMBERED_RE = /^(\d{1,3})[.)]\s+\S/;
++export const SENTENCE_END_RE = /[.!?;:,]["')\]”’]*$/u;
++export const HEADING_START_RE = /^[\p{L}\p{N}]/u;
++export const NUMBERED_RE = /^(\d{1,3})[.)]\s+\S/;
+ const NEVER_RUNNING_RE = /^(?:chapter|part|book|volume|section)\b/i;
+ const Y_TOLERANCE = 8;
+ 
+-const normalizeLine = (t: string): string => t.toLowerCase().replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
++export const normalizeLine = (t: string): string => t.toLowerCase().replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+ 
+-function weightedMedianSize(pages: TypoLine[][]): number {
++export function weightedMedianSize(pages: TypoLine[][]): number {
+   const weights = new Map<number, number>();
+   for (const page of pages) for (const l of page) weights.set(l.size, (weights.get(l.size) ?? 0) + l.text.length);
+   const sizes = [...weights.keys()].sort((a, b) => a - b);
+@@ -352,7 +352,7 @@ function weightedMedianSize(pages: TypoLine[][]): number {
+    runningPages of the pages (and at least 3 pages), or on more than 3 pages that are mostly neighbours. Lines that
+    open with Chapter/Part/Book/Volume/Section are never running heads: "Chapter 1" and
+    "Chapter 2" fold together but are chapter openers. */
+-function runningHeadKeys(pages: TypoLine[][], opts: TypoOptions): Set<string> {
++export function runningHeadKeys(pages: TypoLine[][], opts: TypoOptions): Set<string> {
+   const occ = new Map<string, Array<{ page: number; y: number }>>();
+   pages.forEach((lines, page) => {
+     for (const l of lines) {
+@@ -441,7 +441,7 @@ const BACK_MATTER_RE =
+    list with blurbs, numbered points and in-chapter lists drop out), taken before any
+    back-matter heading, as the first chain that counts 1, 2, 3... in order. A restart such as
+    numbered notes cannot extend the chain: it only ever continues from the last number. */
+-function firstQualifyingChain(
++export function firstQualifyingChain(
+   numbered: Candidate[],
+   all: Candidate[],
+   lines: TypoLine[],
+diff --git a/server/src/parsers/pdf.ts b/server/src/parsers/pdf.ts
+index 55ab6ba8..c0c0840c 100644
+--- a/server/src/parsers/pdf.ts
++++ b/server/src/parsers/pdf.ts
+@@ -583,6 +583,45 @@ export async function parsePdf(
+       return selected.length >= 2 && locateOutlineChapters(selected, text, pageStarts).ratio >= OUTLINE_TRUST_RATIO;
+     };
+     const structure = await readPdfStructure(new Uint8Array(buffer), (e) => !outlineApplies(e)).catch(() => null);
++    /* SPIKE #6088 (measurement only, never shipped): run each variant through the shipped tail. */
++    // eslint-disable-next-line @typescript-eslint/no-explicit-any
++    const spk = (globalThis as any).__spike;
++    if (spk && structure) {
++      const t0 = text;
++      const run = (t: string) =>
++        parseText(t, { fileName: opts.fileName, format: 'plaintext', extractorVersion: opts.extractorVersion }).chapters;
++      spk.out.outlineApplied = !!structure.outline && outlineApplies(structure.outline);
++      spk.out.pages = pageStarts.length;
++      // eslint-disable-next-line @typescript-eslint/no-explicit-any
++      (globalThis as any).__spikePages = structure.typography;
++      const v5ch = run(normalizePdfText(t0, pageStarts));
++      spk.out.v5 = v5ch.length;
++      spk.out.v5Bodies = v5ch.map((c) => c.body.length);
++      if (structure.typography) {
++        for (const [name, fn] of Object.entries(
++          spk.variants as Record<string, (p: unknown) => Array<{ pageIndex: number; text: string }>>,
++        )) {
++          const headings = fn(structure.typography).filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
++          let res: Record<string, unknown> = { picked: headings.length, count: null };
++          if (headings.length >= 2) {
++            const entries = selectOutlineChapters(
++              headings.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })),
++            );
++            const { located, ratio } = locateOutlineChapters(entries, t0, pageStarts);
++            if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
++              const ch = run(rewriteLocatedHeadings(t0, located));
++              res = {
++                picked: headings.length,
++                count: ch.length,
++                firstPage: entries[located[0].index].pageIndex,
++                bodies: ch.map((c) => c.body.length),
++              };
++            }
++          }
++          spk.out[name] = res;
++        }
++      }
++    }
+     if (structure) {
+       if (structure.outline) {
+         const selected = selectOutlineChapters(structure.outline);

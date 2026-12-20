@@ -1,0 +1,124 @@
+// #6088 spike 2: R3G chain-context variants (S / A / A0). Numbers only; no book text written.
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const W = 'file:///C:/Claude/Projects/wt-d6088-spike2/server/src/parsers/';
+const S = await import(W + 'pdf-structure.ts');
+const { parsePdf } = await import(W + 'pdf.ts');
+const { MANUSCRIPT_EXTRACTOR_VERSION } = await import(W + 'version.ts');
+
+const root = process.env.CALIBRE_LIBRARY ?? '';  // path to the owner's Calibre library (read-only)
+const OUT = process.env.SPIKE_OUT ?? 'results.json';
+const csv = (p: string) => {
+  const [h, ...rows] = readFileSync(p, 'utf8').trim().split(/\r?\n/);
+  const cols = h.split(',');
+  return new Map(rows.map((r) => { const v = r.split(','); const o: any = {}; cols.forEach((c, i) => (o[c] = v[i])); return [Number(o.book), o]; }));
+};
+const before = csv('C:/Claude/castwright-corpus/6074-calibre-sweep/before/results.csv');
+const after = csv('C:/Claude/castwright-corpus/6074-calibre-sweep/after/results.csv');
+
+function* walk(dir: string): Generator<string> {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) yield* walk(p); else yield p;
+  }
+}
+const pdfs = [...walk(root)].filter((p) => p.toLowerCase().endsWith('.pdf')).sort();
+
+type L = { text: string; size: number; bold: boolean; y: number };
+type C = { flat: number; pageIndex: number; text: string; num: number | null; size: number; bold: boolean; rank: number };
+const opts = S.TYPO_DEFAULTS;
+
+// ---- rule (verbatim from spike 1, plus the chain-context argument) ----
+export function analyse(pages: L[][]) {
+  const body = S.weightedMedianSize(pages);
+  const running: Set<string> = S.runningHeadKeys(pages, opts);
+  const cands: C[] = [];
+  const flat: L[] = [];
+  pages.forEach((lines, pageIndex) => {
+    let rank = 0;
+    lines.forEach((l, i) => {
+      const f = flat.length;
+      flat.push(l);
+      const isRun = running.has(S.normalizeLine(l.text));
+      const myRank = isRun ? 99 : rank++;
+      if (body <= 0) return;
+      if (l.text.length > opts.maxHeadingChars || !S.HEADING_START_RE.test(l.text)) return;
+      if (isRun) return;
+      const big = l.size >= opts.sizeRatio * body;
+      const next = lines[i + 1];
+      const alone = l.bold && l.size >= body && !(next && next.bold) && !S.SENTENCE_END_RE.test(l.text);
+      if (!big && !alone) return;
+      const m = S.NUMBERED_RE.exec(l.text);
+      cands.push({ flat: f, pageIndex, text: l.text, num: m ? Number(m[1]) : null, size: l.size, bold: l.bold, rank: myRank });
+    });
+  });
+  const pre = [0];
+  for (const l of flat) pre.push(pre[pre.length - 1] + l.text.length);
+  return { body, cands, flat, pre };
+}
+type A = ReturnType<typeof analyse>;
+const select = (cs: C[], a: A, chainAll?: C[]): C[] => {
+  const words = cs.filter((c) => c.num === null);
+  const numbered = cs.filter((c) => c.num !== null);
+  let picked: C[];
+  if (words.length >= 2) picked = words;
+  else {
+    picked = S.firstQualifyingChain(numbered, chainAll ?? cs, a.flat, opts);
+    if (picked.length < 2) picked = words;
+  }
+  return picked.length < 2 ? [] : picked;
+};
+const median = (xs: number[]) => { if (!xs.length) return 0; const s = [...xs].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+const gaps = (cs: C[], a: A) => cs.slice(1).map((c, i) => a.pre[c.flat] - a.pre[cs[i].flat + 1]);
+const styleKey = (c: C) => `${Math.round(c.size * 2) / 2}|${c.bold ? 1 : 0}`;
+function styles(cs: C[]) {
+  const m = new Map<string, C[]>();
+  for (const c of cs) { const k = styleKey(c); m.set(k, [...(m.get(k) ?? []), c]); }
+  return [...m.entries()].map(([k, list]) => ({ size: Number(k.split('|')[0]), bold: k.endsWith('|1'), list }))
+    .sort((x, y) => y.size - x.size || Number(y.bold) - Number(x.bold));
+}
+function r1(cs: C[], a: A, chainAll?: C[]): C[] {
+  for (const st of styles(cs)) {
+    if (st.list.length >= 2 && median(gaps(st.list, a)) >= 3000) return select(st.list, a, chainAll);
+  }
+  return [];
+}
+const pageTop = (cs: C[]) => cs.filter((c) => c.rank < 3);
+const gate = (cs: C[], a: A, pages: number): C[] =>
+  cs.length >= 2 && cs.length <= pages / 2 && median(gaps(cs, a)) >= 3000 ? cs : [];
+const out = (cs: C[]) => cs.map((c) => ({ pageIndex: c.pageIndex, text: c.text }));
+export const rules = {
+  S: (p: L[][]) => { const a = analyse(p); return out(gate(r1(pageTop(a.cands), a), a, p.length)); },
+  A: (p: L[][]) => { const a = analyse(p); const top = pageTop(a.cands); return out(gate(r1(top, a, top), a, p.length)); },
+  A0: (p: L[][]) => { const a = analyse(p); return out(gate(r1(pageTop(a.cands), a, a.cands), a, p.length)); },
+};
+
+if (process.argv.includes('--run')) {
+  const metrics = (bodies: number[] | undefined, firstPage?: number) => bodies ? ({
+    ff: (firstPage !== undefined && firstPage <= 1) || (bodies[0] ?? 0) < 1500,
+    ffBody: (bodies[0] ?? 0) < 1500,
+    ffPage: firstPage !== undefined ? firstPage <= 1 : null,
+    short: bodies.filter((b) => b < 500).length,
+  }) : null;
+  const results: any[] = [];
+  for (let i = 0; i < pdfs.length; i++) {
+    const book = i + 1;
+    const b = before.get(book), af = after.get(book);
+    if (!af || af.path === 'outline' || !b?.epubChapters) continue;
+    const spike = { variants: rules, out: {} as Record<string, any> };
+    (globalThis as any).__spike = spike;
+    try {
+      await parsePdf(readFileSync(pdfs[i]), { fileName: 'book.pdf', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+      const o = spike.out;
+      const row: any = { book, epub: Number(b.epubChapters), v5csv: Number(b.pdfChapters), v5: o.v5, outlineApplied: o.outlineApplied, pages: o.pages, v5m: metrics(o.v5Bodies) };
+      for (const n of Object.keys(rules)) row[n] = o[n] ? { picked: o[n].picked, count: o[n].count, firstPage: o[n].firstPage ?? null, m: metrics(o[n].bodies, o[n].firstPage) } : null;
+      results.push(row);
+      console.log(book, JSON.stringify({ epub: row.epub, v5: row.v5, S: row.S?.count, A: row.A?.count, A0: row.A0?.count }));
+    } catch (e: any) {
+      console.log(book, 'error', String(e?.message ?? e).slice(0, 80));
+    }
+    (globalThis as any).__spikePages = undefined;
+  }
+  writeFileSync(OUT, JSON.stringify(results, null, 1));
+  console.log('done', results.length);
+}
