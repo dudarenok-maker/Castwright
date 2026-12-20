@@ -1,0 +1,87 @@
+// #6074: build the committed, Castwright-owned PDF fixtures for the shapes that page text alone
+// cannot tell apart: numbered notes inside a "Notes" chapter, numbered sections inside a
+// chapter, and untitled numbered chapters grouped under parts. Three carry an embedded document
+// outline (page.pdf({ outline: true }) builds one from h1-h6); two "typo" twins carry none and
+// differ only by heading typography. All text is generated here from a small invented word pool;
+// nothing comes from any real book. Follows docs/testing/6063-make-numbered-fixture.mjs
+// (headless Chromium prints HTML to PDF). Usage:
+//   node docs/testing/6074-make-structure-fixtures.mjs [out dir]
+// Default out dir: server/src/parsers/__fixtures__.
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(join(here, '..', '..', 'package.json'));
+const { chromium } = require('playwright');
+const outDir = resolve(process.argv[2] ?? join(here, '..', '..', 'server', 'src', 'parsers', '__fixtures__'));
+
+const TITLES = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry'];
+const SUBJECTS = ['The harbour clerk', 'Ilsa Marrow', 'The old ferryman', 'A lamp-trimmer', 'Corin the net-mender', 'The clockwright', 'Her sister', 'The night watch'];
+const VERBS = ['carried the ledger down to the quay', 'counted the lamps along the sea wall', 'spoke quietly about the weather', 'watched the tide turn against the pilings', 'oiled the hinges of the harbour gate', 'argued over the price of rope', 'read the letter twice and folded it small', 'waited for the last ferry to clear the bar'];
+const TAILS = ['while the gulls wheeled over the empty market', 'and nobody on the quay said a word about it', 'because the fog had come in early that year', 'though the bells had stopped an hour before', 'as the lanterns were lit one by one', 'with the patience of someone who had done it for years', 'and the water slapped steadily at the stones', 'before the first light touched the chimneys'];
+
+// Deterministic prose: `paras` paragraphs of 4 sentences each, seeded by n (>= 1,500 chars at 4 paras).
+function paras(n, count = 4) {
+  const out = [];
+  for (let p = 0; p < count; p++) {
+    const sentences = [];
+    for (let s = 0; s < 4; s++) {
+      const i = n * 7 + p * 3 + s;
+      sentences.push(`${SUBJECTS[i % 8]} ${VERBS[(i * 3 + 1) % 8]} ${TAILS[(i * 5 + 2) % 8]}.`);
+    }
+    out.push(`<p>${sentences.join(' ')}</p>`);
+  }
+  return out.join('');
+}
+const note = (n) => `<p class="note">${n}. ${SUBJECTS[n % 8]} ${VERBS[(n * 3) % 8]}.</p>`;
+
+const chapters = (from, to) => TITLES.slice(from, to).map((t, k) => `<h1>${t}</h1>${paras(from + k)}`).join('');
+
+// 5 true chapters: four word-titled, then a Notes section holding seven short numbered notes.
+const notesBody = () => `${chapters(0, 4)}<h1>Notes</h1>${[1, 2, 3, 4, 5, 6, 7].map(note).join('')}`;
+
+// 4 true chapters; chapter 1 holds five numbered sections, each opening with an h2 of just its number.
+const sectionsBody = () => {
+  const first = [1, 2, 3, 4, 5].map((n) => `<h2>${n}</h2>${paras(10 + n, 1)}`).join('');
+  return `<h1>${TITLES[0]}</h1>${first}${chapters(1, 4)}`;
+};
+
+// 6 true chapters: two parts, each holding untitled numbered chapters 1-3 (h2).
+const partsBody = () => {
+  const part = (name, seed) => `<h1>${name}</h1>${[1, 2, 3].map((n) => `<h2>${n}</h2>${paras(seed + n)}`).join('')}`;
+  return `${part('Part One', 20)}${part('Part Two', 30)}`;
+};
+
+// Outline files: h1/h2 sized by the browser defaults except sections, which sit at body size.
+// Typo files: no outline; headings are 1.5x body size and bold, section numbers stay body size/weight.
+const css = `
+body{font:11pt Georgia,serif;margin:0;line-height:1.35}
+p{margin:0 0 .6em 0;text-indent:1.2em;text-align:justify}
+p.note{text-indent:0;margin:0 0 .3em 0}
+h1{font-size:1.5em;font-weight:bold;margin:1.2em 0 .5em 0}
+h2{font-size:1em;font-weight:normal;margin:.8em 0 .3em 0}
+`;
+const doc = (body) => `<html><head><style>${css}</style></head><body>${body}</body></html>`;
+
+const FILES = [
+  { name: 'structure-outline-notes.pdf', outline: true, body: notesBody },
+  { name: 'structure-outline-sections.pdf', outline: true, body: sectionsBody },
+  { name: 'structure-outline-parts.pdf', outline: true, body: partsBody },
+  { name: 'structure-typo-notes.pdf', outline: false, body: notesBody },
+  { name: 'structure-typo-sections.pdf', outline: false, body: sectionsBody },
+];
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+for (const f of FILES) {
+  await page.setContent(doc(f.body()));
+  await page.pdf({
+    path: join(outDir, f.name),
+    format: 'Letter',
+    margin: { top: '22mm', bottom: '22mm', left: '22mm', right: '22mm' },
+    outline: f.outline,
+    tagged: f.outline,
+  });
+}
+await browser.close();

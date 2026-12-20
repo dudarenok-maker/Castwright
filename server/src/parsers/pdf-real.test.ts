@@ -82,3 +82,25 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
     expect(v5.chapters.map((c) => c.title)).toEqual(v4.chapters.map((c) => c.title));
   });
 });
+
+/* #6074: generated outline / typography fixtures (docs/testing/6074-make-structure-fixtures.mjs).
+   Each is a shape numbers alone cannot tell apart; the extractor at version 5 gets it wrong.
+   `it.fails` records the gap: the parser change in the later tasks flips these to plain `it`. */
+describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
+  const cases: Array<[string, number]> = [
+    ['structure-outline-notes.pdf', 5],
+    ['structure-outline-sections.pdf', 4],
+    ['structure-outline-parts.pdf', 6],
+    ['structure-typo-notes.pdf', 5],
+    ['structure-typo-sections.pdf', 4],
+  ];
+  for (const [file, count] of cases) {
+    // #6074
+    it.fails(`${file} yields ${count} chapters, each with a real body`, async () => {
+      const pdf = readFileSync(join(here, '__fixtures__', file));
+      const out = await parsePdfAt(pdf, { fileName: file, extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+      expect(out.chapters).toHaveLength(count);
+      for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
+    });
+  }
+});
