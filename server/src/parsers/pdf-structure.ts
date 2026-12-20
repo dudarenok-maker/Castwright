@@ -143,6 +143,9 @@ export function locateOutlineChapters(
   const located: LocatedChapter[] = [];
   let cursor = 0;
   let cursorPage = 0;
+  /* A null-page entry is only searched once a resolved entry has anchored the cursor:
+     from page 0 it would match the contents page, which lists every title in order. */
+  let anchored = false;
   const pageOf = (offset: number): number => {
     let p = 0;
     for (let i = 0; i < pageStarts.length; i++) if (pageStarts[i] <= offset) p = i;
@@ -154,6 +157,7 @@ export function locateOutlineChapters(
     let firstPage: number;
     let lastPage: number;
     if (chapter.pageIndex === null) {
+      if (!anchored) return;
       firstPage = cursorPage;
       lastPage = cursorPage + 3;
     } else {
@@ -175,6 +179,7 @@ export function locateOutlineChapters(
           located.push({ index, lineStart: pos, lineEnd: end, title: chapter.title, ...(prefix ? { prefix: true } : {}) });
           cursor = end + 1;
           cursorPage = pageOf(pos);
+          if (chapter.pageIndex !== null) anchored = true;
           return;
         }
         pos = end + 1;

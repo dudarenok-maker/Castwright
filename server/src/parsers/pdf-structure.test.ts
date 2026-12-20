@@ -122,6 +122,30 @@ describe('locateOutlineChapters (#6074)', () => {
     expect(ratio).toBe(1);
     expect(text.slice(located[1].lineStart, located[1].lineEnd)).toBe('Aftermath');
   });
+
+  describe('null-page entries with a contents page', () => {
+    const toc = ['Contents\nThe Road\nThe Letter\nHome\nThe End Of It', 'The Road\nBody one.', 'The Letter\nBody two.', 'Home\nBody three.', 'The End Of It\nBody four.'];
+    const tocText = toc.map((p) => p + '\n\n').join('');
+    const tocStarts: number[] = [];
+    toc.reduce((acc, p) => (tocStarts.push(acc), acc + p.length + 2), 0);
+    const titles = ['The Road', 'The Letter', 'Home', 'The End Of It'];
+
+    it('locates nothing for an all-null outline, so it falls back instead of matching the contents page', () => {
+      const { located, ratio } = locateOutlineChapters(titles.map((t) => e(t, null)), tocText, tocStarts);
+      expect(located).toEqual([]);
+      expect(ratio).toBeLessThan(OUTLINE_TRUST_RATIO);
+    });
+
+    it('does not let a null first entry start the chain on the contents page', () => {
+      const { located } = locateOutlineChapters(
+        [e('The Road', null), e('The Letter', 2), e('Home', 3), e('The End Of It', 4)],
+        tocText,
+        tocStarts,
+      );
+      expect(located.map((l) => l.title)).toEqual(['The Letter', 'Home', 'The End Of It']);
+      expect(located.every((l) => l.lineStart >= tocStarts[2])).toBe(true);
+    });
+  });
 });
 
 describe('locate then rewrite keeps body text (#6074 review)', () => {
