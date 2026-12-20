@@ -63,6 +63,12 @@ _Full detail + acceptance:_ [#721](https://github.com/dudarenok-maker/Castwright
 - _Benefit:_ Converts merged-but-unvalidated multi-GPU safety code into a confirmed guarantee, and closes the auto-revert gap so a repeated bad GPU pin self-heals with an operator-visible toast instead of silently degrading.
 _Full detail + acceptance:_ [#1230](https://github.com/dudarenok-maker/Castwright/issues/1230).
 
+#### `srv-98` — PDF chapter detection from outline and heading typography ([#6074](https://github.com/dudarenok-maker/Castwright/issues/6074))
+
+- _What:_ Find PDF chapter boundaries from the PDF's own structure instead of from bare numeral runs. Use the document outline (bookmarks) first, then heading font size and weight from the page layout.
+- _Benefit:_ _(no Benefit section found in #6074 — fix the issue body, see the parseability audit)_
+_Full detail + acceptance:_ [#6074](https://github.com/dudarenok-maker/Castwright/issues/6074).
+
 ## Could — nice to have, low-cost win
 
 #### `fs-17` — Read-along: sentence highlight synced to audio ([#464](https://github.com/dudarenok-maker/Castwright/issues/464))
