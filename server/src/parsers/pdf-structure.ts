@@ -154,8 +154,10 @@ export function locateOutlineChapters(
   };
   /* An exact line whose neighbouring line is the previous or next outline title is a row of
      a contents list (a heading is never directly followed by the next heading). A
-     continuous-flow PDF puts that list on a destination page, so it is skipped. */
-  const nonBlankNeighbour = (from: number, dir: 1 | -1): string => {
+     continuous-flow PDF puts that list on a destination page, so it is skipped. A list sits
+     on one page, so a neighbour on another page is a real chapter boundary (a title-only
+     part-divider page followed by the next heading), not a row. */
+  const nonBlankNeighbour = (from: number, dir: 1 | -1, page: number): string => {
     let pos = from;
     while (dir === 1 ? pos < text.length : pos > 0) {
       let s: number;
@@ -171,16 +173,17 @@ export function locateOutlineChapters(
         pos = s - 1;
       }
       const f = fold(text.slice(s, e));
-      if (f) return f;
+      if (f) return pageOf(s) === page ? f : '';
     }
     return '';
   };
   const isContentsRow = (index: number, lineStart: number, lineEnd: number): boolean => {
     const prev = index > 0 ? fold(chapters[index - 1].title) : '';
     const next = index + 1 < chapters.length ? fold(chapters[index + 1].title) : '';
+    const page = pageOf(lineStart);
     return (
-      (!!next && nonBlankNeighbour(lineEnd + 1, 1) === next) ||
-      (!!prev && lineStart > 0 && nonBlankNeighbour(lineStart - 1, -1) === prev)
+      (!!next && nonBlankNeighbour(lineEnd + 1, 1, page) === next) ||
+      (!!prev && lineStart > 0 && nonBlankNeighbour(lineStart - 1, -1, page) === prev)
     );
   };
   chapters.forEach((chapter, index) => {

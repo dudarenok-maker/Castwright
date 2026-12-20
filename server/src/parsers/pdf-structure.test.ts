@@ -280,6 +280,15 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     expect(titles[0]).not.toBe('The Road');
   });
 
+  it('locates both headings around a title-only part-divider page (a page break is a real boundary)', () => {
+    const titles = run(
+      ['My Book\nCopyright 2020. All rights reserved.', 'The Road\nShe walked a long way home.', 'Part Two', 'The Letter\nDear Anna, it came.', 'Home\nShe slept at last.'],
+      [e('The Road', 1), e('Part Two', 2), e('The Letter', 3), e('Home', 4)],
+    );
+    expect(titles.slice(-3)).toEqual(['The Road', 'The Letter', 'Home']);
+    expect(titles[0]).not.toBe('The Road');
+  });
+
   it('still restores titles one-to-one, and leaves a kept chapter label alone', () => {
     expect(
       run(['The Road\nShe walked.', 'The Letter\nDear Anna.', 'Home\nShe slept.'], [e('The Road', 0), e('The Letter', 1), e('Home', 2)]),
