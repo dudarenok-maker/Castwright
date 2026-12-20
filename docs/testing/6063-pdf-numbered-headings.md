@@ -49,7 +49,7 @@ Every `N. Title` line, lengths and booleans only (rows 1-8 are the contents list
 
 ## The fix (#6065, extractor version 6)
 
-`normalizePdfText` in `pdf.ts` gains a titled-run pass (`rewriteTitledRuns`) ahead of the bare-numeral pass. It reads lines of the shape `N. Title` (title starts with a letter, at most 59 characters, no ending `.,;:!?`), chains them ascending by 1 from 1, keeps a chain of at least 3 whose median spacing is at least 200 characters (a contents list or a numbered list in prose has almost none), and rewrites each member to `Chapter N: Title` between blank lines. It runs only at extractor version 6; a book pinned to 5 or below keeps its text. The fixture now splits into 8 chapters plus the intro, and `pdf-real.test.ts` carries the case as a plain `it`.
+`normalizePdfText` in `pdf.ts` gains a titled-run pass (`rewriteTitledRuns`) that runs after #6046's bare-numeral pass and only when that pass rewrote nothing, so a text #6046 reads keeps exactly its version-5 output (no known limit of #6046 gets worse). The library sweep below was measured before this ordering was fixed (the titled pass ran first); it was not re-run. It reads lines of the shape `N. Title` (title starts with a letter, at most 59 characters, no ending `.,;:!?`), chains them ascending by 1 from 1, keeps a chain of at least 3 whose median spacing is at least 200 characters (a contents list or a numbered list in prose has almost none), and rewrites each member to `Chapter N: Title` between blank lines. It runs only at extractor version 6; a book pinned to 5 or below keeps its text. The fixture now splits into 8 chapters plus the intro, and `pdf-real.test.ts` carries the case as a plain `it`.
 
 ## Library sweep (aggregates only; 81 PDFs with an EPUB count)
 

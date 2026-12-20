@@ -315,11 +315,13 @@ export function ExportAudiobookModal({
      under the cursor never changes role. */
   const primaryBox = ' w-[7.75rem] sm:w-48 shrink-0 min-h-[44px] fine-pointer:min-h-0';
 
-  const handleSubmit = async () => {
+  /* `retryBody` is a failed job's own request (see handleRetry); without it the
+     body comes from the picker's live state. */
+  const handleSubmit = async (retryBody?: BookExportRequest) => {
     setMissing(null);
     setSubmitting(true);
     try {
-      const body: BookExportRequest = {
+      const body: BookExportRequest = retryBody ?? {
         format,
         destination: tab === 'sync-folder' ? 'sync-folder' : 'download',
         ...(format === 'captions'
@@ -402,15 +404,42 @@ export function ExportAudiobookModal({
   };
 
   /* Retry from FAILED: drop the failed job from the slice and re-submit
-     the same format/destination immediately. The picker doesn't reappear
-     mid-flight because handleSubmit synchronously sets the new
-     activeJobId on success. */
+     the job's own format/destination (and caption fields) immediately, not
+     the picker's live state, which the user may have changed since — the
+     same body the Listen rail's Retry sends (retryExport). Until the
+     POST answers there is no active job: the job row is gone and the primary
+     button reads "Starting…" (submitting is set); handleSubmit sets the new
+     activeJobId only on success, after the await. */
   const handleRetry = () => {
+    const failed = activeJob;
     if (activeJobId) {
       dispatch(exportsActions.exportDismissed({ bookId, exportId: activeJobId }));
       setActiveJobId(null);
     }
-    void handleSubmit();
+    void handleSubmit(
+      failed
+        ? {
+            format: failed.format,
+            destination: failed.destination,
+            ...(failed.format === 'captions'
+              ? {
+                  captionFileFormat: failed.captionFileFormat ?? undefined,
+                  captionGranularity: failed.captionGranularity ?? undefined,
+                  captionScope: failed.captionScope ?? undefined,
+                }
+              : {}),
+          }
+        : undefined,
+    );
+  };
+
+  /* Remove on the job row: dismiss the job from the slice (the same action
+     the Listen rail's Remove dispatches) and return the modal to the picker. */
+  const handleRemove = () => {
+    if (!activeJobId) return;
+    dispatch(exportsActions.exportDismissed({ bookId, exportId: activeJobId }));
+    setActiveJobId(null);
+    setMissing(null);
   };
 
   const lanUrl = lanUrls[0] ?? null;
@@ -580,6 +609,8 @@ export function ExportAudiobookModal({
                   onDownload={() => {
                     if (activeJob.downloadUrl) window.location.assign(activeJob.downloadUrl);
                   }}
+                  onRetry={() => handleRetry()}
+                  onRemove={handleRemove}
                 />
               </div>
             </div>
@@ -639,7 +670,7 @@ export function ExportAudiobookModal({
                 </button>
               ) : (
                 <button
-                  onClick={handleSubmit}
+                  onClick={() => void handleSubmit()}
                   disabled={running || !canSubmit}
                   data-testid="export-submit"
                   className={`px-2 sm:px-5 py-2 rounded-full font-semibold text-sm bg-ink text-canvas hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed${primaryBox}`}

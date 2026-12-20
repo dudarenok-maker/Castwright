@@ -85,6 +85,28 @@ describe('runChild idle timeout kills the process tree (#4961 S3)', () => {
   });
 });
 
+describe('runChild stall message resume claim (#6045)', () => {
+  async function stallMessage(o: Parameters<typeof runChild>[5]): Promise<string> {
+    setPlatform('linux');
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const p = runChild(vi.fn(() => fakeProc(4242)), '/repo', 'node', ['x'], hooks, o).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(1000);
+    return ((await p) as Error).message;
+  }
+
+  it('install-coqui makes no resume claim (a Coqui retry restarts from zero)', async () => {
+    const msg = await stallMessage({ ...opts, engineLabel: 'install-coqui', downloadsResume: false });
+    expect(msg).toMatch(/stopped as stalled/);
+    expect(msg).not.toMatch(/resume/i);
+    expect(msg).toMatch(/Retry the install/);
+  });
+
+  it('another engine keeps the resume wording by default', async () => {
+    const msg = await stallMessage({ ...opts, engineLabel: 'install-qwen3' });
+    expect(msg).toMatch(/Retry the install \(downloads resume\)/);
+  });
+});
+
 describe('runChild live-child registry (#4961 N1)', () => {
   it('lists the pid while the child runs and drops it on exit', async () => {
     setPlatform('linux');

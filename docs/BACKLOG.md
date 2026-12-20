@@ -275,6 +275,12 @@ _Full detail + acceptance:_ [#1798](https://github.com/dudarenok-maker/Castwrigh
 - _Benefit:_ books in up to 13 languages Castwright cannot voice today, without making users record a clip per character.
 _Full detail + acceptance:_ [#4876](https://github.com/dudarenok-maker/Castwright/issues/4876).
 
+#### `fs-81` — AI-generated cover artwork (Gemini path) ([#5958](https://github.com/dudarenok-maker/Castwright/issues/5958))
+
+- _What:_ Add **AI-generated cover artwork** as another cover option alongside the found, embedded, uploaded and designed covers from #4013. Likely extends the free Gemini path the analyzer already uses (image generation from title/author, optionally a short description once analysis has read the book). Split out of #4013 by owner decision (2026-12-15): #4013 ships the server-rendered **designed** cover (title/author typeset over a brand gradient); AI artwork is tackled separately here.
+- _Benefit:_ a finished, illustrated cover for books with no findable cover art, beyond the typographic fallback.
+_Full detail + acceptance:_ [#5958](https://github.com/dudarenok-maker/Castwright/issues/5958).
+
 ## Won't (this round) — explicitly parked
 
 - `side-4` — A/B Qwen `x_vector_only_mode=True` (speed vs. fidelity) ([#438](https://github.com/dudarenok-maker/Castwright/issues/438)).

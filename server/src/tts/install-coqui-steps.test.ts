@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install helper ships no .d.ts; plain JS.
-import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
+import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE, COQUI_PREFETCH_CODE, prefetchOutcomeLines } from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const CONSTRAINTS = '/tmp/base-constraints.txt';
 
@@ -200,6 +200,45 @@ describe('COQUI_VERIFY_CODE', () => {
   });
 });
 
+describe('COQUI_PREFETCH_CODE / prefetchOutcomeLines (#6045)', () => {
+  it('downloads through ModelManager and never constructs the model', () => {
+    expect(COQUI_PREFETCH_CODE).toContain('ModelManager');
+    expect(COQUI_PREFETCH_CODE).toContain('download_model');
+    expect(COQUI_PREFETCH_CODE).not.toContain('TTS(');
+    expect(COQUI_PREFETCH_CODE).toContain('[install-coqui] prefetch ok');
+  });
+
+  it('enables the tqdm progress bar so the installer idle watchdog sees output', () => {
+    expect(COQUI_PREFETCH_CODE).toContain('ModelManager(progress_bar=True)');
+  });
+
+  it('a failed pre-fetch is a WARN that points at the first load, not a FAIL', () => {
+    const lines = prefetchOutcomeLines(1);
+    expect(lines[0]).toMatch(/^WARN:/);
+    expect(lines.join('\n')).toMatch(/first time you load it/);
+    expect(lines.join('\n')).not.toContain('FAIL:');
+  });
+
+  it('does not claim downloads resume (ModelManager restarts each file from zero)', () => {
+    expect(prefetchOutcomeLines(1).join('\n')).not.toMatch(/resume/i);
+  });
+
+  it('a successful pre-fetch prints nothing extra', () => {
+    expect(prefetchOutcomeLines(0)).toEqual([]);
+  });
+
+  it('main() runs the pre-fetch non-fatally (no exit(1) after it)', () => {
+    const src = readFileSync(
+      new URL('../../tts-sidecar/scripts/install-coqui.mjs', import.meta.url),
+      'utf8',
+    );
+    const at = src.indexOf('COQUI_PREFETCH_CODE]');
+    expect(at, 'pre-fetch must be invoked').toBeGreaterThan(-1);
+    const doneAt = src.indexOf("step('Done. Coqui XTTS v2 installed.')");
+    expect(src.slice(at, doneAt)).not.toContain('process.exit');
+  });
+});
+
 /* #4961 review S1 — the versioned-directory layout keeps the venv at
    SIDECAR_VENV_DIR (launch.mjs), with no `.venv` in the release folder. The
    installer must honour it (the server's spawn inherits the variable). */
@@ -225,4 +264,33 @@ describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
       rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
+});
+
+/* #6045 review pass 2 — the shipped install-coqui.sh / .ps1 once ran their own
+   `TTS(...)` pre-fetch (constructs the model; a failure exited 1) with TTS_HOME
+   pointed at voices/coqui, a directory the runtime and the detector never read.
+   They are now thin wrappers that delegate to install-coqui.mjs, so there is one
+   installer with one pre-fetch and one weights location. */
+describe('install-coqui.sh / install-coqui.ps1 wrappers', () => {
+  const scriptsDir = join(__dirname, '..', '..', 'tts-sidecar', 'scripts');
+  for (const name of ['install-coqui.sh', 'install-coqui.ps1']) {
+    const src = readFileSync(join(scriptsDir, name), 'utf8');
+    // Strip comment lines so the explanatory header may still name what it replaced.
+    const code = src
+      .split(/\r?\n/)
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n');
+
+    it(`${name} delegates to install-coqui.mjs`, () => {
+      expect(code).toContain('install-coqui.mjs');
+      expect(code).toMatch(/\bnode\b/);
+    });
+
+    it(`${name} no longer constructs TTS(...) or sets TTS_HOME`, () => {
+      expect(code).not.toMatch(/TTS\s*\(/);
+      expect(code).not.toContain('TTS_HOME');
+      expect(code).not.toContain('voices/coqui');
+      expect(code).not.toContain('voices\\coqui');
+    });
+  }
 });
