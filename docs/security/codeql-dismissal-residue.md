@@ -265,3 +265,27 @@ which is the record.
 | #247, `server/src/routes/qwen-voice.ts:1807` | js/incomplete-sanitization | `VARIANT_FILE` escapes only constant `VARIANT_MEMBERS` literals; false positive |
 | #243, `server/src/routes/import.ts:61`; #244, `server/src/workspace/scan.ts:684` | js/loop-bound-injection | `deterministicGradient` loops over a server-minted / scanned `bookId` string's own length, not a user-controlled array-like; false positive |
 | #237–#240, #245, #248, #249 | js/tainted-format-string | re-raised instances of the known console-template false positive; timestamp is Node's format argument (`logger.ts` `installTimestamps()`); guarded by `console-format-placeholder.guard.test.ts` |
+
+## Alerts #254–#262 — the 2026-12-20 dismissals (for dismissal)
+
+- **`js/tainted-format-string` (#254, #255 `server/src/workspace/purge-clone-artifacts.ts:516,529`;
+  #257, #258 `server/src/routes/revision-ops.ts:72,143`; #261
+  `server/src/routes/book-state.ts:806`, `false positive`)** — same mechanism as
+  the earlier format-string entries above. `installTimestamps()`
+  (`server/src/logger.ts`) passes the timestamp as Node's format argument, so the
+  template literal is never format-interpreted; CodeQL's `%s` rewrite would
+  print a literal `%s` (#3721). Guarded by
+  `server/src/console-format-placeholder.guard.test.ts`.
+- **`js/incomplete-multi-character-sanitization` (#262
+  `server/src/parsers/audio-tags.ts:218`, `false positive`)** — the tag strip
+  only decides whether any visible letter or digit remains; the stripped string
+  is never emitted, the original body is.
+- **`js/incomplete-multi-character-sanitization` (#259
+  `scripts/build-register-live-view.mjs:418`, #260
+  `scripts/check-onbox-register.mjs:467`, `used in tests`)** — repo-internal
+  register tooling run over the repo's own tracked register; the strip feeds a
+  structural check / text comparison, never HTML output.
+- **`js/xss-through-dom` (#256 `src/lib/use-sample-playback.ts:102`, `false positive`)**
+  — the value is assigned to an `HTMLAudioElement`'s `src`; a media element does
+  not execute script from its source URL.
+- `torch` 2.13 (Dependabot #24/#25/#27) is not part of this round; it stays with #893.
