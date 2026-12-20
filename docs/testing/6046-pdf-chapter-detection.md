@@ -204,7 +204,8 @@ comment of `pdf.ts`; in short:
   see the first limit below.
   A numeral that could equally be the next section is a member only when a restart at 1 follows
   it, or the chain goes on beyond it and a restart comes later in the text (a restart behind the first
-  back-matter heading, the first of numbered notes, does not count since fix round 10). Where readings differ,
+  back-matter heading that follows the first numeral 1 does not count: since fix round 10, and since fix round 11
+  a back-matter-shaped line before chapter 1 is no such heading). Where readings differ,
   the chain that leaves the fewest numerals unexplained wins, then the longer one. Chains are
   taken fewest-unexplained first, earliest first; one overlapping an accepted chain is dropped.
   A chain that opens after another's last opener, within a typical chapter of it, and is shorter,
@@ -234,7 +235,7 @@ comment of `pdf.ts`; in short:
   - A last chapter with a short opening and as many long numbered sections as the book has
     chapters (a short book, 3 to 6 chapters) is read whole: the sections start right after the
     last opener, so they are taken for its sections. (With more sections than chapters and a back-matter
-    heading before the notes behind them the book is read right since fix round 10; see the next limit
+    heading before the notes behind them the book reads exact since fix round 10 in 178 of 200 seeded books, the other 22 reading n + 1 as before; see the next limit
     for the same shape with no heading.) The same rule leaves a part of a multi-part
     book as bare numerals when it starts right after a part whose last chapter is shorter than
     half a typical one (a 15-sentence last chapter among chapters of 30 to 50 sentences, then 9
@@ -260,7 +261,10 @@ comment of `pdf.ts`; in short:
     restart at 1 follows it). Seeded (3 to 6 chapters of 60 to 300 sentences, the last holding n + 1 to
     12 sections of 30 to 100 sentences, then 3 to 20 notes, 200 books): 105 worse than v4, 0 exact, and
     the same at every ref from `1998e177` to this head. With a `Notes`, `Sources` or `Appendix` heading
-    before the notes the same book reads exact since fix round 10 (below), so the limit is only the
+    before the notes the same book reads exact in 178 of 200 since fix round 10 (177 and 174 under `Sources` and
+    `Appendix`; the other 22, whose last chapter has exactly n + 1 sections, read n + 1 as before, none worse than
+    v4: the first note follows section n + 1 at once and the "a restart at 1 follows it" branch still counts
+    a note behind the heading; corrected in fix round 11, which had said "reads exact"), so the limit is only the
     heading-less one: the heading is what tells the restart apart. A last chapter with those sections and
     no notes after it reads exact (200 of 200).
   - Numbered notes, an appendix or any run after the first: left as bare numerals unless a `Part N`
@@ -1171,7 +1175,8 @@ twice, once with `12fbf6aa` and once with this head in the comparator slot. 200 
 Across the pass-11 battery the exact count sums to 13,356 at `12fbf6aa` and 15,541 at this head (the
 families above and the rest of the files); across the implementer's 148 rows it falls from 10,360 to
 9,859. The reviewer's figure for his own 171 rows (11,980 to 11,524) was taken over a different basket,
-so these are not directly comparable. Where exact counts fall they fall for the shape pass 11 named:
+so these are not directly comparable. Where exact counts fall they fall for the shape pass 11 named (and, found by pass 12, for ordinary chapters with 0 to 5
+sections followed by `Notes`: see fix round 11):
 a stitched part's notes restart after a heading and the second part now stays bare (an under-split, never
 worse than v4): the implementer's `stitchParts` `[Notes]` 44 to 26 and 13 to 25 fewer under every phrasing,
 `pbc` `B1` / `B3` under `Part` headings 30 to 16, and `e1` f0
@@ -1189,7 +1194,7 @@ fix round 10 is for change. Truth, v4, `12fbf6aa`, head:
 | the other 66 (including `P10-points-Notes` and `-Sources`, 1) | | | | unchanged |
 
 Library re-run (`6046-library-sweep.mjs`, the same 84 PDFs, saved as `after-fixround10`): identical to
-fix round 9 except #56, which moves from 52 to 40 against the EPUB's 198 (v4 8; closer, not further).
+fix round 9 except #56, which moves from 52 to 40 against the EPUB's 198 (closer to it than v4's 8, further than fix round 9's 52).
 Only #46, #47 and #56 change from the baseline; #46 and #47 are the accepted ones. No book is further
 from its EPUB's count than v4 except #46 and #47. Aggregates, before / after: PDF count equals the
 EPUB's 14 / 14, within +-1 of it 23 / 23, EPUB has 3 or more chapters and PDF at most half 36 / 34,
@@ -1201,3 +1206,121 @@ slow config 5/5; `tsc --noEmit` and eslint on the changed files clean.
 **Found and not fixed.** A last chapter with more numbered sections than the book has chapters, followed
 by numbered notes with no heading ahead of them (`X1`, above), is worse than v4 in 105 of 200 seeded books
 at every ref since `1998e177`: not introduced or changed by this round, not previously recorded.
+
+## Fix round 11 (PR #6061, after review pass 12)
+
+Pass 12 (a targeted review of `5cdc412a`, the 13 new cases and the fix-round-10 records) found one 🟠 in V2 and
+five minors. Owner decision 2026-12-20: fix round 11 with a narrow check. Not applied, by the owner's ruling:
+the folio-run exemption (V3) and the divider any-run check (V4).
+
+1. **V2 lifted the whole-run tight refusal for any `1` after the heading (🟠).** `throughRestart` asked only
+   for a `1` between the cutting heading and the uncut run's next member. For short notes grouped per
+   chapter that `1` begins the count that member carries on. For numbered points it does not: a heading-shaped
+   line inside a point followed by a short numbered list put a `1` there, the list ended before point K + 1,
+   and points 1 to K passed on their own median again, which is the shape the whole-run tight refusal was added
+   for in fix round 9 (real PDF `P12-points-list-Notes`: 12 points, `Notes` closing point 4, a 3-item list under
+   it; truth 1, v4 1, `12fbf6aa` 1, `7baabd07` 5). **V2′** counts the restart only when the numerals from its
+   last `1` before the next member count 1, 2 ... and number exactly that member's value less one (so the
+   member carries on the count). `pdf.ts` `throughRestart`.
+2. **V1 turned the later-restart rule off for any early back-matter-shaped line (🟡 3).** `firstBack` was the
+   first back-matter heading anywhere, so `A note on sources`, `Translator's Notes`, a contents line such as
+   `Notes 245` or a `Glossary` before chapter 1 made `lastRestart` -1 for the whole book, notes or none.
+   **V1′** takes `firstBack` only after the first candidate `1` (`firstOne`). The `pdf.ts` comment and the
+   release note no longer call that heading "the first of numbered notes".
+3. **Two conditions no test pinned (🟡 1).** The upper bound of the restart window (`c.index < whole[cut].index`)
+   and the `!titleUnder.has(i)` of `firstBack` each get a test that fails without them (below).
+
+**Tests** (`pdf-normalize.test.ts`: 255 cases, 13 new; `vitest run src/parsers src/routes/import` 1197 passed,
+18 skipped, 30 files passed and 1 skipped; `pdf-real.test.ts` under the slow config 5/5; server `tsc --noEmit`
+and eslint on the two changed files exit 0):
+- numbered points with a `Notes` line and a list under it, two generated shapes (13 points with the line in
+  point 4 and a 3-item list, 9 points with the line in point 7 and a 2-item list), each with a no-line control
+  (green at `7baabd07`, which read these as chapters only with the line);
+- the same points with the line and numbered notes at the end of the book (as many notes as the point after
+  the line is numbered less one), which pins the upper bound;
+- a back-matter-shaped line before chapter 1 (`A note on sources`, `Notes 245`, `Translator's Notes`,
+  `Glossary`) before 5 chapters of which chapters 3 and 5 hold 3 sections each, with a no-line control;
+- chapter 1 or 2 titled `Field Notes` in the same 5 chapters, which pins the title exemption of `firstBack`.
+
+**Mutations** (scratch copies of this head, run on the final 255-case file; the repo files are byte-identical
+before and after). V2′ and V1′ alone off are exactly the `7baabd07` extractor's two conditions:
+- V2′ off (any `1` after the heading lifts the refusal): `Tests 2 failed | 253 passed (255)`, `leaves the points
+  alone when "Notes" and a list stand inside case 0` and `... case 1`.
+- V1′ off (`firstBack` anywhere): `Tests 4 failed | 251 passed (255)`, `reads the 5 chapters when "A note on
+  sources" / "Notes 245" / "Translator's Notes" / "Glossary" stands before chapter 1`.
+- the upper bound `c.index < whole[cut].index` removed: `Tests 3 failed | 252 passed (255)`, `leaves the points
+  alone when numbered notes close the book (case 0)` and `(case 1)`, and the fix-round-10 case `reads 3 chapters
+  when the notes come in groups of 4, 5, 6, 7, 8 and 9`.
+- `!titleUnder.has(i)` removed from `firstBack`: `Tests 2 failed | 253 passed (255)`, `reads the 5 chapters when
+  chapter 1 is titled "Field Notes"` and `... chapter 2 ...`.
+
+**Measurements** (200 books per family unless stated; `7baabd07` against this head, the reviewer's generators
+and the implementer's harness; worse = further from the truth than v4). Only the rows below change (and the one exact count after them); every other
+row of the pass-11 battery is identical to `7baabd07`: `T1`, `T1` labelled, `T2`, `T3`, `C0L`, `C1L`, `C1M`,
+`S1`, `F`, `T4` with `B4`, `e1` f0 to f3, `e3`, `e3p`, `fh` / `fhb`, `stitch8`, `partnotes8`, `pbc`.
+
+| Family | `7baabd07` | Head |
+| --- | ---: | ---: |
+| `e3s` paired probe (points, a heading-shaped line and a 2 to 6 item list under it; books the line makes worse than v4, 400 each): random 30 to 60 / longest first / random 20 to 60 / a single `1` / random 40 to 56 | 40 / 96 / 39 / 50 / 0 | **1 / 0 / 0 / 0 / 0** |
+| `e3n` (the line in point 3 to 7, numbered notes at the end of the book) | 1 | 1 |
+| `e3p` (the line, no list): random 30 to 60 / longest first / 20 to 60 / 40 to 56 (400 each) | 4 / 7 / 1 / 0 | 4 / 7 / 1 / 0 |
+| `g12` front line (a back-matter-shaped line before chapter 1), further from the truth than `12fbf6aa`: no notes 0.3 / 0.7 sectioned | 12 / 17 | **0 / 0** |
+| the same with `Notes` once, 0.3 / 0.7 sectioned | 19 / 18 | **9 / 1** |
+| the same with notes per chapter, 0.3 / 0.7 | 19 / 18 | **7 / 2** |
+| the same, chapters titled, `Notes` once | 19 | **2** |
+| `g12` worse than v4 with a front line, `Notes` once 0.3 / 0.7, per chapter 0.3 / 0.7 (`12fbf6aa`: 1 / 4 / 2 / 4) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| `T1` (`Notes` / `Sources` / `Appendix`), exact | 200 / 200 / 200 | 200 / 200 / 200 |
+| `T1` labelled, exact | 200 / 199 / 200 | 200 / 199 / 200 |
+| `C0L`, `C1L`, exact (`Notes` / `Sources` / `Appendix`) | 178 / 177 / 174, 179 / 165 / 171 | same |
+| `T4` by part / per chapter, exact | 29 / 79 | 29 / 79 |
+| `X1` (last chapter n + 1 to 12 sections, then notes with no heading), worse than v4 | 105 | 105 |
+| `pbc` `C1` / `C2`, notes under `Part` headings / none / one run, exact | 183 / 185 / 180, 32 / 29 / 24 | same, 0 worse in all |
+| `stitch8` `stitchPartNotes` under nine phrasings, exact | 23 to 36 | 23 to 36 |
+| the implementer's p6 / p6r / p7r / p8r harness, 148 rows: worse than v4 / exact (summed) | 536 / 9,859 | 536 / 9,859, no row differs |
+
+One exact count falls with no book worse than v4: the `pa` layout `A` with continuation pages and short notes once, 41 to 40
+of 200 (page-boundary shape, not investigated further).
+
+The pass-12 reviewer's figures (`12fbf6aa` and this head's V2′) reproduce: `e3s` 40 / 96 / 39 / 50 down to 1 / 0 / 0 / 0
+and the front-line rows 12 to 0 and 19 to 9.
+
+**Cost of V1, recorded** (found by pass 12, 🟡 3; it was not in the fix-round-10 record). V1 makes
+`firstBack` the first back-matter heading anywhere, so it also costs exact counts where chapters with 0 to
+5 numbered sections each are followed by `Notes`: the notes' restart used to mask the "a chapter with exactly k
+sections, then section-less chapters" limit, and now does not. Exact counts, `12fbf6aa` against this head
+(0 worse than v4 in every row, the same as at `7baabd07`): 30% of chapters sectioned, one notes run 193 to 184;
+30%, notes per chapter 194 to 184; 70%, one notes run 188 to 189; 70%, notes per chapter 187 to 191. A
+chapter 3 with 3 sections in a 9-chapter book reads 3 (was 10, the pass-12 example): the book reads like the same
+book without notes. With a back-matter-shaped line before chapter 1, V1′ removes the further cost V1 added (12 of 200 further
+from the truth than `12fbf6aa` with no notes at all, 19 with one notes run, down to 0 and 9); the rest of the
+19 to 9 is this ordinary cost.
+
+**One residue of V2′, not fixed** (found while re-measuring; needs an owner decision, not a design pass of its
+own: it is the T1 ambiguity). A heading-shaped line in a point followed by a list of exactly one item fewer than
+the next point's number reads on into that point: 1, 2, 3, 4 then point 5 is a count that carries on, as short
+notes in groups of n + 1 do. Real PDF `P12-points-list-Sources` (the line `Sources and further reading`
+closing point 4, a 4-item list; truth 1, v4 1) still reads 5, as at `7baabd07`, which is worse than v4; 1 of 400
+in the random 30-to-60 `e3s` row.
+
+**Real PDFs** (the 71 files of the earlier rounds, the 8 `P11-*` and 4 `P12-*`: 83): only one changes.
+`P12-points-list-Notes` 5 to **1** (truth 1, v4 1). The four `P11-shortnotes` read 4 and `P11-lastsec-4x9-none`
+reads 4 as at `7baabd07`; `P11-lastsec-3x8-none` and `-Sources` read 3; `P12-points-list-control` 1,
+`P12-points-noList-Notes` 1, `P12-points-list-Sources` 5 (the residue above).
+
+**Library re-run** (`6046-library-sweep.mjs`, the same 84 PDFs, saved as `after-fixround11`; book numbers only):
+identical to fix round 10 except #56, which moves from 40 to 52 against the EPUB's 198 (v4 8): back to fix round
+9's 52, which V1 had moved to 40 and V1′ restores; closer to the EPUB than v4. Only #46, #47 and #56 change from
+the baseline; #46 and #47 are the accepted ones (39 and 46). No book is further from its EPUB's count than v4
+except #46 and #47. Aggregates, before / after: PDF count equals the EPUB's 14 / 14, within +-1 of it 23 / 23,
+EPUB has 3 or more chapters and PDF at most half 36 / 34, largest chapter over 50% of the text 36 / 34, single
+chapter 18 / 18.
+
+**Records corrected.** "Read right" and "reads exact" for the last-chapter-with-many-sections-then-`Notes` fix
+overstated it: 178 of 200 are exact (177 under `Sources`, 174 under `Appendix`), and the 22 whose last chapter has
+exactly n + 1 sections read n + 1 as before (none worse than v4). Corrected in the release notes, the PR body's
+limit (4) and the two places above. The "first of numbered notes" wording for the heading V1 uses is gone from the
+`pdf.ts` comment and the release note. The PR body's `stitchPartNotes` range ("36 to 53 down to 27 and 28") is
+36 to 55 down to 23 to 36, re-measured at this head. The "closer, not further" for #56 in fix round 10 is "closer to
+the EPUB than v4's 8, further than fix round 9's 52". The release-note sentence that numbered points are not read as
+chapters "also when a heading-shaped line sits inside one of them" is true again for a short numbered list under the
+line, with the one exception above.
