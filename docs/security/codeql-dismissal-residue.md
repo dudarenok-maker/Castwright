@@ -270,7 +270,7 @@ which is the record.
 
 - **`js/tainted-format-string` (#254, #255 `server/src/workspace/purge-clone-artifacts.ts:516,529`;
   #257, #258 `server/src/routes/revision-ops.ts:72,143`; #261
-  `server/src/routes/book-state.ts:806`, `false positive`)** — same mechanism as
+  `server/src/routes/book-state.ts:807` (806 at scan `a0308f05`), `false positive`)** — same mechanism as
   the earlier format-string entries above. `installTimestamps()`
   (`server/src/logger.ts`) passes the timestamp as Node's format argument, so the
   template literal is never format-interpreted; CodeQL's `%s` rewrite would
@@ -282,10 +282,14 @@ which is the record.
   is never emitted, the original body is.
 - **`js/incomplete-multi-character-sanitization` (#259
   `scripts/build-register-live-view.mjs:418`, #260
-  `scripts/check-onbox-register.mjs:467`, `used in tests`)** — repo-internal
-  register tooling run over the repo's own tracked register; the strip feeds a
-  structural check / text comparison, never HTML output.
+  `scripts/check-onbox-register.mjs:467`, `false positive`)** — CI / `register:build`
+  tooling (not test code) run over the repo's own tracked register. At
+  `build-register-live-view.mjs:418` the stripped string is only compared to
+  `''`; at `check-onbox-register.mjs:467` `stripMirrorTags` feeds
+  `normaliseMirrorText`, whose output is only compared or printed as a text
+  report, never written as HTML.
 - **`js/xss-through-dom` (#256 `src/lib/use-sample-playback.ts:102`, `false positive`)**
   — the value is assigned to an `HTMLAudioElement`'s `src`; a media element does
   not execute script from its source URL.
+- Dismissed on **2026-12-20**: all nine (#254–#262) as `false positive`, #259/#260 included.
 - `torch` 2.13 (Dependabot #24/#25/#27) is not part of this round; it stays with #893.
