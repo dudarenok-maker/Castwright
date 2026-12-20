@@ -125,8 +125,10 @@ describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
     /* the version 5 pipeline written out: pdf-parse text, bare-numeral rewrite, parseText */
     const parser = new PDFParse({ data: new Uint8Array(pdf) });
     let raw: string;
+    let outline: unknown;
     const starts: number[] = [];
     try {
+      outline = (await parser.getInfo()).outline;
       const r = await parser.getText({ pageJoiner: '' });
       raw = r.text;
       let at = 0;
@@ -140,7 +142,11 @@ describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
     const expected = parseText(normalizePdfText(raw, starts), { fileName: file, format: 'plaintext', extractorVersion: 5 });
     const v5 = await run(file, 5);
     expect(v5.chapters.map((c) => c.body)).toEqual(expected.chapters.map((c) => c.body));
-    expect(v5.chapters.map((c) => c.title.replace(/^Chapter \d+: /, ''))).toHaveLength(expected.chapters.length);
+    /* titles too: they feed the title refresh. The version 5 title step is the count-matched outline replacement. */
+    const outlineTitles = extractOutlineTitles(outline);
+    const expectedTitles =
+      outlineTitles && outlineTitles.length === expected.chapters.length ? outlineTitles : expected.chapters.map((c) => c.title);
+    expect(v5.chapters.map((c) => c.title)).toEqual(expectedTitles);
     /* and the outline tier does change this book at 6 */
     expect((await run(file, 6)).chapters).toHaveLength(6);
   });
