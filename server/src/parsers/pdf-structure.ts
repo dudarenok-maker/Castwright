@@ -8,6 +8,7 @@
 
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
+import { isNumberedChapterHeading } from './text.js';
 
 export interface OutlinePageEntry {
   title: string;
@@ -191,12 +192,15 @@ export function locateOutlineChapters(
 
 /* Replaces each located line with `Chapter N: <title>` (N counts from 1 in order), a blank
    line on each side. Same shape as rewriteTitledRuns in pdf.ts. The rest is untouched. A
-   prefix-matched line is body text, so the heading goes before it and the line is kept. */
+   prefix-matched line is body text, so the heading goes before it and the line is kept. An
+   exact line that is already a chapter label (`CHAPTER I`) stays as it is, so it is not
+   retitled `Chapter 1: CHAPTER I`. */
 export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]): string {
   let out = '';
   let last = 0;
   located.forEach((l, i) => {
-    out += text.slice(last, l.lineStart) + `\nChapter ${i + 1}: ${l.title}\n`;
+    if (!l.prefix && isNumberedChapterHeading(text.slice(l.lineStart, l.lineEnd).trim())) return;
+    out +=text.slice(last, l.lineStart) + `\nChapter ${i + 1}: ${l.title}\n`;
     if (l.prefix) {
       out += '\n';
       last = l.lineStart;

@@ -189,6 +189,17 @@ describe('rewriteLocatedHeadings (#6074)', () => {
     expect(out).toBe('Front\n\nChapter 1: The Tide\n\nIt came in.\n\n\nChapter 2: The Reef\n\nSharp.');
     expect(rewriteLocatedHeadings(text, [])).toBe(text);
   });
+
+  it('leaves a located line that is already a chapter label as it is', () => {
+    const pages = ['Copyright 2020. All rights reserved.', 'CHAPTER I\nIt began.', 'CHAPTER II\nIt went on.'];
+    const text = pages.map((p) => p + '\n\n').join('');
+    const starts = pages.reduce<number[]>((acc, _p, i) => (acc.push(i === 0 ? 0 : acc[i - 1] + pages[i - 1].length + 2), acc), []);
+    const { located } = locateOutlineChapters([e('CHAPTER I', 1), e('CHAPTER II', 2)], text, starts);
+    expect(located).toHaveLength(2);
+    const out = rewriteLocatedHeadings(text, located);
+    expect(out).toBe(text);
+    expect(out).not.toContain('Chapter 1: CHAPTER I');
+  });
 });
 
 const BODY = 11;
