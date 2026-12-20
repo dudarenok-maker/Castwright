@@ -69,6 +69,12 @@ _Full detail + acceptance:_ [#1230](https://github.com/dudarenok-maker/Castwrigh
 - _Benefit:_ _(no Benefit section found in #6074 — fix the issue body, see the parseability audit)_
 _Full detail + acceptance:_ [#6074](https://github.com/dudarenok-maker/Castwright/issues/6074).
 
+#### `srv-99` — PDF typography heading tier: calibrate and switch on ([#6088](https://github.com/dudarenok-maker/Castwright/issues/6088))
+
+- _What:_ Calibrate and switch on the PDF typography (font-size / bold) heading tier built in #6074 (`readTypographyLines`, `detectTypoHeadings` in `server/src/parsers/pdf-structure.ts`). #6074 ships the outline tier only; the typography tier is in the code, tested, but not wired into `parsePdf`.
+- _Benefit:_ _(no Benefit section found in #6088 — fix the issue body, see the parseability audit)_
+_Full detail + acceptance:_ [#6088](https://github.com/dudarenok-maker/Castwright/issues/6088).
+
 ## Could — nice to have, low-cost win
 
 #### `fs-17` — Read-along: sentence highlight synced to audio ([#464](https://github.com/dudarenok-maker/Castwright/issues/464))
