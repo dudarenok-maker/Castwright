@@ -248,8 +248,9 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      only when a restart at 1 follows it, or the run goes on beyond it and a restart comes
      later in the text: an opener with sections of its own, or one followed by more openers.
      (Numerals past the last restart only ever go on as the last chapter's sections; a restart behind
-     the first back-matter heading, the first of numbered notes, is not counted, or a last chapter's
-     sections would read on as chapters whenever notes follow.) A run may stop at any member.
+     the first back-matter heading after the first numeral 1 is not counted, or a last chapter's
+     sections would read on as chapters whenever notes follow. A back-matter-shaped line before
+     chapter 1, a note on sources or a contents line, is no such heading.) A run may stop at any member.
      Runs are weighed by the numerals they leave unexplained (those in their gaps, and in the
      next TAIL_WINDOW after their last member, that are neither a section nor a restart),
      fewest first: openers whose sections follow them explain every numeral, while a run
@@ -257,7 +258,8 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      longer run wins, then one that does not rest on a numeral that could be a section, then
      one that stands apart from its text, then the earlier. Candidates are read last to first, so a member's own
      best run is known when it is weighed. */
-  const firstBack = lines.findIndex((_, i) => backMatter.has(i) && !titleUnder.has(i));
+  const firstOne = candidates.find((c) => c.value === 1)?.index ?? lines.length;
+  const firstBack = lines.findIndex((_, i) => i > firstOne && backMatter.has(i) && !titleUnder.has(i));
   const lastRestart = candidates.map((c) => (firstBack < 0 || c.index < firstBack ? c.value : 0)).lastIndexOf(1);
   const cost = new Array<number>(candidates.length).fill(0);
   const runLength = new Array<number>(candidates.length).fill(1);
@@ -425,10 +427,17 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
        median gap under MIN_MEDIAN_GAP): numbered points with a notes-shaped line in one of them stay
        unrewritten, however long the points before the line are. */
     /* Short notes grouped per chapter pull the uncut run's median gap under the bar: when a restart at 1
-       lies between the heading and the run's next member, what lies past the heading is a later numbered
-       run (notes), not chapters, and the chapters before it are tested on their own. */
-    const throughRestart =
-      cut < whole.length && candidates.some((c) => c.value === 1 && c.index > cutLine && c.index < whole[cut].index);
+       lies between the heading and the run's next member, and the numerals from it count 1, 2 ... up to
+       that member (which carries on the count), what lies past the heading is a later numbered run
+       (notes), not chapters, and the chapters before it are tested on their own. A short numbered list
+       that ends before the member is not that restart. */
+    let throughRestart = false;
+    if (cut < whole.length) {
+      const between = candidates.filter((c) => c.index > cutLine && c.index < whole[cut].index);
+      const from = between.map((c) => c.value).lastIndexOf(1);
+      throughRestart =
+        from >= 0 && between.slice(from).every((c, q) => c.value === q + 1) && between.length - from === whole[cut].value - 1;
+    }
     if (cut < whole.length && (isRefusedAsUniform(whole) || (!throughRestart && isTooTight(gapsOf(whole))))) continue;
     const chain = whole.slice(0, cut);
     const start = chain[0].offset;

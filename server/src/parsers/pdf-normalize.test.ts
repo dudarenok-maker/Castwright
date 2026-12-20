@@ -1117,4 +1117,66 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       expectRuns(normalizePdfText(`${chapters}\n\nNotes\n\n${notes}`), [4]);
     });
   });
+
+  /* PR #6061 review pass 12, finding 1: a heading-shaped line inside one of a book's numbered points,
+     followed by a short numbered list that ends before the next point, lifted the whole-run tight
+     refusal (any 1 after the heading did), and the points read as 5 to 8 chapters (truth 1, v4 1). A
+     restart lifts it only when the numerals from it count on up to the run's next member. */
+  describe('with numbered points, a heading-shaped line and a short numbered list under it (pass 12)', () => {
+    /* point lengths in sentences, the point holding the line (1-based) and the items of the list under it */
+    const CASES: [number[], number, number][] = [
+      [[58, 46, 41, 35, 40, 47, 34, 41, 54, 34, 40, 40, 31], 4, 3],
+      [[51, 31, 56, 39, 50, 42, 42, 31, 60], 7, 2],
+    ];
+    const list = (count: number) => Array.from({ length: count }, (_, q) => `${q + 1}\n${para(`Item${q}`, 2)}`).join('\n\n');
+    const points = (lens: number[], at: number, tail: string) =>
+      lens.map((n, k) => `${k + 1}\n${para(`Point${k}`, n)}${k + 1 === at && tail ? `\n\n${tail}` : ''}`).join('\n\n');
+
+    it.each(CASES)('leaves the points alone with no heading-shaped line (%j)', (lens, at, items) => {
+      const text = `${para('Preface', 20)}\n\n${points(lens, at, list(items))}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    it.each(CASES)('leaves the points alone when "Notes" and a list stand inside case %#', (lens, at, items) => {
+      const text = `${para('Preface', 20)}\n\n${points(lens, at, `Notes\n\n${list(items)}`)}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+
+    /* the same line followed by numbered notes at the end of the book, as many as the point after the line
+       is numbered less one: a 1 past the next point is not a restart between the heading and that point */
+    it.each(CASES)('leaves the points alone when numbered notes close the book (case %#)', (lens, at) => {
+      const text = `${para('Preface', 20)}\n\n${points(lens, at, 'Notes')}\n\n${list(at)}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+  });
+
+  /* PR #6061 review pass 12, 3 (V1'): a back-matter-shaped line before chapter 1 (a note on sources, a
+     contents line) is no first back-matter heading: it must not turn the later-restart rule off. */
+  describe('with a back-matter-shaped line before the first chapter (pass 12)', () => {
+    const secs = (n: number) => sections(3, () => 14, `s${n}`);
+    const chapters = [chapter(1, 70), chapter(2, 85), chapter(3, 100, secs(3)), chapter(4, 90), chapter(5, 80, secs(5))].join('\n\n');
+
+    it('reads the 5 chapters with no front line', () => {
+      expectRuns(normalizePdfText(chapters), [5]);
+    });
+
+    it.each(['A note on sources', 'Notes 245', "Translator's Notes", 'Glossary'])(
+      'reads the 5 chapters when "%s" stands before chapter 1',
+      (line) => {
+        expectRuns(normalizePdfText(`${line}\n\n${para('Front', 12)}\n\n${chapters}`), [5]);
+      },
+    );
+  });
+
+  /* PR #6061 review pass 12, minor 1: a chapter titled "Field Notes" is a title, not the first back-matter
+     heading, or the restarts of later chapters' sections stop counting. */
+  describe('with a chapter titled like back matter, then sectioned chapters (pass 12)', () => {
+    const secs = (n: number) => sections(3, () => 14, `s${n}`);
+    it.each([1, 2])('reads the 5 chapters when chapter %i is titled "Field Notes"', (at) => {
+      const title = (n: number, intro: number, secs = '') =>
+        n === at ? `${n}\nField Notes\n${para('Intro', intro)}${secs ? `\n\n${secs}` : ''}` : chapter(n, intro, secs);
+      const text = [title(1, 70), title(2, 85), title(3, 100, secs(3)), title(4, 90), title(5, 80, secs(5))].join('\n\n');
+      expect(chapterLines(normalizePdfText(text))).toEqual([1, 2, 3, 4, 5].map((n) => `Chapter ${n}`));
+    });
+  });
 });
