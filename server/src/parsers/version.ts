@@ -56,9 +56,17 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         (an ascending run of at least three) has each rewritten to `Chapter N`
         before chapter detection (`normalizePdfText` in pdf.ts), so the book no
         longer collapses to one or two chapters. Only PDF output changes at 5;
-        books pinned to 1-4 keep their text. */
+        books pinned to 1-4 keep their text.
+   - 6: #6074: a PDF with a trusted bookmark outline is split at its outline:
+        the chapters are the outline's own (Part entries replaced by their
+        children), each located in the text, and each heading line is rewritten
+        to `Chapter N: <title>` before chapter detection. Used only when at
+        least `OUTLINE_TRUST_RATIO` of the chapter entries are located, and the
+        bare-numeral rewrite of 5 is then skipped; otherwise the version-5
+        path runs unchanged. Only PDF output changes at 6; books pinned to 1-5
+        keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 5;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 6;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { PDFParse } from 'pdf-parse';
-import { parsePdf as parsePdfAt, extractOutlineTitles } from './pdf.js';
+import { parsePdf as parsePdfAt, extractOutlineTitles, normalizePdfText } from './pdf.js';
+import { parseText } from './text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 
 /* parsePdf takes the book's extractor version (#5564); these cases run at the current one. */
@@ -85,22 +86,69 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
 
 /* #6074: generated outline / typography fixtures (docs/testing/6074-make-structure-fixtures.mjs).
    Each is a shape numbers alone cannot tell apart; the extractor at version 5 gets it wrong.
-   `it.fails` records the gap: the parser change in the later tasks flips these to plain `it`. */
+   The outline fixtures pass at version 6 (the outline tier); the typography ones are still
+   `it.fails`, recording the gap the later tasks close. */
 describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
-  const cases: Array<[string, number]> = [
-    ['structure-outline-notes.pdf', 5],
+  const run = async (file: string, extractorVersion = MANUSCRIPT_EXTRACTOR_VERSION) =>
+    parsePdfAt(readFileSync(join(here, '__fixtures__', file)), { fileName: file, extractorVersion });
+  const outlineCases: Array<[string, number]> = [
+    /* The fixture has four chapters and a "Notes" section of seven one-line notes. "Notes" is a
+       front-matter title (decision 2 of #6074: the existing filter applies), so the outline names
+       four chapters and the notes stay at the end of the last. Task 2 counted Notes as a fifth. */
+    ['structure-outline-notes.pdf', 4],
     ['structure-outline-sections.pdf', 4],
     ['structure-outline-parts.pdf', 6],
-    ['structure-typo-notes.pdf', 5],
-    ['structure-typo-sections.pdf', 4],
   ];
-  for (const [file, count] of cases) {
-    // #6074
-    it.fails(`${file} yields ${count} chapters, each with a real body`, async () => {
-      const pdf = readFileSync(join(here, '__fixtures__', file));
-      const out = await parsePdfAt(pdf, { fileName: file, extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+  for (const [file, count] of outlineCases) {
+    it(`${file} yields ${count} chapters, each with a real body`, async () => {
+      const out = await run(file);
       expect(out.chapters).toHaveLength(count);
       for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
     });
   }
+  const typoCases: Array<[string, number]> = [
+    ['structure-typo-notes.pdf', 5],
+    ['structure-typo-sections.pdf', 4],
+  ];
+  for (const [file, count] of typoCases) {
+    // #6074
+    it.fails(`${file} yields ${count} chapters, each with a real body`, async () => {
+      const out = await run(file);
+      expect(out.chapters).toHaveLength(count);
+      for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(500);
+    });
+  }
+
+  it('a book pinned to version 5 is byte-identical to the pre-outline pipeline', async () => {
+    const file = 'structure-outline-parts.pdf';
+    const pdf = readFileSync(join(here, '__fixtures__', file));
+    /* the version 5 pipeline written out: pdf-parse text, bare-numeral rewrite, parseText */
+    const parser = new PDFParse({ data: new Uint8Array(pdf) });
+    let raw: string;
+    const starts: number[] = [];
+    try {
+      const r = await parser.getText({ pageJoiner: '' });
+      raw = r.text;
+      let at = 0;
+      for (const p of r.pages) {
+        starts.push(at);
+        at += p.text.length + 2;
+      }
+    } finally {
+      await parser.destroy();
+    }
+    const expected = parseText(normalizePdfText(raw, starts), { fileName: file, format: 'plaintext', extractorVersion: 5 });
+    const v5 = await run(file, 5);
+    expect(v5.chapters.map((c) => c.body)).toEqual(expected.chapters.map((c) => c.body));
+    expect(v5.chapters.map((c) => c.title.replace(/^Chapter \d+: /, ''))).toHaveLength(expected.chapters.length);
+    /* and the outline tier does change this book at 6 */
+    expect((await run(file, 6)).chapters).toHaveLength(6);
+  });
+
+  it('an outline whose titles cannot be located falls back to the version 5 result', async () => {
+    const file = 'outline-sample.pdf'; // outline titles are not headings in its text
+    const v5 = await run(file, 5);
+    const v6 = await run(file, 6);
+    expect(v6.chapters.map((c) => c.body)).toEqual(v5.chapters.map((c) => c.body));
+  });
 });
