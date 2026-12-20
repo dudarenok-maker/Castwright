@@ -14,7 +14,7 @@ owner: null
 ## Benefit / Rationale
 
 - **User:** a PDF book splits into the chapters its author made. Today the numeral heuristic reads some books as one chapter, or reads numbered sections and notes as chapters, so a listener gets one long chapter or a wrong count.
-- **Technical:** chapter boundaries come from structure the PDF already carries (the outline, then heading typography) before the numeral heuristic is tried.
+- **Technical:** chapter boundaries come from structure the PDF already carries (the outline; heading typography was built and held back for #6088) before the numeral heuristic is tried.
 - **Architectural:** the whole feature is gated on a new `MANUSCRIPT_EXTRACTOR_VERSION`, so a book pinned to an older version re-reads byte-identically.
 
 ## The problem
@@ -24,9 +24,9 @@ PR #6061 (#6046) added `normalizePdfText` in `server/src/parsers/pdf.ts` and set
 - a last chapter whose numbered sections outnumber the book's chapters, followed by numbered notes with no back-matter heading (limit 4);
 - numbered points that hold numbered lists, with a heading-shaped line above one of the lists (limit 5);
 - a numbered point that holds a list of exactly as many items as the point's own number (limit 6);
-- titled `N. Title` headings (#6063, folded in; PR #6069 closed unmerged by owner ruling 2026-12-20).
+- titled `N. Title` headings (#6063; PR #6069 closed unmerged by owner ruling 2026-12-20; moved to #6088).
 
-The outline and heading typography are the planned fix.
+The outline is the fix that shipped; heading typography and titled headings are held for #6088.
 
 ## Decisions (owner, 2026-12-19)
 
