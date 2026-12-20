@@ -51,9 +51,14 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         too: a chapter whose leading heading its new title does not contain keeps
         that heading in its body (v3 titled it with the heading and stripped it);
         a heading its new title contains is stripped at both versions. Books
-        pinned to 1-3 keep their titles and bodies. AZW3 (KF8) is unchanged. */
+        pinned to 1-3 keep their titles and bodies. AZW3 (KF8) is unchanged.
+   - 5: #6046: a PDF whose chapter openers are bare numerals on their own line
+        (an ascending run of at least three) has each rewritten to `Chapter N`
+        before chapter detection (`normalizePdfText` in pdf.ts), so the book no
+        longer collapses to one or two chapters. Only PDF output changes at 5;
+        books pinned to 1-4 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 4;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 5;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
