@@ -255,7 +255,7 @@ comment of `pdf.ts`; in short:
     and never below the unrewritten import's.
   - **A last chapter whose own numbered sections outnumber the book's chapters, then numbered notes
     with no back-matter heading before them (can be worse than the unrewritten import; measured in fix
-    round 10, not fixed, owner decision owed).** The notes restart at 1, so the sections n + 1 to k read
+    round 10, not fixed; accepted by the owner on 2026-12-20, #6074 is the planned fix).** The notes restart at 1, so the sections n + 1 to k read
     as further openers of the chapter run (a numeral that could be the next section is a member when a
     restart at 1 follows it). Seeded (3 to 6 chapters of 60 to 300 sentences, the last holding n + 1 to
     12 sections of 30 to 100 sentences, then 3 to 20 notes, 200 books): 105 worse than v4, 0 exact, and
