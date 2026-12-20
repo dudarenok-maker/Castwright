@@ -63,9 +63,30 @@ async function convert(doc: PdfDocLike, nodes: unknown): Promise<OutlinePageEntr
 export async function readOutlineWithPages(data: Uint8Array): Promise<OutlinePageEntry[] | null> {
   const doc = await getDocument({ data: new Uint8Array(data), verbosity: 0 }).promise;
   try {
-    const outline = await doc.getOutline();
-    if (!Array.isArray(outline) || outline.length === 0) return null;
-    return await convert(doc, outline);
+    return await outlineOf(doc);
+  } finally {
+    await doc.destroy();
+  }
+}
+
+async function outlineOf(doc: PdfDocLike & { getOutline(): Promise<unknown> }): Promise<OutlinePageEntry[] | null> {
+  const outline = await doc.getOutline();
+  if (!Array.isArray(outline) || outline.length === 0) return null;
+  return await convert(doc, outline);
+}
+
+/* Reads the outline and the typography of one PDF from ONE loaded document (parsePdf's
+   version-6 path). Typography is read only when `needTypography(outline)` says the outline
+   did not settle the chapters, since reading every page's fonts is the costly part. */
+export async function readPdfStructure(
+  data: Uint8Array,
+  needTypography: (outline: OutlinePageEntry[] | null) => boolean,
+): Promise<{ outline: OutlinePageEntry[] | null; typography: TypoLine[][] | null }> {
+  const doc = await getDocument({ data: new Uint8Array(data), verbosity: 0 }).promise;
+  try {
+    const outline = await outlineOf(doc).catch(() => null);
+    const typography = needTypography(outline) ? await typographyOf(doc) : null;
+    return { outline, typography };
   } finally {
     await doc.destroy();
   }
@@ -227,6 +248,14 @@ function finishLine(p: PendingLine): TypoLine | null {
 export async function readTypographyLines(data: Uint8Array): Promise<TypoLine[][]> {
   const doc = await getDocument({ data: new Uint8Array(data), verbosity: 0 }).promise;
   try {
+    return await typographyOf(doc);
+  } finally {
+    await doc.destroy();
+  }
+}
+
+async function typographyOf(doc: Awaited<ReturnType<typeof getDocument>['promise']>): Promise<TypoLine[][]> {
+  {
     const pages: TypoLine[][] = [];
     const boldByFont = new Map<string, boolean>();
     for (let p = 1; p <= doc.numPages; p++) {
@@ -273,8 +302,6 @@ export async function readTypographyLines(data: Uint8Array): Promise<TypoLine[][
       pages.push(lines);
     }
     return pages;
-  } finally {
-    await doc.destroy();
   }
 }
 
