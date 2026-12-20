@@ -125,6 +125,9 @@ export interface LocatedChapter {
   lineStart: number;
   lineEnd: number;
   title: string;
+  /* True when the line only starts with the title (it is body text that opens with the
+     title's words), so the rewrite must keep the line and insert the heading before it. */
+  prefix?: boolean;
 }
 
 const fold = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -160,31 +163,41 @@ export function locateOutlineChapters(
     if (firstPage >= pageStarts.length) return;
     const from = Math.max(pageStarts[firstPage], cursor);
     const to = lastPage + 1 < pageStarts.length ? pageStarts[lastPage + 1] : text.length;
-    let pos = from;
-    while (pos < to) {
-      let end = text.indexOf('\n', pos);
-      if (end === -1 || end > to) end = Math.min(to, text.length);
-      const folded = fold(text.slice(pos, end));
-      if (folded && (folded === want || (want.length >= 4 && folded.startsWith(want)))) {
-        located.push({ index, lineStart: pos, lineEnd: end, title: chapter.title });
-        cursor = end + 1;
-        cursorPage = pageOf(pos);
-        return;
+    /* An exact line wins anywhere in the window; a prefix match is only the fallback. */
+    for (const prefix of [false, true]) {
+      if (prefix && want.length < 4) break;
+      let pos = from;
+      while (pos < to) {
+        let end = text.indexOf('\n', pos);
+        if (end === -1 || end > to) end = Math.min(to, text.length);
+        const folded = fold(text.slice(pos, end));
+        if (folded && (prefix ? folded.startsWith(want) : folded === want)) {
+          located.push({ index, lineStart: pos, lineEnd: end, title: chapter.title, ...(prefix ? { prefix: true } : {}) });
+          cursor = end + 1;
+          cursorPage = pageOf(pos);
+          return;
+        }
+        pos = end + 1;
       }
-      pos = end + 1;
     }
   });
   return { located, ratio: chapters.length === 0 ? 0 : located.length / chapters.length };
 }
 
 /* Replaces each located line with `Chapter N: <title>` (N counts from 1 in order), a blank
-   line on each side. Same shape as rewriteTitledRuns in pdf.ts. The rest is untouched. */
+   line on each side. Same shape as rewriteTitledRuns in pdf.ts. The rest is untouched. A
+   prefix-matched line is body text, so the heading goes before it and the line is kept. */
 export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]): string {
   let out = '';
   let last = 0;
   located.forEach((l, i) => {
     out += text.slice(last, l.lineStart) + `\nChapter ${i + 1}: ${l.title}\n`;
-    last = l.lineEnd;
+    if (l.prefix) {
+      out += '\n';
+      last = l.lineStart;
+    } else {
+      last = l.lineEnd;
+    }
   });
   return out + text.slice(last);
 }

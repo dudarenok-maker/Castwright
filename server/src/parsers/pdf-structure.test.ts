@@ -124,6 +124,39 @@ describe('locateOutlineChapters (#6074)', () => {
   });
 });
 
+describe('locate then rewrite keeps body text (#6074 review)', () => {
+  const pageStartsOf = (pages: string[]): number[] => {
+    const starts: number[] = [];
+    pages.reduce((acc, p) => (starts.push(acc), acc + p.length + 2), 0);
+    return starts;
+  };
+
+  it('prefers the exact heading over an earlier body line that starts with the title', () => {
+    const pages = [
+      'The Road\nShe walked.',
+      'the letter was still on the table when she came back, unread.\nShe left.\n\nThe Letter\nDear Anna.',
+      'Home\nShe slept.',
+    ];
+    const text = pages.map((p) => p + '\n\n').join('');
+    const { located, ratio } = locateOutlineChapters([e('The Road', 0), e('The Letter', 1), e('Home', 2)], text, pageStartsOf(pages));
+    expect(ratio).toBe(1);
+    expect(text.slice(located[1].lineStart, located[1].lineEnd)).toBe('The Letter');
+    const out = rewriteLocatedHeadings(text, located);
+    expect(out).toContain('the letter was still on the table when she came back, unread.');
+    expect(out).toContain('Chapter 2: The Letter');
+  });
+
+  it('keeps the body line when only a prefix match exists', () => {
+    const pages = ['Rain came early that year, and the river rose.\nIt flooded.'];
+    const text = pages[0] + '\n\n';
+    const { located } = locateOutlineChapters([e('Rain', 0)], text, pageStartsOf(pages));
+    expect(located).toHaveLength(1);
+    const out = rewriteLocatedHeadings(text, located);
+    expect(out).toContain('Chapter 1: Rain');
+    expect(out).toContain('Rain came early that year, and the river rose.');
+  });
+});
+
 describe('rewriteLocatedHeadings (#6074)', () => {
   it('rewrites located lines and leaves the rest byte-identical', () => {
     const text = 'Front\nThe Tide\nIt came in.\n\nThe Reef\nSharp.';
