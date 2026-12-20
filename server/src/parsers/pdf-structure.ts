@@ -152,6 +152,37 @@ export function locateOutlineChapters(
     for (let i = 0; i < pageStarts.length; i++) if (pageStarts[i] <= offset) p = i;
     return p;
   };
+  /* An exact line whose neighbouring line is the previous or next outline title is a row of
+     a contents list (a heading is never directly followed by the next heading). A
+     continuous-flow PDF puts that list on a destination page, so it is skipped. */
+  const nonBlankNeighbour = (from: number, dir: 1 | -1): string => {
+    let pos = from;
+    while (dir === 1 ? pos < text.length : pos > 0) {
+      let s: number;
+      let e: number;
+      if (dir === 1) {
+        s = pos;
+        e = text.indexOf('\n', s);
+        if (e === -1) e = text.length;
+        pos = e + 1;
+      } else {
+        e = pos;
+        s = text.lastIndexOf('\n', e - 1) + 1;
+        pos = s - 1;
+      }
+      const f = fold(text.slice(s, e));
+      if (f) return f;
+    }
+    return '';
+  };
+  const isContentsRow = (index: number, lineStart: number, lineEnd: number): boolean => {
+    const prev = index > 0 ? fold(chapters[index - 1].title) : '';
+    const next = index + 1 < chapters.length ? fold(chapters[index + 1].title) : '';
+    return (
+      (!!next && nonBlankNeighbour(lineEnd + 1, 1) === next) ||
+      (!!prev && lineStart > 0 && nonBlankNeighbour(lineStart - 1, -1) === prev)
+    );
+  };
   chapters.forEach((chapter, index) => {
     const want = fold(chapter.title);
     if (!want) return;
@@ -176,7 +207,7 @@ export function locateOutlineChapters(
         let end = text.indexOf('\n', pos);
         if (end === -1 || end > to) end = Math.min(to, text.length);
         const folded = fold(text.slice(pos, end));
-        if (folded && (prefix ? folded.startsWith(want) : folded === want)) {
+        if (folded && (prefix ? folded.startsWith(want) : folded === want) && !isContentsRow(index, pos, end)) {
           located.push({ index, lineStart: pos, lineEnd: end, title: chapter.title, ...(prefix ? { prefix: true } : {}) });
           cursor = end + 1;
           cursorPage = pageOf(pos);

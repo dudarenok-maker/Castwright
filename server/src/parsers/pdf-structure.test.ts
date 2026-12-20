@@ -146,6 +146,61 @@ describe('locateOutlineChapters (#6074)', () => {
       expect(located.every((l) => l.lineStart >= tocStarts[2])).toBe(true);
     });
   });
+
+  describe('a contents list that shares a page with the stories (#6074 review)', () => {
+    const startsOf = (pages: string[]): number[] => {
+      const starts: number[] = [];
+      pages.reduce((acc, p) => (starts.push(acc), acc + p.length + 2), 0);
+      return starts;
+    };
+    const bodyAfter = (text: string, l: { lineEnd: number }): string => text.slice(l.lineEnd + 1).trimStart();
+
+    it('skips the contents lines on a destination page and locates each story heading', () => {
+      const pages = [
+        'Contents\nThe Road\nThe Letter\nHome\nThe End Of It\n\nThe Road\nAnna walked to town in the rain.\nShe met no one.\n\nThe Letter\nDear Anna, it said.\nShe folded it away.',
+        'Home\nShe slept.',
+        'The End Of It\nIt ended.',
+      ];
+      const text = pages.map((p) => p + '\n\n').join('');
+      const { located, ratio } = locateOutlineChapters(
+        [e('The Road', 0), e('The Letter', 0), e('Home', 1), e('The End Of It', 2)],
+        text,
+        startsOf(pages),
+      );
+      expect(ratio).toBe(1);
+      expect(located.map((l) => l.title)).toEqual(['The Road', 'The Letter', 'Home', 'The End Of It']);
+      expect(bodyAfter(text, located[0])).toMatch(/^Anna walked to town/);
+      expect(bodyAfter(text, located[1])).toMatch(/^Dear Anna/);
+      expect(bodyAfter(text, located[2])).toMatch(/^She slept/);
+    });
+
+    it('does not let null entries after a map page match the contents lines', () => {
+      const pages = [
+        'Map of the Realm\nContents\nThe Road\nThe Letter\nHome',
+        'The Road\nAnna walked.',
+        'The Letter\nDear Anna.',
+        'Home\nShe slept.',
+      ];
+      const text = pages.map((p) => p + '\n\n').join('');
+      const { located, ratio } = locateOutlineChapters(
+        [e('Map of the Realm', 0), e('The Road', null), e('The Letter', null), e('Home', null)],
+        text,
+        startsOf(pages),
+      );
+      expect(ratio).toBe(1);
+      expect(bodyAfter(text, located[1])).toMatch(/^Anna walked/);
+      expect(bodyAfter(text, located[2])).toMatch(/^Dear Anna/);
+      expect(bodyAfter(text, located[3])).toMatch(/^She slept/);
+    });
+
+    it('locates nothing when the titles occur only in the contents list', () => {
+      const pages = ['Contents\nThe Road\nThe Letter\nHome\n\nOnce upon a time.'];
+      const text = pages[0] + '\n\n';
+      const { located, ratio } = locateOutlineChapters([e('The Road', 0), e('The Letter', 0), e('Home', 0)], text, [0]);
+      expect(located).toEqual([]);
+      expect(ratio).toBeLessThan(OUTLINE_TRUST_RATIO);
+    });
+  });
 });
 
 describe('locate then rewrite keeps body text (#6074 review)', () => {
