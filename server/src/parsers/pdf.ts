@@ -101,8 +101,8 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
      title), no run that opens
      past the start of a run that a heading cut is the book's first, and a run refused as
      near-constant spacing stays refused when a heading cuts it, and so does one refused as too tight, unless
-     a restart at 1 lies between the heading and the run's next member (short notes grouped behind the
-     heading made the uncut run tight, not the chapters). A heading-shaped line in a
+     the numerals between the heading and the run's next member count 1, 2 ... from the last 1 there up to that
+     member (short notes grouped behind the heading made the uncut run tight, not the chapters). A heading-shaped line in a
      chapter's body in chapter 1 or 2 leaves the book unread; in a later chapter the chapters
      before it are rewritten and the rest stay bare. Back matter that is the book's only numbered
      run, or word-titled chapters with numbered sections, are not told apart from chapters (see
@@ -250,7 +250,8 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      (Numerals past the last restart only ever go on as the last chapter's sections; a restart behind
      the first back-matter heading after the first numeral 1 is not counted, or a last chapter's
      sections would read on as chapters whenever notes follow. A back-matter-shaped line before
-     chapter 1, a note on sources or a contents line, is no such heading.) A run may stop at any member.
+     chapter 1, a note on sources or a contents line, is no such heading, unless the next
+     non-blank line under it is a numeral 1: that is a heading in front of numbered notes.) A run may stop at any member.
      Runs are weighed by the numerals they leave unexplained (those in their gaps, and in the
      next TAIL_WINDOW after their last member, that are neither a section nor a restart),
      fewest first: openers whose sections follow them explain every numeral, while a run
@@ -259,7 +260,12 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
      one that stands apart from its text, then the earlier. Candidates are read last to first, so a member's own
      best run is known when it is weighed. */
   const firstOne = candidates.find((c) => c.value === 1)?.index ?? lines.length;
-  const firstBack = lines.findIndex((_, i) => i > firstOne && backMatter.has(i) && !titleUnder.has(i));
+  const headsOne = (i: number): boolean => {
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j++;
+    return candidates.some((c) => c.index === j && c.value === 1);
+  };
+  const firstBack = lines.findIndex((_, i) => (i > firstOne || headsOne(i)) && backMatter.has(i) && !titleUnder.has(i));
   const lastRestart = candidates.map((c) => (firstBack < 0 || c.index < firstBack ? c.value : 0)).lastIndexOf(1);
   const cost = new Array<number>(candidates.length).fill(0);
   const runLength = new Array<number>(candidates.length).fill(1);

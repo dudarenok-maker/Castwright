@@ -1110,6 +1110,14 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
       expectRuns(normalizePdfText(`${three}\n\nNotes\n\n${notes}`), [3]);
     });
 
+    /* pass 13, 2: the last 1 between the heading and the run's next member is the one the count starts
+       from (the groups 1-2 and 1-4 before the right one count 1, 2, 1, 2, 3, 4: a first 1 would not do) */
+    it('reads 3 chapters when the notes come in groups of 2, 4, 5, 6, 7, 8, 9 and 10', () => {
+      const three = [1, 2, 3].map((n) => chapter(n, 70 + 15 * n)).join('\n\n');
+      const notes = [2, 4, 5, 6, 7, 8, 9, 10].map((m, g) => group(m, `R${g}x`)).join('\n\n');
+      expectRuns(normalizePdfText(`${three}\n\nNotes\n\n${notes}`), [3]);
+    });
+
     it('reads the 4 chapters when each group sits under its chapter title', () => {
       const notes = ['The Long Road', 'The Harbour', 'Winter Wells', 'Iron Gate']
         .map((t, g) => `${t}\n\n${group(g === 0 ? 9 : 4, `T${g}x`)}`)
@@ -1177,6 +1185,65 @@ describe('normalizePdfText with strays and several runs (#6046)', () => {
         n === at ? `${n}\nField Notes\n${para('Intro', intro)}${secs ? `\n\n${secs}` : ''}` : chapter(n, intro, secs);
       const text = [title(1, 70), title(2, 85), title(3, 100, secs(3)), title(4, 90), title(5, 80, secs(5))].join('\n\n');
       expect(chapterLines(normalizePdfText(text))).toEqual([1, 2, 3, 4, 5].map((n) => `Chapter ${n}`));
+    });
+  });
+  /* PR #6061 review pass 13, 1 (V1''): a back-matter heading before chapter 1's numeral counts as the
+     first one when the next non-blank line under it is a numeral 1 (a heading in front of numbered
+     notes), so a book of word-titled chapters followed by `Notes` and notes numbered from 1 in each
+     chapter's group is no longer read as chapters (9cbb008e rewrote part of the groups). */
+  describe('with word-titled chapters and notes numbered per chapter behind a heading (pass 13)', () => {
+    const TITLES = ['The Long Road', 'The Harbour', 'Winter Wells'];
+    const numbered = (count: number, tag: string) =>
+      Array.from({ length: count }, (_, q) => `${q + 1}\n${para(`${tag}${q}`, 20 + ((q * 37) % 130))}`).join('\n\n');
+    const chapters = [157, 157, 167].map((n, i) => `${TITLES[i]}\n${para(`W${i}`, n)}`).join('\n\n');
+    const notes = [3, 8, 12].map((m, g) => numbered(m, `G${g}x`)).join('\n\n');
+
+    it('leaves the text alone when each chapter has a group of notes behind "Notes"', () => {
+      const text = `${chapters}\n\nNotes\n\n${notes}`;
+      expect(normalizePdfText(text)).toBe(text);
+    });
+  });
+
+  /* PR #6061 review pass 13, known limits 5 and 6 (accepted by the owner 2026-12-20; the redesign is
+     #6074). These pin what the reader does TODAY, a wrong reading of numbered points (truth: one
+     chapter, v4 reads 1). They are no wish for the behaviour: when #6074 lands they flip to leaving the
+     text alone. */
+  describe('with numbered points that hold numbered lists (known limits 5 and 6, #6074)', () => {
+    const list = (count: number, tag: string) =>
+      Array.from({ length: count }, (_, q) => `${q + 1}\n${para(`${tag}${q}`, 2)}`).join('\n\n');
+
+    /* limit 6: point 3 holds a list of exactly 3 items, so point 4 reads as the list's fourth item; no
+       heading is needed. With a list of 4 items the same book is left alone. */
+    const lens6 = [43, 55, 46, 45, 32, 39, 54, 50];
+    const book6 = (items: number) =>
+      `${para('Preface', 20)}\n\n${lens6.map((n, k) => `${k + 1}\n${para(`Point${k}`, n)}${k === 2 ? `\n\n${list(items, 'It')}` : ''}`).join('\n\n')}`;
+
+    it('(limit 6) leaves the points alone when the list under point 3 has 4 items', () => {
+      expect(normalizePdfText(book6(4))).toBe(book6(4));
+    });
+
+    it('(limit 6) reads points as chapters when the list under point 3 has exactly 3 items', () => {
+      expect(chapterLines(normalizePdfText(book6(3))).length).toBeGreaterThan(1);
+    });
+
+    /* limit 5: other points hold lists too, so the restarts after the line stop counting (round 10's
+       freeze at the first heading-shaped line), and the points before it read as chapters. */
+    const lens5 = [39, 42, 53, 38, 50, 33, 44, 45];
+    const lists5 = [3, 6, 0, 3, 4, 6, 0, 4];
+    const book5 = (line: boolean) =>
+      `${para('Preface', 20)}\n\n${lens5
+        .map(
+          (n, k) =>
+            `${k + 1}\n${para(`Point${k}`, n)}${lists5[k] ? `\n\n${k === 3 && line ? 'Notes on serving\n\n' : ''}${list(lists5[k], `L${k}x`)}` : ''}`,
+        )
+        .join('\n\n')}`;
+
+    it('(limit 5) leaves the points alone with no heading-shaped line', () => {
+      expect(normalizePdfText(book5(false))).toBe(book5(false));
+    });
+
+    it('(limit 5) reads points as chapters when a heading-shaped line stands above a list in point 4', () => {
+      expect(chapterLines(normalizePdfText(book5(true))).length).toBeGreaterThan(1);
     });
   });
 });
