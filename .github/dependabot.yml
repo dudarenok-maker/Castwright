@@ -87,8 +87,32 @@ updates:
     # 7.x, reddens the four guard tests that walk the classic Compiler API
     # directly (#3277), and blocks the rest of the group's bumps behind it
     # every week. Remove once #3277 closes.
+    #
+    # pdfjs-dist major is held too (#6100): pdf-parse 2.4.5 pins pdfjs-dist 5.4.296
+    # exactly, so a 6.x bump yields two pdfjs copies (the single-copy guard, #6074,
+    # goes red), and forcing one copy breaks pdf-parse, whose PDFParse.destroy() calls
+    # doc.destroy() -- removed in pdfjs 6. Lift once pdf-parse supports pdfjs 6;
+    # then server/src/parsers/pdf-structure.ts also needs loadingTask.destroy() in
+    # place of doc.destroy() and fontExtraProperties: true on getDocument (font
+    # names), as found on #6100.
+    #
+    # pdfjs-dist is held entirely (no update-types): pdf-parse pins the EXACT
+    # version, so any 5.x minor/patch bump splits the copies just as a major
+    # does. Advisories stay covered by audit:server.
+    #
+    # sax is held to the 1.x line (#6100): mobi-library-patch.ts judges TOC chunks
+    # with the SAME strict parser @lingo-reader/shared (sax ^1.4.1) uses, so the
+    # server's direct sax must share one copy with it. sax 2 strict rejects
+    # duplicate attributes / a non-leading XML declaration / a nameless PI that
+    # 1.x accepts; only the duplicate attribute loses TOC titles (mobi-library-patch.ts
+    # repairs the other two). Minors inside 1.x stay open: the
+    # ranges dedupe to one copy (sax-single-copy.test.ts guards it). Lift once
+    # @lingo-reader/shared moves to sax 2.
     ignore:
       - dependency-name: 'typescript' # #3277 — TS7 drops the classic Compiler API our guard tests use
+      - dependency-name: 'pdfjs-dist' # #6100 — pdf-parse 2.4.5 pins pdfjs-dist 5.4.296 exactly; any bump splits the copies
+      - dependency-name: 'sax' # #6100 — held to the 1.x line @lingo-reader/shared uses; the patch's oracle must be that same parser
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: 'github-actions'
     directories:
