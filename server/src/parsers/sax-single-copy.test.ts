@@ -2,7 +2,8 @@
 // TOC chunks with the SAME strict parser @lingo-reader/shared (the MOBI library) uses;
 // if the server's direct sax drifts to another major, the patch's oracle diverges from
 // the library's (sax 2 strict rejects duplicate attributes, a non-leading XML
-// declaration and a nameless PI that 1.x accepts) and TOC titles are lost (#6100).
+// declaration and a nameless PI that 1.x accepts; only a duplicate attribute loses
+// TOC titles, the other two are repaired by mobi-library-patch.ts) (#6100).
 
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';

@@ -104,7 +104,8 @@ updates:
     # with the SAME strict parser @lingo-reader/shared (sax ^1.4.1) uses, so the
     # server's direct sax must share one copy with it. sax 2 strict rejects
     # duplicate attributes / a non-leading XML declaration / a nameless PI that
-    # 1.x accepts, which loses TOC titles. Minors inside 1.x stay open: the
+    # 1.x accepts; only the duplicate attribute loses TOC titles (mobi-library-patch.ts
+    # repairs the other two). Minors inside 1.x stay open: the
     # ranges dedupe to one copy (sax-single-copy.test.ts guards it). Lift once
     # @lingo-reader/shared moves to sax 2.
     ignore:
