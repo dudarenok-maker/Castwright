@@ -34,8 +34,9 @@ Before = extractor 5. After = extractor 6 with the typography tier (the first ca
 run). After, outline only = extractor 6 as shipped. 84 PDFs swept: 82 have an EPUB count, but
 #27 is an invalid PDF ("Invalid PDF structure.") with no PDF count, so 81 are compared; 2 have
 no EPUB count (#2, #43). No online-only files were reported. The figures below were measured
-at head `10009a21` (the outline locator after the exact-before-prefix, null-anchoring,
-label-skip, contents-row-skip, restore-by-heading and same-page-neighbour fixes); the earlier
+at head `ae5d2609` (the outline locator after the exact-before-prefix, null-anchoring,
+label-skip, restore-by-heading, same-page-neighbour, contents-block, folded-title-restore and
+over-long-title fixes); the earlier
 `after-outline-only` run was at an older head, and the PR's earlier "82 compared" is the
 82 books that have an EPUB count, #27 included.
 
@@ -51,16 +52,16 @@ worse.**
 
 | path | books | closer | same | worse |
 | --- | ---: | ---: | ---: | ---: |
-| outline | 5 | 1 | 4 | 0 |
+| outline | 7 | 2 | 5 | 0 |
 | numeral | 3 | 0 | 3 | 0 |
-| none | 73 | 0 | 73 | 0 |
+| none | 71 | 0 | 71 | 0 |
 
-Books whose count changed: #6 (108 -> 109, EPUB 115), closer. #71 (EPUB 70) read 65 -> 66 in
-the earlier run, when its outline located at ratio 1; at this head the locator places 0.667 of
-its entries, under `OUTLINE_TRUST_RATIO`, so it falls back to the v5 path and reads 65 as at
-v5 (no longer closer, not worse). #4 likewise no longer takes the outline path (same count as
-v5). The outline tier trusts 5 of the library's outlines; most books carry none. This is a
-small, safe gain: the library's dominant under-splits (no outline) are not fixed here.
+Books whose count changed: #6 (108 -> 109, EPUB 115) and #71 (65 -> 66, EPUB 70), both closer.
+Both are on the outline path. #71's outline places every entry again (ratio 1): its title-page
+author line sits directly above the book-title line, which the earlier adjacent-pair rule read as
+a contents row; the contents-block rule needs three titles in a run, so it no longer does. #4
+takes the outline path at the same count as v5. The outline tier trusts 7 of the library's
+outlines; most books carry none. This is a small, safe gain: the library's dominant under-splits (no outline) are not fixed here.
 
 ### The #6063 books
 

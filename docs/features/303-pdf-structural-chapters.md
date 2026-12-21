@@ -98,6 +98,6 @@ then unwired by owner ruling 2026-12-20: the Calibre sweep put 23 of 81 books fu
 EPUB's chapter count, and no `sizeRatio` / `runningPages` setting reached zero. The detector and its
 pure tests stay for #6088, which also takes #6063's titled numbered headings. Sweep, trial table
 and thresholds: `docs/testing/6074-pdf-structural-chapters.md`. Outline-only sweep: 81 books
-compared, 0 worse, 2 closer.
+compared, 0 worse, 2 closer (measured at `ae5d2609`).
 
 SHA: (left for the verify child)
