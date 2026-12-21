@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// vite 8.4.0 writes node_modules/.vite/lock/<hash>.json for every `vite` /
+// vite writes node_modules/.vite/lock/<hash>.json for every `vite` /
 // `vite build` / `vite preview` run and refuses to start when a lock's PID
-// still looks alive and its start time cannot be read: "Found another Vite
-// dev process ... Pass --bypass-lock". On Windows process.kill(pid, 0)
-// answering EPERM for a recycled service PID counts as alive, and a
-// `taskkill /T /F` (stop-app, tree-kill under `concurrently -k`, a
+// still looks alive: "Found another Vite dev process ... Pass --bypass-lock".
+// A `taskkill /T /F` (stop-app, tree-kill under `concurrently -k`, a
 // verify-cache step timeout) skips vite's exit handler, so the file outlives
-// the process. npm scripts cannot pass --bypass-lock, so this runs before
-// every launcher instead.
+// the process. vite 8.4.3 fixed the worst of it upstream (vitejs/vite#24421,
+// fixing #24417): a recycled PID answering EPERM is now compared against the
+// lock's recorded start time (scanCommandLocks in vite/dist/node/cli.js) and
+// a mismatch deletes the lock. What this script still adds: vite keeps a lock
+// whose start time it cannot read or that records none, while this script
+// decides on the process NAME alone (a live vite is always node), needing no
+// start time. npm scripts cannot pass --bypass-lock, so this runs before
+// every launcher.
 //
 // WINDOWS ONLY: a no-op on every other platform. On POSIX vite reads the
 // recorded PID's start time (/proc/<pid>/stat on Linux, ps on macOS) and discards a dead or recycled PID by
