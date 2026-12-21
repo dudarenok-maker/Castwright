@@ -59,9 +59,27 @@ worse.**
 Books whose count changed: #6 (108 -> 109, EPUB 115) and #71 (65 -> 66, EPUB 70), both closer.
 Both are on the outline path. #71's outline places every entry again (ratio 1): its title-page
 author line sits directly above the book-title line, which the earlier adjacent-pair rule read as
-a contents row; the contents-block rule needs three titles in a run, so it no longer does. #4
+a contents row; the contents-block rule needs three titles in a run, so it no longer does. #71's
+extra chapter is its title page split off as its own chapter, not a recovered chapter boundary. #4
 takes the outline path at the same count as v5. The outline tier trusts 7 of the library's
 outlines; most books carry none. This is a small, safe gain: the library's dominant under-splits (no outline) are not fixed here.
+
+### Known limits of the contents-block rule
+
+A contents block is a run of at least three outline titles, in outline order, on one page, with a
+uniform gap between rows of either no line or exactly one short line (60 characters or less). It is
+skipped as a contents list. These shapes are not caught, or are caught wrongly, and give the
+pre-rule outcome (a story merges into the previous chapter's body or takes the contents rows):
+
+- (a) bylines on only some contents rows;
+- (b) two lines between rows (author line plus page number);
+- (c) a two-entry outline whose contents list is on the first entry's page;
+- (d) three real headings stacked on one page (a part title plus two short headings) read as a
+  contents block, merging a story into the previous one. The adjacent-pair rule did the same.
+
+Impact: only continuous-flow PDFs where a story starts on the contents page. No text is lost; only a
+chapter boundary or title is wrong. The uniform-gap rule was chosen on purpose: a per-row 0-or-1 gap
+would catch (a) but widens the stacked-heading false positive in (d) and breaks the map-page case.
 
 ### The #6063 books
 
