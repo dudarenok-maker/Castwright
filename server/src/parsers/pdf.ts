@@ -28,9 +28,12 @@ import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
 import {
   OUTLINE_TRUST_RATIO,
+  TYPO_DEFAULTS,
   type LocatedChapter,
+  type OutlinePageEntry,
+  detectTypoHeadings,
   locateOutlineChapters,
-  readOutlineWithPages,
+  readPdfStructure,
   restoreOutlineTitles,
   rewriteLocatedHeadings,
   selectOutlineChapters,
@@ -532,6 +535,9 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
   return lines.map((l, i) => (rewrite.has(i) ? `Chapter ${rewrite.get(i)}` : l)).join('\n');
 }
 
+/* A heading that is only a numeral: arabic or roman. */
+const BARE_NUMERAL_RE = /^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$/;
+
 export async function parsePdf(
   buffer: Buffer,
   opts: { fileName?: string; extractorVersion: number },
@@ -570,53 +576,107 @@ export async function parsePdf(
      pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
   /* Extractor version 6 (#6074): a trusted outline drives the chapter split. Books
      pinned to 1-5 re-read byte-identically. */
+  /* Extractor version 7 (#6088): with no usable outline, chapter-level typographic headings
+     drive the split, kept only when they move the chapter count by more than `bandChapters`. */
   let selectedLocated: LocatedChapter[] | null = null;
   let locatedFrom = '';
+  let typoText: string | null = null;
+  let typoLocated: LocatedChapter[] | null = null;
   if (opts.extractorVersion >= 6) {
-    /* The outline tier is an upgrade, never a requirement: a PDF pdfjs cannot open as a
-       second reader falls through to the version-5 path. */
-    const entries = await readOutlineWithPages(new Uint8Array(buffer)).catch(() => null);
-    if (entries) {
+    /* The structural tiers are an upgrade, never a requirement: a PDF pdfjs cannot open as a
+       second reader falls through to the version-5 path. One loaded document serves both the
+       outline and the typography; typography is read only when the outline did not apply. */
+    const outlineApplies = (entries: OutlinePageEntry[] | null): boolean => {
+      if (!entries) return false;
       const selected = selectOutlineChapters(entries);
-      const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
-      if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
-        locatedFrom = text;
-        text = rewriteLocatedHeadings(text, located);
-        selectedLocated = located;
+      return selected.length >= 2 && locateOutlineChapters(selected, text, pageStarts).ratio >= OUTLINE_TRUST_RATIO;
+    };
+    const wantTypography = opts.extractorVersion >= 7;
+    const structure = await readPdfStructure(
+      new Uint8Array(buffer),
+      (e) => wantTypography && !outlineApplies(e),
+    ).catch(() => null);
+    if (structure) {
+      if (structure.outline) {
+        const selected = selectOutlineChapters(structure.outline);
+        const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
+        if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+          locatedFrom = text;
+          text = rewriteLocatedHeadings(text, located);
+          selectedLocated = located;
+        }
+      }
+      if (selectedLocated === null && wantTypography && structure.typography) {
+        try {
+          /* A heading that is only a numeral ("1", "IV") is left to the numeral heuristic, which also
+             takes the title line under it; read here it would leave the chapter titled "1". */
+          const headings = detectTypoHeadings(structure.typography, TYPO_DEFAULTS).filter(
+            (h) => !BARE_NUMERAL_RE.test(h.text.trim()),
+          );
+          if (headings.length >= 2) {
+            /* The outline's own selection applies: front and back matter (Notes, Contents) is not a
+               chapter, and a Part heading over two or more children is replaced by them. */
+            const entries = selectOutlineChapters(
+              headings.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })),
+            );
+            const { located, ratio } = locateOutlineChapters(entries, text, pageStarts);
+            if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+              typoText = rewriteLocatedHeadings(text, located);
+              typoLocated = located;
+            }
+          }
+        } catch {
+          /* the typography read failed: the tier declines */
+        }
       }
     }
   }
-  if (selectedLocated === null && opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
-  const parsed = parseText(text, {
-    fileName: opts.fileName,
-    format: 'plaintext',
-    extractorVersion: opts.extractorVersion,
-  });
+  /* parseText plus the title step, for one candidate text. */
+  const assemble = (t: string, located: LocatedChapter[] | null, from: string) => {
+    const parsedText = parseText(t, {
+      fileName: opts.fileName,
+      format: 'plaintext',
+      extractorVersion: opts.extractorVersion,
+    });
+    /* Outline-based title replacement: only when the count of
+       front-matter-filtered top-level outline entries equals the parsed
+       chapter count. Mismatches are conservative — we keep parseText
+       titles rather than risk labelling chapter 5's audio as "The
+       Beginning". */
+    let chs = parsedText.chapters;
+    if (located) {
+      /* The located titles go back by the heading each chapter came from, not by
+         position: parseText drops a body-less heading and adds a preamble chapter. */
+      chs = restoreOutlineTitles(chs, from, located);
+    } else {
+      const outlineTitles = extractOutlineTitles(outline);
+      if (outlineTitles && outlineTitles.length === chs.length) {
+        /* Outline titles come from the manuscript, so the parseText
+           `titleSynthesized` flag no longer applies. */
+        chs = chs.map((c, i) => {
+          const { titleSynthesized: _drop, ...rest } = c;
+          return { ...rest, title: outlineTitles[i] };
+        });
+      }
+    }
+    return { parsed: parsedText, chapters: chs };
+  };
+  let assembled;
+  if (selectedLocated !== null) {
+    assembled = assemble(text, selectedLocated, locatedFrom);
+  } else {
+    const plain = assemble(opts.extractorVersion >= 5 ? normalizePdfText(text, pageStarts) : text, null, '');
+    assembled = plain;
+    if (typoText !== null && typoLocated !== null) {
+      const typo = assemble(typoText, typoLocated, text);
+      /* Within the band the non-typography result stands, text and titles included. */
+      if (Math.abs(typo.chapters.length - plain.chapters.length) > TYPO_DEFAULTS.bandChapters) assembled = typo;
+    }
+  }
+  const { parsed, chapters } = assembled;
   const meta = info as { Title?: string; Author?: string } | undefined;
   const metaTitle = meta?.Title?.trim();
   const metaAuthor = meta?.Author?.trim();
-
-  /* Outline-based title replacement: only when the count of
-     front-matter-filtered top-level outline entries equals the parsed
-     chapter count. Mismatches are conservative — we keep parseText
-     titles rather than risk labelling chapter 5's audio as "The
-     Beginning". */
-  let chapters = parsed.chapters;
-  if (selectedLocated) {
-    /* The trusted outline's titles go back by the heading each chapter came from, not by
-       position: parseText drops a body-less heading and adds a preamble chapter. */
-    chapters = restoreOutlineTitles(chapters, locatedFrom, selectedLocated);
-  } else {
-    const outlineTitles = extractOutlineTitles(outline);
-    if (outlineTitles && outlineTitles.length === chapters.length) {
-      /* Outline titles come from the manuscript, so the parseText
-         `titleSynthesized` flag no longer applies. */
-      chapters = chapters.map((c, i) => {
-        const { titleSynthesized: _drop, ...rest } = c;
-        return { ...rest, title: outlineTitles[i] };
-      });
-    }
-  }
 
   /* If PDF metadata Title beats the parseText-derived one AND parseText
      hadn't already extracted a series from a title parenthetical, take

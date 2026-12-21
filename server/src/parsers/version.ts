@@ -64,9 +64,17 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         least `OUTLINE_TRUST_RATIO` of the chapter entries are located, and the
         bare-numeral rewrite of 5 is then skipped; otherwise the version-5
         path runs unchanged. Only PDF output changes at 6; books pinned to 1-5
-        keep their text. */
+        keep their text.
+   - 7: #6088: a PDF with no usable outline is split at its chapter-level
+        typographic headings: the large or bold lines near the top of a page, of
+        the one heading style that sits furthest apart (`detectTypoHeadings` in
+        pdf-structure.ts), located and rewritten like an outline's. Used only
+        when the result differs from the version-6 result by more than
+        `bandChapters` (2) chapters; within the band the version-6 text and
+        titles stand. Only PDF output changes at 7; books pinned to 1-6 keep
+        their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 6;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 7;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
