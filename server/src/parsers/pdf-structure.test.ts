@@ -195,6 +195,45 @@ describe('locateOutlineChapters (#6074)', () => {
       expect(bodyAfter(text, located[3])).toMatch(/^She slept/);
     });
 
+    it('skips contents rows that carry a byline between them (#6074 pass 3)', () => {
+      const pages = [
+        'Contents\nThe Road\nby Jane Doe\nThe Letter\nby John Roe\nHome\nby Ann Poe\n\nThe Road\nby Jane Doe\nAnna walked to town in the rain.\n\nThe Letter\nby John Roe\nDear Anna, it said.',
+        'Home\nby Ann Poe\nShe slept.',
+      ];
+      const text = pages.map((p) => p + '\n\n').join('');
+      const { located, ratio } = locateOutlineChapters([e('The Road', 0), e('The Letter', 0), e('Home', 1)], text, startsOf(pages));
+      expect(ratio).toBe(1);
+      expect(bodyAfter(text, located[0])).toMatch(/^by Jane Doe\nAnna walked/);
+      expect(bodyAfter(text, located[1])).toMatch(/^by John Roe\nDear Anna/);
+    });
+
+    it('skips contents rows that carry a page number line between them (#6074 pass 3)', () => {
+      const pages = [
+        'Contents\nThe Road\n1\nThe Letter\n1\nHome\n2\n\nThe Road\nAnna walked to town in the rain.\n\nThe Letter\nDear Anna, it said.',
+        'Home\nShe slept.',
+      ];
+      const text = pages.map((p) => p + '\n\n').join('');
+      const { located, ratio } = locateOutlineChapters([e('The Road', 0), e('The Letter', 0), e('Home', 1)], text, startsOf(pages));
+      expect(ratio).toBe(1);
+      expect(bodyAfter(text, located[0])).toMatch(/^Anna walked/);
+      expect(bodyAfter(text, located[1])).toMatch(/^Dear Anna/);
+    });
+
+    it('locates a non-keyword part title set directly above a chapter heading (#6074 pass 3)', () => {
+      const names = ['The Road', 'The Gate', 'The Hill', 'The Well', 'Winter', 'The Letter', 'The Barn', 'The Lake', 'The Mill', 'The End Of It'];
+      const pages = names.map((n) => `${n}\nStory of ${n.toLowerCase()} goes on at some length here.`);
+      pages[4] = 'Winter\nThe Letter\nDear Anna, it said, and she folded it away.';
+      pages.splice(5, 1);
+      const text = pages.map((p) => p + '\n\n').join('');
+      const entries = ['The Road', 'The Gate', 'The Hill', 'The Well', 'Winter', 'The Letter', 'The Barn', 'The Lake', 'The Mill', 'The End Of It'].map((n, i) =>
+        e(n, i < 5 ? i : i - 1),
+      );
+      const { located, ratio } = locateOutlineChapters(entries, text, startsOf(pages));
+      expect(ratio).toBe(1);
+      expect(located.map((l) => l.title)).toContain('Winter');
+      expect(located.map((l) => l.title)).toContain('The Letter');
+    });
+
     it('locates nothing when the titles occur only in the contents list', () => {
       const pages = ['Contents\nThe Road\nThe Letter\nHome\n\nOnce upon a time.'];
       const text = pages[0] + '\n\n';
@@ -259,6 +298,21 @@ describe('rewriteLocatedHeadings (#6074)', () => {
   });
 });
 
+describe('an outline title too long to be a heading (#6074 pass 3)', () => {
+  it('is not located, so no narrated Chapter N line lands in the previous chapter', () => {
+    const long = 'On the Necessity of Walking to Town in the Rain When Nobody Else Will and What Came of It for Anna and Her Sister';
+    expect(long.length).toBeGreaterThan(105);
+    const pages = ['The Road\nAnna walked.', `${long}\nShe went anyway.`, 'Home\nShe slept.'];
+    const text = pages.map((p) => p + '\n\n').join('');
+    const starts = pages.reduce<number[]>((acc, _p, i) => (acc.push(i === 0 ? 0 : acc[i - 1] + pages[i - 1].length + 2), acc), []);
+    const { located, ratio } = locateOutlineChapters([e('The Road', 0), e(long, 1), e('Home', 2)], text, starts);
+    expect(located.map((l) => l.title)).toEqual(['The Road', 'Home']);
+    expect(ratio).toBeLessThan(OUTLINE_TRUST_RATIO);
+    const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+    expect(parsed.chapters.map((c) => c.body).join('\n')).not.toMatch(/Chapter 2:/);
+  });
+});
+
 describe('restoreOutlineTitles (#6074 review)', () => {
   const run = (pages: string[], entries: OutlinePageEntry[]) => {
     const text = pages.map((p) => p + '\n\n').join('');
@@ -287,6 +341,40 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     );
     expect(titles.slice(-3)).toEqual(['The Road', 'The Letter', 'Home']);
     expect(titles[0]).not.toBe('The Road');
+  });
+
+  it('restores outline titles that end in punctuation (#6074 pass 3)', () => {
+    expect(
+      run(
+        ['Chapter One\nWho Killed Anna?\nShe asked.', 'Chapter Two\nRun!\nShe ran.', 'Chapter Three\nThe End (Almost)\nShe stopped.'],
+        [e('Who Killed Anna?', 0), e('Run!', 1), e('The End (Almost)', 2)],
+      ),
+    ).toEqual(['Who Killed Anna?', 'Run!', 'The End (Almost)']);
+  });
+
+  it('restores punctuated titles of headings with no Chapter N line above them (#6074 pass 3)', () => {
+    expect(
+      run(
+        ['Who Killed Anna?\nShe asked.', 'Mr. Smith Goes to Town...\nHe went.', 'Home\nShe slept.'],
+        [e('Who Killed Anna?', 0), e('Mr. Smith Goes to Town...', 1), e('Home', 2)],
+      ),
+    ).toEqual(['Who Killed Anna?', 'Mr. Smith Goes to Town...', 'Home']);
+  });
+
+  it('titles a bare-numeral outline with the numerals (#6074 pass 3)', () => {
+    const titles = run(
+      ['My Book\nCopyright 2020. All rights reserved.', '1\nShe walked a long way home.', '2\nDear Anna, it came.', '3\nShe slept at last.'],
+      [e('1', 1), e('2', 2), e('3', 3)],
+    );
+    expect(titles.slice(-3)).toEqual(['1', '2', '3']);
+  });
+
+  it('titles a roman-numeral outline with the numerals (#6074 pass 3)', () => {
+    const titles = run(
+      ['My Book\nCopyright 2020. All rights reserved.', 'I\nShe walked a long way home.', 'II\nDear Anna, it came.', 'III\nShe slept at last.'],
+      [e('I', 1), e('II', 2), e('III', 3)],
+    );
+    expect(titles.slice(-3)).toEqual(['I', 'II', 'III']);
   });
 
   it('still restores titles one-to-one, and leaves a kept chapter label alone', () => {

@@ -8,7 +8,7 @@
 
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
-import { isNumberedChapterHeading } from './text.js';
+import { MAX_HEADING_LEN, isNumberedChapterHeading } from './text.js';
 
 export interface OutlinePageEntry {
   title: string;
@@ -131,6 +131,15 @@ export interface LocatedChapter {
   prefix?: boolean;
 }
 
+const CONTENTS_RUN_MIN = 3;
+const CONTENTS_GAP_MAX_LEN = 60;
+
+/* The rewrite writes `Chapter N: <title>`; parseText reads a line as a heading only up to
+   MAX_HEADING_LEN, so a longer one would be body text and the chapter would merge into the
+   one before it. Such an entry is not counted as located. */
+const fitsHeading = (title: string, locatedSoFar: number): boolean =>
+  `Chapter ${locatedSoFar + 1}: ${title}`.length <= MAX_HEADING_LEN;
+
 const fold = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /* Finds each chapter's heading line in the extracted text. Chapters are matched in order,
@@ -152,40 +161,49 @@ export function locateOutlineChapters(
     for (let i = 0; i < pageStarts.length; i++) if (pageStarts[i] <= offset) p = i;
     return p;
   };
-  /* An exact line whose neighbouring line is the previous or next outline title is a row of
-     a contents list (a heading is never directly followed by the next heading). A
-     continuous-flow PDF puts that list on a destination page, so it is skipped. A list sits
-     on one page, so a neighbour on another page is a real chapter boundary (a title-only
-     part-divider page followed by the next heading), not a row. */
-  const nonBlankNeighbour = (from: number, dir: 1 | -1, page: number): string => {
-    let pos = from;
-    while (dir === 1 ? pos < text.length : pos > 0) {
-      let s: number;
-      let e: number;
-      if (dir === 1) {
-        s = pos;
-        e = text.indexOf('\n', s);
-        if (e === -1) e = text.length;
-        pos = e + 1;
-      } else {
-        e = pos;
-        s = text.lastIndexOf('\n', e - 1) + 1;
-        pos = s - 1;
-      }
-      const f = fold(text.slice(s, e));
-      if (f) return pageOf(s) === page ? f : '';
+  /* A contents list is a run of at least three outline titles in outline order on one page,
+     with the same number of other lines between consecutive rows: none, or exactly one short
+     one (a byline or a page number). A continuous-flow PDF puts that list on a destination
+     page, so every row of such a run is skipped. Two adjacent titles are not a list (a part
+     title set directly above a chapter heading), and a list sits on one page, so a neighbour
+     on another page is a real chapter boundary. */
+  const contentsRowCache = new Map<number, Set<number>>();
+  const contentsRows = (page: number): Set<number> => {
+    const hit = contentsRowCache.get(page);
+    if (hit) return hit;
+    const rows = new Set<number>();
+    contentsRowCache.set(page, rows);
+    const pageEnd = page + 1 < pageStarts.length ? pageStarts[page + 1] : text.length;
+    const lines: Array<{ start: number; folded: string; length: number }> = [];
+    for (let pos = pageStarts[page]; pos < pageEnd; ) {
+      let end = text.indexOf('\n', pos);
+      if (end === -1 || end > pageEnd) end = pageEnd;
+      const raw = text.slice(pos, end);
+      const folded = fold(raw);
+      if (folded) lines.push({ start: pos, folded, length: raw.trim().length });
+      pos = end + 1;
     }
-    return '';
+    const wanted = chapters.map((c) => fold(c.title));
+    for (const gap of [0, 1]) {
+      for (let i = 0; i < lines.length; i++) {
+        for (let k = 0; k < wanted.length; k++) {
+          if (!wanted[k] || wanted[k] !== lines[i].folded) continue;
+          const run = [lines[i].start];
+          let at = i;
+          for (let next = k + 1; next < wanted.length; next++) {
+            const row = lines[at + 1 + gap];
+            if (!row || row.folded !== wanted[next]) break;
+            if (gap === 1 && lines[at + 1].length > CONTENTS_GAP_MAX_LEN) break;
+            run.push(row.start);
+            at += 1 + gap;
+          }
+          if (run.length >= CONTENTS_RUN_MIN) for (const r of run) rows.add(r);
+        }
+      }
+    }
+    return rows;
   };
-  const isContentsRow = (index: number, lineStart: number, lineEnd: number): boolean => {
-    const prev = index > 0 ? fold(chapters[index - 1].title) : '';
-    const next = index + 1 < chapters.length ? fold(chapters[index + 1].title) : '';
-    const page = pageOf(lineStart);
-    return (
-      (!!next && nonBlankNeighbour(lineEnd + 1, 1, page) === next) ||
-      (!!prev && lineStart > 0 && nonBlankNeighbour(lineStart - 1, -1, page) === prev)
-    );
-  };
+  const isContentsRow = (lineStart: number): boolean => contentsRows(pageOf(lineStart)).has(lineStart);
   chapters.forEach((chapter, index) => {
     const want = fold(chapter.title);
     if (!want) return;
@@ -210,7 +228,7 @@ export function locateOutlineChapters(
         let end = text.indexOf('\n', pos);
         if (end === -1 || end > to) end = Math.min(to, text.length);
         const folded = fold(text.slice(pos, end));
-        if (folded && (prefix ? folded.startsWith(want) : folded === want) && !isContentsRow(index, pos, end)) {
+        if (folded && (prefix ? folded.startsWith(want) : folded === want) && !isContentsRow(pos) && fitsHeading(chapter.title, located.length)) {
           located.push({ index, lineStart: pos, lineEnd: end, title: chapter.title, ...(prefix ? { prefix: true } : {}) });
           cursor = end + 1;
           cursorPage = pageOf(pos);
@@ -264,7 +282,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
     let at = -1;
     const m = /^Chapter (\d+): (.*)$/su.exec(c.title);
     const n = m ? Number(m[1]) - 1 : -1;
-    if (m && n >= 0 && n < located.length && !kept[n] && located[n].title.trim() === m[2].trim()) {
+    if (m && n >= 0 && n < located.length && !kept[n] && fold(located[n].title) === fold(m[2])) {
       at = n;
     } else {
       for (let j = keptCursor; j < located.length; j++) {
