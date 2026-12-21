@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 issue: 6088
 depends-on: 303
 ---
@@ -224,4 +224,6 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
 
 ## Ship notes
 
-_Not shipped._
+Status stays `active` until the verify child's PR merges; the SHA is left for it.
+
+Version 7 ships the chapter-level typography tier. Library sweep (81 PDFs compared with their EPUB): 0 books further from their EPUB than version 6, 11 closer, 70 unchanged. One mismatch with the spike's reference (#38, reference 11, built 4: the locator finds 0.75 of its 12 headings, under the 0.8 trust ratio). Parse time for a PDF with no outline is about 2.3x the median. Write-up: [`docs/testing/6088-pdf-typography-chapter-level.md`](../testing/6088-pdf-typography-chapter-level.md).

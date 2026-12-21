@@ -3,7 +3,8 @@
 //   CALIBRE_LIBRARY_DIR  library root (never hardcoded here)
 //   SWEEP_OUT_DIR        where results.json / results.csv are written
 //   SWEEP_EXTRACTOR_VERSION  optional; run at this extractor version instead of the current one
-//                        (#6074: the "before" run of a before/after pair uses the previous version)
+//                        (#6074, #6088: the "before" run of a before/after pair uses the previous version)
+// Each row also records parseMs, the wall time of the PDF parse alone (#6088 import-cost check).
 // Books are only ever referred to as their sorted index; titles are not written.
 // Read-only on the library. An unreadable or encrypted file is logged and skipped.
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
@@ -16,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { normalizePdfText } from '../../server/src/parsers/pdf.ts';
 import {
   OUTLINE_TRUST_RATIO,
+  TYPO_DEFAULTS,
   detectTypoHeadings,
   locateOutlineChapters,
   readPdfStructure,
@@ -80,7 +82,11 @@ function bodySize(pages) {
 }
 
 /* Which tier produced the chapter split, re-derived from the same exported functions parsePdf
-   uses, in the same order: outline, then the numeral heuristic, else none (the typography tier is held back, #6088).
+   uses, in the same order: outline, then (version 7 and above, #6088) chapter-level typography, then the
+   numeral heuristic, else none. 'typography' means the tier produced a candidate selection that passed the trust
+   ratio; parsePdf still keeps it only when it moves the chapter count by more than TYPO_DEFAULTS.bandChapters,
+   so a book can read 'typography' here and still come out on the non-typography text. At version 6 the tier is not
+   wired in: the same candidate is recorded as typoHeld and the path is not 'typography'.
    Numbers only: the outline trust ratio (null when there is no usable outline) and the body size. */
 async function structurePath(buffer, version) {
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
@@ -111,14 +117,17 @@ async function structurePath(buffer, version) {
       }
       if (structure.typography) {
         out.bodySize = +bodySize(structure.typography).toFixed(2);
-        const headings = detectTypoHeadings(structure.typography).filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
+        const headings = detectTypoHeadings(structure.typography, TYPO_DEFAULTS).filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
         if (headings.length >= 2) {
           const entries = selectOutlineChapters(
             headings.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })),
           );
           const { ratio } = locateOutlineChapters(entries, text, pageStarts);
-          /* held back from version 6 (#6088): recorded, but not a path parsePdf takes */
-          if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) out.typoHeld = true;
+          if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+            /* version 7 and above (#6088): a path parsePdf takes, subject to the band; below, held back */
+            if (version >= 7) return { ...out, path: 'typography' };
+            out.typoHeld = true;
+          }
         }
       }
     }
@@ -134,7 +143,11 @@ for (const pdfPath of pdfs) {
   const row = { book: n, pdfBytes: statSync(pdfPath).size };
   const opts = { extractorVersion: EXTRACTOR_VERSION };
   try {
-    const s = stats(await parsePdf(readFileSync(pdfPath), { fileName: 'book.pdf', ...opts }));
+    const buf = readFileSync(pdfPath);
+    const t0 = performance.now();
+    const parsed = await parsePdf(buf, { fileName: 'book.pdf', ...opts });
+    row.parseMs = Math.round(performance.now() - t0);
+    const s = stats(parsed);
     Object.assign(row, { pdfChapters: s.count, pdfShort: s.short, pdfMaxShare: +s.maxShare.toFixed(3), pdfChars: s.total });
     try {
       Object.assign(row, await structurePath(readFileSync(pdfPath), EXTRACTOR_VERSION));
@@ -161,7 +174,7 @@ for (const pdfPath of pdfs) {
   console.log(`#${n} pdf=${row.pdfChapters ?? '-'} epub=${row.epubChapters ?? '-'} path=${row.path ?? '-'}`);
 }
 
-const cols = ['book', 'pdfBytes', 'pdfChapters', 'epubChapters', 'pdfShort', 'pdfMaxShare', 'pdfChars', 'epubChars', 'path', 'typoHeld', 'outlineRatio', 'bodySize', 'pdfError', 'epubError', 'pathError'];
+const cols = ['book', 'pdfBytes', 'pdfChapters', 'epubChapters', 'pdfShort', 'pdfMaxShare', 'pdfChars', 'epubChars', 'path', 'typoHeld', 'outlineRatio', 'bodySize', 'parseMs', 'pdfError', 'epubError', 'pathError'];
 writeFileSync(join(outDir, 'results.json'), JSON.stringify(rows, null, 2));
 writeFileSync(join(outDir, 'results.csv'), [cols.join(','), ...rows.map((r) => cols.map((c) => r[c] ?? '').join(','))].join('\n'));
 console.log(`done: ${rows.length} pdfs`);
