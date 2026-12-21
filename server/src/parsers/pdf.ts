@@ -577,7 +577,7 @@ export async function parsePdf(
   /* Extractor version 6 (#6074): a trusted outline drives the chapter split. Books
      pinned to 1-5 re-read byte-identically. */
   /* Extractor version 7 (#6088): with no usable outline, chapter-level typographic headings
-     drive the split, kept only when they move the chapter count by more than `bandChapters`. */
+     drive the split, kept only when they add more than `bandChapters` chapters. */
   let selectedLocated: LocatedChapter[] | null = null;
   let locatedFrom = '';
   let typoText: string | null = null;
@@ -669,8 +669,13 @@ export async function parsePdf(
     assembled = plain;
     if (typoText !== null && typoLocated !== null) {
       const typo = assemble(typoText, typoLocated, text);
-      /* Within the band the non-typography result stands, text and titles included. */
-      if (Math.abs(typo.chapters.length - plain.chapters.length) > TYPO_DEFAULTS.bandChapters) assembled = typo;
+      /* Within the band the non-typography result stands, text and titles included. So it does
+         whenever typography finds no more chapters than it: the tier only ever adds chapters. */
+      if (
+        Math.abs(typo.chapters.length - plain.chapters.length) > TYPO_DEFAULTS.bandChapters &&
+        typo.chapters.length > plain.chapters.length
+      )
+        assembled = typo;
     }
   }
   const { parsed, chapters } = assembled;

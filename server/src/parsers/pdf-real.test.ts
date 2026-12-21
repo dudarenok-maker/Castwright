@@ -151,6 +151,25 @@ describe('real pdf-parse 2 - structural chapter shapes (#6074)', () => {
     for (const c of out.chapters) expect(c.body.length).toBeGreaterThan(3000);
   });
 
+  /* The same book with a floated 44 pt drop cap on each chapter's first paragraph (the reviewer's
+     repro for #6088). Chromium paints the floated letter before the heading, so the text layer reads
+     `T`, `The Lantern Road`, `hat morning...`: the letter is a one-character line far larger than the
+     heading and never a heading itself. The letter stays displaced (the body starts mid-word, the
+     letter trails the previous chapter): re-joining it is follow-up #6102, so no body assertion on the
+     first word. The roman twin opens on I / M / L / D / C, which a bare-numeral read takes for numerals. */
+  const REAL_TITLES = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', "The Clockwright's Debt", 'Low Water', 'The Net Loft', 'Last Light at the Bar'];
+  for (const file of ['structure-typography-dropcap.pdf', 'structure-typography-dropcap-roman.pdf']) {
+    it(`${file} yields the 8 real chapter titles and no one-letter title`, async () => {
+      const out = await run(file, 7);
+      for (const c of out.chapters) expect(c.title).not.toMatch(/^\p{L}$/u);
+      /* Known limit (#6102): the first chapter's drop cap precedes its heading, so the text before
+         the first heading is that one letter, a front chapter of one character titled `Chapter 1`. */
+      const [front, ...rest] = out.chapters;
+      expect(front.body.trim()).toMatch(/^\p{L}$/u);
+      expect(rest.map((c) => c.title)).toEqual(REAL_TITLES);
+    });
+  }
+
   it('a book pinned to version 6 reads the typography fixture byte-identically to the pre-typography pipeline', async () => {
     const file = 'structure-typography-chapters.pdf';
     const pdf = readFileSync(join(here, '__fixtures__', file));

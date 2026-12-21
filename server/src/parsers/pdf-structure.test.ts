@@ -528,6 +528,25 @@ describe('detectTypoHeadings (#6074, rewritten for #6088)', () => {
   });
 });
 
+describe('detectTypoHeadings: a one-letter line is never a heading (#6088 review)', () => {
+  /* A floated drop cap is painted before the heading, so each chapter page opens `T`, `The Lantern
+     Road`: a one-character line far larger than the heading, ahead of it on the page. */
+  const dropCapBook = (letters: string[], heads: string[]): TypoLine[][] =>
+    heads.flatMap((h, i) => [
+      [ln(letters[i], { size: 44 }), big(h), ...longProse(`dc${i}`)],
+      filler(`dc${i}`),
+    ]);
+  const HEADS = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry'];
+
+  it('picks the headings, not the drop caps', () => {
+    expect(titles(dropCapBook(['T', 'A', 'S', 'T'], HEADS))).toEqual(HEADS);
+  });
+
+  it('picks the headings when the drop caps read as roman numerals', () => {
+    expect(titles(dropCapBook(['I', 'M', 'I', 'L'], HEADS))).toEqual(HEADS);
+  });
+});
+
 describe('detectTypoHeadings: chapter level (#6088)', () => {
   it('keeps only page-top candidates', () => {
     const pages = Array.from({ length: 12 }, (_, i) =>

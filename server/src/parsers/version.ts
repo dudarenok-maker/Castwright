@@ -69,8 +69,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         typographic headings: the large or bold lines near the top of a page, of
         the one heading style that sits furthest apart (`detectTypoHeadings` in
         pdf-structure.ts), located and rewritten like an outline's. Used only
-        when the result differs from the version-6 result by more than
-        `bandChapters` (2) chapters; within the band the version-6 text and
+        when the result has more chapters than the version-6 result, and more
+        than `bandChapters` (2) more; otherwise the version-6 text and
         titles stand. Only PDF output changes at 7; books pinned to 1-6 keep
         their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;

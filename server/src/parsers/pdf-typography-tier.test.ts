@@ -1,6 +1,6 @@
 // Pairs with pdf.ts's version-7 typography tier (#6088): chapter-level typographic headings are
 // located in the text with the outline's own locator and trust ratio, and the result is kept only
-// when its chapter count is more than `bandChapters` (2) away from the non-typography result.
+// when its chapter count is more than `bandChapters` (2) above the non-typography result (never below it).
 // pdf-parse and the pdfjs structure reader are mocked, so the tier's own rules are what is tested.
 // The mocked harness supplies multi-page text and typography: on one page the gate and the locator
 // decline everything.
@@ -109,6 +109,21 @@ describe('parsePdf typography tier (#6088)', () => {
     expect((await run(6)).chapters).toHaveLength(1);
     const out = await run();
     expect(out.chapters).toHaveLength(4);
+  });
+
+  /* "Only ever add chapters" (the owner's 2026-12-21 ruling): the typography result is used only
+     when it finds strictly more chapters than the non-typography result, even outside the band. Here
+     4 headings are typographic but the text also carries 6 bare numeral openers (which only the non-typography path
+     normalizes into chapters), so the
+     non-typography reading has more chapters than typography and stands, text and titles included. */
+  it('keeps the non-typography result when typography finds fewer chapters, even outside the band', async () => {
+    build(3);
+    pageTexts = pageTexts.map((t, i) => `${t}\n\n${i + 1}\n\nThe road bends toward the harbour\n\n${para(i, 600)}`);
+    const plain = await run(6);
+    expect(plain.chapters.length).toBeGreaterThan(3 + 2);
+    const out = await run();
+    expect(out.chapters.map((c) => c.title)).toEqual(plain.chapters.map((c) => c.title));
+    expect(out.chapters.map((c) => c.body)).toEqual(plain.chapters.map((c) => c.body));
   });
 
   it('a structure read that throws still imports on the non-typography path', async () => {

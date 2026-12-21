@@ -432,7 +432,7 @@ export interface TypoOptions {
      characters apart (median), and the chosen headings must too (#6088). */
   levelMinGap: number;
   /* parsePdf keeps the non-typography result when the typography chapter count is within
-     this many of it (#6088). Read by parsePdf, not by the detector. */
+     this many of it, or lower than it (#6088). Read by parsePdf, not by the detector. */
   bandChapters: number;
 }
 
@@ -450,6 +450,7 @@ export const TYPO_DEFAULTS: TypoOptions = {
 
 const SENTENCE_END_RE = /[.!?;:,]["')\]”’]*$/u;
 const HEADING_START_RE = /^[\p{L}\p{N}]/u;
+const SINGLE_LETTER_RE = /^\p{L}$/u;
 const NUMBERED_RE = /^(\d{1,3})[.)]\s+\S/;
 const NEVER_RUNNING_RE = /^(?:chapter|part|book|volume|section)\b/i;
 const Y_TOLERANCE = 8;
@@ -521,7 +522,8 @@ const median = (xs: number[]): number => {
 
 /* Picks the chapter headings from typographic lines. Pure (#6088). Steps, in order:
 
-   1. Candidates: a short line (<= 80 chars) starting with a letter or digit that is either
+   1. Candidates: a short line (<= 80 chars) starting with a letter or digit, other than a line
+      of a single letter (a drop cap, owner-approved 2026-12-21), that is either
       sizeRatio x the body size, or bold at body size or larger and alone (the next line on
       the page is not bold, and it ends without sentence punctuation). Running heads and
       feet are excluded and do not count towards a line's rank on its page.
@@ -556,6 +558,8 @@ export function detectTypoHeadings(
       const myRank = isRunning ? Number.POSITIVE_INFINITY : rank++;
       if (l.text.length > opts.maxHeadingChars || !HEADING_START_RE.test(l.text)) return;
       if (isRunning) return;
+      /* A one-letter line is a decorative drop cap, never a heading (it still counted towards rank). */
+      if (SINGLE_LETTER_RE.test(l.text.trim())) return;
       const big = l.size >= opts.sizeRatio * body;
       const next = lines[i + 1];
       const alone = l.bold && l.size >= body && !(next && next.bold) && !SENTENCE_END_RE.test(l.text);

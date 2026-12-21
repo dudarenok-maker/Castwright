@@ -3,7 +3,7 @@
 **Outcome: version 7 switches the typography tier on, at chapter level only.** A PDF with no
 usable outline is split at the chapter-level headings of one heading style (page-top candidates,
 one style chosen by its spacing, 2 to pages/2 chapters), and the result is kept only when it
-moves the chapter count by more than 2 (`TYPO_DEFAULTS.bandChapters`). Plan:
+adds more than 2 chapters (`TYPO_DEFAULTS.bandChapters`), and always more than the non-typography result found. Plan:
 [304](../features/304-pdf-typography-chapter-level.md). Books are referred to by sorted index
 only; no title, author, file name or excerpt is recorded.
 
@@ -39,6 +39,22 @@ Closer, as `#N before -> after (EPUB)`:
 Two rows deserve a note. #52 went from 2 to 31 against 22: closer (distance 20 to 9) but past
 the true count. Most of the 11 are still far from the true count (for example #19 reaches 27 of
 105): the bar is "never worse", not "right".
+
+### Amendment 2026-12-21: the tier only ever adds chapters (owner-approved)
+
+Re-sweeping with the single-letter exclusion alone (plan 304, amendment 1) put book #56 at 17
+against an EPUB of 198: it had read 52 at version 6 (the numeral path), and with drop-cap lines
+no longer chosen as the chapter level, the next style took the typography path and lost chapters.
+That was one book worse, so the bar failed. Owner ruling (option 2): the typography result is used
+only when its chapter count is **strictly greater** than the non-typography result's, applied after
+the band check (both must allow it); otherwise the version-6 result stands, text and titles
+included. Re-sweep at that head, same method, same box: **0 worse, 11 closer (the same 11 books and
+counts as above), 70 unchanged; exact 14, within 1 of 23 (n = 81); #56 is back at 52** (typography
+path found fewer chapters, so the numeral result stands). Pinned by `keeps the non-typography result
+when typography finds fewer chapters, even outside the band` in `pdf-typography-tier.test.ts`; with
+the strictly-greater condition removed it fails (three typography chapters returned where the
+non-typography reading has seven). The parse-time figures above were measured before this change
+and are not re-measured (the guard adds no work).
 
 ## Reference diff
 
@@ -83,5 +99,15 @@ This is a one-off cost at import (and at any re-read at version 7), not a per-pl
 5. **Count, not boundaries.** The bar counts chapters, not where they begin: some changed books
    open on a short front-matter chapter or carry chapters under 500 characters.
 6. **Import cost.** Roughly double the parse time for a PDF with no outline (above).
+7. **Floated drop caps leave the letter displaced (#6102).** A line of a single letter is never
+   a heading candidate (plan 304's amendment of 2026-12-21, owner-approved), so a decorative drop
+   cap is not chosen as the chapter level. A floated drop cap (CSS `::first-letter { float: left }`)
+   is painted before its chapter's heading, so the text reads `T`, `The Lantern Road`,
+   `hat morning...`. Chapters split at their real titles, but the letter is not put back: a
+   chapter's body starts mid-word, the letter trails the previous chapter, and the text before
+   the first heading is a one-character front chapter. Re-joining is follow-up #6102. CSS
+   `initial-letter` drop caps extract in reading order and are unaffected. Pinned by the two
+   synthetic fixtures `structure-typography-dropcap.pdf` and `structure-typography-dropcap-roman.pdf`
+   (openers I/M/L/D/C, which a bare-numeral read takes for numerals).
 
 #6063 (titled `N. Title` headings) is not fixed here and stays open.
