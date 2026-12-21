@@ -95,9 +95,22 @@ updates:
     # then server/src/parsers/pdf-structure.ts also needs loadingTask.destroy() in
     # place of doc.destroy() and fontExtraProperties: true on getDocument (font
     # names), as found on #6100.
+    #
+    # pdfjs-dist is held entirely (no update-types): pdf-parse pins the EXACT
+    # version, so any 5.x minor/patch bump splits the copies just as a major
+    # does. Advisories stay covered by audit:server.
+    #
+    # sax is held to the 1.x line (#6100): mobi-library-patch.ts judges TOC chunks
+    # with the SAME strict parser @lingo-reader/shared (sax ^1.4.1) uses, so the
+    # server's direct sax must share one copy with it. sax 2 strict rejects
+    # duplicate attributes / a non-leading XML declaration / a nameless PI that
+    # 1.x accepts, which loses TOC titles. Minors inside 1.x stay open: the
+    # ranges dedupe to one copy (sax-single-copy.test.ts guards it). Lift once
+    # @lingo-reader/shared moves to sax 2.
     ignore:
       - dependency-name: 'typescript' # #3277 — TS7 drops the classic Compiler API our guard tests use
-      - dependency-name: 'pdfjs-dist' # #6100 — pdf-parse 2.4.5 pins pdfjs-dist 5.4.296 and calls doc.destroy() (gone in 6)
+      - dependency-name: 'pdfjs-dist' # #6100 — pdf-parse 2.4.5 pins pdfjs-dist 5.4.296 exactly; any bump splits the copies
+      - dependency-name: 'sax' # #6100 — held to the 1.x line @lingo-reader/shared uses; the patch's oracle must be that same parser
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: 'github-actions'
