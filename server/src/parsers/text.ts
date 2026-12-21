@@ -170,7 +170,7 @@ export function looksLikeTitle(s: string): boolean {
 /* Heading lines are short. Anything longer than this is almost certainly a
    sentence that just happens to begin with a heading-keyword token (e.g.
    "Day after day, she returned to the lighthouse..."). */
-const MAX_HEADING_LEN = 120;
+export const MAX_HEADING_LEN = 120;
 
 /* Strip cosmetic decoration that plaintext manuscripts often wrap around
    chapter markers: `+ DAY ONE +`, `=== Chapter 3 ===`, `*** Prologue ***`,

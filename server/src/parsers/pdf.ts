@@ -4,26 +4,37 @@
    dialogue heuristic in parseText can introduce `[shouting]` tags from PDFs;
    italic/bold emphasis cues are unrecoverable here.
 
-   Outline note: when the PDF has a top-level bookmark tree, we use it to
-   replace parseText-derived chapter titles (which are often just
-   "Chapter N" because pdf-parse strips styled headings). Splitting by
-   outline page destinations is intentionally out of scope — page-to-
-   text-offset mapping is fragile under running headers / multi-column
-   layouts. Title-only replacement covers the common case (well-authored
-   PDFs with a clean outline) safely.
+   Outline note: at extractor version 6 and above (#6074) a PDF whose bookmark
+   tree is trustworthy is split at that outline. The chapters are the outline's
+   own entries (selectOutlineChapters: front matter dropped, a Part entry replaced
+   by its children); each is located in the extracted text (locateOutlineChapters)
+   and, when at least OUTLINE_TRUST_RATIO of them are found, its heading line is
+   rewritten to `Chapter N: <title>` before parseText, and the bare-numeral
+   rewrite (normalizePdfText) is skipped. Otherwise the version-5 path runs
+   unchanged. Below version 6 the outline only replaces parseText-derived titles
+   when the counts match (title-only, top-level entries).
 
-   One pdfjs: pdf-parse 2 bundles its own pdfjs and exposes the bookmark
-   tree via getInfo().outline, so text, metadata, AND outline all come from a
-   single PDFParse instance / single document load. We deliberately do NOT
-   also import pdfjs-dist directly — two pdfjs copies in one process share
-   global worker state and collide (an "API vN does not match Worker vM"
-   crash under tsx/dev), so the separate outline reader was removed in the
-   deps round-3 migration. */
+   One pdfjs: pdf-parse 2 bundles its own pdfjs and exposes text, metadata and the
+   bookmark tree from a single PDFParse instance. The outline tier also reads page
+   destinations through pdfjs-dist (pdf-structure.ts), which is safe only because
+   server/package.json pins pdfjs-dist to the exact version pdf-parse depends on,
+   so one copy is installed; pdfjs-single-copy.test.ts guards that. Two copies in
+   one process share global worker state and crash ("API vN does not match Worker
+   vM"). */
 
 import { PDFParse } from 'pdf-parse';
 import { parseText, parseSeriesFromTitle, isNumberedChapterHeading } from './text.js';
 import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
+import {
+  OUTLINE_TRUST_RATIO,
+  type LocatedChapter,
+  locateOutlineChapters,
+  readOutlineWithPages,
+  restoreOutlineTitles,
+  rewriteLocatedHeadings,
+  selectOutlineChapters,
+} from './pdf-structure.js';
 
 interface OutlineEntry {
   title?: unknown;
@@ -557,7 +568,25 @@ export async function parsePdf(
   }
   /* Extractor version 5 (#6046): bare-numeral openers become "Chapter N". Books
      pinned to 1-4 re-read byte-identically, since saved offsets index this text. */
-  if (opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
+  /* Extractor version 6 (#6074): a trusted outline drives the chapter split. Books
+     pinned to 1-5 re-read byte-identically. */
+  let selectedLocated: LocatedChapter[] | null = null;
+  let locatedFrom = '';
+  if (opts.extractorVersion >= 6) {
+    /* The outline tier is an upgrade, never a requirement: a PDF pdfjs cannot open as a
+       second reader falls through to the version-5 path. */
+    const entries = await readOutlineWithPages(new Uint8Array(buffer)).catch(() => null);
+    if (entries) {
+      const selected = selectOutlineChapters(entries);
+      const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
+      if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
+        locatedFrom = text;
+        text = rewriteLocatedHeadings(text, located);
+        selectedLocated = located;
+      }
+    }
+  }
+  if (selectedLocated === null && opts.extractorVersion >= 5) text = normalizePdfText(text, pageStarts);
   const parsed = parseText(text, {
     fileName: opts.fileName,
     format: 'plaintext',
@@ -572,15 +601,21 @@ export async function parsePdf(
      chapter count. Mismatches are conservative — we keep parseText
      titles rather than risk labelling chapter 5's audio as "The
      Beginning". */
-  const outlineTitles = extractOutlineTitles(outline);
   let chapters = parsed.chapters;
-  if (outlineTitles && outlineTitles.length === chapters.length) {
-    /* Outline titles come from the manuscript, so the parseText
-       `titleSynthesized` flag no longer applies. */
-    chapters = chapters.map((c, i) => {
-      const { titleSynthesized: _drop, ...rest } = c;
-      return { ...rest, title: outlineTitles[i] };
-    });
+  if (selectedLocated) {
+    /* The trusted outline's titles go back by the heading each chapter came from, not by
+       position: parseText drops a body-less heading and adds a preamble chapter. */
+    chapters = restoreOutlineTitles(chapters, locatedFrom, selectedLocated);
+  } else {
+    const outlineTitles = extractOutlineTitles(outline);
+    if (outlineTitles && outlineTitles.length === chapters.length) {
+      /* Outline titles come from the manuscript, so the parseText
+         `titleSynthesized` flag no longer applies. */
+      chapters = chapters.map((c, i) => {
+        const { titleSynthesized: _drop, ...rest } = c;
+        return { ...rest, title: outlineTitles[i] };
+      });
+    }
   }
 
   /* If PDF metadata Title beats the parseText-derived one AND parseText
