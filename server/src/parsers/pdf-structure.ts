@@ -425,6 +425,15 @@ export interface TypoOptions {
   /* A numbered (`N. Title`) heading is read as a chapter only when at least this many
      characters of text follow it before the next heading. */
   numberedMinGap: number;
+  /* Only a candidate among the first this-many lines of its page (running heads and feet
+     not counted) can be a chapter heading (#6088). */
+  pageTopLines: number;
+  /* The chapter level is the largest heading style whose lines sit at least this many
+     characters apart (median), and the chosen headings must too (#6088). */
+  levelMinGap: number;
+  /* parsePdf keeps the non-typography result when the typography chapter count is within
+     this many of it (#6088). Read by parsePdf, not by the detector. */
+  bandChapters: number;
 }
 
 /* Starting values; task 8 calibrates them on the library sweep (see decision 3 in #6074's
@@ -434,6 +443,9 @@ export const TYPO_DEFAULTS: TypoOptions = {
   runningPages: 0.3,
   maxHeadingChars: 80,
   numberedMinGap: 600,
+  pageTopLines: 3,
+  levelMinGap: 3000,
+  bandChapters: 2,
 };
 
 const SENTENCE_END_RE = /[.!?;:,]["')\]”’]*$/u;
@@ -495,17 +507,36 @@ interface Candidate {
   pageIndex: number;
   text: string;
   num: number | null;
+  size: number;
+  bold: boolean;
+  /* Position among the page's lines, running heads and feet not counted. */
+  rank: number;
 }
 
-/* Picks heading lines from typographic lines. Pure. A heading is a short line (<= 80 chars)
-   starting with a letter or digit that is either sizeRatio x the body size, or bold at body
-   size or larger and alone (the next line on the page is not bold, and it ends without
-   sentence punctuation). Running heads and feet are excluded. Fewer than 2 headings gives [].
+const median = (xs: number[]): number => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((x, y) => x - y);
+  return s[Math.floor(s.length / 2)];
+};
 
-   Numbered headings (`1. Salt Road`) are subordinate: when 2 or more word-titled headings
-   exist the numbered ones are sections and are dropped. Otherwise only the first chain that
-   counts 1, 2, 3... in order is kept (see firstQualifyingChain). A contents list with blurbs,
-   numbered points and numbered notes therefore do not become chapters. */
+/* Picks the chapter headings from typographic lines. Pure (#6088). Steps, in order:
+
+   1. Candidates: a short line (<= 80 chars) starting with a letter or digit that is either
+      sizeRatio x the body size, or bold at body size or larger and alone (the next line on
+      the page is not bold, and it ends without sentence punctuation). Running heads and
+      feet are excluded and do not count towards a line's rank on its page.
+   2. Page-top: keep the candidates among the first pageTopLines lines of their page.
+   3. Chapter level: group those by style (size to the nearest 0.5 pt, bold), largest first
+      (bold first on a tie), and take the FIRST style with at least 2 lines whose median gap
+      (characters between consecutive lines of the style) is at least levelMinGap. Within it,
+      numbered (`1. Title`) headings are subordinate: when 2 or more word-titled headings
+      exist the numbered ones are dropped; otherwise only the first chain that counts
+      1, 2, 3... in order is kept (see firstQualifyingChain, which sees EVERY candidate, so
+      a contents list with blurbs does not become the chain). Fewer than 2 declines the
+      whole tier: it never falls through to the next style.
+   4. Gate: 2 <= count <= pages / 2 and median gap >= levelMinGap, else [].
+
+   Not an option: the 0.5 pt style rounding and the median definition (sorted[floor(n/2)]). */
 export function detectTypoHeadings(
   pages: TypoLine[][],
   opts: TypoOptions = TYPO_DEFAULTS,
@@ -517,22 +548,43 @@ export function detectTypoHeadings(
   const candidates: Candidate[] = [];
   const flatLines: TypoLine[] = [];
   pages.forEach((lines, pageIndex) => {
+    let rank = 0;
     lines.forEach((l, i) => {
       const flat = flatLines.length;
       flatLines.push(l);
+      const isRunning = running.has(normalizeLine(l.text));
+      const myRank = isRunning ? Number.POSITIVE_INFINITY : rank++;
       if (l.text.length > opts.maxHeadingChars || !HEADING_START_RE.test(l.text)) return;
-      if (running.has(normalizeLine(l.text))) return;
+      if (isRunning) return;
       const big = l.size >= opts.sizeRatio * body;
       const next = lines[i + 1];
       const alone = l.bold && l.size >= body && !(next && next.bold) && !SENTENCE_END_RE.test(l.text);
       if (!big && !alone) return;
       const m = NUMBERED_RE.exec(l.text);
-      candidates.push({ flat, pageIndex, text: l.text, num: m ? Number(m[1]) : null });
+      candidates.push({ flat, pageIndex, text: l.text, num: m ? Number(m[1]) : null, size: l.size, bold: l.bold, rank: myRank });
     });
   });
 
-  const words = candidates.filter((c) => c.num === null);
-  const numbered = candidates.filter((c) => c.num !== null);
+  const prefix = [0];
+  for (const l of flatLines) prefix.push(prefix[prefix.length - 1] + l.text.length);
+  /* Characters of every line strictly between consecutive lines of the list. */
+  const gapsOf = (cs: Candidate[]): number[] => cs.slice(1).map((c, i) => prefix[c.flat] - prefix[cs[i].flat + 1]);
+
+  const top = candidates.filter((c) => c.rank < opts.pageTopLines);
+  const styles = new Map<string, Candidate[]>();
+  for (const c of top) {
+    const k = `${Math.round(c.size * 2) / 2}|${c.bold ? 1 : 0}`;
+    styles.set(k, [...(styles.get(k) ?? []), c]);
+  }
+  const ordered = [...styles.entries()]
+    .map(([k, list]) => ({ size: Number(k.split('|')[0]), bold: k.endsWith('|1'), list }))
+    .sort((x, y) => y.size - x.size || Number(y.bold) - Number(x.bold));
+
+  const level = ordered.find((st) => st.list.length >= 2 && median(gapsOf(st.list)) >= opts.levelMinGap);
+  if (!level) return [];
+
+  const words = level.list.filter((c) => c.num === null);
+  const numbered = level.list.filter((c) => c.num !== null);
   let picked: Candidate[];
   if (words.length >= 2) {
     picked = words;
@@ -541,6 +593,7 @@ export function detectTypoHeadings(
     if (picked.length < 2) picked = words;
   }
   if (picked.length < 2) return [];
+  if (picked.length > pages.length / 2 || median(gapsOf(picked)) < opts.levelMinGap) return [];
   return picked.map((c) => ({ pageIndex: c.pageIndex, text: c.text }));
 }
 
