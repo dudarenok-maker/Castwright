@@ -88,6 +88,8 @@ describe('legacy MOBI TOC titles (#5734)', () => {
       ['a self-closing bookmark before a markup anchor', '<p><a id="toc"/><a {A}><i>The Lamp</i></a></p><p><a {B}>The Tide</a></p>', ['Chapter 3', 'The Tide']],
       ['a self-closing bookmark in an earlier paragraph', '<p><a name="top" /></p><p><a {A}>The Lamp</a></p><p><a {B}><b>The</b> Tide</a></p>', ['The Lamp', 'The Tide']],
       ['a nested anchor', '<p><a {A}>The Lamp <a {B}>The Tide</a></a></p>', null],
+      // sax 1.x strict accepts a duplicate attribute, 2.x rejects it; the patch's oracle must be the library's own sax (#6100)
+      ['a duplicate attribute on an anchor', '<p><a {A} class="t" class="u">The Lamp</a></p><p><a {B}>The Tide</a></p>', ['The Lamp', 'The Tide']],
       ['a closer with a space, `</a >`', '<p><a {A}>The <i>Lamp</i></a ></p><p><a {B}>The Tide</a></p>', ['The Lamp', 'The Tide']],
     ];
     it.each(rows)('%s parses at v1-4, v3 titles as on main', async (_name, toc, v4Labels) => {
