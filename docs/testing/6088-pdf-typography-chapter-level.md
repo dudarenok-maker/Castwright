@@ -99,9 +99,12 @@ This is a one-off cost at import (and at any re-read at version 7), not a per-pl
 5. **Count, not boundaries.** The bar counts chapters, not where they begin: some changed books
    open on a short front-matter chapter or carry chapters under 500 characters.
 6. **Import cost.** Roughly double the parse time for a PDF with no outline (above).
-7. **Floated drop caps leave the letter displaced (#6102).** A line of a single letter is never
+7. **Floated drop caps leave the letter displaced (#6102).** A line of one letter (`\p{L}`) is never
    a heading candidate (plan 304's amendment of 2026-12-21, owner-approved), so a decorative drop
-   cap is not chosen as the chapter level. A floated drop cap (CSS `::first-letter { float: left }`)
+   cap is not chosen as the chapter level. `\p{L}` also matches Han, kana and Hangul, so a
+   one-character CJK heading is never a candidate either: kanji-numeral heads `一`..`十` drop out and
+   one-kanji titles make the tier decline. The strictly-greater guard means such a book falls back
+   to v6 and never reads worse. A floated drop cap (CSS `::first-letter { float: left }`)
    is painted before its chapter's heading, so the text reads `T`, `The Lantern Road`,
    `hat morning...`. Chapters split at their real titles, but the letter is not put back: a
    chapter's body starts mid-word, the letter trails the previous chapter, and the text before

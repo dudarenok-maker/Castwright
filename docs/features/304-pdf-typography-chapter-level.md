@@ -59,7 +59,7 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
 
 1. **Candidates.** These are unchanged from #6074's `detectTypoHeadings`, except for the single-letter exclusion below (amendment 2026-12-21).
    - **Shape.** The line is at most `maxHeadingChars` long and starts with a letter or digit.
-   - **Not a drop cap (amended 2026-12-21, owner-approved).** The trimmed line is not a single alphabetic glyph (`/^\p{L}$/u`). A decorative drop cap is a one-letter line far larger than the heading, so without this a drop-cap style would be chosen as the chapter level. The line is still counted when ranking its page's lines (below).
+   - **Not a drop cap (amended 2026-12-21, owner-approved).** The trimmed line is not one letter (`/^\p{L}$/u`). `\p{L}` also matches Han, kana and Hangul, so a one-character CJK heading is never a candidate either: kanji-numeral heads `一`..`十` drop out, and a book of one-kanji titles makes the tier decline. The "only ever add chapters" guard means such a book falls back to v6 and never reads worse. A decorative drop cap is a one-letter line far larger than the heading, so without this a drop-cap style would be chosen as the chapter level. The line is still counted when ranking its page's lines (below).
    - **Not a running head.** The line is not a running head or foot (`runningHeadKeys`).
    - **Style.** Either the line is at least `sizeRatio` × the body size (`weightedMedianSize`), or all of these hold:
      - it is bold;
