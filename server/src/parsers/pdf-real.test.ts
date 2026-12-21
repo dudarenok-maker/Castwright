@@ -86,7 +86,8 @@ describe('real pdf-parse 2 - running header folio is not a chapter opener (#6046
 
 /* #6074: generated outline / typography fixtures (docs/testing/6074-make-structure-fixtures.mjs).
    Each is a shape numbers alone cannot tell apart; the extractor at version 5 gets it wrong.
-   The outline fixtures pass at version 6 (the outline tier). The two typography fixtures are
+   The outline fixtures run at the current extractor version (7) and pass through the outline
+   tier, which arrived at version 6 and carries on at 7. The two typography fixtures are
    3 pages with chapters of about 1,600 characters, which the chapter-level gate (at most
    pages / 2 headings, each at least 3,000 characters apart) always declines, so they stay
    `it.fails`; the multi-page fixture below carries the typography tier (#6088). */
