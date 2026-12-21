@@ -33,7 +33,7 @@
     "nanoid": "^6.0.2",
     "openai": "^7.77.0",
     "pdf-parse": "^2.4.5",
-    "pdfjs-dist": "6.5.438",
+    "pdfjs-dist": "5.4.296",
     "sax": "^2.0.0",
     "sharp": "^0.35.6",
     "undici": "^8.14.1",
