@@ -4,7 +4,7 @@
    only because server/package.json pins pdfjs-dist to the exact version pdf-parse
    depends on, so a single copy is installed (guarded by pdfjs-single-copy.test.ts).
    Two pdfjs copies in one process share global worker state and crash with
-   "API vN does not match Worker vM". parsePdf uses the outline functions; the typography ones are not wired (#6088). */
+   "API vN does not match Worker vM". parsePdf calls readPdfStructure, which reads the outline and, at extractor version 7 and up, the typography (#6088). */
 
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
@@ -76,8 +76,8 @@ async function outlineOf(doc: PdfDocLike & { getOutline(): Promise<unknown> }): 
   return await convert(doc, outline);
 }
 
-/* Reads the outline and the typography of one PDF from ONE loaded document. Not called by
-   parsePdf, which reads the outline only (#6088 holds the typography tier). Typography is read only when `needTypography(outline)` says the outline
+/* Reads the outline and the typography of one PDF from ONE loaded document. Called by
+   parsePdf. Typography is read only when `needTypography(outline)` says the outline
    did not settle the chapters, since reading every page's fonts is the costly part. */
 export async function readPdfStructure(
   data: Uint8Array,
@@ -299,7 +299,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
   });
 }
 
-/* ---- Typography reader and heading detector (task 6, not wired into parsePdf) ---- */
+/* ---- Typography reader and heading detector (read by parsePdf at extractor version 7 and up, #6088) ---- */
 
 export interface TypoLine {
   text: string;
