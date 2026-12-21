@@ -7,6 +7,9 @@
 // (headless Chromium prints HTML to PDF). Usage:
 //   node docs/testing/6074-make-structure-fixtures.mjs [out dir]
 // Default out dir: server/src/parsers/__fixtures__.
+// #6088 adds structure-typography-chapters.pdf: 8 chapters at 18 pt, each on a new page with
+// 3,500+ characters of body and a bold 14 pt section heading inside it, no outline, ~16 pages, so
+// the chapter-level typography rule's gate (2 <= count <= pages / 2) can accept it.
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +56,33 @@ const partsBody = () => {
   return `${part('Part One', 20)}${part('Part Two', 30)}`;
 };
 
+// #6088: 8 invented chapter titles; each chapter opens a new page and holds one 14 pt bold section
+// heading mid-chapter. Body prose is the same invented word pool (12 paragraphs, ~4,000+ chars).
+const CHAPTER_TITLES = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', "The Clockwright's Debt", 'Low Water', 'The Net Loft', 'Last Light at the Bar'];
+const SECTION_TITLES = ['The Ledger', 'The Sea Wall', 'The Price of Rope', 'The Late Ferry', 'The Hinges', 'The Turn of the Tide', 'The Second Letter', 'The Bells'];
+const typographyChaptersBody = () =>
+  CHAPTER_TITLES.map((t, k) => `<h1>${t}</h1>${paras(40 + k * 5, 6)}<h2>${SECTION_TITLES[k]}</h2>${paras(43 + k * 5, 6)}`).join('');
+const typographyCss = `
+body{font:11pt Georgia,serif;margin:0;line-height:1.35}
+p{margin:0 0 .6em 0;text-indent:1.2em;text-align:justify}
+h1{font-size:18pt;font-weight:bold;margin:0 0 .6em 0;break-before:page}
+h1:first-child{break-before:auto}
+h2{font-size:14pt;font-weight:bold;margin:1em 0 .4em 0}
+`;
+
+// #6088 review: the same book with a decorative floated drop cap on each chapter's first paragraph
+// (`::first-letter`, 44 pt). Chromium paints the floated letter before the heading, so the text
+// layer reads `T`, `The Lantern Road`, `hat morning...`: a one-character line far larger than the
+// heading. Two openers: ordinary letters, and letters a bare-numeral read takes for roman numerals
+// (I, M, L, D, C), so a drop cap picked as the chapter level would also merge chapters.
+const OPENERS = ['That morning, the harbour clerk', 'When the tide turned, Ilsa', 'Nobody on the quay', 'By the second bell, the ferryman', 'Rain came early and the clockwright', 'Salt had crusted the lamps and her sister', 'Under the sea wall the night watch', 'Grey light found the net-mender'];
+const ROMAN_OPENERS = ['In the end the harbour clerk', 'Many years on, Ilsa', 'In winter the old ferryman', 'Long after that, the lamp-trimmer', 'Dawn came late and the clockwright', 'Cold rain fell while her sister', 'It was low water when the night watch', 'Many boats stood idle while the net-mender'];
+const dropCapBody = (openers) => () =>
+  CHAPTER_TITLES.map((t, k) => `<h1>${t}</h1><p>${openers[k]} ${VERBS[k]} ${TAILS[(k * 3 + 1) % 8]}.</p>${paras(40 + k * 5, 6)}<h2>${SECTION_TITLES[k]}</h2>${paras(43 + k * 5, 6)}`).join('');
+const dropCapCss = `${typographyCss}
+h1 + p::first-letter{float:left;font-size:44pt;line-height:1;font-weight:normal;padding-right:4pt}
+`;
+
 // Outline files: h1/h2 sized by the browser defaults except sections, which sit at body size.
 // Typo files: no outline; headings are 1.5x body size and bold, section numbers stay body size/weight.
 const css = `
@@ -62,7 +92,7 @@ p.note{text-indent:0;margin:0 0 .3em 0}
 h1{font-size:1.5em;font-weight:bold;margin:1.2em 0 .5em 0}
 h2{font-size:1em;font-weight:normal;margin:.8em 0 .3em 0}
 `;
-const doc = (body) => `<html><head><style>${css}</style></head><body>${body}</body></html>`;
+const doc = (body, sheet = css) => `<html><head><style>${sheet}</style></head><body>${body}</body></html>`;
 
 const FILES = [
   { name: 'structure-outline-notes.pdf', outline: true, body: notesBody },
@@ -70,12 +100,16 @@ const FILES = [
   { name: 'structure-outline-parts.pdf', outline: true, body: partsBody },
   { name: 'structure-typo-notes.pdf', outline: false, body: notesBody },
   { name: 'structure-typo-sections.pdf', outline: false, body: sectionsBody },
+  { name: 'structure-typography-chapters.pdf', outline: false, body: typographyChaptersBody, sheet: typographyCss },
+  { name: 'structure-typography-dropcap.pdf', outline: false, body: dropCapBody(OPENERS), sheet: dropCapCss },
+  { name: 'structure-typography-dropcap-roman.pdf', outline: false, body: dropCapBody(ROMAN_OPENERS), sheet: dropCapCss },
 ];
 
-const browser = await chromium.launch();
+// CHROMIUM_EXECUTABLE points at a Chromium build when playwright's own download is not installed.
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || undefined });
 const page = await browser.newPage();
 for (const f of FILES) {
-  await page.setContent(doc(f.body()));
+  await page.setContent(doc(f.body(), f.sheet));
   await page.pdf({
     path: join(outDir, f.name),
     format: 'Letter',

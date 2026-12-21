@@ -439,41 +439,52 @@ describe('readTypographyLines (#6074)', () => {
   });
 });
 
-describe('detectTypoHeadings (#6074)', () => {
+/* #6088: the chapter-level rule needs real chapter lengths. A "page" below holds about 3,600
+   characters (60 prose lines), a heading's gap to the next one is at least levelMinGap (3,000),
+   and a book needs at least twice as many pages as chapters. */
+const longProse = (tag = 'tide'): TypoLine[] => prose(60, tag);
+const filler = (tag: string): TypoLine[] => longProse(`fill-${tag}`);
+/* One chapter per two pages: [heading + prose], [prose]. */
+const chapterBook = (heads: TypoLine[], bodyTag = 'ch'): TypoLine[][] =>
+  heads.flatMap((h, i) => [[h, ...longProse(`${bodyTag}${i}`)], filler(`${bodyTag}${i}`)]);
+
+describe('detectTypoHeadings (#6074, rewritten for #6088)', () => {
   it('finds size-ratio headings', () => {
-    const pages = [[big('The Tide'), ...prose(8)], [...prose(4), big('The Reef'), ...prose(4)]];
+    const pages = [[big('The Tide'), ...longProse('a')], filler('a'), [big('The Reef'), ...longProse('b')], filler('b')];
     expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
   });
 
   it('finds a bold-only heading at body size on its own line', () => {
-    const pages = [[boldLine('The Tide'), ...prose(8)], [...prose(4), boldLine('The Reef'), ...prose(4)]];
+    const pages = [[boldLine('The Tide'), ...longProse('a')], filler('a'), [boldLine('The Reef'), ...longProse('b')], filler('b')];
     expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
   });
 
   it('does not read a bold inline sentence as a heading', () => {
     const pages = [
-      [big('The Tide'), ...prose(3), boldLine('She said it twice and meant it.'), ...prose(3)],
-      [boldLine('Three bold lines in a row'), boldLine('are one bold paragraph.'), ...prose(3), big('The Reef'), ...prose(4)],
+      [big('The Tide'), ...prose(3), boldLine('She said it twice and meant it.'), ...longProse('a')],
+      [boldLine('Three bold lines in a row'), boldLine('are one bold paragraph.'), ...longProse('b')],
+      [big('The Reef'), ...longProse('c')],
+      filler('c'),
     ];
     expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
   });
 
   it('excludes a running head repeated on every page', () => {
     const page = (n: number, head?: string): TypoLine[] => [
-      boldLine('THE LANTERN ROAD'),
+      big('THE LANTERN ROAD'),
       ...(head ? [big(head)] : []),
-      ...prose(5, `p${n}`),
+      ...longProse(`p${n}`),
     ];
-    const pages = [page(1, 'The Tide'), page(2), page(3, 'The Reef'), page(4), page(5)];
+    const pages = [page(1, 'The Tide'), page(2), page(3, 'The Reef'), page(4), page(5), page(6)];
     for (const p of pages) p[0].y = 760;
     expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
   });
 
   it('excludes a page-number footer', () => {
-    const pages = [1, 2, 3, 4, 5].map((n) => [
+    const pages = [1, 2, 3, 4, 5, 6].map((n) => [
+      ln(`${n}`, { bold: true, size: HEAD, y: 30 }),
       ...(n === 1 ? [big('The Tide')] : n === 4 ? [big('The Reef')] : []),
-      ...prose(5, `p${n}`),
-      ln(`${n}`, { bold: true, y: 30 }),
+      ...longProse(`p${n}`),
     ]);
     expect(titles(pages)).toEqual(['The Tide', 'The Reef']);
   });
@@ -485,26 +496,150 @@ describe('detectTypoHeadings (#6074)', () => {
   it('exposes calibration defaults', () => {
     expect(TYPO_DEFAULTS.sizeRatio).toBe(1.2);
     expect(TYPO_DEFAULTS.runningPages).toBe(0.3);
+    expect(TYPO_DEFAULTS.pageTopLines).toBe(3);
+    expect(TYPO_DEFAULTS.levelMinGap).toBe(3000);
+    expect(TYPO_DEFAULTS.bandChapters).toBe(2);
   });
 
-  it('finds exactly the 5 and the 4 true headings on the typo fixtures', async () => {
+  /* The two fixtures are 3 pages of ~1,600-character chapters, which the chapter-level gate
+     declines (see the next test). Each fixture's real lines are re-paged here, one chapter per
+     page with filler after it, so the true headings are still what is read from real fonts. */
+  const repaged = (lines: TypoLine[]): TypoLine[][] => {
+    const pages: TypoLine[][] = [];
+    for (const l of lines) {
+      if (l.size > 14) pages.push([l]);
+      else if (pages.length) pages[pages.length - 1].push(l);
+    }
+    return pages.flatMap((p, i) => [[...p, ...longProse(`fx${i}`)], filler(`fx${i}`)]);
+  };
+
+  it('finds exactly the 5 and the 4 true headings on the typo fixtures, once paged to chapter length', async () => {
     const notes = await readTypographyLines(new Uint8Array(load('structure-typo-notes.pdf')));
-    expect(titles(notes)).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', 'Notes']);
+    expect(titles(repaged(notes.flat()))).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', 'Notes']);
     const sections = await readTypographyLines(new Uint8Array(load('structure-typo-sections.pdf')));
-    expect(titles(sections)).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry']);
+    expect(titles(repaged(sections.flat()))).toEqual(['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry']);
+  });
+
+  it('declines the short typo fixtures as they are (chapters under levelMinGap)', async () => {
+    const notes = await readTypographyLines(new Uint8Array(load('structure-typo-notes.pdf')));
+    expect(titles(notes)).toEqual([]);
+    const sections = await readTypographyLines(new Uint8Array(load('structure-typo-sections.pdf')));
+    expect(titles(sections)).toEqual([]);
+  });
+});
+
+describe('detectTypoHeadings: a one-letter line is never a heading (#6088 review)', () => {
+  /* A floated drop cap is painted before the heading, so each chapter page opens `T`, `The Lantern
+     Road`: a one-character line far larger than the heading, ahead of it on the page. */
+  const dropCapBook = (letters: string[], heads: string[]): TypoLine[][] =>
+    heads.flatMap((h, i) => [
+      [ln(letters[i], { size: 44 }), big(h), ...longProse(`dc${i}`)],
+      filler(`dc${i}`),
+    ]);
+  const HEADS = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry'];
+
+  it('picks the headings, not the drop caps', () => {
+    expect(titles(dropCapBook(['T', 'A', 'S', 'T'], HEADS))).toEqual(HEADS);
+  });
+
+  it('picks the headings when the drop caps read as roman numerals', () => {
+    expect(titles(dropCapBook(['I', 'M', 'I', 'L'], HEADS))).toEqual(HEADS);
+  });
+});
+
+describe('detectTypoHeadings: chapter level (#6088)', () => {
+  it('keeps only page-top candidates', () => {
+    const pages = Array.from({ length: 12 }, (_, i) =>
+      i % 2 === 0
+        ? [...prose(10, `r${i}`), boldLine(`Run-in head ${i}`), ...prose(50, `r${i}b`)]
+        : longProse(`r${i}`),
+    );
+    expect(titles(pages)).toEqual([]);
+  });
+
+  it('chooses one style as the chapter level', () => {
+    const pages: TypoLine[][] = [];
+    for (let c = 0; c < 12; c++) {
+      pages.push([ln(`Chapter ${c + 1} Harbor`, { size: 18, bold: true }), ...prose(133, `c${c}`)]);
+      for (let k = 0; k < 3; k++) pages.push([ln(`Section ${c}.${k} Quay`, { size: 14, bold: true }), ...prose(25, `c${c}s${k}`)]);
+    }
+    const out = titles(pages);
+    expect(out).toHaveLength(12);
+    expect(out.every((t) => /^Chapter \d+ Harbor$/.test(t))).toBe(true);
+  });
+
+  it('skips a style whose gaps are short after the page-top filter', () => {
+    const pages = Array.from({ length: 16 }, (_, i) => [
+      ln(`Plate ${['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa', 'Lambda', 'Mu', 'Nu', 'Xi', 'Omicron', 'Pi'][i]}`, { size: 20, bold: true }),
+      ...(i % 4 === 0 ? [ln(`Chapter ${['One', 'Two', 'Three', 'Four'][i / 4]} Quay`, { size: 18, bold: true })] : []),
+      ...prose(33, `s${i}`),
+    ]);
+    expect(titles(pages)).toEqual(['Chapter One Quay', 'Chapter Two Quay', 'Chapter Three Quay', 'Chapter Four Quay']);
+  });
+
+  it('declines when more than half the pages open a chapter (gate)', () => {
+    const pages = [0, 1, 2, 3].map((i) => [big(`Chapter ${i} Reef`), ...longProse(`g${i}`)]);
+    expect(titles(pages)).toEqual([]);
+    expect(titles([...pages, ...pages.map((_, i) => filler(`g${i}`))])).toHaveLength(4);
+  });
+
+  it('one page declines', () => {
+    expect(titles([[big('The Tide'), big('The Reef'), ...longProse('one')]])).toEqual([]);
+  });
+
+  it('contents list with blurbs takes the real chapter 1', () => {
+    /* One contents page of entries with blurbs, then the real chapters. Only the first entry is
+       page-top, so a chain that looked only at the style's own lines would start there. */
+    const entries = [
+      Array.from({ length: 12 }, (_, k) => [
+        boldLine(`${k + 1}. Chapter title ${k + 1}`),
+        ln('A short blurb describing what happens in this chapter of the book,'),
+        ln('and who is in it, set in plain body type under the entry.'),
+      ]).flat(),
+    ];
+    const names = ['Salt Road', 'Stone Harbor', 'Low Tide', 'Red Sail', 'Cold Quay', 'Long Net', 'Dry Dock', 'Last Light'];
+    const real = chapterBook(names.map((n, i) => boldLine(`${i + 1}. ${n}`)));
+    const out = titles([...entries, ...real]);
+    expect(out).toHaveLength(8);
+    expect(out[0]).toBe('1. Salt Road');
+  });
+
+  it('known limit (#6088): a title in the chapter style becomes chapter 1', () => {
+    const pages = [[big('The Coalfall Tales'), ...longProse('t')], filler('t'), ...chapterBook([big('The Tide'), big('The Reef'), big('The Quay')])];
+    expect(titles(pages)).toEqual(['The Coalfall Tales', 'The Tide', 'The Reef', 'The Quay']);
+  });
+
+  it('known limit (#6088): Part headings over chapters are chosen', () => {
+    const part = (n: string): TypoLine => ln(`Part ${n}`, { size: 22, bold: true });
+    const pages = [
+      [part('One'), ...longProse('p1')],
+      ...chapterBook([big('The Tide'), big('The Reef'), big('The Quay')], 'a'),
+      [part('Two'), ...longProse('p2')],
+      ...chapterBook([big('The Weir'), big('The Lock'), big('The Mill')], 'b'),
+    ];
+    expect(titles(pages)).toEqual(['Part One', 'Part Two']);
+  });
+
+  it('a qualifying style whose selection is empty declines without falling through', () => {
+    const odd = (n: number, t: string): TypoLine => ln(`${n}. ${t}`, { size: 22, bold: true });
+    const pages = chapterBook([odd(5, 'Alpha'), odd(7, 'Beta'), big('The Tide'), big('The Reef'), big('The Quay')]);
+    expect(titles(pages)).toEqual([]);
   });
 });
 
 describe('detectTypoHeadings: titled numbered headings (#6074, scope from #6063)', () => {
-  const chapterBody = (): TypoLine[] => prose(14);
+  const NAMES = ['Salt Road', 'Stone Harbor', 'Low Tide', 'Red Sail', 'Cold Quay', 'Long Net', 'Dry Dock', 'Last Light'];
   const numberedChapters = (n: number, listAt?: { chapter: number; items: number }): TypoLine[][] =>
     Array.from({ length: n }, (_, i) => [
-      boldLine(`${i + 1}. ${['Salt Road', 'Stone Harbor', 'Low Tide', 'Red Sail', 'Cold Quay', 'Long Net', 'Dry Dock', 'Last Light'][i]}`),
-      ...chapterBody(),
-      ...(listAt && listAt.chapter === i + 1
-        ? Array.from({ length: listAt.items }, (_, k) => ln(`${k + 1}. Buy item ${k + 1}`))
-        : []),
-    ]);
+      [
+        boldLine(`${i + 1}. ${NAMES[i]}`),
+        ...longProse(`n${i}`),
+        ...(listAt && listAt.chapter === i + 1
+          ? Array.from({ length: listAt.items }, (_, k) => ln(`${k + 1}. Buy item ${k + 1}`))
+          : []),
+      ],
+      filler(`n${i}`),
+    ]).flat();
 
   it('reads `N. Title` bold lines as chapters', () => {
     expect(titles(numberedChapters(8))).toEqual([
@@ -514,9 +649,9 @@ describe('detectTypoHeadings: titled numbered headings (#6074, scope from #6063)
 
   it('keeps 6 word-titled chapters, not their restarting numbered sections (6, not 25)', () => {
     const pages = Array.from({ length: 6 }, (_, c) => [
-      big(`Chapter ${['One', 'Two', 'Three', 'Four', 'Five', 'Six'][c]}: Harbor ${c}`),
-      ...[1, 2, 3, 4].flatMap((k) => [boldLine(`${k}. Section ${k}`), ...prose(10, `c${c}s${k}`)]),
-    ]);
+      [big(`Chapter ${['One', 'Two', 'Three', 'Four', 'Five', 'Six'][c]}: Harbor ${c}`), boldLine('1. Section 1'), ...prose(25, `c${c}s1`), boldLine('2. Section 2'), ...prose(25, `c${c}s2`)],
+      [boldLine('3. Section 3'), ...prose(25, `c${c}s3`), boldLine('4. Section 4'), ...prose(25, `c${c}s4`)],
+    ]).flat();
     expect(detectTypoHeadings(pages)).toHaveLength(6);
   });
 

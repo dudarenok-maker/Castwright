@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 issue: 6088
 depends-on: 303
 ---
@@ -15,7 +15,7 @@ depends-on: 303
 - choose one heading style as the chapter level;
 - gate the result on plausibility.
 
-`parsePdf` then wires that tier in at a new extractor version, through the same post-detection steps #6074 used, and keeps the non-typography result whenever the typography count is within 2 of it.
+`parsePdf` then wires that tier in at a new extractor version, through the same post-detection steps #6074 used, and keeps the non-typography result whenever the typography count is within 2 of it, or is not greater than it (amendment 2026-12-21).
 
 **Tech Stack:** TypeScript, Vitest, pdfjs-dist (as pinned by #6074).
 
@@ -57,8 +57,9 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
 
 ### The rule, exactly as measured (variant A0)
 
-1. **Candidates.** These are unchanged from #6074's `detectTypoHeadings`.
+1. **Candidates.** These are unchanged from #6074's `detectTypoHeadings`, except for the single-letter exclusion below (amendment 2026-12-21).
    - **Shape.** The line is at most `maxHeadingChars` long and starts with a letter or digit.
+   - **Not a drop cap (amended 2026-12-21, owner-approved).** The trimmed line is not one letter (`/^\p{L}$/u`). `\p{L}` also matches Han, kana and Hangul, so a one-character CJK heading is never a candidate either: kanji-numeral heads `一`..`十` drop out, and a book of one-kanji titles makes the tier decline. The "only ever add chapters" guard means such a book falls back to v6 and never reads worse. A decorative drop cap is a one-letter line far larger than the heading, so without this a drop-cap style would be chosen as the chapter level. The line is still counted when ranking its page's lines (below).
    - **Not a running head.** The line is not a running head or foot (`runningHeadKeys`).
    - **Style.** Either the line is at least `sizeRatio` × the body size (`weightedMedianSize`), or all of these hold:
      - it is bold;
@@ -84,7 +85,7 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
    4. `rewriteLocatedHeadings`;
    5. skip `normalizePdfText`;
    6. `parseText`.
-6. **Band.** Compare the final chapter count of the typography result with the result this version gets without typography. That result is the outline tier declining, then the v5 bare-numeral path. If the two counts differ by `bandChapters` (2) or less, use the non-typography result **entirely**, including its text and titles. If the typography read throws, the tier declines.
+6. **Band.** Compare the final chapter count of the typography result with the result this version gets without typography. That result is the outline tier declining, then the v5 bare-numeral path. If the two counts differ by `bandChapters` (2) or less, use the non-typography result **entirely**, including its text and titles. If the typography read throws, the tier declines. **Amended 2026-12-21 (owner-approved):** the typography result is also used only when its final chapter count is **strictly greater** than the non-typography result's; otherwise the non-typography result is used entirely, text and titles included, the same fallback the band uses. Both conditions must allow the typography result (the tier only ever adds chapters).
 
 ### Goals, non-goals, anti-goals
 
@@ -103,6 +104,15 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
    - 7 open on a short front-matter chapter (v5: 5 by body length alone);
    - 24 chapters are under 500 characters (v5: 21).
 6. **Import cost.** Every non-outline PDF pays a per-page font read at the new version. Task 4 measures it.
+7. **Floated drop caps leave the letter displaced (added 2026-12-21, #6102).** The rule never reads a drop cap as a heading, but a floated drop cap (CSS `::first-letter { float: left }`) is painted before its chapter's heading, so the text layer reads `T`, `The Lantern Road`, `hat morning...`. Each chapter then splits at its real title, and the letter is not put back: a chapter's body starts mid-word, the letter trails the previous chapter, and the text before the first heading is a front chapter of one character (`Chapter 1`). Re-joining the letter is follow-up #6102 and is not done here. CSS `initial-letter` drop caps extract in reading order and are unaffected.
+
+### Amendment 2026-12-21 (owner-approved, second): only ever add chapters
+
+The re-sweep of amendment 1 put book #56 at 17 chapters against 198 (version 6 read 52): with the drop cap excluded the book took the typography path, which lost chapters. Owner ruling, option 2, amending step 6 above: the typography result is used only when its final chapter count is strictly greater than the non-typography result's, checked after the band (both must allow it); otherwise the non-typography result is used entirely, text and titles included. Re-sweep: 0 worse, the same 11 closer and 70 unchanged, #56 back at 52 (figures in `docs/testing/6088-pdf-typography-chapter-level.md`). Pinned by `keeps the non-typography result when typography finds fewer chapters, even outside the band` (`pdf-typography-tier.test.ts`); mutated (condition removed), it goes red.
+
+### Amendment 2026-12-21 (owner-approved): single-letter lines are never candidates
+
+PR review pass 1 found that a chapter-opening drop cap (a one-character line, larger than the heading, rank 1 under it) was the first style `ordered.find` accepted, so chapters were titled `T`, `W`, `N`... and letters read as roman numerals (I, M, L...) were filtered by `BARE_NUMERAL_RE`, merging chapters. Owner ruling, option (a): a line of a single letter is never a heading candidate, so a drop-cap style can never be the chapter level. Owner ruling 2: rule only, record the displaced letter as known limit 7; the re-join is #6102. This amends the binding A0 candidate text; every other step is as measured. Pinned by `detectTypoHeadings: a one-letter line is never a heading` (`pdf-structure.test.ts`) and the two drop-cap fixtures in `pdf-real.test.ts`.
 
 ## Global Constraints
 
@@ -224,4 +234,6 @@ Two spikes ran each candidate rule through the real `parsePdf` pipeline on the 7
 
 ## Ship notes
 
-_Not shipped._
+Status stays `active` until the verify child's PR merges; the SHA is left for it.
+
+Version 7 ships the chapter-level typography tier. Library sweep (81 PDFs compared with their EPUB): 0 books further from their EPUB than version 6, 11 closer, 70 unchanged. One mismatch with the spike's reference (#38, reference 11, built 4: the locator finds 0.75 of its 12 headings, under the 0.8 trust ratio). Parse time for a PDF with no outline is about 2.3x the median. Write-up: [`docs/testing/6088-pdf-typography-chapter-level.md`](../testing/6088-pdf-typography-chapter-level.md).
