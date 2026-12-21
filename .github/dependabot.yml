@@ -87,8 +87,18 @@ updates:
     # 7.x, reddens the four guard tests that walk the classic Compiler API
     # directly (#3277), and blocks the rest of the group's bumps behind it
     # every week. Remove once #3277 closes.
+    #
+    # pdfjs-dist major is held too (#6100): pdf-parse 2.4.5 pins pdfjs-dist 5.4.296
+    # exactly, so a 6.x bump yields two pdfjs copies (the single-copy guard, #6074,
+    # goes red), and forcing one copy breaks pdf-parse, whose PDFParse.destroy() calls
+    # doc.destroy() -- removed in pdfjs 6. Lift once pdf-parse supports pdfjs 6;
+    # then server/src/parsers/pdf-structure.ts also needs loadingTask.destroy() in
+    # place of doc.destroy() and fontExtraProperties: true on getDocument (font
+    # names), as found on #6100.
     ignore:
       - dependency-name: 'typescript' # #3277 — TS7 drops the classic Compiler API our guard tests use
+      - dependency-name: 'pdfjs-dist' # #6100 — pdf-parse 2.4.5 pins pdfjs-dist 5.4.296 and calls doc.destroy() (gone in 6)
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: 'github-actions'
     directories:
