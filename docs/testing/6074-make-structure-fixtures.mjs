@@ -7,6 +7,9 @@
 // (headless Chromium prints HTML to PDF). Usage:
 //   node docs/testing/6074-make-structure-fixtures.mjs [out dir]
 // Default out dir: server/src/parsers/__fixtures__.
+// #6088 adds structure-typography-chapters.pdf: 8 chapters at 18 pt, each on a new page with
+// 3,500+ characters of body and a bold 14 pt section heading inside it, no outline, ~16 pages, so
+// the chapter-level typography rule's gate (2 <= count <= pages / 2) can accept it.
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +56,20 @@ const partsBody = () => {
   return `${part('Part One', 20)}${part('Part Two', 30)}`;
 };
 
+// #6088: 8 invented chapter titles; each chapter opens a new page and holds one 14 pt bold section
+// heading mid-chapter. Body prose is the same invented word pool (12 paragraphs, ~4,000+ chars).
+const CHAPTER_TITLES = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry', "The Clockwright's Debt", 'Low Water', 'The Net Loft', 'Last Light at the Bar'];
+const SECTION_TITLES = ['The Ledger', 'The Sea Wall', 'The Price of Rope', 'The Late Ferry', 'The Hinges', 'The Turn of the Tide', 'The Second Letter', 'The Bells'];
+const typographyChaptersBody = () =>
+  CHAPTER_TITLES.map((t, k) => `<h1>${t}</h1>${paras(40 + k * 5, 6)}<h2>${SECTION_TITLES[k]}</h2>${paras(43 + k * 5, 6)}`).join('');
+const typographyCss = `
+body{font:11pt Georgia,serif;margin:0;line-height:1.35}
+p{margin:0 0 .6em 0;text-indent:1.2em;text-align:justify}
+h1{font-size:18pt;font-weight:bold;margin:0 0 .6em 0;break-before:page}
+h1:first-child{break-before:auto}
+h2{font-size:14pt;font-weight:bold;margin:1em 0 .4em 0}
+`;
+
 // Outline files: h1/h2 sized by the browser defaults except sections, which sit at body size.
 // Typo files: no outline; headings are 1.5x body size and bold, section numbers stay body size/weight.
 const css = `
@@ -62,7 +79,7 @@ p.note{text-indent:0;margin:0 0 .3em 0}
 h1{font-size:1.5em;font-weight:bold;margin:1.2em 0 .5em 0}
 h2{font-size:1em;font-weight:normal;margin:.8em 0 .3em 0}
 `;
-const doc = (body) => `<html><head><style>${css}</style></head><body>${body}</body></html>`;
+const doc = (body, sheet = css) => `<html><head><style>${sheet}</style></head><body>${body}</body></html>`;
 
 const FILES = [
   { name: 'structure-outline-notes.pdf', outline: true, body: notesBody },
@@ -70,12 +87,13 @@ const FILES = [
   { name: 'structure-outline-parts.pdf', outline: true, body: partsBody },
   { name: 'structure-typo-notes.pdf', outline: false, body: notesBody },
   { name: 'structure-typo-sections.pdf', outline: false, body: sectionsBody },
+  { name: 'structure-typography-chapters.pdf', outline: false, body: typographyChaptersBody, sheet: typographyCss },
 ];
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
 for (const f of FILES) {
-  await page.setContent(doc(f.body()));
+  await page.setContent(doc(f.body(), f.sheet));
   await page.pdf({
     path: join(outDir, f.name),
     format: 'Letter',
