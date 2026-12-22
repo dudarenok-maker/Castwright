@@ -5,6 +5,13 @@ chapter count than at version 7, 2 read closer, and every count matches the refe
 [305](../features/305-pdf-numbered-headings.md). Books are referred to by sorted index only; no
 title, author, file name or excerpt is recorded.
 
+The sweep was run at `7c4ab661`, before the review fixes to the half-of-the-titles check
+(`3c6428c2`) and to step 1, the outline step (`de47fb10` through `674b15b3`), and was not re-run.
+The counts still stand. The first fix makes that check compare the titles the reference compares,
+and the reference's counts already matched. Step 1 still returns either the strict or the wrapped
+result, and the 7 books decided there have equal version 7 and version 8 counts, with no wrapped
+match.
+
 ## Method
 
 [`6046-library-sweep.mjs`](6046-library-sweep.mjs) ran over the owner's library at extractor
