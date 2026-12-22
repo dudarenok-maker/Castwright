@@ -72,9 +72,17 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         when the result has more chapters than the version-6 result, and more
         than `bandChapters` (2) more; otherwise the version-6 text and
         titles stand. Only PDF output changes at 7; books pinned to 1-6 keep
-        their text. */
+        their text.
+   - 8: #6118: three more PDF chapter splits over the version-7 result. A
+        bookmark or heading that wraps onto two or three lines is found
+        (`joinWrapped`); an outline that is not trusted as is, is tried with one
+        leading number stripped from each title; and bold headings anywhere on
+        the page are read (`detectAnywhereHeadings`). The last two replace the
+        version-7 result only when they add more than `bandChapters` (2)
+        chapters. Only PDF output changes at 8; books pinned to 1-7 keep their
+        text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 7;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 8;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
