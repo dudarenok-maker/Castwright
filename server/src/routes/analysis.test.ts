@@ -173,7 +173,7 @@ vi.mock('../analyzer/select-analyzer.js', async () => {
 });
 
 /* #2267 — `resolveBookLanguageForManuscript` (analysis.ts) resolves a book's
-   language via `findBookByManuscriptId`, which scans the REAL on-disk
+   language via `findBookByManuscriptId`, which scans the on-disk
    `BOOKS_ROOT` tree — a tmpdir-based test book (as every provenance test
    below uses) is never found there, so it always falls through to the 'en'
    default (see the existing "writes analysisProvenance..." test's comment).
@@ -181,7 +181,7 @@ vi.mock('../analyzer/select-analyzer.js', async () => {
    fully-cached-book §4 test below needs a language WITH a paragraph-dash
    convention (ru) to get a non-`undefined` legibility reading. Mirrors the
    `__analyzer_device_test_phase1_selection` global-hook pattern above rather
-   than a real BOOKS_ROOT write (which would touch the real workspace) or a
+   than writing a book into BOOKS_ROOT or a
    file-wide behavior change (every other test keeps the real 'en' fallback
    since the override only fires when the hook is set for that manuscriptId). */
 vi.mock('../workspace/scan.js', async () => {

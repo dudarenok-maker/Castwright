@@ -26,9 +26,8 @@ vi.mock('../workspace/file-lock.js', async (importOriginal) => {
   return { ...actual, withStateJsonLock: vi.fn(actual.withStateJsonLock) };
 });
 
-/* The server test forks share one workspace, so the global `.staging/` can hold
-   a concurrent import test's dir; wrap makeStagingDir to learn THIS import's
-   exact dir by identity rather than by diffing the directory listing. */
+/* Wrap makeStagingDir to learn THIS import's exact dir by identity rather than
+   by diffing the directory listing. */
 vi.mock('../workspace/portable-staging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/portable-staging.js')>();
   return { ...actual, makeStagingDir: vi.fn(actual.makeStagingDir) };

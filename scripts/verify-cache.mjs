@@ -158,6 +158,9 @@ export const STEPS = [
            this can never sweep .venv/node_modules PowerShell. */
         '**/*.{ps1,psm1}',
         'scripts/tests/fixtures/**',
+        /* mobile-visual-gate.test.mjs lists these baseline dirs at RUNTIME and
+           fails if one is empty. */
+        'e2e/linux/responsive/visual.spec.ts/{mobile,tablet}-chrome/*.png',
         /* pinokio-scripts/** is an input because scripts/tests/git-scrub.test.mjs
            (#2216) scans that whole directory for unscrubbed `git` spawns — the
            first hooks test whose scan surface reaches outside scripts/** at
@@ -419,6 +422,9 @@ export const STEPS = [
         // config-only diff (e.g. reintroducing process.cwd()) printed
         // test:hooks [cached] and skipped its CI leg. Same #1847 trap.
         'playwright.config.ts',
+        // mobile-visual-gate.test.mjs (#6107) reads this spec's configured mode
+        // at RUNTIME, so a spec-only diff must run the guard.
+        'e2e/responsive/visual.spec.ts',
         // clear-stale-vite-lock.test.mjs (#5004) reads EVERY root
         // *.config.{ts,mts} webServer.command at RUNTIME (the marketing
         // config's clear prefix, a new config's vite launch) — same trap, so

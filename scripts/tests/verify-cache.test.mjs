@@ -862,6 +862,22 @@ test('computeScopes: a playwright.config.ts-only diff puts test:hooks in scope',
   assert.equal(s.step_test_hooks, true);
 });
 
+// mobile-visual-gate.test.mjs reads visual.spec.ts and the linux mobile/tablet
+// baseline dirs at RUNTIME (#6107), so a diff touching only those must select
+// test:hooks, and they must be hashed into its cache key.
+for (const file of [
+  'e2e/responsive/visual.spec.ts',
+  'e2e/linux/responsive/visual.spec.ts/mobile-chrome/library.png',
+  'e2e/linux/responsive/visual.spec.ts/tablet-chrome/library.png',
+]) {
+  test(`test:hooks: ${file} is in scope and hashed (mobile-visual-gate.test.mjs reads it)`, () => {
+    const step = stepByName['test:hooks'];
+    assert.equal(stepTouchedByDiff(step, [file]), true);
+    assert.ok(selectStepFiles({ fileList: [file], step }).includes(file));
+    assert.equal(computeScopes([file], { eventName: 'pull_request' }).step_test_hooks, true);
+  });
+}
+
 test('stepTouchedByDiff: editing the prebuild doc-sync script invalidates the build cache (issue #1223)', () => {
   const diff = ['scripts/sync-docs-to-public.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['build'], diff), true);

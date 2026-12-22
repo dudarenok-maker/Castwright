@@ -193,7 +193,11 @@ comparison, see the edge list above). The merge step that closes this, run
    command rather than an instruction to edit a number.
 1. Fetch the page currently live at the canonical URL above and save it to a
    local file — this is the CURRENTLY-published register, which may be ahead
-   of what you are about to publish.
+   of what you are about to publish. In Claude Code, call
+   `mcp__claude-artifacts__read_file` with the UUID that ends that URL as
+   `slug` and `paths: ["index.html"]` (`paths`, not `path`: only `paths` saves
+   the page unaltered). It names the saved file and gives the page's `version`,
+   which step 4 needs, and its `sha256`; check the saved file against that.
 2. Run
    `npm run check:onbox-register -- --against-published <saved-file>`. This
    comparison detects structural drift (rows live vs. in register), and — when
@@ -519,21 +523,19 @@ comparison, see the edge list above). The merge step that closes this, run
    See `checkLiveView`'s own header comment in
    `scripts/check-onbox-register.mjs`.
 
-   **A live version of this same limitation: the Artifact tool's own publish
-   loop (2026-08-26).** This whole procedure assumes the race is between PRs
+   **A live version of this same limitation: two lanes
+   publishing at once (2026-08-26).** This whole procedure assumes the race is between PRs
    landing at different *times* — you fetch, reconcile, publish, done. It does
    not cover two worktrees publishing this same canonical URL at the same
-   *moment*: your `action: "read"` (required before every publish) fetches
-   version N, but by the time your publish request lands, the other lane has
-   already pushed N+1, so your publish is rejected as based on an unviewed
-   version; you re-read, get N+1, and by the time you publish again the other
-   lane is on N+2 — a "not viewed → view fully → identical, already refused"
-   loop that never clears on its own because the target keeps moving. The
-   tool's own suggested escape hatch, `force:true`, is wrong here: it
-   discards whatever the other lane just landed, which — per the known
+   *moment*: you save version N, but by the time your publish request lands,
+   the other lane has already pushed N+1, so your publish is refused with
+   "base_version is not the live version"; you save N+1, and by the time you
+   publish again the other lane is on N+2 — a loop that never clears on its
+   own because the target keeps moving. Do not get past the refusal by passing
+   the live version it names without saving that version and running step 2 on
+   it: that discards whatever the other lane just landed, which — per the known
    limitation just above — is very often the newer, correct content (a
-   pre-merge publish from a branch that hasn't landed on `main` yet). Do not
-   force. Instead: find the other lane (`git branch --contains <sha>` for the
+   pre-merge publish from a branch that hasn't landed on `main` yet). Instead: find the other lane (`git branch --contains <sha>` for the
    commit touching `docs/testing/onbox-acceptance-register-live-view.html` you
    don't recognise, or `git log <branch> --oneline -- <that path>` across
    `git worktree list`'s branches) and let it finish publishing; then pull
@@ -541,14 +543,32 @@ comparison, see the edge list above). The merge step that closes this, run
    live, and only then run the four-step procedure above from that synced
    copy. Two lanes should never be mid-publish on this URL at once — if you
    find one, that is the thing to fix, not the loop.
-4. Only once step 2 passes, publish the file step 2 passed on, with the
-   canonical URL above as `url`, **and leave the icon out so the page keeps
-   its 📋**: a republish keeps the existing icon when none is passed, and the
-   publish tool's `favicon` parameter is deprecated. That is the
+4. Only once step 2 passes, publish the file step 2 passed on to the
+   canonical URL above, **and leave the icon out so the page keeps its 📋**: a
+   republish keeps the existing icon when none is passed. That file is the
    tracked `.html`, **unless step 2 needed a union**: then publish the union
    file that `--build-union` wrote (or the one you passed with
    `--publishing`), never the tracked file. Publishing the tracked file there
    drops the other lane's rows, which is the #3529 incident itself.
+
+   **How, in Claude Code.** If the page you saved in step 1 already contains
+   that file's bytes as one contiguous run, it is already published: stop here.
+   Otherwise wrap the file first, because it opens with a comment and is
+   refused as text ("must be HTML") when sent as it is. In Bash, never through
+   PowerShell, which re-encodes the non-ASCII text:
+
+   ```bash
+   { printf '<!doctype html><html><head></head><body>\n'; cat '<file>'; printf '\n</body></html>'; } > '<wrapped>'
+   tail -c +42 '<wrapped>' | head -c -15 | cmp - '<file>'   # must exit 0
+   ```
+
+   Then call `mcp__claude-artifacts__publish_files` with `slug` (the UUID that
+   ends the URL; leaving it out creates a second register), `base_version` (the
+   `version` step 1 gave) and `files: [{as: "index.html", path: <wrapped>}]`.
+   Leave out `title` and `icon`. Afterwards save the page again as in step 1
+   and confirm it now contains the file's bytes; only that proves the publish.
+   A URL in a tool's result may have a different form from the one above, so
+   compare the slug, not the URL.
 
    **Provenance, so you can weigh it:** 📋 is the value the 2026-08-23 publish
    set, recorded here at that moment. It is **not** a recovered original — if
@@ -557,13 +577,12 @@ comparison, see the edge list above). The merge step that closes this, run
    memory of the tab icon as this line being newer than your memory, and change
    the line only alongside a deliberate publish that changes the icon.
 
-   The icon is recorded here because it is otherwise **unrecoverable**, which
-   is also why a publish leaves it out rather than re-sending it: passing any
-   other value would replace it for good. The
+   The icon is recorded here because, once replaced, the old value is **gone**,
+   which is also why a publish leaves it out rather than re-sending it. The
    publisher keeps it as artifact metadata, not in the page: it is absent from
-   this repo, absent from the published HTML, and returned by neither
-   `action: "read"` nor `action: "list"`. So an operator who does not know it
-   has no way to look it up and must guess — and a changed favicon reads as a
+   this repo and from the published HTML. `mcp__claude-artifacts__get_artifact`
+   returns the current one as `favicon` (📋 on 2026-12-22), but not an earlier
+   one — and a changed favicon reads as a
    different page to anyone who keeps this register open in a tab. Publishing
    is the one step here that cannot be undone by editing a file, so the value
    lives in the runbook rather than in an agent's memory of the last publish.

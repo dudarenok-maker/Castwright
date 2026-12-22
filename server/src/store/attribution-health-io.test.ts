@@ -393,7 +393,7 @@ describe('resolveAttributionState — the manuscript-absent row (D14 new produce
       castCharacters: [{ id: 'egor', name: 'Егор', role: 'Boy', color: '#111' }],
       chapters: [{ id: 1, title: 'Ch1', body: RU_DIALOGUE_BODY }],
       cacheChapters: { 1: [s('egor', '— Ничего нет,')] },
-      skipManuscript: true, // findBookByManuscriptId will not find this test id in the real workspace
+      skipManuscript: true, // no record, and no book on disk carries this test id
     });
     const r = await resolveAttributionState(bookDir);
     expect(r.state).toBe('unmeasurable');
