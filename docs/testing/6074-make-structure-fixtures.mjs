@@ -7,9 +7,15 @@
 // (headless Chromium prints HTML to PDF). Usage:
 //   node docs/testing/6074-make-structure-fixtures.mjs [out dir]
 // Default out dir: server/src/parsers/__fixtures__.
+// Pass --only=name.pdf[,name.pdf] to write just those files and leave the others untouched.
 // #6088 adds structure-typography-chapters.pdf: 8 chapters at 18 pt, each on a new page with
 // 3,500+ characters of body and a bold 14 pt section heading inside it, no outline, ~16 pages, so
 // the chapter-level typography rule's gate (2 <= count <= pages / 2) can accept it.
+// #6118 adds three version 8 shapes: structure-outline-prefixed.pdf (bookmarks carrying one extra
+// leading number over non-bold headings, one of which wraps), structure-typography-midpage.pdf (bold
+// headings partway down the page, no outline) and structure-outline-one-numbered.pdf (a trusted
+// outline with a single numbered title).
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +23,9 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(here, '..', '..', 'package.json'));
 const { chromium } = require('playwright');
-const outDir = resolve(process.argv[2] ?? join(here, '..', '..', 'server', 'src', 'parsers', '__fixtures__'));
+const args = process.argv.slice(2);
+const only = args.find((a) => a.startsWith('--only='))?.slice('--only='.length).split(',');
+const outDir = resolve(args.find((a) => !a.startsWith('--')) ?? join(here, '..', '..', 'server', 'src', 'parsers', '__fixtures__'));
 
 const TITLES = ['The Lantern Road', 'A Letter From the Coast', 'Salt and Copper', 'The Night Ferry'];
 const SUBJECTS = ['The harbour clerk', 'Ilsa Marrow', 'The old ferryman', 'A lamp-trimmer', 'Corin the net-mender', 'The clockwright', 'Her sister', 'The night watch'];
@@ -83,6 +91,67 @@ const dropCapCss = `${typographyCss}
 h1 + p::first-letter{float:left;font-size:44pt;line-height:1;font-weight:normal;padding-right:4pt}
 `;
 
+// #6118: chapters that run on without page breaks. The prefixed book's headings are large but not
+// bold, and its fourth title is long enough to wrap onto two lines.
+const PREFIXED_TITLES = [
+  'The Tollhouse Stair',
+  'A Basket of Grey Wool',
+  'What the Tanner Remembered',
+  'The Long Account of the Winter the Harbour Froze From Wall to Wall',
+  'Pitch and Tallow',
+  'The Keeper of the Weir',
+];
+const prefixedBody = () =>
+  `<h1>Before the Lamps</h1>${paras(60, 5)}${PREFIXED_TITLES.map((t, k) => `<h1>${k + 1}. ${t}</h1>${paras(61 + k * 3, 6)}`).join('')}`;
+const prefixedCss = `
+body{font:11pt Georgia,serif;margin:0;line-height:1.35}
+p{margin:0 0 .6em 0;text-indent:1.2em;text-align:justify}
+h1{font-size:18pt;font-weight:normal;margin:1.2em 0 .5em 0}
+`;
+
+const MIDPAGE_TITLES = ['The Tollhouse Stair', 'A Basket of Grey Wool', 'What the Tanner Remembered', 'The Frozen Harbour', 'Pitch and Tallow', 'The Keeper of the Weir', "The Chandler's Window", 'Slack Water'];
+const midpageBody = () =>
+  `<h1>Before the Lamps</h1>${paras(80, 14)}${MIDPAGE_TITLES.map((t, k) => `<h1>${k + 1}. ${t}</h1>${paras(81 + k * 3, 14)}`).join('')}`;
+const midpageCss = `
+body{font:14pt Georgia,serif;margin:0;line-height:1.35}
+p{margin:0 0 .6em 0;text-indent:1.2em;text-align:justify}
+h1{font-size:20pt;font-weight:bold;margin:1.2em 0 .5em 0}
+`;
+
+// #6118: ten chapters with matching bookmarks, only the third of them numbered.
+const ONE_NUMBERED_TITLES = ['The Tollhouse Stair', 'A Basket of Grey Wool', '3. The Third Bell', 'The Frozen Harbour', 'Pitch and Tallow', 'The Keeper of the Weir', "The Chandler's Window", 'Slack Water', 'The Rope Walk', 'Home by the Causeway'];
+const oneNumberedBody = () => ONE_NUMBERED_TITLES.map((t, k) => `<h1>${t}</h1>${paras(100 + k * 3)}`).join('');
+
+// Append a standard PDF incremental update that replaces outline item titles. No dependency.
+// Copied from docs/testing/6063-reference/retitle.mjs.
+function retitleOutline(buf, map) {
+  const src = buf.toString('latin1');
+  const prev = Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(src)[1]);
+  const trailer = /trailer\s*<<([\s\S]*?)>>\s*startxref\s+\d+\s+%%EOF\s*$/.exec(src)[1];
+  let out = src.endsWith('\n') ? src : src + '\n';
+  const at = [];
+  for (const m of src.matchAll(/(?:^|\n)(\d+) 0 obj\s*<<((?:(?!endobj)[\s\S])*?)>>\s*endobj/g)) {
+    const t = /\/Title \(((?:\\.|[^\\)])*)\)/.exec(m[2]);
+    if (!t || !/\/Dest|\/Parent/.test(m[2])) continue;
+    const next = map(t[1]);
+    if (next === t[1]) continue;
+    at.push([Number(m[1]), out.length]);
+    out += `${m[1]} 0 obj\n<<${m[2].replace(t[0], () => `/Title (${next})`)}>>\nendobj\n`;
+  }
+  const xref = out.length;
+  out += 'xref\n' + at.map(([n, o]) => `${n} 1\n${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<<${trailer.replace(/\/Prev \d+/, '')}/Prev ${prev}>>\nstartxref\n${xref}\n%%EOF\n`;
+  return { bytes: Buffer.from(out, 'latin1'), changed: at.length };
+}
+
+// Every bookmark of the prefixed book gets one more leading number than its heading prints.
+function prefixBookmarks(buf) {
+  let k = 0;
+  const { bytes, changed } = retitleOutline(buf, (t) => `${++k}. ${t}`);
+  if (changed !== PREFIXED_TITLES.length + 1) throw new Error(`retitled ${changed} bookmarks`);
+  return bytes;
+}
+
 // Outline files: h1/h2 sized by the browser defaults except sections, which sit at body size.
 // Typo files: no outline; headings are 1.5x body size and bold, section numbers stay body size/weight.
 const css = `
@@ -103,12 +172,18 @@ const FILES = [
   { name: 'structure-typography-chapters.pdf', outline: false, body: typographyChaptersBody, sheet: typographyCss },
   { name: 'structure-typography-dropcap.pdf', outline: false, body: dropCapBody(OPENERS), sheet: dropCapCss },
   { name: 'structure-typography-dropcap-roman.pdf', outline: false, body: dropCapBody(ROMAN_OPENERS), sheet: dropCapCss },
+  { name: 'structure-outline-prefixed.pdf', outline: true, body: prefixedBody, sheet: prefixedCss, rewrite: prefixBookmarks },
+  { name: 'structure-typography-midpage.pdf', outline: false, body: midpageBody, sheet: midpageCss },
+  { name: 'structure-outline-one-numbered.pdf', outline: true, body: oneNumberedBody },
 ];
+
+const unknown = only?.filter((name) => !FILES.some((f) => f.name === name)) ?? [];
+if (unknown.length) throw new Error(`unknown fixture: ${unknown.join(', ')}`);
 
 // CHROMIUM_EXECUTABLE points at a Chromium build when playwright's own download is not installed.
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || undefined });
 const page = await browser.newPage();
-for (const f of FILES) {
+for (const f of FILES.filter((x) => !only || only.includes(x.name))) {
   await page.setContent(doc(f.body(), f.sheet));
   await page.pdf({
     path: join(outDir, f.name),
@@ -117,5 +192,6 @@ for (const f of FILES) {
     outline: f.outline,
     tagged: f.outline,
   });
+  if (f.rewrite) writeFileSync(join(outDir, f.name), f.rewrite(readFileSync(join(outDir, f.name))));
 }
 await browser.close();
