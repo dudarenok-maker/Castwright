@@ -1,0 +1,69 @@
+// #6063 reference: extractor version 8's order, as measured. Apply rules.patch first, copy this file to a
+// scratch directory as pipeline.mts, then from the repo root:
+//   REPO=<repo root> node server/node_modules/tsx/dist/cli.mjs <scratch>/pipeline.mts <file.pdf>...
+// Prints counts, the deciding step and title SHAPES only, never text.
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const at = (f: string) => pathToFileURL(join(process.env.REPO!, 'server', f)).href;
+const S = await import(at('src/parsers/pdf-structure.ts'));
+const { parseText } = await import(at('src/parsers/text.ts'));
+const { normalizePdfText } = await import(at('src/parsers/pdf.ts'));
+const { PDFParse } = await import(pathToFileURL(createRequire(join(process.env.REPO!, 'server', 'package.json')).resolve('pdf-parse')).href);
+const BARE_NUMERAL_RE = /^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$/;
+const BAND = S.TYPO_DEFAULTS.bandChapters;
+export type Result = { step: string; chapters: Array<{ title: string; body: string }>; wrapped: number };
+const parse = (t: string) => parseText(t, { fileName: 'book.pdf', format: 'plaintext', extractorVersion: 7 }).chapters;
+function viaEntries(step: string, b: any, entries: any[], join: boolean): Result | null {
+  const sel = S.selectOutlineChapters(entries);
+  const { located, ratio } = S.locateOutlineChapters(sel, b.text, b.pageStarts, { joinWrapped: join });
+  if (sel.length < 2 || ratio < S.OUTLINE_TRUST_RATIO) return null;
+  return { step, chapters: S.restoreOutlineTitles(parse(S.rewriteLocatedHeadings(b.text, located)), b.text, located), wrapped: located.filter((l: any) => l.wrapped).length };
+}
+function viaHeadings(step: string, b: any, hs: Array<{ text: string; pageIndex: number }>, join: boolean): Result | null {
+  const h = hs.filter((x) => !BARE_NUMERAL_RE.test(x.text.trim()));
+  return h.length < 2 ? null : viaEntries(step, b, h.map((x) => ({ title: x.text, pageIndex: x.pageIndex, children: [] })), join);
+}
+const more = (a: Result | null, than: Result): a is Result => a !== null && a.chapters.length > than.chapters.length + BAND;
+const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// Rule C must keep a base split of 4+ chapters: at least half of its titles are among the headings rule C found.
+export const keeps = (base: Result, heads: Array<{ text: string }>): number => {
+  const found = heads.map((h) => key(h.text)).filter(Boolean);
+  const same = (a: string, b: string) => a.endsWith(b) || b.endsWith(a);
+  return base.chapters.filter((c) => key(c.title) && found.some((h) => same(h, key(c.title)))).length / base.chapters.length;
+};
+export function run(b: any, version: 7 | 8, sizeRatio = 1.2): Result {
+  const v8 = version === 8;
+  const strict = b.outline ? viaEntries('outline', b, b.outline, false) : null;
+  if (strict) return v8 ? viaEntries('outline', b, b.outline, true)! : strict;
+  let base: Result = { step: 'plain', chapters: parse(normalizePdfText(b.text, b.pageStarts)), wrapped: 0 };
+  const top = b.typography ? viaHeadings('page-top', b, S.detectTypoHeadings(b.typography), v8) : null;
+  if (more(top, base)) base = top;
+  if (!v8) return base;
+  const joined = b.outline ? viaEntries('outline-joined', b, b.outline, true) : null;
+  if (joined && joined.chapters.length >= base.chapters.length) return joined;
+  const stripped = b.outline ? viaEntries('outline-stripped', b, S.stripOutlineNumberPrefix(b.outline), true) : null;
+  if (more(stripped, base)) return stripped;
+  const heads = b.typography ? S.detectAnywhereHeadings(b.typography, { ...S.TYPO_DEFAULTS, sizeRatio }) : [];
+  const any = viaHeadings('anywhere', b, heads, true);
+  if (!more(any, base)) return base;
+  return base.chapters.length > 3 && keeps(base, heads) < 0.5 ? base : any;
+}
+
+const shape = (s: string) => s.replace(/\p{Lu}/gu, 'A').replace(/\p{L}/gu, 'a');
+for (const f of process.argv.slice(2)) {
+  const bytes = readFileSync(f);
+  const p = new PDFParse({ data: new Uint8Array(bytes) });
+  const r = await p.getText({ pageJoiner: '' });
+  await p.destroy();
+  const pageStarts: number[] = [];
+  let off = 0;
+  for (const pg of r.pages) { pageStarts.push(off); off += pg.text.length + 2; }
+  const b = { text: r.text, pageStarts, ...(await S.readPdfStructure(new Uint8Array(bytes), () => true)) };
+  for (const v of [7, 8] as const) {
+    const x = run(b, v);
+    console.log(`version ${v}: ${x.chapters.length} chapters, step ${x.step}, wrapped ${x.wrapped}`);
+    x.chapters.forEach((c, i) => console.log(`  ${i + 1}. [${c.body.length}] ${shape(c.title)}`));
+  }
+}
