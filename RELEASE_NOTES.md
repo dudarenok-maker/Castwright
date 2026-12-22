@@ -1,3 +1,9 @@
+# Castwright 1.19.0
+
+**What's new in 1.19.0**
+
+- **More PDFs now split at their chapters.** This helps when a chapter heading runs onto a second line, when the bookmarks carry an extra number in front of each title, or when bold chapter headings start partway down a page. The last two checks only step in when they find at least three more chapters. A title page or contents list can come through as a short chapter of its own, and in some books bold section headings can be taken for chapters; you can exclude a short page you don't want read. (#6118)
+
 # Castwright 1.18.0
 
 **What's new in 1.18.0**
