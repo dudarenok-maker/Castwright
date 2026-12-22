@@ -1,0 +1,32 @@
+--- a/server/src/parsers/pdf-structure.ts
++++ b/server/src/parsers/pdf-structure.ts
+@@ -221,7 +221,29 @@ export function locateOutlineChapters(
+     const from = Math.max(pageStarts[firstPage], cursor);
+     const to = lastPage + 1 < pageStarts.length ? pageStarts[lastPage + 1] : text.length;
+     /* An exact line wins anywhere in the window; a prefix match is only the fallback. */
++    const tryWrapped = (): boolean => {
++      if (!(globalThis as any).__wrap) return false;
++      let pos = from;
++      while (pos < to) {
++        let end = text.indexOf('\n', pos);
++        if (end === -1 || end > to) end = Math.min(to, text.length);
++        const f1 = fold(text.slice(pos, end));
++        if (f1 && f1.length < want.length && want.startsWith(f1) && end + 1 < to) {
++          let e2 = text.indexOf('\n', end + 1);
++          if (e2 === -1 || e2 > to) e2 = Math.min(to, text.length);
++          const f2 = fold(text.slice(end + 1, e2));
++          if (f2 && f1 + f2 === want && !isContentsRow(pos) && fitsHeading(chapter.title, located.length)) {
++            located.push({ index, lineStart: pos, lineEnd: e2, title: chapter.title, wrapped: true } as any);
++            cursor = e2 + 1; cursorPage = pageOf(pos); if (chapter.pageIndex !== null) anchored = true;
++            return true;
++          }
++        }
++        pos = end + 1;
++      }
++      return false;
++    };
+     for (const prefix of [false, true]) {
++      if (prefix && tryWrapped()) return;
+       if (prefix && want.length < 4) break;
+       let pos = from;
+       while (pos < to) {

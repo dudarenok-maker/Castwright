@@ -1,0 +1,16 @@
+// #6063 reference: the full v8 pipeline order as measured. PDF inputs came from a local cache (not committed).
+const shard=+process.argv[2],of=+process.argv[3],out=process.argv[4];
+const BARE=/^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$/, PFX=/^\d{1,3}[.)]\s+(?=\S)/;
+const strip=(es:any[]):any[]=>es.map(e=>({...e,title:e.title.replace(PFX,''),children:strip(e.children)}));
+const viaOutline=(b:any,ol:any[])=>{const s=S.selectOutlineChapters(ol);const L=S.locateOutlineChapters(s,b.text,b.pageStarts);return s.length>=2&&L.ratio>=0.8?{n:count(S.rewriteLocatedHeadings(b.text,L.located)),w:L.located.filter((l:any)=>l.wrapped).length}:null;};
+const viaHeads=(b:any,hs:any[])=>{const h=hs.filter(x=>!BARE.test(x.text.trim()));return h.length<2?null:viaOutline(b,h.map(x=>({title:x.text,pageIndex:x.pageIndex,children:[]})));};
+function run(b:any,wrap:boolean,rules:boolean){(globalThis as any).__wrap=wrap;
+  if(b.outline){const r=viaOutline(b,b.outline)??(rules?viaOutline(b,strip(b.outline)):null);if(r)return{n:r.n,p:'outline',w:r.w};}
+  let cur:any={n:count(normalizePdfText(b.text,b.pageStarts)),p:'plain',w:0};
+  if(b.typography){const t=viaHeads(b,S.detectTypoHeadings(b.typography));if(t&&t.n>cur.n+2)cur={n:t.n,p:'top',w:t.w};
+    if(rules){const a=analyse(b.typography);const x=viaHeads(b,general(a,(c:any)=>c.big&&c.bold));if(x&&x.n>cur.n+2)cur={n:x.n,p:'any',w:x.w};}}
+  return cur;}
+const rows:any[]=[];
+for(const f of readdirSync(D).filter(f=>f.endsWith('.json')).sort((a,b)=>parseInt(a)-parseInt(b)).filter((_,i)=>i%of===shard)){
+  const b=JSON.parse(readFileSync(D+f,'utf8'));rows.push({book:b.book,epub:b.epub,v7:b.v7,control:run(b,false,false),rules:run(b,false,true),both:run(b,true,true)});}
+writeFileSync(out,JSON.stringify(rows));
