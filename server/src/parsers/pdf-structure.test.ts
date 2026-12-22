@@ -8,6 +8,7 @@ import { parseText } from './text.js';
 import {
   OUTLINE_TRUST_RATIO,
   TYPO_DEFAULTS,
+  detectAnywhereHeadings,
   detectTypoHeadings,
   locateOutlineChapters,
   readOutlineWithPages,
@@ -795,5 +796,104 @@ describe('numbered and wrapped bookmarks (#6118)', () => {
     expect(titleFor('北京\n大学堂', '北京大学堂')).toBe('北京大学堂');
     expect(titleFor('カタ\nカナの道', 'カタカナの道')).toBe('カタカナの道');
     expect(titleFor('บ้านเรา\nสวยงาม', 'บ้านเราสวยงาม')).toBe('บ้านเราสวยงาม');
+  });
+});
+
+describe('detectAnywhereHeadings (#6118)', () => {
+  const anywhere = (pages: TypoLine[][]): string[] => detectAnywhereHeadings(pages).map((h) => h.text);
+  const sized = (t: string, size: number, bold = true): TypoLine => ln(t, { size, bold });
+  /* One chapter per two pages, the heading below the page top: [prose, heading, prose], [prose]. */
+  const midBook = (heads: TypoLine[][]): TypoLine[][] =>
+    heads.flatMap((h, i) => [[...prose(5, `lead${i}`), ...h, ...longProse(`mid${i}`)], filler(`mid${i}`)]);
+  const two = (): TypoLine[][] => [[big('The Tide')], [big('The Reef')]];
+
+  it('finds bold larger headings below the page top', () => {
+    const pages = midBook(two());
+    expect(detectTypoHeadings(pages)).toEqual([]);
+    expect(detectAnywhereHeadings(pages)).toEqual([
+      { pageIndex: 0, text: 'The Tide' },
+      { pageIndex: 2, text: 'The Reef' },
+    ]);
+  });
+
+  it('keeps numbered and unnumbered headings of the style', () => {
+    const heads = ['Before the Lamps', '1. The Tide', '2. The Reef'];
+    expect(anywhere(midBook(heads.map((t) => [big(t)])))).toEqual(heads);
+  });
+
+  it('ignores bold lines under 1.2x body', () => {
+    expect(anywhere(midBook([[sized('The Tide', 13)], [sized('The Reef', 13)]]))).toEqual([]);
+  });
+
+  it('ignores large lines that are not bold', () => {
+    expect(anywhere(midBook([[sized('The Tide', HEAD, false)], [sized('The Reef', HEAD, false)]]))).toEqual([]);
+  });
+
+  it('declines when a larger style that is not bold is the chapter level', () => {
+    const pages = midBook(
+      ['The Tide', 'The Reef', 'The Ferry'].flatMap((t, i) => [[sized(t, 22, false)], [big(`Salt and Copper ${i + 1}`)]]),
+    );
+    expect(anywhere(pages)).toEqual([]);
+  });
+
+  it('a larger plain chapter number above each heading does not decline', () => {
+    const pages = midBook(['The Tide', 'The Reef', 'The Ferry'].map((t, i) => [sized(String(i + 1), 24, false), big(t)]));
+    expect(anywhere(pages)).toEqual(['The Tide', 'The Reef', 'The Ferry']);
+  });
+
+  it('skips a larger bold style whose lines sit close together', () => {
+    const cover = [sized('Harbour Tales', 22), ...prose(2, 'cover'), sized('Collected Stories', 22)];
+    expect(anywhere([cover, ...midBook(two())])).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('joins a heading that wraps onto two or three lines', () => {
+    const pages = midBook([
+      [big('The Long Quiet'), big('Reckoning')],
+      [big('A Letter'), big('From the'), big('Coast')],
+    ]);
+    expect(anywhere(pages)).toEqual(['The Long Quiet Reckoning', 'A Letter From the Coast']);
+  });
+
+  it('does not join two numbered headings', () => {
+    const pages = midBook([
+      [big('1. The Tide')],
+      [big('2. The Reef')],
+      [big('3. The Ferry')],
+      [big('4. The Lamps')],
+      [big('5. The Quay'), big('6. The Bell')],
+    ]);
+    /* Six headings need at least twelve pages. */
+    expect(anywhere([...pages, filler('x'), filler('y')])).toEqual([
+      '1. The Tide',
+      '2. The Reef',
+      '3. The Ferry',
+      '4. The Lamps',
+      '5. The Quay',
+      '6. The Bell',
+    ]);
+  });
+
+  it('drops a four-line block whole', () => {
+    const block = [big('Set in the year'), big('of the long tide'), big('by the harbour'), big('clerk himself')];
+    expect(anywhere(midBook([[big('The Tide')], block, [big('The Reef')]]))).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('ignores running heads and one-letter lines', () => {
+    const pages = midBook(two().map((h) => [...h, ...prose(2, 'cap'), big('S')])).map((p) => [
+      ln('Harbour Log', { size: HEAD, bold: true, y: 800 }),
+      ...p,
+    ]);
+    expect(anywhere(pages)).toEqual(['The Tide', 'The Reef']);
+  });
+
+  it('declines above pages / 2 headings', () => {
+    const chapters = ['The Tide', 'The Reef', 'The Ferry'].map((t, i) => [...prose(5, `h${i}`), big(t), ...longProse(`h${i}`)]);
+    expect(anywhere([...chapters, filler('x'), filler('y'), filler('z')])).toHaveLength(3);
+    expect(anywhere([...chapters, filler('x')])).toEqual([]);
+  });
+
+  it('known limit (#6118): a title line in the chapter style is a chapter', () => {
+    const title = [big('The Lantern Road Stories'), ...longProse('title')];
+    expect(anywhere([title, ...midBook(two()), filler('x')])).toEqual(['The Lantern Road Stories', 'The Tide', 'The Reef']);
   });
 });

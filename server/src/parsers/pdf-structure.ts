@@ -710,3 +710,57 @@ function firstQualifyingChain(
   }
   return chain.length >= 2 ? chain : [];
 }
+
+/* Chapter headings anywhere on the page (#6118): bold AND at least sizeRatio x body. Up to three
+   adjacent lines of one style on a page are one wrapped heading, unless a line opens with its own
+   number; a longer block is not a heading at all. The chapter level is the largest style with 2+
+   headings and a median gap of levelMinGap; every heading of it is taken. Declines when a larger style
+   that is not bold also qualifies, since that is then the chapter level and the bold lines are
+   sections. A larger plain line directly above a chosen heading (a chapter number) does not count. Pure. */
+export function detectAnywhereHeadings(
+  pages: TypoLine[][],
+  opts: TypoOptions = TYPO_DEFAULTS,
+): Array<{ pageIndex: number; text: string }> {
+  const body = weightedMedianSize(pages);
+  if (body <= 0) return [];
+  const running = runningHeadKeys(pages, opts);
+  interface Head { from: number; to: number; pageIndex: number; text: string; size: number; bold: boolean; lines: number; dead: boolean }
+  const all: Head[] = [];
+  const prefix = [0];
+  pages.forEach((lines, pageIndex) => {
+    let prev: Head | null = null;
+    for (const l of lines) {
+      const flat = prefix.length - 1;
+      prefix.push(prefix[flat] + l.text.length);
+      const size = Math.round(l.size * 2) / 2;
+      const ok =
+        l.size >= opts.sizeRatio * body && l.text.length <= opts.maxHeadingChars &&
+        !running.has(normalizeLine(l.text)) && !SINGLE_LETTER_RE.test(l.text.trim());
+      if (ok && prev && prev.bold === l.bold && prev.size === size && !NUMBERED_RE.test(l.text)) {
+        prev.text += ` ${l.text}`;
+        prev.to = flat;
+        prev.lines++;
+        if (prev.lines > WRAP_MAX_LINES || !fitsHeading(prev.text, 98)) prev.dead = true;
+        continue;
+      }
+      prev = null;
+      if (!ok || !HEADING_START_RE.test(l.text)) continue;
+      prev = { from: flat, to: flat, pageIndex, text: l.text, size, bold: l.bold, lines: 1, dead: false };
+      all.push(prev);
+    }
+  });
+  const heads = all.filter((h) => !h.dead);
+  const gapOf = (hs: Head[]): number => median(hs.slice(1).map((h, i) => prefix[h.from] - prefix[hs[i].to + 1]));
+  const level = (list: Head[]): { size: number; list: Head[] } | undefined => {
+    const m = new Map<number, Head[]>();
+    for (const h of list) m.set(h.size, [...(m.get(h.size) ?? []), h]);
+    return [...m.entries()].map(([size, hs]) => ({ size, list: hs })).sort((a, b) => b.size - a.size)
+      .find((s) => s.list.length >= 2 && gapOf(s.list) >= opts.levelMinGap);
+  };
+  const chosen = level(heads.filter((h) => h.bold));
+  if (!chosen || chosen.list.length > pages.length / 2) return [];
+  const below = new Set(chosen.list.map((h) => h.from));
+  const plain = level(heads.filter((h) => !h.bold && !below.has(h.to + 1)));
+  if (plain && plain.size > chosen.size) return [];
+  return chosen.list.map((h) => ({ pageIndex: h.pageIndex, text: h.text }));
+}
