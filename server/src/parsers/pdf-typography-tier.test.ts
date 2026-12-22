@@ -251,6 +251,27 @@ describe('parsePdf version 8 steps (#6118)', () => {
     expect(bodies(out)).toEqual(bodies(at7));
   });
 
+  it('a trusted outline keeps its version 7 split when the repeat of a passed title is wrapped', async () => {
+    buildLateWrap(8, ['Alder Grove']);
+    pageTexts[0] += `\n\nAlder\nGrove\n\n${para(904, 300)}`;
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder Grove');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline keeps its version 7 split when a passed prefix match moves to another', async () => {
+    buildLateWrap(8, ['Alder Grove']);
+    pageTexts[0] = pageTexts[0].replace('Alder Grove', 'Alder Grove, at first light');
+    pageTexts[0] += `\n\nAlder Grove, at dusk\n\n${para(904, 300)}`;
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder Grove');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
   it('a trusted outline moves a prefix-matched heading to its wrapped line', async () => {
     build(6);
     typography = null;
