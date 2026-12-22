@@ -1,0 +1,6 @@
+# Override: no GPU. Kokoro works; Qwen3-TTS needs a GPU.
+services:
+  castwright:
+    deploy: !reset null
+  ollama:
+    deploy: !reset null

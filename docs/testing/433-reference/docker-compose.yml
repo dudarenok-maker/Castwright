@@ -1,0 +1,36 @@
+# Castwright + Ollama on an NVIDIA GPU. Needs the NVIDIA Container Toolkit.
+#   docker compose up -d      then open http://localhost:8080
+# Needs Docker Engine 28+: older ones let the local network reach 127.0.0.1 ports.
+# No GPU:            add -f docker-compose.yml -f docker-compose.cpu.yml
+# Phones/tablets:    add -f docker-compose.yml -f docker-compose.lan.yml (Linux)
+name: castwright
+services:
+  castwright:
+    image: ${CASTWRIGHT_IMAGE:-ghcr.io/dudarenok-maker/castwright:latest}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on: [ollama]
+    # This mode has no login, so it is published to this machine only. Do not
+    # change 127.0.0.1 to 0.0.0.0: use the LAN file, or a proxy with its own login.
+    ports: ['127.0.0.1:8080:8080']
+    environment:
+      LAN_HTTPS: '0'
+      BIND_HOST: 0.0.0.0
+      OLLAMA_URL: http://ollama:11434
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - castwright-data:/data
+      - ${CASTWRIGHT_WORKSPACE:-./castwright-workspace}:/workspace
+    deploy: &gpu
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes: ['ollama:/root/.ollama']
+    deploy: *gpu
+volumes:
+  castwright-data:
+  ollama:
