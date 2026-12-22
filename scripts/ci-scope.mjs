@@ -28,7 +28,28 @@ export function slugFor(stepName) {
 // too broad a fix for this narrow hazard. Note: lockfile_touched fires on
 // (shared || lockfile-specific-match), so it also triggers on non-lockfile
 // shared-scope diffs like .github/actions/**.
+// docker (ops-2, #433) gates the CI-only image build and smoke test: the Docker
+// files, everything the image build runs or installs from, and the four server
+// files that decide who may call the API (the smoke test proves a bare `docker
+// run` exposes nothing and LAN mode demands a token). `shared` covers the root
+// manifests.
+const DOCKER_INPUTS = [
+  /^Dockerfile$/,
+  /^\.dockerignore$/,
+  /^docker-compose[^/]*\.yml$/,
+  /^docker\//,
+  /^scripts\/(build-release-zip|setup-lan-certs)\.mjs$/,
+  /^scripts\/lib\//,
+  /^server\/tts-sidecar\/(requirements|scripts)\//,
+  /^server\/tts-sidecar\/(python-tag\.txt|start\.sh)$/,
+  /^server\/package-lock\.json$/,
+  /^\.github\/workflows\/verify\.yml$/,
+  /^server\/src\/(bind-host|loopback|lan-auth)\.ts$/,
+  /^server\/src\/routes\/export-lan\.ts$/,
+];
+
 const CI_ONLY = {
+  docker: (files) => files.some((f) => DOCKER_INPUTS.some((re) => re.test(f))),
   openapi: (files) => files.some((f) => f === 'openapi.yaml'),
   shared: (files) => computeShared(files),
   lockfile_touched: (files) =>

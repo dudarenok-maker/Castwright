@@ -198,3 +198,38 @@ test('computeScopes routes an e2e-only diff to the frontend test step (#4875)', 
   });
   assert.equal(scopes.step_test, true);
 });
+
+// The `docker` key gates verify.yml's image build and smoke test (#433). One
+// path per pattern; computeShared is false for each, so only the key's own
+// matcher can turn it on.
+for (const path of [
+  'Dockerfile',
+  '.dockerignore',
+  'docker-compose.yml',
+  'docker-compose.lan.yml',
+  'docker/smoke.sh',
+  'scripts/build-release-zip.mjs',
+  'scripts/setup-lan-certs.mjs',
+  'scripts/lib/is-main-module.mjs',
+  'server/tts-sidecar/requirements/base.txt',
+  'server/tts-sidecar/scripts/install-coqui.mjs',
+  'server/tts-sidecar/python-tag.txt',
+  'server/tts-sidecar/start.sh',
+  'server/package-lock.json',
+  '.github/workflows/verify.yml',
+  'server/src/bind-host.ts',
+  'server/src/loopback.ts',
+  'server/src/lan-auth.ts',
+  'server/src/routes/export-lan.ts',
+]) {
+  test(`computeScopes routes ${path} to the docker leg`, () => {
+    const scopes = computeScopes([path], { eventName: 'pull_request' });
+    assert.equal(scopes.shared, false);
+    assert.equal(scopes.docker, true, `${path} must build and smoke-test the image`);
+  });
+}
+
+test('computeScopes leaves docker false for src/App.tsx', () => {
+  const scopes = computeScopes(['src/App.tsx'], { eventName: 'pull_request' });
+  assert.equal(scopes.docker, false);
+});
