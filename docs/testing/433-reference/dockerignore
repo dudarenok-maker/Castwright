@@ -1,0 +1,28 @@
+# Everything here is either private to a checkout or not needed by the build.
+# The build stage still runs `npm run build`, which copies docs/local-llm.md.
+.git
+.run
+.husky
+.claude
+**/node_modules
+**/.env
+**/.env.local
+**/.env.*.local
+**/*.log
+logs
+dist
+server/dist
+docs/*
+!docs/local-llm.md
+e2e
+apps
+brand
+mockups
+release
+castwright-workspace
+server/workspace
+server/audio
+server/handoff
+server/tts-sidecar/.venv
+server/tts-sidecar/.run
+server/tts-sidecar/voices

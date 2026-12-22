@@ -1,0 +1,12 @@
+# Override: HTTPS on :8443 with device pairing, for phones and tablets. Linux
+# only: it uses the host's network, so the pairing code carries the real address.
+services:
+  castwright:
+    network_mode: host
+    ports: !reset []
+    environment:
+      LAN_HTTPS: '1'
+      BIND_HOST: !reset null
+      OLLAMA_URL: http://127.0.0.1:11434
+  ollama:
+    ports: ['127.0.0.1:11434:11434']
