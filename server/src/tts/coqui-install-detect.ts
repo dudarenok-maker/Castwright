@@ -2,10 +2,10 @@
    server BOOT, before the sidecar is spawned. Mirrors qwen-install-detect.ts
    but for the Coqui engine. Two differences from Qwen:
 
-     - The `coqui-tts` package (import name `TTS`) is a BASE sidecar requirement
-       (requirements.txt), so it's present whenever the venv is bootstrapped —
-       'not-installed' really means "venv not set up". The variable is whether
-       the ~1.8 GB XTTS v2 weights have been pre-fetched.
+     - The `coqui-tts` package (import name `TTS`) is opt-in, not a base sidecar
+       requirement: the Model Manager installs it (install-coqui.mjs). So
+       'not-installed' means "venv not set up, or Coqui never installed", and
+       the ~1.8 GB XTTS v2 weights can be missing even when the package is there.
      - The weights live in the TTS lib's user-data dir, NOT the HF hub cache.
        The sidecar runtime does NOT set TTS_HOME, so we resolve the DEFAULT
        location exactly as the lib's get_user_data_dir("tts") does (trainer.io)
