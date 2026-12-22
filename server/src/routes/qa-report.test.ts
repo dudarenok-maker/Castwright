@@ -117,8 +117,8 @@ let bookIdB: string;
    import workspace/paths.js, whose WORKSPACE_ROOT is computed once at
    module load from that env var (same reason qa-report.js itself is
    dynamically imported here — a top-level static import of any of these
-   at this file's own load time would compute WORKSPACE_ROOT from the real
-   default workspace dir, before the tempdir below even exists). */
+   at this file's own load time would compute WORKSPACE_ROOT from the dir
+   test-setup.ts set, not the tempdir below). */
 /* #5989 — loaded at file level, not in beforeAll: importing the real generation router is seconds of
    transforms (~5x under CPU load) that blew beforeAll's hook budget; collection has no hook timeout.
    Captured (rather than a static top-level `import * as cfg`) so the
