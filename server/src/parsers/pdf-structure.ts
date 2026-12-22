@@ -500,10 +500,10 @@ export interface TypoOptions {
   /* Longest heading line, in characters. */
   maxHeadingChars: number;
   /* A numbered (`N. Title`) heading is read as a chapter only when at least this many
-     characters of text follow it before the next heading. */
+     characters of text follow it before the next heading. detectTypoHeadings only. */
   numberedMinGap: number;
   /* Only a candidate among the first this-many lines of its page (running heads and feet
-     not counted) can be a chapter heading (#6088). */
+     not counted) can be a chapter heading (#6088). detectTypoHeadings only. */
   pageTopLines: number;
   /* The chapter level is the largest heading style whose lines sit at least this many
      characters apart (median), and the chosen headings must too (#6088). */
