@@ -204,13 +204,14 @@ describe('parsePdf version 8 steps (#6118)', () => {
   });
 
   /* The first bookmark's printed heading differs from it, and the bookmark's own words wrap over two
-     body lines below `Alder` and `Birch`: joining them moves the cursor past both. */
-  const buildLateWrap = (k: number): void => {
+     body lines below the `skipped` headings: joining them moves the cursor past those. */
+  const buildLateWrap = (k: number, skipped = ['Alder', 'Birch']): void => {
     build(k);
     typography = null;
-    pageTexts[0] = [titleOf(0), 'Alder', para(900, 300), 'Birch', para(901, 300), 'The Tide\nand Reef', para(902, 3000)].join('\n\n');
+    const above = skipped.flatMap((title, i) => [title, para(900 + i, 300)]);
+    pageTexts[0] = [titleOf(0), ...above, 'The Tide\nand Reef', para(902, 3000)].join('\n\n');
     const later = Array.from({ length: k - 1 }, (_, i) => entry(titleOf(i + 1), (i + 1) * 2));
-    outline = [entry('The Tide and Reef', 0), entry('Alder', 0), entry('Birch', 0), ...later];
+    outline = [entry('The Tide and Reef', 0), ...skipped.map((title) => entry(title, 0)), ...later];
   };
 
   it('a trusted outline keeps its version 7 split when wrapped headings drop it under the trust ratio', async () => {
@@ -229,6 +230,27 @@ describe('parsePdf version 8 steps (#6118)', () => {
     const out = await run(8);
     expect(titles(out)).toEqual(titles(at7));
     expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline keeps its version 7 split when a wrapped heading is gained at the cost of another', async () => {
+    buildLateWrap(8, ['Alder']);
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline moves a prefix-matched heading to its wrapped line', async () => {
+    build(6);
+    typography = null;
+    const long = 'The Long Coast of the Northern Salt Marshes';
+    pageTexts[10] = [`${long} is where it starts.`, 'The Long Coast of the\nNorthern Salt Marshes', para(903, 3000)].join('\n\n');
+    outline = [...Array.from({ length: 5 }, (_, i) => entry(titleOf(i), i * 2)), entry(long, 10)];
+    const at7 = await run(7);
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)[5]).not.toContain('is where it starts');
   });
 
   it('rule C never replaces a trusted outline', async () => {
