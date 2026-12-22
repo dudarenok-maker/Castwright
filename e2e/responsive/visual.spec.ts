@@ -54,14 +54,12 @@ import { resolve } from 'node:path';
 import { goToAnalysing, goToConfirm, waitForConfirmViewReady, waitForListenViewReady } from '../helpers';
 
 /* Per-platform AND per-project baselines (snapshotPathTemplate in
-   playwright.config.ts) only exist for the OS that blessed them.
-   PR CI runs on Ubuntu but only Windows baselines are committed today,
-   so the bare specs would fail every PR with "snapshot doesn't exist,
-   writing actual". Skip the whole describe when no baseline directory
-   exists for the running platform — auto-enables the moment someone
-   commits baselines for that platform (e.g.
-   `e2e/linux/responsive/visual.spec.ts/`). Linux baselines are produced
-   by the `regen-visual-baselines.yml` workflow (below). */
+   playwright.config.ts) only exist for the OS that blessed them. Linux
+   and win32 baselines are committed. On a platform with none, every
+   capture would fail with "snapshot doesn't exist, writing actual", so the
+   describes are skipped when no baseline directory exists for the running
+   platform; committing baselines for it enables them. Linux baselines are
+   produced by the `regen-visual-baselines.yml` workflow. */
 const BASELINE_DIR = resolve(process.cwd(), 'e2e', process.platform, 'responsive', 'visual.spec.ts');
 /* The regen workflow at `.github/workflows/regen-visual-baselines.yml`
    pre-creates this directory before invoking playwright, so the skip
