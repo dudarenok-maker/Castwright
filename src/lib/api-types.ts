@@ -4661,10 +4661,12 @@ export interface components {
              * @description Where WORKSPACE_ROOT was resolved from. `override` when
              *     user-settings.json's workspaceDirOverride was used at boot,
              *     `env` when WORKSPACE_DIR was, `default` when the built-in
-             *     `../castwright-workspace` fallback applied.
+             *     `../castwright-workspace` fallback applied. `container` when
+             *     running in a container: the saved folder is ignored and the root
+             *     comes from WORKSPACE_DIR.
              * @enum {string}
              */
-            readonly workspaceSource: "env" | "default" | "override";
+            readonly workspaceSource: "env" | "default" | "override" | "container";
             /**
              * @description True when the last readUserSettings() had to fall all the way
              *     back to in-memory defaults because neither user-settings.json

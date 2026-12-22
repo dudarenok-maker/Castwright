@@ -75,40 +75,47 @@ export function StepLibrary({ readiness: _readiness, onLibrarySaved }: Props) {
         )}
       </div>
 
-      <div>
-        <label htmlFor="setup-library-path" className="block text-sm font-medium text-ink mb-1">
-          Change library folder
-        </label>
-        <input
-          id="setup-library-path"
-          aria-label="Library folder"
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="(leave empty to use the default)"
-          className={INPUT_CLS}
-        />
-        {dirty && (
-          <p className="mt-2 text-xs text-amber-800 bg-amber-100 rounded-full px-3 py-1 inline-block">
-            Restart the server to apply this change.
-          </p>
-        )}
-        <p className="mt-2 text-xs text-ink/60">
-          {hasBooks
-            ? 'You already have audiobooks here. Changing this does not move existing files — you would need to copy them across yourself.'
-            : 'Your library is empty, so there is nothing to move. On a Pinokio install, Stop and Start to apply.'}
+      {account.workspaceSource === 'container' ? (
+        <p className="text-sm text-ink/60">
+          This folder is set by the container. To use another one, change CASTWRIGHT_WORKSPACE and run
+          docker compose up -d.
         </p>
-        <div className="mt-3">
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={!dirty}
-            className="min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full bg-ink text-canvas text-sm font-medium hover:bg-ink-soft disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            Save
-          </button>
+      ) : (
+        <div>
+          <label htmlFor="setup-library-path" className="block text-sm font-medium text-ink mb-1">
+            Change library folder
+          </label>
+          <input
+            id="setup-library-path"
+            aria-label="Library folder"
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="(leave empty to use the default)"
+            className={INPUT_CLS}
+          />
+          {dirty && (
+            <p className="mt-2 text-xs text-amber-800 bg-amber-100 rounded-full px-3 py-1 inline-block">
+              Restart the server to apply this change.
+            </p>
+          )}
+          <p className="mt-2 text-xs text-ink/60">
+            {hasBooks
+              ? 'You already have audiobooks here. Changing this does not move existing files — you would need to copy them across yourself.'
+              : 'Your library is empty, so there is nothing to move. On a Pinokio install, Stop and Start to apply.'}
+          </p>
+          <div className="mt-3">
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={!dirty}
+              className="min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full bg-ink text-canvas text-sm font-medium hover:bg-ink-soft disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Save
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

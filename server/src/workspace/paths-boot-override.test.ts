@@ -102,6 +102,16 @@ describe('readBootOverride (#1337)', () => {
     expect(readBootOverride(sharedPath, legacyPath, {})).toBe('D:/shared/workspace');
   });
 
+  it('ignores a saved override in a container and honours it outside one (#433)', () => {
+    const sharedPath = join(dir, 'shared-user-settings.json');
+    const legacyPath = join(dir, 'legacy-user-settings.json');
+    writeFileSync(sharedPath, JSON.stringify({ workspaceDirOverride: 'D:/shared/workspace' }));
+    writeFileSync(legacyPath, JSON.stringify({ workspaceDirOverride: 'D:/legacy/workspace' }));
+
+    expect(readBootOverride(sharedPath, legacyPath, { CASTWRIGHT_CONTAINER: '1' })).toBeNull();
+    expect(readBootOverride(sharedPath, legacyPath, {})).toBe('D:/shared/workspace');
+  });
+
   /* PR #2365 review, C1: readWorkspaceOverrideFrom (the sync reader behind
      readBootOverride) does its own JSON.parse and swallows any throw in a
      silent catch — including the BOM throw. state-io.ts's readJson strips a

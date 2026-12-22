@@ -66,7 +66,7 @@ const RETIRED_ANALYZER_FIELDS = [
 interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'analyzerEndpointKeys'> {
   apiKeyStatus: 'set' | 'unset';
   workspaceRoot: string;
-  workspaceSource: 'env' | 'default' | 'override';
+  workspaceSource: 'env' | 'default' | 'override' | 'container';
   /* #3084 — per endpoint id; the keys themselves are never returned. */
   analyzerEndpointKeyStatus: Record<string, EndpointKeyStatus>;
   /* #3084 F5 — every unacknowledged drop from Task 3b.6's read-time safety net.

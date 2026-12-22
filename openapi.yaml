@@ -7177,13 +7177,15 @@ components:
             is returned unchanged. Loopback requests receive the full path.
         workspaceSource:
           type: string
-          enum: [env, default, override]
+          enum: [env, default, override, container]
           readOnly: true
           description: |
             Where WORKSPACE_ROOT was resolved from. `override` when
             user-settings.json's workspaceDirOverride was used at boot,
             `env` when WORKSPACE_DIR was, `default` when the built-in
-            `../castwright-workspace` fallback applied.
+            `../castwright-workspace` fallback applied. `container` when
+            running in a container: the saved folder is ignored and the root
+            comes from WORKSPACE_DIR.
         corruptSettingsFile:
           type: boolean
           readOnly: true
