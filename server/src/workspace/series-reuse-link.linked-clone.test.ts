@@ -26,17 +26,10 @@ vi.mock('./voice-library.js', async (importOriginal) => ({
 }));
 
 /* The fail-closed arm asks whether the voice's `.pt` exists; point it at a path the test controls. */
-/* BOOKS_ROOT too (#6133): the language lookup walks it, and any real book there fails the walk. */
 const ptDir = mkdtempSync(join(tmpdir(), 'series-reuse-pt-'));
 vi.mock('./paths.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./paths.js')>();
-  return {
-    ...actual,
-    get BOOKS_ROOT() {
-      return join(ptDir, 'books'); // a getter: the factory runs before ptDir exists
-    },
-    qwenVoicePtPath: (name: string) => join(ptDir, `${name}.pt`),
-  };
+  return { ...actual, qwenVoicePtPath: (name: string) => join(ptDir, `${name}.pt`) };
 });
 afterAll(() => rmSync(ptDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 

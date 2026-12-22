@@ -23,6 +23,11 @@ process.env.USER_SETTINGS_FILE ??= join(
    ~/.castwright/cover-fonts. */
 process.env.COVER_FONTS_DIR ??= mkdtempSync(join(tmpdir(), 'audiobook-cover-fonts-'));
 
+/* #6133 — a workspace of its own per test file, so no server test reads or writes the real books
+   folder. Assigned, not `??=`: a WORKSPACE_DIR from the shell or the CI job must not reach a test.
+   A suite that wants another value sets (or deletes) it before importing paths.ts. */
+process.env.WORKSPACE_DIR = mkdtempSync(join(tmpdir(), 'audiobook-workspace-'));
+
 /* #4576 — pin the LAN auth switches. importing the app pulls in load-env.ts,
    which runs `process.loadEnvFile('.env')` against the CWD; on a box whose
    server/.env carries LAN_HTTPS=1 + LAN_AUTH_TOKEN every LAN-address request
