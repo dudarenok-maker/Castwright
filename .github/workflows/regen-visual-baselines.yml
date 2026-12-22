@@ -147,8 +147,9 @@ jobs:
           against."
           # --no-verify: this push is a CI-generated baseline commit, not dev
           # work. The husky pre-push hook (.husky/pre-push: push guards plus a
-          # scope-gated sidecar test) is for developer checkouts. The auto-PR's
-          # own Verify run is the real gate; skip the local hook.
+          # scope-gated sidecar test) is for developer checkouts, so skip it.
+          # The auto-PR gets no Verify jobs: check the PNGs through a PR a person
+          # opens (e.g. take this commit onto a feature branch).
           git push --no-verify -u origin "${branch}"
 
       - name: Open PR
@@ -171,7 +172,7 @@ jobs:
           ## Test plan
 
           - [ ] Spot-check several PNGs under \`e2e/linux/responsive/visual.spec.ts/\` — confirm they render the expected views (library / upload / analysing / confirm / ready / listen / generate / top bar × light + dark theme, plus stats) at the right viewport.
-          - [ ] Confirm the captures pass, not skip, against the new baselines. PR Verify (\`verify.yml\`) runs only the chromium captures; mobile-chrome and tablet-chrome run in \`cross-os.yml\` and \`release.yml\`.
+          - [ ] This PR gets no Verify jobs, so take the baseline commit onto a feature branch, open a PR from it, and confirm the captures pass, not skip. PR Verify (\`verify.yml\`) runs only the chromium captures; mobile-chrome and tablet-chrome run in \`cross-os.yml\` and \`release.yml\`.
 
           See plan 37 (\`docs/features/archive/37-e2e-playwright.md\`) \"Regenerate baselines (workflow_dispatch)\" for the regen contract."
 
