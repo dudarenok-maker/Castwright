@@ -32,6 +32,7 @@
 
 ### Release Notes
 - [All releases](Release-Notes)
+- [v1.18.0](Release-Notes-v1.18.0)
 - [v1.17.0](Release-Notes-v1.17.0)
 - [v1.16.0](Release-Notes-v1.16.0)
 - [v1.15.0](Release-Notes-v1.15.0)
