@@ -385,6 +385,10 @@ describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
       expect(res.body?.code).not.toBe('hints_out_of_sync');
       expect(res.status).toBe(200);
     } finally {
+      /* #6133 — the response ends before the job's last writes; its book-job token is
+         released only after them, and a write after the rm would rebuild the folder. */
+      const { bookJobKinds } = await import('../workspace/book-op-lock.js');
+      await vi.waitFor(() => expect(bookJobKinds(state.bookId)).toEqual([]), { timeout: 10_000 });
       rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 60_000);
