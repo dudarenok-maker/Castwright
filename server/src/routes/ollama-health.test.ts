@@ -713,7 +713,10 @@ describe('GET /api/ollama/detect', () => {
 
   it('returns installed:false when ollama is missing', async () => {
     setOllamaBootstraps({
-      install: new InstallBootstrap({ detectOllama: () => Promise.resolve(null) }),
+      install: new InstallBootstrap({
+        detectOllama: () => Promise.resolve(null),
+        probeOllama: () => Promise.resolve(null),
+      }),
     });
     const res = await request(makeApp()).get('/api/ollama/detect');
     expect(res.body).toEqual({ installed: false, version: null });
