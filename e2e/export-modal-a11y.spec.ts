@@ -60,7 +60,20 @@ async function expectNoDuplicateLandmarks(page: Page, state: string): Promise<vo
   expect(pageLevel, `page-level axe violations (${state}):\n${pageLevel.join('\n')}`).toEqual([]);
 }
 
+/* The modal fades in (opacity) and its pills have `transition-colors`; a scan
+   mid-way reads blended colours and reports false contrast failures (#6131).
+   Infinite animations (progress pulses) never finish, so they are skipped. */
+async function waitForModalAnimations(page: Page): Promise<void> {
+  await page.getByTestId('export-audiobook-modal').evaluate(async (modal) => {
+    const finite = modal
+      .getAnimations({ subtree: true })
+      .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(finite.map((a) => a.finished));
+  });
+}
+
 async function expectNoViolations(page: Page, state: string): Promise<void> {
+  await waitForModalAnimations(page);
   await expectNoDuplicateLandmarks(page, state);
 
   const modalContext = {
