@@ -9,7 +9,7 @@
 // What it does:
 //   1. Locate the sidecar venv's python (.venv/Scripts/python.exe on Windows,
 //      .venv/bin/python elsewhere). Fail with a clear bootstrap hint if absent.
-//   2. pip-install `coqui-tts` constrained by requirements/base.txt (opt-in:
+//   2. pip-install the pinned `coqui-tts` constrained by requirements/base.txt (opt-in:
 //      coqui-tts is no longer a base requirement — it must be installed here).
 //   3. Pre-fetch the XTTS v2 weights through `TTS.utils.manage.ModelManager`
 //      (`download_model('tts_models/multilingual/multi-dataset/xtts_v2')`; see
@@ -177,7 +177,10 @@ export function coquiPipInstallSteps(constraints) {
   return [
     {
       label: 'Installing coqui-tts (opt-in)...',
-      args: ['-m', 'pip', 'install', 'coqui-tts', 'six', '-c', constraints],
+      // Pinned (#6136): 0.28.0 moved the XTTS weights to the Hugging Face cache, but both
+      // detectors (server/src/tts/coqui-install-detect.ts, `_coqui_weights_present` in
+      // main.py) look in the TTS data dir. Raising the pin means updating both.
+      args: ['-m', 'pip', 'install', 'coqui-tts==0.27.5', 'six', '-c', constraints],
       failMsg: 'FAIL: pip install coqui-tts failed. Check network + sidecar venv.',
     },
     {
@@ -267,9 +270,9 @@ export const COQUI_VERIFY_MARKER = '[install-coqui] entering clone-path patch';
 
 /**
  * #1967 — verify the clone path can actually decode reference audio before we
- * spend 1.8 GB on weights. coqui-tts is NOT pinned (base.txt carries no
- * coqui-tts line), so an upstream release that renames or re-signatures XTTS's
- * reference loader would otherwise install cleanly and fail at first derive,
+ * spend 1.8 GB on weights. coqui-tts is pinned in coquiPipInstallSteps (not in
+ * base.txt), but a version that renames or re-signatures XTTS's
+ * reference loader (a raised pin) would otherwise install cleanly and fail at first derive,
  * on every new install, with nobody able to reproduce it locally. Exported as
  * a string so it is unit-testable; kept OUT of coquiPipInstallSteps because
  * that array is asserted by exact equality.
@@ -353,8 +356,8 @@ function main() {
   // a constraints file ("ERROR: Constraints cannot have extras").
   const baseTxt = join(SIDECAR_DIR, 'requirements', 'base.txt');
   const constraints = writeSanitizedConstraintsFile(baseTxt);
-  // No -U: base.txt already pins compatible versions; upgrading on every run could
-  // pull a broken coqui-tts release. torchcodec, the CJK phonemizers, and spacy
+  // No -U: coqui-tts is pinned exactly, and -U would only move the other named
+  // packages (six, the phonemizers, spacy) to newer releases on every re-run. torchcodec, the CJK phonemizers, and spacy
   // are required too (see coquiPipInstallSteps' rationale) — installed here, NOT
   // the base overlay.
   const extrasOnly = process.argv.includes('--extras-only');

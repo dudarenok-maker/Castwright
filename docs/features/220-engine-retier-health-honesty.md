@@ -42,7 +42,7 @@ The NVIDIA (`nvidia-cuda.txt`) and AMD (`amd-rocm.txt`) overlays now include `qw
 
 ### Coqui is opt-in
 
-`coqui-tts` was removed from all overlays. The in-app `install-coqui.mjs` installer now runs `pip install coqui-tts -c base.txt` so the install respects the `transformers<5.0` lockstep already established in `base.txt`. Fresh GPU venvs do not have Coqui; existing venvs retain it (pip-install-r never uninstalls).
+`coqui-tts` was removed from all overlays. The in-app `install-coqui.mjs` installer now runs `pip install coqui-tts==0.27.5 -c base.txt` so the install respects the `transformers<5.0` lockstep already established in `base.txt`. Fresh GPU venvs do not have Coqui; existing venvs retain it (pip-install-r never uninstalls).
 
 ### base.txt lockstep
 
