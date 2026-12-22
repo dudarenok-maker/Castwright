@@ -11,7 +11,8 @@
    and, when at least OUTLINE_TRUST_RATIO of them are found, its heading line is
    rewritten to `Chapter N: <title>` before parseText, and the bare-numeral
    rewrite (normalizePdfText) is skipped. Otherwise the version-5 path runs
-   unchanged. Below version 6 the outline only replaces parseText-derived titles
+   unchanged. At version 8 and above (#6118) a wrapped heading is found too, and
+   further splits are tried over that result: see `overBase` below. Below version 6 the outline only replaces parseText-derived titles
    when the counts match (title-only, top-level entries).
 
    One pdfjs: pdf-parse 2 bundles its own pdfjs and exposes text, metadata and the
@@ -31,10 +32,12 @@ import {
   TYPO_DEFAULTS,
   type LocatedChapter,
   type OutlinePageEntry,
+  detectAnywhereHeadings,
   detectTypoHeadings,
   locateOutlineChapters,
   readPdfStructure,
   restoreOutlineTitles,
+  stripOutlineNumberPrefix,
   rewriteLocatedHeadings,
   selectOutlineChapters,
 } from './pdf-structure.js';
@@ -538,6 +541,16 @@ export function normalizePdfText(text: string, pageStarts?: number[]): string {
 /* A heading that is only a numeral: arabic or roman. */
 const BARE_NUMERAL_RE = /^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$/;
 
+/* Titles are compared on letters and digits only (#6118). */
+const titleKey = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/* Rule C must keep a base split of 4+ chapters: at least half of its titles are among the headings rule C found. */
+const keptShare = (base: Array<{ title: string }>, heads: Array<{ text: string }>): number => {
+  const found = heads.map((h) => titleKey(h.text)).filter(Boolean);
+  const same = (a: string, b: string) => a.endsWith(b) || b.endsWith(a);
+  return base.filter((c) => titleKey(c.title) && found.some((h) => same(h, titleKey(c.title)))).length / base.length;
+};
+
 export async function parsePdf(
   buffer: Buffer,
   opts: { fileName?: string; extractorVersion: number },
@@ -582,6 +595,9 @@ export async function parsePdf(
   let locatedFrom = '';
   let typoText: string | null = null;
   let typoLocated: LocatedChapter[] | null = null;
+  /* Extractor version 8 (#6118): wrapped headings, numbered bookmarks and mid-page headings. */
+  const v8 = opts.extractorVersion >= 8;
+  let structure: Awaited<ReturnType<typeof readPdfStructure>> | null = null;
   if (opts.extractorVersion >= 6) {
     /* The structural tiers are an upgrade, never a requirement: a PDF pdfjs cannot open as a
        second reader falls through to the version-5 path. One loaded document serves both the
@@ -592,7 +608,7 @@ export async function parsePdf(
       return selected.length >= 2 && locateOutlineChapters(selected, text, pageStarts).ratio >= OUTLINE_TRUST_RATIO;
     };
     const wantTypography = opts.extractorVersion >= 7;
-    const structure = await readPdfStructure(
+    structure = await readPdfStructure(
       new Uint8Array(buffer),
       (e) => wantTypography && !outlineApplies(e),
     ).catch(() => null);
@@ -602,8 +618,26 @@ export async function parsePdf(
         const { located, ratio } = locateOutlineChapters(selected, text, pageStarts);
         if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
           locatedFrom = text;
-          text = rewriteLocatedHeadings(text, located);
-          selectedLocated = located;
+          /* The outline is used as is; at version 8 a wrapped heading is found too, unless a late
+             wrapped match moves the cursor past a heading, which is then lost or found on a later
+             line. An entry may move off a line the wrapped pass reads as a contents row (a wrapped
+             row hides that list from the strict pass), or else only from a prefix line the cursor
+             has not passed, and only to a wrapped heading. */
+          let used = located;
+          if (v8) {
+            const joined = locateOutlineChapters(selected, text, pageStarts, { joinWrapped: true });
+            const holds = (l: LocatedChapter): boolean => {
+              const at = joined.located.findIndex((j) => j.index === l.index);
+              const j = joined.located[at];
+              if (j === undefined) return false;
+              if (j.lineStart === l.lineStart || joined.isContentsRow(l.lineStart)) return true;
+              const passed = (joined.located[at - 1]?.lineEnd ?? -1) >= l.lineStart;
+              return j.wrapped === true && l.prefix === true && !passed;
+            };
+            if (located.every(holds)) used = joined.located;
+          }
+          text = rewriteLocatedHeadings(text, used);
+          selectedLocated = used;
         }
       }
       if (selectedLocated === null && wantTypography && structure.typography) {
@@ -619,7 +653,7 @@ export async function parsePdf(
             const entries = selectOutlineChapters(
               headings.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })),
             );
-            const { located, ratio } = locateOutlineChapters(entries, text, pageStarts);
+            const { located, ratio } = locateOutlineChapters(entries, text, pageStarts, { joinWrapped: v8 });
             if (entries.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
               typoText = rewriteLocatedHeadings(text, located);
               typoLocated = located;
@@ -644,10 +678,12 @@ export async function parsePdf(
        titles rather than risk labelling chapter 5's audio as "The
        Beginning". */
     let chs = parsedText.chapters;
+    /* The titles as the text gives them: what rule C's half-of-the-titles check compares. */
+    let own = chs;
     if (located) {
       /* The located titles go back by the heading each chapter came from, not by
          position: parseText drops a body-less heading and adds a preamble chapter. */
-      chs = restoreOutlineTitles(chs, from, located);
+      chs = own = restoreOutlineTitles(chs, from, located);
     } else {
       const outlineTitles = extractOutlineTitles(outline);
       if (outlineTitles && outlineTitles.length === chs.length) {
@@ -659,7 +695,42 @@ export async function parsePdf(
         });
       }
     }
-    return { parsed: parsedText, chapters: chs };
+    return { parsed: parsedText, chapters: chs, own };
+  };
+  type Assembled = ReturnType<typeof assemble>;
+  /* The version-8 candidates, over the version-7 result `base`. Only reached when the outline was not
+     trusted as is, so `text` is still the extracted text. */
+  const overBase = (base: Assembled): Assembled => {
+    if (!structure) return base;
+    const { outline: entries, typography } = structure;
+    /* One candidate split at `from`'s entries, rule B on; null when it is not trusted. */
+    const viaEntries = (from: OutlinePageEntry[]): Assembled | null => {
+      const selected = selectOutlineChapters(from);
+      const { located, ratio } = locateOutlineChapters(selected, text, pageStarts, { joinWrapped: true });
+      if (selected.length < 2 || ratio < OUTLINE_TRUST_RATIO) return null;
+      return assemble(rewriteLocatedHeadings(text, located), located, text);
+    };
+    const more = (a: Assembled | null): a is Assembled =>
+      a !== null && a.chapters.length > base.chapters.length + TYPO_DEFAULTS.bandChapters;
+    /* An outline trusted only with rule B: used when it gives at least as many chapters as the base. */
+    const joined = entries ? viaEntries(entries) : null;
+    if (joined && joined.chapters.length >= base.chapters.length) return joined;
+    /* Rule A: one leading number stripped from every bookmark title. */
+    const stripped = entries ? viaEntries(stripOutlineNumberPrefix(entries)) : null;
+    if (more(stripped)) return stripped;
+    /* Rule C: headings anywhere on the page. */
+    if (!typography) return base;
+    try {
+      const heads = detectAnywhereHeadings(typography, TYPO_DEFAULTS);
+      const usable = heads.filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
+      if (usable.length < 2) return base;
+      const anywhere = viaEntries(usable.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })));
+      if (!more(anywhere)) return base;
+      return base.chapters.length > 3 && keptShare(base.own, heads) < 0.5 ? base : anywhere;
+    } catch {
+      /* the typography read failed: the rule declines */
+      return base;
+    }
   };
   let assembled;
   if (selectedLocated !== null) {
@@ -677,6 +748,7 @@ export async function parsePdf(
       )
         assembled = typo;
     }
+    if (v8) assembled = overBase(assembled);
   }
   const { parsed, chapters } = assembled;
   const meta = info as { Title?: string; Author?: string } | undefined;

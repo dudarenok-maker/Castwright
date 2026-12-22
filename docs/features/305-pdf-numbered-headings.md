@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 issue: 6118
 depends-on: 304
 ---
@@ -28,7 +28,7 @@ The files are called PDF-1 and PDF-2 and are described by shape only; they are s
 
 ## The rule (extractor version 8)
 
-1. **Outline as is.** If it is trusted without rule B, as at version 7, use it and stop, with rule B on so that a wrapped heading is found too.
+1. **Outline as is.** If it is trusted without rule B, as at version 7, use it and stop, with rule B on so that a wrapped heading is found too. If rule B loses any heading the strict pass located, or moves one to another line, keep the strict result. Two moves are allowed: off a line that the pass with rule B reads as a contents row, and from a prefix match that no earlier match had passed to the heading's own wrapped lines.
 2. **Base** = the version 7 result, with rule B in the locator: numeral or plain text, or page-top typography under its existing guards.
 3. **Outline trusted only with rule B:** use it when it gives at least as many chapters as the base.
 4. **Outline with one number stripped (rule A)** replaces the base only when it gives more than `bandChapters` (2) more chapters.
@@ -86,6 +86,7 @@ Reporter's files, measured in a cloud sandbox with this reference. In both, the 
 8. **Large plain display text** used at least twice and far apart, such as pull quotes or Part titles, makes rule C decline. The book then reads as at version 7.
 9. **Numbered Part bookmarks** over bold mid-page chapters can win at step 4 and hide the chapters.
 10. **Count, not boundaries.** The library bar counts chapters.
+11. **A bookmark title printed only in a contents list** that has a wrapped row: the book keeps its version 7 split.
 
 ## Global constraints
 
