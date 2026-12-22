@@ -65,7 +65,12 @@ Library: 83 readable PDFs, 81 with an EPUB count. The harness first reproduced v
 - **Rejected:** any bold or large line anywhere (4 worse); no bold requirement (no gain, looser); a numbered `1, 2, 3...` chain only (up to 2 worse).
 - **Generated bad cases.** A first version of these rules turned a correct 8 chapters into 25 (large plain chapter titles over bold sections) and a correct 14 into 2 (numbered Part bookmarks over titled chapters). The guards in steps 3 and 4 above keep both. The library could not have shown this.
 
-Reporter's files: re-measured with this reference before merge; see the pull request.
+Reporter's files, measured in a cloud sandbox with this reference. In both, the intro and all 24 numbered headings start their own chapter with a complete title.
+
+| | version 7 | version 8 | step | extra chapters |
+|---|---|---|---|---|
+| PDF-1 | 3 | 27 | rule C | 2, both front pages |
+| PDF-2 | 2 | 26 | rule A, one heading through rule B | 1, the front page |
 
 ## Known limits
 
@@ -128,7 +133,7 @@ Mutations: drop bold; drop the size test; drop the pages / 2 gate; drop the larg
 
 Files: `docs/testing/6074-make-structure-fixtures.mjs`, `server/src/parsers/__fixtures__/`, its `README.md`.
 
-- `structure-outline-prefixed.pdf`: printed headings `Before the Lamps`, then `1. Title` to `6. Title`, running on without page breaks, not bold and at body size so that typography cannot find them. One title is long enough to wrap onto two lines. Bookmarks are Chromium's own, retitled with ``(t) => `${++k}. ${t}` `` through `retitleOutline`. Expected at 8: 7 chapters. At 7: 1.
+- `structure-outline-prefixed.pdf`: printed headings `Before the Lamps`, then `1. Title` to `6. Title`, running on without page breaks, 18 pt on 11 pt body and **not bold**, so that rule C declines and only rule A can find them. Title 4 is long enough to wrap onto two lines (about 70 characters). Bookmarks are Chromium's own, retitled with ``(t) => `${++k}. ${t}` `` through `retitleOutline`. Expected at 8: 7 chapters. At 7: 1.
 - `structure-typography-midpage.pdf`: no bookmarks. `Before the Lamps`, then exactly 8 `N. Title` headings, bold 20 pt on 14 pt body, about 5,500 characters a chapter and at least 24 pages, running on without page breaks. Expected at 8: 9 chapters. At 7: 1.
 - `structure-outline-one-numbered.pdf`: 9 plain chapter titles and one `3. The Third Bell`, with matching bookmarks. Expected at 7 and at 8: 10, with that title whole.
 
