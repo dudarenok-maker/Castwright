@@ -8,20 +8,44 @@
    that crashes between its write and its restore must not be able to corrupt
    them. `??=` respects an explicit override a dev/CI may already have set. */
 
-import { vi } from 'vitest';
+import { afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KNOBS } from './config/registry.js';
 
-process.env.USER_SETTINGS_FILE ??= join(
-  mkdtempSync(join(tmpdir(), 'audiobook-settings-')),
-  'user-settings.json',
-);
+/* #6133 — the temp folders THIS file made, removed when it ends. A folder named by an override is not
+   in the list. `rmSync` is taken off the built-in module so a test file that mocks node:fs cannot
+   reach it. Registered here, this afterAll runs after the test file's own (vitest's default 'stack'
+   order). Best-effort: a handle still held on Windows must not fail a test file. A file whose tests are
+   all skipped runs no hooks, so its empty folders stay. */
+const { rmSync } = process.getBuiltinModule('node:fs');
+const ownDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  ownDirs.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of ownDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* left for the OS temp cleanup */
+    }
+  }
+});
+
+process.env.USER_SETTINGS_FILE ??= join(tempDir('audiobook-settings-'), 'user-settings.json');
 
 /* #4013 — a per-run cover-fonts directory, so no server test reads the real
    ~/.castwright/cover-fonts. */
-process.env.COVER_FONTS_DIR ??= mkdtempSync(join(tmpdir(), 'audiobook-cover-fonts-'));
+process.env.COVER_FONTS_DIR ??= tempDir('audiobook-cover-fonts-');
+
+/* #6133 — a workspace of its own per test file, so no server test reads or writes the real books
+   folder. Assigned, not `??=`: a WORKSPACE_DIR from the shell or the CI job must not reach a test.
+   A suite that wants another value sets (or deletes) it before importing paths.ts. */
+process.env.WORKSPACE_DIR = tempDir('audiobook-workspace-');
 
 /* #4576 — pin the LAN auth switches. importing the app pulls in load-env.ts,
    which runs `process.loadEnvFile('.env')` against the CWD; on a box whose
