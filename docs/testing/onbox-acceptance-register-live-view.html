@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="260" data-publish-id="722d1a972b1f"></div>
+  <div hidden data-published-as="261" data-publish-id="7f7c66caef73"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->15<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->16<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1008,7 +1008,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">15 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">16 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1232,6 +1232,24 @@
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 302, section &quot;On-box acceptance&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E129</span><span class="iname">The published Docker image runs on a native Linux host with an NVIDIA GPU</span><span class="risk">a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The plan&#39;s checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show the device permissions a native Linux host gives the app&#39;s user, the published image, or a phone on the LAN file. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Start.</strong> With <code>PUID</code> set to a value other than 0, <code>docker compose up -d</code> pulls the published image and both services come up.</li>
+        <li><strong>GPU devices.</strong> Record the output of <code>ls -l /dev/nvidia*</code>. If the devices belong to a group and are closed to others, the app&#39;s user cannot open them, because the entrypoint drops extra groups: the entrypoint then has to change.</li>
+        <li><strong>Qwen.</strong> Qwen installed through the app reports the GPU, and a chapter of the sample book renders.</li>
+        <li><strong>Ownership.</strong> The files in the workspace folder belong to <code>PUID</code>.</li>
+        <li><strong>Persistence.</strong> After <code>docker compose down</code>, then <code>up -d</code>, the installed models are still there.</li>
+        <li><strong>Phone.</strong> With <code>docker-compose.lan.yml</code>, a phone pairs and plays.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run on a native Linux host.</p>
+        <p><strong>Setup:</strong> A native Linux host with an NVIDIA GPU and the NVIDIA Container Toolkit, the image published by the first release that carries it, and a phone on the same network.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
 

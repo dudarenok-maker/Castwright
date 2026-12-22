@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 15 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -882,7 +882,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E129 -->
+<!-- next-id: E130 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1123,6 +1123,25 @@ CI proves layout and rendering on ubuntu, macOS and Windows from committed font 
 **Setup:** A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.
 
 **Criteria:** The bullets above; plan [302, section "On-box acceptance"](../features/302-cover-before-analysis.md); issue [#4013](https://github.com/dudarenok-maker/Castwright/issues/4013).
+
+### E129 · The published Docker image runs on a native Linux host with an NVIDIA GPU ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone**
+
+The plan's checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show the device permissions a native Linux host gives the app's user, the published image, or a phone on the LAN file.
+
+**Owed:**
+
+- **Start.** With `PUID` set to a value other than 0, `docker compose up -d` pulls the published image and both services come up.
+- **GPU devices.** Record the output of `ls -l /dev/nvidia*`. If the devices belong to a group and are closed to others, the app's user cannot open them, because the entrypoint drops extra groups: the entrypoint then has to change.
+- **Qwen.** Qwen installed through the app reports the GPU, and a chapter of the sample book renders.
+- **Ownership.** The files in the workspace folder belong to `PUID`.
+- **Persistence.** After `docker compose down`, then `up -d`, the installed models are still there.
+- **Phone.** With `docker-compose.lan.yml`, a phone pairs and plays.
+
+**Proven so far:** Not yet run on a native Linux host.
+
+**Setup:** A native Linux host with an NVIDIA GPU and the NVIDIA Container Toolkit, the image published by the first release that carries it, and a phone on the same network.
+
+**Criteria:** The bullets above; plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
 ## Group G — GitHub Actions itself
 
