@@ -38,12 +38,12 @@ The full runbook, with every failure message and what to do about it, is [`onbox
 Before step 0, edit the row here and mirror the edit in the live view, then run `npm run register:build` and `npm run check:onbox-register`.
 
 0. Run `npm run stamp:publish-token` and commit. Never type the token by hand. Any PR that changes what the live view renders must re-stamp it, or CI's `--stamped-since` check fails.
-1. Save the page currently live at the URL above to a local file.
+1. Save the page currently live at the URL above to a local file (`mcp__claude-artifacts__read_file`, with the UUID that ends the URL as `slug`, and `paths`), and note its `version`.
 2. Run `npm run check:onbox-register -- --against-published <saved-file>`. Add `--discharging <ID>[,<ID>...]` naming exactly the rows your change removed.
 3. If step 2 fails, do not publish. Read the runbook for that failure.
-4. Publish the tracked `.html` with the URL above passed as `url`. Leave the icon out so the page keeps its 📋: a republish keeps the existing icon when none is passed, and the publish tool's `favicon` parameter is deprecated. If step 2 needed a union, publish the file `--build-union` wrote instead.
+4. Publish the tracked `.html`, wrapped as the runbook's step 4 shows, with `mcp__claude-artifacts__publish_files`: that same `slug`, and the `version` from step 1 as `base_version`. Leave the icon out so the page keeps its 📋: a republish keeps the existing icon when none is passed. Then save the page again and check it contains the file. If step 2 needed a union, publish the file `--build-union` wrote instead.
 
-Three ways this breaks without any error: publishing without the URL creates a second register; publishing this markdown to the URL replaces the styled page; and publishing a copy built before another lane's publish deletes that lane's rows. Never use `force`.
+Three ways this breaks without any error: publishing without the `slug` creates a second register; publishing this markdown to the URL replaces the styled page; and publishing a copy built before another lane's publish deletes that lane's rows. If a publish is refused because the page has a newer version, go back to step 1; never just pass the newer version.
 
 ## Retired carried rows
 
