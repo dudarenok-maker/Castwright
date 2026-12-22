@@ -5,9 +5,10 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router';
 import type { UpdateStatus } from '../lib/types';
 
-/* useAppInfo → a fixed running version. */
+/* useAppInfo → a fixed running version; a test may override `appInfo.current`. */
+const appInfo = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock('../lib/use-app-info', () => ({
-  useAppInfo: () => ({ info: { appVersion: '1.6.0', sidecarVersion: '1.6.0' }, error: null, refresh: vi.fn() }),
+  useAppInfo: () => ({ info: appInfo.current, error: null, refresh: vi.fn() }),
 }));
 
 /* api.getUpdateStatus is the only api call the card makes on mount. */
@@ -38,6 +39,7 @@ const status = (over: Partial<UpdateStatus>): UpdateStatus => ({
 });
 
 beforeEach(() => {
+  appInfo.current = { appVersion: '1.6.0', sidecarVersion: '1.6.0' };
   h.getUpdateStatus.mockReset();
 });
 
@@ -109,5 +111,39 @@ describe('UpgradeCard — staged confirm dialog', () => {
     renderCard(staged({ candidateVersion: '1.6.0', isSameVersion: true }));
     expect(await screen.findByRole('button', { name: 'Apply upgrade' })).toBeDisabled();
     expect(screen.getByTestId('upgrade-same-version')).toHaveTextContent('same version');
+  });
+});
+
+describe('UpgradeCard — in a container', () => {
+  const CONTAINER_TEXT =
+    'Castwright is running in a container. To update, run docker compose pull, then docker compose up -d. Your library, settings and voices are kept.';
+  const newer = status({ latestVersion: '1.7.0', updateAvailable: true, url: 'https://x/releases/1.7.0' });
+
+  it('explains how to update and offers no zip upload when container is true', async () => {
+    appInfo.current = { appVersion: '1.6.0', sidecarVersion: '1.6.0', container: true };
+    h.getUpdateStatus.mockResolvedValue(newer);
+    const { container } = renderCard();
+    expect(await screen.findByTestId('update-available')).toHaveTextContent('v1.7.0');
+    expect(screen.getByText(CONTAINER_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(/Apply a release package/)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByText(/You're running/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: "See what's new" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['false', { appVersion: '1.6.0', container: false }],
+    ['absent', { appVersion: '1.6.0' }],
+    ['not loaded yet (info is null)', null],
+  ])('keeps the zip upload when container is %s', async (_label, info) => {
+    appInfo.current = info;
+    h.getUpdateStatus.mockResolvedValue(newer);
+    const { container } = renderCard();
+    await screen.findByTestId('update-available');
+    expect(screen.getByRole('button')).toHaveTextContent('Apply update package…');
+    expect(container.querySelector('input[type="file"]')).not.toBeNull();
+    expect(screen.getByText(/Apply a release package/)).toBeInTheDocument();
+    expect(screen.queryByText(CONTAINER_TEXT)).toBeNull();
   });
 });

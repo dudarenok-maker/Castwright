@@ -8163,6 +8163,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     lastSeenAppVersion: buildInfo.version,
     showWhatsNew: false,
     releaseNotes,
+    container: false,
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
