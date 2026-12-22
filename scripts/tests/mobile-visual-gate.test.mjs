@@ -140,9 +140,11 @@ test('release.yml publish job has no `if:` (a skipped-gate release must not publ
 
 // 'serial' skips every test after the first failure, so one stale baseline hid
 // all the captures behind it (#6107). Comments are stripped before matching.
+// Quotes are written as \x22/\x27: server/src/spawn-windows-hide.test.ts scans
+// this file and rejects a regex literal with an unpaired quote.
 test("visual.spec.ts runs its tests in 'default' mode, never 'serial'", () => {
   const src = read('e2e/responsive/visual.spec.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-  const modes = [...src.matchAll(/describe\.configure\([^)]*?mode:\s*['"](\w+)['"]/g)].map((m) => m[1]);
+  const modes = [...src.matchAll(/describe\.configure\([^)]*?mode:\s*[\x22\x27](\w+)[\x22\x27]/g)].map((m) => m[1]);
   assert.deepEqual(modes, ['default']);
   assert.doesNotMatch(src, /describe\.serial\b/);
 });
