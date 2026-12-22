@@ -5,9 +5,8 @@
    `sentencesPredateChapters: true`. No local sentences (absent file, empty
    array), a rename import and a fresh folder stamp nothing.
 
-   Like scan-import-folder.test.ts, this writes into the workspace the test
-   process loaded (paths.ts captures WORKSPACE_DIR at module load), with a
-   unique title per case and cleanup after.
+   Like scan-import-folder.test.ts, this writes into a workspace of its own, with
+   a unique title per case and cleanup after.
 
    The last case drives an analysis Start through the start seam (Task 5), so
    the analyzer is stubbed as in analysis.title-flags.test.ts: a Start that is
@@ -15,7 +14,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, afterAll } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { ZipFile } from 'yazl';
@@ -24,6 +23,20 @@ import { BOOKS_ROOT, manuscriptEditsJsonPath, stateJsonPath } from '../workspace
 import type { BookStateJson } from '../workspace/scan.js';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage2ChapterOutput } from '../handoff/schemas.js';
+
+/* #6133 — a workspace this file owns, set before any import binds BOOKS_ROOT.
+   The settings file is pinned too: a saved `workspaceDirOverride` outranks
+   WORKSPACE_DIR. */
+const WORKSPACE = vi.hoisted(() => {
+  const fs = process.getBuiltinModule('node:fs');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-overwrite-marker-'));
+  process.env.WORKSPACE_DIR = dir;
+  process.env.USER_SETTINGS_FILE = path.join(dir, 'user-settings.json');
+  return dir;
+});
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* PR #3966 review pass 2 -- fails the FIRST rename whose destination is `path`
    with EBUSY (the scan-import-folder.test.ts pattern). A pass-through otherwise. */

@@ -8,7 +8,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi, afterAll } from 'vitest';
 import { buildPortableBundle } from '../export/build-portable-book.js';
 import {
   BundleConflictError,
@@ -16,6 +16,20 @@ import {
   importPortableBundle,
 } from './scan-import-folder.js';
 import { ZipFile } from 'yazl';
+
+/* #6133 — a workspace this file owns, set before any import binds BOOKS_ROOT.
+   The settings file is pinned too: a saved `workspaceDirOverride` outranks
+   WORKSPACE_DIR. */
+const WORKSPACE = vi.hoisted(() => {
+  const fs = process.getBuiltinModule('node:fs');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-portable-'));
+  process.env.WORKSPACE_DIR = dir;
+  process.env.USER_SETTINGS_FILE = path.join(dir, 'user-settings.json');
+  return dir;
+});
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* #3625 — widens the unlocked check-then-mkdir window so the concurrency tests
    below race deterministically: the FIRST mkdir of `slowMkdir.path` stalls. A
@@ -141,17 +155,9 @@ function fixtureState(overrides: Partial<BookStateJson> = {}): BookStateJson {
 }
 
 let tmpRoot: string;
-let originalWorkspaceDir: string | undefined;
 
 beforeEach(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), 'import-portable-test-'));
-  originalWorkspaceDir = process.env.WORKSPACE_DIR;
-  /* paths.ts captures WORKSPACE_DIR at module load via top-level resolve(),
-     so changing the env after the fact won't move BOOKS_ROOT for already-
-     imported modules. We sidestep that by writing into the actual workspace
-     the test process loaded, then cleaning up after each case. Each
-     fixture state has a unique title to avoid cross-test collision. */
-  void originalWorkspaceDir;
 });
 
 afterEach(() => {

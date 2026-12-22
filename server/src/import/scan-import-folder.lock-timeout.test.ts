@@ -14,21 +14,34 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, afterAll } from 'vitest';
 import { ZipFile } from 'yazl';
 import { isLockAcquisitionTimeout } from '../workspace/file-lock.js';
 import { audioDir, BOOKS_ROOT, dotAudiobook, stateJsonPath } from '../workspace/paths.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
 import { importPortableBundle } from './scan-import-folder.js';
 
+/* #6133 — a workspace this file owns, set before any import binds BOOKS_ROOT.
+   The settings file is pinned too: a saved `workspaceDirOverride` outranks
+   WORKSPACE_DIR. */
+const WORKSPACE = vi.hoisted(() => {
+  const fs = process.getBuiltinModule('node:fs');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-lock-timeout-'));
+  process.env.WORKSPACE_DIR = dir;
+  process.env.USER_SETTINGS_FILE = path.join(dir, 'user-settings.json');
+  return dir;
+});
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
 vi.mock('../workspace/file-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/file-lock.js')>();
   return { ...actual, withStateJsonLock: vi.fn(actual.withStateJsonLock) };
 });
 
-/* The server test forks share one workspace, so the global `.staging/` can hold
-   a concurrent import test's dir; wrap makeStagingDir to learn THIS import's
-   exact dir by identity rather than by diffing the directory listing. */
+/* Wrap makeStagingDir to learn THIS import's exact dir by identity rather than
+   by diffing the directory listing. */
 vi.mock('../workspace/portable-staging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/portable-staging.js')>();
   return { ...actual, makeStagingDir: vi.fn(actual.makeStagingDir) };

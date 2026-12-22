@@ -8,7 +8,21 @@
 import { readdirSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, afterAll } from 'vitest';
+
+/* #6133 — a workspace this file owns, set before any import binds BOOKS_ROOT.
+   The settings file is pinned too: a saved `workspaceDirOverride` outranks
+   WORKSPACE_DIR. */
+const WORKSPACE = vi.hoisted(() => {
+  const fs = process.getBuiltinModule('node:fs');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-containment-'));
+  process.env.WORKSPACE_DIR = dir;
+  process.env.USER_SETTINGS_FILE = path.join(dir, 'user-settings.json');
+  return dir;
+});
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 let fakeEntries: [string, Buffer][] = [];
 
