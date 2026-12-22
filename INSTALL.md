@@ -2,6 +2,8 @@
 
 This guide walks a deployer through bringing the app up on a clean Windows, macOS, or Linux machine after extracting `castwright-vX.Y.Z.zip` from a [GitHub release](https://github.com/dudarenok-maker/Castwright/releases).
 
+Running a Linux server with Docker? Skip the zip and see [Docker (Linux)](#docker-linux).
+
 After install you'll have a single command (`npm run start:prod`) that brings up the Node server (port 8080), the Python voice engine (port 9000), and the built frontend — all served from `http://localhost:8080`.
 
 ---
@@ -164,6 +166,123 @@ On first start the server downloads about 36 MB of Chinese and Japanese cover fo
 Browser: `http://localhost:8080`.
 
 To stop: `npm run stop:prod`.
+
+---
+
+## Docker (Linux)
+
+Run Castwright and Ollama as two containers on a Linux server with an NVIDIA GPU.
+You don't need the release zip, Node, Python or ffmpeg. The image starts with
+version 1.19.0.
+
+Tested with Docker Desktop. A native Linux host with a GPU is not confirmed yet.
+If you run one, please [tell us how it goes](https://github.com/dudarenok-maker/Castwright/issues).
+
+### What you need
+
+- **Docker Engine 28 or newer.** Older ones let your local network reach a port
+  meant for this machine only. Check with `docker version --format '{{.Server.Version}}'`.
+- **Docker Compose 2.24.4 or newer.** The two override files use `!reset`.
+- **The NVIDIA Container Toolkit**, for the GPU.
+- **About 16 GB of disk for the Castwright image**, plus the Ollama image and your models.
+
+### Install and start
+
+```bash
+mkdir castwright && cd castwright
+curl -fLO https://raw.githubusercontent.com/dudarenok-maker/Castwright/main/docker-compose.yml
+docker compose up -d
+```
+
+Open `http://localhost:8080`. From another computer, tunnel in first, then open
+the same address there:
+
+```bash
+ssh -L 8080:localhost:8080 <server>
+```
+
+Install the models in the setup wizard, Ollama models included. To remove an
+Ollama model, use the command line. The app's Remove button only works when
+Ollama is on the same machine as Castwright.
+
+```bash
+docker compose exec ollama ollama rm <model>
+```
+
+### Where your data lives
+
+- Models and settings are in Docker volumes.
+- Books are in the `./castwright-workspace` folder next to the compose file. To
+  use another folder, set `CASTWRIGHT_WORKSPACE`. That is the only way to choose
+  the library folder.
+- An existing folder must be writable by `PUID` and `PGID` (both `1000` unless
+  you set them). Your own numbers are `id -u` and `id -g`.
+- If you set an export sync folder in the app, put it under `/workspace`. Files
+  anywhere else are lost at the next update.
+
+You can put these settings in a `.env` file next to the compose file:
+
+```
+CASTWRIGHT_WORKSPACE=/srv/audiobooks
+PUID=1000
+PGID=1000
+```
+
+### Security
+
+Local mode has no login, so it is published to this machine only. Do not change
+`127.0.0.1` to `0.0.0.0`.
+
+In both local and LAN mode, a reverse proxy or tunnel on the same host counts as
+"this computer" and is let in without a token. Give the proxy its own login.
+
+### Update
+
+```bash
+docker compose pull
+docker compose up -d
+docker image prune
+```
+
+The last command removes old images. Each one keeps about 16 GB. The in-app
+updater is off in a container.
+
+`docker compose down -v` deletes your models and settings. It never deletes your books.
+
+### Without a GPU
+
+Kokoro runs on the CPU. Qwen3-TTS needs a GPU.
+
+```bash
+curl -fLO https://raw.githubusercontent.com/dudarenok-maker/Castwright/main/docker-compose.cpu.yml
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
+```
+
+Use the same `-f` options every time you run `docker compose`, updates included.
+
+### Phones and tablets
+
+The LAN file serves HTTPS on port 8443 with device pairing. It uses the host's
+network, so it works on Linux only. Ports 8443, 9000 and 11434 must be free: if
+Ollama already runs on the host, stop it. Allow 8443 through the host's firewall.
+
+```bash
+curl -fLO https://raw.githubusercontent.com/dudarenok-maker/Castwright/main/docker-compose.lan.yml
+docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d
+```
+
+Use the same `-f` options every time you run `docker compose`, updates included.
+
+Start pairing on the server itself, or from another computer through a tunnel:
+
+```bash
+ssh -L 8443:localhost:8443 <server>
+```
+
+Then open `https://localhost:8443`. To use the web app on a phone, download the
+certificate from `https://<server>:8443/cert/root.crt` and install it there. The
+app may mention `npm run install:cert-mobile`; that command does not exist in a
+container.
 
 ---
 

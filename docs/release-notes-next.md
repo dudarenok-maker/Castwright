@@ -32,6 +32,14 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## ✨ Headline features
+
+### Docker image and compose file (new)
+
+- **`docker compose up -d` runs Castwright and Ollama on Linux (#433).** Each release tag publishes `ghcr.io/dudarenok-maker/castwright` (`linux/amd64`, NVIDIA profile, Kokoro on CPU without a GPU). `docker-compose.cpu.yml` drops the GPU; `docker-compose.lan.yml` adds HTTPS and device pairing on the host's network. Local mode is published to `127.0.0.1` only and needs Docker Engine 28+. Tested on Docker Desktop; a native Linux GPU host is not confirmed. See `INSTALL.md`, "Docker (Linux)". Thanks to @famewolf for #4588: `npm run start:prod` exits and stops the container, so the image runs the server directly.
+- **Container behaviour (#433).** The in-app updater answers 409 and its controls are hidden. The library folder is always `/workspace`; a folder saved in the app is ignored.
+- **A reachable Ollama counts as installed (#433).** `/api/ollama/detect` asks the configured URL for `/api/version` when there is no local binary. This applies outside containers too.
+
 ## 🛠️ Fixes
 
 - **A fresh Coqui XTTS install no longer reports missing weights (#6136).** The installer now pins `coqui-tts==0.27.5`. 0.28.0 and later store XTTS v2 in the Hugging Face cache, but both weights detectors look in the TTS data directory. **Download weights** on the Coqui card repairs an install that already has 0.28.0 or later. It downloads about 1.8 GB again, and the first copy stays in the Hugging Face cache (`models--tts-hub--XTTS-v2`), where it can be deleted by hand.

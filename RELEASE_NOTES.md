@@ -2,6 +2,8 @@
 
 **What's new in 1.19.0**
 
+- **Castwright now runs in Docker on Linux.** One compose file starts Castwright and Ollama on a server with an NVIDIA GPU, and your books stay ordinary files in a folder you choose. It was tested with Docker Desktop; a native Linux host with a GPU is not confirmed yet. In a container, you update with `docker compose pull`, and the library folder is set in the compose setup, not in the app. The install guide has a Docker (Linux) section. Thanks to @famewolf, whose Docker report (#4588) showed why the container has to run the server directly. (#433)
+- **An Ollama server Castwright can reach now counts as installed.** If Ollama runs on another machine or in its own container, setup no longer offers to install it again. (#433)
 - **Installing Coqui XTTS no longer ends with the voice weights reported as missing.** If this happened to you, press **Download weights** on the Coqui card in the Model Manager. That downloads about 1.8 GB again; the first copy stays in your Hugging Face cache, in the `models--tts-hub--XTTS-v2` folder, and you can delete it by hand. (#6136)
 - **More PDFs now split at their chapters.** This helps when a chapter heading runs onto a second line, when the bookmarks carry an extra number in front of each title, or when bold chapter headings start partway down a page. The last two checks only step in when they find at least three more chapters. A title page or contents list can come through as a short chapter of its own, and in some books bold section headings can be taken for chapters; you can exclude a short page you don't want read. (#6118)
 
