@@ -203,6 +203,34 @@ describe('parsePdf version 8 steps (#6118)', () => {
     expect(titles(await run(8))).toEqual([...five, long]);
   });
 
+  /* The first bookmark's printed heading differs from it, and the bookmark's own words wrap over two
+     body lines below `Alder` and `Birch`: joining them moves the cursor past both. */
+  const buildLateWrap = (k: number): void => {
+    build(k);
+    typography = null;
+    pageTexts[0] = [titleOf(0), 'Alder', para(900, 300), 'Birch', para(901, 300), 'The Tide\nand Reef', para(902, 3000)].join('\n\n');
+    const later = Array.from({ length: k - 1 }, (_, i) => entry(titleOf(i + 1), (i + 1) * 2));
+    outline = [entry('The Tide and Reef', 0), entry('Alder', 0), entry('Birch', 0), ...later];
+  };
+
+  it('a trusted outline keeps its version 7 split when wrapped headings drop it under the trust ratio', async () => {
+    buildLateWrap(3);
+    const at7 = await run(7);
+    expect(titles(at7)).toEqual(expect.arrayContaining(['Alder', 'Birch']));
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline keeps its version 7 split when wrapped headings locate fewer, still trusted', async () => {
+    buildLateWrap(8);
+    const at7 = await run(7);
+    expect(titles(at7)).toEqual(expect.arrayContaining(['Alder', 'Birch']));
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
   it('rule C never replaces a trusted outline', async () => {
     buildMidPage(16);
     outline = [entry(titleOf(0), 0), entry(titleOf(8), 16)];

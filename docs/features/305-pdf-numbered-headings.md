@@ -28,7 +28,7 @@ The files are called PDF-1 and PDF-2 and are described by shape only; they are s
 
 ## The rule (extractor version 8)
 
-1. **Outline as is.** If it is trusted without rule B, as at version 7, use it and stop, with rule B on so that a wrapped heading is found too.
+1. **Outline as is.** If it is trusted without rule B, as at version 7, use it and stop, with rule B on so that a wrapped heading is found too. If rule B takes it under the trust ratio or locates fewer headings, keep the strict result.
 2. **Base** = the version 7 result, with rule B in the locator: numeral or plain text, or page-top typography under its existing guards.
 3. **Outline trusted only with rule B:** use it when it gives at least as many chapters as the base.
 4. **Outline with one number stripped (rule A)** replaces the base only when it gives more than `bandChapters` (2) more chapters.
