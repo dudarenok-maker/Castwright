@@ -129,6 +129,8 @@ export interface LocatedChapter {
   /* True when the line only starts with the title (it is body text that opens with the
      title's words), so the rewrite must keep the line and insert the heading before it. */
   prefix?: boolean;
+  /* True when the title was found on two or three adjacent lines (#6118); lineEnd is then the last line's end. */
+  wrapped?: boolean;
 }
 
 const CONTENTS_RUN_MIN = 3;
@@ -142,6 +144,40 @@ const fitsHeading = (title: string, locatedSoFar: number): boolean =>
 
 const fold = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+/* One leading `N. ` / `N) ` off every title, recursively (#6063). */
+export function stripOutlineNumberPrefix(entries: OutlinePageEntry[]): OutlinePageEntry[] {
+  return entries.map((e) => ({
+    ...e,
+    title: e.title.replace(/^\d{1,3}[.)]\s+(?=\S)/, ''),
+    children: stripOutlineNumberPrefix(e.children),
+  }));
+}
+
+/* The most lines one heading may wrap onto (#6118). */
+const WRAP_MAX_LINES = 3;
+/* Scripts written without spaces between words. */
+const NO_JOIN_SPACE_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/* Chromium glues a wrapped heading's lines in its bookmark (`Long QuietReckoning`). `before` is the
+   printed text up to one line break. Puts one space at that join when a letter, digit or , : ; is
+   before it and a letter or digit after, unless the line ends in a hyphen or either side is written
+   without spaces. */
+function spaceAtJoin(title: string, before: string): string {
+  if (/[-\u00AD\u2010\u2011]\s*$/u.test(before)) return title;
+  const n = fold(before).length;
+  for (let i = 1; i < title.length; i++) {
+    if (fold(title.slice(0, i)).length !== n) continue;
+    if (/[,:;]/.test(title[i])) continue;
+    const a = title[i - 1];
+    const b = title[i];
+    if (!/[\p{L}\p{N},:;]/u.test(a) || !/[\p{L}\p{N}]/u.test(b)) return title;
+    if (NO_JOIN_SPACE_RE.test(a) || NO_JOIN_SPACE_RE.test(b)) return title;
+    return `${title.slice(0, i)} ${title.slice(i)}`;
+  }
+  return title;
+}
+
 /* Finds each chapter's heading line in the extracted text. Chapters are matched in order,
    each strictly after the previous match, and never reused. pageStarts[i] is the offset
    where page i begins. */
@@ -149,6 +185,7 @@ export function locateOutlineChapters(
   chapters: OutlinePageEntry[],
   text: string,
   pageStarts: number[],
+  opts: { joinWrapped?: boolean } = {},
 ): { located: LocatedChapter[]; ratio: number } {
   const located: LocatedChapter[] = [];
   let cursor = 0;
@@ -184,18 +221,30 @@ export function locateOutlineChapters(
       pos = end + 1;
     }
     const wanted = chapters.map((c) => fold(c.title));
+    /* Lines the title takes at i: 1, more when it wraps (joinWrapped only), 0 when it is not there. */
+    const span = (i: number, w: string): number => {
+      let joined = '';
+      for (let n = 1; w && lines[i + n - 1] && n <= (opts.joinWrapped ? WRAP_MAX_LINES : 1); n++) {
+        joined += lines[i + n - 1].folded;
+        if (joined === w) return n;
+      }
+      return 0;
+    };
     for (const gap of [0, 1]) {
       for (let i = 0; i < lines.length; i++) {
         for (let k = 0; k < wanted.length; k++) {
-          if (!wanted[k] || wanted[k] !== lines[i].folded) continue;
+          let len = span(i, wanted[k]);
+          if (!len) continue;
           const run = [lines[i].start];
           let at = i;
           for (let next = k + 1; next < wanted.length; next++) {
-            const row = lines[at + 1 + gap];
-            if (!row || row.folded !== wanted[next]) break;
-            if (gap === 1 && lines[at + 1].length > CONTENTS_GAP_MAX_LEN) break;
-            run.push(row.start);
-            at += 1 + gap;
+            const rowAt = at + len + gap;
+            const nextLen = span(rowAt, wanted[next]);
+            if (!nextLen) break;
+            if (gap === 1 && lines[at + len].length > CONTENTS_GAP_MAX_LEN) break;
+            run.push(lines[rowAt].start);
+            at = rowAt;
+            len = nextLen;
           }
           if (run.length >= CONTENTS_RUN_MIN) for (const r of run) rows.add(r);
         }
@@ -221,7 +270,35 @@ export function locateOutlineChapters(
     const from = Math.max(pageStarts[firstPage], cursor);
     const to = lastPage + 1 < pageStarts.length ? pageStarts[lastPage + 1] : text.length;
     /* An exact line wins anywhere in the window; a prefix match is only the fallback. */
+    const tryWrapped = (): boolean => {
+      for (let pos = from; pos < to; ) {
+        let end = text.indexOf('\n', pos);
+        if (end === -1 || end > to) end = Math.min(to, text.length);
+        const next = end + 1;
+        let joined = fold(text.slice(pos, end));
+        let title = chapter.title;
+        for (let n = 2; n <= WRAP_MAX_LINES && joined && joined.length < want.length && want.startsWith(joined) && end + 1 < to; n++) {
+          title = spaceAtJoin(title, text.slice(pos, end));
+          let end2 = text.indexOf('\n', end + 1);
+          if (end2 === -1 || end2 > to) end2 = Math.min(to, text.length);
+          const line = fold(text.slice(end + 1, end2));
+          if (!line) break;
+          joined += line;
+          end = end2;
+          if (joined === want && !isContentsRow(pos) && fitsHeading(title, located.length)) {
+            located.push({ index, lineStart: pos, lineEnd: end, title, wrapped: true });
+            cursor = end + 1;
+            cursorPage = pageOf(pos);
+            if (chapter.pageIndex !== null) anchored = true;
+            return true;
+          }
+        }
+        pos = next;
+      }
+      return false;
+    };
     for (const prefix of [false, true]) {
+      if (prefix && opts.joinWrapped && tryWrapped()) return;
       if (prefix && want.length < 4) break;
       let pos = from;
       while (pos < to) {
@@ -251,7 +328,7 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
   let out = '';
   let last = 0;
   located.forEach((l, i) => {
-    if (!l.prefix && isNumberedChapterHeading(text.slice(l.lineStart, l.lineEnd).trim())) return;
+    if (!l.prefix && !l.wrapped && isNumberedChapterHeading(text.slice(l.lineStart, l.lineEnd).trim())) return;
     out +=text.slice(last, l.lineStart) + `\nChapter ${i + 1}: ${l.title}\n`;
     if (l.prefix) {
       out += '\n';
@@ -276,7 +353,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
   located: LocatedChapter[],
 ): T[] {
   const lineOf = (l: LocatedChapter): string => sourceText.slice(l.lineStart, l.lineEnd).trim();
-  const kept = located.map((l) => !l.prefix && isNumberedChapterHeading(lineOf(l)));
+  const kept = located.map((l) => !l.prefix && !l.wrapped && isNumberedChapterHeading(lineOf(l)));
   let keptCursor = 0;
   return chapters.map((c) => {
     let at = -1;

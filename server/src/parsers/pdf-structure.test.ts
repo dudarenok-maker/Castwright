@@ -15,6 +15,7 @@ import {
   restoreOutlineTitles,
   rewriteLocatedHeadings,
   selectOutlineChapters,
+  stripOutlineNumberPrefix,
   type OutlinePageEntry,
   type TypoLine,
 } from './pdf-structure.js';
@@ -689,5 +690,110 @@ describe('detectTypoHeadings: titled numbered headings (#6074, scope from #6063)
     const out = titles(pages);
     expect(out).toHaveLength(8);
     expect(out[0]).toBe('1. Salt Road');
+  });
+});
+
+describe('numbered and wrapped bookmarks (#6118)', () => {
+  const join = { joinWrapped: true };
+  const startsOf = (pages: string[]): number[] => {
+    const starts: number[] = [];
+    pages.reduce((acc, p) => (starts.push(acc), acc + p.length + 2), 0);
+    return starts;
+  };
+  const locate = (text: string, titles: string[]) =>
+    locateOutlineChapters(titles.map((t) => e(t, 0)), text, [0], join);
+  const lineOf = (text: string, l: { lineStart: number; lineEnd: number }): string => text.slice(l.lineStart, l.lineEnd);
+
+  it('strips one leading number and leaves the heading’s own', () => {
+    const out = stripOutlineNumberPrefix([
+      e('2. 1. The Lantern Road', 0),
+      e('1. Introduction', 1),
+      e('The Night Ferry', 2),
+      e('1984', 3, [e('3) The Gate', 3, [e('4. 2. The Well', 3)])]),
+    ]);
+    expect(out.map((x) => x.title)).toEqual(['1. The Lantern Road', 'Introduction', 'The Night Ferry', '1984']);
+    expect(out[3].children[0].title).toBe('The Gate');
+    expect(out[3].children[0].children[0].title).toBe('2. The Well');
+  });
+
+  it('joins a heading wrapped onto two lines', () => {
+    const text = 'The Long Quiet\nReckoning\nBody text here.';
+    const { located, ratio } = locate(text, ['The Long Quiet Reckoning']);
+    expect(ratio).toBe(1);
+    expect(located[0].wrapped).toBe(true);
+    expect(located[0].lineStart).toBe(0);
+    expect(located[0].lineEnd).toBe(text.indexOf('\nBody'));
+    expect(rewriteLocatedHeadings(text, located)).toBe('\nChapter 1: The Long Quiet Reckoning\n\nBody text here.');
+  });
+
+  it('does not join by default', () => {
+    const text = 'The Long Quiet\nReckoning\nBody text here.';
+    expect(locateOutlineChapters([e('The Long Quiet Reckoning', 0)], text, [0]).located).toEqual([]);
+  });
+
+  it('an exact line still wins over a wrapped match', () => {
+    const text = 'The Long Quiet\nReckoning\nBody text.\nThe Long Quiet Reckoning\nMore body.';
+    const { located } = locate(text, ['The Long Quiet Reckoning']);
+    expect(located[0].wrapped).toBeUndefined();
+    expect(lineOf(text, located[0])).toBe('The Long Quiet Reckoning');
+  });
+
+  it('a wrapped match wins over a prefix match', () => {
+    const text = 'The Long Quiet Reckoning began at dawn.\nThe Long Quiet\nReckoning\nBody text.';
+    const { located } = locate(text, ['The Long Quiet Reckoning']);
+    expect(located[0].prefix).toBeUndefined();
+    expect(located[0].wrapped).toBe(true);
+    expect(lineOf(text, located[0])).toBe('The Long Quiet\nReckoning');
+  });
+
+  it('does not join across a blank line', () => {
+    expect(locate('The Long Quiet\n\nReckoning\nBody text.', ['The Long Quiet Reckoning']).located).toEqual([]);
+  });
+
+  it('joins a heading wrapped onto three lines', () => {
+    const text = 'The Long\nQuiet\nReckoning\nBody text.';
+    const { located } = locate(text, ['The Long Quiet Reckoning']);
+    expect(located[0].wrapped).toBe(true);
+    expect(lineOf(text, located[0])).toBe('The Long\nQuiet\nReckoning');
+  });
+
+  it('does not join four', () => {
+    expect(locate('The\nLong\nQuiet\nReckoning\nBody text.', ['The Long Quiet Reckoning']).located).toEqual([]);
+  });
+
+  it('does not take a contents row that wraps', () => {
+    const text =
+      'Contents\nThe Long Quiet\nReckoning\nThe Tide\nThe Reef\n\nThe Long Quiet\nReckoning\nAnna walked.\nShe met no one.\n\nThe Tide\nIt came in.\nIt went out.\n\nThe Reef\nIt was sharp.';
+    const { located, ratio } = locate(text, ['The Long Quiet Reckoning', 'The Tide', 'The Reef']);
+    expect(ratio).toBe(1);
+    expect(located[0].lineStart).toBe(text.indexOf('The Long Quiet\nReckoning\nAnna'));
+    expect(located[1].lineStart).toBe(text.indexOf('The Tide\nIt came'));
+    expect(located[2].lineStart).toBe(text.indexOf('The Reef\nIt was'));
+  });
+
+  it('a wrapped title comes back whole through restoreOutlineTitles', () => {
+    for (const [printed, title] of [
+      ['The Long Quiet\nReckoning', 'The Long Quiet Reckoning'],
+      ['Chapter 7: The Long Quiet\nReckoning', 'Chapter 7: The Long Quiet Reckoning'],
+    ]) {
+      const pages = [`${printed}\nShe walked a long way home.`, 'The Letter\nDear Anna, it came.'];
+      const text = pages.map((p) => p + '\n\n').join('');
+      const { located } = locateOutlineChapters([e(title, 0), e('The Letter', 1)], text, startsOf(pages), join);
+      expect(located[0].wrapped).toBe(true);
+      const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
+      expect(restoreOutlineTitles(parsed.chapters, text, located).map((c) => c.title)).toEqual([title, 'The Letter']);
+      expect(parsed.chapters[0].body).not.toContain('Reckoning');
+    }
+  });
+
+  it('puts a space at the join of a glued title', () => {
+    const titleFor = (printed: string, bookmark: string): string => locate(`${printed}\nBody text.`, [bookmark]).located[0].title;
+    expect(titleFor('Long Quiet\nReckoning', 'Long QuietReckoning')).toBe('Long Quiet Reckoning');
+    expect(titleFor('The Night Ferry:\nA Tale', 'The Night Ferry:A Tale')).toBe('The Night Ferry: A Tale');
+    expect(titleFor('Long Quiet\nReckoning', 'Long Quiet Reckoning')).toBe('Long Quiet Reckoning');
+    expect(titleFor('The Well-\nWorn Road', 'The Well-Worn Road')).toBe('The Well-Worn Road');
+    expect(titleFor('北京\n大学堂', '北京大学堂')).toBe('北京大学堂');
+    expect(titleFor('カタ\nカナの道', 'カタカナの道')).toBe('カタカナの道');
+    expect(titleFor('บ้านเรา\nสวยงาม', 'บ้านเราสวยงาม')).toBe('บ้านเราสวยงาม');
   });
 });
