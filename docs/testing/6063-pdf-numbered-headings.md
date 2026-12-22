@@ -63,6 +63,8 @@ EPUB counts match too. The remaining PDF is #27, which does not parse.
 9. **Numbered Part bookmarks** over bold mid-page chapters can win over the mid-page headings and
    hide the chapters.
 10. **Count, not boundaries.** The library bar counts chapters.
+11. **A bookmark title printed only in a contents list** that has a wrapped row: the book keeps its
+    version 7 split.
 
 Rule A (one number stripped) touches no library book, since none has numbered bookmarks. Its
 evidence is the generated fixtures and the reporter's PDF-2 (plan 305, "Measured"). The reporter's
