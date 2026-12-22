@@ -619,13 +619,17 @@ export async function parsePdf(
         if (selected.length >= 2 && ratio >= OUTLINE_TRUST_RATIO) {
           locatedFrom = text;
           /* The outline is used as is; at version 8 a wrapped heading is found too, unless a late
-             wrapped match moves the cursor past a heading and loses it. Entries are compared, not
-             lines: one may move from a prefix line to its wrapped heading. */
+             wrapped match moves the cursor past a heading, which is then lost or found on a later
+             line. Only a wrapped heading may move an entry, e.g. from a prefix line. */
           let used = located;
           if (v8) {
             const joined = locateOutlineChapters(selected, text, pageStarts, { joinWrapped: true });
-            const found = new Set(joined.located.map((l) => l.index));
-            if (located.every((l) => found.has(l.index))) used = joined.located;
+            const byIndex = new Map(joined.located.map((l) => [l.index, l]));
+            const holds = (l: LocatedChapter): boolean => {
+              const j = byIndex.get(l.index);
+              return j !== undefined && (j.lineStart === l.lineStart || j.wrapped === true);
+            };
+            if (located.every(holds)) used = joined.located;
           }
           text = rewriteLocatedHeadings(text, used);
           selectedLocated = used;

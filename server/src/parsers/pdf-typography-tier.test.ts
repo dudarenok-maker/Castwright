@@ -241,6 +241,16 @@ describe('parsePdf version 8 steps (#6118)', () => {
     expect(bodies(out)).toEqual(bodies(at7));
   });
 
+  it('a trusted outline keeps its version 7 split when wrapped headings move one to a repeat of its title', async () => {
+    buildLateWrap(8, ['Alder']);
+    pageTexts[0] += `\n\nAlder\n\n${para(904, 300)}`;
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
   it('a trusted outline moves a prefix-matched heading to its wrapped line', async () => {
     build(6);
     typography = null;
