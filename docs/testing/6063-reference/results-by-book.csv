@@ -35,7 +35,7 @@ book,epub,v7,v8_expected,v8_step,v8_wrapped,v8_ratio1.1,v8_ratio1.3,v8_ratio1.4
 35,15,1,1,plain,0,1,1,1
 36,16,1,1,plain,0,1,1,1
 37,12,1,1,plain,0,1,1,1
-38,18,4,11,anywhere,4,11,11,4
+38,18,4,4,plain,0,4,4,4
 39,2,1,1,plain,0,1,1,1
 40,17,1,1,plain,0,1,1,1
 41,21,1,1,plain,0,1,1,1
@@ -54,7 +54,7 @@ book,epub,v7,v8_expected,v8_step,v8_wrapped,v8_ratio1.1,v8_ratio1.3,v8_ratio1.4
 54,32,29,29,page-top,0,29,29,29
 55,24,17,17,outline,0,17,17,17
 56,198,52,52,plain,0,52,52,52
-57,22,6,9,outline,2,9,9,9
+57,22,6,9,outline-joined,2,9,9,9
 58,51,30,30,plain,0,30,30,30
 59,49,37,37,plain,0,37,37,37
 60,17,12,12,plain,0,12,12,12

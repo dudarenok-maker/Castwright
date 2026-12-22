@@ -28,26 +28,27 @@ The files are called PDF-1 and PDF-2 and are described by shape only; they are s
 
 ## The rule (extractor version 8)
 
-1. **Outline as is**, with rule B in the locator. If it is trusted, use it and stop.
+1. **Outline as is.** If it is trusted without rule B, as at version 7, use it and stop, with rule B on so that a wrapped heading is found too.
 2. **Base** = the version 7 result, with rule B in the locator: numeral or plain text, or page-top typography under its existing guards.
-3. **Outline with one number stripped (rule A)** replaces the base only when it gives more than `bandChapters` (2) more chapters.
-4. Otherwise **headings anywhere on the page (rule C)** replace the base only when they give more than `bandChapters` more chapters.
+3. **Outline trusted only with rule B:** use it when it gives at least as many chapters as the base.
+4. **Outline with one number stripped (rule A)** replaces the base only when it gives more than `bandChapters` (2) more chapters.
+5. Otherwise **headings anywhere on the page (rule C)** replace the base only when they give more than `bandChapters` more chapters **and**, if the base has 4 or more chapters, at least half of the base's titles are among the headings rule C found. Titles are compared on letters and digits only, and one may end with the other (`Chapter 3: Salt` and `Salt`).
 
-Fonts are read whenever the outline as is is not trusted, as today. `outlineApplies` must use rule B at version 8, and must not consider a stripped outline.
+Steps 1, 3 and 4 need the usual trust ratio. Fonts are read whenever the outline is not trusted **without** rule B, as today, so `outlineApplies` does not change.
 
 **Rule A.** Remove one match of `/^\d{1,3}[.)]\s+(?=\S)/` from every outline title, recursively, then run `selectOutlineChapters` and `locateOutlineChapters` as usual: at least 2 entries, ratio at least `OUTLINE_TRUST_RATIO`. The stripped title is the chapter's title.
 
-**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the line directly after it, whose folds joined equal the folded title. The match covers both lines.
+**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the one or two lines directly after it, whose folds joined equal the folded title. The match covers all of them.
 - `LocatedChapter` gains `wrapped?: boolean`. A wrapped match is never a "kept" chapter label, in `rewriteLocatedHeadings` or `restoreOutlineTitles`.
-- Contents-list detection counts a title printed on two lines as one row.
-- Chromium glues the two lines in its bookmark (`Long QuietReckoning`). Put one space at the join when a letter or digit sits on both sides, unless the first line ends in a hyphen or either side is Han, Hiragana or Katakana. `fitsHeading` checks the spaced title.
+- Contents-list detection counts a title printed on two or three lines as one row.
+- Chromium glues the lines in its bookmark (`Long QuietReckoning`). Put one space at each join when a letter, digit, `,`, `:` or `;` is before it and a letter or digit after, unless the line ends in a hyphen or either side is in a script written without spaces (Han, Kana, Thai, Lao, Khmer, Myanmar). `fitsHeading` checks the spaced title.
 - The locator takes `joinWrapped`, off by default; only version 8 turns it on.
 
 **Rule C.** A new pure function beside `detectTypoHeadings`, which does not change.
 1. Candidates, anywhere on the page: at least `sizeRatio` (1.2) x body size, at most `maxHeadingChars`, matches `HEADING_START_RE`, not a running head, not a single letter.
-2. Two adjacent candidate lines of one style on one page are one heading, unless the second opens with its own number or the join passes `maxHeadingChars`.
+2. Up to three adjacent candidate lines of one style on one page are one heading, unless a line opens with its own number. A longer block, or one too long for `fitsHeading`, is not a heading at all: its text stays in the chapter before.
 3. Group by bold and by size rounded to 0.5 pt. The chapter level is the largest **bold** size with at least 2 headings and a median gap of at least `levelMinGap` (3,000). Every heading of it counts, numbered or not.
-4. Decline when there are more headings than pages / 2, or when a **larger non-bold** size also passes step 3: that size is then the chapter level and the bold lines are its sections.
+4. Decline when there are more headings than pages / 2, or when a **larger non-bold** size also passes step 3: that size is then the chapter level and the bold lines are its sections. A larger plain line directly above a chosen heading (a chapter number) does not count.
 5. Then the same steps as page-top typography: drop bare numerals, `selectOutlineChapters`, locate at the trust ratio, rewrite, parse, restore titles.
 
 ## Measured (2026-12-22)
@@ -56,14 +57,15 @@ Library: 83 readable PDFs, 81 with an EPUB count. The harness first reproduced v
 
 | `sizeRatio` | exact | within 1 | closer | worse |
 |---|---|---|---|---|
-| 1.1 | 13 | 20 | 4 | 3 (#53, #62, #63) |
-| **1.2** | **14** | **23** | **3** (#19 27 -> 100 of 105, #38 4 -> 11 of 18, #57 6 -> 9 of 22) | **0** |
-| 1.3 | 14 | 23 | 2 (#38, #57) | 0 |
+| 1.1 | 13 | 20 | 3 | 3 (#53, #62, #63) |
+| **1.2** | **14** | **23** | **2** (#19 27 -> 100 of 105, #57 6 -> 9 of 22) | **0** |
+| 1.3 | 14 | 23 | 1 (#57) | 0 |
 | 1.4 | 14 | 23 | 1 (#57) | 0 |
 
 - **Rule A touches no library book**, since none has numbered bookmarks. Its evidence is PDF-2 and generated files.
 - **Rejected:** any bold or large line anywhere (4 worse); no bold requirement (no gain, looser); a numbered `1, 2, 3...` chain only (up to 2 worse).
-- **Generated bad cases.** A first version of these rules turned a correct 8 chapters into 25 (large plain chapter titles over bold sections) and a correct 14 into 2 (numbered Part bookmarks over titled chapters). The guards in steps 3 and 4 above keep both. The library could not have shown this.
+- **Generated bad cases.** Earlier versions of these rules turned correct splits into wrong ones on generated files: 8 chapters into 17-25 (plain chapter titles over bold sections), 14 into 2 (numbered Part bookmarks) and 22 into 2 (Part bookmarks that wrap). Steps 3 to 5 keep all of them. The library could not have shown this.
+- **The half-of-the-titles check costs one gain.** Without it, #38 reads 11 of 18 instead of 4. It is kept because it is what stops the 8 -> 24 case.
 
 Reporter's files, measured in a cloud sandbox with this reference. In both, the intro and all 24 numbered headings start their own chapter with a complete title.
 
@@ -77,11 +79,13 @@ Reporter's files, measured in a cloud sandbox with this reference. In both, the 
 1. **Front pages become chapters.** PDF-1's title line and its printed contents list each become a short chapter, 2 more than the true 25. PDF-2 keeps a short front chapter. The user can exclude them.
 2. **A style shared with sections.** Bold section headings in the chapter style, far enough apart, become chapters. The gates and the more-than-2 rule are the only guards.
 3. **Headings that are not bold**, or under 1.2x body size, are still missed mid-page.
-4. **Three-line headings** are not joined, nor is a heading split by a blank line.
+4. **Headings of four or more lines**, or too long for a chapter label (about 108 characters), are not split; their chapter merges into the one before. Nor is a heading split by a blank line.
 5. **Stripping can expose front matter.** `1. Introduction` or `12. Notes` becomes a title the front-matter filter knows, so that entry is dropped and its text joins its neighbour.
 6. **A running head that repeats a wrapped title on one line** can win over the heading itself.
 7. **A book that gains 2 chapters or fewer** keeps the version 7 result.
-8. **Count, not boundaries.** The library bar counts chapters.
+8. **Large plain display text** used at least twice and far apart, such as pull quotes or Part titles, makes rule C decline. The book then reads as at version 7.
+9. **Numbered Part bookmarks** over bold mid-page chapters can win at step 4 and hide the chapters.
+10. **Count, not boundaries.** The library bar counts chapters.
 
 ## Global constraints
 
@@ -104,9 +108,10 @@ Tests:
 - `does not join by default`.
 - `an exact line still wins over a wrapped match`, and `a wrapped match wins over a prefix match`.
 - `does not join across a blank line`.
-- `does not take a contents row that wraps`: a printed contents list in which one row wraps, before the body.
+- `joins a heading wrapped onto three lines`, and `does not join four`.
+- `does not take a contents row that wraps`: a printed contents list whose **first** row wraps, before the body. (With the last row wrapped, the mutation below survives.)
 - `a wrapped title comes back whole through restoreOutlineTitles`, with a plain title and with a `Chapter 7: ...` title.
-- `puts a space at the join of a glued title`: `Long QuietReckoning` -> `Long Quiet Reckoning`. Unchanged: a title that already has the space, a first line ending in a hyphen, a Han or Kana join.
+- `puts a space at the join of a glued title`: `Long QuietReckoning` -> `Long Quiet Reckoning`. `The Night Ferry:A Tale` -> `The Night Ferry: A Tale`. Unchanged: a title that already has the space, a first line ending in a hyphen, a Han, Kana or Thai join.
 
 Mutations, each with its red output: strip two numbers; join on by default; order the join after the prefix pass; drop `wrapped` from the "kept" test; count a wrapped contents row as no row.
 
@@ -121,13 +126,14 @@ Tests, on synthetic pages:
 - `keeps numbered and unnumbered headings of the style`.
 - `ignores bold lines under 1.2x body` and `ignores large lines that are not bold`.
 - `declines when a larger style that is not bold is the chapter level`.
+- `a larger plain chapter number above each heading does not decline`.
 - `skips a larger bold style whose lines sit close together`.
-- `joins a heading that wraps`, and `does not join two numbered headings`.
+- `joins a heading that wraps onto two or three lines`, `does not join two numbered headings`, and `drops a four-line block whole`.
 - `ignores running heads and one-letter lines`.
 - `declines above pages / 2 headings`.
 - `known limit (#6118): a title line in the chapter style is a chapter`.
 
-Mutations: drop bold; drop the size test; drop the pages / 2 gate; drop the larger-plain-style decline; drop the wrap join.
+Mutations: drop bold; drop the size test; drop the pages / 2 gate; drop the larger-plain-style decline; count the chapter number above a heading as that style; drop the wrap join.
 
 ### Task 3: fixtures
 
@@ -150,12 +156,14 @@ Tests:
 - The three fixtures at 7 match a recorded version 7 result: count, titles and bodies.
 - `a trusted outline is never stripped`: `structure-outline-one-numbered.pdf` keeps 10 chapters and `3. The Third Bell`. This is what catches "strip first".
 - `a stripped outline needs more than 2 extra chapters` and `rule C needs more than 2 extra chapters`: a difference of 2 keeps the base, text and titles; 3 replaces it.
+- `rule C keeps a split whose titles it did not find`: a base of 8 `Chapter N` chapters over bold sections stays at 8. A base of 3 is exempt.
+- `wrapped Part bookmarks do not replace titled chapters`: 2 bookmarks that wrap, over 20 titled chapters at page tops. The page-top count at 7 **and** at 8. This is what catches rule B leaking into version 7.
 - `rule C never replaces a trusted outline`.
 - The existing `a structure read that throws` test also runs at 8.
 
 `pdf-typography-tier.test.ts` mocks `outline: null` and ignores the `needTypography` callback. For the outline cases, give its mock an outline variable, a builder for mid-page headings, and make it honour the callback. Do not weaken an existing test. Also correct the comments that name version 7 as current, in `pdf-real.test.ts` and `server/src/routes/book-state.extractor-pin.test.ts`.
 
-Mutations: remove the version gate; remove each more-than-2 rule; strip before trying the outline as is.
+Mutations: remove the version gate; turn rule B on at version 7 only; remove each more-than-2 rule; remove the half-of-the-titles check; stop at step 1 on an outline trusted only with rule B; strip before trying the outline as is.
 
 ### Task 5: sweep, write-up, release notes
 

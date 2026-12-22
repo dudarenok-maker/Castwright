@@ -26,18 +26,29 @@ function viaHeadings(step: string, b: any, hs: Array<{ text: string; pageIndex: 
   return h.length < 2 ? null : viaEntries(step, b, h.map((x) => ({ title: x.text, pageIndex: x.pageIndex, children: [] })), join);
 }
 const more = (a: Result | null, than: Result): a is Result => a !== null && a.chapters.length > than.chapters.length + BAND;
+const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// Rule C must keep a base split of 4+ chapters: at least half of its titles are among the headings rule C found.
+export const keeps = (base: Result, heads: Array<{ text: string }>): number => {
+  const found = heads.map((h) => key(h.text)).filter(Boolean);
+  const same = (a: string, b: string) => a.endsWith(b) || b.endsWith(a);
+  return base.chapters.filter((c) => key(c.title) && found.some((h) => same(h, key(c.title)))).length / base.chapters.length;
+};
 export function run(b: any, version: 7 | 8, sizeRatio = 1.2): Result {
   const v8 = version === 8;
-  const asIs = b.outline ? viaEntries('outline', b, b.outline, v8) : null;
-  if (asIs) return asIs;
+  const strict = b.outline ? viaEntries('outline', b, b.outline, false) : null;
+  if (strict) return v8 ? viaEntries('outline', b, b.outline, true)! : strict;
   let base: Result = { step: 'plain', chapters: parse(normalizePdfText(b.text, b.pageStarts)), wrapped: 0 };
   const top = b.typography ? viaHeadings('page-top', b, S.detectTypoHeadings(b.typography), v8) : null;
   if (more(top, base)) base = top;
   if (!v8) return base;
+  const joined = b.outline ? viaEntries('outline-joined', b, b.outline, true) : null;
+  if (joined && joined.chapters.length >= base.chapters.length) return joined;
   const stripped = b.outline ? viaEntries('outline-stripped', b, S.stripOutlineNumberPrefix(b.outline), true) : null;
   if (more(stripped, base)) return stripped;
-  const any = b.typography ? viaHeadings('anywhere', b, S.detectAnywhereHeadings(b.typography, { ...S.TYPO_DEFAULTS, sizeRatio }), true) : null;
-  return more(any, base) ? any : base;
+  const heads = b.typography ? S.detectAnywhereHeadings(b.typography, { ...S.TYPO_DEFAULTS, sizeRatio }) : [];
+  const any = viaHeadings('anywhere', b, heads, true);
+  if (!more(any, base)) return base;
+  return base.chapters.length > 3 && keeps(base, heads) < 0.5 ? base : any;
 }
 
 const shape = (s: string) => s.replace(/\p{Lu}/gu, 'A').replace(/\p{L}/gu, 'a');

@@ -4,12 +4,12 @@
    /* True when the line only starts with the title (it is body text that opens with the
       title's words), so the rewrite must keep the line and insert the heading before it. */
    prefix?: boolean;
-+  /* True when the title was found on two adjacent lines (#6063); lineEnd is then the second line's end. */
++  /* True when the title was found on two or three adjacent lines (#6118); lineEnd is then the last line's end. */
 +  wrapped?: boolean;
  }
  
  const CONTENTS_RUN_MIN = 3;
-@@ -142,6 +144,34 @@ const fitsHeading = (title: string, locatedSoFar: number): boolean =>
+@@ -142,6 +144,40 @@ const fitsHeading = (title: string, locatedSoFar: number): boolean =>
  
  const fold = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
  
@@ -22,19 +22,25 @@
 +  }));
 +}
 +
-+const NO_JOIN_SPACE_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
++/* The most lines one heading may wrap onto (#6118). */
++const WRAP_MAX_LINES = 3;
++/* Scripts written without spaces between words. */
++const NO_JOIN_SPACE_RE =
++  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 +
-+/* Chromium glues a two-line heading's lines in its bookmark (`Long QuietReckoning`). Puts one space
-+   at the join when a letter or digit sits on both sides, unless the first line ends in a hyphen or
-+   either side is CJK. */
-+function spaceAtJoin(title: string, firstLine: string): string {
-+  if (/[-\u00AD\u2010\u2011]\s*$/u.test(firstLine)) return title;
-+  const n = fold(firstLine).length;
++/* Chromium glues a wrapped heading's lines in its bookmark (`Long QuietReckoning`). `before` is the
++   printed text up to one line break. Puts one space at that join when a letter, digit or , : ; is
++   before it and a letter or digit after, unless the line ends in a hyphen or either side is written
++   without spaces. */
++function spaceAtJoin(title: string, before: string): string {
++  if (/[-\u00AD\u2010\u2011]\s*$/u.test(before)) return title;
++  const n = fold(before).length;
 +  for (let i = 1; i < title.length; i++) {
 +    if (fold(title.slice(0, i)).length !== n) continue;
++    if (/[,:;]/.test(title[i])) continue;
 +    const a = title[i - 1];
 +    const b = title[i];
-+    if (!/[\p{L}\p{N}]/u.test(a) || !/[\p{L}\p{N}]/u.test(b)) return title;
++    if (!/[\p{L}\p{N},:;]/u.test(a) || !/[\p{L}\p{N}]/u.test(b)) return title;
 +    if (NO_JOIN_SPACE_RE.test(a) || NO_JOIN_SPACE_RE.test(b)) return title;
 +    return `${title.slice(0, i)} ${title.slice(i)}`;
 +  }
@@ -44,7 +50,7 @@
  /* Finds each chapter's heading line in the extracted text. Chapters are matched in order,
     each strictly after the previous match, and never reused. pageStarts[i] is the offset
     where page i begins. */
-@@ -149,6 +179,7 @@ export function locateOutlineChapters(
+@@ -149,6 +185,7 @@ export function locateOutlineChapters(
    chapters: OutlinePageEntry[],
    text: string,
    pageStarts: number[],
@@ -52,15 +58,18 @@
  ): { located: LocatedChapter[]; ratio: number } {
    const located: LocatedChapter[] = [];
    let cursor = 0;
-@@ -184,18 +215,27 @@ export function locateOutlineChapters(
+@@ -184,18 +221,30 @@ export function locateOutlineChapters(
        pos = end + 1;
      }
      const wanted = chapters.map((c) => fold(c.title));
-+    /* Lines the title takes at i: 1, 2 when it wraps (joinWrapped only), 0 when it is not there. */
++    /* Lines the title takes at i: 1, more when it wraps (joinWrapped only), 0 when it is not there. */
 +    const span = (i: number, w: string): number => {
-+      if (!w || !lines[i]) return 0;
-+      if (lines[i].folded === w) return 1;
-+      return opts.joinWrapped && lines[i + 1] && lines[i].folded + lines[i + 1].folded === w ? 2 : 0;
++      let joined = '';
++      for (let n = 1; w && lines[i + n - 1] && n <= (opts.joinWrapped ? WRAP_MAX_LINES : 1); n++) {
++        joined += lines[i + n - 1].folded;
++        if (joined === w) return n;
++      }
++      return 0;
 +    };
      for (const gap of [0, 1]) {
        for (let i = 0; i < lines.length; i++) {
@@ -86,7 +95,7 @@
            }
            if (run.length >= CONTENTS_RUN_MIN) for (const r of run) rows.add(r);
          }
-@@ -221,7 +261,30 @@ export function locateOutlineChapters(
+@@ -221,7 +270,35 @@ export function locateOutlineChapters(
      const from = Math.max(pageStarts[firstPage], cursor);
      const to = lastPage + 1 < pageStarts.length ? pageStarts[lastPage + 1] : text.length;
      /* An exact line wins anywhere in the window; a prefix match is only the fallback. */
@@ -94,21 +103,26 @@
 +      for (let pos = from; pos < to; ) {
 +        let end = text.indexOf('\n', pos);
 +        if (end === -1 || end > to) end = Math.min(to, text.length);
-+        const first = fold(text.slice(pos, end));
-+        if (first && first.length < want.length && want.startsWith(first) && end + 1 < to) {
++        const next = end + 1;
++        let joined = fold(text.slice(pos, end));
++        let title = chapter.title;
++        for (let n = 2; n <= WRAP_MAX_LINES && joined && joined.length < want.length && want.startsWith(joined) && end + 1 < to; n++) {
++          title = spaceAtJoin(title, text.slice(pos, end));
 +          let end2 = text.indexOf('\n', end + 1);
 +          if (end2 === -1 || end2 > to) end2 = Math.min(to, text.length);
-+          const second = fold(text.slice(end + 1, end2));
-+          const title = spaceAtJoin(chapter.title, text.slice(pos, end));
-+          if (second && first + second === want && !isContentsRow(pos) && fitsHeading(title, located.length)) {
-+            located.push({ index, lineStart: pos, lineEnd: end2, title, wrapped: true });
-+            cursor = end2 + 1;
++          const line = fold(text.slice(end + 1, end2));
++          if (!line) break;
++          joined += line;
++          end = end2;
++          if (joined === want && !isContentsRow(pos) && fitsHeading(title, located.length)) {
++            located.push({ index, lineStart: pos, lineEnd: end, title, wrapped: true });
++            cursor = end + 1;
 +            cursorPage = pageOf(pos);
 +            if (chapter.pageIndex !== null) anchored = true;
 +            return true;
 +          }
 +        }
-+        pos = end + 1;
++        pos = next;
 +      }
 +      return false;
 +    };
@@ -117,7 +131,7 @@
        if (prefix && want.length < 4) break;
        let pos = from;
        while (pos < to) {
-@@ -251,7 +314,7 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
+@@ -251,7 +328,7 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
    let out = '';
    let last = 0;
    located.forEach((l, i) => {
@@ -126,7 +140,7 @@
      out +=text.slice(last, l.lineStart) + `\nChapter ${i + 1}: ${l.title}\n`;
      if (l.prefix) {
        out += '\n';
-@@ -276,7 +339,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
+@@ -276,7 +353,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
    located: LocatedChapter[],
  ): T[] {
    const lineOf = (l: LocatedChapter): string => sourceText.slice(l.lineStart, l.lineEnd).trim();
@@ -135,16 +149,17 @@
    let keptCursor = 0;
    return chapters.map((c) => {
      let at = -1;
-@@ -633,3 +696,54 @@ function firstQualifyingChain(
+@@ -633,3 +710,57 @@ function firstQualifyingChain(
    }
    return chain.length >= 2 ? chain : [];
  }
 +
-+/* Chapter headings anywhere on the page (#6063): bold AND at least sizeRatio x body. Two adjacent lines
-+   of one style on a page are one wrapped heading, unless the second opens with its own number. The
-+   chapter level is the largest style with 2+ headings and a median gap of levelMinGap; every heading of
-+   it is taken. Declines when a larger style that is not bold also qualifies, since that is then the
-+   chapter level and the bold lines are sections. Pure. */
++/* Chapter headings anywhere on the page (#6118): bold AND at least sizeRatio x body. Up to three
++   adjacent lines of one style on a page are one wrapped heading, unless a line opens with its own
++   number; a longer block is not a heading at all. The chapter level is the largest style with 2+
++   headings and a median gap of levelMinGap; every heading of it is taken. Declines when a larger style
++   that is not bold also qualifies, since that is then the chapter level and the bold lines are
++   sections. A larger plain line directly above a chosen heading (a chapter number) does not count. Pure. */
 +export function detectAnywhereHeadings(
 +  pages: TypoLine[][],
 +  opts: TypoOptions = TYPO_DEFAULTS,
@@ -152,41 +167,43 @@
 +  const body = weightedMedianSize(pages);
 +  if (body <= 0) return [];
 +  const running = runningHeadKeys(pages, opts);
-+  interface Head { from: number; to: number; pageIndex: number; text: string; size: number; bold: boolean; lines: number }
-+  const heads: Head[] = [];
++  interface Head { from: number; to: number; pageIndex: number; text: string; size: number; bold: boolean; lines: number; dead: boolean }
++  const all: Head[] = [];
 +  const prefix = [0];
-+  const styleSize = (l: { size: number }): number => Math.round(l.size * 2) / 2;
 +  pages.forEach((lines, pageIndex) => {
 +    let prev: Head | null = null;
 +    for (const l of lines) {
 +      const flat = prefix.length - 1;
 +      prefix.push(prefix[flat] + l.text.length);
++      const size = Math.round(l.size * 2) / 2;
 +      const ok =
 +        l.size >= opts.sizeRatio * body && l.text.length <= opts.maxHeadingChars &&
 +        !running.has(normalizeLine(l.text)) && !SINGLE_LETTER_RE.test(l.text.trim());
-+      if (ok && prev && prev.lines === 1 && prev.bold === l.bold && styleSize(prev) === styleSize(l) &&
-+        !NUMBERED_RE.test(l.text) && prev.text.length + 1 + l.text.length <= opts.maxHeadingChars) {
++      if (ok && prev && prev.bold === l.bold && prev.size === size && !NUMBERED_RE.test(l.text)) {
 +        prev.text += ` ${l.text}`;
 +        prev.to = flat;
-+        prev.lines = 2;
++        prev.lines++;
++        if (prev.lines > WRAP_MAX_LINES || !fitsHeading(prev.text, 98)) prev.dead = true;
 +        continue;
 +      }
 +      prev = null;
 +      if (!ok || !HEADING_START_RE.test(l.text)) continue;
-+      prev = { from: flat, to: flat, pageIndex, text: l.text, size: l.size, bold: l.bold, lines: 1 };
-+      heads.push(prev);
++      prev = { from: flat, to: flat, pageIndex, text: l.text, size, bold: l.bold, lines: 1, dead: false };
++      all.push(prev);
 +    }
 +  });
++  const heads = all.filter((h) => !h.dead);
 +  const gapOf = (hs: Head[]): number => median(hs.slice(1).map((h, i) => prefix[h.from] - prefix[hs[i].to + 1]));
-+  const level = (bold: boolean): { size: number; list: Head[] } | undefined => {
++  const level = (list: Head[]): { size: number; list: Head[] } | undefined => {
 +    const m = new Map<number, Head[]>();
-+    for (const h of heads) if (h.bold === bold) m.set(styleSize(h), [...(m.get(styleSize(h)) ?? []), h]);
-+    return [...m.entries()].map(([size, list]) => ({ size, list })).sort((a, b) => b.size - a.size)
++    for (const h of list) m.set(h.size, [...(m.get(h.size) ?? []), h]);
++    return [...m.entries()].map(([size, hs]) => ({ size, list: hs })).sort((a, b) => b.size - a.size)
 +      .find((s) => s.list.length >= 2 && gapOf(s.list) >= opts.levelMinGap);
 +  };
-+  const chosen = level(true);
++  const chosen = level(heads.filter((h) => h.bold));
 +  if (!chosen || chosen.list.length > pages.length / 2) return [];
-+  const plain = level(false);
++  const below = new Set(chosen.list.map((h) => h.from));
++  const plain = level(heads.filter((h) => !h.bold && !below.has(h.to + 1)));
 +  if (plain && plain.size > chosen.size) return [];
 +  return chosen.list.map((h) => ({ pageIndex: h.pageIndex, text: h.text }));
 +}
