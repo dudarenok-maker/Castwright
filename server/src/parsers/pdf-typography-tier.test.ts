@@ -272,6 +272,53 @@ describe('parsePdf version 8 steps (#6118)', () => {
     expect(bodies(out)).toEqual(bodies(at7));
   });
 
+  it('a trusted outline keeps its version 7 split when a passed prefix match moves to a wrapped line', async () => {
+    buildLateWrap(8, ['Alder Grove']);
+    pageTexts[0] = pageTexts[0].replace('Alder Grove', 'Alder Grove, at first light');
+    pageTexts[0] += `\n\nAlder\nGrove\n\n${para(904, 300)}`;
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder Grove');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline keeps its version 7 split when a moved heading lets another move back to an unwrapped line', async () => {
+    buildLateWrap(8, ['Alder Grove']);
+    /* The first bookmark's wrapped heading comes before the line its prefix match took, with the
+       second title's own line between the two. */
+    pageTexts[0] = [
+      titleOf(0),
+      'The Tide\nand Reef',
+      para(900, 300),
+      'Alder Grove',
+      para(901, 300),
+      'The Tide and Reef, as it was called.',
+      para(902, 300),
+      'Alder Grove, at first light',
+      para(903, 3000),
+    ].join('\n\n');
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder Grove');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
+  it('a trusted outline keeps its version 7 split when wrapped rows turn a heading into a contents row', async () => {
+    build(8);
+    typography = null;
+    /* `Alder Grove` and the two wrapped titles under it read as a contents list only at version 8. */
+    pageTexts[0] = [titleOf(0), 'Alder Grove\nBirch\nHollow\nCedar\nMoor', para(900, 300), 'Alder\nGrove', para(901, 3000)].join('\n\n');
+    const later = Array.from({ length: 7 }, (_, i) => entry(titleOf(i + 1), (i + 1) * 2));
+    outline = [...['Alder Grove', 'Birch Hollow', 'Cedar Moor'].map((title) => entry(title, 0)), ...later];
+    const at7 = await run(7);
+    expect(titles(at7)).toContain('Alder Grove');
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    expect(bodies(out)).toEqual(bodies(at7));
+  });
+
   it('a trusted outline moves a prefix-matched heading to its wrapped line', async () => {
     build(6);
     typography = null;
