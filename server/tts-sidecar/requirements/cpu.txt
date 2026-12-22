@@ -10,7 +10,7 @@
 # torch + torchaudio — EXPLICIT, matched, pinned at 2.11.0 (same CVE rationale
 # as the nvidia overlay). KEEP torch here even though a Kokoro-only CPU box
 # never imports it: the Model Manager opt-installs Coqui via
-# `pip install coqui-tts -c base.txt` (PLAIN, no [cpu] extra), which pulls NO
+# `pip install coqui-tts==0.27.5 -c base.txt` (PLAIN, no [cpu] extra), which pulls NO
 # torch — so the CPU profile must pre-pin torch for opt-in Coqui to import.
 # (install-coqui.mjs also installs torchcodec, which coqui-tts presence-checks at
 # import on torch>=2.9 — see nvidia-cuda.txt's note + #1586. Not pinned here: it's

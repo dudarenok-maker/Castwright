@@ -7,8 +7,8 @@
      GET  /api/coqui/install/:id     → poll
 
    Progress is STEP-based (install-coqui.mjs streams `[install-coqui]` step
-   lines; the ~1.8 GB download has no single byte total). Unlike Qwen this is a
-   weights-only pre-fetch (coqui-tts is already in the venv), and Coqui is the
+   lines; the ~1.8 GB download has no single byte total). The job pip-installs the
+   opt-in coqui-tts package and then pre-fetches the weights; Coqui is the
    ALTERNATE engine, so the copy frames it as optional rather than the default. */
 
 import { useEffect, useRef, useState } from 'react';

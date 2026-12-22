@@ -177,7 +177,7 @@ export function coquiPipInstallSteps(constraints) {
   return [
     {
       label: 'Installing coqui-tts (opt-in)...',
-      // Pinned (#6136): 0.29.0 moved the XTTS weights to the Hugging Face cache, but both
+      // Pinned (#6136): 0.28.0 moved the XTTS weights to the Hugging Face cache, but both
       // detectors (server/src/tts/coqui-install-detect.ts, `_coqui_weights_present` in
       // main.py) look in the TTS data dir. Raising the pin means updating both.
       args: ['-m', 'pip', 'install', 'coqui-tts==0.27.5', 'six', '-c', constraints],
@@ -356,8 +356,8 @@ function main() {
   // a constraints file ("ERROR: Constraints cannot have extras").
   const baseTxt = join(SIDECAR_DIR, 'requirements', 'base.txt');
   const constraints = writeSanitizedConstraintsFile(baseTxt);
-  // No -U: base.txt already pins compatible versions; upgrading on every run could
-  // pull a broken coqui-tts release. torchcodec, the CJK phonemizers, and spacy
+  // No -U: coqui-tts is pinned exactly, and -U would only move the other named
+  // packages (six, the phonemizers, spacy) to newer releases on every re-run. torchcodec, the CJK phonemizers, and spacy
   // are required too (see coquiPipInstallSteps' rationale) — installed here, NOT
   // the base overlay.
   const extrasOnly = process.argv.includes('--extras-only');

@@ -35,7 +35,7 @@ describe('coquiPipInstallSteps', () => {
     expect(steps[0].args).toEqual(['-m', 'pip', 'install', 'coqui-tts==0.27.5', 'six', '-c', CONSTRAINTS]);
   });
 
-  it('pins coqui-tts to an exact version (#6136: 0.29.0 moved the XTTS weights away from where both detectors look)', () => {
+  it('pins coqui-tts to an exact version (#6136: 0.28.0 moved the XTTS weights away from where both detectors look)', () => {
     const coqui = steps[0].args.filter((a: string) => a.startsWith('coqui-tts'));
     expect(coqui).toHaveLength(1);
     expect(coqui[0]).toMatch(/^coqui-tts==\d+\.\d+\.\d+$/);
