@@ -14,6 +14,8 @@ let typography: Line[][] | null = null;
 let structureThrows = false;
 type Entry = { title: string; pageIndex: number; children: Entry[] };
 let outline: Entry[] | null = null;
+/* pdf-parse's own bookmark tree, the source of the equal-count title swap. */
+let bookmarks: Array<{ title: string }> | null = null;
 
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
@@ -22,7 +24,7 @@ vi.mock('pdf-parse', () => ({
       return { text: pageTexts.map((t) => `${t}\n\n`).join(''), pages: pageTexts.map((text, i) => ({ num: i + 1, text })) };
     }
     async getInfo() {
-      return { info: {}, outline: null };
+      return { info: {}, outline: bookmarks };
     }
     async destroy() {}
   },
@@ -76,6 +78,7 @@ beforeEach(() => {
   typography = null;
   structureThrows = false;
   outline = null;
+  bookmarks = null;
 });
 
 /* `k` headings (18 pt bold) partway down a page, below five body lines, one every two pages. With
@@ -152,6 +155,19 @@ describe('parsePdf version 8 steps (#6118)', () => {
     buildMidPage(16, (u) => (u % 2 === 0 ? `Chapter ${u / 2 + 1}` : null));
     const base = await run(7);
     expect(base.chapters).toHaveLength(8);
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(base));
+    expect(bodies(out)).toEqual(bodies(base));
+  });
+
+  it('rule C compares the titles the base had before the bookmark titles went over them', async () => {
+    buildMidPage(16, (u) => (u % 2 === 0 ? `Chapter ${u / 2 + 1}` : null));
+    /* One bookmark per base chapter, and each ends with a heading rule C finds; none is in the
+       text as written, so the outline is not trusted. */
+    bookmarks = Array.from({ length: 8 }, (_, i) => ({ title: `Chapter ${i + 1} - ${titleOf(i * 2)}` }));
+    outline = bookmarks.map((b, i) => entry(b.title, i * 4));
+    const base = await run(7);
+    expect(titles(base)).toEqual(bookmarks.map((b) => b.title));
     const out = await run(8);
     expect(titles(out)).toEqual(titles(base));
     expect(bodies(out)).toEqual(bodies(base));

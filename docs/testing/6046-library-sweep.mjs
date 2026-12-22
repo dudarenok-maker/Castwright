@@ -134,7 +134,15 @@ function overBasePath(base, structure, text, pageStarts) {
   if (usable.length < 2) return null;
   if (!more(viaEntries(usable.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] }))))) return null;
   const found = heads.map((h) => titleKey(h.text)).filter(Boolean);
-  const kept = base.filter((c) => {
+  /* As in parsePdf, the titles compared are those from before the equal-count bookmark swap. Only the
+     non-typography result is swapped; a typography result has over `bandChapters` more chapters. */
+  const plain = parseText(normalizePdfText(text, pageStarts), {
+    fileName: 'book.pdf',
+    format: 'plaintext',
+    extractorVersion: 7,
+  }).chapters;
+  const own = plain.length === base.length ? plain : base;
+  const kept = own.filter((c) => {
     const k = titleKey(c.title);
     return k && found.some((h) => h.endsWith(k) || k.endsWith(h));
   }).length;

@@ -666,10 +666,12 @@ export async function parsePdf(
        titles rather than risk labelling chapter 5's audio as "The
        Beginning". */
     let chs = parsedText.chapters;
+    /* The titles as the text gives them: what rule C's half-of-the-titles check compares. */
+    let own = chs;
     if (located) {
       /* The located titles go back by the heading each chapter came from, not by
          position: parseText drops a body-less heading and adds a preamble chapter. */
-      chs = restoreOutlineTitles(chs, from, located);
+      chs = own = restoreOutlineTitles(chs, from, located);
     } else {
       const outlineTitles = extractOutlineTitles(outline);
       if (outlineTitles && outlineTitles.length === chs.length) {
@@ -681,7 +683,7 @@ export async function parsePdf(
         });
       }
     }
-    return { parsed: parsedText, chapters: chs };
+    return { parsed: parsedText, chapters: chs, own };
   };
   type Assembled = ReturnType<typeof assemble>;
   /* The version-8 candidates, over the version-7 result `base`. Only reached when the outline was not
@@ -712,7 +714,7 @@ export async function parsePdf(
       if (usable.length < 2) return base;
       const anywhere = viaEntries(usable.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })));
       if (!more(anywhere)) return base;
-      return base.chapters.length > 3 && keptShare(base.chapters, heads) < 0.5 ? base : anywhere;
+      return base.chapters.length > 3 && keptShare(base.own, heads) < 0.5 ? base : anywhere;
     } catch {
       /* the typography read failed: the rule declines */
       return base;
