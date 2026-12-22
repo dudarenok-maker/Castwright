@@ -180,13 +180,14 @@ function spaceAtJoin(title: string, before: string): string {
 
 /* Finds each chapter's heading line in the extracted text. Chapters are matched in order,
    each strictly after the previous match, and never reused. pageStarts[i] is the offset
-   where page i begins. */
+   where page i begins. isContentsRow says whether this pass read the line at an offset as a row of
+   a contents list; that depends on joinWrapped. */
 export function locateOutlineChapters(
   chapters: OutlinePageEntry[],
   text: string,
   pageStarts: number[],
   opts: { joinWrapped?: boolean } = {},
-): { located: LocatedChapter[]; ratio: number } {
+): { located: LocatedChapter[]; ratio: number; isContentsRow: (lineStart: number) => boolean } {
   const located: LocatedChapter[] = [];
   let cursor = 0;
   let cursorPage = 0;
@@ -316,7 +317,7 @@ export function locateOutlineChapters(
       }
     }
   });
-  return { located, ratio: chapters.length === 0 ? 0 : located.length / chapters.length };
+  return { located, ratio: chapters.length === 0 ? 0 : located.length / chapters.length, isContentsRow };
 }
 
 /* Replaces each located line with `Chapter N: <title>` (N counts from 1 in order), a blank

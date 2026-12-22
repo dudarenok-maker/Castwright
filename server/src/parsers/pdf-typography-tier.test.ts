@@ -305,13 +305,51 @@ describe('parsePdf version 8 steps (#6118)', () => {
     expect(bodies(out)).toEqual(bodies(at7));
   });
 
-  it('a trusted outline keeps its version 7 split when wrapped rows turn a heading into a contents row', async () => {
+  it('a trusted outline moves a heading off a row that only the wrapped pass reads as contents', async () => {
     build(8);
     typography = null;
-    /* `Alder Grove` and the two wrapped titles under it read as a contents list only at version 8. */
+    /* `Alder Grove` and the two wrapped titles under it read as a contents list only at version 8;
+       the wrapped `Alder` / `Grove` below the list is the heading. */
     pageTexts[0] = [titleOf(0), 'Alder Grove\nBirch\nHollow\nCedar\nMoor', para(900, 300), 'Alder\nGrove', para(901, 3000)].join('\n\n');
     const later = Array.from({ length: 7 }, (_, i) => entry(titleOf(i + 1), (i + 1) * 2));
     outline = [...['Alder Grove', 'Birch Hollow', 'Cedar Moor'].map((title) => entry(title, 0)), ...later];
+    const at7 = await run(7);
+    const out = await run(8);
+    expect(titles(out)).toEqual(titles(at7));
+    const at = titles(out).indexOf('Alder Grove');
+    expect(bodies(at7)[at]).toContain('Cedar\nMoor');
+    expect(bodies(out)[at]).not.toContain('Cedar\nMoor');
+  });
+
+  it('a wrapped contents row does not stop wrapped headings being found', async () => {
+    build(12);
+    typography = null;
+    const long = ['The Long Coast of the Northern Salt Marshes', 'The Long Coast of the Southern Salt Marshes'];
+    const wrap = (title: string): string => title.replace(' of the ', ' of the\n');
+    const names = Array.from({ length: 12 }, (_, i) => titleOf(i));
+    names[0] = 'The Tide';
+    names[1] = long[0];
+    names[5] = long[1];
+    /* The strict pass cannot read the wrapped row, so the row above it is not seen as contents. */
+    const rows = names.map(wrap).join('\n');
+    pageTexts[0] = [rows, 'The Tide', para(900, 3000)].join('\n\n');
+    for (const c of [1, 5]) pageTexts[c * 2] = pageTexts[c * 2].replace(titleOf(c), wrap(names[c]));
+    outline = names.map((name, i) => entry(name, i * 2));
+    expect(titles(await run(7))).not.toEqual(expect.arrayContaining(long));
+    expect(titles(await run(8))).toEqual(expect.arrayContaining(names));
+  });
+
+  it('a trusted outline keeps its version 7 split when an exact heading is left outside the wrapped pass window', async () => {
+    build(8);
+    typography = null;
+    /* The first bookmark's wrapped heading is a page before the line its prefix match took. The second
+       has no destination, so its window starts at the first: it then ends before the exact line. */
+    pageTexts[0] = [titleOf(0), 'The Tide\nand Reef', para(900, 3000)].join('\n\n');
+    pageTexts[1] = ['The Tide and Reef, as it was called.', para(901, 3000)].join('\n\n');
+    pageTexts[2] = ['Alder\nGrove', para(902, 3000)].join('\n\n');
+    pageTexts[4] = ['Alder Grove', para(903, 3000)].join('\n\n');
+    const later = Array.from({ length: 5 }, (_, i) => entry(titleOf(i + 3), (i + 3) * 2));
+    outline = [entry('The Tide and Reef', 0), { title: 'Alder Grove', pageIndex: null as unknown as number, children: [] }, ...later];
     const at7 = await run(7);
     expect(titles(at7)).toContain('Alder Grove');
     const out = await run(8);
