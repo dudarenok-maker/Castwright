@@ -8,7 +8,7 @@ depends-on: 49
 
 **Goal:** `docker compose up -d` on a Linux box with an NVIDIA GPU gives a working Castwright at `http://localhost:8080`, models and settings survive a container being replaced, and every release tag publishes the image to GHCR.
 
-**Reference:** [`docs/testing/433-reference/`](../testing/433-reference/) holds the files that were built and run for this plan. Task 4 moves them into place and rewrites this paragraph to point at them. If this plan and a reference file disagree, stop and report it.
+**Reference:** the files that were built and run for this plan are [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), [`docker-compose.cpu.yml`](../../docker-compose.cpu.yml), [`docker-compose.lan.yml`](../../docker-compose.lan.yml), [`docker/entrypoint.sh`](../../docker/entrypoint.sh), [`docker/smoke.sh`](../../docker/smoke.sh) and [`docker/install-coqui-packages.mjs`](../../docker/install-coqui-packages.mjs). Task 4 moved them there unchanged. If this plan and one of them disagree, stop and report it.
 
 ## Decisions
 

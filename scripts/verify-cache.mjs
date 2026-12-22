@@ -267,6 +267,14 @@ export const STEPS = [
            or break a citation — prints test:hooks [cached] and leaves the
            citation checker stale-green. Same #1847 trap as docs/testing/** above. */
         'docs/features/**',
+        /* The Docker files (ops-2, #433): docker-files.test.mjs reads each as
+           TEXT at RUNTIME. Without these, a diff that opens a published port to
+           the network would not run the test that forbids it. */
+        'Dockerfile',
+        '.dockerignore',
+        'docker-compose*.yml',
+        'docker/**',
+        'server/tts-sidecar/python-tag.txt',
       ],
       /* preflight-ffmpeg.cjs is an input because ffmpeg-version.test.mjs
          requires it — a diff that breaks the parser must run its own test.
