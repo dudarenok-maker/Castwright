@@ -23,7 +23,7 @@ test('test:e2e:mobile:visual reads the mobile + tablet baselines serially, read-
   assert.ok(s.includes('e2e/responsive/visual.spec.ts'), 'must target visual.spec.ts');
   assert.ok(s.includes('--project=mobile-chrome'), 'must run mobile-chrome');
   assert.ok(s.includes('--project=tablet-chrome'), 'must run tablet-chrome');
-  assert.ok(s.includes('--workers=1'), 'visual.spec.ts is serial: --workers=1 required');
+  assert.ok(s.includes('--workers=1'), '--workers=1 required: the projects must not capture in parallel');
   assert.ok(!s.includes('--update-snapshots'), 'must never rewrite baselines');
 });
 
@@ -136,4 +136,13 @@ test('assert-playwright-ran requires passes in every expected project', async ()
 test('release.yml publish job has no `if:` (a skipped-gate release must not publish)', () => {
   const doc = yaml.load(read('.github/workflows/release.yml'));
   assert.ok(!('if' in doc.jobs.publish), 'publish must have no `if:`');
+});
+
+// 'serial' skips every test after the first failure, so one stale baseline hid
+// all the captures behind it (#6107). Comments are stripped before matching.
+test("visual.spec.ts runs its tests in 'default' mode, never 'serial'", () => {
+  const src = read('e2e/responsive/visual.spec.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const modes = [...src.matchAll(/describe\.configure\([^)]*?mode:\s*['"](\w+)['"]/g)].map((m) => m[1]);
+  assert.deepEqual(modes, ['default']);
+  assert.doesNotMatch(src, /describe\.serial\b/);
 });

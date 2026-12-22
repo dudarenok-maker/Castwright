@@ -29,9 +29,9 @@
  * Plan 37 (visual baselines) — relocated from `e2e/visual.spec.ts` to
  * `e2e/responsive/visual.spec.ts` 2026-05-22 so all three Playwright
  * projects (chromium / mobile-chrome / tablet-chrome) pick it up via
- * the existing responsive/* testMatch glob. The `mode: 'serial'`
- * directive below pins one worker for the whole describe block so the
- * 14 baselines don't race the other 80+ specs locally.
+ * the existing responsive/* testMatch glob. The `mode: 'default'`
+ * directive below keeps this file's captures in order on one worker per
+ * project.
  *
  * Visuals run ONLY via `npm run test:e2e:visual` (chromium, see
  * package.json), not in the parallel `test:e2e` battery, and are skipped by
@@ -75,17 +75,17 @@ const SKIP_REASON =
   `No visual baselines committed for ${process.platform}. ` +
   `Run \`npm run test:e2e:visual -- --update-snapshots=all\` to bless on this platform.`;
 
-/* Plan 37 (visual baselines) — pin all visual specs to one worker. The 14
-   captures share a Vite dev server with the other 80+ specs locally;
-   parallel-worker contention caused sub-pixel font drift past the
-   1% maxDiffPixelRatio threshold. Serial mode eliminates the race.
-   The `test:e2e:visual` script in package.json also runs --workers=1,
-   so this directive is belt-and-suspenders for direct invocations. */
-test.describe.configure({ mode: 'serial' });
+/* Plan 37 (visual baselines) — captures must not run in parallel: worker
+   contention causes sub-pixel font drift. `'default'` overrides the config's
+   `fullyParallel`, so this file runs in order on one worker per project, also
+   on a direct `npx playwright test` without --workers=1. Do not use `'serial'`:
+   it skips every capture after the first failure, so one stale baseline hides
+   the rest (#6107). */
+test.describe.configure({ mode: 'default' });
 
 /* Plan 37 (visual baselines, additional layer) — chromium font hinting on
    Windows is non-deterministic at the sub-pixel level even with
-   animations disabled and serial workers; consecutive captures of
+   animations disabled and one worker; consecutive captures of
    the SAME page can drift by ~1-2% of pixels (typically along font
    anti-aliased edges). The global 1% threshold is too tight for
    this seam — widen to 5% for visual specs ONLY so the harness
@@ -313,8 +313,8 @@ test.describe('visual baselines (stats)', () => {
     });
     await page.goto('/#/stats');
     /* Wait for the lede to confirm the fetch resolved and the real content is painted.
-       25 s budget: the warmup project is skipped in serial-mode runs so this test
-       pays a cold Vite transform on first run. */
+       25 s budget: the warmup setup never visits the stats route, so this test
+       can pay a cold Vite transform on first run. */
     await expect(page.getByTestId('stats-lede')).toBeVisible({ timeout: 25_000 });
     await page.waitForTimeout(300);
     await expectStatusChip(page, 'Status');

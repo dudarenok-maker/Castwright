@@ -175,7 +175,8 @@ jobs:
 
       # Mobile/tablet visual baselines run HERE (twice-weekly cron/release tag),
       # never in verify.yml: they are off the PR path by owner decision (#4203).
-      # Serial (--workers=1) because visual.spec.ts uses mode: 'serial'.
+      # --workers=1 stops the two projects capturing in parallel. visual.spec.ts
+      # uses mode: 'default'; 'serial' would skip every capture after a failure.
       - name: E2E Mobile visual baselines
         run: npm run test:e2e:mobile:visual
         env:
