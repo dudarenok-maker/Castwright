@@ -31,7 +31,7 @@ The files are called PDF-1 and PDF-2 and are described by shape only; they are s
 
 **Rule A.** Remove one match of `/^\d{1,3}[.)]\s+(?=\S)/` from every outline title, recursively, then run `selectOutlineChapters` and `locateOutlineChapters` as usual: at least 2 entries, ratio at least `OUTLINE_TRUST_RATIO`. A title without the prefix is unchanged. The stripped title is the chapter's title. `outlineApplies` (which decides whether fonts are read) must accept a stripped outline too.
 
-**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the line directly after it, both non-empty when folded, whose folds joined equal the folded title. Contents rows and `fitsHeading` are checked as for an exact match. The match covers both lines, so the rewrite replaces both. It is never a "kept" chapter label. The locator takes this as an option that defaults to off; only version 8 turns it on.
+**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the line directly after it, both non-empty when folded, whose folds joined equal the folded title. Contents rows and `fitsHeading` are checked as for an exact match. The match covers both lines, so the rewrite replaces both. It is never a "kept" chapter label. Chromium-made bookmarks glue the two lines (`Long QuietReckoning`), so when the title has a letter or digit on both sides of the join, put one space there; otherwise the title is unchanged. (The space is not in the reference patch; it does not affect matching.) The locator takes this as an option that defaults to off; only version 8 turns it on.
 
 **Rule C.** A new pure function beside `detectTypoHeadings`, which does not change.
 1. Candidates: length at most `maxHeadingChars`, matches `HEADING_START_RE`, not a running head, not a single letter, **bold and at least `sizeRatio` (1.2) x body size**. Any position on the page.
@@ -84,6 +84,7 @@ Tests:
 - `an exact line still wins over a wrapped match`, and `a wrapped match wins over a prefix match`.
 - `does not join across a blank line` and `does not join a contents row`.
 - `a wrapped title comes back whole through restoreOutlineTitles`.
+- `puts a space at the join of a glued title`: `Long QuietReckoning` -> `Long Quiet Reckoning`; a title that already has the space, or a hyphen, there is unchanged.
 
 Mutations, each with its red output: strip two numbers; join on by default; order the join after the prefix pass.
 
