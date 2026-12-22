@@ -1,5 +1,5 @@
 // Append a standard PDF incremental update that replaces outline item titles. No dependency.
-import { readFileSync, writeFileSync } from 'node:fs';
+// Copy this function into the fixture generator. Use: retitleOutline(pdfBytes, (t) => `${++k}. ${t}`).bytes
 export function retitleOutline(buf, map) {
   const src = buf.toString('latin1');
   const prev = Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(src)[1]);
@@ -19,6 +19,3 @@ export function retitleOutline(buf, map) {
   out += `trailer\n<<${trailer.replace(/\/Prev \d+/, '')}/Prev ${prev}>>\nstartxref\n${xref}\n%%EOF\n`;
   return { bytes: Buffer.from(out, 'latin1'), changed: at.length };
 }
-const [, , inp, outp] = process.argv; let k = 0;
-const r = retitleOutline(readFileSync(inp), (t) => (/^\d+\. /.test(t) ? `${++k === 1 ? '' : k + '. '}${t}` : t));
-writeFileSync(outp, r.bytes); console.log('retitled', r.changed);

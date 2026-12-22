@@ -1,16 +1,22 @@
 ---
 status: draft
-issue: 6063
+issue: 6118
 depends-on: 304
 ---
 
-# 305 - PDF import: numbered bookmarks, wrapped headings and mid-page headings (#6063)
+# 305 - PDF import: numbered bookmarks, wrapped headings and mid-page headings (#6118)
 
-**Goal:** the reporter's two PDFs split at their real chapters, and no library book reads further from its EPUB chapter count than at extractor version 7.
+**Goal:** the two PDFs reported on #6063 split at their real chapters, and no library book reads further from its EPUB chapter count than at extractor version 7.
 
-**Architecture:** three small additions behind extractor version 8. Two are in the outline locator, one is a second typography rule that runs after the existing one. Versions 1-7 re-read byte-identically.
+**Architecture:** three additions behind extractor version 8. Two are in the outline locator, one is a second typography rule that runs after the existing one. Versions 1-7 re-read byte-identically.
 
-**Reference:** [`docs/testing/6063-reference/`](../testing/6063-reference/) holds what was measured (code and numbers only, no book data): `wrapped-locator.patch`, `anywhere-rule.mts.txt`, `pipeline-v8.mts.txt`, `results-by-book.csv`, and `retitle.mjs` for the fixture. If this plan and the reference disagree, stop and report it.
+**Reference:** [`docs/testing/6063-reference/`](../testing/6063-reference/) is the code that was measured. Code and numbers only, no book data.
+- `rules.patch`: the whole `pdf-structure.ts` change (rules A, B and C). `git apply` it from the repo root.
+- `pipeline.mts.txt`: the version 7 and 8 orders, runnable on any PDF (usage in its header).
+- `results-by-book.csv`: chapter counts per library book, including each `sizeRatio` tried.
+- `retitle.mjs`: rewrites a PDF's bookmark titles, for the fixture.
+
+The reference is the measured behaviour. If this plan and the reference disagree, stop and report it.
 
 ## Why
 
@@ -22,45 +28,55 @@ The files are called PDF-1 and PDF-2 and are described by shape only; they are s
 
 ## The rule (extractor version 8)
 
-`parsePdf` takes the first of these that applies:
+1. **Outline as is**, with rule B in the locator. If it is trusted, use it and stop.
+2. **Base** = the version 7 result, with rule B in the locator: numeral or plain text, or page-top typography under its existing guards.
+3. **Outline with one number stripped (rule A)** replaces the base only when it gives more than `bandChapters` (2) more chapters.
+4. Otherwise **headings anywhere on the page (rule C)** replace the base only when they give more than `bandChapters` more chapters.
 
-1. **Outline as is** (version 6 behaviour), with rule B in the locator.
-2. **Outline with one number stripped (rule A).** Only when step 1 is not trusted.
-3. **The version 7 result**, with rule B in the locator: numeral or plain text, or page-top typography under its existing band and only-adds guards.
-4. **Headings anywhere on the page (rule C)** replace step 3's result only when they give more than `bandChapters` (2) more chapters than step 3.
+Fonts are read whenever the outline as is is not trusted, as today. `outlineApplies` must use rule B at version 8, and must not consider a stripped outline.
 
-**Rule A.** Remove one match of `/^\d{1,3}[.)]\s+(?=\S)/` from every outline title, recursively, then run `selectOutlineChapters` and `locateOutlineChapters` as usual: at least 2 entries, ratio at least `OUTLINE_TRUST_RATIO`. A title without the prefix is unchanged. The stripped title is the chapter's title. `outlineApplies` (which decides whether fonts are read) must accept a stripped outline too.
+**Rule A.** Remove one match of `/^\d{1,3}[.)]\s+(?=\S)/` from every outline title, recursively, then run `selectOutlineChapters` and `locateOutlineChapters` as usual: at least 2 entries, ratio at least `OUTLINE_TRUST_RATIO`. The stripped title is the chapter's title.
 
-**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the line directly after it, both non-empty when folded, whose folds joined equal the folded title. Contents rows and `fitsHeading` are checked as for an exact match. The match covers both lines, so the rewrite replaces both. It is never a "kept" chapter label. Chromium-made bookmarks glue the two lines (`Long QuietReckoning`), so when the title has a letter or digit on both sides of the join, put one space there; otherwise the title is unchanged. (The space is not in the reference patch; it does not affect matching.) The locator takes this as an option that defaults to off; only version 8 turns it on.
+**Rule B.** For one entry, after the exact single-line pass finds nothing and before the prefix pass: a line and the line directly after it, whose folds joined equal the folded title. The match covers both lines.
+- `LocatedChapter` gains `wrapped?: boolean`. A wrapped match is never a "kept" chapter label, in `rewriteLocatedHeadings` or `restoreOutlineTitles`.
+- Contents-list detection counts a title printed on two lines as one row.
+- Chromium glues the two lines in its bookmark (`Long QuietReckoning`). Put one space at the join when a letter or digit sits on both sides, unless the first line ends in a hyphen or either side is Han, Hiragana or Katakana. `fitsHeading` checks the spaced title.
+- The locator takes `joinWrapped`, off by default; only version 8 turns it on.
 
 **Rule C.** A new pure function beside `detectTypoHeadings`, which does not change.
-1. Candidates: length at most `maxHeadingChars`, matches `HEADING_START_RE`, not a running head, not a single letter, **bold and at least `sizeRatio` (1.2) x body size**. Any position on the page.
-2. Group by size rounded to 0.5 pt. Largest first, take the first style with at least 2 lines and a median gap of at least `levelMinGap` (3,000). Take **every** line of it, numbered or not. Gap and median are defined as in plan 304.
-3. Gate: 2 <= count <= pages / 2, and median gap at least `levelMinGap`; otherwise nothing.
-4. Then the same steps as page-top typography: drop bare numerals, `selectOutlineChapters`, locate at the trust ratio, rewrite, parse, restore titles.
+1. Candidates, anywhere on the page: at least `sizeRatio` (1.2) x body size, at most `maxHeadingChars`, matches `HEADING_START_RE`, not a running head, not a single letter.
+2. Two adjacent candidate lines of one style on one page are one heading, unless the second opens with its own number or the join passes `maxHeadingChars`.
+3. Group by bold and by size rounded to 0.5 pt. The chapter level is the largest **bold** size with at least 2 headings and a median gap of at least `levelMinGap` (3,000). Every heading of it counts, numbered or not.
+4. Decline when there are more headings than pages / 2, or when a **larger non-bold** size also passes step 3: that size is then the chapter level and the bold lines are its sections.
+5. Then the same steps as page-top typography: drop bare numerals, `selectOutlineChapters`, locate at the trust ratio, rewrite, parse, restore titles.
 
 ## Measured (2026-12-22)
 
-Library: 83 readable PDFs, 81 with an EPUB count. The harness reproduced version 7's count on 83 of 83 first.
+Library: 83 readable PDFs, 81 with an EPUB count. The harness first reproduced version 7's count on 83 of 83.
 
-| | exact | within 1 | closer | worse |
+| `sizeRatio` | exact | within 1 | closer | worse |
 |---|---|---|---|---|
-| version 7 | 14 | 23 | | |
-| **A + B + C** | 14 | 23 | **2** (#19 27 -> 100 of 105, #57 6 -> 9 of 22) | **0** |
+| 1.1 | 13 | 20 | 4 | 3 (#53, #62, #63) |
+| **1.2** | **14** | **23** | **3** (#19 27 -> 100 of 105, #38 4 -> 11 of 18, #57 6 -> 9 of 22) | **0** |
+| 1.3 | 14 | 23 | 2 (#38, #57) | 0 |
+| 1.4 | 14 | 23 | 1 (#57) | 0 |
 
-- **Rule A touches no library book**, since none has numbered bookmarks. Its evidence is PDF-2 and the fixture.
-- **Rule C thresholds:** at 1.2, 1.3 and 1.4x, and gaps from 1,000 to 4,000, no book is worse. #19's gain appears only at 1.2x. At 1.1x two books are worse.
-- **Rejected:** any bold or large line anywhere (4 worse); dropping the bold requirement (no gain, looser); a numbered `1, 2, 3...` chain only (no gain, up to 2 worse).
+- **Rule A touches no library book**, since none has numbered bookmarks. Its evidence is PDF-2 and generated files.
+- **Rejected:** any bold or large line anywhere (4 worse); no bold requirement (no gain, looser); a numbered `1, 2, 3...` chain only (up to 2 worse).
+- **Generated bad cases.** A first version of these rules turned a correct 8 chapters into 25 (large plain chapter titles over bold sections) and a correct 14 into 2 (numbered Part bookmarks over titled chapters). The guards in steps 3 and 4 above keep both. The library could not have shown this.
 
-Reporter's files, rules A and C without B: PDF-1 3 -> 27, all 25 true sections split correctly; PDF-2 2 -> 25, with chapter 23 (the wrapped heading) merged into 22. Rule B is expected to recover it (26 with the front chapter); that is **not yet measured on the real file** and is checked after merge.
+Reporter's files: re-measured with this reference before merge; see the pull request.
 
 ## Known limits
 
 1. **Front pages become chapters.** PDF-1's title line and its printed contents list each become a short chapter, 2 more than the true 25. PDF-2 keeps a short front chapter. The user can exclude them.
-2. **A style shared with sections.** Bold section headings in the chapter style, far enough apart, become chapters. The gate and the more-than-2 rule are the only guards.
+2. **A style shared with sections.** Bold section headings in the chapter style, far enough apart, become chapters. The gates and the more-than-2 rule are the only guards.
 3. **Headings that are not bold**, or under 1.2x body size, are still missed mid-page.
 4. **Three-line headings** are not joined, nor is a heading split by a blank line.
-5. **Count, not boundaries.** The library bar counts chapters.
+5. **Stripping can expose front matter.** `1. Introduction` or `12. Notes` becomes a title the front-matter filter knows, so that entry is dropped and its text joins its neighbour.
+6. **A running head that repeats a wrapped title on one line** can win over the heading itself.
+7. **A book that gains 2 chapters or fewer** keeps the version 7 result.
+8. **Count, not boundaries.** The library bar counts chapters.
 
 ## Global constraints
 
@@ -75,70 +91,78 @@ Reporter's files, rules A and C without B: PDF-1 3 -> 27, all 25 true sections s
 
 Files: `server/src/parsers/pdf-structure.ts`, `pdf-structure.test.ts`.
 
-Produces `stripOutlineNumberPrefix(entries: OutlinePageEntry[]): OutlinePageEntry[]` and `locateOutlineChapters(chapters, text, pageStarts, opts?: { joinWrapped?: boolean })`.
+Produces `stripOutlineNumberPrefix(entries: OutlinePageEntry[]): OutlinePageEntry[]`, `locateOutlineChapters(chapters, text, pageStarts, opts?: { joinWrapped?: boolean })` and `LocatedChapter.wrapped`. Take every hunk of `rules.patch` except `detectAnywhereHeadings`.
 
 Tests:
 - `strips one leading number and leaves the heading's own`: `2. 1. The Lantern Road` -> `1. The Lantern Road`; `1. Introduction` -> `Introduction`; `The Night Ferry` and `1984` unchanged; children are stripped too.
-- `joins a heading wrapped onto two lines`: located, `lineEnd` is the second line's end, and the rewrite removes both lines.
+- `joins a heading wrapped onto two lines`: located, `wrapped` is true, `lineEnd` is the second line's end, and the rewrite removes both lines.
 - `does not join by default`.
 - `an exact line still wins over a wrapped match`, and `a wrapped match wins over a prefix match`.
-- `does not join across a blank line` and `does not join a contents row`.
-- `a wrapped title comes back whole through restoreOutlineTitles`.
-- `puts a space at the join of a glued title`: `Long QuietReckoning` -> `Long Quiet Reckoning`; a title that already has the space, or a hyphen, there is unchanged.
+- `does not join across a blank line`.
+- `does not take a contents row that wraps`: a printed contents list in which one row wraps, before the body.
+- `a wrapped title comes back whole through restoreOutlineTitles`, with a plain title and with a `Chapter 7: ...` title.
+- `puts a space at the join of a glued title`: `Long QuietReckoning` -> `Long Quiet Reckoning`. Unchanged: a title that already has the space, a first line ending in a hyphen, a Han or Kana join.
 
-Mutations, each with its red output: strip two numbers; join on by default; order the join after the prefix pass.
+Mutations, each with its red output: strip two numbers; join on by default; order the join after the prefix pass; drop `wrapped` from the "kept" test; count a wrapped contents row as no row.
 
 ### Task 2: rule C as a pure detector
 
 Files: `server/src/parsers/pdf-structure.ts`, `pdf-structure.test.ts`.
 
-Produces `detectAnywhereHeadings(pages: TypoLine[][], opts?: TypoOptions): Array<{ pageIndex: number; text: string }>`. Share candidate and gap helpers with `detectTypoHeadings` only if its behaviour stays identical.
+Produces `detectAnywhereHeadings(pages: TypoLine[][], opts?: TypoOptions): Array<{ pageIndex: number; text: string }>`, the last hunk of `rules.patch`.
 
 Tests, on synthetic pages:
 - `finds bold larger headings below the page top`, where `detectTypoHeadings` returns nothing.
 - `keeps numbered and unnumbered headings of the style`.
-- `ignores large lines that are not bold` and `ignores bold lines under 1.2x body`.
-- `skips a larger style whose lines sit close together`.
+- `ignores bold lines under 1.2x body` and `ignores large lines that are not bold`.
+- `declines when a larger style that is not bold is the chapter level`.
+- `skips a larger bold style whose lines sit close together`.
+- `joins a heading that wraps`, and `does not join two numbered headings`.
 - `ignores running heads and one-letter lines`.
-- `declines above pages / 2 headings` and `declines on one page`.
-- `known limit (#6063): a title line in the chapter style is a chapter`.
+- `declines above pages / 2 headings`.
+- `known limit (#6118): a title line in the chapter style is a chapter`.
 
-Mutations: drop bold; drop the size test; drop the gate.
+Mutations: drop bold; drop the size test; drop the pages / 2 gate; drop the larger-plain-style decline; drop the wrap join.
 
 ### Task 3: fixtures
 
 Files: `docs/testing/6074-make-structure-fixtures.mjs`, `server/src/parsers/__fixtures__/`, its `README.md`.
 
-- `structure-outline-prefixed.pdf`: bookmarks `1. Introduction` then `N+1. N. Title`, printed headings `1. Introduction` and `N. Title`, at least 6 numbered chapters running on without page breaks, one heading long enough to wrap onto two lines. Chromium builds bookmarks from heading text, and `aria-label` or hidden text does not change them, so retitle after printing with `retitleOutline` from the reference (a PDF incremental update, no new dependency).
-- `structure-typography-midpage.pdf`: no outline, one unnumbered then at least 8 `N. Title` headings, bold 20 pt on 14 pt body, chapters of 4,000+ characters running on without page breaks, so most headings sit below a page's third line.
+- `structure-outline-prefixed.pdf`: printed headings `Before the Lamps`, then `1. Title` to `6. Title`, running on without page breaks, not bold and at body size so that typography cannot find them. One title is long enough to wrap onto two lines. Bookmarks are Chromium's own, retitled with ``(t) => `${++k}. ${t}` `` through `retitleOutline`. Expected at 8: 7 chapters. At 7: 1.
+- `structure-typography-midpage.pdf`: no bookmarks. `Before the Lamps`, then exactly 8 `N. Title` headings, bold 20 pt on 14 pt body, about 5,500 characters a chapter and at least 24 pages, running on without page breaks. Expected at 8: 9 chapters. At 7: 1.
+- `structure-outline-one-numbered.pdf`: 9 plain chapter titles and one `3. The Third Bell`, with matching bookmarks. Expected at 7 and at 8: 10, with that title whole.
 
-Write only the new files; do not regenerate the existing PDFs. Confirm and paste: version 7 reads neither fixture correctly, and exactly one heading wraps.
+`Before the Lamps` is deliberate: `Introduction` is a front-matter word and would be dropped once stripped. Copy `retitleOutline` into the generator; do not import it from the reference. Write only the new files; do not regenerate the existing PDFs. Confirm and paste, using `pipeline.mts.txt`: the counts above, and exactly one wrapped match in the first fixture.
 
 ### Task 4: wire it into `parsePdf` at version 8
 
 Files: `server/src/parsers/pdf.ts`, `version.ts`, `pdf-real.test.ts`, `pdf-typography-tier.test.ts`, `html-utils.test.ts` (it pins the current version number).
 
-Tests:
-- Both fixtures give their exact chapter count and titles at 8, the wrapped heading's chapter included.
-- Both fixtures are byte-identical at 7 to a recorded version 7 result: chapter count, titles and bodies.
-- `a trusted outline is never stripped`: headings and bookmarks that both read `N. Title` keep their numbers.
-- `rule C needs more than 2 extra chapters`: a difference of 2 keeps the version 7 result, text and titles; 3 uses rule C.
-- `rule C never replaces a trusted outline`.
-- `a structure read that throws still imports`.
+Follow `run()` in `pipeline.mts.txt`. `parsePdf` keeps version 7's code path as it is and adds the version 8 steps behind the gate.
 
-Existing tests that call the default or literal version 7 keep passing without weakening any. Mutations: remove the version gate; remove the more-than-2 rule; strip before trying the outline as is.
+Tests:
+- The three fixtures give the exact counts and titles in Task 3 at 8, the wrapped heading included.
+- The three fixtures at 7 match a recorded version 7 result: count, titles and bodies.
+- `a trusted outline is never stripped`: `structure-outline-one-numbered.pdf` keeps 10 chapters and `3. The Third Bell`. This is what catches "strip first".
+- `a stripped outline needs more than 2 extra chapters` and `rule C needs more than 2 extra chapters`: a difference of 2 keeps the base, text and titles; 3 replaces it.
+- `rule C never replaces a trusted outline`.
+- The existing `a structure read that throws` test also runs at 8.
+
+`pdf-typography-tier.test.ts` mocks `outline: null` and ignores the `needTypography` callback. For the outline cases, give its mock an outline variable, a builder for mid-page headings, and make it honour the callback. Do not weaken an existing test. Also correct the comments that name version 7 as current, in `pdf-real.test.ts` and `server/src/routes/book-state.extractor-pin.test.ts`.
+
+Mutations: remove the version gate; remove each more-than-2 rule; strip before trying the outline as is.
 
 ### Task 5: sweep, write-up, release notes
 
 Files: `docs/testing/6046-library-sweep.mjs`, `docs/testing/6063-pdf-numbered-headings.md` (new), both release-notes files, this plan's `status:`, `docs/features/INDEX.md`.
 
-- Teach the sweep's `structurePath` the version 8 order. Let it split its books across processes (`SWEEP_SHARD=i/n`), because one process takes many minutes.
+- Teach the sweep's `structurePath` the version 8 order. Let it split its books across processes (`SWEEP_SHARD=i/n`), each writing its own result files, with book numbers taken from the full list so they do not change with the split. One process takes many minutes.
 - Sweep at 7 and at 8. Parse times must come from an unsharded run or be left out.
-- Compare each book with `v8_expected` in `results-by-book.csv` and list every mismatch.
+- Compare 7 with the `v7` column and 8 with `v8_expected` in `results-by-book.csv`. The sweep's own path labels need not match `v8_step`; compare counts. List every mismatch.
 - Bar broken: post `AGENT BLOCKED` with aggregates; do not tune.
-- Write-up: the table, the reference diff, the known limits.
+- Write-up: the table, the comparison, the known limits.
 - Release notes: reopen both files for 1.19.0 if they still describe 1.18.0 (CONTRIBUTING.md, "Release notes"), then add an entry to each.
 
 ### Verify and ship
 
-The verify child re-runs the suites, mutations and sweep, and opens the PR with `Closes #6063` and `Refs #6088 #6074`. A supervise child reviews and merges it. No on-box row is owed: no GPU, sidecar or analyzer is involved. After merge, the reporter's two files are re-run in the cloud check, and the result goes on #6063; if either file is still wrong, #6063 is reopened.
+The verify child re-runs the suites, mutations and sweep, and opens the PR with `Closes #6118` and `Refs #6063 #6088 #6074`. A supervise child reviews and merges it. No on-box row is owed: no GPU, sidecar or analyzer is involved. **#6063 stays open** until the reporter's two files have been re-run on the merged code and the result is posted there.
