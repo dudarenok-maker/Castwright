@@ -4,6 +4,7 @@ Full, unabridged release notes for every shipped version — copied verbatim
 from each version's GitHub Release. For the shorter, user-facing summary
 surfaced in the app, see [RELEASE_NOTES.md](https://github.com/dudarenok-maker/Castwright/blob/main/RELEASE_NOTES.md).
 
+- [v1.18.0](Release-Notes-v1.18.0) — 2026-12-22
 - [v1.17.0](Release-Notes-v1.17.0) — 2026-12-15
 - [v1.16.0](Release-Notes-v1.16.0) — 2026-12-09
 - [v1.15.0](Release-Notes-v1.15.0) — 2026-11-13
