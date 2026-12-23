@@ -94,7 +94,7 @@ Building with the companion APK argument also works. Not checked: a native Linux
   5. The entrypoint creates an account for a `PUID` that has none (Coqui's import looks the user up and fails without one).
   6. The Dockerfile's `python3.12` matches `server/tts-sidecar/python-tag.txt` (`cp312`), and its Node major satisfies `engines.node`.
   7. `docker/*.sh` contain no CR.
-  8. A compose file that sets `network_mode` also sets `LAN_HTTPS: '1'` and `BIND_HOST: !reset null`. Host networking without them opens the API, with no login, to the whole network.
+  8. Only the `castwright` service sets `network_mode`, and its block then also sets `LAN_HTTPS: '1'` and `BIND_HOST: !reset null`. Host networking without them opens the API, with no login, to the whole network, and Ollama has no login in any mode.
 - `.gitattributes`: pin `Dockerfile`, `.dockerignore` and `docker-compose*.yml` to `text eol=lf`. The Windows leg runs this test too and would otherwise check them out with CRLF.
 - `scripts/verify-cache.mjs`: add `Dockerfile`, `.dockerignore`, `docker-compose*.yml`, `docker/**` and `server/tts-sidecar/python-tag.txt` to the inputs of `test:hooks`, which runs this test. Without that, a pull request that opens the port to the network would not run the test that forbids it. Add a `ci-scope.test.mjs` case: a change to `docker-compose.yml` alone sets `step_test_hooks`.
 - **Mutations:** `0.0.0.0:8080:8080` in compose; `ENV LAN_HTTPS=0` in the Dockerfile; remove the `voices` line from `.dockerignore`; remove `sidecar-run` from the entrypoint; remove the `useradd` line from the entrypoint; add `network_mode: host` to the `castwright` service in `docker-compose.yml`; remove `docker-compose*.yml` from the `test:hooks` inputs.

@@ -152,15 +152,47 @@ test('docker/*.sh have no CR', () => {
   }
 });
 
-test('a compose file that uses network_mode turns LAN mode on and drops BIND_HOST', () => {
+/**
+ * The code lines of each entry under the top-level `services:` key, by service
+ * name. Lines outside every service are listed under ''.
+ */
+function serviceBlocks(path) {
+  const blocks = new Map([['', []]]);
+  let inServices = false;
+  let service = '';
+  let childIndent;
+  for (const line of codeLines(path)) {
+    if (line.trim()) {
+      const depth = line.length - line.trimStart().length;
+      if (depth === 0) {
+        inServices = /^services\s*:\s*$/.test(line);
+        service = '';
+        childIndent = undefined;
+      } else if (inServices && depth <= (childIndent ??= depth)) {
+        service = line.trim().split(':')[0];
+        if (!blocks.has(service)) blocks.set(service, []);
+      }
+    }
+    blocks.get(service).push(line);
+  }
+  return blocks;
+}
+
+test('only castwright uses network_mode, with LAN mode on and BIND_HOST dropped', () => {
   for (const file of COMPOSE_FILES) {
-    const code = codeLines(file);
-    if (!code.some((l) => /^\s*network_mode\s*:/.test(l))) continue;
-    for (const required of [/^\s*LAN_HTTPS:\s*'1'\s*$/, /^\s*BIND_HOST:\s*!reset null\s*$/]) {
-      assert.ok(
-        code.some((l) => required.test(l)),
-        `${file} sets network_mode without a line matching ${required}`,
+    for (const [service, code] of serviceBlocks(file)) {
+      if (!code.some((l) => /\bnetwork_mode\b/.test(l))) continue;
+      assert.equal(
+        service,
+        'castwright',
+        `${file} sets network_mode outside the castwright service (in "${service}")`,
       );
+      for (const required of [/^\s*LAN_HTTPS:\s*'1'\s*$/, /^\s*BIND_HOST:\s*!reset null\s*$/]) {
+        assert.ok(
+          code.some((l) => required.test(l)),
+          `${file} sets network_mode without a line matching ${required} on castwright`,
+        );
+      }
     }
   }
 });
