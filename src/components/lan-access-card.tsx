@@ -72,7 +72,8 @@ export function LanAccessCard() {
   const { info } = useAppInfo();
   const [lanRequested, setLanRequested] = useState(true);
   // A container with LAN off publishes no HTTPS port, so neither authorize
-  // button can work; <LanCertStatus> below says how to turn LAN on.
+  // button can work, and the server refuses Revoke because Docker's bridge makes
+  // this browser look remote; <LanCertStatus> below says how to turn LAN on.
   const containerLanOff = Boolean(info?.container) && !lanRequested;
 
   // Fed by <LanCertStatus> below via its existing onStatus callback rather
@@ -93,7 +94,9 @@ export function LanAccessCard() {
   // hidden-button case (a caller whose hostname genuinely isn't loopback) —
   // one string so the two can't drift apart and disagree about the fix.
   const loopbackOrigin = loopbackHttpsOrigin(httpsActive, boundPort);
-  const revokeLoopbackOnlyHint = loopbackOrigin
+  const revokeLoopbackOnlyHint = containerLanOff
+    ? 'Devices can be revoked once LAN mode is on.'
+    : loopbackOrigin
     ? `Revoking only works from ${loopbackOrigin} on the computer running Castwright — castwright.local and the :443 shortcut can't be used for this.`
     : "Revoking only works on the computer running Castwright — castwright.local and the :443 shortcut can't be used for this.";
 
@@ -220,7 +223,7 @@ export function LanAccessCard() {
                   <span className="font-medium">{d.label}</span>
                   <span className="text-ink/60"> · added {fmt(d.createdAt)} · last seen {fmt(d.lastSeenAt)} · expires {fmt(d.expiresAt)}</span>
                 </span>
-                {isLoopbackHost() && (
+                {!containerLanOff && isLoopbackHost() && (
                   <button
                     type="button" onClick={() => revoke(d.id)}
                     className="px-3 py-1.5 rounded-lg border border-rose-200 bg-white text-xs text-rose-700 hover:bg-rose-50 min-h-[44px] fine-pointer:min-h-0"
@@ -232,7 +235,7 @@ export function LanAccessCard() {
               </li>
             ))}
           </ul>
-          {!isLoopbackHost() && visibleDevices.length > 0 && (
+          {(containerLanOff || !isLoopbackHost()) && visibleDevices.length > 0 && (
             // NOT recoveryHint(): that helper points at "Authorize this browser", which
             // navigates TO castwright.local and back — useless (an unbreakable loop) for
             // a caller who is already on castwright.local trying to revoke, so it needs
