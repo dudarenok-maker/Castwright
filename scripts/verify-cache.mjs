@@ -516,6 +516,9 @@ export const STEPS = [
            import this server module directly, so an edit to it alone must
            schedule the frontend suite. */
         'server/src/tts/clone-engines.ts',
+        /* The certificate card (lan-cert-status.tsx) imports the container LAN hint, so an edit to
+           it alone must schedule the frontend suite (#433). */
+        'server/src/container-lan-hint.ts',
         /* #4915 — src/mocks/no-real-home-path.test.ts imports this matcher and
            holds all of its spelling cases, so an edit to it alone must run them. */
         'scripts/lib/home-path.mjs',

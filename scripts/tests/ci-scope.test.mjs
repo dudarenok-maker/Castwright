@@ -51,6 +51,13 @@ test('computeScopes routes server/src/tts/clone-engines.ts to the frontend test 
   assert.equal(scopes.step_test, true);
 });
 
+// The certificate card (lan-cert-status.tsx) imports server/src/container-lan-hint.ts, so a
+// diff of only that file must schedule step_test (#433).
+test('computeScopes routes server/src/container-lan-hint.ts to the frontend test step', () => {
+  const scopes = computeScopes(['server/src/container-lan-hint.ts'], { eventName: 'pull_request' });
+  assert.equal(scopes.step_test, true);
+});
+
 // The matcher's spelling cases live in src/mocks/no-real-home-path.test.ts, which imports
 // scripts/lib/home-path.mjs, so a diff of only that file must schedule step_test (#4915).
 test('computeScopes routes scripts/lib/home-path.mjs to the frontend test step', () => {
