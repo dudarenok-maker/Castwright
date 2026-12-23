@@ -29,10 +29,11 @@ export function slugFor(stepName) {
 // (shared || lockfile-specific-match), so it also triggers on non-lockfile
 // shared-scope diffs like .github/actions/**.
 // docker (ops-2, #433) gates the CI-only image build and smoke test: the Docker
-// files, everything the image build runs or installs from, and the four server
-// files that decide who may call the API (the smoke test proves a bare `docker
-// run` exposes nothing and LAN mode demands a token). `shared` covers the root
-// manifests.
+// files, the scripts, config and manifests the image build runs or installs from,
+// the files it copies in (not the app source, which the ordinary build compiles),
+// and the four server files that decide who may call the API (the smoke test
+// proves a bare `docker run` exposes nothing and LAN mode demands a token).
+// `shared` covers the root manifests.
 const DOCKER_INPUTS = [
   /^Dockerfile$/,
   /^\.dockerignore$/,
@@ -46,6 +47,12 @@ const DOCKER_INPUTS = [
   /^\.github\/workflows\/verify\.yml$/,
   /^server\/src\/(bind-host|loopback|lan-auth)\.ts$/,
   /^server\/src\/routes\/export-lan\.ts$/,
+  // `npm run build` runs both through `prebuild`.
+  /^scripts\/(sync-docs-to-public|clear-stale-vite-lock)\.mjs$/,
+  // The only doc .dockerignore lets into the build context.
+  /^docs\/local-llm\.md$/,
+  /^(LICENSE|NOTICE|vite\.config\.ts)$/,
+  /^server\/package\.json$/,
 ];
 
 const CI_ONLY = {

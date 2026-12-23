@@ -221,6 +221,13 @@ for (const path of [
   'server/src/loopback.ts',
   'server/src/lan-auth.ts',
   'server/src/routes/export-lan.ts',
+  'scripts/sync-docs-to-public.mjs',
+  'scripts/clear-stale-vite-lock.mjs',
+  'docs/local-llm.md',
+  'LICENSE',
+  'NOTICE',
+  'vite.config.ts',
+  'server/package.json',
 ]) {
   test(`computeScopes routes ${path} to the docker leg`, () => {
     const scopes = computeScopes([path], { eventName: 'pull_request' });
