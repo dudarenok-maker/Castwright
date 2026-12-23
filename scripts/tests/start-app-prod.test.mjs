@@ -924,3 +924,12 @@ test('main() passes the spawned child pid to the post-spawn waitForOwnServer', (
   assert.equal(calls.length, 1, 'one waitForOwnServer call in main(), so the pin covers it');
   assert.match(calls[0], /\bownerPid: child\.pid,/);
 });
+
+// #433: without certs BIND_HOST / HOST still pick the bind (selectBindHost), so
+// the launcher may claim "this computer only" as the default, never outright.
+test('the no-mkcert line claims a this-computer-only bind as the default only', () => {
+  const src = readFileSync(new URL('../start-app-prod.mjs', import.meta.url), 'utf8');
+  const line = src.split(/\r?\n/).find((l) => l.includes('LAN certs not provisioned'));
+  assert.ok(line, 'no no-mkcert line');
+  assert.match(line, /serving plain HTTP, by default on this computer only\./);
+});
