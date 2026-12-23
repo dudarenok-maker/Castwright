@@ -68,6 +68,35 @@ describe('LanCertStatus', () => {
     expect(screen.queryByTestId('lan-cert-container-off')).not.toBeInTheDocument();
   });
 
+  const notSecureText = () =>
+    screen.getByText(/The phone must trust/).textContent?.replace(/\s+/g, ' ');
+
+  it.each([
+    ['the bound port', { active: true, boundPort: 9443 }, '9443'],
+    ['8443 before HTTPS is active', { active: false, boundPort: 8080 }, '8443'],
+  ])(
+    'in a container, "Not secure" help gives the certificate download address (%s)',
+    async (_name, over, port) => {
+      vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+      vi.mocked(api.getLanCertStatus).mockResolvedValue(status(over));
+      render(<LanCertStatus variant="admin" />);
+      await waitFor(() =>
+        expect(notSecureText()).toContain(`https://<server>:${port}/cert/root.crt`),
+      );
+      expect(notSecureText()).not.toContain('npm run');
+    },
+  );
+
+  it('outside a container, "Not secure" help keeps the npm command', async () => {
+    vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ active: true }));
+    render(<LanCertStatus variant="admin" />);
+    await screen.findByRole('button');
+    await waitFor(() => expect(api.getAppInfo).toHaveBeenCalled());
+    expect(notSecureText()).toBe(
+      "The phone must trust this computer's local certificate once. Run npm run install:cert-mobile for a QR + per-OS steps (served at /cert/root.crt). The companion app trusts it automatically.",
+    );
+  });
+
   it('shows a "restart to apply" note when healthy but not active', async () => {
     vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ health: 'healthy', active: false }));
     render(<LanCertStatus variant="wizard" />);

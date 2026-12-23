@@ -17,7 +17,48 @@ const generate = () =>
   fireEvent.click(screen.getByRole('button', { name: /generate pairing code/i }));
 
 describe('PairDeviceModal (QR redesign)', () => {
-  beforeEach(() => vi.restoreAllMocks());
+  const appInfo = (container: boolean) =>
+    ({ container }) as Awaited<ReturnType<typeof api.getAppInfo>>;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(api, 'getAppInfo').mockResolvedValue(appInfo(false));
+  });
+
+  const open409 = async (reason: string) => {
+    vi.spyOn(api, 'createPairSession').mockRejectedValue(new ApiError(reason, 409, true));
+    render(<PairDeviceModal open onClose={() => {}} />);
+    generate();
+    return screen.findByTestId('pair-device-unavailable');
+  };
+
+  it.each([
+    ['not-lan-https', 'Restart the Castwright container, then reopen this.'],
+    ['no-ca', 'Restart the Castwright container, then reopen this.'],
+    [
+      'no-lan-url',
+      'Connect the computer running Castwright to your network, restart the Castwright container, then reopen this.',
+    ],
+  ])('in a container, a %s 409 names the fix and no npm command', async (reason, fix) => {
+    vi.spyOn(api, 'getAppInfo').mockResolvedValue(appInfo(true));
+    const panel = await open409(reason);
+    await waitFor(() => expect(panel).toHaveTextContent(fix));
+    expect(panel).not.toHaveTextContent('npm run');
+    expect(panel).not.toHaveTextContent('LAN_AUTH_TOKEN');
+    if (reason !== 'no-lan-url') expect(panel).not.toHaveTextContent('Connect the computer');
+  });
+
+  it('outside a container, the 409 panel keeps the npm steps', async () => {
+    const panel = await open409('no-lan-url');
+    await waitFor(() =>
+      expect(panel.textContent?.replace(/\s+/g, ' ')).toBe(
+        "Pairing needs the server running in LAN HTTPS mode with a local certificate and an access token — that's what lets the app trust and authenticate to your server over Wi‑Fi." +
+          'Run npm run install:cert-mobile once to create the local certificate.' +
+          'Set LAN_AUTH_TOKEN in server/.env.' +
+          'Start the server with npm run start:lan, then reopen this.',
+      ),
+    );
+  });
 
   it('opens on the naming step, not straight into a session fetch', () => {
     const spy = vi.spyOn(api, 'createPairSession').mockResolvedValue(SESSION);

@@ -159,11 +159,23 @@ export function LanCertStatus({
       <details className="mt-4 text-xs text-ink/60">
         <summary className="cursor-pointer text-ink/70">Phone shows "Not secure"?</summary>
         <p className="mt-2 leading-relaxed">
-          The phone must trust this computer's local certificate once. Run{' '}
-          <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code> for a QR
-          + per-OS steps (served at{' '}
-          <code className="px-1 py-0.5 rounded bg-ink/5">/cert/root.crt</code>). The companion app
-          trusts it automatically.
+          The phone must trust this computer's local certificate once.{' '}
+          {info?.container ? (
+            <>
+              On the phone, download it from{' '}
+              <code className="px-1 py-0.5 rounded bg-ink/5 break-all">
+                https://&lt;server&gt;:{status?.active ? status.boundPort : 8443}/cert/root.crt
+              </code>{' '}
+              and install it there. Replace &lt;server&gt; with this computer's network address.
+            </>
+          ) : (
+            <>
+              Run <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code>{' '}
+              for a QR + per-OS steps (served at{' '}
+              <code className="px-1 py-0.5 rounded bg-ink/5">/cert/root.crt</code>).
+            </>
+          )}{' '}
+          The companion app trusts it automatically.
         </p>
       </details>
     </div>
