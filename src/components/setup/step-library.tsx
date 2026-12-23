@@ -62,8 +62,9 @@ export function StepLibrary({ readiness: _readiness, onLibrarySaved }: Props) {
       <h2 className="text-lg font-semibold text-ink">Library</h2>
 
       <p className="text-sm text-ink/60">
-        This is where Castwright keeps your audiobooks on disk. New installs use a
-        folder in your home directory so it's easy to find and survives app updates.
+        This is where Castwright keeps your audiobooks on disk.
+        {account.workspaceSource !== 'container' &&
+          " New installs use a folder in your home directory so it's easy to find and survives app updates."}
       </p>
 
       {/* Read-only resolved path (NOT the input's value). */}

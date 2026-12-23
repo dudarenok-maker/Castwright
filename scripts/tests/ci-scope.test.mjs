@@ -86,6 +86,14 @@ test('computeScopes routes a docker-compose.yml diff to test:hooks', () => {
   assert.equal(scopes.step_test_hooks, true);
 });
 
+// install-docs-address.test.mjs reads both install guides as text (#433).
+for (const doc of ['INSTALL.md', 'docs/wiki/Installing-Castwright.md']) {
+  test(`computeScopes routes a ${doc} diff to test:hooks`, () => {
+    const scopes = computeScopes([doc], { eventName: 'pull_request' });
+    assert.equal(scopes.step_test_hooks, true);
+  });
+}
+
 // A root lockfile touches ZERO steps via stepTouchedByDiff — computeShared is
 // a separate global override. Without `shared`, a dependency bump runs nothing.
 test('computeScopes sets shared for a root lockfile diff', () => {

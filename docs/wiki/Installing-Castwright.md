@@ -122,7 +122,7 @@ npm run start:prod
   <img alt="The Setup Wizard's Voice step — the shared voice-engine runtime plus the per-book engine recommendation" src="images/installing-castwright/02-install-windows.png">
 </picture>
 
-Browser opens `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod` in the same folder.
 
@@ -160,7 +160,7 @@ npm run start:prod
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
 
-Browser opens `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
 
@@ -196,7 +196,7 @@ cp server/.env.example server/.env
 npm run start:prod
 ```
 
-Browser: `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
 

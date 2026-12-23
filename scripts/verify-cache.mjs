@@ -275,6 +275,10 @@ export const STEPS = [
         'docker-compose*.yml',
         'docker/**',
         'server/tts-sidecar/python-tag.txt',
+        /* install-docs-address.test.mjs (#433) reads both install guides as TEXT
+           at RUNTIME. */
+        'INSTALL.md',
+        'docs/wiki/Installing-Castwright.md',
       ],
       /* preflight-ffmpeg.cjs is an input because ffmpeg-version.test.mjs
          requires it — a diff that breaks the parser must run its own test.

@@ -4,7 +4,7 @@ This guide walks a deployer through bringing the app up on a clean Windows, macO
 
 Running a Linux server with Docker? Skip the zip and see [Docker (Linux)](#docker-linux).
 
-After install you'll have a single command (`npm run start:prod`) that brings up the Node server (port 8080), the Python voice engine (port 9000), and the built frontend — all served from `http://localhost:8080`.
+After install you'll have a single command (`npm run start:prod`) that brings up the Node server (port 8080), the Python voice engine (port 9000), and the built frontend — all served from `http://localhost:8080`, or from `https://localhost:8443` if you have `mkcert` installed.
 
 ---
 
@@ -85,7 +85,7 @@ npm run start:prod
 
 On first start the server downloads about 36 MB of Chinese and Japanese cover fonts; after a build, `npm --prefix server run fonts:cover` does it ahead of time.
 
-Browser opens `http://localhost:8080`.
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod` in the same folder.
 
@@ -125,7 +125,7 @@ On first start the server downloads about 36 MB of Chinese and Japanese cover fo
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
 
-Browser opens `http://localhost:8080`.
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
 
@@ -163,7 +163,7 @@ npm run start:prod
 
 On first start the server downloads about 36 MB of Chinese and Japanese cover fonts; after a build, `npm --prefix server run fonts:cover` does it ahead of time.
 
-Browser: `http://localhost:8080`.
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
 

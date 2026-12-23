@@ -86,6 +86,7 @@ describe('StepLibrary', () => {
       <StepLibrary readiness={READINESS} /></Provider>);
     expect(await screen.findByText('/workspace')).toBeInTheDocument();
     expect(screen.getByText(CONTAINER_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByText(/home directory/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/change library folder/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/nothing to move|does not move existing files/i)).not.toBeInTheDocument();
@@ -97,6 +98,7 @@ describe('StepLibrary', () => {
       <StepLibrary readiness={READINESS} /></Provider>);
     expect(await screen.findByLabelText(/library folder/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /save/i })).toBeInTheDocument();
+    expect(screen.getByText(/folder in your home directory/i)).toBeInTheDocument();
     expect(screen.queryByText(CONTAINER_SENTENCE)).not.toBeInTheDocument();
   });
 });
