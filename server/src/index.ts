@@ -354,19 +354,19 @@ async function main(): Promise<void> {
     })
     .catch((err) => console.warn('[clone-copy-autolink] migration skipped:', err));
 
-  /* Plan 81 mobile + tablet support — when LAN_HTTPS=1 is set, flip the
-     listener from HTTP on :8080 to HTTPS on :8443 using mkcert-generated
-     certs from .run/certs/. iOS Safari / Android Chrome won't show the
-     "Not Secure" warning AND clipboard / file-picker / mic / camera /
+  /* Plan 81 mobile + tablet support — when LAN_HTTPS=1 is set, or unset in
+     production, flip the listener from HTTP on :8080 to HTTPS on :8443 using
+     mkcert-generated certs from .run/certs/. iOS Safari / Android Chrome won't
+     show the "Not Secure" warning AND clipboard / file-picker / mic / camera /
      service-worker APIs become available on mobile.
 
-     When LAN_HTTPS is unset, behaviour is plain HTTP on :8080, every existing
-     workflow unchanged — EXCEPT the bind host: since srv-19 the default HTTP
-     listener binds loopback (127.0.0.1) only, so the unauthenticated API +
-     /workspace static mount aren't reachable from other LAN machines. Set
-     BIND_HOST=0.0.0.0 (or HOST=…) to restore all-interface HTTP. The HTTPS path
-     (LAN_HTTPS=1, or unset in production) keeps binding all interfaces — it's
-     the deliberately-reachable mobile flow. */
+     When LAN_HTTPS is unset in dev or test, behaviour is plain HTTP on :8080,
+     every existing workflow unchanged — EXCEPT the bind host: since srv-19 the
+     default HTTP listener binds loopback (127.0.0.1) only, so the
+     unauthenticated API + /workspace static mount aren't reachable from other
+     LAN machines. Set BIND_HOST=0.0.0.0 (or HOST=…) to restore all-interface
+     HTTP. The HTTPS path (LAN_HTTPS=1, or unset in production) keeps binding all
+     interfaces — it's the deliberately-reachable mobile flow. */
   /* "Requested" vs "effective" LAN HTTPS. isLanHttpsEnabled() is the REQUESTED
      flag (default-on in production since the LAN-default change), but we can only
      actually bind HTTPS when the mkcert certs exist. A cert-less production box —
