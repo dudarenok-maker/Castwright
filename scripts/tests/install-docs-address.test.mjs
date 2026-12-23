@@ -37,3 +37,10 @@ test('INSTALL.md: a missing LAN cert is described as a fallback, not a failed st
   assert.doesNotMatch(line, /won't start/);
   assert.match(line, /still starts.*plain HTTP.*this computer only/);
 });
+
+test('INSTALL.md: the LAN_HTTPS setting gives loopback as the default fallback only', () => {
+  const text = readFileSync(join(ROOT, 'INSTALL.md'), 'utf8').replace(/\s+/g, ' ');
+  const sentence = text.split('. ').find((s) => s.includes('Without a cert the server still starts'));
+  assert.ok(sentence, 'no cert-less fallback sentence');
+  assert.match(sentence, /by default.*loopback/);
+});

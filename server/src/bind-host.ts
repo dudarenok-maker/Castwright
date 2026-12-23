@@ -3,7 +3,7 @@
    Default dev mode (plain HTTP) binds loopback only (`127.0.0.1`) so the
    unauthenticated API + the `/workspace` static mount (all manuscripts /
    audio / state.json / cast.json) are NOT reachable by other machines on a
-   shared/untrusted LAN. The opt-in LAN HTTPS mobile flow is *meant* to be
+   shared/untrusted LAN. The LAN HTTPS mobile flow is *meant* to be
    reachable, so it keeps binding all interfaces (`0.0.0.0`). Power users can
    restore all-interface plain HTTP with `BIND_HOST=0.0.0.0` (or `HOST=…`).
 

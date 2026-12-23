@@ -383,8 +383,9 @@ steps above). All knobs have safe defaults — set only what you need.
   `npm run start:lan` sets it explicitly. It needs the LAN cert: with `mkcert`
   on your PATH, `start:prod` provisions it on first start
   (`npm run install:cert-mobile` prints the manual steps). Without a cert the
-  server still starts — it falls back to plain HTTP on loopback `:8080` with a
-  warning, and phones/tablets can't reach it until a cert exists.
+  server still starts — it falls back to plain HTTP on `:8080`, by default on
+  loopback only, with a warning, so by default phones/tablets can't reach it
+  until a cert exists.
 - `LAN_AUTH_TOKEN` — the shared pairing secret for the companion (and the LAN
   access guard on `/api` + `/workspace`). Required for the companion app.
 

@@ -365,15 +365,16 @@ async function main(): Promise<void> {
      listener binds loopback (127.0.0.1) only, so the unauthenticated API +
      /workspace static mount aren't reachable from other LAN machines. Set
      BIND_HOST=0.0.0.0 (or HOST=…) to restore all-interface HTTP. The HTTPS path
-     is opt-in only via npm run start:lan (LAN_HTTPS=1) and keeps binding all
-     interfaces — it's the deliberately-reachable mobile flow. */
+     (LAN_HTTPS=1, or unset in production) keeps binding all interfaces — it's
+     the deliberately-reachable mobile flow. */
   /* "Requested" vs "effective" LAN HTTPS. isLanHttpsEnabled() is the REQUESTED
      flag (default-on in production since the LAN-default change), but we can only
      actually bind HTTPS when the mkcert certs exist. A cert-less production box —
      a fresh install before mkcert provisioning, or a native installer without
-     certs — must still BOOT: it degrades to loopback HTTP with a loud warning
-     rather than exiting (the pre-2026-07 behaviour was process.exit(1), which
-     bricked any box where LAN was on but certs were missing). */
+     certs — must still BOOT: it degrades to plain HTTP (loopback by default) with
+     a loud warning rather than exiting (the pre-2026-07 behaviour was
+     process.exit(1), which bricked any box where LAN was on but certs were
+     missing). */
   const { certFile: LAN_CERT_FILE, keyFile: LAN_KEY_FILE } = resolveLanCertPaths(repoRoot);
   const lanRequested = isLanHttpsEnabled();
   const certsPresent = existsSync(LAN_CERT_FILE) && existsSync(LAN_KEY_FILE);
