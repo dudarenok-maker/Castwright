@@ -98,6 +98,10 @@ describe('LanCertStatus', () => {
       await waitFor(() =>
         expect(notSecureText()).toContain(`https://<server>:${port}/cert/root.crt`),
       );
+      // Over a tunnel the browser's computer is not the one the phone must reach.
+      expect(notSecureText()).toContain(
+        'Replace <server> with the network address of the computer running Castwright.',
+      );
       expect(notSecureText()).not.toContain('npm run');
     },
   );

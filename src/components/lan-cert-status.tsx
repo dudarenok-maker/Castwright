@@ -166,7 +166,7 @@ export function LanCertStatus({
               <code className="px-1 py-0.5 rounded bg-ink/5 break-all">
                 https://&lt;server&gt;:{status?.active ? status.boundPort : 8443}/cert/root.crt
               </code>{' '}
-              and install it there. Replace &lt;server&gt; with this computer's network address.
+              and install it there. Replace &lt;server&gt; with the network address of the computer running Castwright.
             </>
           ) : (
             <>
