@@ -59,11 +59,18 @@ function harness(profile: 'nvidia' | 'cpu') {
   const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
   mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
   installCandidatePlanner(rel);
-  writeFileSync(
-    join(rel, 'server', 'tts-sidecar', 'requirements', 'nvidia-cuda.txt'),
-    'torch==2.1.0\ntorchaudio==2.1.0\n',
-  );
+  writeTorchPins(rel);
   return { calls, steps, deps, rel };
+}
+
+/** nvidia everywhere and cpu on linux pre-install torch from an index, reading
+ *  the pins from the candidate overlay, so the release dir must hold both. */
+function writeTorchPins(rel: string): void {
+  const dir = join(rel, 'server', 'tts-sidecar', 'requirements');
+  mkdirSync(dir, { recursive: true });
+  for (const f of ['nvidia-cuda.txt', 'cpu.txt']) {
+    writeFileSync(join(dir, f), 'torch==2.1.0\ntorchaudio==2.1.0\n');
+  }
 }
 
 const releases: string[] = [];
@@ -76,6 +83,7 @@ function fakeRelease(): string {
   const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
   releases.push(rel);
   installCandidatePlanner(rel);
+  writeTorchPins(rel);
   return rel;
 }
 

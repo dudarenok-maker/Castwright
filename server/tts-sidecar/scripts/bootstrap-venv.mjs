@@ -122,6 +122,26 @@ function readTorchSpecs(profile) {
     .filter((l) => /^(torch|torchaudio)==/.test(l));
 }
 
+/** The pip call for an `install-index` torch plan: the plan's own specs, else the
+ *  overlay's pins. Null when neither names one (nothing to pre-install). */
+function indexPreinstallArgs(torch, profile) {
+  const specs = torch.specs ?? readTorchSpecs(profile);
+  return specs.length > 0 ? ['install', ...specs, '--index-url', torch.url] : null;
+}
+
+/** Turn a failed ROCm attempt into a working CPU install. The ROCm torch goes
+ *  first: `2.11.0+rocm7.2` satisfies `torch==2.11.0`, so it would otherwise stay
+ *  (16 GB) under a `cpu` stamp. */
+function installCpuFallback(runPip, platform) {
+  if (!runPip(['uninstall', '-y', 'torch', 'torchaudio', 'triton-rocm'])) return false;
+  const torch = planTorchPreinstall('cpu', platform);
+  if (torch.action === 'install-index') {
+    const args = indexPreinstallArgs(torch, 'cpu');
+    if (args && !runPip(args)) return false;
+  }
+  return runPip(['install', '-r', overlayPath('cpu')]);
+}
+
 /** Record an accelerator fallback (amd→cpu) next to the venv stamp so the runtime
     / UI can explain "AMD GPU detected but acceleration unavailable — on CPU".
     Best-effort; a write failure never blocks the (already-degraded) install. */
@@ -177,10 +197,15 @@ export function installForProfile(
 
   if (profile === 'amd') {
     const torch = planTorchPreinstall('amd', platform);
+    let ok = true;
     if (torch.action === 'install') {
       log(`pre-installing ${torch.wheels.length} ROCm torch wheel(s) for the amd profile`);
+      ok = runPip(['install', '--no-cache-dir', ...torch.wheels]);
+    } else if (torch.action === 'install-index') {
+      log(`pre-installing torch from the amd index (${torch.url})`);
+      const args = indexPreinstallArgs(torch, 'amd');
+      if (args) ok = runPip(args);
     }
-    let ok = torch.action !== 'install' || runPip(['install', '--no-cache-dir', ...torch.wheels]);
     if (ok) {
       log('installing requirements (amd-rocm overlay; this can take several minutes)');
       ok = runPip(['install', '-r', overlayPath('amd')]);
@@ -201,23 +226,24 @@ export function installForProfile(
     log('AMD ROCm install FAILED — falling back to a CPU install so the app still works.');
     log('  GPU acceleration is unavailable; update your AMD driver / confirm ROCm support to retry.');
     if (venvDir) writeFallbackMarker(venvDir, 'amd', 'cpu', 'rocm-install-failed');
-    if (!runPip(['install', '-r', overlayPath('cpu')])) {
+    if (!installCpuFallback(runPip, platform)) {
       throw new Error('CPU fallback install also failed (check network + the sidecar venv)');
     }
     return 'cpu';
   }
 
   // Some profiles need torch pre-installed from a dedicated index BEFORE the
-  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows).
+  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows;
+  // cpu on linux: the cpu index, because PyPI's default there is the CUDA build).
   // Isolated `--index-url` for torch/torchaudio only — the overlay's pinned
-  // `torch==X` is then already satisfied by the +cu128 build. A failure here is
-  // fatal: better to fail loudly than ship a GPU box quietly synthesising on CPU.
+  // `torch==X` is then already satisfied by the index build. A failure here is
+  // fatal: better to fail loudly than install the wrong build from PyPI.
   const torch = planTorchPreinstall(profile, platform);
   if (torch.action === 'install-index') {
-    const specs = readTorchSpecs(profile);
-    if (specs.length > 0) {
+    const args = indexPreinstallArgs(torch, profile);
+    if (args) {
       log(`pre-installing torch from the ${profile} index (${torch.url})`);
-      if (!runPip(['install', ...specs, '--index-url', torch.url])) {
+      if (!runPip(args)) {
         throw new Error(`torch index pre-install failed for the ${profile} overlay (${torch.url})`);
       }
     }

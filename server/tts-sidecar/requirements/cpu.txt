@@ -15,7 +15,8 @@
 # (install-coqui.mjs also installs torchcodec, which coqui-tts presence-checks at
 # import on torch>=2.9 — see nvidia-cuda.txt's note + #1586. Not pinned here: it's
 # installed by the opt-in installer, never the manifest.)
-# No index here: install-torch.mjs (cpu profile) installs from whl/cpu.
+# No index here: on Linux the installer pre-installs these two from whl/cpu (PyPI's
+# default there is the CUDA build); Windows and macOS take them from PyPI.
 torch==2.11.0
 torchaudio==2.11.0
 
