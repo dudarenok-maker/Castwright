@@ -1,12 +1,13 @@
 /* ops-28 — shared cert detect+repair UI. Consumed by the first-run wizard
    step (step-lan-cert.tsx) and Admin's LanAccessCard. Detection is
    presence+expiry (health); IP-coverage is an informational hint only. */
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { LanCertStatus as CertStatus } from '../lib/api';
 import { useAppInfo } from '../lib/use-app-info';
 import { WikiLink } from './wiki-link';
 import { ADMIN_WIKI } from '../lib/wiki-links';
+import { CONTAINER_LAN_OFF_PARTS } from '../../server/src/container-lan-hint';
 
 const HEALTH_COPY: Record<CertStatus['health'], string> = {
   healthy: 'LAN certificate is set up.',
@@ -74,12 +75,15 @@ export function LanCertStatus({
   if (info?.container && status && !status.requested) {
     return (
       <p className="text-sm text-ink/70" data-testid="lan-cert-container-off">
-        Phone and tablet pairing is off in this container. To turn it on (Linux only), add{' '}
-        <code className="px-1 py-0.5 rounded bg-ink/5">docker-compose.lan.yml</code>: run{' '}
-        <code className="px-1 py-0.5 rounded bg-ink/5">
-          docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d
-        </code>
-        , keeping any other -f files you already use.
+        {CONTAINER_LAN_OFF_PARTS.map((part, i) =>
+          i % 2 ? (
+            <code key={part} className="px-1 py-0.5 rounded bg-ink/5">
+              {part}
+            </code>
+          ) : (
+            <Fragment key={part}>{part}</Fragment>
+          ),
+        )}
       </p>
     );
   }

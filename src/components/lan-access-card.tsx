@@ -8,6 +8,7 @@ import { PrimaryButton } from './primitives';
 import { WikiLink } from './wiki-link';
 import { ADMIN_WIKI } from '../lib/wiki-links';
 import { LanCertStatus } from './lan-cert-status';
+import { useAppInfo } from '../lib/use-app-info';
 
 const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString() : '—');
 
@@ -68,6 +69,12 @@ export function LanAccessCard() {
   // would invite composing an https:// URL from it without checking `active`.
   const [boundPort, setBoundPort] = useState(DEFAULT_BOUND_PORT);
 
+  const { info } = useAppInfo();
+  const [lanRequested, setLanRequested] = useState(true);
+  // A container with LAN off publishes no HTTPS port, so neither authorize
+  // button can work; <LanCertStatus> below says how to turn LAN on.
+  const containerLanOff = Boolean(info?.container) && !lanRequested;
+
   // Fed by <LanCertStatus> below via its existing onStatus callback rather
   // than a second, independent GET /api/lan/cert/status from this card: that
   // duplicate fetch could never resolve on the one branch (401/manageHint) it
@@ -76,6 +83,7 @@ export function LanAccessCard() {
   const onCertStatus = useCallback((s: CertStatus) => {
     setHttpsActive(s.active);
     setBoundPort(s.boundPort);
+    setLanRequested(s.requested);
   }, []);
 
   // Revoke is loopback-only with no castwright.local fallback (#2269) —
@@ -169,15 +177,17 @@ export function LanAccessCard() {
         </p>
       ) : (
         <>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <input
-              value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Device name"
-              className="px-4 py-2.5 rounded-full border border-ink/15 bg-white text-sm text-ink min-h-[44px] fine-pointer:min-h-0"
-            />
-            <PrimaryButton variant="dark" onClick={authorize} icon={false}>Authorize a device</PrimaryButton>
-          </div>
+          {!containerLanOff && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <input
+                value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Device name"
+                className="px-4 py-2.5 rounded-full border border-ink/15 bg-white text-sm text-ink min-h-[44px] fine-pointer:min-h-0"
+              />
+              <PrimaryButton variant="dark" onClick={authorize} icon={false}>Authorize a device</PrimaryButton>
+            </div>
+          )}
           {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
-          {isLoopbackHost() && (
+          {!containerLanOff && isLoopbackHost() && (
             <div className="mt-3">
               <PrimaryButton variant="dark" onClick={authorizeThisBrowser} icon={false}>
                 Authorize this browser
