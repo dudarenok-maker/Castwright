@@ -29,7 +29,7 @@ function instructions() {
 /** Every entry under any `ports:` key, in flow (`[...]`) or block (`- x`) form. */
 function publishedPorts(path) {
   const code = codeLines(path);
-  const unquote = (s) => s.trim().replace(/^(['"])(.*)\1$/, '$2');
+  const unquote = (s) => s.trim().replace(/^([\u0027\u0022])(.*)\1$/, '$2');
   const ports = [];
   code.forEach((line, i) => {
     const key = /^(\s*)ports\s*:(.*)$/.exec(line);
