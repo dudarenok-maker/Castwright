@@ -32,7 +32,7 @@ import {
   installShutdownSignals,
   listenWithAutoRebind,
 } from './crash-logging.js';
-import { selectBindHost } from './bind-host.js';
+import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
@@ -378,10 +378,11 @@ async function main(): Promise<void> {
   const lanRequested = isLanHttpsEnabled();
   const certsPresent = existsSync(LAN_CERT_FILE) && existsSync(LAN_KEY_FILE);
   const lanHttps = lanRequested && certsPresent;
+  const bindHost = selectBindHost(lanHttps);
   if (lanRequested && !certsPresent) {
     console.warn(
       `[server] LAN HTTPS is enabled but mkcert certs are missing — serving plain HTTP ` +
-        `on loopback :${PORT} instead. Phones/tablets can't reach this until certs exist.\n` +
+        `${describeCertlessHttpBind(bindHost, PORT)}\n` +
         `[server] Expected: ${LAN_CERT_FILE}\n[server]           ${LAN_KEY_FILE}\n` +
         `[server] Run 'npm run install:cert-mobile' (or reinstall) to enable LAN HTTPS.`,
     );
@@ -395,7 +396,6 @@ async function main(): Promise<void> {
   // the per-release server/.env — a versioned upgrade must keep the same token so
   // paired devices stay paired.
   ensureLanAuthToken(resolve(resolveRunDir(repoRoot), 'lan-auth.token'));
-  const bindHost = selectBindHost(lanHttps);
 
   const listenerCallback = (listenPort: number) => {
     const protocol: 'http' | 'https' = lanHttps ? 'https' : 'http';

@@ -15,3 +15,13 @@ export function selectBindHost(
   if (lanHttps) return '0.0.0.0'; // LAN HTTPS flow unchanged — meant to be reachable
   return env.BIND_HOST ?? env.HOST ?? '127.0.0.1'; // default dev mode: loopback only
 }
+
+/* The tail of the cert-less boot warning (#433): names the host really bound,
+   and only claims phones can't reach a loopback bind. */
+export function describeCertlessHttpBind(host: string, port: number): string {
+  if (host === 'localhost' || host === '::1' || host.startsWith('127.')) {
+    return `on loopback :${port} instead. Phones/tablets can't reach this until certs exist.`;
+  }
+  if (host === '') return `on all interfaces :${port} instead.`; // Node treats '' as unset
+  return `on ${host.includes(':') ? `[${host}]` : host}:${port} instead.`;
+}
