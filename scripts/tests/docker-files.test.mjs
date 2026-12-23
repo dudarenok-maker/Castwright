@@ -74,6 +74,14 @@ test('the Dockerfile ENV sets neither BIND_HOST nor LAN_HTTPS', () => {
   }
 });
 
+test('the image keeps every mkcert run away from the system trust store', () => {
+  // The app's own certificate button runs mkcert too, as a user with no sudo.
+  assert.ok(
+    instructions().some((l) => /^ENV\s.*\bTRUST_STORES=nss\b/i.test(l)),
+    'the Dockerfile ENV does not set TRUST_STORES=nss',
+  );
+});
+
 test('.dockerignore keeps keys, cloned voices and local state out of the image', () => {
   const ignored = new Set(lines('.dockerignore').map((l) => l.trim()));
   for (const entry of [

@@ -51,8 +51,12 @@ RUN rm -rf server/tts-sidecar/voices server/tts-sidecar/.run server/handoff serv
 # HOME=/data puts user settings, the Hugging Face cache, XTTS weights and the
 # mkcert CA on the volume. LAN_HTTPS and BIND_HOST are deliberately NOT set: a
 # bare `docker run -p 8080:8080` must not expose an unauthenticated API.
+# TRUST_STORES=nss keeps mkcert (entrypoint and in-app button) away from the
+# system trust store, which needs root. The CA lives in /data, so paired devices
+# stay paired across containers.
 ENV NODE_ENV=production HOME=/data APP_RUN_DIR=/data/run APP_LOG_DIR=/data/logs \
-    WORKSPACE_DIR=/workspace PYTHONDONTWRITEBYTECODE=1 CASTWRIGHT_CONTAINER=1
+    WORKSPACE_DIR=/workspace PYTHONDONTWRITEBYTECODE=1 CASTWRIGHT_CONTAINER=1 \
+    TRUST_STORES=nss
 VOLUME ["/data", "/workspace"]
 EXPOSE 8080 8443
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD \

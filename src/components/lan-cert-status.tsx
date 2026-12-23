@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { LanCertStatus as CertStatus } from '../lib/api';
+import { useAppInfo } from '../lib/use-app-info';
 import { WikiLink } from './wiki-link';
 import { ADMIN_WIKI } from '../lib/wiki-links';
 
@@ -29,6 +30,7 @@ export function LanCertStatus({
       regenerate re-fetch — instead of a stale mount-time copy. */
   onStatus?: (s: CertStatus) => void;
 }) {
+  const { info } = useAppInfo();
   const [status, setStatus] = useState<CertStatus | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [regen, setRegen] = useState<
@@ -64,6 +66,21 @@ export function LanCertStatus({
       <div className="text-sm text-ink/60" data-testid="lan-cert-loading">
         Checking LAN certificate…
       </div>
+    );
+  }
+
+  // A container publishes no HTTPS port unless the LAN compose file is used, so
+  // no certificate or restart can turn pairing on from in here.
+  if (info?.container && status && !status.requested) {
+    return (
+      <p className="text-sm text-ink/70" data-testid="lan-cert-container-off">
+        Phone and tablet pairing is off in this container. To turn it on (Linux only), add{' '}
+        <code className="px-1 py-0.5 rounded bg-ink/5">docker-compose.lan.yml</code>: run{' '}
+        <code className="px-1 py-0.5 rounded bg-ink/5">
+          docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d
+        </code>
+        , keeping any other -f files you already use.
+      </p>
     );
   }
 
@@ -122,19 +139,25 @@ export function LanCertStatus({
         >
           {buttonLabel}
         </button>
-        <WikiLink page={ADMIN_WIKI.lanTroubleshooting} label="Troubleshooting" className="text-xs" />
+        <WikiLink
+          page={ADMIN_WIKI.lanTroubleshooting}
+          label="Troubleshooting"
+          className="text-xs"
+        />
       </div>
 
       {regen.k === 'error' && (
-        <p className="mt-2 text-rose-700" data-testid="lan-cert-error">{regen.message}</p>
+        <p className="mt-2 text-rose-700" data-testid="lan-cert-error">
+          {regen.message}
+        </p>
       )}
 
       <details className="mt-4 text-xs text-ink/60">
         <summary className="cursor-pointer text-ink/70">Phone shows "Not secure"?</summary>
         <p className="mt-2 leading-relaxed">
           The phone must trust this computer's local certificate once. Run{' '}
-          <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code> for a
-          QR + per-OS steps (served at{' '}
+          <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code> for a QR
+          + per-OS steps (served at{' '}
           <code className="px-1 py-0.5 rounded bg-ink/5">/cert/root.crt</code>). The companion app
           trusts it automatically.
         </p>

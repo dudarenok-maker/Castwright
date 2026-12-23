@@ -62,6 +62,9 @@ start --network host -e LAN_HTTPS=1 "$image"
 wait_healthy
 code="$(docker exec "$name" curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/library)"
 [ "$code" = 200 ] || fail "loopback got $code"
+# The app's certificate button runs mkcert as PUID, apart from the entrypoint.
+docker exec "$name" curl -skf -m 120 -X POST https://127.0.0.1:8443/api/lan/cert/regenerate | grep -q '"hosts"' \
+  || fail "the certificate cannot be regenerated from the app"
 ip="$(docker exec "$name" hostname -I | awk '{print $1}')"
 code="$(docker exec "$name" curl -sk -o /dev/null -w '%{http_code}' "https://$ip:8443/api/library")"
 [ "$code" = 401 ] || fail "LAN address without a token got $code"

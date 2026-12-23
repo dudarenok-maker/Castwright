@@ -24,9 +24,7 @@ fi
   || echo "WARNING: the library folder is not writable by PUID:PGID $uid:$gid. Castwright cannot save books there." >&2
 
 if [ "${LAN_HTTPS:-}" = 1 ]; then
-  # `nss` keeps mkcert away from the system trust store, which needs root. The
-  # CA lives in /data, so paired devices stay paired across containers.
-  TRUST_STORES=nss "${run[@]}" node /app/scripts/setup-lan-certs.mjs --best-effort
+  "${run[@]}" node /app/scripts/setup-lan-certs.mjs --best-effort
 fi
 cd /app/server
 exec "${run[@]}" "$@"

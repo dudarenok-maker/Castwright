@@ -5,17 +5,68 @@ import { api } from '../lib/api';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, api: { ...actual.api, getLanCertStatus: vi.fn(), regenerateLanCert: vi.fn() } };
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getLanCertStatus: vi.fn(),
+      regenerateLanCert: vi.fn(),
+      getAppInfo: vi.fn(),
+    },
+  };
 });
 
 const status = (over: Partial<import('../lib/api').LanCertStatus> = {}) => ({
-  requested: true, active: false, boundPort: 8443, health: 'healthy' as const,
-  certHosts: ['127.0.0.1', '192.168.1.42'], currentLanIps: ['192.168.1.42'],
-  uncoveredIps: [], expiresAt: '2099-01-01T00:00:00.000Z', ...over,
+  requested: true,
+  active: false,
+  boundPort: 8443,
+  health: 'healthy' as const,
+  certHosts: ['127.0.0.1', '192.168.1.42'],
+  currentLanIps: ['192.168.1.42'],
+  uncoveredIps: [],
+  expiresAt: '2099-01-01T00:00:00.000Z',
+  ...over,
 });
 
 describe('LanCertStatus', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const appInfo = (container: boolean) =>
+    ({ container }) as Awaited<ReturnType<typeof api.getAppInfo>>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(false));
+  });
+
+  it.each(['missing', 'healthy'] as const)(
+    'in a container with LAN off, points to the LAN compose file instead of a button (%s cert)',
+    async (health) => {
+      vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+      vi.mocked(api.getLanCertStatus).mockResolvedValue(
+        status({ requested: false, health, uncoveredIps: ['10.0.0.9'] }),
+      );
+      render(<LanCertStatus variant="wizard" />);
+      expect(await screen.findByTestId('lan-cert-container-off')).toHaveTextContent(
+        'docker-compose.lan.yml',
+      );
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('lan-cert-restart-note')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('lan-cert-coverage-hint')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['in a container with LAN on', true, true],
+    ['outside a container with LAN off', false, false],
+  ])('keeps the button %s', async (_name, container, requested) => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(container));
+    vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ requested, health: 'missing' }));
+    render(<LanCertStatus variant="admin" />);
+    expect(
+      await screen.findByRole('button', { name: 'Set up LAN certificate' }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(api.getAppInfo).toHaveBeenCalled());
+    expect(screen.queryByTestId('lan-cert-container-off')).not.toBeInTheDocument();
+  });
 
   it('shows a "restart to apply" note when healthy but not active', async () => {
     vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ health: 'healthy', active: false }));
@@ -33,7 +84,9 @@ describe('LanCertStatus', () => {
 
   it('regenerate calls the API then re-fetches status', async () => {
     vi.mocked(api.getLanCertStatus)
-      .mockResolvedValueOnce(status({ health: 'missing', active: false, certHosts: [], expiresAt: null }))
+      .mockResolvedValueOnce(
+        status({ health: 'missing', active: false, certHosts: [], expiresAt: null }),
+      )
       .mockResolvedValueOnce(status({ health: 'healthy', active: false }));
     vi.mocked(api.regenerateLanCert).mockResolvedValue({ hosts: ['192.168.1.42'] });
     render(<LanCertStatus variant="wizard" />);
@@ -54,12 +107,15 @@ describe('LanCertStatus', () => {
   });
 
   it('shows the wiki troubleshooting link on regenerate error', async () => {
-    vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ health: 'missing', certHosts: [], expiresAt: null }));
+    vi.mocked(api.getLanCertStatus).mockResolvedValue(
+      status({ health: 'missing', certHosts: [], expiresAt: null }),
+    );
     vi.mocked(api.regenerateLanCert).mockRejectedValue(new Error('mkcert not found'));
     render(<LanCertStatus variant="wizard" />);
     fireEvent.click(await screen.findByRole('button', { name: /set up|regenerate/i }));
     expect(await screen.findByRole('link', { name: /troubleshoot/i })).toHaveAttribute(
-      'href', expect.stringContaining('LAN-HTTPS-Troubleshooting'),
+      'href',
+      expect.stringContaining('LAN-HTTPS-Troubleshooting'),
     );
   });
 
