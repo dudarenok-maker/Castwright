@@ -54,6 +54,21 @@ describe('LanCertStatus', () => {
     },
   );
 
+  it('in a container with LAN off, says where the LAN file comes from and the new address', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    vi.mocked(api.getLanCertStatus).mockResolvedValue(status({ requested: false }));
+    render(<LanCertStatus variant="admin" />);
+    const hint = await screen.findByTestId('lan-cert-container-off');
+    expect(hint).toHaveTextContent('download docker-compose.lan.yml');
+    expect(hint).toHaveTextContent('"Docker (Linux)" in INSTALL.md');
+    expect(hint).toHaveTextContent('Castwright then moves to https://localhost:8443');
+    expect([...hint.querySelectorAll('code')].map((c) => c.textContent)).toEqual([
+      'docker-compose.lan.yml',
+      'docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d',
+      'https://localhost:8443',
+    ]);
+  });
+
   it.each([
     ['in a container with LAN on', true, true],
     ['outside a container with LAN off', false, false],
