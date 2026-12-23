@@ -57,7 +57,7 @@ describe('GET /api/setup/venv/detect', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => true,
+        detectVenvFn: () => 'complete',
         findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
       }),
     );
@@ -72,7 +72,7 @@ describe('GET /api/setup/venv/detect', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => false,
+        detectVenvFn: () => 'absent',
         findPythonFn: () => null,
       }),
     );
@@ -89,7 +89,7 @@ describe('POST /api/setup/venv/bootstrap + poll', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => true,
+        detectVenvFn: () => 'complete',
         findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
       }),
     );
@@ -107,7 +107,7 @@ describe('POST /api/setup/venv/bootstrap + poll', () => {
         repoRoot: '/repo',
         /* First call (pre-install probe) → absent; second call (post-
            bootstrap probe) → present. */
-        detectVenvFn: () => calls++ > 0,
+        detectVenvFn: () => (calls++ > 0 ? 'complete' : 'absent'),
         findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
         spawnFn: () => fakeChild(0) as never,
       }),
@@ -124,7 +124,7 @@ describe('POST /api/setup/venv/bootstrap + poll', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => true,
+        detectVenvFn: () => 'complete',
         findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
       }),
     );
@@ -136,7 +136,7 @@ describe('POST /api/setup/venv/bootstrap + poll', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => false,
+        detectVenvFn: () => 'absent',
         findPythonFn: () => null,
       }),
     );
@@ -157,7 +157,7 @@ describe('POST /api/setup/venv/bootstrap/:id/recheck', () => {
     setVenvBootstrap(
       new VenvBootstrap({
         repoRoot: '/repo',
-        detectVenvFn: () => present,
+        detectVenvFn: () => (present ? 'complete' : 'absent'),
         findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
         spawnFn: () => fakeChild(0) as never,
       }),

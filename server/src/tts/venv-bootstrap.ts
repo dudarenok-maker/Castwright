@@ -8,8 +8,9 @@
  *   idle → bootstrapping → installed
  *               └─ error ↗
  *
- * Venv state is BINARY: either present (`present`) or absent (`absent`).
- * Detection is two-pronged: venv presence on disk + Python 3.12 reachability.
+ * The API state is BINARY: `present` (runtimeState() is 'complete') or `absent`.
+ * An 'unfinished' folder counts as absent and is removed before the bootstrap
+ * runs (#433). Detection is two-pronged: that rule + Python 3.12 reachability.
  * No Python → immediate `error` with manual instructions; no spawn attempted.
  *
  * Phase 1 pins the sidecar to Python 3.12 (python-tag.txt = cp312). The finder
@@ -25,7 +26,12 @@
 
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
-import { sidecarVenvPresent } from '../diagnostics/venv.js';
+import {
+  removeRuntimeDir,
+  resolveSidecarVenvDir,
+  runtimeState,
+  type RuntimeState,
+} from '../diagnostics/venv.js';
 import { findPython312 } from './python-discovery.js';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { getKnob } from '../config/registry.js';
@@ -65,8 +71,8 @@ export interface VenvBootstrapOptions {
   /** Repo root — used to locate bootstrap-venv.mjs and probe the venv. */
   repoRoot: string;
   spawnFn?: VenvSpawnFn;
-  /** Stubbable venv-presence probe (offline tests). Defaults to sidecarVenvPresent. */
-  detectVenvFn?: (repoRoot: string) => boolean;
+  /** Stubbable runtime probe (offline tests). Defaults to runtimeState. */
+  detectVenvFn?: (repoRoot: string) => RuntimeState;
   /** Stubbable Python 3.12 finder (offline tests). Defaults to findPython312. */
   findPythonFn?: () => { cmd: string; args: string[] } | null;
 }
@@ -91,7 +97,7 @@ export class VenvBootstrap {
 
   private readonly repoRoot: string;
   private readonly spawnFn: VenvSpawnFn;
-  private readonly detectVenvFn: (repoRoot: string) => boolean;
+  private readonly detectVenvFn: (repoRoot: string) => RuntimeState;
   private readonly findPythonFn: () => { cmd: string; args: string[] } | null;
 
   constructor(opts: VenvBootstrapOptions) {
@@ -102,7 +108,7 @@ export class VenvBootstrap {
         realSpawn as unknown as VenvSpawnFn,
         'VenvBootstrap: real spawn refused under vitest (#3712); inject spawnFn',
       );
-    this.detectVenvFn = opts.detectVenvFn ?? sidecarVenvPresent;
+    this.detectVenvFn = opts.detectVenvFn ?? runtimeState;
     this.findPythonFn =
       opts.findPythonFn ??
       refuseUnderVitest(
@@ -113,7 +119,7 @@ export class VenvBootstrap {
 
   /** Probe state without kicking off a job. Used by GET /detect. */
   detect(): { state: VenvBootstrapState; venvPresent: boolean; pythonFound: boolean; installed: boolean } {
-    const venvPresent = this.detectVenvFn(this.repoRoot);
+    const venvPresent = this.detectVenvFn(this.repoRoot) === 'complete';
     const pythonFound = this.findPythonFn() !== null;
     const installed = venvPresent;
     const state: VenvBootstrapState = installed ? 'present' : 'absent';
@@ -156,7 +162,8 @@ export class VenvBootstrap {
 
   private async run(job: VenvBootstrapJob): Promise<void> {
     /* Venv already present? Short-circuit (idempotent). */
-    if (this.detectVenvFn(this.repoRoot)) {
+    const found = this.detectVenvFn(this.repoRoot);
+    if (found === 'complete') {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -168,11 +175,20 @@ export class VenvBootstrap {
       return;
     }
 
-    this.transition(job, 'bootstrapping', { step: 'Starting venv bootstrap…' });
+    /* A cut-off install: bootstrap-venv.mjs refuses to build over it. Removed
+       only now that there is a Python to rebuild it with. */
+    if (found === 'unfinished') {
+      this.transition(job, 'bootstrapping', {
+        step: 'Removing the unfinished voice engine runtime…',
+      });
+      await removeRuntimeDir(this.repoRoot, resolveSidecarVenvDir(this.repoRoot));
+    } else {
+      this.transition(job, 'bootstrapping', { step: 'Starting venv bootstrap…' });
+    }
     await this.spawnBootstrap(job, python);
 
     /* Re-probe: confirm venv landed. */
-    if (this.detectVenvFn(this.repoRoot)) {
+    if (this.detectVenvFn(this.repoRoot) === 'complete') {
       this.transition(job, 'installed', { step: 'Done. Venv ready.' });
     } else {
       this.transition(job, 'error', {
@@ -187,7 +203,7 @@ export class VenvBootstrap {
   recheck(id: string): VenvBootstrapJob | null {
     const job = this.jobs.get(id);
     if (!job) return null;
-    if (this.detectVenvFn(this.repoRoot) && job.status !== 'installed') {
+    if (this.detectVenvFn(this.repoRoot) === 'complete' && job.status !== 'installed') {
       this.transition(job, 'installed', { step: 'Done. Venv ready.' });
     }
     return this.jobs.get(id) ?? null;

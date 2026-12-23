@@ -2,8 +2,11 @@
    detectVenvFn / findPythonFn drive the detect inputs; stubbed spawnFn emits
    fake `[bootstrap-venv]` lines + an exit code. No real Python spawn. */
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { VenvBootstrap } from './venv-bootstrap.js';
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
@@ -29,12 +32,33 @@ async function until(pred: () => boolean): Promise<void> {
   });
 }
 
+const tmpDirs: string[] = [];
+beforeEach(() => {
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+  vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const d of tmpDirs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+/** A repo root whose runtime was cut off: a python, no stamp, no core package. */
+function makeUnfinishedRuntime(): string {
+  const root = mkdtempSync(join(tmpdir(), 'venv-job-'));
+  tmpDirs.push(root);
+  const bin = join(root, 'server', 'tts-sidecar', '.venv', 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'python'), '');
+  return root;
+}
+
 describe('VenvBootstrap', () => {
   it('venv present → start() short-circuits to installed WITHOUT spawning', async () => {
     let spawned = 0;
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => true,
+      detectVenvFn: () => 'complete',
       findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
       spawnFn: () => {
         spawned++;
@@ -51,7 +75,7 @@ describe('VenvBootstrap', () => {
     let spawned = 0;
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => ({ cmd: 'py', args: ['-3.12'] }),
       spawnFn: () => {
         spawned++;
@@ -72,7 +96,7 @@ describe('VenvBootstrap', () => {
     let spawned = 0;
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => null,
       spawnFn: () => {
         spawned++;
@@ -90,7 +114,7 @@ describe('VenvBootstrap', () => {
   it('[bootstrap-venv] stdout line updates job.step', async () => {
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => ({ cmd: 'py', args: ['-3.12'] }),
       spawnFn: () =>
         makeFakeChild(0, { stdout: '[bootstrap-venv] creating venv\n' }) as never,
@@ -109,7 +133,7 @@ describe('VenvBootstrap', () => {
   it('venv absent + python found, non-zero exit → error with stderr tail', async () => {
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => ({ cmd: 'py', args: ['-3.12'] }),
       spawnFn: () =>
         makeFakeChild(1, { stderr: 'ERROR: pip install failed\n' }) as never,
@@ -123,7 +147,7 @@ describe('VenvBootstrap', () => {
   it('detect() returns correct venvPresent / pythonFound / state', async () => {
     const bPresent = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => true,
+      detectVenvFn: () => 'complete',
       findPythonFn: () => ({ cmd: 'py', args: ['-3.12'] }),
     });
     const result = await bPresent.detect();
@@ -134,7 +158,7 @@ describe('VenvBootstrap', () => {
 
     const bAbsent = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => null,
     });
     const result2 = await bAbsent.detect();
@@ -148,7 +172,7 @@ describe('VenvBootstrap', () => {
     let venvPresent = false;
     const b = new VenvBootstrap({
       repoRoot: '/repo',
-      detectVenvFn: () => venvPresent,
+      detectVenvFn: () => (venvPresent ? 'complete' : 'absent'),
       findPythonFn: () => ({ cmd: 'py', args: ['-3.12'] }),
       spawnFn: () => makeFakeChild(0) as never,
     });
@@ -158,5 +182,51 @@ describe('VenvBootstrap', () => {
     venvPresent = true;
     const rechecked = await b.recheck(job.id);
     expect(rechecked?.status).toBe('installed');
+  });
+  it('an unfinished folder is removed before the bootstrap spawns, and the step says so', async () => {
+    const root = makeUnfinishedRuntime();
+    const dir = join(root, 'server', 'tts-sidecar', '.venv');
+    const seen: { folderExisted: boolean; step: string | null }[] = [];
+    const b: VenvBootstrap = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => {
+        seen.push({ folderExisted: existsSync(dir), step: b.getActiveJob()!.step });
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+        return makeFakeChild(0) as never;
+      },
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)!.status));
+    expect(b.getJob(job.id)?.status).toBe('installed');
+    expect(seen).toEqual([
+      { folderExisted: false, step: expect.stringMatching(/unfinished/i) },
+    ]);
+  });
+
+  it('keeps the unfinished folder when there is no Python to rebuild it with', async () => {
+    const root = makeUnfinishedRuntime();
+    const b = new VenvBootstrap({ repoRoot: root, findPythonFn: () => null });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    expect(existsSync(join(root, 'server', 'tts-sidecar', '.venv', 'bin', 'python'))).toBe(true);
+  });
+
+  it('a bootstrap that leaves the runtime unfinished ends in error', async () => {
+    const root = makeUnfinishedRuntime();
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => {
+        const bin = join(root, 'server', 'tts-sidecar', '.venv', 'bin');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, 'python'), '');
+        return makeFakeChild(0) as never;
+      },
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)!.status));
+    expect(b.getJob(job.id)?.status).toBe('error');
   });
 });

@@ -15,7 +15,7 @@ let pythonProbeCache: { found: boolean; expiresAt: number } | null = null;
 
 /** True if a Python 3.12 interpreter is found — TTL-cached (10s) so a
     stuck-venv incident's repeated polls don't repeatedly spawn interpreter
-    probes. Only call this when `!sidecarVenvPresent()` — a healthy system
+    probes. Only call this when runtimeState() is not 'complete' — a healthy system
     should never pay this subprocess cost. */
 export function probePython312Cached(nowFn: () => number = Date.now): boolean {
   const now = nowFn();
@@ -30,6 +30,7 @@ export function _resetPythonProbeCacheForTests(): void {
 }
 
 export interface SidecarDiagnosisInput {
+  /** runtimeState() === 'complete': an unfinished runtime reads as missing (#433). */
   venvPresent: boolean;
   /** Only meaningful when !venvPresent — pass probePython312Cached()'s result. */
   pythonFound: boolean;

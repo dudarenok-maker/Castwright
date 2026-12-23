@@ -14,7 +14,7 @@ import {
   type RuntimeProcessState,
 } from '../tts/models-status.js';
 import { VOICE_ENGINES, type VoiceEngineId } from '../tts/voice-engine-registry.js';
-import { sidecarVenvPresent } from '../diagnostics/venv.js';
+import { runtimeState } from '../diagnostics/venv.js';
 import { probePython312Cached } from './setup-diagnosis.js';
 import { probeSidecarHealth, type SidecarHealthResult } from './sidecar-health.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
@@ -56,7 +56,7 @@ function gpuDetail(health: Partial<SidecarHealthResult>, bootTotalMb: number | n
 }
 
 export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatus> {
-  const installedOnDisk = sidecarVenvPresent(repoRoot);
+  const installedOnDisk = runtimeState(repoRoot) === 'complete';
   const pythonFound = installedOnDisk ? true : probePython312Cached();
   const supervisor = getActiveSupervisor();
   const health: Partial<SidecarHealthResult> = installedOnDisk
