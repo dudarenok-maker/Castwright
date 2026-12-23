@@ -248,7 +248,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       '(or `castwright.dev.local` while developing) instead of a raw IP that changes every time ' +
       'your router hands out a new one. Each device must trust the local certificate once — run ' +
       '`npm run install:cert-mobile` and follow the per-OS steps it prints. Both devices must be ' +
-      'on the same network.',
+      'on the same network. If you run Castwright in Docker, skip those `npm run` commands: start ' +
+      'it with `docker-compose.lan.yml` as well (Linux only, see "Docker (Linux)" in INSTALL.md), ' +
+      'then install the certificate on the phone from `https://<server>:8443/cert/root.crt`, where ' +
+      '`<server>` is the network address of the computer running Castwright.',
   },
   {
     id: 'lan-token-pairing',

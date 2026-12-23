@@ -71,3 +71,27 @@ describe('privacy & offline Help topics (local-first mirror, #1793)', () => {
     expect(body).not.toMatch(/Cloud fallback/);
   });
 });
+
+describe('"My phone can\'t reach the app" topic in Docker (#433)', () => {
+  const body = () => HELP_TOPICS.find((t) => t.id === 'phone-cant-reach')!.body;
+  const existing =
+    'Real devices need the LAN HTTPS mode: run `npm run dev:lan` (or `npm run start:lan` for the ' +
+    'production build) and open the printed address — it now reads `https://castwright.local` ' +
+    '(or `castwright.dev.local` while developing) instead of a raw IP that changes every time ' +
+    'your router hands out a new one. Each device must trust the local certificate once — run ' +
+    '`npm run install:cert-mobile` and follow the per-OS steps it prints. Both devices must be ' +
+    'on the same network.';
+
+  it('keeps the wording for installs outside Docker', () => {
+    expect(body().startsWith(existing)).toBe(true);
+  });
+
+  it('adds one sentence, marked as for Docker, naming the LAN compose file and the certificate', () => {
+    expect(body().slice(existing.length)).toBe(
+      ' If you run Castwright in Docker, skip those `npm run` commands: start it with ' +
+        '`docker-compose.lan.yml` as well (Linux only, see "Docker (Linux)" in INSTALL.md), then ' +
+        'install the certificate on the phone from `https://<server>:8443/cert/root.crt`, where ' +
+        '`<server>` is the network address of the computer running Castwright.',
+    );
+  });
+});
