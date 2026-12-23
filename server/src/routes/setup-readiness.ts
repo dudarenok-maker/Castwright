@@ -64,7 +64,7 @@ export type BlockerCause =
   | 'pass';
 
 export type BlockerActionKind =
-  | 'venv-bootstrap' | 'qwen-install' | 'kokoro-install' | 'coqui-install'
+  | 'venv-bootstrap' | 'venv-rebuild' | 'qwen-install' | 'kokoro-install' | 'coqui-install'
   | 'sidecar-restart' | 'ollama-install' | 'ollama-pull' | 'navigate';
 
 export interface BlockerAction {

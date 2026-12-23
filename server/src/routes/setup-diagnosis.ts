@@ -82,7 +82,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'venv-broken',
       'The voice engine runtime looks incomplete — a previous setup may have been interrupted.',
       `Re-run the voice engine runtime setup. If it reports the runtime was built for a different profile, delete ${input.venvDir} and re-run setup.`,
-      { kind: 'venv-bootstrap', label: 'Rebuild the voice engine runtime' },
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
     );
   }
   if (input.supervisorExhausted) {

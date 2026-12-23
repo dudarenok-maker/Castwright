@@ -33,7 +33,8 @@ describe('diagnoseSidecar', () => {
   it('reports venv-broken when the venv exists but the core package is not installed', () => {
     const r = diagnoseSidecar({ ...READY, venvPresent: true, corePackageInstalled: false });
     expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
-    expect(r.action).toMatchObject({ kind: 'venv-bootstrap' });
+    /* #433 — an install would answer "Already installed." for this runtime. */
+    expect(r.action).toMatchObject({ kind: 'venv-rebuild' });
   });
 
   it('names the resolved venv dir in the venv-broken remediation, not a hard-coded .venv', () => {

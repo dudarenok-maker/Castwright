@@ -112,7 +112,7 @@ const BLOCKER_CAUSES = {
 } satisfies Record<BlockerCause, 1>;
 
 const BLOCKER_ACTION_KINDS = {
-  'venv-bootstrap': 1, 'qwen-install': 1, 'kokoro-install': 1, 'coqui-install': 1,
+  'venv-bootstrap': 1, 'venv-rebuild': 1, 'qwen-install': 1, 'kokoro-install': 1, 'coqui-install': 1,
   'sidecar-restart': 1, 'ollama-install': 1, 'ollama-pull': 1, navigate: 1,
 } satisfies Record<BlockerActionKind, 1>;
 

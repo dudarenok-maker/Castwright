@@ -6343,12 +6343,34 @@ paths:
     post:
       summary: Start a venv bootstrap job
       operationId: startVenvBootstrap
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rebuild:
+                  type: boolean
+                  description: |
+                    Remove the voice engine runtime and build it again. The voice
+                    engine is stopped for the duration.
       responses:
         '202':
           description: Job accepted and started.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VenvBootstrapJob' }
+        '409':
+          description: A rebuild was refused because a generation, voice-design or analysis job is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  busyBooks: { type: array, items: { type: string } }
 
   /api/setup/venv/bootstrap/{id}:
     get:
@@ -11791,7 +11813,7 @@ components:
 
     BlockerActionKind:
       type: string
-      enum: [venv-bootstrap, qwen-install, kokoro-install, coqui-install,
+      enum: [venv-bootstrap, venv-rebuild, qwen-install, kokoro-install, coqui-install,
              sidecar-restart, ollama-install, ollama-pull, navigate]
 
     BlockerAction:
