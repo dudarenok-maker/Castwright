@@ -503,7 +503,7 @@ The native Flutter **Castwright** pairs to the server over the LAN and delta-syn
    LAN_AUTH_TOKEN=<a-strong-secret>
    ```
 
-   `LAN_AUTH_TOKEN` is the **pairing token**. With `LAN_HTTPS=1` set, the server **won't start if the LAN cert is missing** — run step 1 first.
+   `LAN_AUTH_TOKEN` is the **pairing token**. If the LAN cert is missing the server still starts, but falls back to plain HTTP on `:8080`, by default reachable from this computer only, with a warning, so your phone can't pair — run step 1 first.
 3. The pairing values are served at `GET /api/export/lan` (`{ urls, protocol: "https", token, caFingerprint }`).
 4. In the app: **Pair a device** → scan the pairing QR or enter the server URL (`https://<lan-ip>:8443`), access token, and CA fingerprint. The app pins the CA itself, so — unlike the mobile *web* UI — **you do not install the root CA on the phone**.
 

@@ -29,3 +29,11 @@ for (const doc of ['INSTALL.md', 'docs/wiki/Installing-Castwright.md']) {
     });
   }
 }
+
+test('INSTALL.md: a missing LAN cert is described as a fallback, not a failed start', () => {
+  const text = readFileSync(join(ROOT, 'INSTALL.md'), 'utf8');
+  const line = text.split(/\r?\n/).find((l) => l.includes('is the **pairing token**'));
+  assert.ok(line, 'no pairing token sentence');
+  assert.doesNotMatch(line, /won't start/);
+  assert.match(line, /still starts.*plain HTTP.*this computer only/);
+});
