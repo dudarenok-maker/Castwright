@@ -32,6 +32,7 @@ import {
   runtimeState,
   type RuntimeState,
 } from '../diagnostics/venv.js';
+import { getActiveSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
 import { findPython312 } from './python-discovery.js';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { getKnob } from '../config/registry.js';
@@ -75,6 +76,9 @@ export interface VenvBootstrapOptions {
   detectVenvFn?: (repoRoot: string) => RuntimeState;
   /** Stubbable Python 3.12 finder (offline tests). Defaults to findPython312. */
   findPythonFn?: () => { cmd: string; args: string[] } | null;
+  /** The supervisor to unpark once the runtime is installed (#433). Defaults
+      to the registered one. */
+  getSupervisorFn?: () => Pick<SidecarSupervisor, 'parked' | 'unparkAndStart'> | null;
 }
 
 /** Canonical degrade instructions for missing Python (decision Z). Phase 1
@@ -99,6 +103,7 @@ export class VenvBootstrap {
   private readonly spawnFn: VenvSpawnFn;
   private readonly detectVenvFn: (repoRoot: string) => RuntimeState;
   private readonly findPythonFn: () => { cmd: string; args: string[] } | null;
+  private readonly getSupervisorFn: NonNullable<VenvBootstrapOptions['getSupervisorFn']>;
 
   constructor(opts: VenvBootstrapOptions) {
     this.repoRoot = opts.repoRoot;
@@ -115,6 +120,7 @@ export class VenvBootstrap {
         () => findPython312(),
         'VenvBootstrap: real Python lookup refused under vitest (#3712); inject findPythonFn',
       );
+    this.getSupervisorFn = opts.getSupervisorFn ?? getActiveSupervisor;
   }
 
   /** Probe state without kicking off a job. Used by GET /detect. */
@@ -164,7 +170,7 @@ export class VenvBootstrap {
     /* Venv already present? Short-circuit (idempotent). */
     const found = this.detectVenvFn(this.repoRoot);
     if (found === 'complete') {
-      this.transition(job, 'installed', { step: 'Already installed.' });
+      await this.finishInstalled(job, 'Already installed.');
       return;
     }
 
@@ -189,7 +195,7 @@ export class VenvBootstrap {
 
     /* Re-probe: confirm venv landed. */
     if (this.detectVenvFn(this.repoRoot) === 'complete') {
-      this.transition(job, 'installed', { step: 'Done. Venv ready.' });
+      await this.finishInstalled(job, 'Done. Venv ready.');
     } else {
       this.transition(job, 'error', {
         error:
@@ -200,13 +206,30 @@ export class VenvBootstrap {
 
   /** Re-probe venv state; promote a stuck bootstrapping/error job to installed
       if the venv is now present. */
-  recheck(id: string): VenvBootstrapJob | null {
+  async recheck(id: string): Promise<VenvBootstrapJob | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
     if (this.detectVenvFn(this.repoRoot) === 'complete' && job.status !== 'installed') {
-      this.transition(job, 'installed', { step: 'Done. Venv ready.' });
+      await this.finishInstalled(job, 'Done. Venv ready.');
     }
     return this.jobs.get(id) ?? null;
+  }
+
+  /** The only way a job becomes `installed`: a parked voice engine is started
+      first, so an engine install asked for next finds it running (#433). Called
+      directly, not through /api/sidecar/restart, which refuses while parked. A
+      failed start is logged and does not undo the install. */
+  private async finishInstalled(job: VenvBootstrapJob, step: string): Promise<void> {
+    const supervisor = this.getSupervisorFn();
+    /* Optional call: route tests register partial supervisor stubs. */
+    if (supervisor?.parked?.() != null) {
+      try {
+        await supervisor.unparkAndStart();
+      } catch (err) {
+        console.warn('[venv-bootstrap] the voice engine did not start after the install', err);
+      }
+    }
+    this.transition(job, 'installed', { step });
   }
 
   private spawnBootstrap(job: VenvBootstrapJob, python: { cmd: string; args: string[] }): Promise<void> {

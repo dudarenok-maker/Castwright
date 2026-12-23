@@ -89,6 +89,22 @@ describe('computeModelsStatus', () => {
 });
 
 describe('computeModelsStatus — unfinished runtime (#433)', () => {
+  it('a parked voice engine never reads as crashed or starting', async () => {
+    vi.clearAllMocks();
+    _resetPythonProbeCacheForTests();
+    runtimeState.mockReturnValue('absent');
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => null,
+      exhaustedEvent: () => true,
+      parked: () => 'The voice engine runtime is not installed yet.',
+    });
+    findPython312.mockReturnValue(null);
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.process).toBe('down');
+  });
+
   it('an unfinished runtime reads as not installed and is not probed', async () => {
     vi.clearAllMocks();
     _resetPythonProbeCacheForTests();

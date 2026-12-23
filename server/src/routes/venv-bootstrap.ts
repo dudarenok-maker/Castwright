@@ -49,8 +49,8 @@ venvBootstrapRouter.get('/bootstrap/:id', (req: Request, res: Response) => {
   return res.json(jobForClient(req, job));
 });
 
-venvBootstrapRouter.post('/bootstrap/:id/recheck', (req: Request, res: Response) => {
-  const job = bootstrap.recheck(req.params.id);
+venvBootstrapRouter.post('/bootstrap/:id/recheck', async (req: Request, res: Response) => {
+  const job = await bootstrap.recheck(req.params.id);
   if (!job) {
     return res.status(404).json({ error: `No venv bootstrap job '${req.params.id}'` });
   }

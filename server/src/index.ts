@@ -87,7 +87,9 @@ import {
   createSidecarSupervisor,
   registerActiveSupervisor,
   type SidecarSupervisor,
+  PARKED_RUNTIME_MISSING,
 } from './tts/sidecar-supervisor.js';
+import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
@@ -218,6 +220,19 @@ export async function bootStartSidecarSupervisor(
   }
 }
 
+/** #433 — park the voice engine at boot when its runtime is not complete, so
+    nothing spawns (or runs pip) in a runtime that is not there. The venv
+    bootstrap unparks it once the runtime is installed. */
+export function bootParkWithoutRuntime(
+  supervisor: Pick<SidecarSupervisor, 'park'>,
+  state: RuntimeState,
+  log: (message: string) => void = console.log,
+): void {
+  if (state === 'complete') return;
+  supervisor.park(PARKED_RUNTIME_MISSING);
+  log(`[sidecar] the voice engine runtime is ${state}; the engine stays parked until it is installed.`);
+}
+
 /** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
     supervisor. `ensure` is contained here too (it never rejects by contract), so
     nothing it does can keep the sidecar from starting: a failed install still
@@ -226,12 +241,13 @@ export async function bootStartSidecarSupervisor(
     already run, and `start()` would clear its stopped flag and spawn a sidecar
     that nothing is left to stop (#4961 N6). */
 export async function bootStartSidecarAfterCoquiExtras(
-  supervisor: Pick<SidecarSupervisor, 'start'>,
+  supervisor: Pick<SidecarSupervisor, 'start'> & Partial<Pick<SidecarSupervisor, 'parked'>>,
   ensure: () => Promise<unknown>,
   isShuttingDown: () => boolean = () => false,
 ): Promise<void> {
   try {
-    await ensure();
+    /* #433 — a parked engine has no runtime for the check to install into. */
+    if (supervisor.parked?.() == null) await ensure();
   } catch (err) {
     console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
   }
@@ -532,6 +548,7 @@ async function main(): Promise<void> {
         );
       },
     });
+    bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot));
     /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
        now, while NO sidecar is running (no hold, no restart), then start it. */
     void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, () =>

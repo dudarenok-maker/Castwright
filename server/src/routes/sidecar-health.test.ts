@@ -1241,6 +1241,23 @@ describe('POST /api/sidecar/restart', () => {
     expect(kill).toHaveBeenCalledTimes(1);
   });
 
+  it('answers 409 with the reason, and resets nothing, while the voice engine is parked (#433)', async () => {
+    const resetAndRespawn = vi.fn(async () => {});
+    (supervisorMod.getActiveSupervisor as ReturnType<typeof vi.fn>).mockReturnValue({
+      current: () => null,
+      tripEvent: () => null,
+      exhaustedEvent: () => true,
+      parked: () => 'The voice engine runtime is not installed yet.',
+      resetAndRespawn,
+    });
+
+    const res = await request(makeApp()).post('/api/sidecar/restart');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('The voice engine runtime is not installed yet.');
+    expect(resetAndRespawn).not.toHaveBeenCalled();
+  });
+
   it('calls resetAndRespawn and polls health when the supervisor is exhausted (not tripped)', async () => {
     const resetAndRespawn = vi.fn(async () => {});
     (supervisorMod.getActiveSupervisor as ReturnType<typeof vi.fn>).mockReturnValue({

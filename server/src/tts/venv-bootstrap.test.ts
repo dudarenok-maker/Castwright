@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VenvBootstrap } from './venv-bootstrap.js';
+import { createSidecarSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
+import type { SpawnSidecarOpts } from './spawn-sidecar.js';
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -228,5 +230,116 @@ describe('VenvBootstrap', () => {
     const job = b.start();
     await until(() => ['installed', 'error'].includes(b.getJob(job.id)!.status));
     expect(b.getJob(job.id)?.status).toBe('error');
+  });
+});
+
+/* Plan 307 task 3 (#433) — every change to `installed` starts a parked engine. */
+describe('VenvBootstrap and a parked voice engine', () => {
+  const REASON = 'The voice engine runtime is not installed yet.';
+
+  async function parkedSupervisor(autoStart = true) {
+    const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) =>
+      opts.autoStart ? ({ pid: 1, child: {}, kill: async () => {} } as never) : null,
+    );
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart, modelKey: 'kokoro-v1' as never, repoRoot: '/repo' }),
+      spawnFn,
+      log: () => {},
+      warn: () => {},
+    });
+    sup.park(REASON);
+    await sup.start();
+    return { sup, spawnFn };
+  }
+
+  function makeJob(
+    sup: SidecarSupervisor,
+    detectVenvFn: () => 'absent' | 'complete',
+    exitCode = 0,
+    onSpawn: () => void = () => {},
+  ) {
+    return new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => {
+        onSpawn();
+        return makeFakeChild(exitCode) as never;
+      },
+      getSupervisorFn: () => sup,
+    });
+  }
+
+  const settled = (b: VenvBootstrap, id: string) =>
+    until(() => ['installed', 'error'].includes(b.getJob(id)!.status));
+
+  it('install then start: the engine is running by the time the job says installed', async () => {
+    const { sup, spawnFn } = await parkedSupervisor();
+    let installed = false;
+    const b = makeJob(
+      sup,
+      () => (installed ? 'complete' : 'absent'),
+      0,
+      () => (installed = true),
+    );
+    const job = b.start();
+    await settled(b, job.id);
+    expect(b.getJob(job.id)?.status).toBe('installed');
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(sup.parked()).toBeNull();
+    expect(sup.current()).not.toBeNull();
+  });
+
+  it('the "Already installed." short-circuit starts a parked engine', async () => {
+    const { sup, spawnFn } = await parkedSupervisor();
+    const b = makeJob(sup, () => 'complete');
+    const job = b.start();
+    await settled(b, job.id);
+    expect(b.getJob(job.id)?.step).toBe('Already installed.');
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(sup.parked()).toBeNull();
+  });
+
+  it('recheck() starts a parked engine when the runtime was completed from a terminal', async () => {
+    const { sup, spawnFn } = await parkedSupervisor();
+    let complete = false;
+    const b = makeJob(sup, () => (complete ? 'complete' : 'absent'));
+    const job = b.start();
+    await settled(b, job.id);
+    expect(b.getJob(job.id)?.status).toBe('error');
+    expect(sup.parked()).toBe(REASON);
+    complete = true;
+    const rechecked = await b.recheck(job.id);
+    expect(rechecked?.status).toBe('installed');
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(sup.parked()).toBeNull();
+  });
+
+  it('a failed install leaves the engine parked', async () => {
+    const { sup, spawnFn } = await parkedSupervisor();
+    const b = makeJob(sup, () => 'absent', 1);
+    const job = b.start();
+    await settled(b, job.id);
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(sup.parked()).toBe(REASON);
+  });
+
+  it('with auto-start off the install unparks and starts nothing', async () => {
+    const { sup, spawnFn } = await parkedSupervisor(false);
+    const b = makeJob(sup, () => 'complete');
+    const job = b.start();
+    await settled(b, job.id);
+    expect(sup.parked()).toBeNull();
+    expect(sup.current()).toBeNull();
+    expect(sup.recycling()).toBe(false);
+    expect(spawnFn.mock.calls.every(([o]) => !o.autoStart)).toBe(true);
+  });
+
+  it('an engine that is not parked is left alone', async () => {
+    const unparkAndStart = vi.fn(async () => {});
+    const b = makeJob({ parked: () => null, unparkAndStart } as never, () => 'complete');
+    const job = b.start();
+    await settled(b, job.id);
+    expect(unparkAndStart).not.toHaveBeenCalled();
   });
 });

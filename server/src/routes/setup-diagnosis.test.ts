@@ -491,3 +491,27 @@ describe('diagnoseFfmpeg — version floor', () => {
      passes whatever setup-readiness.ts:96 actually says. It is pinned for real,
      through the route, in setup-readiness.orchestration.test.ts. */
 });
+
+describe('diagnoseSidecar — a parked voice engine (#433)', () => {
+  it.each([
+    ['nothing else wrong', {}],
+    ['a give-up count', { supervisorExhausted: true }],
+    ['a code-43 trip', { supervisorTripped: true }],
+    ['a missing core package', { corePackageInstalled: false }],
+  ])('reads as "runtime not set up" with %s', (_name, extra) => {
+    const result = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      sidecarReachable: false,
+      supervisorParked: true,
+      ...extra,
+    });
+    expect(result.cause).toBe('venv-missing');
+    expect(result.action?.kind).toBe('venv-bootstrap');
+  });
+});

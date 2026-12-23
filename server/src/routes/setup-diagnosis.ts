@@ -41,6 +41,9 @@ export interface SidecarDiagnosisInput {
   supervisorActive: boolean;
   supervisorTripped: boolean;
   supervisorExhausted: boolean;
+  /** The supervisor is parked because the runtime is missing or being worked
+      on (#433). Reads as "not set up", whatever else is true. */
+  supervisorParked?: boolean;
   /** The existing diagnostics 'sidecar' check reporting reachable. */
   sidecarReachable: boolean;
 }
@@ -56,7 +59,7 @@ function diagnosis(
 }
 
 export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis {
-  if (!input.venvPresent) {
+  if (!input.venvPresent || input.supervisorParked) {
     if (!input.pythonFound) {
       return diagnosis(
         'fail',

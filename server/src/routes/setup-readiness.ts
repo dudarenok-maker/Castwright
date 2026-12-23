@@ -136,6 +136,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
     supervisorActive: supervisor !== null,
     supervisorTripped: supervisor?.tripEvent() != null,
     supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
+    supervisorParked: supervisor?.parked?.() != null,
     sidecarReachable: models.runtime.process === 'ready',
   });
 

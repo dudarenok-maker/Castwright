@@ -28,8 +28,10 @@ function deriveProcess(input: {
   supervisorActive: boolean;
   supervisorTripped: boolean;
   supervisorExhausted: boolean;
+  supervisorParked: boolean;
 }): RuntimeProcessState {
   if (input.reachable) return 'ready';
+  if (input.supervisorParked) return 'down'; // #433 — not crashed, not starting.
   if (input.supervisorTripped || input.supervisorExhausted) return 'crashed';
   if (input.supervisorActive) return 'starting';
   return 'down';
@@ -90,6 +92,7 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
         supervisorActive: supervisor !== null,
         supervisorTripped: supervisor?.tripEvent() != null,
         supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
+        supervisorParked: supervisor?.parked?.() != null,
       }),
     },
     engines,

@@ -20,6 +20,15 @@ import {
   writeServerOwner,
 } from '../../scripts/lib/server-owner.mjs';
 import { listenWithAutoRebind, type RebindServer } from './crash-logging.js';
+import {
+  createSidecarSupervisor,
+  registerActiveSupervisor,
+} from './tts/sidecar-supervisor.js';
+import { VenvBootstrap } from './tts/venv-bootstrap.js';
+import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
+import { runtimeState } from './diagnostics/venv.js';
+import { EventEmitter } from 'node:events';
+import { mkdirSync } from 'node:fs';
 
 /* #3174 (G4) — bootWarmUserSettings() calls the real (module-level)
    readUserSettings import, so forcing its malformed-file throw needs the
@@ -47,6 +56,7 @@ import {
   bootWarmUserSettings,
   bootStartSidecarSupervisor,
   bootStartSidecarAfterCoquiExtras,
+  bootParkWithoutRuntime,
   bootRepairDuplicateBookIds,
   bootWarnWorkspaceOverride,
   publishServerOwnerMarker,
@@ -599,5 +609,117 @@ describe('shutdown() wiring of the install-children reaper (#4961 N1)', () => {
   it('passes killLiveInstallChildren as killInstallChildren', () => {
     const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
     expect(source).toMatch(/killInstallChildren:\s*\(\)\s*=>\s*killLiveInstallChildren\(\)/);
+  });
+});
+
+describe('boot parks the voice engine until its runtime is complete (#433)', () => {
+  const REASON = 'The voice engine runtime is not installed yet.';
+
+  it.each(['absent', 'unfinished'] as const)('parks on a %s runtime, with one log line', (state) => {
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkWithoutRuntime({ park }, state, log);
+    expect(park).toHaveBeenCalledWith(REASON);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not park a complete runtime', () => {
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkWithoutRuntime({ park }, 'complete', log);
+    expect(park).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('skips the Coqui extras pip run while parked, and still calls start()', async () => {
+    const order: string[] = [];
+    const supervisor = {
+      start: vi.fn(async () => void order.push('start')),
+      parked: () => REASON,
+    };
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => void order.push('ensure'));
+    expect(order).toEqual(['start']);
+  });
+
+  it('main() parks before the first start', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const park = source.indexOf('bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot))');
+    expect(park).toBeGreaterThan(-1);
+    expect(park).toBeLessThan(
+      source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor'),
+    );
+  });
+
+  it('empty runtime: boot, install, and a Kokoro install is accepted straight afterwards', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    const root = mkdtempSync(join(tmpdir(), 'park-e2e-'));
+    const fakeChild = () => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+      });
+      queueMicrotask(() => child.emit('close', 0));
+      return child as never;
+    };
+    const spawnSidecarFn = vi.fn(async (opts: { onExit?: (c: number, s: null) => void }) => ({
+      pid: 1,
+      child: {} as never,
+      kill: async () => opts.onExit?.(0, null),
+    }));
+    const supervisor = createSidecarSupervisor({
+      buildOpts: async () => ({
+        autoStart: true,
+        modelKey: 'kokoro-v1' as never,
+        repoRoot: root,
+      }),
+      spawnFn: spawnSidecarFn,
+      log: () => {},
+      warn: () => {},
+    });
+    try {
+      bootParkWithoutRuntime(supervisor, runtimeState(root), () => {});
+      await bootStartSidecarAfterCoquiExtras(supervisor, async () => {});
+      registerActiveSupervisor(supervisor);
+      expect(spawnSidecarFn).not.toHaveBeenCalled();
+
+      const venv = new VenvBootstrap({
+        repoRoot: root,
+        findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+        spawnFn: () => {
+          const dir = join(root, 'server', 'tts-sidecar', '.venv');
+          mkdirSync(join(dir, 'bin'), { recursive: true });
+          writeFileSync(join(dir, 'bin', 'python'), '');
+          writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+          return fakeChild();
+        },
+      });
+      const venvJob = venv.start();
+      await vi.waitFor(() => expect(venv.getJob(venvJob.id)?.status).toBe('installed'));
+
+      let kokoroInstalled = false;
+      const kokoro = new KokoroInstallBootstrap({
+        repoRoot: root,
+        detectFn: () => kokoroInstalled,
+        spawnFn: () => {
+          kokoroInstalled = true;
+          return fakeChild();
+        },
+        verifyImportFn: async () => {},
+        restoreOrtFn: async () => ({ status: 'skipped' }) as never,
+        generationActiveFn: () => false,
+      });
+      const kokoroJob = kokoro.start();
+      await vi.waitFor(() =>
+        expect(['installed', 'error']).toContain(kokoro.getJob(kokoroJob.id)?.status),
+      );
+      expect(kokoro.getJob(kokoroJob.id)?.error).toBeNull();
+      expect(kokoro.getJob(kokoroJob.id)?.status).toBe('installed');
+    } finally {
+      registerActiveSupervisor(null);
+      await supervisor.stop();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 });
