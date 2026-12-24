@@ -27,7 +27,7 @@ The branch `feat/server-6222-persona-default` is built on `feat/ops-433-docker-i
 1. No change for an install with a Gemini key and no engine chosen, or with any other engine chosen.
 2. An engine saved in Advanced settings is never replaced. Only `gemini` **from the environment, with no key,** counts as not chosen.
 3. No fallback to another model when the selected one fails.
-4. For a given engine, when a design job stops and when it fails one character stay as they are. The tests in `cast-design.test.ts` that pin this are not edited, except to set the engine explicitly where they relied on the old default.
+4. For a given engine, when a design job stops and when it fails one character stay as they are. Assertions about that in `cast-design.test.ts` are not changed. Mock factories, call arguments and an explicitly set engine may change.
 5. The browser never works out the writer. It reads `personaWriter`.
 6. No hex colours, no new dependency, no new download. Touch targets as in CLAUDE.md.
 
@@ -49,15 +49,17 @@ export type PersonaSelection =
   | { engine: 'gemini'; model: string }
   | { engine: 'openai'; endpointId: string; model: string }
   | { engine: null; problem: string };
+export function resolvePersonaSelection(): PersonaSelection;
+export function resolveAutomaticPersonaSelection(): PersonaSelection; // what `auto` gives, whatever is chosen
 
-// settings response (task 4), always present
+// settings response (task 6), always sent; optional in openapi.yaml
 personaWriter: {
   engine: string | null;        // 'local' | 'gemini' | 'openai:<endpointId>::<model>' | null
   label: string | null;         // 'Gemini' | 'Ollama, qwen3.5:4b' | '<endpoint name>, <model>' | null
   problem: string | null;       // a text below when engine is null, else null
   choice: 'automatic' | 'chosen'; // 'automatic' when the effective value is auto, or env gemini without a key
-  lockedByEnv: boolean;         // PERSONA_GEN_ENGINE is set
-  sendsChapterTextOnFallback: boolean; // a key exists, the analysis fallback target is gemini, analysis itself is not Gemini
+  lockedByEnv: boolean;         // the value comes from the environment
+  sendsChapterTextOnFallback: boolean; // see task 6
 }
 ```
 
@@ -68,67 +70,145 @@ Problem texts, verbatim, exported once from `voice-style.ts`:
 
 ## Tasks
 
-One commit each, tests first. "Mutation" means: break the line, see the named test go red, restore.
+One commit each, tests first. "Mutation" means: break the line, see the named test go red, restore. Unless a task says otherwise, each one ends with `npm run typecheck`, `npm run lint`, `npm run test` and `npm run test:server` green: a registry or type change on the server can turn a frontend test red.
 
 ### Task 1 - One function for the default analysis model
 
 Add `resolveDefaultAnalysisTarget()`. It holds the rules `selectAnalyzer()` applies when the request names no model and no engine, in the same order: a local model picked under the Gemini engine; then the saved engine (openai: none-chosen, not-an-endpoint, not-saved; local: a saved endpoint id refuses with engine-mismatch or not-saved, else `getResolvedOllamaModel()`; gemini: refuses without a key, else `getResolvedGeminiAnalysisModel()`). It imports only `config/ollama-resolved.ts`, `workspace/user-settings.ts` and `analyzer/model-id.ts`.
 
-`selectAnalyzer()` calls it for that case and turns a refusal into the error it throws today (same class, same arguments, same text). `preflight.ts` uses it in place of `engineDefaultModelId` where the result is the same; where preflight deliberately does not refuse (an empty id for "none chosen", Gemini without a key), keep its present output.
+`selectAnalyzer()` calls it for that case and turns a refusal into the error it throws today (same class, same arguments, same text).
+
+`preflight.ts` uses it in place of `engineDefaultModelId` **only when the result is a target**. For every refusal, preflight keeps today's output, whatever that is (it deliberately does not refuse; `preflight.test.ts` pins this).
 
 No behaviour changes. Existing tests of `selectAnalyzer` and preflight pass unedited.
 
-Tests (`default-analysis-target.test.ts`): each branch above; and for each refusal, that `selectAnalyzer()` still throws the present error. Mutation: drop the engine-mismatch branch.
+Tests (`server/src/analyzer/default-analysis-target.test.ts`): each branch above; and for each refusal, that `selectAnalyzer()` still throws the present error. Mutation: drop the engine-mismatch branch.
 Checks: `npm run check:cycles`.
 
-### Task 2 - The value `auto`
+### Task 2 - Resolving `auto`
 
-- Registry: `options` gains `auto` first, `pattern` admits it, `default: 'auto'`, help text rewritten, optional `ConfigKnob.formerDefaults?: (string|number|boolean)[]` with `['gemini']` on this knob.
+The shipped default stays `gemini` in this task.
+
+- Registry (`analyzer.personaGeneration.engine`): `options` gains `auto` first; `pattern` admits it.
+- `resolvePersonaSelection()`, in this order:
+  1. an endpoint id, or `local`: as today;
+  2. `gemini` with a key: Gemini;
+  3. `gemini` without a key: if `resolveKnob(...).source` is `override`, `{engine: null, problem: PERSONA_GEMINI_NEEDS_KEY}`; otherwise as `auto`;
+  4. `auto`: `resolveAutomaticPersonaSelection()`.
+- `resolveAutomaticPersonaSelection()` (exported): Gemini when `getResolvedGeminiApiKey()` gives a key; else the target of task 1, where a local target uses "Persona local model" when that is set; a refusal gives `NO_PERSONA_WRITER`.
+- `personaSharesGpu()` is false when there is no writer. `generateVoiceStylePersona()` throws an `Error` whose message is `problem`, before any prompt is built or request sent.
+- Do not read `process.env`; `resolveKnob` gives the source.
+
+Existing tests that change, because the behaviour they pin changes: `config/registry.test.ts` (options), `src/views/advanced.test.tsx` around line 1242 (the persona row's options), `analyzer/voice-style.test.ts` around line 374 (default engine, no key: "GEMINI_API_KEY is required"). The mocks at the top of `voice-style.test.ts` and its sibling files may be extended.
+
+New tests in a new file `server/src/analyzer/persona-selection.test.ts`, with the real settings, registry and resolver (temporary settings file, no mocks of them): every row of the design's section 1 and of "Effect on existing installs" that concerns resolution; an endpoint whose key belongs to another host stays that endpoint; a Gemini model saved under the local engine gives the automatic Ollama model. Mutation: treat a saved `gemini` like the environment one.
+Checks: `npm run config:sync`, `npm run config:check`, `npm run check:cycles`.
+
+### Task 3 - `auto` becomes the default
+
+- Registry: `default: 'auto'`; the final help text (see "Words that are fixed" below); optional `ConfigKnob.formerDefaults?: (string | number | boolean)[]`, with `['gemini']` on this knob.
 - `envCleanupCandidateKeysFromFileContent` also offers a line whose value is in `formerDefaults`.
-- `resolvePersonaSelection()` handles, in this order: an endpoint id; `local`; `gemini` (without a key: from the environment → as `auto`; saved → `{engine:null, problem: PERSONA_GEMINI_NEEDS_KEY}`); `auto`. `auto` is Gemini when a key resolves, else the target of task 1 mapped to a persona selection: a local target uses "Persona local model" when set; a refusal gives `NO_PERSONA_WRITER`. Use `resolveKnob(...).source` for the environment test; do not read `process.env`.
-- `personaSharesGpu()` is false for no writer. `generateVoiceStylePersona()` throws an `Error` with `problem` before any prompt is built or request sent.
-- `server/.env.example` is regenerated or edited the way `config:sync` / `config:check` expects.
+- `server/.env.example` through `npm run config:sync`.
 
-Tests: every row of the design's section 1 and "Effect on existing installs"; an endpoint whose key belongs to another host stays that endpoint; a Gemini model saved under the local engine gives the automatic Ollama model; Clean up offers `PERSONA_GEN_ENGINE=gemini` and does not offer `=local`; in `cast-design.test.ts`, a job with one described and one undescribed character and no writer designs the first and fails the second with `NO_PERSONA_WRITER`, with no request sent. Mutations: treat a saved `gemini` like the environment one; drop the `formerDefaults` condition.
+Existing tests that change: `config/registry.test.ts` around line 316 (default), and any test that relied on the old default without setting the engine: set it explicitly there.
 
-### Task 3 - One selection per job
+New tests: Clean up offers `PERSONA_GEN_ENGINE=gemini` and does not offer `=local`. In a **new** file `server/src/routes/cast-design.persona-writer.test.ts`, which uses the real `voice-style.js` and `persona-gpu-plan.js` and stubs only the network transports and the sidecar: with no writer, a job with one described and one undescribed character designs the first, fails the second with `NO_PERSONA_WRITER`, and sends no model request. Mutations: drop the `formerDefaults` condition; let `generateVoiceStylePersona` go on without a writer.
+Checks: `npm run config:check`.
 
-`generateVoiceStylePersona`, `personaSharesGpu` and `preparePersonaBatch` take the selection as an argument. `runDesignJob` resolves it once and hands it to the pre-pass, the GPU plan and the lazy path. `voice-style/generate` and `generate-all` resolve it once per request. No default argument that resolves again: a forgotten caller must be a type error.
+### Task 4 - Test preparation
 
-Tests: a key saved between the pre-pass and the design loop changes neither the engine called nor the order; the same for `generate-all`. Mutation: resolve again in the lazy path.
+Tests only. Add `resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' })` to every `vi.mock` factory that replaces `voice-style.js`, so task 5 can call it. The files, in `server/src/routes/` unless a folder is given: `analysis.design-claim-race`, `book-op.design-jobs`, `cast-design.claim-race`, `cast-design.declined-first-design`, `cast-design.scan-blind`, `cast-design`, `qwen-voice.analysis-busy`, `qwen-voice.design-busy-count`, `qwen-voice.design-compare-clone-gate`, `qwen-voice.scan-blind`, `repaired-book-gate-design-sse`, `single-design.analysis-busy`, `single-design.claim-race`, `single-design.declined-clone-gate`, `voice-style`, and `workspace/cast-lock.race` (all `.test.ts`). `git grep -l "voice-style.js'" -- 'server/src/**/*.test.ts'` finds any later addition; a file that does not replace the module needs nothing.
 
-### Task 4 - The server reports the writer
+No assertion changes, no mutation. Check: `npm run test:server` and `npm run test:server-slow` pass with the same test count as before.
 
-`personaWriter` (above) in `envDerived()` of `server/src/routes/user-settings.ts`, computed by a small function next to it, always present. `openapi.yaml`, `npm run openapi:types`, the mock settings (`src/lib/api.ts`: keyless default gives the local writer; saving a key gives Gemini; removing it goes back). `account-slice` initial state gets a value too.
+### Task 5 - One selection per job
 
-Tests (route): fresh keyless install; after saving and removing a key; after changing the default model and engine; no writer; environment lock; `sendsChapterTextOnFallback` true and false. The key itself never appears in the response. Mutation: leave the field out when there is no writer.
+Signatures, exactly (the selection is last and required, so existing readers of the second argument keep working):
 
-### Task 5 - The pause question and the settings picker
+```ts
+generateVoiceStylePersona(character, opts, selection: PersonaSelection)
+personaSharesGpu(selection: PersonaSelection): boolean
+preparePersonaBatch(bookDir: string, selection: PersonaSelection, signal?: AbortSignal)
+```
 
-- `use-local-analyzer-guard.tsx`: with `purpose: 'design'` the target is `account.personaWriter.engine`, compared exactly as the setting's value is today. No writer: never ask.
-- Advanced settings: the option `auto` reads "Automatic: <label>", or "Automatic: no model set up".
+`runDesignJob` resolves the selection once and hands it to the pre-pass, the GPU plan and the lazy path. `voice-style/generate` and `generate-all` resolve it once per request. No default argument that resolves again: a forgotten caller must be a type error.
 
-Tests: automatic + local writer during a render does not ask; an endpoint writer on the render's card asks; the picker label for each kind. Update `seed-same-card-persona.ts` and the e2e spec that uses it. Mutation: use the raw setting again.
+Callers: `routes/cast-design.ts` (the pre-pass, the `sharesGpu` line and the lazy path), `routes/voice-style.ts` (two places each), `tts/persona-gpu-plan.ts`. Tests whose **calls or argument lists** change: `analyzer/voice-style.test.ts`, `voice-style.endpoint.test.ts`, `voice-style.timeout.test.ts`, `tts/prepare-persona-batch.test.ts`, `routes/cast-design.test.ts`, `routes/voice-style.test.ts`. In a direct call, pass `resolvePersonaSelection()` where the test sets the engine through the environment.
 
-### Task 6 - The note under the Gemini key field
+New tests, in `cast-design.persona-writer.test.ts`:
+1. Automatic writer is an endpoint with `gpu: 'none'`, no key, two characters without descriptions; a Gemini key is saved after the first description; **both** requests go to the endpoint. (With a writer on the Qwen card the lazy path never writes a description, so that case cannot prove this.)
+2. Automatic writer is local; a key is saved during the pre-pass; every description still comes from Ollama and before the first voice design.
 
-`PersonaWriterNote` shows one of the five texts of the design's section 5 plus the fallback sentence. It is placed under `GeminiKeyField` in `step-analysis.tsx` (which passes whether its analyzer check failed) and in `model-settings-form.tsx`. Order of the tests in the component: a chosen `gemini` without a key; key saved and writer Gemini; key saved and another writer; no key and (no writer or analyzer check failed); no key and a writer. The "Clean up" sentence shows only when `lockedByEnv`. The fallback sentence: "If the local model or endpoint cannot be reached during analysis, chapter text is sent to Google too. You can turn that off under Analyzer fallback in Advanced settings."
+And in the voice-style route tests, the first case for `generate-all`. Mutations: resolve again in the lazy path (test 1 goes red); resolve again inside the `generate-all` loop.
 
-Tests: five states, the fresh machine without Ollama, both sentences on and off, and that saving a key changes the text without a reload. Mutation: ignore the failed analyzer check.
+### Task 6 - The server reports the writer
 
-### Task 7 - The line where a design starts
+`personaWriter` (above) in `envDerived()` of `server/src/routes/user-settings.ts`, computed by a small function next to it, always sent. Rules:
 
-`PersonaWriterLine` shows "Voice descriptions: <label>" or the problem text. It is placed in `design-scope-picker.tsx` (under the heading), `voice-readiness-gate.tsx` (above the buttons) and `voice-engine-picker.tsx` (by the persona text and its Regenerate button). In the picker it is not a menu item.
+- `openapi.yaml`: described, but **not** in `required`, like its neighbours `resolvedSidecarUrl` and `droppedEndpointEntries`; then `npm run openapi:types`.
+- `account-slice` gets no initial value: until the server answers, the browser shows nothing about the writer.
+- An endpoint id that is not saved any more: the id is the label and `problem` is null; the call gives its own error.
+- `lockedByEnv` is `resolveKnob(...).source === 'env'`.
+- `sendsChapterTextOnFallback`: a key resolves, `resolveAnalyzerFallbackTarget()` is `gemini`, and task 1's target is `local` or `openai`.
+- The picker label: `routes/config.ts` swaps this knob's value state, as it does for the fallback target, and adds `analyzerEngine.optionLabels.auto` from `resolveAutomaticPersonaSelection()`: "Automatic: <label>" or "Automatic: no model set up". `override-row.tsx` already renders `optionLabels`. It names what Automatic would use, **not** the current writer.
+- Mocks in `src/lib/api.ts`: settings (keyless default gives the local writer; saving a key gives Gemini; removing it goes back) and the same option label in the mock config.
 
-Tests: each place, with a writer and without; no other text in those components changes. Mutation: render nothing when there is no writer.
+Tests (route): fresh keyless install; after saving and removing a key; after changing the default model, the analysis engine, and the persona engine through `PUT /api/config`; no writer; environment lock; an endpoint that is gone; `sendsChapterTextOnFallback` true and false; the option label while `local` is chosen and a key exists reads "Automatic: Gemini". The key itself never appears in the response. Mutation: leave the field out when there is no writer.
+Checks: `npm run check:cycles`.
 
-### Task 8 - End to end
+### Task 7 - The pause question
 
-One Playwright spec, `e2e/persona-writer.spec.ts`, in mock mode: setup without a key shows the no-key note; saving a key switches it to the Gemini note; the cast page's scope picker names the writer. Run at phone, tablet and desktop width and look at the screenshots.
+`src/hooks/use-local-analyzer-guard.tsx`: with `purpose: 'design'` the target is `s.account?.personaWriter?.engine`, compared exactly as the setting's value is today. No writer, or no answer from the server yet: do not ask.
 
-### Task 9 - Words
+Files whose seeding changes: `use-local-analyzer-guard.test.tsx` (its `personaEngine` option seeds the setting today; seed the writer instead), `src/test/seed-same-card-persona.ts` and the tests and e2e spec that use it.
 
-Everything in the design's section 7: registry help (final), in-app Help (three topics), wiki pages, plan 284, both release-notes files, `docs/features/INDEX.md`. The wiki's claim that the drawer warns about a missing key is corrected. No text may say that a key is needed to design voices, that Gemini is always the default, or that nothing leaves the computer when a key is saved. New app and release-note sentences follow the Castwright voice rules: plain, concrete, no hype.
+Tests: automatic with a local writer during a render does not ask; an endpoint writer on the render's card asks; no writer does not ask; and Advanced settings shows the server's "Automatic: ..." label (`advanced.test.tsx`). Mutation: use the raw setting again.
+
+### Task 8 - The note under the Gemini key field
+
+New `src/components/persona-writer-note.tsx`. Props: `writer` (the reported field, may be undefined: render nothing), `keySaved` (`apiKeyStatus === 'set'`), `analysisNotReady`. It shows the first that applies; the texts are in the design's section 5:
+
+1. `writer.engine === null && writer.choice === 'chosen'`: `writer.problem`.
+2. key saved and `writer.engine === 'gemini'`: the "Key saved" text. Its Clean up sentence shows only when `lockedByEnv`, and ends "with Clean up, then restart Castwright".
+3. key saved: "Voice descriptions are written by <label>, not Gemini." With no writer at all, `writer.problem`.
+4. no key, and `writer.engine === null` or `analysisNotReady`: the "not set up yet" text.
+5. no key: the "also writes" text with the label.
+
+Then the fallback sentence when `sendsChapterTextOnFallback`: "If the local model or endpoint cannot be reached during analysis, chapter text is sent to Google too. You can turn that off under Analyzer fallback in Advanced settings."
+
+`analysisNotReady` is, in `src/components/setup/step-analysis.tsx`, `readiness.blockers.analyzer.status === 'fail'` (not `warn`: a keyless machine with a working Ollama reports `warn`, "no backup analyzer configured"); in `src/components/model-settings-form.tsx`, a writer of `local` with an empty `account.localAnalyzerModels`. Both place the note directly under `GeminiKeyField`. The note never disables anything.
+
+Text no fainter than `text-ink/60` (`faded-text.guard.test.ts`).
+
+Tests: the five states; a fresh machine without Ollama in both places; the wizard with a `warn` check shows the "also writes" text; both optional sentences on and off; saving a key changes the text without a reload. Mutation: ignore `analysisNotReady`.
+
+### Task 9 - The line where a design starts
+
+New `src/components/persona-writer-line.tsx`, which takes `writer` as a prop: "Voice descriptions: <label>", or `writer.problem`, or nothing while `writer` is undefined. Places:
+
+- `src/components/design-scope-picker.tsx`, under the heading, not as a menu item;
+- `src/components/voice-engine-picker.tsx`, by the persona text and its Regenerate button;
+- `src/modals/voice-readiness-gate.tsx`, above the buttons.
+
+The first two render without a store in their tests, so they take an optional `personaWriter` prop, which `src/views/cast.tsx` and `src/modals/profile-drawer.tsx` read from `s.account?.personaWriter`. The readiness gate reads the store itself.
+
+Tests: each place, with a writer and with none; `cast.tsx` and `profile-drawer.tsx` pass it down; no other text in those components changes. Text no fainter than `text-ink/60`. Mutation: render nothing when there is no writer.
+
+### Task 10 - End to end
+
+One Playwright spec, `e2e/persona-writer.spec.ts`, in mock mode. It sets the three viewports (phone, tablet, desktop) **inside the spec**, because the phone and tablet projects only run `e2e/responsive/`. Cases: setup without a key shows the "also writes" note (mock readiness passes by default) and, with `setup=notready` in the hash, the "not set up yet" note; saving a key switches it to the Gemini note; the cast page's scope picker names the writer. Look at a screenshot of each place at each width: no overflow, readable text.
+
+### Task 11 - Words
+
+Everything in the design's section 7 that is not done yet: in-app Help (`src/data/help-topics.ts`, three topics; `help-topics.test.ts` pins two of the sentences and changes with them), plan 284, both release-notes files, `docs/features/INDEX.md`, and six pages in `docs/wiki/`: `Designing-a-Voice.md` (line 17 says the drawer warns about a missing key; it does not), `Advanced-Settings.md`, `Model-Manager.md`, `Getting-a-Gemini-API-Key.md`, `OpenAI-Compatible-Analyzer-Endpoints.md` and `Troubleshooting.md`. If the registry help changes again, run `npm run config:sync`.
+
+No text may say that a key is needed to design voices, that Gemini is always the default, or that nothing leaves the computer when a key is saved. New app and release-note sentences are plain and concrete, without hype.
+
+Add a row to `docs/testing/onbox-acceptance-register.md` and its live view for the keyless on-box check, by the rules in that file; run `npm run register:build` and `npm run check:onbox-register`. The row stays until the check has been run and recorded.
+
+### Words that are fixed
+
+Registry help: "Which model writes the short voice description behind each designed voice. \"auto\" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. \"gemini\" always uses the Gemini API (Voice-style model). \"local\" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused."
 
 ### Verification
 
@@ -136,10 +216,8 @@ A verify child checks the whole branch and opens a **draft** PR that says it dep
 
 1. waits until #6153 has merged and merges `main` in;
 2. runs the comparison of the design's section 6 (both sets of descriptions, designed voices for three characters) and gives it to the owner; adds a quality sentence only if it is supported;
-3. runs the on-box check: a keyless install with only Ollama designs a full cast, and the same install with an old `PERSONA_GEN_ENGINE=gemini` line does too;
+3. runs the on-box check: a keyless install with only Ollama designs a full cast, and the same install with an old `PERSONA_GEN_ENGINE=gemini` line does too. The outcome is recorded in the acceptance register either way;
 4. runs the review gate, and merges.
-
-If step 3 cannot run before the merge, it becomes a row in the acceptance register.
 
 ## Test plan
 

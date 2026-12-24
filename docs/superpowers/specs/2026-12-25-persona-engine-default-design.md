@@ -81,7 +81,7 @@ The persona routes outside the job (`voice-style/generate`, `generate-all`) use 
 
 The server resolves the writer and reports it with the account settings response: the engine in the setting's own grammar (`local`, `gemini`, an endpoint id, or none), a display label, and the text from section 3 when there is none. The field is always sent, also for none, because the client merges the response into its state and a missing field would leave the old writer on screen. The browser never works it out.
 
-That response already comes back when a key or the default analysis model is saved. Saves and resets in Advanced settings already refetch it (`src/store/config-slice.ts`). The settings picker labels the default "Automatic: Gemini" or "Automatic: Ollama, qwen3.5:4b".
+That response already comes back when a key or the default analysis model is saved. Saves and resets in Advanced settings already refetch it (`src/store/config-slice.ts`). The settings picker labels the default "Automatic: Gemini" or "Automatic: Ollama, qwen3.5:4b": what Automatic would use, also while another engine is chosen. The server sends that label too.
 
 The "pause the running generation?" question (`use-local-analyzer-guard`) uses the reported **engine**. It exempts local Ollama by comparing with `local`, so a model name there would make it ask for no reason.
 
@@ -95,7 +95,8 @@ The "pause the running generation?" question (`use-local-analyzer-guard`) uses t
    voice. For that, the character's name, profile and up to six of their lines
    are sent to Google, even if your books are analysed by a local model.
    To change this, set Persona generation engine in Advanced settings. If
-   that setting is locked by server/.env, remove the line with Clean up.
+   that setting is locked by server/.env, remove the line with Clean up,
+   then restart Castwright.
 
  No key, another model writes:
    Without a Gemini key, <Ollama, qwen3.5:4b> also writes the short description
@@ -113,7 +114,7 @@ The "pause the running generation?" question (`use-local-analyzer-guard`) uses t
    The second text from section 3.
 ```
 
-The third text applies when the server reports no writer, and in the wizard also when the step's own analyzer check fails. The server reports "Ollama, qwen3.5:4b" even when Ollama is not installed yet, and a new user must not read that it writes anything. The lock sentence shows only when the setting is locked.
+The third text applies when the server reports no writer, in the wizard also when the step's own analyzer check fails (`fail`, not `warn`), and in Model Manager also when the writer is Ollama and it reports no installed model. The server reports "Ollama, qwen3.5:4b" even when Ollama is not installed yet, and a new user must not read that it writes anything. The lock sentence shows only when the setting is locked.
 
 If a saved key also makes Gemini the fallback for analysis (`analyzer.fallback.target`), one more sentence says that chapter text goes to Google when the local model or endpoint cannot be reached.
 
@@ -161,4 +162,4 @@ The branch is built on the Docker branch (`feat/ops-433-docker-image`), because 
 
 ## Review record
 
-Revision 3, after two adversarial reviews on 2026-12-25 (first: 2 critical, 10 significant; second: 0 critical, 4 significant; all applied). The first draft stopped the whole job when no model could write personas. That was dropped, because it would have stopped jobs that design described characters today.
+Revision 3, after two adversarial reviews on 2026-12-25 (first: 2 critical, 10 significant; second: 0 critical, 4 significant; all applied). The first draft stopped the whole job when no model could write personas. That was dropped, because it would have stopped jobs that design described characters today. A review of plan 309 the same day settled the Model Manager case and the picker label.
