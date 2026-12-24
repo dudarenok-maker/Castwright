@@ -7,7 +7,7 @@ set -euo pipefail
 image="$1"; shift
 name="castwright-smoke-$$"; url=http://127.0.0.1:18080
 fail() { echo "FAIL: $*" >&2; docker logs --tail 60 "$name" >&2 || true; exit 1; }
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" "$name-dri" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" "$name-dri" "$name-audio" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # PUID 1234 has no account in the base image, unlike the default 1000.
 start() { docker run -d --name "$name" -e PUID=1234 -e PGID=1234 -v "$name-data:/data" -v "$name-ws:/workspace" "$@" >/dev/null; }
@@ -64,7 +64,7 @@ local_mode=(-p 127.0.0.1:18080:8080 -e LAN_HTTPS=0 -e BIND_HOST=0.0.0.0 ${ACCELE
 expected_profile="${ACCELERATOR:-}"
 if [ -z "$expected_profile" ] && [ "$#" = 0 ]; then expected_profile=cpu; fi
 
-echo "1/6 a bare docker run exposes nothing"
+echo "1/7 a bare docker run exposes nothing"
 start -p 127.0.0.1:18080:8080 "$image"
 wait_healthy
 code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/api/library" || true)"
@@ -72,7 +72,7 @@ code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/api/library" || true)"
 docker rm -f "$name" >/dev/null
 docker volume rm "$name-data" "$name-ws" >/dev/null
 
-echo "2/6 first load: a cut-off runtime install recovers, then ffmpeg and Kokoro install and it speaks"
+echo "2/7 first load: a cut-off runtime install recovers, then ffmpeg and Kokoro install and it speaks"
 start "${local_mode[@]}" "$@" "$image"
 wait_healthy
 curl -fsS -m 10 "$url/" | grep -q '<div id="root"' || fail "UI not served"
@@ -100,14 +100,14 @@ until_ok 600 '"installed":true' /api/kokoro/detect
 speaks "synthesis failed after the first load"
 [ "$(docker exec "$name" stat -c %u /data/voices/kokoro/kokoro-v1.0.onnx)" = 1234 ] || fail "app is not running as PUID"
 
-echo "3/6 a new container keeps everything and speaks"
+echo "3/7 a new container keeps everything and speaks"
 stop_cleanly
 start "${local_mode[@]}" "$@" "$image"
 wait_healthy
 until_ok 10 '"installed":true' /api/ffmpeg/detect
 speaks "synthesis failed after recreating the container"
 
-echo "4/6 a runtime from older requirements is updated at start, then speaks"
+echo "4/7 a runtime from older requirements is updated at start, then speaks"
 current="$(req_hash)" || fail "the stamp has no reqHash"
 docker exec "$name" sed -i 's/"reqHash": *"[^"]*"/"reqHash": "older"/' "$stamp"
 stop_cleanly
@@ -121,7 +121,7 @@ done
 speaks "synthesis failed after the update"
 stop_cleanly
 
-echo "5/6 the app keeps the group that owns a graphics device"
+echo "5/7 the app keeps the group that owns a graphics device"
 docker run --rm --entrypoint sh -v "$name-dri:/dri" "$image" -c 'touch /dri/renderD128 && chgrp 4242 /dri/renderD128'
 start "${local_mode[@]}" -v "$name-dri:/dev/dri" "$@" "$image"
 wait_healthy
@@ -129,7 +129,32 @@ groups="$(docker exec "$name" sh -c 'grep "^Groups:" "/proc/$(pgrep -o -f "^node
 grep -qw 4242 <<<"$groups" || fail "the app lost the device's group: $groups"
 docker rm -f "$name" >/dev/null
 
-echo "6/6 LAN mode: HTTPS, this machine trusted, other addresses need a token"
+echo "6/7 nothing planted in /data runs as root or takes over a folder"
+# A volume mounted inside /data starts out root-owned.
+start "${local_mode[@]}" -v "$name-audio:/data/audio" "$@" "$image"
+wait_healthy
+[ "$(docker exec "$name" stat -c %u /data/audio)" = 1234 ] || fail "a volume mounted in /data was left to root"
+# Planted as the app user, which owns /data.
+docker exec -u 1234:1234 "$name" sh -ec '
+  for tool in curl setpriv; do
+    printf "#!/bin/sh\n[ \$(id -u) = 0 ] && : > /data/root-ran-$tool\nexec /usr/bin/$tool \"\$@\"\n" > /data/bin/$tool
+    chmod +x /data/bin/$tool
+  done
+  echo "output = /etc/written-by-curlrc" > /data/.curlrc
+  rm -rf /data/logs
+  ln -s /etc /data/logs'
+docker restart -t 30 "$name" >/dev/null
+wait_healthy
+for tool in curl setpriv; do
+  docker exec "$name" test ! -e "/data/root-ran-$tool" || fail "root ran /data/bin/$tool"
+done
+docker exec "$name" test ! -e /etc/written-by-curlrc || fail "root's curl read /data/.curlrc"
+owner="$(docker exec "$name" stat -c %u:%g /etc)"
+[ "$owner" = 0:0 ] || fail "the link at /data/logs gave /etc to $owner"
+docker exec -u 1234:1234 "$name" rm -f /data/bin/curl /data/bin/setpriv /data/.curlrc /data/logs
+stop_cleanly
+
+echo "7/7 LAN mode: HTTPS, this machine trusted, other addresses need a token"
 start --network host -e LAN_HTTPS=1 "$image"
 wait_healthy
 code="$(docker exec "$name" curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/library)"

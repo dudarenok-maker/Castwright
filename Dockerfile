@@ -55,12 +55,15 @@ ENV NODE_ENV=production HOME=/data APP_RUN_DIR=/data/run APP_LOG_DIR=/data/logs 
     WORKSPACE_DIR=/workspace PYTHONDONTWRITEBYTECODE=1 CASTWRIGHT_CONTAINER=1 \
     TRUST_STORES=nss
 # The runtime and ffmpeg live on the /data volume, so they outlive the container.
-ENV SIDECAR_VENV_DIR=/data/venv PATH=/data/bin:$PATH PIP_NO_CACHE_DIR=1 \
+# PATH stays system-only: /data belongs to the app user, and the entrypoint and
+# health check run as root. The entrypoint adds /data/bin for the app alone.
+ENV SIDECAR_VENV_DIR=/data/venv PIP_NO_CACHE_DIR=1 \
     PIP_CONSTRAINT=/app/docker/constraints.txt
 VOLUME ["/data", "/workspace"]
 EXPOSE 8080 8443
+# -q, first: HOME=/data, so curl would otherwise read a .curlrc the app can write.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD \
-  curl -fsS "http://127.0.0.1:${PORT:-8080}/api/health" || curl -fsSk "https://127.0.0.1:${LAN_HTTPS_PORT:-8443}/api/health"
+  curl -q -fsS "http://127.0.0.1:${PORT:-8080}/api/health" || curl -q -fsSk "https://127.0.0.1:${LAN_HTTPS_PORT:-8443}/api/health"
 ENTRYPOINT ["tini", "-g", "--", "castwright-entrypoint"]
 # Not `npm run start:prod`: that starts the server detached and exits, which
 # would stop the container.

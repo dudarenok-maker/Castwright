@@ -110,7 +110,7 @@ test('the entrypoint creates every folder the Dockerfile links into /data', () =
 
   const created = new Set();
   for (const line of codeLines('docker/entrypoint.sh')) {
-    if (!/^\s*install\s+-d\s/.test(line)) continue;
+    if (!/^\s*"\$\{run\[@\]\}" mkdir -p\s/.test(line)) continue;
     for (const [, braced, plain] of line.matchAll(/\/data\/(?:\{([^}]*)\}|([\w./-]+))/g)) {
       for (const folder of braced ? braced.split(',') : [plain]) created.add(folder);
     }
@@ -118,6 +118,38 @@ test('the entrypoint creates every folder the Dockerfile links into /data', () =
   for (const folder of linked) {
     assert.ok(created.has(folder), `the entrypoint does not create /data/${folder}`);
   }
+});
+
+/* A link planted at a folder name must not hand its target to the app user. */
+test('the entrypoint creates and corrects nothing as root through a link', () => {
+  const code = codeLines('docker/entrypoint.sh').join('\n');
+  assert.doesNotMatch(code, /\binstall\s+-d\b/);
+  assert.doesNotMatch(code, /^\s*mkdir\b.*\/data/m, 'root creates a folder under /data');
+  assert.match(
+    code,
+    /find \/data -mindepth 1 -maxdepth 1 .*-exec chown -h "\$uid:\$gid" \{\} \+/,
+    'the direct children of /data are not corrected without following links',
+  );
+});
+
+/* The app user owns /data, so nothing there may be run or read by root. */
+test('only the app, after privileges are dropped, has /data/bin on PATH', () => {
+  assert.doesNotMatch(imageEnv().get('PATH') ?? '', /\/data/, 'the image PATH reaches /data');
+  const code = codeLines('docker/entrypoint.sh')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  assert.deepEqual(
+    code.filter((l) => l.includes('/data/bin') && !l.startsWith('"${run[@]}" mkdir')),
+    ['exec "${run[@]}" env PATH="/data/bin:$PATH" "$@"'],
+  );
+  assert.equal(code.at(-1), 'exec "${run[@]}" env PATH="/data/bin:$PATH" "$@"');
+});
+
+test('the health check reads no curlrc', () => {
+  const check = instructions().find((l) => /^HEALTHCHECK\s/i.test(l));
+  const calls = check.match(/\bcurl\s+\S+/g) ?? [];
+  assert.equal(calls.length, 2);
+  for (const call of calls) assert.equal(call, 'curl -q', '-q works only as the first option');
 });
 
 test('the entrypoint creates an account for a PUID that has none', () => {
@@ -300,7 +332,6 @@ test('the image bakes no voice engine runtime', () => {
 test('the image keeps the runtime, ffmpeg and the version list where the app expects them', () => {
   const env = imageEnv();
   assert.equal(env.get('SIDECAR_VENV_DIR'), '/data/venv');
-  assert.match(env.get('PATH') ?? '', /^\u0022?\/data\/bin:/, '/data/bin is not first on PATH');
   assert.equal(env.get('PIP_NO_CACHE_DIR'), '1');
   assert.equal(env.get('PIP_CONSTRAINT'), '/app/docker/constraints.txt');
 });
@@ -336,8 +367,8 @@ test('CI fails an image above 600 MB unpacked', () => {
 
 test('the smoke test kills the container during the runtime install and checks it was unfinished', () => {
   const code = codeLines('docker/smoke.sh').join('\n');
-  const stage = /^echo "2\/6[\s\S]*?^echo "3\/6/m.exec(code);
-  assert.ok(stage, 'stage 2/6 was not found');
+  const stage = /^echo "2\/7[\s\S]*?^echo "3\/7/m.exec(code);
+  assert.ok(stage, 'stage 2/7 was not found');
   assert.match(
     stage[0],
     /bootstrap[\s\S]*sleep 30\n\s*docker kill "\$name"[\s\S]*test -d \/data\/venv[\s\S]*! test -e \/data\/venv\/\.venv-stamp\.json[\s\S]*bootstrap/,

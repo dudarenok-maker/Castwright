@@ -32,7 +32,11 @@ if [ "$(stat -c %u:%g /data)" != "$uid:$gid" ]; then
   echo "Changing the owner of /data to $uid:$gid. With an installed voice engine runtime this can take a while."
   chown -R "$uid:$gid" /data
 fi
-install -d -o "$uid" -g "$gid" /data/{bin,run,logs,voices,voices/kokoro,handoff,handoff/inbox,handoff/outbox,audio,audio/voices,sidecar-run}
+# The app user owns /data and can plant links there, so root corrects only the
+# direct children, never through a link (a volume mounted there starts out
+# root-owned), and the folders are created as the app user.
+find /data -mindepth 1 -maxdepth 1 \( ! -uid "$uid" -o ! -gid "$gid" \) -exec chown -h "$uid:$gid" {} +
+"${run[@]}" mkdir -p /data/{bin,run,logs,voices,voices/kokoro,handoff,handoff/inbox,handoff/outbox,audio,audio/voices,sidecar-run}
 
 # Docker creates a missing bind-mount folder as root. Never touch one with content.
 mkdir -p /workspace
@@ -46,4 +50,5 @@ if [ "${LAN_HTTPS:-}" = 1 ]; then
   "${run[@]}" node /app/scripts/setup-lan-certs.mjs --best-effort
 fi
 cd /app/server
-exec "${run[@]}" "$@"
+# Only here, with privileges dropped, is the app's ffmpeg on PATH.
+exec "${run[@]}" env PATH="/data/bin:$PATH" "$@"

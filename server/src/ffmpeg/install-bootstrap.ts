@@ -1,6 +1,6 @@
 /* Plan 307 task 7 (#433) — installs ffmpeg inside a container, which ships
    without one. A pinned build is downloaded, checked, unpacked and put behind
-   launchers in $HOME/bin (first on the image's PATH).
+   launchers in $HOME/bin (first on the app's PATH; see docker/entrypoint.sh).
 
    State machine:
      detecting → installing → installed
