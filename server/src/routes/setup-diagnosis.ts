@@ -9,13 +9,15 @@ import { findPython312 } from '../tts/python-discovery.js';
 import type { BlockerDiagnosis, BlockerCause } from './setup-readiness.js';
 import type { PackageFault } from '../tts/models-status.js';
 import type { AnalysisEngine } from '../analyzer/model-id.js';
+import type { RuntimeUpdateState } from '../tts/venv-bootstrap.js';
+import { isContainer } from '../container.js';
 
 const PYTHON_PROBE_TTL_MS = 10_000;
 let pythonProbeCache: { found: boolean; expiresAt: number } | null = null;
 
 /** True if a Python 3.12 interpreter is found — TTL-cached (10s) so a
     stuck-venv incident's repeated polls don't repeatedly spawn interpreter
-    probes. Only call this when `!sidecarVenvPresent()` — a healthy system
+    probes. Only call this when runtimeState() is not 'complete' — a healthy system
     should never pay this subprocess cost. */
 export function probePython312Cached(nowFn: () => number = Date.now): boolean {
   const now = nowFn();
@@ -30,6 +32,7 @@ export function _resetPythonProbeCacheForTests(): void {
 }
 
 export interface SidecarDiagnosisInput {
+  /** runtimeState() === 'complete': an unfinished runtime reads as missing (#433). */
   venvPresent: boolean;
   /** Only meaningful when !venvPresent — pass probePython312Cached()'s result. */
   pythonFound: boolean;
@@ -40,6 +43,14 @@ export interface SidecarDiagnosisInput {
   supervisorActive: boolean;
   supervisorTripped: boolean;
   supervisorExhausted: boolean;
+  /** The supervisor is parked because the runtime is missing or being worked
+      on (#433). Reads as "not set up", whatever else is true. */
+  supervisorParked?: boolean;
+  /** The runtime is complete but cannot run: another Python, or its interpreter
+      is gone (#433). */
+  needsPythonRebuild?: boolean;
+  /** The in-place update after an image update: running, or failed (#433). */
+  runtimeUpdate?: RuntimeUpdateState | null;
   /** The existing diagnostics 'sidecar' check reporting reachable. */
   sidecarReachable: boolean;
 }
@@ -55,7 +66,42 @@ function diagnosis(
 }
 
 export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis {
-  if (!input.venvPresent) {
+  if (input.runtimeUpdate?.state === 'updating') {
+    const step = input.runtimeUpdate.step;
+    return diagnosis(
+      'fail',
+      'venv-updating',
+      `The voice engine runtime is being updated${step ? `: ${step}` : '.'}`,
+      'This runs once after an app update and can take several minutes.',
+    );
+  }
+  /* An update that took the core package with it leaves nothing to start. */
+  if (
+    input.runtimeUpdate?.state === 'failed' &&
+    !input.corePackageInstalled &&
+    !input.sidecarReachable
+  ) {
+    return diagnosis(
+      'fail',
+      'venv-broken',
+      'The voice engine runtime update failed and left the runtime unusable.',
+      'Rebuild the voice engine runtime. Your models and voices are kept.',
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+    );
+  }
+  /* Ahead of the parked branch, whose "Set up" answers "Already installed.". A
+     reachable engine is running from somewhere else, so this branch skips it
+     (the next one still reports a parked supervisor). */
+  if (input.venvPresent && input.needsPythonRebuild && !input.sidecarReachable) {
+    return diagnosis(
+      'fail',
+      'venv-broken',
+      'The voice engine runtime was built for a different Python and cannot start.',
+      'Rebuild the voice engine runtime. Your models and voices are kept.',
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+    );
+  }
+  if (!input.venvPresent || input.supervisorParked) {
     if (!input.pythonFound) {
       return diagnosis(
         'fail',
@@ -68,7 +114,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'fail',
       'venv-missing',
       'Voice engine runtime not set up.',
-      'Set up the voice engine runtime — this is a one-time, ~2 GB download.',
+      'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
       { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
     );
   }
@@ -78,7 +124,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'venv-broken',
       'The voice engine runtime looks incomplete — a previous setup may have been interrupted.',
       `Re-run the voice engine runtime setup. If it reports the runtime was built for a different profile, delete ${input.venvDir} and re-run setup.`,
-      { kind: 'venv-bootstrap', label: 'Rebuild the voice engine runtime' },
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
     );
   }
   if (input.supervisorExhausted) {
@@ -114,6 +160,15 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'unreachable-transient',
       'The voice engine is starting up.',
       'This usually resolves within a few seconds.',
+    );
+  }
+  if (input.runtimeUpdate?.state === 'failed') {
+    return diagnosis(
+      'warn',
+      'venv-update-failed',
+      'The voice engine runtime could not be updated. It is running on the previous one.',
+      'Retry the update, or restart the app to try again.',
+      { kind: 'venv-update', label: 'Retry the update' },
     );
   }
   return diagnosis('pass', 'pass', 'Voice engine ready.', '');
@@ -262,21 +317,40 @@ export interface FfmpegDiagnosisInput {
   belowFloor: boolean;
   /** The declared floor, for the message copy. Null = check disabled. */
   minimum: string | null;
+  /** Defaults to CASTWRIGHT_CONTAINER (#433). */
+  inContainer?: boolean;
+}
+
+/** A missing binary. In a container the app installs it; elsewhere the user's
+    package manager does. */
+function ffmpegMissing(
+  input: FfmpegDiagnosisInput,
+  cause: BlockerCause,
+  message: string,
+  remediation: string,
+): BlockerDiagnosis {
+  if (input.inContainer ?? isContainer()) {
+    return diagnosis('fail', cause, message, 'Install ffmpeg with the button.', {
+      kind: 'ffmpeg-install',
+      label: 'Install ffmpeg',
+    });
+  }
+  return diagnosis('fail', cause, message, remediation);
 }
 
 export function diagnoseFfmpeg(input: FfmpegDiagnosisInput): BlockerDiagnosis {
   if (!input.ffmpegPresent && !input.ffprobePresent) {
-    return diagnosis(
-      'fail', 'both-missing',
+    return ffmpegMissing(
+      input, 'both-missing',
       'ffmpeg and ffprobe are not on PATH.',
       'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.',
     );
   }
   if (!input.ffmpegPresent) {
-    return diagnosis('fail', 'ffmpeg-missing', 'ffmpeg is not on PATH.', 'Install ffmpeg for your OS, then click Recheck.');
+    return ffmpegMissing(input, 'ffmpeg-missing', 'ffmpeg is not on PATH.', 'Install ffmpeg for your OS, then click Recheck.');
   }
   if (!input.ffprobePresent) {
-    return diagnosis('fail', 'ffprobe-missing', 'ffprobe is not on PATH.', 'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.');
+    return ffmpegMissing(input, 'ffprobe-missing', 'ffprobe is not on PATH.', 'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.');
   }
   /* ops-35 (#1877): installed, but older than the declared SUPPORT floor.
      That is "we have not tested this", not "this is broken" — so it WARNS.
@@ -321,6 +395,8 @@ export interface AnalyzerDiagnosisInput {
   geminiKeySet: boolean;
   /** #3084 — engine 'openai': the default analysis model names a saved endpoint. */
   defaultEndpointConfigured: boolean;
+  /** Defaults to this process: a container cannot install Ollama into itself. */
+  inContainer?: boolean;
 }
 
 export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosis {
@@ -346,6 +422,13 @@ export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosi
     }
   } else {
     if (!input.ollamaReachable) {
+      if (input.inContainer ?? isContainer()) {
+        return diagnosis(
+          'fail', 'ollama-unreachable',
+          input.ollamaError ?? 'The Ollama analyzer is not reachable.',
+          'Set COMPOSE_PROFILES=ollama in .env for the bundled Ollama, or OLLAMA_URL for your own, then run docker compose up -d.',
+        );
+      }
       return diagnosis(
         'fail', 'ollama-unreachable',
         input.ollamaError ?? 'The local Ollama analyzer is not reachable.',

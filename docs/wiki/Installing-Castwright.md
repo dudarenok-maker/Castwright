@@ -8,6 +8,8 @@ condensed quickstart.
 
 This guide walks a deployer through bringing the app up on a clean Windows, macOS, or Linux machine after extracting `castwright-vX.Y.Z.zip` from a [GitHub release](https://github.com/dudarenok-maker/Castwright/releases).
 
+Running a Linux server with Docker? Skip the zip and see [Docker (Linux)](#docker-linux).
+
 After install you'll have a single command (`npm run start:prod`) that brings up the Node server, the Python voice engine (port 9000), and the built frontend.
 
 > **New in v1.13.0 — LAN HTTPS is on by default.** A production start now serves over **HTTPS on `:8443`, bound to every interface**, so phones, tablets, and the Android companion work out of the box — no more discovering `npm run start:lan` by hand. On first launch the app provisions a local `mkcert` certificate automatically (Pinokio installs `mkcert` for you; native installs use the copy you install once, below). If no certificate can be made, it **falls back cleanly to `http://localhost:8080` on the local machine only** — it never fails to start. A `LAN_AUTH_TOKEN` is auto-generated so the LAN API is authenticated (devices still pair) from the first boot. To opt back out, set `LAN_HTTPS=0` in `server/.env`. Full details in [Mobile + tablet access over LAN HTTPS](#mobile--tablet-access-over-lan-https) below.
@@ -120,7 +122,7 @@ npm run start:prod
   <img alt="The Setup Wizard's Voice step — the shared voice-engine runtime plus the per-book engine recommendation" src="images/installing-castwright/02-install-windows.png">
 </picture>
 
-Browser opens `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod` in the same folder.
 
@@ -158,7 +160,7 @@ npm run start:prod
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
 
-Browser opens `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
 
@@ -194,9 +196,233 @@ cp server/.env.example server/.env
 npm run start:prod
 ```
 
-Browser: `https://localhost:8443` (the v1.13.0 LAN-HTTPS default; falls back to `http://localhost:8080` if no LAN certificate is present — see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)).
+Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
 To stop: `npm run stop:prod`.
+
+---
+
+## Docker (Linux)
+
+Run Castwright on a Linux server in a container. It works with an NVIDIA card, an
+AMD card (experimental) or no graphics card. Ollama is optional. You don't need
+the release zip, Node, Python or ffmpeg. The image starts with version 1.19.0.
+
+Tested with Docker Desktop and an NVIDIA card. A native Linux host with a GPU is
+not confirmed yet. If you run one, please
+[tell us how it goes](https://github.com/dudarenok-maker/Castwright/issues).
+
+The image is small: about 150 MB to download and 440 MB on disk. The rest is
+downloaded in the setup wizard, when you choose it, and stays on your disk.
+
+### What you need
+
+- **Docker Engine 28 or newer.** Older ones let your local network reach a port
+  meant for this machine only. Check with `docker version --format '{{.Server.Version}}'`.
+- **Docker Compose 2.24.4 or newer.** The override files use `!reset`.
+- **For an NVIDIA card, the NVIDIA Container Toolkit.**
+- **Disk space** for the voice engine runtime, plus voices and models:
+
+  | Card | Runtime on disk | Free space to have while it installs |
+  |---|---|---|
+  | NVIDIA | about 8 GB | about 16 GB |
+  | AMD | about 16 GB | about 32 GB |
+  | None (CPU) | about 2 GB | about 4 GB |
+
+### Install and start
+
+```bash
+mkdir castwright && cd castwright
+curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.yml
+```
+
+The image and the compose files appear some time after the release itself. If a
+download answers "404", try again later.
+
+Before the first start, make a `.env` file next to the compose file. The app runs
+as `PUID` and `PGID` (both `1000` unless you set them), so set them to your own
+numbers, from `id -u` and `id -g`, **before the first start**:
+
+```
+PUID=1000
+PGID=1000
+# To run the bundled Ollama as a second container:
+COMPOSE_PROFILES=ollama
+```
+
+Then start it, with the command for your machine.
+
+```bash
+# NVIDIA card
+docker compose up -d
+```
+
+For a machine without a graphics card, or with an AMD card, see the sections
+below.
+
+Open `http://localhost:8080`. From another computer, tunnel in first, then open
+the same address there:
+
+```bash
+ssh -L 8080:localhost:8080 <server>
+```
+
+### What the setup wizard downloads
+
+The app stays locked until the voice engine, ffmpeg, a voice and analysis are
+ready.
+
+| Step | Download or size |
+|---|---|
+| Voice engine runtime | the version for your card; sizes on disk are in the table above |
+| ffmpeg | about 50 MB to download |
+| Kokoro voice | about 330 MB |
+| Qwen3-TTS voice (needs a graphics card) | about 5 GB |
+| Coqui XTTS voice | about 1.8 GB |
+| Analysis model (bundled Ollama) | depends on the model you pick |
+
+If you later add or change a graphics card, the wizard and the Model Manager
+offer **Rebuild**, which downloads the runtime again. Your models and voices are
+kept.
+
+To remove a model from the bundled Ollama, use the command line. The app's Remove
+button only works when Ollama is on the same machine as Castwright.
+
+```bash
+docker compose exec ollama ollama rm <model>
+```
+
+### Without a GPU
+
+Kokoro runs on the CPU. Qwen3-TTS needs a graphics card.
+
+```bash
+curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.cpu.yml
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
+```
+
+Use the same `-f` options every time you run `docker compose`, updates included.
+
+### AMD graphics card (experimental)
+
+This has not been tried on an AMD card yet. It passes `/dev/kfd` and `/dev/dri`
+to the containers, and uses Ollama's ROCm image.
+
+```bash
+curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.amd.yml
+docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d
+```
+
+Use the same `-f` options every time you run `docker compose`, updates included.
+
+### Your own Ollama, or another server
+
+You can use an Ollama you already run, or Gemini with an API key, instead of the
+bundled one. Leave `COMPOSE_PROFILES=ollama` out of `.env`. For Ollama, put its
+address in `.env` and run `docker compose up -d` again (with your `-f` options):
+
+```
+# Ollama on this machine
+OLLAMA_URL=http://host.docker.internal:11434
+# or on another computer
+# OLLAMA_URL=http://<address>:11434
+```
+
+An Ollama on this machine must listen on more than `127.0.0.1` (set its
+`OLLAMA_HOST`), or the container cannot reach it. Ollama has no login, so keep
+port 11434 closed to your network with the firewall. With the LAN file below,
+leave `OLLAMA_URL` unset for an Ollama on this machine: it is found at
+`127.0.0.1`.
+
+That command recreates the container, so let any install in progress finish
+first.
+
+### Where your data lives
+
+- Models, the voice engine runtime, ffmpeg, settings, saved keys and paired
+  devices are in the `/data` Docker volume.
+- Books are in the `./castwright-workspace` folder next to the compose file. To
+  use another folder, set `CASTWRIGHT_WORKSPACE` in `.env`, for example
+  `CASTWRIGHT_WORKSPACE=/srv/audiobooks`. That is the only way to choose the
+  library folder.
+- An existing folder must be writable by `PUID` and `PGID`.
+- If you set an export sync folder in the app, put it under `/workspace`. Files
+  anywhere else are lost at the next update.
+
+### Back up
+
+Back up two things: your library folder, and the `/data` volume, which holds your
+saved keys and paired devices. This copies the volume to a file in the current
+folder, without the runtime (the wizard can install it again):
+
+```bash
+docker compose stop
+docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 \
+  tar czf /backup/castwright-data.tar.gz --exclude=./venv -C /data .
+docker compose start
+```
+
+Keep that file private: it contains your keys.
+
+### Security
+
+Local mode has no login, so it is published to this machine only. Do not change
+`127.0.0.1` to `0.0.0.0`.
+
+In both local and LAN mode, a reverse proxy or tunnel on the same host counts as
+"this computer" and is let in without a token. Give the proxy its own login.
+
+### Update
+
+Download the compose files you use again, then:
+
+```bash
+docker compose pull
+docker compose up -d
+docker image prune
+```
+
+The last command removes old images. The in-app updater is off in a container.
+
+If a new image needs different voice engine packages, the app updates the runtime
+by itself at start and shows the progress. If Python itself changed, it asks you
+to **Rebuild**.
+
+### Remove
+
+```bash
+docker compose down -v --rmi all
+```
+
+`-v` deletes your models, the voice engine runtime, ffmpeg, settings, saved keys
+and paired devices. It never deletes your books. Delete the library folder
+yourself if you no longer want them.
+
+### Phones and tablets
+
+The LAN file serves HTTPS on port 8443 with device pairing. It uses the host's
+network, so it works on Linux only. Ports 8443 and 9000 must be free. With the
+bundled Ollama, port 11434 must be free too: stop an Ollama that already runs on
+the host, or use that one instead. Allow 8443 through the host's firewall.
+
+```bash
+curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.lan.yml
+docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d
+```
+
+With an AMD card or no graphics card, add that file's `-f` option too. Use the
+same `-f` options every time you run `docker compose`, updates included.
+
+Start pairing on the server itself, or from another computer through a tunnel:
+
+```bash
+ssh -L 8443:localhost:8443 <server>
+```
+
+Then open `https://localhost:8443`. To use the web app on a phone, download the
+certificate from `https://<server>:8443/cert/root.crt` and install it there. The
+app may mention `npm run install:cert-mobile`; that command does not exist in a
+container.
 
 ---
 

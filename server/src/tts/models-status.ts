@@ -5,6 +5,8 @@
    runtime (venv/process) axis and GPU info, and composes over the small
    voice-engine registry. Pure over injected probe results (fs/network I/O lives
    in the route handler, mirroring setup-diagnosis.ts). */
+import type { RuntimeRebuildInfo } from './runtime-rebuild.js';
+import type { VenvBootstrapJob } from './venv-bootstrap.js';
 import { VOICE_ENGINES, type VoiceEngineId } from './voice-engine-registry.js';
 import { deriveEngineHealth, type EngineHealthState } from './engine-health.js';
 import { recommendEngines, type RecommendationSet } from './engine-recommendation.js';
@@ -15,6 +17,13 @@ export interface RuntimeStatus {
   installedOnDisk: boolean;
   pythonFound: boolean;
   process: RuntimeProcessState;
+  /* #433 — see runtime-rebuild.ts. */
+  profile: RuntimeRebuildInfo['profile'];
+  wantedProfile: RuntimeRebuildInfo['wantedProfile'];
+  needsRebuild: RuntimeRebuildInfo['needsRebuild'];
+  fallback: RuntimeRebuildInfo['fallback'];
+  /** The running runtime bootstrap job, or null. */
+  job: VenvBootstrapJob | null;
 }
 
 /** #2533 — this module's own `state` field stays the disk-only/coarse 4-value
@@ -133,11 +142,16 @@ export function buildModelsStatus(input: BuildModelsStatusInput): ModelsStatus {
       (p.importOk === false || (p.importOk === undefined && p.specPresent === false));
     engines[entry.id] = { state, packageBroken, packageFault: classifyPackageFault(p.importOk, p.specPresent) };
   }
+  /* #433 — Qwen cannot be installed on the CPU runtime. Before there is a
+     runtime, the card the install would be made for decides. */
+  const { installedOnDisk, profile, wantedProfile } = input.runtime;
+  const cpuRuntime = profile === 'cpu' || (!installedOnDisk && wantedProfile === 'cpu');
+  const qwenUnavailable = cpuRuntime && !input.engines.qwen.packageOnDisk;
   return {
     runtime: input.runtime,
     engines,
     info: input.info,
-    recommendation: recommendEngines(input.info.vramTotalMb),
+    recommendation: recommendEngines(input.info.vramTotalMb, qwenUnavailable),
   };
 }
 

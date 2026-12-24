@@ -6328,6 +6328,62 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ModelsStatus' }
 
+  /api/ffmpeg/detect:
+    get:
+      summary: Probe for ffmpeg and ffprobe
+      operationId: detectFfmpeg
+      responses:
+        '200':
+          description: Whether both are on PATH. No job is started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegDetectResult' }
+
+  /api/ffmpeg/install:
+    post:
+      summary: Install ffmpeg inside a container
+      operationId: startFfmpegInstall
+      responses:
+        '202':
+          description: Job accepted and started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegInstallJob' }
+        '409':
+          description: Not running in a container.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+
+  /api/ffmpeg/install/{id}:
+    get:
+      summary: Poll an ffmpeg install job
+      operationId: getFfmpegInstallJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current job state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegInstallJob' }
+        '404':
+          description: No such job.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+
   /api/setup/venv/detect:
     get:
       summary: Probe the Python venv and interpreter
@@ -6343,12 +6399,40 @@ paths:
     post:
       summary: Start a venv bootstrap job
       operationId: startVenvBootstrap
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rebuild:
+                  type: boolean
+                  description: |
+                    Remove the voice engine runtime and build it again. The voice
+                    engine is stopped for the duration.
+                update:
+                  type: boolean
+                  description: |
+                    Retry the in-place update of the runtime to this release's
+                    requirements. The voice engine is stopped for the duration.
+                    Ignored when `rebuild` is true.
       responses:
         '202':
           description: Job accepted and started.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VenvBootstrapJob' }
+        '409':
+          description: A rebuild or update was refused because a generation, voice-design or analysis job is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  busyBooks: { type: array, items: { type: string } }
 
   /api/setup/venv/bootstrap/{id}:
     get:
@@ -7177,13 +7261,15 @@ components:
             is returned unchanged. Loopback requests receive the full path.
         workspaceSource:
           type: string
-          enum: [env, default, override]
+          enum: [env, default, override, container]
           readOnly: true
           description: |
             Where WORKSPACE_ROOT was resolved from. `override` when
             user-settings.json's workspaceDirOverride was used at boot,
             `env` when WORKSPACE_DIR was, `default` when the built-in
-            `../castwright-workspace` fallback applied.
+            `../castwright-workspace` fallback applied. `container` when
+            running in a container: the saved folder is ignored and the root
+            comes from WORKSPACE_DIR.
         corruptSettingsFile:
           type: boolean
           readOnly: true
@@ -11773,6 +11859,30 @@ components:
             designedCount: { type: integer }
             characters: { type: array, items: { $ref: '#/components/schemas/CarriedCharacter' } }
 
+    # --- In-app ffmpeg install, containers only (#433) ---------------
+    FfmpegDetectResult:
+      type: object
+      required: [state, installed]
+      properties:
+        state: { type: string, enum: [installed, not-installed] }
+        installed:
+          type: boolean
+          description: A working ffmpeg and ffprobe are on PATH.
+
+    FfmpegInstallJob:
+      type: object
+      required: [id, status, step, error, startedAt, updatedAt]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [detecting, installing, installed, error] }
+        step:
+          type: string
+          nullable: true
+          description: Progress text, with a percentage while downloading.
+        error: { type: string, nullable: true }
+        startedAt: { type: number }
+        updatedAt: { type: number }
+
     # --- Setup readiness (fe-57 / #1883) -----------------------------
     BlockerCause:
       type: string
@@ -11780,7 +11890,8 @@ components:
         Terminal reason a setup blocker is in its current state. `pass` is the
         shared healthy value. Mirrors BlockerCause in
         server/src/routes/setup-readiness.ts — keep them in lockstep.
-      enum: [python-missing, venv-missing, venv-broken, supervisor-exhausted,
+      enum: [python-missing, venv-missing, venv-broken, venv-updating,
+             venv-update-failed, supervisor-exhausted,
              supervisor-tripped, unreachable-transient, unreachable-no-supervisor,
              sidecar-blocked, no-engine-installed, weights-missing,
              cannot-confirm-engine, package-broken, ffmpeg-missing,
@@ -11789,8 +11900,8 @@ components:
 
     BlockerActionKind:
       type: string
-      enum: [venv-bootstrap, qwen-install, kokoro-install, coqui-install,
-             sidecar-restart, ollama-install, ollama-pull, navigate]
+      enum: [venv-bootstrap, venv-rebuild, venv-update, qwen-install, kokoro-install, coqui-install,
+             ffmpeg-install, sidecar-restart, ollama-install, ollama-pull, navigate]
 
     BlockerAction:
       type: object
@@ -11894,13 +12005,54 @@ components:
     # --- Setup models-status (fe-57 / #1883) -------------------------
     RuntimeStatus:
       type: object
-      required: [installedOnDisk, pythonFound, process]
+      required:
+        - installedOnDisk
+        - pythonFound
+        - process
+        - profile
+        - wantedProfile
+        - needsRebuild
+        - fallback
+        - job
       properties:
         installedOnDisk: { type: boolean }
         pythonFound: { type: boolean }
         process:
           type: string
           enum: [ready, starting, down, crashed]
+        profile:
+          type: string
+          nullable: true
+          description: Accelerator profile of the installed runtime, from its stamp.
+        wantedProfile:
+          type: string
+          enum: [nvidia, amd, apple, cpu]
+          description: |
+            The profile the `tts.accelerator` setting or the detected card asks
+            for.
+        needsRebuild:
+          type: string
+          nullable: true
+          enum: [python, card, null]
+          description: |
+            `python`: the runtime was built for another Python, or its
+            interpreter is gone. `card`: in a container only, the installed
+            profile differs from `wantedProfile`. Null when neither applies.
+            A `fallback` naming `wantedProfile` suppresses `card` only; `python`
+            is still reported.
+        fallback:
+          type: object
+          nullable: true
+          required: [wanted, reason]
+          description: The card the installer could not use; it installed for CPU.
+          properties:
+            wanted: { type: string }
+            reason: { type: string }
+        job:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/VenvBootstrapJob'
+          description: The running runtime bootstrap job, so any page can follow it.
 
     EngineStatus:
       type: object

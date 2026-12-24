@@ -51,6 +51,13 @@ test('computeScopes routes server/src/tts/clone-engines.ts to the frontend test 
   assert.equal(scopes.step_test, true);
 });
 
+// The certificate card (lan-cert-status.tsx) imports server/src/container-lan-hint.ts, so a
+// diff of only that file must schedule step_test (#433).
+test('computeScopes routes server/src/container-lan-hint.ts to the frontend test step', () => {
+  const scopes = computeScopes(['server/src/container-lan-hint.ts'], { eventName: 'pull_request' });
+  assert.equal(scopes.step_test, true);
+});
+
 // The matcher's spelling cases live in src/mocks/no-real-home-path.test.ts, which imports
 // scripts/lib/home-path.mjs, so a diff of only that file must schedule step_test (#4915).
 test('computeScopes routes scripts/lib/home-path.mjs to the frontend test step', () => {
@@ -78,6 +85,21 @@ test('computeScopes routes a workflow diff to test:hooks', () => {
   const scopes = computeScopes(['.github/workflows/verify.yml'], { eventName: 'pull_request' });
   assert.equal(scopes.step_test_hooks, true);
 });
+
+// docker-files.test.mjs reads the compose files as text, so a diff of only one of
+// them must schedule the step that runs it (#433).
+test('computeScopes routes a docker-compose.yml diff to test:hooks', () => {
+  const scopes = computeScopes(['docker-compose.yml'], { eventName: 'pull_request' });
+  assert.equal(scopes.step_test_hooks, true);
+});
+
+// install-docs-address.test.mjs reads both install guides as text (#433).
+for (const doc of ['INSTALL.md', 'docs/wiki/Installing-Castwright.md']) {
+  test(`computeScopes routes a ${doc} diff to test:hooks`, () => {
+    const scopes = computeScopes([doc], { eventName: 'pull_request' });
+    assert.equal(scopes.step_test_hooks, true);
+  });
+}
 
 // A root lockfile touches ZERO steps via stepTouchedByDiff — computeShared is
 // a separate global override. Without `shared`, a dependency bump runs nothing.
@@ -190,4 +212,70 @@ test('computeScopes routes an e2e-only diff to the frontend test step (#4875)', 
     eventName: 'pull_request',
   });
   assert.equal(scopes.step_test, true);
+});
+
+// The `docker` key gates verify.yml's image build and smoke test (#433). One
+// path per pattern; computeShared is false for each, so only the key's own
+// matcher can turn it on.
+for (const path of [
+  'Dockerfile',
+  '.dockerignore',
+  'docker-compose.yml',
+  'docker-compose.lan.yml',
+  'docker/smoke.sh',
+  'scripts/build-release-zip.mjs',
+  'scripts/setup-lan-certs.mjs',
+  'scripts/lib/is-main-module.mjs',
+  'server/tts-sidecar/requirements/base.txt',
+  'server/tts-sidecar/scripts/install-coqui.mjs',
+  'server/tts-sidecar/python-tag.txt',
+  'server/tts-sidecar/start.sh',
+  'server/package-lock.json',
+  '.github/workflows/verify.yml',
+  'server/src/bind-host.ts',
+  'server/src/loopback.ts',
+  'server/src/lan-auth.ts',
+  'server/src/routes/export-lan.ts',
+  'scripts/sync-docs-to-public.mjs',
+  'scripts/clear-stale-vite-lock.mjs',
+  'docs/local-llm.md',
+  'LICENSE',
+  'NOTICE',
+  'vite.config.ts',
+  'server/package.json',
+  // Plan 307 (#433): the first-load install the smoke test drives.
+  'server/src/tts/venv-bootstrap.ts',
+  'server/src/ffmpeg/install-bootstrap.ts',
+  'server/src/tts/sidecar-supervisor.ts',
+  'server/src/diagnostics/venv.ts',
+  'server/src/routes/setup-readiness.ts',
+  'server/src/routes/setup-diagnosis.ts',
+  'server/src/routes/models-status.ts',
+  'server/src/index.ts',
+  'server/src/app.ts',
+  'server/src/container.ts',
+  'server/src/routes/venv-bootstrap.ts',
+  'server/src/routes/ffmpeg-install.ts',
+  'server/src/routes/kokoro-install.ts',
+  'server/src/routes/lan-cert.ts',
+  'server/src/routes/cert-root.ts',
+  'server/src/tts/runtime-rebuild.ts',
+  'server/src/tts/venv-core-package.ts',
+  'server/src/tts/python-discovery.ts',
+  'server/src/tts/install-bootstrap-shared.ts',
+  'server/src/tts/kokoro-install-bootstrap.ts',
+  'server/src/tts/kokoro-install-detect.ts',
+  'server/src/tts/spawn-sidecar.ts',
+  'server/src/diagnostics/ffmpeg.ts',
+]) {
+  test(`computeScopes routes ${path} to the docker leg`, () => {
+    const scopes = computeScopes([path], { eventName: 'pull_request' });
+    assert.equal(scopes.shared, false);
+    assert.equal(scopes.docker, true, `${path} must build and smoke-test the image`);
+  });
+}
+
+test('computeScopes leaves docker false for src/App.tsx', () => {
+  const scopes = computeScopes(['src/App.tsx'], { eventName: 'pull_request' });
+  assert.equal(scopes.docker, false);
 });

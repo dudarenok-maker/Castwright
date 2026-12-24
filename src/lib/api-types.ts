@@ -3932,6 +3932,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ffmpeg/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Probe for ffmpeg and ffprobe */
+        get: operations["detectFfmpeg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install ffmpeg inside a container */
+        post: operations["startFfmpegInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poll an ffmpeg install job */
+        get: operations["getFfmpegInstallJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup/venv/detect": {
         parameters: {
             query?: never;
@@ -4661,10 +4712,12 @@ export interface components {
              * @description Where WORKSPACE_ROOT was resolved from. `override` when
              *     user-settings.json's workspaceDirOverride was used at boot,
              *     `env` when WORKSPACE_DIR was, `default` when the built-in
-             *     `../castwright-workspace` fallback applied.
+             *     `../castwright-workspace` fallback applied. `container` when
+             *     running in a container: the saved folder is ignored and the root
+             *     comes from WORKSPACE_DIR.
              * @enum {string}
              */
-            readonly workspaceSource: "env" | "default" | "override";
+            readonly workspaceSource: "env" | "default" | "override" | "container";
             /**
              * @description True when the last readUserSettings() had to fall all the way
              *     back to in-memory defaults because neither user-settings.json
@@ -8151,15 +8204,31 @@ export interface components {
                 characters: components["schemas"]["CarriedCharacter"][];
             };
         };
+        FfmpegDetectResult: {
+            /** @enum {string} */
+            state: "installed" | "not-installed";
+            /** @description A working ffmpeg and ffprobe are on PATH. */
+            installed: boolean;
+        };
+        FfmpegInstallJob: {
+            id: string;
+            /** @enum {string} */
+            status: "detecting" | "installing" | "installed" | "error";
+            /** @description Progress text, with a percentage while downloading. */
+            step: string | null;
+            error: string | null;
+            startedAt: number;
+            updatedAt: number;
+        };
         /**
          * @description Terminal reason a setup blocker is in its current state. `pass` is the
          *     shared healthy value. Mirrors BlockerCause in
          *     server/src/routes/setup-readiness.ts — keep them in lockstep.
          * @enum {string}
          */
-        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
+        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "venv-updating" | "venv-update-failed" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
         /** @enum {string} */
-        BlockerActionKind: "venv-bootstrap" | "qwen-install" | "kokoro-install" | "coqui-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
+        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "venv-update" | "qwen-install" | "kokoro-install" | "coqui-install" | "ffmpeg-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
         /** @description A safe automated fix offered alongside a diagnosis. */
         BlockerAction: {
             kind: components["schemas"]["BlockerActionKind"];
@@ -8240,6 +8309,30 @@ export interface components {
             pythonFound: boolean;
             /** @enum {string} */
             process: "ready" | "starting" | "down" | "crashed";
+            /** @description Accelerator profile of the installed runtime, from its stamp. */
+            profile: string | null;
+            /**
+             * @description The profile the `tts.accelerator` setting or the detected card asks
+             *     for.
+             * @enum {string}
+             */
+            wantedProfile: "nvidia" | "amd" | "apple" | "cpu";
+            /**
+             * @description `python`: the runtime was built for another Python, or its
+             *     interpreter is gone. `card`: in a container only, the installed
+             *     profile differs from `wantedProfile`. Null when neither applies.
+             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
+             *     is still reported.
+             * @enum {string|null}
+             */
+            needsRebuild: "python" | "card" | null;
+            /** @description The card the installer could not use; it installed for CPU. */
+            fallback: {
+                wanted: string;
+                reason: string;
+            } | null;
+            /** @description The running runtime bootstrap job, so any page can follow it. */
+            job: components["schemas"]["VenvBootstrapJob"] | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -15812,6 +15905,90 @@ export interface operations {
             };
         };
     };
+    detectFfmpeg: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether both are on PATH. No job is started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegDetectResult"];
+                };
+            };
+        };
+    };
+    startFfmpegInstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Job accepted and started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description Not running in a container. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    getFfmpegInstallJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description No such job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
     detectVenv: {
         parameters: {
             query?: never;
@@ -15839,7 +16016,23 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Remove the voice engine runtime and build it again. The voice
+                     *     engine is stopped for the duration.
+                     */
+                    rebuild?: boolean;
+                    /**
+                     * @description Retry the in-place update of the runtime to this release's
+                     *     requirements. The voice engine is stopped for the duration.
+                     *     Ignored when `rebuild` is true.
+                     */
+                    update?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Job accepted and started. */
             202: {
@@ -15848,6 +16041,18 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VenvBootstrapJob"];
+                };
+            };
+            /** @description A rebuild or update was refused because a generation, voice-design or analysis job is running. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        busyBooks?: string[];
+                    };
                 };
             };
         };

@@ -178,6 +178,8 @@ export function StepVoice({
           a transient 'starting' is the neutral pill above, never a fix-action. */}
       {models &&
         models.runtime.installedOnDisk &&
+        /* The runtime card already carries this Rebuild button (#433). */
+        !(models.runtime.needsRebuild && readiness.blockers.sidecar.action?.kind === 'venv-rebuild') &&
         readiness.blockers.sidecar.status !== 'pass' &&
         readiness.blockers.sidecar.cause !== 'unreachable-transient' && (
           <div className="space-y-1.5" data-testid="runtime-fix-action">
@@ -197,7 +199,12 @@ export function StepVoice({
         </p>
       ) : (
         <>
-          <VenvBootstrap status={models.runtime} onBootstrapped={refetchBoth} />
+          <VenvBootstrap
+            status={models.runtime}
+            engines={models.engines}
+            updating={readiness.blockers.sidecar.cause === 'venv-updating'}
+            onBootstrapped={refetchBoth}
+          />
 
           <fieldset className="rounded-2xl border border-ink/10 p-4 space-y-2">
             <legend className="text-sm font-medium text-ink px-1">{NEEDS_QUESTION}</legend>
@@ -220,11 +227,18 @@ export function StepVoice({
           {(() => {
             const ALL: Array<'kokoro' | 'qwen' | 'coqui'> = ['kokoro', 'qwen', 'coqui'];
             const leadId = activeRec?.engine ?? 'kokoro';
+            const cpuRuntime = models.runtime.profile === 'cpu';
             const ordered = [leadId, ...ALL.filter((id) => id !== leadId)];
 
             const CARD: Record<'kokoro' | 'qwen' | 'coqui', () => JSX.Element> = {
               kokoro: () => <KokoroInstall status={models.engines.kokoro} onInstalled={refetchBoth} />,
-              qwen: () => <QwenInstall status={models.engines.qwen} onInstalled={refetchBoth} />,
+              qwen: () => (
+                <QwenInstall
+                  status={models.engines.qwen}
+                  cpuRuntime={cpuRuntime}
+                  onInstalled={refetchBoth}
+                />
+              ),
               coqui: () => <CoquiInstall status={models.engines.coqui} onInstalled={refetchBoth} />,
             };
 

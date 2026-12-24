@@ -32,7 +32,7 @@ import {
   installShutdownSignals,
   listenWithAutoRebind,
 } from './crash-logging.js';
-import { selectBindHost } from './bind-host.js';
+import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
@@ -87,7 +87,17 @@ import {
   createSidecarSupervisor,
   registerActiveSupervisor,
   type SidecarSupervisor,
+  PARKED_RUNTIME_MISSING,
 } from './tts/sidecar-supervisor.js';
+import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
+import {
+  needsRuntimeUpdate,
+  needsPythonRebuild,
+  type NeedsRebuild,
+} from './tts/runtime-rebuild.js';
+import { venvCorePackageInstalled } from './tts/venv-core-package.js';
+import { getVenvBootstrap } from './routes/venv-bootstrap.js';
+import { PARKED_RUNTIME_UPDATING, type VenvBootstrap } from './tts/venv-bootstrap.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
@@ -218,6 +228,33 @@ export async function bootStartSidecarSupervisor(
   }
 }
 
+/** #433 — park the voice engine at boot when its runtime is not complete, so
+    nothing spawns (or runs pip) in a runtime that is not there. The venv
+    bootstrap unparks it once the runtime is installed. */
+export function bootParkWithoutRuntime(
+  supervisor: Pick<SidecarSupervisor, 'park'>,
+  state: RuntimeState,
+  log: (message: string) => void = console.log,
+): void {
+  /* With auto-start off nothing is spawned, so there is nothing to park: a park
+     would only hold the queue for an engine the user runs themselves. */
+  if (state === 'complete' || !getResolvedAutoStartSidecar()) return;
+  supervisor.park(PARKED_RUNTIME_MISSING);
+  log(`[sidecar] the voice engine runtime is ${state}; the engine stays parked until it is installed.`);
+}
+
+/** #433 — a complete runtime built for another Python, or whose interpreter is
+    gone, cannot run either. Parked until Rebuild replaces it. */
+export function bootParkForPythonRebuild(
+  supervisor: Pick<SidecarSupervisor, 'park'>,
+  needsRebuild: NeedsRebuild,
+  log: (message: string) => void = console.log,
+): void {
+  if (needsRebuild !== 'python' || !getResolvedAutoStartSidecar()) return;
+  supervisor.park(PARKED_RUNTIME_MISSING);
+  log('[sidecar] the voice engine runtime needs a rebuild for Python; the engine stays parked.');
+}
+
 /** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
     supervisor. `ensure` is contained here too (it never rejects by contract), so
     nothing it does can keep the sidecar from starting: a failed install still
@@ -226,17 +263,78 @@ export async function bootStartSidecarSupervisor(
     already run, and `start()` would clear its stopped flag and spawn a sidecar
     that nothing is left to stop (#4961 N6). */
 export async function bootStartSidecarAfterCoquiExtras(
-  supervisor: Pick<SidecarSupervisor, 'start'>,
-  ensure: () => Promise<unknown>,
+  supervisor: Pick<SidecarSupervisor, 'start'> &
+    Partial<Pick<SidecarSupervisor, 'parked' | 'unparkAndStart'>>,
+  ensure: BootExtras,
   isShuttingDown: () => boolean = () => false,
 ): Promise<void> {
+  /* #433 — called before anything is awaited, so its park is in place by the
+     time this function first yields. */
+  const update = ensure.runtimeUpdate ? await ensure.runtimeUpdate() : 'none';
+  /* An update that lost the core package leaves nothing to install into or start. */
+  if (update === 'broken' && supervisor.parked?.() != null) return;
+  const updated = update === 'updated' || update === 'usable';
+  if (isShuttingDown()) return;
   try {
-    await ensure();
+    /* #433 — a parked engine has no runtime for the check to install into,
+       except the one boot has just updated. */
+    if (updated || supervisor.parked?.() == null) await ensure();
   } catch (err) {
     console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
   }
   if (isShuttingDown()) return;
+  if (updated && supervisor.parked?.() != null) {
+    try {
+      await supervisor.unparkAndStart?.();
+    } catch (err) {
+      console.error('[sidecar] supervisor failed to start after the runtime update', err);
+    }
+    return;
+  }
   await bootStartSidecarSupervisor(supervisor);
+}
+
+export type RuntimeUpdateOutcome = 'none' | 'updated' | 'usable' | 'broken';
+
+export type BootExtras = (() => Promise<unknown>) & {
+  runtimeUpdate?: () => Promise<RuntimeUpdateOutcome>;
+};
+
+/** #433 — the boot work that precedes the first start: the runtime update, then
+    the Coqui extras. */
+export function afterRuntimeUpdate(
+  runtimeUpdate: () => Promise<RuntimeUpdateOutcome>,
+  ensure: () => Promise<unknown>,
+): BootExtras {
+  return Object.assign(() => ensure(), { runtimeUpdate });
+}
+
+/** #433 — after a container image update, bring the runtime up to its new
+    requirements with the engine parked. `usable`: the update failed but the old
+    runtime can still start; `broken`: it cannot, and the engine stays parked.
+    Never rejects. */
+export async function bootUpdateRuntime(
+  supervisor: Pick<SidecarSupervisor, 'park' | 'parked'>,
+  bootstrap: Pick<VenvBootstrap, 'start' | 'waitFor'>,
+  repoRoot: string,
+  log: (message: string) => void = console.log,
+): Promise<RuntimeUpdateOutcome> {
+  try {
+    /* Parked already: the runtime is missing or needs a rebuild. */
+    if (supervisor.parked() != null || !needsRuntimeUpdate(repoRoot)) return 'none';
+    /* As at boot without a runtime: with auto-start off nothing is parked. */
+    if (getResolvedAutoStartSidecar()) supervisor.park(PARKED_RUNTIME_UPDATING);
+    log('[sidecar] the voice engine runtime has other requirements; updating it.');
+    const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
+    if (job.status === 'installed') return 'updated';
+    console.warn(`[sidecar] the voice engine runtime update failed: ${job.error}`);
+  } catch (err) {
+    console.warn('[sidecar] the voice engine runtime update failed', err);
+  }
+  if (venvCorePackageInstalled(repoRoot)) return 'usable';
+  /* Nothing is updating any more, and restart and installs repeat the reason. */
+  if (supervisor.parked() != null) supervisor.park(PARKED_RUNTIME_MISSING);
+  return 'broken';
 }
 
 /** #3713 — startup repair of duplicate bookIds. repairDuplicateBookIds() already
@@ -354,34 +452,36 @@ async function main(): Promise<void> {
     })
     .catch((err) => console.warn('[clone-copy-autolink] migration skipped:', err));
 
-  /* Plan 81 mobile + tablet support — when LAN_HTTPS=1 is set, flip the
-     listener from HTTP on :8080 to HTTPS on :8443 using mkcert-generated
-     certs from .run/certs/. iOS Safari / Android Chrome won't show the
-     "Not Secure" warning AND clipboard / file-picker / mic / camera /
+  /* Plan 81 mobile + tablet support — when LAN_HTTPS=1 is set, or unset in
+     production, flip the listener from HTTP on :8080 to HTTPS on :8443 using
+     mkcert-generated certs from .run/certs/. iOS Safari / Android Chrome won't
+     show the "Not Secure" warning AND clipboard / file-picker / mic / camera /
      service-worker APIs become available on mobile.
 
-     When LAN_HTTPS is unset, behaviour is plain HTTP on :8080, every existing
-     workflow unchanged — EXCEPT the bind host: since srv-19 the default HTTP
-     listener binds loopback (127.0.0.1) only, so the unauthenticated API +
-     /workspace static mount aren't reachable from other LAN machines. Set
-     BIND_HOST=0.0.0.0 (or HOST=…) to restore all-interface HTTP. The HTTPS path
-     is opt-in only via npm run start:lan (LAN_HTTPS=1) and keeps binding all
+     When LAN_HTTPS is unset in dev or test, behaviour is plain HTTP on :8080,
+     every existing workflow unchanged — EXCEPT the bind host: since srv-19 the
+     default HTTP listener binds loopback (127.0.0.1) only, so the
+     unauthenticated API + /workspace static mount aren't reachable from other
+     LAN machines. Set BIND_HOST=0.0.0.0 (or HOST=…) to restore all-interface
+     HTTP. The HTTPS path (LAN_HTTPS=1, or unset in production) keeps binding all
      interfaces — it's the deliberately-reachable mobile flow. */
   /* "Requested" vs "effective" LAN HTTPS. isLanHttpsEnabled() is the REQUESTED
      flag (default-on in production since the LAN-default change), but we can only
      actually bind HTTPS when the mkcert certs exist. A cert-less production box —
      a fresh install before mkcert provisioning, or a native installer without
-     certs — must still BOOT: it degrades to loopback HTTP with a loud warning
-     rather than exiting (the pre-2026-07 behaviour was process.exit(1), which
-     bricked any box where LAN was on but certs were missing). */
+     certs — must still BOOT: it degrades to plain HTTP (loopback by default) with
+     a loud warning rather than exiting (the pre-2026-07 behaviour was
+     process.exit(1), which bricked any box where LAN was on but certs were
+     missing). */
   const { certFile: LAN_CERT_FILE, keyFile: LAN_KEY_FILE } = resolveLanCertPaths(repoRoot);
   const lanRequested = isLanHttpsEnabled();
   const certsPresent = existsSync(LAN_CERT_FILE) && existsSync(LAN_KEY_FILE);
   const lanHttps = lanRequested && certsPresent;
+  const bindHost = selectBindHost(lanHttps);
   if (lanRequested && !certsPresent) {
     console.warn(
       `[server] LAN HTTPS is enabled but mkcert certs are missing — serving plain HTTP ` +
-        `on loopback :${PORT} instead. Phones/tablets can't reach this until certs exist.\n` +
+        `${describeCertlessHttpBind(bindHost, PORT)}\n` +
         `[server] Expected: ${LAN_CERT_FILE}\n[server]           ${LAN_KEY_FILE}\n` +
         `[server] Run 'npm run install:cert-mobile' (or reinstall) to enable LAN HTTPS.`,
     );
@@ -395,7 +495,6 @@ async function main(): Promise<void> {
   // the per-release server/.env — a versioned upgrade must keep the same token so
   // paired devices stay paired.
   ensureLanAuthToken(resolve(resolveRunDir(repoRoot), 'lan-auth.token'));
-  const bindHost = selectBindHost(lanHttps);
 
   const listenerCallback = (listenPort: number) => {
     const protocol: 'http' | 'https' = lanHttps ? 'https' : 'http';
@@ -531,14 +630,22 @@ async function main(): Promise<void> {
         );
       },
     });
+    bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot));
+    bootParkForPythonRebuild(
+      sidecarSupervisor,
+      needsPythonRebuild(bootRepoRoot) ? 'python' : null,
+    );
     /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
        now, while NO sidecar is running (no hold, no restart), then start it. */
-    void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, () =>
-      ensureCoquiTextSplitPackages({
-        repoRoot: bootRepoRoot,
-        autoStart: getResolvedAutoStartSidecar(),
-        isShuttingDown: () => shuttingDown,
-      }),
+    /* #433 — in a container, a new image's requirements go in first. */
+    void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, afterRuntimeUpdate(
+      () => bootUpdateRuntime(sidecarSupervisor!, getVenvBootstrap(), bootRepoRoot),
+      () =>
+        ensureCoquiTextSplitPackages({
+          repoRoot: bootRepoRoot,
+          autoStart: getResolvedAutoStartSidecar(),
+          isShuttingDown: () => shuttingDown,
+        })),
       () => shuttingDown,
     );
     registerActiveSupervisor(sidecarSupervisor);

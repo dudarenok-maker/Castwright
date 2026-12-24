@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-/* sidecarVenvPresent, getActiveSupervisor, probeSidecarHealth, and
+/* runtimeState, getActiveSupervisor, probeSidecarHealth, and
    findPython312 are vi.fn() spies (not plain returns) so call-count and
    per-test overrides are assertable — see the "single probe" and
    "venv-gated probe" invariants pinned below, mirroring
    setup-readiness.orchestration.test.ts's pattern for the same class of
    regression on the sibling route. */
-const sidecarVenvPresent = vi.fn();
+const runtimeState = vi.fn();
 const getActiveSupervisor = vi.fn();
 const probeSidecarHealth = vi.fn();
 const findPython312 = vi.fn();
@@ -16,8 +16,25 @@ const findPython312 = vi.fn();
    true to observe packageBroken flip. */
 const coquiPackageInstalledDisk = vi.fn(() => false);
 
+/* #433 — the rebuild facts and the running job have their own tests
+   (tts/runtime-rebuild.test.ts, tts/venv-bootstrap.test.ts). */
+const rebuildInfo = {
+  profile: 'cpu',
+  wantedProfile: 'nvidia',
+  needsRebuild: 'card',
+  fallback: null,
+};
+const readRuntimeRebuildInfo = vi.fn(() => rebuildInfo);
+const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
+
 // Mock the I/O seams so the route is deterministic.
-vi.mock('../diagnostics/venv.js', () => ({ sidecarVenvPresent: () => sidecarVenvPresent() }));
+vi.mock('../tts/runtime-rebuild.js', () => ({
+  readRuntimeRebuildInfo: () => readRuntimeRebuildInfo(),
+}));
+vi.mock('../tts/venv-bootstrap.js', () => ({
+  getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
+}));
+vi.mock('../diagnostics/venv.js', () => ({ runtimeState: () => runtimeState() }));
 vi.mock('../tts/sidecar-supervisor.js', () => ({ getActiveSupervisor: () => getActiveSupervisor() }));
 vi.mock('../gpu/device-total.js', () => ({ getDeviceTotalVramMb: () => 8192 }));
 vi.mock('./sidecar-health.js', () => ({ probeSidecarHealth: () => probeSidecarHealth() }));
@@ -46,7 +63,7 @@ describe('computeModelsStatus', () => {
        findPython312 override can't leak into (or be poisoned by) another
        test in the same wall-clock window. */
     _resetPythonProbeCacheForTests();
-    sidecarVenvPresent.mockReturnValue(true);
+    runtimeState.mockReturnValue('complete');
     getActiveSupervisor.mockReturnValue({ tripEvent: () => null, exhaustedEvent: () => false });
     probeSidecarHealth.mockResolvedValue({
       status: 'reachable', kokoroLoaded: false, kokoroPackageInstalled: true,
@@ -65,6 +82,15 @@ describe('computeModelsStatus', () => {
     expect(s.info.vramTotalMb).toBe(8192);
   });
 
+  it('reports the installed and wanted profile, the rebuild reason and the running job (#433)', async () => {
+    const job = { id: '1', status: 'bootstrapping', step: 'Installing', error: null };
+    getRunningVenvBootstrapJob.mockReturnValue(job);
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime).toMatchObject({ ...rebuildInfo, job });
+  });
+
   it('calls probeSidecarHealth exactly once per computeModelsStatus call', async () => {
     await computeModelsStatus('/repo');
 
@@ -78,7 +104,7 @@ describe('computeModelsStatus', () => {
        there's no sidecar to probe at all, so the call must be skipped, not
        just deduplicated. Supervisor active but not tripped/exhausted drives
        deriveProcess() down the 'starting' branch. */
-    sidecarVenvPresent.mockReturnValue(false);
+    runtimeState.mockReturnValue('absent');
     getActiveSupervisor.mockReturnValue({ tripEvent: () => null, exhaustedEvent: () => false });
 
     const s = await computeModelsStatus('/repo');
@@ -88,11 +114,42 @@ describe('computeModelsStatus', () => {
   });
 });
 
+describe('computeModelsStatus — unfinished runtime (#433)', () => {
+  it('a parked voice engine never reads as crashed or starting', async () => {
+    vi.clearAllMocks();
+    _resetPythonProbeCacheForTests();
+    runtimeState.mockReturnValue('absent');
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => null,
+      exhaustedEvent: () => true,
+      parked: () => 'The voice engine runtime is not installed yet.',
+    });
+    findPython312.mockReturnValue(null);
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.process).toBe('down');
+  });
+
+  it('an unfinished runtime reads as not installed and is not probed', async () => {
+    vi.clearAllMocks();
+    _resetPythonProbeCacheForTests();
+    runtimeState.mockReturnValue('unfinished');
+    getActiveSupervisor.mockReturnValue(null);
+    findPython312.mockReturnValue(null);
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.installedOnDisk).toBe(false);
+    expect(probeSidecarHealth).not.toHaveBeenCalled();
+  });
+});
+
 describe('computeModelsStatus — coqui import honesty (#1963)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     _resetPythonProbeCacheForTests();
-    sidecarVenvPresent.mockReturnValue(true);
+    runtimeState.mockReturnValue('complete');
     getActiveSupervisor.mockReturnValue({ tripEvent: () => null, exhaustedEvent: () => false });
     findPython312.mockReturnValue(null);
     // Package present on disk so packageBroken's `p.packageOnDisk && …` half
@@ -161,7 +218,7 @@ describe('computeModelsStatus — kokoro/qwen import honesty (#1965)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     _resetPythonProbeCacheForTests();
-    sidecarVenvPresent.mockReturnValue(true);
+    runtimeState.mockReturnValue('complete');
     getActiveSupervisor.mockReturnValue({ tripEvent: () => null, exhaustedEvent: () => false });
     findPython312.mockReturnValue(null);
     coquiPackageInstalledDisk.mockReturnValue(false);

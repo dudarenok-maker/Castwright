@@ -38,7 +38,7 @@ This plan changes the branch of PR #6153 before it merges. It **replaces decisio
 | # | Decision | Why |
 |---|---|---|
 | L1 | **The image has no ffmpeg and no Python environment.** Runtime packages: `ca-certificates curl libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils`. The build stage deletes `*.map`, `*.d.ts`, `*.d.mts`, `*.d.cts` under `/app` and `*.test.*` under `/app/server/dist`. | ffmpeg's Ubuntu package brings LLVM and graphics drivers. Python stays because it builds the runtime. |
-| L2 | **The runtime lives in `/data/venv`, ffmpeg in `/data/ffmpeg` with launchers in `/data/bin`.** Image `ENV`: `SIDECAR_VENV_DIR=/data/venv`, `/data/bin` first on `PATH`, `PIP_NO_CACHE_DIR=1`, `PIP_CONSTRAINT=/app/docker/constraints.txt`. | Every installer and the launcher already honour `SIDECAR_VENV_DIR`, and all ffmpeg calls use `PATH`. |
+| L2 | **The runtime lives in `/data/venv`, ffmpeg in `/data/ffmpeg` with launchers in `/data/bin`.** Image `ENV`: `SIDECAR_VENV_DIR=/data/venv`, `PIP_NO_CACHE_DIR=1`, `PIP_CONSTRAINT=/app/docker/constraints.txt`. `/data/bin` is first on the app's `PATH` only, added by the entrypoint after it drops privileges: the app user owns `/data`, so nothing there may be run or read by root (the health check uses `curl -q`, the entrypoint makes folders as the app user, and `HOME=/data` is set by the entrypoint for the app's commands only, not in the image `ENV`). | Every installer and the launcher already honour `SIDECAR_VENV_DIR`, and all ffmpeg calls use `PATH`. |
 | L3 | **A tested list of exact package versions ships in the image** as `docker/constraints.txt`. It leaves out torch, torchaudio, triton, `nvidia-*` and `cuda-*`, which differ per card and are pinned by the overlays, the planners or torch itself. It counts as a requirement: a changed list triggers L7. | The requirements are ranges. A baked image froze the tested set; without this, two users of one image get different sets over time. |
 | L4 | **The runtime is `absent`, `unfinished` or `complete`.** Unfinished: the folder exists without `.venv-stamp.json`. It counts as missing, and the next install removes the folder first. Outside a container the rule also needs the core package (`fastapi`) to be missing, because old installs have no stamp. | The stamp is written last. This cures defect 2 without touching a working old install. |
 | L5 | **In a container the card is detected by what Docker passed in:** `nvidia-smi -L` succeeds means nvidia; else `/dev/kfd` exists means amd; else cpu. | `lspci` lists the host's cards whether or not the container may use them, and none under WSL. |
@@ -91,7 +91,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 
 - `park(reason)` and `unparkAndStart()`. While parked, `spawnOnce` returns without spawning and without counting a failure; `withSidecarHeld` and `resetAndRespawn` are refused with "The voice engine runtime is not installed yet." (or the update's text); `parked()` returns the reason or null. `recycling()` stays true, so the queue waits.
 - `unparkAndStart()` clears the state and calls the same code as `resetAndRespawn()`, so a give-up count is cleared too. With auto-start off it clears the state and starts nothing.
-- Boot (`server/src/index.ts`): park before the first start when `runtimeState` is not `complete`, with one log line. This comes before `bootStartSidecarAfterCoquiExtras`, which would otherwise run pip in a missing runtime.
+- Boot (`server/src/index.ts`): park before the first start when `runtimeState` is not `complete` and auto-start is on, with one log line. With auto-start off nothing is spawned, so nothing is parked and the queue does not wait for an engine the user runs themselves. This comes before `bootStartSidecarAfterCoquiExtras`, which would otherwise run pip in a missing runtime.
 - `VenvBootstrap` gets the supervisor through a seam. In `install` and `rebuild` mode **every** change to `installed` calls `unparkAndStart()` first when the engine is parked, directly and never through the HTTP route (that answers 409 in this state). "Every" includes the "Already installed." short-circuit and `recheck()`: a runtime completed from a terminal must not leave the engine parked behind a button that says installed.
 - Diagnosis: parked reads as "runtime not installed", never as "crashed" or "gave up".
 - **Tests** use the real supervisor with a fake spawn: parked at boot; install then start; the short-circuit and `recheck()` while parked; a hold and a restart refused while parked; auto-start off; no failure counted while parked. One test covers defect 1 end to end: empty runtime, boot, install, and a Kokoro install accepted straight afterwards.
@@ -104,7 +104,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - Parked: no hold; `unparkAndStart()` at the end.
 - **Every other state, auto-start off included:** `withSidecarHeld(fn, { fenceIfDown: true })`. Do not read the state first and choose a branch: that races, and with auto-start off it would miss an engine started outside Castwright. A refusal (outside engine, another job, still starting) ends the job with that sentence and removes nothing.
 - After the hold: call `resetAndRespawn()` only if `exhaustedEvent()` is still true; a normal hold has already restarted the engine. **After a code-43 trip do not restart:** `resetAndRespawn()` would clear the trip, which `sidecar-health.ts` refuses to do on purpose. The trip stays, and the job says so.
-- If the bootstrap fails the runtime is gone. Park **inside** `fn`, because releasing the hold spawns.
+- If the bootstrap fails the runtime is gone. Park **inside** `fn`, because releasing the hold spawns. With auto-start off the release spawns nothing, so the park is skipped.
 - The bootstrap gets `ACCELERATOR` from the `tts.accelerator` setting, as today; with `auto` the child detects, because the stamp went with the folder.
 - `venv-broken` carries the action `{ kind: 'venv-rebuild' }`. Today it offers a button that answers "Already installed.".
 - **Tests**, on the real supervisor with a fake spawn: running; parked; gave up; tripped (the trip survives); auto-start off with and without an outside engine; held by another job; busy with a generation; a failed bootstrap ends parked with no spawn in between.
@@ -116,9 +116,9 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
   - `profile`: from the stamp;
   - `wantedProfile`: `resolveProfile({ envOverride: <the tts.accelerator setting, null for auto>, wizardChoice: null, detected })`. **Not** `resolveInstallProfile`, which puts the stamp before detection, so nothing would ever differ. Detection runs once per process and is cached;
   - `needsRebuild`: `'python'` when the stamp's `pythonTag` differs or the runtime's python no longer resolves; `'card'` only in a container, when `profile` differs from `wantedProfile`; else `null`;
-  - `fallback`: `{ wanted, reason }` from `.accelerator-fallback.json`. If it names the wanted card, `needsRebuild` is `null`: a rebuild would fail the same way;
+  - `fallback`: `{ wanted, reason }` from `.accelerator-fallback.json`. If it names the wanted card, `needsRebuild` is never `'card'`: that rebuild would fail the same way. `'python'` is reported whatever the marker says;
   - `job`: the running bootstrap job, so a page that did not start it can follow it.
-- Boot also parks the engine when `needsRebuild` is `'python'`. The diagnosis then is `fail` with the action `venv-rebuild`.
+- Boot also parks the engine when `needsRebuild` is `'python'` and auto-start is on. The diagnosis then is `fail` with the action `venv-rebuild`.
 - `ACCELERATOR` is set in no image or compose file. When a user sets it, the setting is locked, as today.
 - **Tests:** a changed card with the setting on auto; a changed setting; a fallback marker; a native `nvidia` stamp on a machine without a card (no prompt); a changed Python; a runtime whose python is gone (parked at boot).
 - **Mutations:** use `resolveInstallProfile`; ignore the fallback marker; drop the container check for `'card'`; do not park for `'python'`.
@@ -126,7 +126,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 ## Task 6 - Update the runtime after an image update
 
 - In a container, at boot. Order: classify; park and run the update; Coqui extras; `unparkAndStart()`.
-- Classify with `envOverride` set to exactly the value the job passes as `ACCELERATOR` (the `tts.accelerator` setting). Otherwise, after a card change not yet rebuilt, the server says `pip-in-place` and the child exits 1 on every start.
+- Classify with `envOverride` set to exactly the value the job passes as `ACCELERATOR`: the `tts.accelerator` setting, or the stamped profile when `.accelerator-fallback.json` names the card in that setting (that runtime would otherwise never be updated again). One helper, `updateAcceleratorEnv`, answers both. Otherwise, after a card change not yet rebuilt, the server says `pip-in-place` and the child exits 1 on every start. Install and Rebuild pass the setting.
 - `pip-in-place`: start the job with `mode: 'update'`, which skips the "Already installed." short-circuit. **In this mode the job never unparks.** `start()` returns before the work is done, so boot awaits the job's end, then runs the Coqui extras, then starts the engine. The server answers meanwhile. Readiness for the voice engine is `fail`, cause `venv-updating`, with the step.
 - On failure: log it; if the core package is still there, start the engine and report `warn` with Retry; if not, stay parked and report `fail` with Rebuild. The stamp is unchanged, so the next start tries again, once per start.
 - Retry: the route accepts `{ update: true }`. It is refused while busy, like Rebuild, and runs inside `withSidecarHeld(fn, { fenceIfDown: true })` with the same rules afterwards as Rebuild, because the engine is by then running on the old runtime. A plain install request would answer "Already installed.".
@@ -159,6 +159,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - Show `venv-updating` by following `runtime.job`. Show Rebuild when `needsRebuild` is set, with a confirmation that names the download size and says that models and voices are kept. Show the fallback: "Your AMD card could not be used; running on the CPU."
 - Model Manager always offers Rebuild, so a damaged runtime has a way out.
 - On a CPU runtime, Qwen is shown as needing a graphics card, not offered.
+- Without a graphics card Qwen is not recommended either: where its package is not installed and the runtime is the CPU one (or none yet and a CPU is wanted), Coqui leads the recommendation. This also applies outside a container.
 - `blocker-fix-action.tsx`: add `venv-rebuild`.
 - **Tests:** component tests for each state. **Mutations:** ignore `needsRebuild`; ignore `fallback`; skip the confirmation.
 
@@ -167,7 +168,8 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - `docker/entrypoint.sh`:
   - not started as root: one clear message and exit 1;
   - say so before a recursive `chown`;
-  - create `/data/bin`;
+  - create `/data/bin`, as the app user like every folder under `/data`; correct the owner of `/data`'s direct children, and of the listed nested folders when no part of their path is a link, with `chown -h`; a folder that cannot be changed, such as a read-only mount, warns and does not stop the start;
+  - set `HOME=/data` for the commands run as the app user only;
   - replace `--clear-groups` with the owning groups of `/dev/kfd`, `/dev/dri/renderD*` and `/dev/nvidia*`, group 0 excluded; clear groups when there are none. Guard each path with `[ -e ]`: under `set -e` an unmatched pattern would stop the start.
 - Compose: L10 and L11. `depends_on` keeps `ollama` with `required: false`. `extra_hosts: ['host.docker.internal:host-gateway']`. The LAN file keeps its `OLLAMA_URL`, but a value from `.env` wins.
 - `verify.yml`: `docker compose config` for the AMD file.
@@ -185,7 +187,8 @@ One commit, because the smoke test and the image must change together.
   3. a new container keeps everything and speaks;
   4. an older hash in the stamp triggers the update, then speech;
   5. a file owned by group 4242 mounted at `/dev/dri/renderD128`: the app's `id -G` has 4242;
-  6. LAN mode as now.
+  6. programs, a `.curlrc` and links planted in `/data` by the app user (a parent link included) do nothing as root after a restart; volumes mounted in `/data`, nested ones too, get the app's owner; a read-only one warns; the health check ignores `http_proxy`;
+  7. LAN mode as now.
   - `ACCELERATOR` is passed only when set. Unset, detection decides, and the stamp must say `cpu` on a runner without a card.
 - `verify.yml`: a manual dispatch runs the smoke test with `ACCELERATOR=nvidia`, a pull request without it. Fail above 600 MB (L12) and print the size.
 - `ci-scope.mjs`, docker scope: add the bootstrap and ffmpeg installers, `sidecar-supervisor.ts`, `diagnostics/venv.ts`, `routes/setup-readiness.ts`, `routes/setup-diagnosis.ts`, `routes/models-status.ts`, `server/src/index.ts` and `server/src/app.ts`.

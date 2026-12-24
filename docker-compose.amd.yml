@@ -1,0 +1,10 @@
+# Override: AMD graphics card (ROCm). Linux only. Experimental: not yet tried on
+# an AMD card.
+services:
+  castwright:
+    deploy: !reset null
+    devices: ['/dev/kfd:/dev/kfd', '/dev/dri:/dev/dri']
+  ollama:
+    image: ollama/ollama:rocm
+    deploy: !reset null
+    devices: ['/dev/kfd:/dev/kfd', '/dev/dri:/dev/dri']

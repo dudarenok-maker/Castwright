@@ -2,8 +2,9 @@
    Asserts the step renders the DevicePanel region and surfaces the
    readiness.info.gpu string passed in via props. */
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { api } from '../../lib/api';
 
 /* Stub useAppInfo so DevicePanel renders without a Redux store. */
 vi.mock('../../lib/use-app-info', () => ({
@@ -52,5 +53,41 @@ describe('StepEnvironment', () => {
     render(<StepEnvironment readiness={makeReadiness()} onRefetch={vi.fn()} />);
     /* DevicePanel always renders its "Will it run on my machine?" heading. */
     expect(screen.getByText(/will it run on my machine/i)).toBeInTheDocument();
+  });
+});
+
+describe('StepEnvironment detected card (#433)', () => {
+  const status = (wantedProfile: string, needsRebuild: string | null = null) =>
+    ({ runtime: { wantedProfile, needsRebuild, installedOnDisk: true } }) as never;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['nvidia', 'NVIDIA graphics card'],
+    ['amd', 'AMD graphics card'],
+    ['apple', 'Apple Silicon'],
+    ['cpu', 'No supported graphics card (CPU)'],
+  ])('names the %s card from wantedProfile', async (wanted, text) => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(status(wanted));
+    render(<StepEnvironment readiness={makeReadiness()} onRefetch={vi.fn()} />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('points at Rebuild when the card no longer matches the runtime', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(status('amd', 'card'));
+    render(<StepEnvironment readiness={makeReadiness()} onRefetch={vi.fn()} />);
+    expect(await screen.findByText(/rebuild it in the voice step/i)).toBeInTheDocument();
+  });
+
+  it('reads the card again after a new choice is saved', async () => {
+    const get = vi.spyOn(api, 'getModelsStatus').mockResolvedValue(status('nvidia'));
+    vi.spyOn(api, 'putConfig').mockResolvedValue({} as never);
+    render(<StepEnvironment readiness={makeReadiness()} onRefetch={vi.fn()} />);
+    await screen.findByText('NVIDIA graphics card');
+    get.mockResolvedValue(status('amd', 'card'));
+    fireEvent.change(screen.getByLabelText('GPU accelerator'), { target: { value: 'amd' } });
+    expect(await screen.findByText('AMD graphics card')).toBeInTheDocument();
   });
 });

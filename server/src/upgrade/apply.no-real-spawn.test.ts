@@ -3,9 +3,10 @@
    nothing real. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // execSync is mocked too: pipInstall -> effectiveProfile -> detectVendor
 // (tts-sidecar/scripts/accelerator-profile.mjs) probes the GPU through it,
@@ -23,6 +24,10 @@ import { spawn, execSync, exec, execFile } from 'node:child_process';
 import { createApplySteps } from './apply.js';
 import { installCandidatePlanner } from './test-support/candidate-fixture.js';
 
+const REQUIREMENTS = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../tts-sidecar/requirements',
+);
 const venvDir = join(tmpdir(), 'apply-no-real-spawn-nonexistent-venv');
 
 beforeEach(() => {
@@ -55,6 +60,12 @@ describe('createApplySteps never reaches a real spawn under vitest', () => {
       const rel = mkdtempSync(join(tmpdir(), 'no-real-spawn-rel-'));
       try {
         installCandidatePlanner(rel);
+        // A linux cpu box pre-installs torch from the cpu index, so the fake
+        // release needs the overlays its pins are read from, as a real one has.
+        const sidecar = ['server', 'tts-sidecar', 'requirements'];
+        cpSync(REQUIREMENTS, join(rel, ...sidecar), {
+          recursive: true,
+        });
         const steps = createApplySteps({ venvDir, log: () => {} });
         await steps.loadPlanner(rel);
         await expect(steps.pipInstall(rel)).rejects.toThrow(/real spawn refused under vitest/);

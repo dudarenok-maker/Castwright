@@ -20,6 +20,7 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
   let dir: string;
   const originalUserSettingsFile = process.env.USER_SETTINGS_FILE;
   const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+  const originalContainer = process.env.CASTWRIGHT_CONTAINER;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'audiobook-parity-test-'));
@@ -33,6 +34,8 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
     else process.env.USER_SETTINGS_FILE = originalUserSettingsFile;
     if (originalWorkspaceDir === undefined) delete process.env.WORKSPACE_DIR;
     else process.env.WORKSPACE_DIR = originalWorkspaceDir;
+    if (originalContainer === undefined) delete process.env.CASTWRIGHT_CONTAINER;
+    else process.env.CASTWRIGHT_CONTAINER = originalContainer;
   });
 
   const settingsBodies: Array<[string, (saved: string) => string | null]> = [
@@ -67,6 +70,24 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
 
       expect(script).toBe(server);
     });
+  });
+
+  it('agrees that a container ignores the saved folder (#433)', async () => {
+    const settingsPath = join(dir, 'user-settings.json');
+    writeFileSync(settingsPath, JSON.stringify({ workspaceDirOverride: join(dir, 'saved-lib') }));
+    process.env.USER_SETTINGS_FILE = settingsPath;
+    process.env.WORKSPACE_DIR = join(dir, 'env-lib');
+    process.env.CASTWRIGHT_CONTAINER = '1';
+
+    const server = (await import('./paths.js')).WORKSPACE_ROOT;
+    const script = scriptResolver.resolveServerWorkspaceRoot({
+      serverRoot: SERVER_ROOT,
+      env: process.env,
+      envFilePath: join(dir, 'no-such.env'),
+    });
+
+    expect(script).toBe(server);
+    expect(script).toBe(join(dir, 'env-lib'));
   });
 
   /* The server loads server/.env (process.loadEnvFile: never overwrites a key
@@ -151,6 +172,7 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
       [null, '/l', { USER_SETTINGS_FILE: '   ' }],
       [null, null, {}],
       ['  ', '/l', {}],
+      ['/s', '/l', { CASTWRIGHT_CONTAINER: '1' }],
     ];
     for (const [s, l, env] of cases) {
       write(shared, s);

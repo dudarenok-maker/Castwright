@@ -17,7 +17,9 @@ import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import type { Request, Response } from '../http.js';
 import { textForClient } from '../lan-paths.js';
 import { clientAddress } from '../proxy-protocol.js';
-import { enumerateLanUrls } from './export-lan.js';
+import { enumerateLanUrls, isLanHttpsEnabled } from './export-lan.js';
+import { isContainer } from '../container.js';
+import { CONTAINER_LAN_OFF_HINT } from '../container-lan-hint.js';
 import { resolveRootCaPath } from './cert-root.js';
 import { getLanRuntime } from '../lan-runtime.js';
 import { crockfordBase32 } from '../lib/crockford-base32.js';
@@ -51,6 +53,12 @@ export function caFingerprintTag(): string | undefined {
 export const pairSessionRouter = Router();
 
 pairSessionRouter.post('/session', (req: Request, res: Response) => {
+  // A container with LAN off publishes no HTTPS port, and Docker's bridge makes
+  // every browser look remote: say how to turn LAN on, before the origin check.
+  if (isContainer() && !isLanHttpsEnabled()) {
+    res.status(403).json({ error: CONTAINER_LAN_OFF_HINT });
+    return;
+  }
   // Loopback (the host UI) OR an already-paired device on the friendly hostname
   // may start a pairing session; bare-LAN-IP access stays loopback-only.
   if (!mayStartPairingSession(req)) {

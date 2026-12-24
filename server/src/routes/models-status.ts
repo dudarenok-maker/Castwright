@@ -14,7 +14,10 @@ import {
   type RuntimeProcessState,
 } from '../tts/models-status.js';
 import { VOICE_ENGINES, type VoiceEngineId } from '../tts/voice-engine-registry.js';
-import { sidecarVenvPresent } from '../diagnostics/venv.js';
+import { runtimeState } from '../diagnostics/venv.js';
+import { readRuntimeRebuildInfo } from '../tts/runtime-rebuild.js';
+import { getRunningVenvBootstrapJob } from '../tts/venv-bootstrap.js';
+import { jobForClient } from '../lan-paths.js';
 import { probePython312Cached } from './setup-diagnosis.js';
 import { probeSidecarHealth, type SidecarHealthResult } from './sidecar-health.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
@@ -28,8 +31,10 @@ function deriveProcess(input: {
   supervisorActive: boolean;
   supervisorTripped: boolean;
   supervisorExhausted: boolean;
+  supervisorParked: boolean;
 }): RuntimeProcessState {
   if (input.reachable) return 'ready';
+  if (input.supervisorParked) return 'down'; // #433 — not crashed, not starting.
   if (input.supervisorTripped || input.supervisorExhausted) return 'crashed';
   if (input.supervisorActive) return 'starting';
   return 'down';
@@ -56,7 +61,7 @@ function gpuDetail(health: Partial<SidecarHealthResult>, bootTotalMb: number | n
 }
 
 export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatus> {
-  const installedOnDisk = sidecarVenvPresent(repoRoot);
+  const installedOnDisk = runtimeState(repoRoot) === 'complete';
   const pythonFound = installedOnDisk ? true : probePython312Cached();
   const supervisor = getActiveSupervisor();
   const health: Partial<SidecarHealthResult> = installedOnDisk
@@ -90,7 +95,10 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
         supervisorActive: supervisor !== null,
         supervisorTripped: supervisor?.tripEvent() != null,
         supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
+        supervisorParked: supervisor?.parked?.() != null,
       }),
+      ...readRuntimeRebuildInfo(repoRoot),
+      job: getRunningVenvBootstrapJob(),
     },
     engines,
     info: { gpu: gpuDetail(health, bootTotalMb), vramTotalMb: bootTotalMb },
@@ -99,6 +107,9 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
 
 export const modelsStatusRouter = Router();
 
-modelsStatusRouter.get('/models-status', async (_req: Request, res: Response) => {
-  res.json(await computeModelsStatus(REPO_ROOT));
+modelsStatusRouter.get('/models-status', async (req: Request, res: Response) => {
+  const status = await computeModelsStatus(REPO_ROOT);
+  const { job } = status.runtime;
+  if (job) status.runtime.job = jobForClient(req, job);
+  res.json(status);
 });

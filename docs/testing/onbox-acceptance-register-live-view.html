@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="264" data-publish-id="249a170968b2"></div>
+  <div hidden data-published-as="265" data-publish-id="1d65e463521e"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,9 +201,9 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">8</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">8</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->15<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->16<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1010,7 +1010,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">15 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">16 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1236,6 +1236,25 @@
         <p><strong>Criteria:</strong> The bullets above; plan 302, section &quot;On-box acceptance&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>.</p>
       </div>
     </details>
+    <details class="item">
+      <summary><span class="num">E129</span><span class="iname">The published Docker image runs on a native Linux host with an NVIDIA GPU</span><span class="risk">a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The plan&#39;s checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app&#39;s user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Start.</strong> With the compose files downloaded from the release, and <code>PUID</code>, <code>PGID</code> (<code>PUID</code> other than 0) and <code>COMPOSE_PROFILES=ollama</code> in <code>.env</code> before the first start, <code>docker compose up -d</code> pulls the published image, both services come up and the setup wizard is served.</li>
+        <li><strong>First load.</strong> From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.</li>
+        <li><strong>GPU devices.</strong> Record the output of <code>ls -l /dev/nvidia*</code>. Where a device belongs to a group other than 0 and is closed to others, the app&#39;s user still opens it, because the entrypoint keeps that group.</li>
+        <li><strong>Qwen.</strong> Qwen installed through the app reports the GPU, and a chapter of the sample book renders.</li>
+        <li><strong>Ownership.</strong> The files in the workspace folder belong to <code>PUID</code>.</li>
+        <li><strong>Persistence.</strong> After <code>docker compose down</code>, then <code>up -d</code>, the runtime, ffmpeg and models are still there and nothing is downloaded again.</li>
+        <li><strong>Phone.</strong> With <code>docker-compose.lan.yml</code>, a phone pairs and plays.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run on a native Linux host.</p>
+        <p><strong>Setup:</strong> A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
+      </div>
+    </details>
 
   </section>
 
@@ -1278,7 +1297,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">7 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">8 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1359,6 +1378,23 @@
         <p><strong>Proven so far:</strong> On 2026-09-09, 2026-09-20 and again on 2026-12-11 on this box (two NVIDIA GPUs, Windows WDDM driver), <code>nvidia-smi</code> returns <code>[N/A]</code> for <code>used_memory</code>, including with a genuine two-card Ollama split resident. A live unmocked <code>detectOllamaGpuSplit()</code> returned <code>dataUnavailable: true</code> with <code>split: false</code>, so no split or mismatch warning can fire on this box. Source check only (not click-tested in the live UI): <code>src/views/advanced.tsx</code> shows &quot;Can&#39;t determine GPU split status&quot; in that case and suppresses the split and mismatch warnings, as intended. No defect found.</p>
         <p><strong>Setup:</strong> Blocked on a driver and OS combination where <code>nvidia-smi</code> reports numeric per-process <code>used_memory</code> (for example a non-WDDM or Linux box, or a future driver). Not attemptable from this box: the Windows WDDM driver here reports per-process GPU memory as <code>[N/A]</code>, so the <code>nvidia-smi</code> input the warning needs cannot be produced. Also needs two NVIDIA GPUs of different sizes and a local Ollama daemon.</p>
         <p><strong>Criteria:</strong> Castwright#2734 checklist item 6 (closed) and the four task briefs under <a href="https://github.com/dudarenok-maker/Castwright/issues/2367">#2367</a> (closed). PR <a href="https://github.com/dudarenok-maker/Castwright/pull/2753">#2753</a> (merged).</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK109</span><span class="iname">The Docker image installs ROCm on an AMD card on Linux, and Qwen and Ollama use the card</span><span class="risk">Needs an AMD card</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p><code>docker-compose.amd.yml</code> is marked experimental: the image has never run on an AMD card, so neither detection nor speech on the card is known to work. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Detection.</strong> With <code>docker-compose.amd.yml</code> and <code>ACCELERATOR</code> unset, the setup wizard detects the AMD card.</li>
+        <li><strong>ROCm install.</strong> The runtime install ends with the stamp <code>amd</code> and torch <code>2.11.0+rocm7.2</code>. A <code>cpu</code> stamp is a failure, not a pass.</li>
+        <li><strong>Device access.</strong> Record the output of <code>ls -l /dev/kfd /dev/dri</code>. The app&#39;s user opens the card&#39;s devices.</li>
+        <li><strong>Qwen.</strong> Qwen installed through the app speaks on the GPU, seen in <code>rocm-smi</code>.</li>
+        <li><strong>Ollama.</strong> With <code>COMPOSE_PROFILES=ollama</code>, an analysis run on the <code>ollama/ollama:rocm</code> service uses the card.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, &quot;Measured&quot;); it has not run on an AMD card.</p>
+        <p><strong>Setup:</strong> Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 307, sections &quot;Task 14 - Acceptance register&quot; and &quot;Verify&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
   </section>

@@ -446,27 +446,36 @@ export function AccountView() {
             group={acctGroup(
               'acct-workspace',
               'Workspace',
-              'Where this machine keeps your library on disk. Changing it needs a server restart.',
+              account.workspaceSource === 'container'
+                ? 'Where this machine keeps your library on disk.'
+                : 'Where this machine keeps your library on disk. Changing it needs a server restart.',
             )}
             overriddenCount={0}
           >
-            <FieldRow
-              label="Workspace directory override"
-              sublabel="Absolute or relative-to-server/ path. Leave empty to use WORKSPACE_DIR from server/.env."
-            >
-              <input
-                type="text"
-                value={workspaceDirOverride}
-                onChange={(e) => setWorkspaceDirOverride(e.target.value)}
-                placeholder="(leave empty to use server/.env)"
-                className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
-              />
-              {workspaceDirty && (
-                <p className="mt-2 text-xs text-amber-800 bg-amber-100 rounded-full px-3 py-1 inline-block">
-                  Restart the server to apply this change.
-                </p>
-              )}
-            </FieldRow>
+            {account.workspaceSource === 'container' ? (
+              <p className="text-sm text-ink/60">
+                This folder is set by the container. To use another one, change CASTWRIGHT_WORKSPACE and run
+                docker compose up -d.
+              </p>
+            ) : (
+              <FieldRow
+                label="Workspace directory override"
+                sublabel="Absolute or relative-to-server/ path. Leave empty to use WORKSPACE_DIR from server/.env."
+              >
+                <input
+                  type="text"
+                  value={workspaceDirOverride}
+                  onChange={(e) => setWorkspaceDirOverride(e.target.value)}
+                  placeholder="(leave empty to use server/.env)"
+                  className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
+                />
+                {workspaceDirty && (
+                  <p className="mt-2 text-xs text-amber-800 bg-amber-100 rounded-full px-3 py-1 inline-block">
+                    Restart the server to apply this change.
+                  </p>
+                )}
+              </FieldRow>
+            )}
             <ReadOnlyRow
               label="Active workspace root"
               value={account.workspaceRoot || '(unknown)'}

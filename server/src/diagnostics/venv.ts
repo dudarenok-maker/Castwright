@@ -1,21 +1,66 @@
-/* fs-21 — is the TTS sidecar's Python venv bootstrapped? The venv is
-   upstream of every TTS engine (start.{sh,ps1} error out without it).
-   Checks both the Windows (Scripts\python.exe) and POSIX (bin/python)
-   layouts, honouring SIDECAR_VENV_DIR (versioned-install override). */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+/* fs-21 — is the TTS sidecar's Python runtime set up? It is upstream of every
+   TTS engine (start.{sh,ps1} error out without it). Honours SIDECAR_VENV_DIR
+   (versioned-install override). */
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 /* #2192 — extracted so the boot-time ORT-marker heal (server/src/index.ts) can
-   resolve the same venv path sidecarVenvPresent uses, without duplicating the
+   resolve the same venv path runtimeState uses, without duplicating the
    SIDECAR_VENV_DIR override logic. */
 export function resolveSidecarVenvDir(repoRoot: string): string {
   return process.env.SIDECAR_VENV_DIR || join(repoRoot, 'server', 'tts-sidecar', '.venv');
 }
 
-export function sidecarVenvPresent(repoRoot: string): boolean {
-  const base = resolveSidecarVenvDir(repoRoot);
-  return (
-    existsSync(join(base, 'bin', 'python')) ||
-    existsSync(join(base, 'Scripts', 'python.exe'))
-  );
+/* fs-21 wave 4 — is the venv's package set there, not just the interpreter?
+   Checks for fastapi: every accelerator profile depends on it via base.txt,
+   since main.py's server needs it to start at all. */
+export function venvCorePackageInstalled(repoRoot: string): boolean {
+  const venv = resolveSidecarVenvDir(repoRoot);
+  const candidates = [join(venv, 'Lib', 'site-packages', 'fastapi')];
+  const libDir = join(venv, 'lib');
+  try {
+    if (existsSync(libDir)) {
+      for (const py of readdirSync(libDir)) {
+        candidates.push(join(libDir, py, 'site-packages', 'fastapi'));
+      }
+    }
+  } catch {
+    /* no posix lib dir — Windows-only layout */
+  }
+  return candidates.some((p) => existsSync(p));
+}
+
+export type RuntimeState = 'absent' | 'unfinished' | 'complete';
+
+/* #433 — the one rule for "is the runtime complete". bootstrap-venv.mjs writes
+   .venv-stamp.json last, so a folder without it was cut off part-way. Old native
+   installs have no stamp, so outside a container the core package must be
+   missing too. The interpreter is deliberately not consulted: existsSync follows
+   links, and a dangling bin/python would read as "no runtime here". */
+export function runtimeState(repoRoot: string): RuntimeState {
+  const dir = resolveSidecarVenvDir(repoRoot);
+  if (!existsSync(dir)) return 'absent';
+  if (existsSync(join(dir, '.venv-stamp.json'))) return 'complete';
+  if (process.env.CASTWRIGHT_CONTAINER !== '1' && venvCorePackageInstalled(repoRoot)) {
+    return 'complete';
+  }
+  return 'unfinished';
+}
+
+/* The only deletion of the runtime folder. Accepts nothing but the resolved
+   folder, and never one that is a link or a junction (its target may be
+   anything). `resolve` drops a trailing separator, which would make lstat follow
+   the link. */
+export async function removeRuntimeDir(repoRoot: string, dir: string): Promise<void> {
+  const target = resolve(dir);
+  if (target !== resolve(resolveSidecarVenvDir(repoRoot))) {
+    throw new Error(`Refusing to remove ${target}: it is not the voice engine runtime folder.`);
+  }
+  if (lstatSync(target).isSymbolicLink()) {
+    throw new Error(
+      `Refusing to remove ${target}: it is a link. Delete the unfinished runtime yourself, then retry.`,
+    );
+  }
+  await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

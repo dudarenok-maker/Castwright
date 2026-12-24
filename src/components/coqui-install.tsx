@@ -11,8 +11,9 @@
    opt-in coqui-tts package and then pre-fetches the weights; Coqui is the
    ALTERNATE engine, so the copy frames it as optional rather than the default. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface CoquiInstallJob {
@@ -24,8 +25,6 @@ export interface CoquiInstallJob {
   updatedAt: number;
 }
 
-const POLL_INTERVAL_MS = 1_500;
-
 export function CoquiInstall({
   status,
   onInstalled,
@@ -36,29 +35,8 @@ export function CoquiInstall({
   const [job, setJob] = useState<CoquiInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/coqui/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as CoquiInstallJob;
-        setJob(body);
-        if (body.status === 'installed') {
-          onInstalled?.();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, onInstalled]);
+  const lost = useInstallJobPoll('/api/coqui/install', job, setJob, () => onInstalled?.());
 
   const startInstall = async () => {
     setError(null);
@@ -235,6 +213,7 @@ export function CoquiInstall({
         <p className="text-xs text-ink/60">
           {job.step ?? 'Downloading the XTTS v2 model (~1.8 GB) — this can take a few minutes.'}
         </p>
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

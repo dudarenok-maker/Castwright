@@ -979,6 +979,8 @@ Describe 'start-app.ps1 refuses a proxy/server port mismatch (#5785)' {
         $r.Output | Should -Match 'ffmpeg not found on PATH'
         $r.Output | Should -Match '\[WARN\].*install:cert-mobile'
         $r.Output | Should -Match ':8140'
+        # BIND_HOST / HOST move the bind, so "this computer only" holds by default only.
+        $r.Output | Should -Match '\[WARN\].*by default.*only this computer'
         $r.Output | Should -Not -Match 'proxy would target'
         $r.Output | Should -Not -Match 'VITE_HTTPS=1 \(from'
         $r.Output | Should -Not -Match '\[LAN\]'

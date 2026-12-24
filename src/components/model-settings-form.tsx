@@ -29,6 +29,8 @@ import { api, type BlockerDiagnosis } from '../lib/api';
 import { useSetupDiagnosis } from '../lib/use-setup-diagnosis';
 import { isPrivateHostUrl } from '../lib/sidecar-url';
 import { OllamaInstall } from './ollama-install';
+import { ContainerOllamaHelp } from './container-ollama-help';
+import { useAppInfo } from '../lib/use-app-info';
 import { engineForModelId, type AnalysisEngine } from '../lib/model-id';
 import { ModelPullStatus } from './model-pull-status';
 import { AnalyzerEndpointsSection } from './settings/analyzer-endpoints-section';
@@ -608,6 +610,8 @@ function AnalyzerReadinessBadge({ diagnosis }: { diagnosis: BlockerDiagnosis }) 
 function ModelsCardBody() {
   const dispatch = useAppDispatch();
   const pullableModels = useAppSelector((s) => s.account.pullableModels);
+  const { info } = useAppInfo();
+  const inContainer = info?.container === true;
   /* Dedicated setup-readiness poll (same hook the wizard + status-popover use)
      feeding the admin analyzer badge. A slower 30s cadence than the shell's 10s
      — an admin config screen doesn't need snappy readiness, and this keeps the
@@ -637,7 +641,9 @@ function ModelsCardBody() {
         <p className="mt-1 mb-3 text-xs text-ink/60">
           Required when "Analyzer engine" above is set to Local.
         </p>
-        <OllamaInstall />
+        {/* Nothing until /api/info answers: a container must never see the
+            Install button, not even for a moment. */}
+        {info && (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall />)}
       </div>
 
       <div>
@@ -650,6 +656,7 @@ function ModelsCardBody() {
           health={health}
           pullableModels={pullableModels}
           onPulled={() => dispatch(fetchAnalyzerModels())}
+          inContainer={inContainer}
         />
       </div>
     </div>
