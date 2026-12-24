@@ -38,7 +38,7 @@ This plan changes the branch of PR #6153 before it merges. It **replaces decisio
 | # | Decision | Why |
 |---|---|---|
 | L1 | **The image has no ffmpeg and no Python environment.** Runtime packages: `ca-certificates curl libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils`. The build stage deletes `*.map`, `*.d.ts`, `*.d.mts`, `*.d.cts` under `/app` and `*.test.*` under `/app/server/dist`. | ffmpeg's Ubuntu package brings LLVM and graphics drivers. Python stays because it builds the runtime. |
-| L2 | **The runtime lives in `/data/venv`, ffmpeg in `/data/ffmpeg` with launchers in `/data/bin`.** Image `ENV`: `SIDECAR_VENV_DIR=/data/venv`, `PIP_NO_CACHE_DIR=1`, `PIP_CONSTRAINT=/app/docker/constraints.txt`. `/data/bin` is first on the app's `PATH` only, added by the entrypoint after it drops privileges: the app user owns `/data`, so nothing there may be run or read by root (the health check uses `curl -q`, and the entrypoint makes folders as the app user). | Every installer and the launcher already honour `SIDECAR_VENV_DIR`, and all ffmpeg calls use `PATH`. |
+| L2 | **The runtime lives in `/data/venv`, ffmpeg in `/data/ffmpeg` with launchers in `/data/bin`.** Image `ENV`: `SIDECAR_VENV_DIR=/data/venv`, `PIP_NO_CACHE_DIR=1`, `PIP_CONSTRAINT=/app/docker/constraints.txt`. `/data/bin` is first on the app's `PATH` only, added by the entrypoint after it drops privileges: the app user owns `/data`, so nothing there may be run or read by root (the health check uses `curl -q`, the entrypoint makes folders as the app user, and `HOME=/data` is set by the entrypoint for the app's commands only, not in the image `ENV`). | Every installer and the launcher already honour `SIDECAR_VENV_DIR`, and all ffmpeg calls use `PATH`. |
 | L3 | **A tested list of exact package versions ships in the image** as `docker/constraints.txt`. It leaves out torch, torchaudio, triton, `nvidia-*` and `cuda-*`, which differ per card and are pinned by the overlays, the planners or torch itself. It counts as a requirement: a changed list triggers L7. | The requirements are ranges. A baked image froze the tested set; without this, two users of one image get different sets over time. |
 | L4 | **The runtime is `absent`, `unfinished` or `complete`.** Unfinished: the folder exists without `.venv-stamp.json`. It counts as missing, and the next install removes the folder first. Outside a container the rule also needs the core package (`fastapi`) to be missing, because old installs have no stamp. | The stamp is written last. This cures defect 2 without touching a working old install. |
 | L5 | **In a container the card is detected by what Docker passed in:** `nvidia-smi -L` succeeds means nvidia; else `/dev/kfd` exists means amd; else cpu. | `lspci` lists the host's cards whether or not the container may use them, and none under WSL. |
@@ -168,7 +168,8 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - `docker/entrypoint.sh`:
   - not started as root: one clear message and exit 1;
   - say so before a recursive `chown`;
-  - create `/data/bin`, as the app user like every folder under `/data`; correct the owner of `/data`'s direct children with `chown -h`;
+  - create `/data/bin`, as the app user like every folder under `/data`; correct the owner of `/data`'s direct children, and of the listed nested folders when no part of their path is a link, with `chown -h`; a folder that cannot be changed, such as a read-only mount, warns and does not stop the start;
+  - set `HOME=/data` for the commands run as the app user only;
   - replace `--clear-groups` with the owning groups of `/dev/kfd`, `/dev/dri/renderD*` and `/dev/nvidia*`, group 0 excluded; clear groups when there are none. Guard each path with `[ -e ]`: under `set -e` an unmatched pattern would stop the start.
 - Compose: L10 and L11. `depends_on` keeps `ollama` with `required: false`. `extra_hosts: ['host.docker.internal:host-gateway']`. The LAN file keeps its `OLLAMA_URL`, but a value from `.env` wins.
 - `verify.yml`: `docker compose config` for the AMD file.
@@ -186,7 +187,7 @@ One commit, because the smoke test and the image must change together.
   3. a new container keeps everything and speaks;
   4. an older hash in the stamp triggers the update, then speech;
   5. a file owned by group 4242 mounted at `/dev/dri/renderD128`: the app's `id -G` has 4242;
-  6. programs, a `.curlrc` and a link planted in `/data` by the app user do nothing as root after a restart;
+  6. programs, a `.curlrc` and links planted in `/data` by the app user (a parent link included) do nothing as root after a restart; volumes mounted in `/data`, nested ones too, get the app's owner; a read-only one warns; the health check ignores `http_proxy`;
   7. LAN mode as now.
   - `ACCELERATOR` is passed only when set. Unset, detection decides, and the stamp must say `cpu` on a runner without a card.
 - `verify.yml`: a manual dispatch runs the smoke test with `ACCELERATOR=nvidia`, a pull request without it. Fail above 600 MB (L12) and print the size.

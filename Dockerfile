@@ -45,13 +45,15 @@ RUN rm -rf server/tts-sidecar/voices server/tts-sidecar/.run server/handoff serv
  && ln -s /data/handoff server/handoff \
  && ln -s /data/audio server/audio \
  && touch server/.env
-# HOME=/data puts user settings, the Hugging Face cache, XTTS weights and the
-# mkcert CA on the volume. LAN_HTTPS and BIND_HOST are deliberately NOT set: a
+# HOME is not set here: `docker exec` shells and the health check run as root and
+# would read files the app can write. The entrypoint sets HOME=/data for the app,
+# which puts user settings, the Hugging Face cache, XTTS weights and the mkcert CA
+# on the volume. LAN_HTTPS and BIND_HOST are deliberately NOT set: a
 # bare `docker run -p 8080:8080` must not expose an unauthenticated API.
 # TRUST_STORES=nss keeps mkcert (entrypoint and in-app button) away from the
 # system trust store, which needs root. The CA lives in /data, so paired devices
 # stay paired across containers.
-ENV NODE_ENV=production HOME=/data APP_RUN_DIR=/data/run APP_LOG_DIR=/data/logs \
+ENV NODE_ENV=production APP_RUN_DIR=/data/run APP_LOG_DIR=/data/logs \
     WORKSPACE_DIR=/workspace PYTHONDONTWRITEBYTECODE=1 CASTWRIGHT_CONTAINER=1 \
     TRUST_STORES=nss
 # The runtime and ffmpeg live on the /data volume, so they outlive the container.
@@ -61,9 +63,10 @@ ENV SIDECAR_VENV_DIR=/data/venv PIP_NO_CACHE_DIR=1 \
     PIP_CONSTRAINT=/app/docker/constraints.txt
 VOLUME ["/data", "/workspace"]
 EXPOSE 8080 8443
-# -q, first: HOME=/data, so curl would otherwise read a .curlrc the app can write.
+# -q, first: no curlrc is read. --noproxy: a proxy set for the container would
+# otherwise get these calls, and a healthy app would read as unhealthy.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD \
-  curl -q -fsS "http://127.0.0.1:${PORT:-8080}/api/health" || curl -q -fsSk "https://127.0.0.1:${LAN_HTTPS_PORT:-8443}/api/health"
+  curl -q -fsS --noproxy '*' "http://127.0.0.1:${PORT:-8080}/api/health" || curl -q -fsSk --noproxy '*' "https://127.0.0.1:${LAN_HTTPS_PORT:-8443}/api/health"
 ENTRYPOINT ["tini", "-g", "--", "castwright-entrypoint"]
 # Not `npm run start:prod`: that starts the server detached and exits, which
 # would stop the container.

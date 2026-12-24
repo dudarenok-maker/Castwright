@@ -127,9 +127,54 @@ test('the entrypoint creates and corrects nothing as root through a link', () =>
   assert.doesNotMatch(code, /^\s*mkdir\b.*\/data/m, 'root creates a folder under /data');
   assert.match(
     code,
-    /find \/data -mindepth 1 -maxdepth 1 .*-exec chown -h "\$uid:\$gid" \{\} \+/,
-    'the direct children of /data are not corrected without following links',
+    /do own "\$path"; done \\\n\s*< <\(find \/data -mindepth 1 -maxdepth 1 /,
+    'the direct children of /data are not corrected',
   );
+  assert.match(code, /own\(\) \{\n\s*chown -h "\$uid:\$gid" "\$1"/, 'own() follows links');
+});
+
+/** The entrypoint's code with continued lines joined, one command per line. */
+const entrypointCommands = () =>
+  codeLines('docker/entrypoint.sh')
+    .join('\n')
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/* A read-only mount inside /data must not stop every start under `set -e`. */
+test('a folder under /data that cannot be changed warns and does not stop the start', () => {
+  const changes = entrypointCommands().filter((l) => /(^|\s)(chown|mkdir -p \/data)/.test(l));
+  assert.ok(changes.length >= 4, `expected the chown and mkdir commands, found: ${changes}`);
+  for (const line of changes) assert.match(line, /\|\|\s*(echo "WARNING: |true$)/, line);
+  const own = changes.find((l) => l.startsWith('chown -h'));
+  assert.match(own, /WARNING: cannot give \$1 /, 'the warning does not name the folder');
+});
+
+/* A volume mounted at one of these starts out root-owned. A link anywhere in the
+   path would hand its target to the app user, so realpath must be the path. */
+test('the entrypoint corrects the nested folders, never through a link', () => {
+  const commands = entrypointCommands();
+  const made = commands.find((l) => l.startsWith('"${run[@]}" mkdir -p /data/'));
+  const nested = /\/data\/\{([^}]*)\}/.exec(made)[1].split(',').filter((f) => f.includes('/'));
+  assert.ok(nested.length >= 4, `expected the nested folders, found: ${nested}`);
+
+  const loop = commands.findIndex((l) => /^for path in \/data\/\{/.test(l));
+  assert.ok(loop >= 0, 'no loop over the nested folders');
+  assert.deepEqual(/\{(.*)\}/.exec(commands[loop])[1].split(',').sort(), nested.sort());
+  assert.equal(commands[loop + 1], '[ -d "$path" ] && [ "$(realpath "$path")" = "$path" ] || continue');
+  assert.match(commands[loop + 2], /\|\| own "\$path"$/);
+  assert.equal(commands[loop + 3], 'done');
+  assert.ok(loop < commands.indexOf(made), 'the owner is corrected after the folders are made');
+});
+
+/* `docker exec` gets the image ENV: a root shell with HOME=/data would run a
+   .bashrc the app user can write. */
+test('only the commands run as the app user have HOME=/data', () => {
+  assert.equal(imageEnv().get('HOME'), undefined, 'the image ENV sets HOME for root too');
+  const commands = entrypointCommands();
+  assert.match(commands.find((l) => l.startsWith('run=(setpriv ')), / env HOME=\/data\)$/);
+  assert.equal(commands.filter((l) => /\bHOME=/.test(l)).length, 1, 'HOME is set somewhere else too');
 });
 
 /* The app user owns /data, so nothing there may be run or read by root. */
@@ -150,6 +195,13 @@ test('the health check reads no curlrc', () => {
   const calls = check.match(/\bcurl\s+\S+/g) ?? [];
   assert.equal(calls.length, 2);
   for (const call of calls) assert.equal(call, 'curl -q', '-q works only as the first option');
+});
+
+test('the health check goes through no proxy', () => {
+  const check = instructions().find((l) => /^HEALTHCHECK\s/i.test(l));
+  const calls = check.split('||');
+  assert.equal(calls.length, 2);
+  for (const call of calls) assert.ok(call.includes("--noproxy '*'"), call);
 });
 
 test('the entrypoint creates an account for a PUID that has none', () => {

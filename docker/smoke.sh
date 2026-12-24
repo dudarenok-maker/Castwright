@@ -7,7 +7,7 @@ set -euo pipefail
 image="$1"; shift
 name="castwright-smoke-$$"; url=http://127.0.0.1:18080
 fail() { echo "FAIL: $*" >&2; docker logs --tail 60 "$name" >&2 || true; exit 1; }
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" "$name-dri" "$name-audio" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" "$name-dri" "$name-audio" "$name-inbox" "$name-ro" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # PUID 1234 has no account in the base image, unlike the default 1000.
 start() { docker run -d --name "$name" -e PUID=1234 -e PGID=1234 -v "$name-data:/data" -v "$name-ws:/workspace" "$@" >/dev/null; }
@@ -130,10 +130,19 @@ grep -qw 4242 <<<"$groups" || fail "the app lost the device's group: $groups"
 docker rm -f "$name" >/dev/null
 
 echo "6/7 nothing planted in /data runs as root or takes over a folder"
-# A volume mounted inside /data starts out root-owned.
-start "${local_mode[@]}" -v "$name-audio:/data/audio" "$@" "$image"
+# A volume mounted inside /data starts out root-owned. A read-only one cannot be
+# changed and only warns. The proxy goes nowhere: the health check must not use it.
+start "${local_mode[@]}" -v "$name-audio:/data/audio" -v "$name-inbox:/data/handoff/inbox" \
+  -v "$name-ro:/data/ro:ro" -e http_proxy=http://127.0.0.1:1 "$@" "$image"
 wait_healthy
-[ "$(docker exec "$name" stat -c %u /data/audio)" = 1234 ] || fail "a volume mounted in /data was left to root"
+for mounted in /data/audio /data/handoff/inbox; do
+  [ "$(docker exec "$name" stat -c %u:%g "$mounted")" = 1234:1234 ] || fail "a volume mounted at $mounted was left to root"
+done
+logs="$(docker logs "$name" 2>&1)"
+grep -q 'WARNING: cannot give /data/ro ' <<<"$logs" || fail "no warning for the read-only mount"
+[ "$(docker exec "$name" sh -c 'echo "$HOME"')" = /root ] || fail "a root shell has the app's HOME"
+# A root-owned folder that a planted parent link leads to.
+docker exec "$name" mkdir /etc/kokoro
 # Planted as the app user, which owns /data.
 docker exec -u 1234:1234 "$name" sh -ec '
   for tool in curl setpriv; do
@@ -142,16 +151,22 @@ docker exec -u 1234:1234 "$name" sh -ec '
   done
   echo "output = /etc/written-by-curlrc" > /data/.curlrc
   rm -rf /data/logs
-  ln -s /etc /data/logs'
+  ln -s /etc /data/logs
+  mv /data/voices /data/voices.kept
+  ln -s /etc /data/voices'
 docker restart -t 30 "$name" >/dev/null
 wait_healthy
 for tool in curl setpriv; do
   docker exec "$name" test ! -e "/data/root-ran-$tool" || fail "root ran /data/bin/$tool"
 done
 docker exec "$name" test ! -e /etc/written-by-curlrc || fail "root's curl read /data/.curlrc"
-owner="$(docker exec "$name" stat -c %u:%g /etc)"
-[ "$owner" = 0:0 ] || fail "the link at /data/logs gave /etc to $owner"
-docker exec -u 1234:1234 "$name" rm -f /data/bin/curl /data/bin/setpriv /data/.curlrc /data/logs
+for folder in /etc /etc/kokoro; do
+  owner="$(docker exec "$name" stat -c %u:%g "$folder")"
+  [ "$owner" = 0:0 ] || fail "a link in /data gave $folder to $owner"
+done
+docker exec -u 1234:1234 "$name" sh -ec '
+  rm -f /data/bin/curl /data/bin/setpriv /data/.curlrc /data/logs /data/voices
+  mv /data/voices.kept /data/voices'
 stop_cleanly
 
 echo "7/7 LAN mode: HTTPS, this machine trusted, other addresses need a token"
@@ -159,6 +174,7 @@ start --network host -e LAN_HTTPS=1 "$image"
 wait_healthy
 code="$(docker exec "$name" curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/library)"
 [ "$code" = 200 ] || fail "loopback got $code"
+docker exec "$name" test -f /data/.local/share/mkcert/rootCA.pem || fail "the app's HOME is not /data"
 # The app's certificate button runs mkcert as PUID, apart from the entrypoint.
 docker exec "$name" curl -skf -m 120 -X POST https://127.0.0.1:8443/api/lan/cert/regenerate | grep -q '"hosts"' \
   || fail "the certificate cannot be regenerated from the app"
