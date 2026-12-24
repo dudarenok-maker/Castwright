@@ -4,6 +4,7 @@
    button wiring per action kind. */
 import { useEffect, useRef, useState } from 'react';
 import { api, type BlockerAction, type BlockerDiagnosis, type ModelsStatus } from '../lib/api';
+import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
 import { installedOptionalEngines } from './venv-runtime';
 
@@ -55,6 +56,8 @@ export function BlockerFixAction({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /* True while polls are being missed; the loop keeps asking. */
+  const [lost, setLost] = useState(false);
   /* Non-null while the Rebuild confirmation is open. `status` is null when
      models-status could not be read. */
   const [rebuildAsk, setRebuildAsk] = useState<{ status: ModelsStatus | null } | null>(null);
@@ -89,39 +92,42 @@ export function BlockerFixAction({
   const pollJob = (endpoint: string, id: string) => {
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
+      /* Stays null when the server no longer knows the job. */
+      let body: Job | null = null;
       try {
-        const res = await fetch(`${endpoint}/${id}`);
-        if (res.status === 404) {
-          /* The server restarted and forgot the job: the parent re-reads. */
-          if (!mountedRef.current) return;
-          setBusy(false);
-          onDone();
-          return;
+        const res = await fetch(`${endpoint}/${id}`, {
+          signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+        });
+        if (res.status !== 404) {
+          if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
+          body = (await res.json()) as Job;
         }
-        const body = (await res.json()) as Job;
+      } catch {
         if (!mountedRef.current) return;
-        if (JOB_DONE_STATUSES.includes(body.status)) {
-          setBusy(false);
-          onDone();
-          return;
-        }
-        if (JOB_ERROR_STATUSES.includes(body.status)) {
-          setBusy(false);
-          setError(body.error ?? 'Failed.');
-          return;
-        }
-        if (body.manualInstallerPath) {
-          setBusy(false);
-          jobRef.current = { endpoint, id };
-          setManualInstallerPath(body.manualInstallerPath);
-          return;
-        }
+        setLost(true);
         pollJob(endpoint, id);
-      } catch (e) {
-        if (!mountedRef.current) return;
-        setBusy(false);
-        setError(e instanceof Error ? e.message : String(e));
+        return;
       }
+      if (!mountedRef.current) return;
+      setLost(false);
+      /* A restarted server forgot the job: the parent re-reads. */
+      if (!body || JOB_DONE_STATUSES.includes(body.status)) {
+        setBusy(false);
+        onDone();
+        return;
+      }
+      if (JOB_ERROR_STATUSES.includes(body.status)) {
+        setBusy(false);
+        setError(body.error ?? 'Failed.');
+        return;
+      }
+      if (body.manualInstallerPath) {
+        setBusy(false);
+        jobRef.current = { endpoint, id };
+        setManualInstallerPath(body.manualInstallerPath);
+        return;
+      }
+      pollJob(endpoint, id);
     }, POLL_MS);
   };
 
@@ -249,6 +255,7 @@ export function BlockerFixAction({
       >
         {busy ? 'Working…' : action.label}
       </button>
+      {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       {error && <p className="text-xs text-rose-700">{error}</p>}
       <VenvRebuildDialog
         open={rebuildAsk !== null}

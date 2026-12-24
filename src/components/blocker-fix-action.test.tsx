@@ -377,3 +377,52 @@ describe('BlockerFixAction — the job is gone', () => {
     }
   });
 });
+
+/* #433 review — one failed or hung poll must not end the fix button's loop. */
+describe('BlockerFixAction — a missed poll', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const running = { id: '1', status: 'bootstrapping', step: null, error: null };
+  const installed = () => Promise.resolve(jsonResponse({ ...running, status: 'installed' }));
+
+  async function start(failure: () => Promise<Response>) {
+    const onDone = vi.fn();
+    const polls = vi.fn<(init?: RequestInit) => void>();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(jsonResponse(running, { status: 202 }));
+      polls(init);
+      return polls.mock.calls.length === 1 ? failure() : installed();
+    });
+    render(<BlockerFixAction diagnosis={VENV_MISSING} onDone={onDone} />);
+    fireEvent.click(screen.getByRole('button', { name: /set up the voice engine runtime/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    return { onDone, polls };
+  }
+
+  it.each([
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    [
+      'a 502 with an HTML body',
+      () => Promise.resolve(new Response('<html>Bad Gateway</html>', { status: 502 })),
+    ],
+    ['an aborted request', () => Promise.reject(new DOMException('aborted', 'AbortError'))],
+  ])('keeps polling after %s, says so, and finishes', async (_label, failure) => {
+    const { onDone, polls } = await start(failure);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
+    expect(screen.getByRole('button')).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(polls).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives each poll a timeout signal', async () => {
+    const { polls } = await start(installed);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(polls.mock.calls[0]?.[0]?.signal).toBeInstanceOf(AbortSignal);
+  });
+});
