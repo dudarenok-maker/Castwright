@@ -143,6 +143,32 @@ describe('hasWrappedLines', () => {
     expect(hasWrappedLines([...PROSE, WRAPPED, WRAPPED].join('\n'))).toBe(false);
   });
 
+  /* Each of these sits just under one threshold, so loosening it turns it red. */
+  it('is false for three carry-ons that are under 2% of the line pairs', () => {
+    const long = Array.from({ length: 5 }, () => PROSE).flat();
+    expect(hasWrappedLines([...long, WRAPPED, WRAPPED, WRAPPED].join('\n\n'))).toBe(false);
+  });
+
+  it('is false for eight run-on lines that are under 20% of the line pairs', () => {
+    const verse = Array.from({ length: 10 }, (_, i) => `Shall I compare thee to day ${i},`);
+    expect(hasWrappedLines([...verse, ...PROSE, ...PROSE].join('\n'))).toBe(false);
+  });
+
+  it('is false for seven run-on lines, however large their share', () => {
+    const lines = Array.from({ length: 8 }, (_, i) => `Shall I compare thee to day ${i},`);
+    expect(hasWrappedLines(lines.join('\n'))).toBe(false);
+  });
+
+  it('does not read a parser tag before a capital as a lowercase start', () => {
+    const body = Array(3).fill('The list of things\n\n[excited] Then he ran.').join('\n\n');
+    expect(hasWrappedLines(body)).toBe(false);
+  });
+
+  it('does not read a parser tag at a line end as the end of the line', () => {
+    const body = Array(3).fill('She turned to the [sighs]\nwindow and ran.').join('\n\n');
+    expect(hasWrappedLines(body)).toBe(true);
+  });
+
   it('is false for a short verse in a normal chapter', () => {
     const verse = 'Twinkle, twinkle, little bat,\nHow I wonder where you are,\nUp above the world so high,\nLike a tea-tray in the sky.';
     expect(hasWrappedLines([...PROSE, verse, ...PROSE].join('\n\n'))).toBe(false);
