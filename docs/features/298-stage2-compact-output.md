@@ -6,7 +6,7 @@ owner: null
 
 # Compact stage-2 output: server-numbered units (#2366)
 
-> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) is not built. The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
+> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), default `full`. **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the proposed fix (tasks 14 to 16).** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
 > Key files: `server/src/routes/analysis.ts` (`attributeChapterStage2`, the two stage-2 prompt builders), `server/src/analyzer/stage2-units.ts` (new), `server/src/analyzer/stage2-compact.ts`, `server/src/analyzer/stage2-chunk.ts`, `server/src/analyzer/dialogue-structure/parser.ts`, `server/src/analyzer/dialogue-structure/types.ts`, `server/src/handoff/schemas.ts`, `server/src/handoff/protocol.ts`, `server/src/analyzer/runner/transport-analyzer.ts`, `server/src/analyzer/runner/stage-runner.ts`, `skills/audiobook-sentence-attribution.md`
 > URL surface: none (analysis pipeline; one new row on the Advanced settings page, group "Analyzer chunking & truncation guards")
 > OpenAPI ops: none. `Sentence` in `openapi.yaml` is unchanged.
@@ -19,6 +19,82 @@ Stage 2 asks the model for one JSON entry per sentence **including the sentence'
 This plan adds a second, opt-in output shape for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on. The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order, with no id: `[w, who]` (`w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
 The default stays `full`. A later, separate PR changes it to `compact` (English only, through `UNIT_LANGUAGES`) once the on-box rows pass. That PR is not part of this plan's task list.
+
+## Revision 2026-12-24: the reply carries the unit number
+
+> Status: proposed, awaiting the owner's approval. Not built. It replaces the "no id" half of decision T1, rule U1, and part of rule U5; everything else in this plan stands. Where this section and an older one disagree, this section wins.
+
+### Why
+
+The first on-box run of the built shape (2026-12-23/24, build `0fc681f8`) failed. Each sample was stopped at 15 calls, because a row needs at most 5 rejects in its first 100:
+
+| Figure (aggregation script) | Bar | Local, `qwen38-cw-iq3-80k` | Gemini `json` | Gemini `schema` |
+|---|---|---|---|---|
+| Reject rate | ≤ 5% | 66.7% | 46.7% | 66.7% |
+| Disagreement, units vs control | control + 0.5 points | 0.96% vs 0.00% | 6.85% vs 5.12% | 4.61% vs 0.26% |
+| Shift runs in accepted replies | 0 | 0 | 0 | 0 |
+| Output-token ratio | ≤ 40% | 92.3% | 75.8% | 93.7% |
+
+Gemini ran `gemini-3.5-flash-lite` at reasoning `minimal`, its lowest level; no reasoning tokens were reported.
+
+20 of the 27 rejects were a wrong entry count, 5 were check-word mismatches (`echo-mismatch`), 1 was `shifted` and 1 was invalid JSON. The model is shown numbered lines and told to return no number, so it has to keep count itself over 25 to 201 lines. When an offline script aligned the rejected replies to their units by echo, about 95% of the units matched.
+
+**Prototype.** The 15 local prompts were sent again to the same model with one change: each tuple starts with its line's number. The results, judged by today's `rehydrateUnitsStage2` with the numbers removed:
+
+| Pass | Units missing or repeated (of 1,871) | Accepted by today's rules | Accepted with R2 | Units vs control disagreement, with R2 |
+|---|---|---|---|---|
+| No numbers (the failed run) | 10 of 15 calls rejected | 5 of 15 | not computed | 0.96% vs 0.00% (accepted calls only) |
+| Numbered, pass 1 | 0 | 13 of 15 | 15 of 15 | 1.08% vs 0.48% |
+| Numbered, pass 2 | 0 | 12 of 15 | 15 of 15 | 0.92% vs 0.48% |
+| Numbered, pass 3 | 0 | 12 of 15 | 15 of 15 | 0.94% vs 0.48% |
+
+- Output was 18.8% of fullA's tokens in pass 1 (21,873 of 116,377); without numbers it was 13.3%, before fallbacks.
+- Every remaining reject (8 across the three passes) was `echo-mismatch`. Of all 139 mismatched echoes, 112 were a contraction or possessive cut at its apostrophe, 24 were the unit's own parser tag, 2 were some other tag and 1 was a different word.
+- **Bar 2 is not shown to pass.** The gap over the control was 0.61, 0.44 and 0.47 points against an allowance of 0.50. One chapter supplies most of it, and the same way in every pass; without it the gaps are 0.33, 0.15 and 0.18. That chapter holds two opposite effects:
+  - *The units reply is right and full text is wrong.* fullA gave several short tag lines ("X said.") to the character instead of the narrator. The bar counts these against the units shape.
+  - *The units reply is wrong.* About ten lines of one character went to another whose id starts with the same letters (`va…`), although both are in the roster. The unnumbered reply made the same swap, so the number did not cause it. U5 and EV-RUN cannot see it: it is not a shift.
+
+**What it is worth.** On seven chapters (75,000 characters) of one book, on the RTX 5070 Ti, today's shape takes 2,145 s: cast detection 235 s, stage 2 1,776 s, escalation 134 s. With the prototype's stage-2 time (372 s) the same run is about 741 s, close to three times faster.
+
+**Limits of this evidence.** One local model, two English books, 15 distinct prompts; the passes repeat the same prompts, so they measure sampling noise and not new text. The prototype used a hand-written JSON schema, not the server's grammar. Nothing here was sent to Gemini or to llama-swap with numbers.
+
+### Decisions for the owner
+
+- **R1. Each tuple starts with its unit's number:** `[n, w, who]` or `[n, w, who, extras]`. This reverses T1's "no id". T1 dropped the id because the `{id, w, who}` *object* shape measured 0.445 of a full-text reply; a leading integer in the tuple measured 0.188.
+- **R2. The echo accepts two harmless forms** (U5): the unit's first word cut at its apostrophe (`it` for `it's`), and the unit's own leading parser tag (`[excited]`). They are 136 of the 139 mismatches the prototype produced.
+- **R3. A reply is still accepted whole or discarded whole.** No re-asking for missing lines, no partial use, no smaller chunks. With numbers, no unit was missing in any of the 45 replies, so there is nothing yet for a repair step to fix. If the re-measurement rejects more than 5%, repair is the next design, and it is a separate decision because it changes invariant 3.
+- **R4. The go bars do not move.** Bar 2 is the open risk, and it is judged on the full sample.
+- **R5. The whole-character swap is measured, not fixed, here.** The structure engine runs after the seam and corrects lines a dialogue tag proves, so the damage in a finished book may be smaller than bar 2 shows; that was not measured. If the full sample misses bar 2, the swap is the first thing to look at.
+
+### Design
+
+**Reply shape.** `{"u":[[1,"CHAPTER","narrator"],[4,"Rocks","marcus",{"e":"excited"}]]}`. `n` is a JSON integer. A string `"4"` fails validation and takes the runner's existing retry.
+
+**U1, replaced.** The set of `n` must be exactly 1..N, each once. Entries are then ordered by `n`, so order in the reply does not matter. Otherwise the reply is rejected with the new reason `unit-numbers`; its detail lists the missing, repeated and out-of-range numbers, at most five of each. As before, `evRun` and `echo` are null when U1 fails. `length-mismatch` is no longer written, but the aggregation script still counts it, so existing records stay readable.
+
+**U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
+1. the normalised echo equals the unit's normalised first word (today's rule);
+2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one;
+3. the echo holds no word once tags are cut, and its first closed-vocabulary tag is the tag the unit's own text opens with (quote marks and spaces before it ignored).
+
+The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged.
+
+**Unchanged:** the gate, knob, default, fallback, handoff keys, splits, chunk budget, coverage guard, structure engine and stored sentences. `countStreamedSentences` counts opening brackets, so it needs a test but no code change.
+
+### New limits
+
+- **Silent: a right number with a neighbour's speaker.** The number proves every line was answered, not that the answer belongs to it. U5, EV-RUN and SH-RUN stay for that reason.
+- **Silent: one character swapped for another** through a whole call (see "Why"). No check looks for it; only bar 2 measures it.
+- **Silent: R2 hides a little more.** If a line starts `It's` and its neighbour starts `It`, an echo of `it` now reads as `own`. EV-RUN still applies, and bar 3 counts any shift that gets through.
+- **Longer replies.** The number raises the ratio from 0.133 to 0.188 before fallbacks, inside the 0.40 bar.
+
+### Re-measurement (replaces the order in "Rollout" step 2; every rule there still applies)
+
+1. Local schema probe, then the local `shadow` sample to 100 calls and 200,000 characters. At the measured rate this is about 10 hours.
+2. **Stop a row at its sixth reject** and record it as failed early: 6 of 100 is already over 5%.
+3. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
+4. Gemini (E125) only after every local bar holds, `json` and `schema` each to their own minimum.
+5. The default flip stays a separate PR, and covers only the engines whose row passed.
 
 ## History
 
@@ -80,7 +156,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 - **E5, word-free precedence.** Own span, then unit-less span as one piece, then direct over bridged adjacency, then previous-else-next. Reason: one deterministic order, and quotes stay with the speech they touch.
 - **E6, neighbour echoes count against the limit** (coordinator's decision, tightening the owner's U5). Neighbour and stray echoes together may not exceed `max(1, floor(0.05 × N))`; the two-consecutive-neighbour rule stays. Reason: scattered neighbour echoes are what a shift with frequent same-word units looks like.
 - **E7, one record set for bar 2.** A record whose fullB threw, or that is over 10% unlocated on either side, is left out of both pools; the walk skips an index undefined on either side. Reason: two pools over different records do not compare.
-- **T1, positional tuples, no id** (coordinator's decision, 2026-12-11, on `tokcal-report.md`). The `{id, w, who}` object shape measured 0.445 of a minified full-text reply across three tokenizers and fails the 0.40 bar; short keys gain nothing; positional tuples measured 0.20 to 0.24 (0.25 to 0.29 with 5% fallbacks). Speaker ids stay strings, not roster numbers: a wrong digit would silently change the speaker and the echo cannot catch it, while an unknown string id keeps today's demotion. U1 becomes a length and well-formedness check; a drop balanced by an extra entry is U5's to catch. The loose grammar schema is sent because the draft-07 tuple does not survive the Gemini adapter. Reason: the speed goal is unreachable in the object shape.
+- **T1, positional tuples, no id** (the "no id" half is replaced by R1 in "Revision 2026-12-24" if the owner approves it) (coordinator's decision, 2026-12-11, on `tokcal-report.md`). The `{id, w, who}` object shape measured 0.445 of a minified full-text reply across three tokenizers and fails the 0.40 bar; short keys gain nothing; positional tuples measured 0.20 to 0.24 (0.25 to 0.29 with 5% fallbacks). Speaker ids stay strings, not roster numbers: a wrong digit would silently change the speaker and the echo cannot catch it, while an unknown string id keeps today's demotion. U1 becomes a length and well-formedness check; a drop balanced by an extra entry is U5's to catch. The loose grammar schema is sent because the draft-07 tuple does not survive the Gemini adapter. Reason: the speed goal is unreachable in the object shape.
 - **N13, residuals and shape dependencies.** U5's short-run pass rates are stated, and the byte mark and ETA projector are listed as shape dependencies; the shadow units call forwards nothing to the byte mark. Reason: the units reply is about a fifth the size, so it would skew a byte-based projection.
 - **The calibrated B-trim matcher stack is not ported.** It only paid off for B-trim; under units the only text matching left is the split anchor inside one unit, and a uniqueness check covers it (U3). This deviates from the owner's earlier "fold in the safe matcher improvements", for that reason.
 
@@ -422,7 +498,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 
 ## Task breakdown
 
-Eleven tasks (3 to 13), all **PR B**, in order. Tasks 1 and 2 are PR A (merged; see "History"). **Each task is one commit**: one coherent change, its tests, and its mutation checks (the implementer applies each listed mutation, sees the named test go red, reverts it, and says so in the commit message). No task needs a model or GPU; every analyzer is a test double.
+Eleven tasks (3 to 13), all **PR B** (merged), in order; tasks 14 to 16 are the 2026-12-24 revision, one new PR. Tasks 1 and 2 are PR A (merged; see "History"). **Each task is one commit**: one coherent change, its tests, and its mutation checks (the implementer applies each listed mutation, sees the named test go red, reverts it, and says so in the commit message). No task needs a model or GPU; every analyzer is a test double.
 
 Test commands: every test file below runs in the main server battery with `npm --prefix server run test -- <paths relative to server/>`. `src/analyzer/gemini.test.ts` is in `SLOW_FILES` (`server/vitest.config.slow.ts:45-57`) and runs only with `npm --prefix server run test:slow -- src/analyzer/gemini.test.ts`. No new test file belongs in `SLOW_FILES`.
 
@@ -652,6 +728,58 @@ The existing structure fixture switches the guard off for the whole file (`serve
   - For each go bar, the run sheet names the aggregation script output field (task 12) that supplies it and repeats its definition from "Rollout".
   - Row IDs are read from the markers at commit time, not copied from this plan.
 - **Not in scope:** publishing the live view to its artifact URL (the shipping thread does that, with `--against-published`); running either row; `npm run wiki:sync`.
+
+### Task 14. Numbered tuples: schemas, prompt and rebuild
+
+*Benefit (user):* a units reply no longer fails because the model lost count, so the faster shape is actually used.
+
+One task, one commit: the schema, the prompt and the rebuild are only correct together.
+
+- **Files:** `server/src/handoff/schemas.ts` (`stage2UnitsSchema`, `stage2UnitsGrammarSchema`); `skills/audiobook-sentence-attribution-units.md`; `server/src/routes/analysis.ts` (`STAGE2_UNITS_CLOSING`, `runShadowCall`); `server/src/analyzer/stage2-units.ts`; `server/src/analyzer/stage2-units-aggregate.ts` (`U_RULE_REASONS`); the tests beside each, plus `sentence-progress.test.ts`, `schemas.test.ts` and `analysis.stage2-units*.test.ts`.
+- **Interfaces:**
+  - `stage2UnitsSchema`: `u` is an array of `z.tuple([z.number().int(), z.string(), z.string(), stage2UnitsExtrasSchema.optional()])`.
+  - `stage2UnitsGrammarSchema`: `u` is an array of `z.array(z.union([z.number().int(), z.string(), stage2UnitsExtrasSchema])).min(3).max(4)`.
+  - New in `stage2-units.ts`: `export function orderUnitEntries(unitCount: number, reply: Stage2UnitsOutput): { ok: true; entries: Stage2UnitsOutput['u'] } | { ok: false; detail: string }`. On `ok`, `entries[i][0] === i + 1`. It never mutates `reply`.
+  - `UnitsRejectReason`: `'length-mismatch'` is replaced by `'unit-numbers'`. `U_RULE_REASONS` holds both.
+  - `compareUnitsWithFull` takes the ordered `entries` (or null) in place of `reply`. `runShadowCall` calls `orderUnitEntries` once and passes the result to both `classifyEchoes` and `compareUnitsWithFull`, null when it fails. So `shRun` is null when U1 failed (N9), never computed on misaligned entries.
+- **Prompt:** the skill's example, its "carries no id and no line number" sentence, the tuple definition, the element numbering and the "Common pitfalls" count advice all describe `[n, w, who, extras?]`; `n` is "the line's number, exactly as shown". `STAGE2_UNITS_CLOSING` shows `{"u":[[n,w,who],…]}`. The sections shared with the full skill stay word for word (invariant 10).
+- **Tests (each fails before the change):**
+  - `orderUnitEntries`: 1..N in order is ok; the same entries shuffled return in order; one missing, one repeated, `0`, and `N + 1` each fail with a detail naming the number; an empty reply for N > 0 fails; seven missing numbers list five.
+  - `rehydrateUnitsStage2` on Coalfall: a shuffled complete reply rebuilds the same sentences as the ordered one; dropping an entry and repeating another (length still N) is rejected `unit-numbers` with `evRun` and `echo` null.
+  - Schemas: `[1,"a","b"]` parses; `["1","a","b"]`, `[1.5,"a","b"]` and `["a","b"]` do not. The grammar schema survives the Gemini adapter with an integer member (extend the case at `schemas.test.ts:546`).
+  - The skill's JSON example parses under `stage2UnitsSchema`, its numbers are 1..5, and no line says a tuple carries no number.
+  - `countStreamedSentences('{"u":[[1,"Leave","oduvan"],[2,"said"')` is 2.
+  - The seam: `compact` with a reply missing one number falls back once and logs `fallback reason=unit-numbers`; `shadow` with such a reply writes a record whose `verdict` is `unit-numbers` and whose `shRun` is null.
+  - Aggregation: a `length-mismatch` record and a `unit-numbers` record both count in `rejectRate`.
+  - The full-text prompt snapshots (invariant 2) pass untouched.
+- **Mutations:** skip the sort; accept a repeated number; compare lengths only; drop `length-mismatch` from `U_RULE_REASONS`; pass unordered entries to `compareUnitsWithFull`.
+- **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts src/analyzer/stage2-units.compare.test.ts src/analyzer/stage2-units-aggregate.test.ts src/analyzer/sentence-progress.test.ts src/handoff/schemas.test.ts src/routes/analysis.stage2-units.test.ts src/routes/analysis.stage2-units-prompt.test.ts src/routes/analysis.stage2-units.structure.test.ts`, then `npm run typecheck`.
+- **Not in scope:** the echo rule (task 15), splits, chunk size, any repair of a rejected reply.
+
+### Task 15. The echo accepts a cut contraction and the unit's own tag
+
+*Benefit (user):* a chunk is not redone the slow way because the model wrote "it" for "it's".
+
+- **Files:** `server/src/analyzer/stage2-units.ts` (`classifyEchoes`); `server/src/analyzer/stage2-units.test.ts`.
+- **Interface:** `classifyEchoes(body, units, echoes)` keeps its signature. `normaliseEcho` does not change.
+- **Tests (each fails before the change, except the three guards):**
+  - `it` and `It` for a unit starting `“It’s`, and `skulduggery` for `Skulduggery's`, are `own`.
+  - `[excited]` and `“[excited]` for a unit starting `“[excited] Oh` are `own`.
+  - Guard: `[sighs]` for a unit starting `[excited]` is `stray`; so is a tag echo for a unit with no tag.
+  - Guard: `its` for `it's`, and an empty echo, are `stray`.
+  - Guard: an echo of the next unit's first word is still `neighbour`.
+  - `it` for a unit starting `It's` whose next unit starts `It` is `own` (the documented limit).
+  - A 40-unit reply with 5 cut contractions is accepted by `rehydrateUnitsStage2`; the same reply with 5 unrelated words is rejected `echo-mismatch`.
+- **Mutations:** accept any prefix; accept any tag; test `neighbour` first.
+- **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts`.
+
+### Task 16. Record the failed run and re-open the rows for the new shape
+
+*Benefit (technical):* the next on-box run starts from what was measured, and nobody re-runs the old shape.
+
+- **Files:** `docs/testing/2366-stage2-units-onbox-acceptance.md` (the 2026-12-23/24 results, then the re-measurement steps above, `unit-numbers` in place of `length-mismatch`, and the sixth-reject stop); `docs/testing/onbox-acceptance-register.md` and its live view (rows B112 and E125 stay owed, their text updated); `docs/release-notes-next.md`, `RELEASE_NOTES.md`; `docs/features/INDEX.md`.
+- **Verify:** `npm run register:build`, `npm run check:onbox-register`, `npm run check:plan-numbers`.
+- **Not in scope:** running the rows; publishing the live view.
 
 ## Test plan
 
