@@ -833,6 +833,7 @@ jobs:
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.cpu.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.lan.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.amd.yml config -q
 
       # leg: docker
       - name: Smoke-test the image

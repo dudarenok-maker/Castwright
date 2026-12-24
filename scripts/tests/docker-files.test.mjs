@@ -13,7 +13,12 @@ const lines = (path) => read(path).split(/\r?\n/);
 /** Lines with whole-line and trailing `#` comments removed. */
 const codeLines = (path) => lines(path).map((l) => l.replace(/(^|\s)#.*$/, ''));
 
-const COMPOSE_FILES = ['docker-compose.yml', 'docker-compose.cpu.yml', 'docker-compose.lan.yml'];
+const COMPOSE_FILES = [
+  'docker-compose.yml',
+  'docker-compose.cpu.yml',
+  'docker-compose.lan.yml',
+  'docker-compose.amd.yml',
+];
 
 /** Dockerfile instructions: comment lines dropped, continued lines joined. */
 function instructions() {
@@ -177,6 +182,82 @@ function serviceBlocks(path) {
   }
   return blocks;
 }
+
+test('the bundled Ollama starts only with the ollama profile, and castwright runs without it', () => {
+  const blocks = serviceBlocks('docker-compose.yml');
+  assert.ok(
+    blocks.get('ollama').some((l) => /^\s*profiles:\s*\[\s*ollama\s*\]\s*$/.test(l)),
+    'the ollama service is not behind the ollama profile',
+  );
+  const castwright = blocks.get('castwright').join('\n');
+  assert.match(castwright, /depends_on:\s*\n\s*ollama:/, 'castwright no longer depends on ollama');
+  assert.match(castwright, /required:\s*false/, 'the dependency on ollama is not optional');
+  assert.match(castwright, /extra_hosts:\s*\['host\.docker\.internal:host-gateway'\]/);
+});
+
+test('OLLAMA_URL from .env wins in every compose file that sets it', () => {
+  const set = COMPOSE_FILES.flatMap((file) =>
+    codeLines(file)
+      .filter((l) => /\bOLLAMA_URL\s*:/.test(l))
+      .map((l) => [file, l.trim()]),
+  );
+  assert.ok(set.length >= 2, 'expected the base and LAN files to set OLLAMA_URL');
+  for (const [file, line] of set) {
+    assert.match(line, /^OLLAMA_URL: \$\{OLLAMA_URL:-http:\/\/[^}]+\}$/, `${file}: ${line}`);
+  }
+});
+
+test('no compose file sets ACCELERATOR', () => {
+  for (const file of COMPOSE_FILES) {
+    for (const line of codeLines(file)) assert.doesNotMatch(line, /\bACCELERATOR\b/, file);
+  }
+});
+
+test('the AMD file passes both graphics devices, with no NVIDIA reservation', () => {
+  const blocks = serviceBlocks('docker-compose.amd.yml');
+  for (const service of ['castwright', 'ollama']) {
+    const code = blocks.get(service)?.join('\n') ?? '';
+    for (const device of ['/dev/kfd', '/dev/dri']) {
+      assert.ok(code.includes(`${device}:${device}`), `${service} is not given ${device}`);
+    }
+    assert.match(code, /deploy:\s*!reset null/, `${service} keeps the NVIDIA reservation`);
+  }
+  assert.match(blocks.get('ollama').join('\n'), /image:\s*ollama\/ollama:rocm\s*$/m);
+});
+
+test('the entrypoint refuses to start as anyone but root', () => {
+  assert.match(
+    codeLines('docker/entrypoint.sh').join('\n'),
+    /if \[ "\$\(id -u\)" != 0 \]; then\n[^\n]*>&2\n\s*exit 1\n\s*fi/,
+  );
+});
+
+test('the entrypoint keeps the groups that own the graphics devices', () => {
+  const code = codeLines('docker/entrypoint.sh');
+  const run = code.find((l) => /^run=\(setpriv\s/.test(l));
+  assert.ok(run, 'the setpriv command was not found');
+  assert.doesNotMatch(run, /--clear-groups/, 'the graphics groups are dropped');
+  assert.match(run, /"\$\{supplementary\[@\]\}"/);
+  const text = code.join('\n');
+  assert.match(text, /supplementary=\(--groups /);
+  assert.match(text, /supplementary=\(--clear-groups\)/);
+  assert.match(text, /\[ "\$group" = 0 \] \|\|/, 'group 0 is not excluded');
+});
+
+test('the entrypoint guards every graphics device path', () => {
+  const code = codeLines('docker/entrypoint.sh').filter((l) => l.trim());
+  const uses = code.flatMap((l, i) => (/\/dev\/(kfd|dri|nvidia)/.test(l) ? [i] : []));
+  assert.ok(uses.length > 0, 'no device path was found');
+  const named = uses.map((i) => code[i]).join(' ');
+  for (const path of ['/dev/kfd', '/dev/dri/renderD*', '/dev/nvidia*']) {
+    assert.ok(named.includes(path), `the entrypoint does not look at ${path}`);
+  }
+  for (const i of uses) {
+    const loop = /^\s*for (\w+) in /.exec(code[i]);
+    assert.ok(loop, `a device path is used outside a loop: ${code[i].trim()}`);
+    assert.equal(code[i + 1].trim(), `[ -e "$${loop[1]}" ] || continue`, 'the path is not guarded');
+  }
+});
 
 test('only castwright uses network_mode, with LAN mode on and BIND_HOST dropped', () => {
   for (const file of COMPOSE_FILES) {

@@ -7,6 +7,6 @@ services:
     environment:
       LAN_HTTPS: '1'
       BIND_HOST: !reset null
-      OLLAMA_URL: http://127.0.0.1:11434
+      OLLAMA_URL: ${OLLAMA_URL:-http://127.0.0.1:11434}
   ollama:
     ports: ['127.0.0.1:11434:11434']
