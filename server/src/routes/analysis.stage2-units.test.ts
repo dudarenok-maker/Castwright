@@ -628,7 +628,7 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
 
     expect(double.units.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(double.full).not.toHaveBeenCalled();
-    expect(fallbackLines()).toEqual([]);
+    expect(fallbackLines()).toEqual(['[analysis:stage2-units] ch=1 seq=0 fallback reason=truncated']);
   });
 
   it('propagates any other error untouched', async () => {

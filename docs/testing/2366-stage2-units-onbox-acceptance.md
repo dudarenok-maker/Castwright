@@ -22,7 +22,7 @@ Every figure comes from the committed aggregation script (`server/src/analyzer/s
 
 ```
 npx tsx server/scripts/stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...]
-npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> --mode shadow
+npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> --mode shadow|compact
 ```
 
 The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside the repo: they hold book text.
@@ -82,7 +82,7 @@ Result: ______
 ### 4.2 Reject screen (`compact`)
 
 1. With the knob at `compact` (the default), run chapters of the book copies until at least 100 units calls have been made. At about 30 s a call that is about 50 minutes, and roughly as long again for cast detection and escalation, plus fallbacks.
-2. In `compact` a units call writes a `stagec2` inbox file, and a `stage2` file only when it falls back, so `--check-calls` (3.5) does not apply. Count the fresh `*-stagec2-ch*.md` files as the units calls, and the `[analysis:stage2-units] ... fallback reason=` log lines as the rejects. Apply rule 6 after each run.
+2. In `compact` a units call writes a `stagec2` inbox file, and a `stage2` file only when it falls back. Run `--check-calls` (3.5) with `--mode compact`: each measured chapter needs a fresh `stagec2` file and no fresh `stagef2` file. Count the fresh `*-stagec2-ch*.md` files as the units calls, and the `[analysis:stage2-units] ... fallback reason=` log lines as the rejects. `reason=truncated` counts too; that span is re-split rather than re-run in full text. Apply rule 6 after each run.
 3. **More than 5 rejects in the first 100 calls stops the row here.** Record the rejects by reason; `unit-numbers` and `unknown-speaker` are the two new ones.
 4. From the `[analysis:structure] ch=... aligned=...%` log lines, fill one row per chapter. Below 80% the structure engine corrects nothing.
 
@@ -126,7 +126,7 @@ Result: ______
 
 ### 4.6 Read the speech units that differ
 
-After the `shadow` run, have a script pick at least 50 speech units where the units reply and fullA give different speakers, and show the two answers in random order, unlabelled. Read each against the text and count: units right, full text right, unclear. This is the only check of which format is right. It does not decide the row; take the result to the owner.
+After the `shadow` run, the aggregation report picks up to 50 speech units where the units reply and fullA give different speakers (`differing unit N: ...`) and shows the two answers unlabelled. Do not open `differing-units-key.json` until every unit is judged. Read each against the text and count: units right, full text right, unclear. This is the only check of which format is right. It does not decide the row; take the result to the owner.
 
 Result: ______
 
@@ -145,7 +145,7 @@ Result: ______
 
 ## 6. The go bars, and where each figure comes from
 
-Every bar is read from the aggregation script's output for the pooled shadow records. A row passes only when the script's `verdict` is `pass`, or is `needs-reading` and every bar 5 case was read and found not to be a lost speaker. `fail` and `insufficient` are not passes. Bar 2 stays as it is even when its miss comes only from one person being in the roster twice: the row is still a miss, and the owner decides what follows.
+Every bar is read from the aggregation script's output for the pooled shadow records. A row passes only when the script's `verdict` is `pass`, or is `needs-reading` and every bar 5 case was read and found not to be a lost speaker. `fail` and `insufficient` are not passes. An accepted call with a failed full-text call is listed as `not checked by bar 5`, and any such call keeps the row from passing: the verdict is `insufficient`, unless another bar already makes it `fail`. Bar 2 stays as it is even when its miss comes only from one person being in the roster twice: the row is still a miss, and the owner decides what follows.
 
 | Bar | Script output field | Definition (from the plan's "Rollout") |
 |---|---|---|

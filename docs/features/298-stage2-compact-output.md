@@ -396,7 +396,7 @@ Inside `callForBody`, when the gate passes and the knob is `compact`:
 2. Build the units prompt and call `runStage2ChapterUnits` (same arguments as `runStage2Chapter`, except `inputBody` is the rendered numbered lines, so the fallback analyzer's size guard (`server/src/analyzer/index.ts:406`) measures the line numbers too).
 3. `rehydrateUnitsStage2(subBody, chapterId, units, reply)`. On accept, return `{ sentences }`; the chunker, coverage guard, structure engine and persistence proceed unchanged.
 4. On a reject, or `AnalyzerInvalidOutputError` from the units call, log `[analysis:stage2-units] ch=<n> seq=<k> fallback reason=<reason>`, call `opts.onStreamReset?.()` (below), and run today's `runStage2Chapter` with today's prompt for the same span; return its result as if units were never tried.
-5. Every other error propagates untouched. `AnalyzerTruncatedError` still reaches the chunker's re-split (`stage2-chunk.ts:439`, `:566`) and never triggers a full-text fallback.
+5. Every other error propagates untouched. `AnalyzerTruncatedError` still reaches the chunker's re-split (`stage2-chunk.ts:439`, `:566`) and never triggers a full-text fallback; it is logged as `fallback reason=truncated` so the reject screen counts it.
 6. A test double without `runStage2ChapterUnits` runs full text.
 
 **Live counter across a fallback.** The units call and its fallback share the job's stream `onChunk` and the slot's high-water marks (`analysis.ts:8090-8142`), so without a reset the counter would hold the units count while the full call counts up from 0. `attributeChapterStage2` gains `onStreamReset?: () => void`; the main job passes one that sets `slot.inflightSentences = 0`, the same reset a new section does (`:8196`). The subset job passes none.
@@ -527,7 +527,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 6. A leading dialogue marker or opening quote is in the same sentence as the words it introduces.
 7. `validateStage2Coverage` still runs on every accepted result.
 8. *(Replaced.)* The units reply carries an index by design; no code path trusts it unchecked: U1 checks completeness and order, U5 (the echo) checks every unit for a shift, U4 (EV-RUN) checks again wherever strong evidence lets it, and the shadow's SH-RUN measures independently (see "Limits").
-9. Truncation (`AnalyzerTruncatedError`) still reaches the chunker's re-split and never triggers a full-text fallback.
+9. Truncation (`AnalyzerTruncatedError`) still reaches the chunker's re-split and never triggers a full-text fallback; it is logged as `fallback reason=truncated` so the reject screen counts it.
 10. The units and full skills share "Attribution heuristics" and "Splitting dialogue from narrative tags" word for word, and "Emotion delivery" except its tag-rule bullet.
 11. Units tile every non-whitespace character of a paragraph that holds a word character exactly once, and every unit holds a word. A paragraph with no word character (Coalfall Chapter One's closing `---`) yields no unit.
 12. `stage2-units.ts` is pure: no I/O, no model calls, no config reads.
@@ -827,8 +827,8 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 *Benefit (user):* the faster shape cannot become the default while it hands one character's part to another.
 
 - **Files:** `server/src/analyzer/stage2-units.ts` (`compareUnitsWithFull`, `shadowRecordSchema`); `server/src/analyzer/stage2-units-aggregate.ts`; their tests; `runShadowCall`.
-- **Interface:** `compareUnitsWithFull` also returns `lostSpeakers: Array<{ id: string; units: number[]; given: Record<string, number> }> | null`, null unless the reply was accepted and both full calls returned. The schema field is optional, so old records parse. Ids are compared through `normaliseSpeakerId`.
-- **Aggregation:** prints every case with its call, unit numbers and the two answers in random order, not labelled; which was which goes to a separate key file beside the report. Any case makes the verdict "needs reading", never "go"; the run sheet records what the reader decided.
+- **Interface:** `compareUnitsWithFull` also returns `lostSpeakers: Array<{ id: string; units: number[]; given: Record<string, number>; givenUnits: Record<string, number[]> }> | null`, null unless the reply was accepted and both full calls returned. The schema field is optional, so old records parse. Ids are compared through `normaliseSpeakerId`.
+- **Aggregation:** prints one case per lost character and other speaker, with its call, unit numbers and one speaker per answer, in random order, not labelled; which was which goes to a separate key file beside the report. Any case makes the verdict "needs reading", never "go"; the run sheet records what the reader decided. An accepted record with a failed full-text call makes the verdict `insufficient` (unless a bar already makes it `fail`).
 - **Tests:** an id both full replies give to three units and the units reply gives to none is recorded with its unit numbers; two units is not; three units where fullA and fullB disagree is not; exactly half kept is not; `narrator` never is; a rejected reply gives null; one case turns a "go" into "needs reading"; the seam in `shadow` writes `lostSpeakers` into the record.
 - **Mutations:** use fullA alone; drop the three-unit floor; let "go" through with a case present.
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units src/routes/analysis.stage2-units`.
