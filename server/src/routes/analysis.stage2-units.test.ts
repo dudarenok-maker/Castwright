@@ -90,6 +90,7 @@ function run(analyzer: Analyzer, chapter = CHAPTER, options: SeamOptions = {}) {
     stage1: STAGE1,
     chapter,
     stageCall: { language: 'en' } as StageCall,
+    analyzerEngine: 'local',
     ...options,
   });
 }
@@ -526,6 +527,42 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(double.full.mock.calls).toEqual([expected.call]);
     expect(result.sentences).toEqual(expected.sentences);
     expect(fallbackLines()).toEqual([`[analysis:stage2-units] ch=1 seq=0 fallback reason=${reason}`]);
+  });
+
+  it('runs the units call on the `units` override, whatever the knob and language list say', async () => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER, {
+      outputShapeOverride: 'units',
+      stageCall: { language: 'de' } as StageCall,
+    });
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the fallback callback why a units reply was rejected', async () => {
+    const onUnitsFallback = vi.fn();
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.slice(0, -1),
+    }));
+    await run(double.analyzer, CHAPTER, { onUnitsFallback });
+
+    expect(onUnitsFallback.mock.calls).toEqual([['unit-numbers']]);
+  });
+
+  it('tells the fallback callback about a truncated units reply', async () => {
+    const onUnitsFallback = vi.fn();
+    let first = true;
+    const double = unitsDouble(async (_m, _c, _p, call) => {
+      if (first) {
+        first = false;
+        throw new AnalyzerTruncatedError('ollama', 'length', 100);
+      }
+      return goodReply(call.inputBody!);
+    });
+    await run(double.analyzer, CHAPTER, { onUnitsFallback });
+
+    expect(onUnitsFallback.mock.calls).toEqual([['truncated']]);
   });
 
   it('does not reset the stream when the units reply is good', async () => {
