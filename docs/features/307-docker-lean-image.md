@@ -159,6 +159,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - Show `venv-updating` by following `runtime.job`. Show Rebuild when `needsRebuild` is set, with a confirmation that names the download size and says that models and voices are kept. Show the fallback: "Your AMD card could not be used; running on the CPU."
 - Model Manager always offers Rebuild, so a damaged runtime has a way out.
 - On a CPU runtime, Qwen is shown as needing a graphics card, not offered.
+- Without a graphics card Qwen is not recommended either: where its package is not installed and the runtime is the CPU one (or none yet and a CPU is wanted), Coqui leads the recommendation. This also applies outside a container.
 - `blocker-fix-action.tsx`: add `venv-rebuild`.
 - **Tests:** component tests for each state. **Mutations:** ignore `needsRebuild`; ignore `fallback`; skip the confirmation.
 

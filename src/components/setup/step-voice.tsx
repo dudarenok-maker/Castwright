@@ -228,8 +228,6 @@ export function StepVoice({
             const ALL: Array<'kokoro' | 'qwen' | 'coqui'> = ['kokoro', 'qwen', 'coqui'];
             const leadId = activeRec?.engine ?? 'kokoro';
             const cpuRuntime = models.runtime.profile === 'cpu';
-            /* Never "Recommended" over a card that says it cannot be had. */
-            const showRec = activeRec && !(cpuRuntime && leadId === 'qwen');
             const ordered = [leadId, ...ALL.filter((id) => id !== leadId)];
 
             const CARD: Record<'kokoro' | 'qwen' | 'coqui', () => JSX.Element> = {
@@ -247,7 +245,7 @@ export function StepVoice({
             return (
               <>
                 <div data-engine-card={leadId} className="space-y-2">
-                  {showRec && (
+                  {activeRec && (
                     <div className="space-y-1">
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
                         {RECOMMENDED_BADGE}

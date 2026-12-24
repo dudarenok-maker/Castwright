@@ -146,6 +146,48 @@ describe('buildModelsStatus', () => {
   });
 });
 
+/* #433 — Qwen cannot be installed on a CPU runtime (requirements/cpu.txt). */
+describe('buildModelsStatus recommendation without a graphics card', () => {
+  const absent = {
+    packageOnDisk: false,
+    weightsOnDisk: false,
+    loaded: false,
+    importOk: undefined,
+    specPresent: undefined,
+  };
+  const lead = (runtime: Partial<Parameters<typeof buildModelsStatus>[0]['runtime']>, qwen = false) =>
+    buildModelsStatus({
+      runtime: { ...base.runtime, ...runtime },
+      info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
+      engines: { kokoro: absent, qwen: { ...absent, packageOnDisk: qwen }, coqui: absent },
+    }).recommendation.expressiveOrMultilingual.engine;
+
+  it('a CPU runtime leads with Coqui', () => {
+    expect(lead({ profile: 'cpu', wantedProfile: 'cpu' })).toBe('coqui');
+  });
+
+  it('a CPU runtime leads with Coqui while another card is wanted', () => {
+    expect(lead({ profile: 'cpu', wantedProfile: 'nvidia' })).toBe('coqui');
+  });
+
+  it('no runtime yet and a CPU wanted leads with Coqui', () => {
+    expect(lead({ installedOnDisk: false, profile: null, wantedProfile: 'cpu' })).toBe('coqui');
+  });
+
+  it('Qwen already installed on a CPU runtime still leads', () => {
+    expect(lead({ profile: 'cpu', wantedProfile: 'cpu' }, true)).toBe('qwen');
+  });
+
+  it('an NVIDIA runtime, or none yet with NVIDIA wanted, leads with Qwen', () => {
+    expect(lead({ profile: 'nvidia', wantedProfile: 'nvidia' })).toBe('qwen');
+    expect(lead({ installedOnDisk: false, profile: null, wantedProfile: 'nvidia' })).toBe('qwen');
+  });
+
+  it('an installed runtime with an unknown card leads with Qwen', () => {
+    expect(lead({ profile: null, wantedProfile: 'cpu' })).toBe('qwen');
+  });
+});
+
 /* ── #1965: importable split into importOk + specPresent ──────────────────── */
 
 const NOT_ON_DISK: EngineProbeResult = {

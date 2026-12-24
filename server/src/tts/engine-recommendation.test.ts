@@ -46,4 +46,17 @@ describe('recommendEngines', () => {
     expect(r.engine).toBe('qwen');
     expect(r.caveat).toBeNull();
   });
+
+  it('Qwen unavailable → Coqui leads with no alternate, and the caveat never names Qwen (#433)', () => {
+    for (const vram of [null, 4096, 24576]) {
+      const r = recommendEngines(vram, true).expressiveOrMultilingual;
+      expect(r.engine).toBe('coqui');
+      expect(r.modelKey).toBe('coqui-xtts-v2');
+      expect(r.alternate).toBeNull();
+      expect(r.caveat).toMatch(/Coqui is slow without a graphics card/);
+      expect(r.caveat).toMatch(/Kokoro is faster for English/);
+      expect(r.caveat).not.toMatch(/qwen/i);
+    }
+    expect(recommendEngines(null, true).simpleEnglish.engine).toBe('kokoro');
+  });
 });

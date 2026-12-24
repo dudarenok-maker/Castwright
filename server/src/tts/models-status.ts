@@ -142,11 +142,16 @@ export function buildModelsStatus(input: BuildModelsStatusInput): ModelsStatus {
       (p.importOk === false || (p.importOk === undefined && p.specPresent === false));
     engines[entry.id] = { state, packageBroken, packageFault: classifyPackageFault(p.importOk, p.specPresent) };
   }
+  /* #433 — Qwen cannot be installed on the CPU runtime. Before there is a
+     runtime, the card the install would be made for decides. */
+  const { installedOnDisk, profile, wantedProfile } = input.runtime;
+  const cpuRuntime = profile === 'cpu' || (!installedOnDisk && wantedProfile === 'cpu');
+  const qwenUnavailable = cpuRuntime && !input.engines.qwen.packageOnDisk;
   return {
     runtime: input.runtime,
     engines,
     info: input.info,
-    recommendation: recommendEngines(input.info.vramTotalMb),
+    recommendation: recommendEngines(input.info.vramTotalMb, qwenUnavailable),
   };
 }
 

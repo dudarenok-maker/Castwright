@@ -316,4 +316,28 @@ describe('StepVoice voice engine runtime (#433)', () => {
     expect(await screen.findByTestId('qwen-install-needs-gpu')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /install qwen/i })).not.toBeInTheDocument();
   });
+
+  it('saves Coqui as the default and badges its card on a CPU recommendation', async () => {
+    const cpu = withRuntime({ profile: 'cpu', wantedProfile: 'cpu' });
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue({
+      ...cpu,
+      recommendation: {
+        ...cpu.recommendation,
+        expressiveOrMultilingual: {
+          engine: 'coqui',
+          modelKey: 'coqui-xtts-v2',
+          reason: 'Expressive and multilingual — the multi-cast default.',
+          caveat: 'Coqui is slow without a graphics card. Kokoro is faster for English.',
+          alternate: null,
+        },
+      },
+    });
+    const { store } = renderStepVoice();
+    await userEvent.click(await screen.findByRole('radio', { name: /yes — expressive/i }));
+    const badge = await screen.findByText(/recommended for you/i);
+    expect(badge.closest('[data-engine-card="coqui"]')).not.toBeNull();
+    await waitFor(() => {
+      expect(store.getState().account.defaultTtsModelKey).toBe('coqui-xtts-v2');
+    });
+  });
 });
