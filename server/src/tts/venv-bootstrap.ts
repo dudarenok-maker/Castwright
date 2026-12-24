@@ -43,18 +43,8 @@ import {
 } from './sidecar-supervisor.js';
 import { findPython312 } from './python-discovery.js';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
-import { getKnob } from '../config/registry.js';
-import { resolveKnob } from '../config/resolver.js';
-
-/** The chosen accelerator profile to pass to bootstrap-venv (AMD phase 2), or
-    null for 'auto' (default) → leave ACCELERATOR unset so the bootstrap detects
-    the hardware. Reads the tts.accelerator knob (env or wizard/advanced override). */
-function resolvedAcceleratorEnv(): string | null {
-  const knob = getKnob('tts.accelerator');
-  if (!knob) return null;
-  const v = String(resolveKnob(knob).effective);
-  return v && v !== 'auto' ? v : null;
-}
+import { resolvedAcceleratorEnv } from './runtime-rebuild.js';
+import { getResolvedAutoStartSidecar } from '../workspace/user-settings.js';
 
 export type VenvBootstrapState = 'present' | 'absent';
 
@@ -89,6 +79,18 @@ export interface VenvBootstrapOptions {
   /** The supervisor to unpark once the runtime is installed, and to hold while
       it is rebuilt (#433). Defaults to the registered one. */
   getSupervisorFn?: () => BootstrapSupervisor | null;
+}
+
+/* The instance behind the routes, so the polled models-status payload can name
+   a running job to a page that did not start it (#433). */
+let registered: VenvBootstrap | null = null;
+
+export function registerVenvBootstrap(b: VenvBootstrap): void {
+  registered = b;
+}
+
+export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
+  return registered?.getRunningJob() ?? null;
 }
 
 type BootstrapSupervisor = Pick<
@@ -167,13 +169,17 @@ export class VenvBootstrap {
     return this.active ? this.jobs.get(this.active) ?? null : null;
   }
 
+  /** The job still detecting or bootstrapping, or null. */
+  getRunningJob(): VenvBootstrapJob | null {
+    const job = this.getActiveJob();
+    return job && job.status !== 'installed' && job.status !== 'error' ? job : null;
+  }
+
   /** Kick off (or return the in-flight) bootstrap job. Returns synchronously;
       the spawn runs in the background and the caller polls GET /bootstrap/:id. */
   start({ mode = 'install' }: { mode?: VenvBootstrapMode } = {}): VenvBootstrapJob {
-    const existing = this.getActiveJob();
-    if (existing && existing.status !== 'installed' && existing.status !== 'error') {
-      return existing;
-    }
+    const existing = this.getRunningJob();
+    if (existing) return existing;
     const id = String(this.nextId++);
     const job: VenvBootstrapJob = {
       id,
@@ -274,7 +280,8 @@ export class VenvBootstrap {
 
   /** Remove the runtime and build it again. Runs with the engine stopped. A
       failure that leaves no complete runtime parks the engine here, inside the
-      hold, because releasing the hold spawns. */
+      hold, because releasing the hold spawns. With auto-start off a release
+      spawns nothing, and a park would only hold the queue. */
   private async replaceRuntime(
     job: VenvBootstrapJob,
     python: { cmd: string; args: string[] },
@@ -290,7 +297,7 @@ export class VenvBootstrap {
       await this.spawnBootstrap(job, python);
       if (this.detectVenvFn(this.repoRoot) !== 'complete') throw new Error(MISSING_AFTER_EXIT);
     } catch (err) {
-      if (this.detectVenvFn(this.repoRoot) !== 'complete') {
+      if (this.detectVenvFn(this.repoRoot) !== 'complete' && getResolvedAutoStartSidecar()) {
         supervisor?.park?.(PARKED_RUNTIME_MISSING);
       }
       throw err;

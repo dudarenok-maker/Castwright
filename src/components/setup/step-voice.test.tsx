@@ -55,7 +55,7 @@ const allPassReadiness: SetupReadiness = {
 
 function modelsStatus(overrides: Partial<ModelsStatus> = {}): ModelsStatus {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
     engines: {
       kokoro: { state: 'ready', packageBroken: false, packageFault: 'ok' },
       qwen: { state: 'not-installed', packageBroken: false, packageFault: 'ok' },
@@ -151,7 +151,7 @@ describe('StepVoice', () => {
 
   it('starting: runtime shows a neutral pill, not an amber blocker, over the installed card', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null } }),
     );
     renderStepVoice();
     const pill = await screen.findByTestId('runtime-liveness-pill');
@@ -182,7 +182,7 @@ describe('StepVoice', () => {
 
   it('renders the runtime guided fix when installed on disk but the sidecar is blocked (e.g. crashed)', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'crashed' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'crashed', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null } }),
     );
     const readiness: SetupReadiness = {
       ...allPassReadiness,
@@ -205,7 +205,7 @@ describe('StepVoice', () => {
 
   it('suppresses the runtime fix-action for a transient starting sidecar (neutral pill instead)', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null } }),
     );
     const readiness: SetupReadiness = {
       ...allPassReadiness,

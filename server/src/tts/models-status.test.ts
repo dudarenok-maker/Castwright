@@ -37,7 +37,16 @@ describe('classifyPackageFault', () => {
    of two interchangeable encodings of the same input. */
 
 const base = {
-  runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' as const },
+  runtime: {
+    installedOnDisk: true,
+    pythonFound: true,
+    process: 'ready' as const,
+    profile: 'nvidia',
+    wantedProfile: 'nvidia' as const,
+    needsRebuild: null,
+    fallback: null,
+    job: null,
+  },
   info: { gpu: 'cuda · 4/8 GB reserved', vramTotalMb: 8192 },
 };
 

@@ -1,0 +1,139 @@
+/* Plan 307 task 5 (#433) — knowing when the runtime needs a rebuild. Real
+   runtime folders in temp dirs; the card probe is injected. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readRuntimeRebuildInfo, _resetDetectedVendorForTests } from './runtime-rebuild.js';
+
+const tmpDirs: string[] = [];
+beforeEach(() => {
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+  vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+  vi.stubEnv('ACCELERATOR', undefined);
+  _resetDetectedVendorForTests();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  _resetDetectedVendorForTests();
+  for (const d of tmpDirs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+/** A repo root that requires cp312, with a finished runtime stamped as given. */
+function makeRuntime(
+  stamp: Record<string, string> = { profile: 'cpu', pythonTag: 'cp312' },
+  opts: { python?: boolean; fallback?: string } = {},
+): string {
+  const root = mkdtempSync(join(tmpdir(), 'rebuild-'));
+  tmpDirs.push(root);
+  const sidecar = join(root, 'server', 'tts-sidecar');
+  const venv = join(sidecar, '.venv');
+  mkdirSync(venv, { recursive: true });
+  writeFileSync(join(sidecar, 'python-tag.txt'), 'cp312\n');
+  writeFileSync(join(venv, '.venv-stamp.json'), JSON.stringify(stamp));
+  if (opts.python !== false) {
+    for (const [dir, exe] of [
+      ['bin', 'python'],
+      ['Scripts', 'python.exe'],
+    ]) {
+      mkdirSync(join(venv, dir), { recursive: true });
+      writeFileSync(join(venv, dir, exe), '');
+    }
+  }
+  if (opts.fallback !== undefined)
+    writeFileSync(join(venv, '.accelerator-fallback.json'), opts.fallback);
+  return root;
+}
+
+/** A probe for a container with (or without) an NVIDIA card passed in. */
+const nvidiaContainer = () => 'GPU 0: NVIDIA';
+const noCard = () => {
+  throw new Error('nvidia-smi: not found');
+};
+const container = (probe: (cmd: string) => string) => ({
+  platform: 'linux' as const,
+  probe,
+  exists: () => false,
+});
+
+describe('readRuntimeRebuildInfo (#433)', () => {
+  it('a changed card with the setting on auto needs a rebuild', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const info = readRuntimeRebuildInfo(makeRuntime(), container(nvidiaContainer));
+    expect(info).toEqual({
+      profile: 'cpu',
+      wantedProfile: 'nvidia',
+      needsRebuild: 'card',
+      fallback: null,
+    });
+  });
+
+  it('a changed setting needs a rebuild', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('ACCELERATOR', 'amd');
+    const root = makeRuntime({ profile: 'nvidia', pythonTag: 'cp312' });
+    const info = readRuntimeRebuildInfo(root, container(nvidiaContainer));
+    expect(info).toMatchObject({ profile: 'nvidia', wantedProfile: 'amd', needsRebuild: 'card' });
+  });
+
+  it('a fallback marker naming the wanted card asks for no rebuild', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('ACCELERATOR', 'amd');
+    const root = makeRuntime(undefined, {
+      fallback: JSON.stringify({
+        requested: 'amd',
+        effective: 'cpu',
+        reason: 'rocm-install-failed',
+      }),
+    });
+    const info = readRuntimeRebuildInfo(root, container(noCard));
+    expect(info.fallback).toEqual({ wanted: 'amd', reason: 'rocm-install-failed' });
+    expect(info.needsRebuild).toBeNull();
+  });
+
+  it('a fallback marker naming another card does not hide the rebuild', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const root = makeRuntime(undefined, {
+      fallback: JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'x' }),
+    });
+    expect(readRuntimeRebuildInfo(root, container(nvidiaContainer)).needsRebuild).toBe('card');
+  });
+
+  it('a corrupt fallback marker reads as none', () => {
+    const root = makeRuntime(undefined, { fallback: '{not json' });
+    expect(readRuntimeRebuildInfo(root, container(noCard)).fallback).toBeNull();
+  });
+
+  it('a native nvidia stamp on a machine without a card asks for nothing', () => {
+    const root = makeRuntime({ profile: 'nvidia', pythonTag: 'cp312' });
+    const info = readRuntimeRebuildInfo(root, { platform: 'linux', probe: () => 'VGA: Intel' });
+    expect(info).toMatchObject({ profile: 'nvidia', wantedProfile: 'cpu', needsRebuild: null });
+  });
+
+  it('a changed Python needs a rebuild', () => {
+    const root = makeRuntime({ profile: 'cpu', pythonTag: 'cp311' });
+    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+  });
+
+  it('a runtime whose python is gone needs a rebuild', () => {
+    const root = makeRuntime(undefined, { python: false });
+    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+  });
+
+  it('no runtime: nothing to rebuild', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rebuild-'));
+    tmpDirs.push(root);
+    const info = readRuntimeRebuildInfo(root, container(noCard));
+    expect(info).toMatchObject({ profile: null, needsRebuild: null, fallback: null });
+  });
+
+  it('detects the card once per process', () => {
+    const probe = vi.fn(() => 'VGA: Intel');
+    const root = makeRuntime();
+    readRuntimeRebuildInfo(root, { platform: 'linux', probe });
+    readRuntimeRebuildInfo(root, { platform: 'linux', probe });
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});

@@ -37,6 +37,38 @@ describe('diagnoseSidecar', () => {
     expect(r.action).toMatchObject({ kind: 'venv-rebuild' });
   });
 
+  it('a parked runtime with the wrong Python offers Rebuild, not Set up (#433)', () => {
+    const r = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      supervisorParked: true,
+      needsPythonRebuild: true,
+      sidecarReachable: false,
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
+    expect(r.action).toMatchObject({ kind: 'venv-rebuild' });
+  });
+
+  it('a reachable engine is not failed for the local runtime\'s Python (#433)', () => {
+    const r = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      needsPythonRebuild: true,
+      sidecarReachable: true,
+    });
+    expect(r.status).toBe('pass');
+  });
+
   it('names the resolved venv dir in the venv-broken remediation, not a hard-coded .venv', () => {
     const r = diagnoseSidecar({ ...READY, venvPresent: true, corePackageInstalled: false, venvDir: '/opt/app/venv' });
     expect(r.remediation).toContain('delete /opt/app/venv and');

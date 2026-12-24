@@ -15,7 +15,7 @@ import type { Request, Response } from '../http.js';
 import { jobForClient } from '../lan-paths.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { VenvBootstrap } from '../tts/venv-bootstrap.js';
+import { VenvBootstrap, registerVenvBootstrap } from '../tts/venv-bootstrap.js';
 import { activeGenerationBooks } from './generation.js';
 import { isAnyDesignBusy, isAnyAnalysisBusy } from '../tts/design-lock.js';
 
@@ -26,13 +26,16 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 
 const defaultBootstrap = new VenvBootstrap({ repoRoot: REPO_ROOT });
 let bootstrap: VenvBootstrap = defaultBootstrap;
+registerVenvBootstrap(defaultBootstrap);
 
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */
 export function setVenvBootstrap(b: VenvBootstrap): void {
   bootstrap = b;
+  registerVenvBootstrap(b);
 }
 export function _resetVenvBootstrap(): void {
   bootstrap = defaultBootstrap;
+  registerVenvBootstrap(defaultBootstrap);
 }
 
 venvBootstrapRouter.get('/detect', (_req: Request, res: Response) => {

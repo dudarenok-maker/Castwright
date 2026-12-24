@@ -8242,6 +8242,29 @@ export interface components {
             pythonFound: boolean;
             /** @enum {string} */
             process: "ready" | "starting" | "down" | "crashed";
+            /** @description Accelerator profile of the installed runtime, from its stamp. */
+            profile: string | null;
+            /**
+             * @description The profile the `tts.accelerator` setting or the detected card asks
+             *     for.
+             * @enum {string}
+             */
+            wantedProfile: "nvidia" | "amd" | "apple" | "cpu";
+            /**
+             * @description `python`: the runtime was built for another Python, or its
+             *     interpreter is gone. `card`: in a container only, the installed
+             *     profile differs from `wantedProfile`. Null when `fallback` names
+             *     `wantedProfile`.
+             * @enum {string|null}
+             */
+            needsRebuild: "python" | "card" | null;
+            /** @description The card the installer could not use; it installed for CPU. */
+            fallback: {
+                wanted: string;
+                reason: string;
+            } | null;
+            /** @description The running runtime bootstrap job, so any page can follow it. */
+            job: components["schemas"]["VenvBootstrapJob"] | null;
         };
         EngineStatus: {
             /** @enum {string} */

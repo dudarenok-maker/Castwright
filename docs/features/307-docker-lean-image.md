@@ -91,7 +91,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 
 - `park(reason)` and `unparkAndStart()`. While parked, `spawnOnce` returns without spawning and without counting a failure; `withSidecarHeld` and `resetAndRespawn` are refused with "The voice engine runtime is not installed yet." (or the update's text); `parked()` returns the reason or null. `recycling()` stays true, so the queue waits.
 - `unparkAndStart()` clears the state and calls the same code as `resetAndRespawn()`, so a give-up count is cleared too. With auto-start off it clears the state and starts nothing.
-- Boot (`server/src/index.ts`): park before the first start when `runtimeState` is not `complete`, with one log line. This comes before `bootStartSidecarAfterCoquiExtras`, which would otherwise run pip in a missing runtime.
+- Boot (`server/src/index.ts`): park before the first start when `runtimeState` is not `complete` and auto-start is on, with one log line. With auto-start off nothing is spawned, so nothing is parked and the queue does not wait for an engine the user runs themselves. This comes before `bootStartSidecarAfterCoquiExtras`, which would otherwise run pip in a missing runtime.
 - `VenvBootstrap` gets the supervisor through a seam. In `install` and `rebuild` mode **every** change to `installed` calls `unparkAndStart()` first when the engine is parked, directly and never through the HTTP route (that answers 409 in this state). "Every" includes the "Already installed." short-circuit and `recheck()`: a runtime completed from a terminal must not leave the engine parked behind a button that says installed.
 - Diagnosis: parked reads as "runtime not installed", never as "crashed" or "gave up".
 - **Tests** use the real supervisor with a fake spawn: parked at boot; install then start; the short-circuit and `recheck()` while parked; a hold and a restart refused while parked; auto-start off; no failure counted while parked. One test covers defect 1 end to end: empty runtime, boot, install, and a Kokoro install accepted straight afterwards.
@@ -104,7 +104,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - Parked: no hold; `unparkAndStart()` at the end.
 - **Every other state, auto-start off included:** `withSidecarHeld(fn, { fenceIfDown: true })`. Do not read the state first and choose a branch: that races, and with auto-start off it would miss an engine started outside Castwright. A refusal (outside engine, another job, still starting) ends the job with that sentence and removes nothing.
 - After the hold: call `resetAndRespawn()` only if `exhaustedEvent()` is still true; a normal hold has already restarted the engine. **After a code-43 trip do not restart:** `resetAndRespawn()` would clear the trip, which `sidecar-health.ts` refuses to do on purpose. The trip stays, and the job says so.
-- If the bootstrap fails the runtime is gone. Park **inside** `fn`, because releasing the hold spawns.
+- If the bootstrap fails the runtime is gone. Park **inside** `fn`, because releasing the hold spawns. With auto-start off the release spawns nothing, so the park is skipped.
 - The bootstrap gets `ACCELERATOR` from the `tts.accelerator` setting, as today; with `auto` the child detects, because the stamp went with the folder.
 - `venv-broken` carries the action `{ kind: 'venv-rebuild' }`. Today it offers a button that answers "Already installed.".
 - **Tests**, on the real supervisor with a fake spawn: running; parked; gave up; tripped (the trip survives); auto-start off with and without an outside engine; held by another job; busy with a generation; a failed bootstrap ends parked with no spawn in between.
@@ -118,7 +118,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
   - `needsRebuild`: `'python'` when the stamp's `pythonTag` differs or the runtime's python no longer resolves; `'card'` only in a container, when `profile` differs from `wantedProfile`; else `null`;
   - `fallback`: `{ wanted, reason }` from `.accelerator-fallback.json`. If it names the wanted card, `needsRebuild` is `null`: a rebuild would fail the same way;
   - `job`: the running bootstrap job, so a page that did not start it can follow it.
-- Boot also parks the engine when `needsRebuild` is `'python'`. The diagnosis then is `fail` with the action `venv-rebuild`.
+- Boot also parks the engine when `needsRebuild` is `'python'` and auto-start is on. The diagnosis then is `fail` with the action `venv-rebuild`.
 - `ACCELERATOR` is set in no image or compose file. When a user sets it, the setting is locked, as today.
 - **Tests:** a changed card with the setting on auto; a changed setting; a fallback marker; a native `nvidia` stamp on a machine without a card (no prompt); a changed Python; a runtime whose python is gone (parked at boot).
 - **Mutations:** use `resolveInstallProfile`; ignore the fallback marker; drop the container check for `'card'`; do not park for `'python'`.

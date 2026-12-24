@@ -16,7 +16,24 @@ const findPython312 = vi.fn();
    true to observe packageBroken flip. */
 const coquiPackageInstalledDisk = vi.fn(() => false);
 
+/* #433 — the rebuild facts and the running job have their own tests
+   (tts/runtime-rebuild.test.ts, tts/venv-bootstrap.test.ts). */
+const rebuildInfo = {
+  profile: 'cpu',
+  wantedProfile: 'nvidia',
+  needsRebuild: 'card',
+  fallback: null,
+};
+const readRuntimeRebuildInfo = vi.fn(() => rebuildInfo);
+const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
+
 // Mock the I/O seams so the route is deterministic.
+vi.mock('../tts/runtime-rebuild.js', () => ({
+  readRuntimeRebuildInfo: () => readRuntimeRebuildInfo(),
+}));
+vi.mock('../tts/venv-bootstrap.js', () => ({
+  getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
+}));
 vi.mock('../diagnostics/venv.js', () => ({ runtimeState: () => runtimeState() }));
 vi.mock('../tts/sidecar-supervisor.js', () => ({ getActiveSupervisor: () => getActiveSupervisor() }));
 vi.mock('../gpu/device-total.js', () => ({ getDeviceTotalVramMb: () => 8192 }));
@@ -63,6 +80,15 @@ describe('computeModelsStatus', () => {
     expect(s.runtime.installedOnDisk).toBe(true);
     expect(s.runtime.process).toBe('ready');
     expect(s.info.vramTotalMb).toBe(8192);
+  });
+
+  it('reports the installed and wanted profile, the rebuild reason and the running job (#433)', async () => {
+    const job = { id: '1', status: 'bootstrapping', step: 'Installing', error: null };
+    getRunningVenvBootstrapJob.mockReturnValue(job);
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime).toMatchObject({ ...rebuildInfo, job });
   });
 
   it('calls probeSidecarHealth exactly once per computeModelsStatus call', async () => {

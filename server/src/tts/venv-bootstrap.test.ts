@@ -553,6 +553,30 @@ describe('VenvBootstrap rebuild', () => {
     expect(sup.current()).toBeNull();
   });
 
+  it('auto-start off: a failed bootstrap does not park, so the queue is not held', async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const { root } = makeCompleteRuntime();
+    const { sup } = makeEngine({ autoStart: false });
+    await sup.start();
+    const { b } = makeRebuild(root, sup, { exitCode: 1 });
+    const job = await rebuild(b);
+    expect(job.status).toBe('error');
+    expect(sup.parked()).toBeNull();
+    expect(sup.recycling()).toBe(false);
+  });
+
+  it('getRunningJob() names the job only while it runs', async () => {
+    const { root } = makeCompleteRuntime();
+    const { sup } = makeEngine();
+    await sup.start();
+    const { b } = makeRebuild(root, sup);
+    expect(b.getRunningJob()).toBeNull();
+    const job = b.start({ mode: 'rebuild' });
+    expect(b.getRunningJob()?.id).toBe(job.id);
+    await until(() => b.getJob(job.id)?.status === 'installed');
+    expect(b.getRunningJob()).toBeNull();
+  });
+
   it('no Python: errors before the engine is stopped or anything is removed', async () => {
     const { root, dir } = makeCompleteRuntime();
     const { sup, state } = makeEngine();

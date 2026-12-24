@@ -11918,13 +11918,53 @@ components:
     # --- Setup models-status (fe-57 / #1883) -------------------------
     RuntimeStatus:
       type: object
-      required: [installedOnDisk, pythonFound, process]
+      required:
+        - installedOnDisk
+        - pythonFound
+        - process
+        - profile
+        - wantedProfile
+        - needsRebuild
+        - fallback
+        - job
       properties:
         installedOnDisk: { type: boolean }
         pythonFound: { type: boolean }
         process:
           type: string
           enum: [ready, starting, down, crashed]
+        profile:
+          type: string
+          nullable: true
+          description: Accelerator profile of the installed runtime, from its stamp.
+        wantedProfile:
+          type: string
+          enum: [nvidia, amd, apple, cpu]
+          description: |
+            The profile the `tts.accelerator` setting or the detected card asks
+            for.
+        needsRebuild:
+          type: string
+          nullable: true
+          enum: [python, card, null]
+          description: |
+            `python`: the runtime was built for another Python, or its
+            interpreter is gone. `card`: in a container only, the installed
+            profile differs from `wantedProfile`. Null when `fallback` names
+            `wantedProfile`.
+        fallback:
+          type: object
+          nullable: true
+          required: [wanted, reason]
+          description: The card the installer could not use; it installed for CPU.
+          properties:
+            wanted: { type: string }
+            reason: { type: string }
+        job:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/VenvBootstrapJob'
+          description: The running runtime bootstrap job, so any page can follow it.
 
     EngineStatus:
       type: object

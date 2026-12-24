@@ -1,0 +1,131 @@
+/* Plan 307 task 5 (#433) — which runtime is installed, which one this machine
+   wants, and whether that calls for a rebuild. Read by the polled models-status
+   route, so it may not spawn per call: the card is detected once per process. */
+
+import { execSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
+import { detectVendor, resolveProfile } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
+import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import { getKnob } from '../config/registry.js';
+import { resolveKnob } from '../config/resolver.js';
+import { resolveSidecarVenvDir, runtimeState } from '../diagnostics/venv.js';
+import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
+
+export type NeedsRebuild = 'python' | 'card' | null;
+export type AcceleratorProfile = 'nvidia' | 'amd' | 'apple' | 'cpu';
+
+export interface RuntimeRebuildInfo {
+  /** The stamped profile of the installed runtime. */
+  profile: string | null;
+  wantedProfile: AcceleratorProfile;
+  needsRebuild: NeedsRebuild;
+  /** The card the installer tried and gave up on, from .accelerator-fallback.json. */
+  fallback: { wanted: string; reason: string } | null;
+}
+
+export interface RuntimeRebuildDeps {
+  platform?: NodeJS.Platform;
+  probe?: (cmd: string) => string;
+  exists?: (path: string) => boolean;
+}
+
+/** The chosen accelerator profile to pass to bootstrap-venv (AMD phase 2), or
+    null for 'auto' (default) → leave ACCELERATOR unset so the bootstrap detects
+    the hardware. Reads the tts.accelerator knob (env or wizard/advanced override). */
+export function resolvedAcceleratorEnv(): string | null {
+  const knob = getKnob('tts.accelerator');
+  if (!knob) return null;
+  const v = String(resolveKnob(knob).effective);
+  return v && v !== 'auto' ? v : null;
+}
+
+const defaultProbe = refuseUnderVitest(
+  (cmd: string): string =>
+    execSync(cmd, {
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 10_000,
+    }),
+  'runtime-rebuild: real card probe refused under vitest (#3712); inject probe',
+);
+
+let detectedVendor: AcceleratorProfile | null = null;
+
+function detectVendorOnce(deps: RuntimeRebuildDeps): AcceleratorProfile {
+  detectedVendor ??= detectVendor({
+    platform: deps.platform ?? process.platform,
+    probe: deps.probe ?? defaultProbe,
+    exists: deps.exists,
+  }) as AcceleratorProfile;
+  return detectedVendor;
+}
+
+export function _resetDetectedVendorForTests(): void {
+  detectedVendor = null;
+}
+
+function readFallback(venvDir: string): RuntimeRebuildInfo['fallback'] {
+  try {
+    const marker = JSON.parse(readFileSync(join(venvDir, '.accelerator-fallback.json'), 'utf8')) as {
+      requested?: unknown;
+      reason?: unknown;
+    };
+    if (typeof marker.requested !== 'string' || typeof marker.reason !== 'string') return null;
+    return { wanted: marker.requested, reason: marker.reason };
+  } catch {
+    return null;
+  }
+}
+
+/** True when the runtime was built for another Python than this release wants,
+    or its interpreter is gone (existsSync follows a venv's python link). */
+function pythonNeedsRebuild(repoRoot: string, venvDir: string, stampTag: unknown): boolean {
+  const python =
+    process.platform === 'win32'
+      ? join(venvDir, 'Scripts', 'python.exe')
+      : join(venvDir, 'bin', 'python');
+  if (!existsSync(python)) return true;
+  if (typeof stampTag !== 'string') return false;
+  try {
+    const tagFile = join(repoRoot, 'server', 'tts-sidecar', 'python-tag.txt');
+    return readFileSync(tagFile, 'utf8').trim() !== stampTag;
+  } catch {
+    return false;
+  }
+}
+
+export function readRuntimeRebuildInfo(
+  repoRoot: string,
+  deps: RuntimeRebuildDeps = {},
+): RuntimeRebuildInfo {
+  const venvDir = resolveSidecarVenvDir(repoRoot);
+  const complete = runtimeState(repoRoot) === 'complete';
+  const stamp = complete ? readStamp(venvDir) : null;
+  const profile = typeof stamp?.profile === 'string' ? stamp.profile : null;
+  /* Not resolveInstallProfile: that puts the stamp before detection, so the
+     wanted card would always equal the installed one. */
+  const wantedProfile = resolveProfile({
+    envOverride: resolvedAcceleratorEnv(),
+    wizardChoice: null,
+    detected: detectVendorOnce(deps),
+  }) as AcceleratorProfile;
+  const fallback = complete ? readFallback(venvDir) : null;
+
+  let needsRebuild: NeedsRebuild = null;
+  /* A rebuild after a fallback to CPU would fail the same way. */
+  if (complete && fallback?.wanted !== wantedProfile) {
+    if (pythonNeedsRebuild(repoRoot, venvDir, stamp?.pythonTag)) needsRebuild = 'python';
+    else if (
+      process.env.CASTWRIGHT_CONTAINER === '1' &&
+      profile !== null &&
+      profile !== wantedProfile
+    ) {
+      needsRebuild = 'card';
+    }
+  }
+
+  return { profile, wantedProfile, needsRebuild, fallback };
+}

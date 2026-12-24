@@ -27,6 +27,7 @@ import {
 import { VenvBootstrap } from './tts/venv-bootstrap.js';
 import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
 import { runtimeState } from './diagnostics/venv.js';
+import { readRuntimeRebuildInfo } from './tts/runtime-rebuild.js';
 import { EventEmitter } from 'node:events';
 import { mkdirSync } from 'node:fs';
 
@@ -57,6 +58,7 @@ import {
   bootStartSidecarSupervisor,
   bootStartSidecarAfterCoquiExtras,
   bootParkWithoutRuntime,
+  bootParkForPythonRebuild,
   bootRepairDuplicateBookIds,
   bootWarnWorkspaceOverride,
   publishServerOwnerMarker,
@@ -721,5 +723,79 @@ describe('boot parks the voice engine until its runtime is complete (#433)', () 
       vi.unstubAllEnvs();
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  });
+});
+
+/* #433 — with auto-start off nothing is spawned, so there is nothing to park: a
+   parked engine would hold the queue for an engine the user runs themselves. */
+describe('boot and auto-start (#433)', () => {
+  function makeSupervisor() {
+    return createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart: false, modelKey: 'kokoro-v1' as never, repoRoot: '/r' }),
+      spawnFn: async () => null,
+      log: () => {},
+      warn: () => {},
+    });
+  }
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('auto-start off and no runtime: boot leaves the engine unparked and the queue free', async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const supervisor = makeSupervisor();
+    bootParkWithoutRuntime(supervisor, 'absent', () => {});
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => {});
+    expect(supervisor.parked()).toBeNull();
+    expect(supervisor.recycling()).toBe(false);
+    await supervisor.stop();
+  });
+
+  it('auto-start off: a Python that needs a rebuild does not park either', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const park = vi.fn();
+    bootParkForPythonRebuild({ park }, 'python', () => {});
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it('parks for a Python rebuild, with one log line', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkForPythonRebuild({ park }, 'python', log);
+    expect(park).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['card', null] as const)('does not park for needsRebuild %s', (needs) => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const park = vi.fn();
+    bootParkForPythonRebuild({ park }, needs, () => {});
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it('a runtime whose python is gone is parked at boot', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    const root = mkdtempSync(join(tmpdir(), 'gone-python-'));
+    const venv = join(root, 'server', 'tts-sidecar', '.venv');
+    mkdirSync(venv, { recursive: true });
+    writeFileSync(join(venv, '.venv-stamp.json'), '{"profile":"cpu"}');
+    const park = vi.fn();
+    try {
+      bootParkForPythonRebuild({ park }, readRuntimeRebuildInfo(root).needsRebuild, () => {});
+      expect(park).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('main() parks for a Python rebuild before the first start', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const park = source.indexOf('bootParkForPythonRebuild(');
+    const call = source.lastIndexOf('bootParkForPythonRebuild(');
+    expect(park).toBeGreaterThan(-1);
+    expect(source.slice(call, call + 200)).toContain('readRuntimeRebuildInfo(bootRepoRoot)');
+    expect(call).toBeLessThan(
+      source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor'),
+    );
   });
 });

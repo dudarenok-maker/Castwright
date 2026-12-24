@@ -44,6 +44,9 @@ export interface SidecarDiagnosisInput {
   /** The supervisor is parked because the runtime is missing or being worked
       on (#433). Reads as "not set up", whatever else is true. */
   supervisorParked?: boolean;
+  /** The runtime is complete but cannot run: another Python, or its interpreter
+      is gone (#433). */
+  needsPythonRebuild?: boolean;
   /** The existing diagnostics 'sidecar' check reporting reachable. */
   sidecarReachable: boolean;
 }
@@ -59,6 +62,17 @@ function diagnosis(
 }
 
 export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis {
+  /* Ahead of the parked branch, whose "Set up" answers "Already installed.". A
+     reachable engine is running from somewhere else and is left to pass. */
+  if (input.venvPresent && input.needsPythonRebuild && !input.sidecarReachable) {
+    return diagnosis(
+      'fail',
+      'venv-broken',
+      'The voice engine runtime was built for a different Python and cannot start.',
+      'Rebuild the voice engine runtime. Your models and voices are kept.',
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+    );
+  }
   if (!input.venvPresent || input.supervisorParked) {
     if (!input.pythonFound) {
       return diagnosis(

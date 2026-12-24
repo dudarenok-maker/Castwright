@@ -90,6 +90,7 @@ import {
   PARKED_RUNTIME_MISSING,
 } from './tts/sidecar-supervisor.js';
 import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
+import { readRuntimeRebuildInfo, type NeedsRebuild } from './tts/runtime-rebuild.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
@@ -228,9 +229,23 @@ export function bootParkWithoutRuntime(
   state: RuntimeState,
   log: (message: string) => void = console.log,
 ): void {
-  if (state === 'complete') return;
+  /* With auto-start off nothing is spawned, so there is nothing to park: a park
+     would only hold the queue for an engine the user runs themselves. */
+  if (state === 'complete' || !getResolvedAutoStartSidecar()) return;
   supervisor.park(PARKED_RUNTIME_MISSING);
   log(`[sidecar] the voice engine runtime is ${state}; the engine stays parked until it is installed.`);
+}
+
+/** #433 — a complete runtime built for another Python, or whose interpreter is
+    gone, cannot run either. Parked until Rebuild replaces it. */
+export function bootParkForPythonRebuild(
+  supervisor: Pick<SidecarSupervisor, 'park'>,
+  needsRebuild: NeedsRebuild,
+  log: (message: string) => void = console.log,
+): void {
+  if (needsRebuild !== 'python' || !getResolvedAutoStartSidecar()) return;
+  supervisor.park(PARKED_RUNTIME_MISSING);
+  log('[sidecar] the voice engine runtime needs a rebuild for Python; the engine stays parked.');
 }
 
 /** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
@@ -549,6 +564,10 @@ async function main(): Promise<void> {
       },
     });
     bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot));
+    bootParkForPythonRebuild(
+      sidecarSupervisor,
+      readRuntimeRebuildInfo(bootRepoRoot).needsRebuild,
+    );
     /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
        now, while NO sidecar is running (no hold, no restart), then start it. */
     void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, () =>

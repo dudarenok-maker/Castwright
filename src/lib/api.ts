@@ -9547,7 +9547,7 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
 
 export async function mockGetModelsStatus(): Promise<ModelsStatus> {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
     engines: {
       // Consistent with mockGetModelInventory (all three present + installState
       // 'ready'): a real backend derives both from the same disk state, so
