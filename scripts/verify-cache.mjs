@@ -275,6 +275,9 @@ export const STEPS = [
         'docker-compose*.yml',
         'docker/**',
         'server/tts-sidecar/python-tag.txt',
+        /* python-version-text.test.mjs (#433) reads both as TEXT at RUNTIME. */
+        'server/tts-sidecar/start.sh',
+        'src/components/venv-bootstrap.tsx',
         /* install-docs-address.test.mjs (#433) reads both install guides as TEXT
            at RUNTIME. */
         'INSTALL.md',

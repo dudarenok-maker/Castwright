@@ -268,9 +268,9 @@ export function VenvBootstrap({
         className="rounded-2xl border border-ink/10 bg-canvas p-4 space-y-3"
       >
         <div>
-          <p className="text-sm font-semibold text-ink">Python 3.11 not found</p>
+          <p className="text-sm font-semibold text-ink">Python 3.12 not found</p>
           <p className="mt-1 text-xs text-ink/60">
-            The voice engine runtime requires Python 3.11. Install it from{' '}
+            The voice engine runtime requires Python 3.12. Install it from{' '}
             <span className="font-medium text-ink">python.org</span>, then run these
             commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
             directory:
@@ -280,7 +280,7 @@ export function VenvBootstrap({
         <div className="space-y-2">
           <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`py -3.11 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements.txt`}
+            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements.txt`}
           </pre>
         </div>
 
@@ -289,7 +289,7 @@ export function VenvBootstrap({
             macOS / Linux
           </p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`python3.11 -m venv .venv\n.venv/bin/python -m pip install -r requirements.txt`}
+            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements.txt`}
           </pre>
         </div>
 

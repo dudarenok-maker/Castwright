@@ -40,8 +40,8 @@ describe('VenvBootstrap — controlled idle states', () => {
     );
     expect(screen.getByTestId('venv-bootstrap-manual')).toBeInTheDocument();
     // decision-Z: both Windows and macOS/Linux instructions must be visible
-    expect(screen.getByText(/py -3\.11/i)).toBeInTheDocument();
-    expect(screen.getByText(/python3\.11 -m venv/i)).toBeInTheDocument();
+    expect(screen.getByText(/py -3\.12/i)).toBeInTheDocument();
+    expect(screen.getByText(/python3\.12 -m venv/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
   });
 
