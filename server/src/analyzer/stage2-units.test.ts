@@ -1022,6 +1022,37 @@ describe('orderRosterByMentions', () => {
     expect(order(cast, 'Tom, Tom, Tom. Bliss sighed.')).toEqual(['bliss', 'tom-reed', 'tom-hale']);
   });
 
+  it('counts a name spelled with an apostrophe, either glyph', () => {
+    const cast = [
+      { id: 'keiko', name: 'Keiko' },
+      { id: 'obrien', name: 'O’Brien' },
+    ];
+    expect(order(cast, "O'Brien sat. O’Brien stood. O'Brien’s hat fell. Keiko watched.")).toEqual([
+      'obrien',
+      'keiko',
+    ]);
+  });
+
+  it('counts a two-letter name where it is capitalised', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'jo', name: 'Jo' },
+    ];
+    expect(order(cast, 'Jo ran. Jo hid. Bliss waited.')).toEqual(['jo', 'bliss']);
+  });
+
+  it('does not count the article of a name such as `The Captain`', () => {
+    const cast = [
+      { id: 'captain', name: 'The Captain' },
+      { id: 'marlow', name: 'Marlow' },
+    ];
+    const text = 'The sea, the sky, the wind and the rain. Marlow spoke. Marlow left. Marlow slept.';
+    expect(order(cast, text)).toEqual([
+      'marlow',
+      'captain',
+    ]);
+  });
+
   it('keeps the order of ties and of characters the text never names', () => {
     const cast = [
       { id: 'quill', name: 'Quill' },
