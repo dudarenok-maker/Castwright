@@ -1053,6 +1053,28 @@ describe('orderRosterByMentions', () => {
     ]);
   });
 
+  it.each(['Lady with the Dog', 'Man in Black', 'Voice on the Radio'])(
+    'does not count the lowercase words of `%s`',
+    (name) => {
+      const cast = [
+        { id: 'other', name },
+        { id: 'marlow', name: 'Marlow' },
+      ];
+      const text =
+        'With a nod, with care, with luck, with ease. In June it rained. In May it snowed. ' +
+        'In fog. In sun. On Monday. On Friday. On foot. On time. Marlow spoke. Marlow left. Marlow slept.';
+      expect(order(cast, text)).toEqual(['marlow', 'other']);
+    },
+  );
+
+  it('still counts the capitalised words of such a name', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'lady', name: 'Lady with the Dog' },
+    ];
+    expect(order(cast, 'The Dog barked. The Dog ran. Bliss sighed.')).toEqual(['lady', 'bliss']);
+  });
+
   it('keeps the order of ties and of characters the text never names', () => {
     const cast = [
       { id: 'quill', name: 'Quill' },

@@ -173,7 +173,13 @@ export function orderRosterByMentions<T extends RosterEntry>(
   const straight = (s: string): string => s.replaceAll('’', "'");
   /* Short names are indexed too; `idOf` decides when one counts. */
   const { stems } = buildNameIndex(
-    roster.map((c) => ({ id: c.id, name: straight(c.name), aliases: c.aliases?.map(straight) })),
+    /* The name goes in as an alias: the index then skips the lowercase words of
+       a multi-word one (`Lady with the Dog`). */
+    roster.map((c) => ({
+      id: c.id,
+      name: '',
+      aliases: [c.name, ...(c.aliases ?? [])].map(straight),
+    })),
     { ...conventions, minStemLength: 1 },
   );
   const titles = new Set(conventions.abbreviations?.map((a) => a.toLowerCase()));
