@@ -45,6 +45,20 @@ export function resolvedAcceleratorEnv(): string | null {
   return v && v !== 'auto' ? v : null;
 }
 
+/** The ACCELERATOR an automatic or retried update works with. A card setting
+    that already fell back to the CPU stands for the installed (stamped) profile:
+    classified with the card, the runtime would need a reinstall for ever and
+    never be updated again. Install and rebuild pass the setting itself, which is
+    how the user tries the card again. */
+export function updateAcceleratorEnv(repoRoot: string): string | null {
+  const setting = resolvedAcceleratorEnv();
+  if (setting === null) return null;
+  const venvDir = resolveSidecarVenvDir(repoRoot);
+  if (readFallback(venvDir)?.wanted !== setting) return setting;
+  const stamped = readStamp(venvDir)?.profile;
+  return typeof stamped === 'string' ? stamped : setting;
+}
+
 const defaultProbe = refuseUnderVitest(
   (cmd: string): string =>
     execSync(cmd, {
@@ -149,7 +163,7 @@ export function needsRuntimeUpdate(repoRoot: string, deps: RuntimeRebuildDeps = 
   /* The precedence bootstrap-venv.mjs uses, with the ACCELERATOR the job passes
      it: any other answer says "in place" while the child exits 1. */
   const profile = resolveProfile({
-    envOverride: resolvedAcceleratorEnv(),
+    envOverride: updateAcceleratorEnv(repoRoot),
     wizardChoice: stamp?.profile ?? null,
     detected: detectVendorOnce(deps),
   }) as AcceleratorProfile;

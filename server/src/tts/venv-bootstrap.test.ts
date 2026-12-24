@@ -720,6 +720,36 @@ describe('VenvBootstrap update', () => {
     expect(sup.current()).not.toBeNull();
   });
 
+  it.each([
+    ['update', 'cpu'],
+    ['rebuild', 'amd'],
+  ] as const)(
+    'after an AMD fallback to CPU, %s passes ACCELERATOR=%s (#433)',
+    async (mode, expected) => {
+      const { root, dir } = makeRuntime();
+      writeFileSync(join(dir, '.venv-stamp.json'), '{"profile":"cpu"}');
+      writeFileSync(
+        join(dir, '.accelerator-fallback.json'),
+        '{"requested":"amd","effective":"cpu","reason":"rocm-install-failed"}',
+      );
+      vi.stubEnv('ACCELERATOR', 'amd');
+      try {
+        const { sup } = makeEngine();
+        sup.park(UPDATING);
+        const { b, spawnFn } = makeUpdate(root, sup);
+        await b.waitFor(b.start({ mode }).id);
+        const [, , opts] = spawnFn.mock.calls[0] as unknown as [
+          string,
+          string[],
+          { env: NodeJS.ProcessEnv },
+        ];
+        expect(opts.env.ACCELERATOR).toBe(expected);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('a Retry refused by another hold runs nothing and keeps the earlier failure', async () => {
     const { root } = makeRuntime();
     const { sup } = makeEngine();

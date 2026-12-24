@@ -948,14 +948,27 @@ describe('boot updates the runtime after an image update (#433)', () => {
     await sup.stop();
   });
 
-  it('a card setting that already fell back to CPU starts no update', async () => {
-    const made = makeRoot();
-    made.changeRequirements();
+  const fellBackFromAmd = (dir: string) => {
     vi.stubEnv('ACCELERATOR', 'amd');
     writeFileSync(
-      join(made.dir, '.accelerator-fallback.json'),
+      join(dir, '.accelerator-fallback.json'),
       '{"requested":"amd","effective":"cpu","reason":"rocm-install-failed"}',
     );
+  };
+
+  it('a card setting that already fell back to CPU still updates changed requirements', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    fellBackFromAmd(made.dir);
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['update (parked)', 'coqui', 'start']);
+    await sup.stop();
+  });
+
+  it('a card setting that already fell back to CPU starts no update when nothing changed', async () => {
+    const made = makeRoot();
+    fellBackFromAmd(made.dir);
     const { sup, order, run } = makeBoot(made.root);
     await run();
     expect(order).toEqual(['coqui', 'start']);

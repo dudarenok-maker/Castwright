@@ -48,7 +48,7 @@ import {
 } from './sidecar-supervisor.js';
 import { findPython312 } from './python-discovery.js';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
-import { resolvedAcceleratorEnv } from './runtime-rebuild.js';
+import { resolvedAcceleratorEnv, updateAcceleratorEnv } from './runtime-rebuild.js';
 import { getResolvedAutoStartSidecar } from '../workspace/user-settings.js';
 
 export type VenvBootstrapState = 'present' | 'absent';
@@ -431,7 +431,9 @@ export class VenvBootstrap {
     return new Promise((resolve, reject) => {
       let proc: ChildProcess;
       try {
-        const accel = resolvedAcceleratorEnv();
+        const accel = this.updates.has(job.id)
+          ? updateAcceleratorEnv(this.repoRoot)
+          : resolvedAcceleratorEnv();
         proc = this.spawnFn('node', [script, python.cmd, ...python.args], {
           cwd: this.repoRoot,
           windowsHide: true,
