@@ -6,7 +6,7 @@ owner: null
 
 # Compact stage-2 output: server-numbered units (#2366)
 
-> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), with the default then `full`. **The default is `compact` since 2026-12-24; see "Decision 2026-12-24: on by default".** **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the proposed fix (tasks 14 to 18).** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
+> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), with the default then `full`. **The default is `compact` since 2026-12-24; see "Decision 2026-12-24: on by default".** **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the fix (tasks 14 to 18, built). A chapter with line breaks inside its paragraphs always runs full text ("Wrapped text").** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
 > Key files: `server/src/routes/analysis.ts` (`attributeChapterStage2`, the two stage-2 prompt builders), `server/src/analyzer/stage2-units.ts` (new), `server/src/analyzer/stage2-compact.ts`, `server/src/analyzer/stage2-chunk.ts`, `server/src/analyzer/dialogue-structure/parser.ts`, `server/src/analyzer/dialogue-structure/types.ts`, `server/src/handoff/schemas.ts`, `server/src/handoff/protocol.ts`, `server/src/analyzer/runner/transport-analyzer.ts`, `server/src/analyzer/runner/stage-runner.ts`, `skills/audiobook-sentence-attribution.md`
 > URL surface: none (analysis pipeline; one new row on the Advanced settings page, group "Analyzer chunking & truncation guards")
 > OpenAPI ops: none. `Sentence` in `openapi.yaml` is unchanged.
@@ -16,13 +16,13 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on. The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order, with no id: `[w, who]` (`w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
 The default is `compact` (English only, through `UNIT_LANGUAGES`); `full` is the opt-out.
 
 ## Decision 2026-12-24: on by default
 
-The owner decided on 2026-12-24 to change the default from `full` to `compact` now, ahead of the on-box re-run, instead of in a later PR once the rows pass. It applies to every engine, Gemini included: the knob is global. The gate and the fallback are unchanged, and the eval harness still passes `outputShapeOverride: 'full'`.
+The owner decided on 2026-12-24 to change the default from `full` to `compact` now, ahead of the on-box re-run, instead of in a later PR once the rows pass. It applies to every engine, Gemini included: the knob is global. The decision changed neither the gate nor the fallback (the wrapped-text rule was added to the gate after review), and the eval harness still passes `outputShapeOverride: 'full'`.
 
 What is known at this point:
 
@@ -193,7 +193,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 - **E5, word-free precedence.** Own span, then unit-less span as one piece, then direct over bridged adjacency, then previous-else-next. Reason: one deterministic order, and quotes stay with the speech they touch.
 - **E6, neighbour echoes count against the limit** (coordinator's decision, tightening the owner's U5). Neighbour and stray echoes together may not exceed `max(1, floor(0.05 × N))`; the two-consecutive-neighbour rule stays. Reason: scattered neighbour echoes are what a shift with frequent same-word units looks like.
 - **E7, one record set for bar 2.** A record whose fullB threw, or that is over 10% unlocated on either side, is left out of both pools; the walk skips an index undefined on either side. Reason: two pools over different records do not compare.
-- **T1, positional tuples, no id** (the "no id" half is replaced by R1 in "Revision 2026-12-24" if the owner approves it) (coordinator's decision, 2026-12-11, on `tokcal-report.md`). The `{id, w, who}` object shape measured 0.445 of a minified full-text reply across three tokenizers and fails the 0.40 bar; short keys gain nothing; positional tuples measured 0.20 to 0.24 (0.25 to 0.29 with 5% fallbacks). Speaker ids stay strings, not roster numbers: a wrong digit would silently change the speaker and the echo cannot catch it, while an unknown string id keeps today's demotion. U1 becomes a length and well-formedness check; a drop balanced by an extra entry is U5's to catch. The loose grammar schema is sent because the draft-07 tuple does not survive the Gemini adapter. Reason: the speed goal is unreachable in the object shape.
+- **T1, positional tuples, no id** (the "no id" half was replaced by R1 in "Revision 2026-12-24", which the owner approved) (coordinator's decision, 2026-12-11, on `tokcal-report.md`). The `{id, w, who}` object shape measured 0.445 of a minified full-text reply across three tokenizers and fails the 0.40 bar; short keys gain nothing; positional tuples measured 0.20 to 0.24 (0.25 to 0.29 with 5% fallbacks). Speaker ids stay strings, not roster numbers: a wrong digit would silently change the speaker and the echo cannot catch it, while an unknown string id keeps today's demotion. U1 becomes a length and well-formedness check; a drop balanced by an extra entry is U5's to catch. The loose grammar schema is sent because the draft-07 tuple does not survive the Gemini adapter. Reason: the speed goal is unreachable in the object shape.
 - **N13, residuals and shape dependencies.** U5's short-run pass rates are stated, and the byte mark and ETA projector are listed as shape dependencies; the shadow units call forwards nothing to the byte mark. Reason: the units reply is about a fifth the size, so it would skew a byte-based projection.
 - **The calibrated B-trim matcher stack is not ported.** It only paid off for B-trim; under units the only text matching left is the split anchor inside one unit, and a uniqueness check covers it (U3). This deviates from the owner's earlier "fold in the safe matcher improvements", for that reason.
 
@@ -384,9 +384,34 @@ The units path applies to a call only when all hold:
 2. `conventionsFor(stageCall.language)` returns a table (`lang/index.ts:14-17`);
 3. that language's base code (`'en-GB'` → `'en'`) is in `UNIT_LANGUAGES` (exported from `stage2-units.ts`, value `['en']`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
-5. `prompt.sentenceAttribution` is not forked (decision 3).
+5. `prompt.sentenceAttribution` is not forked (decision 3);
+6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below).
 
-Otherwise the call is today's full-text call, byte-identical. A skip is logged once per run per reason: `[analysis:stage2-units] skipped: <reason>` with reason `language=<code>`, `analyzer.structure.enabled is off` or `prompt.sentenceAttribution is forked`. "The run" is the analysis job: the job creates one latch object beside its `structureBudget` (`analysis.ts:6259`, `:10119`) and passes it to every chapter's `attributeChapterStage2`; a caller that passes none (the eval harness, `server/src/analyzer/attribution-eval/run-eval.ts:217`) gets a fresh one per call. The fork check is lazy: it runs on the first call that would go units, never when the knob is `full`.
+Otherwise the call is today's full-text call, byte-identical. A skip is logged once per run per reason: `[analysis:stage2-units] skipped: <reason>` with reason `language=<code>`, `analyzer.structure.enabled is off` or `prompt.sentenceAttribution is forked`. The wrapped-text skip is logged once per chapter instead: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id>`. "The run" is the analysis job: the job creates one latch object beside its `structureBudget` (`analysis.ts:6259`, `:10119`) and passes it to every chapter's `attributeChapterStage2`; a caller that passes none (the eval harness, `server/src/analyzer/attribution-eval/run-eval.ts:217`) gets a fresh one per call. The fork check is lazy: it runs on the first call that would go units, never when the knob is `full`.
+
+### Wrapped text (added 2026-12-24, after PR review)
+
+In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI, verse) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed. Lines are never joined: some sources put one paragraph on each line with a single newline.
+
+`hasWrappedLines(body)` (`stage2-output-shape.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
+
+- at least 3 unended lines, and at least 2% of line pairs, are followed by a line that starts lowercase; or
+- at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (verse, and wraps before capitals).
+
+A false "wrapped" costs only speed, so the rule leans towards full text.
+
+**Calibration** (offline, real parsers, counts only). Damage is the share of a chapter's units that end at a line end inside a sentence, list and heading lines included.
+
+| Source | Books | Chapters | Chapters run full | Books with any / all chapters full |
+|---|---|---|---|---|
+| Gutenberg `.txt` (hard-wrapped) | 40 | 2335 | 89.6% | 40 / 15 |
+| The same, lines joined (control) | 40 | 2152 | 1 chapter | 1 / 0 |
+| Standard Ebooks EPUB | 50 | 1374 | 4.9% | 50 / 0 |
+| Gutenberg MOBI | 20 | 1994 | 5.6% | 12 / 0 |
+| PDF fixtures | 14 | 80 | 95.0% | 13 / 10 |
+| Coalfall | 1 | 3 | 0 | 0 / 0 |
+
+Every book in the EPUB sample has at least one full-text chapter (front or back matter, verse, letters); none runs wholly in full text. The worst chapter of 50 units or more that still gets the short format reads 98.6% damage (one MOBI chapter), then 90.2% (one EPUB chapter); the ones inspected are lists and labels of short lines set apart by blank lines, not wrapped prose. The lowercase sign alone left verse in: kept `.txt` chapters then had 49.9% damage, against 23.3% with both signs.
 
 ### Seam, fallback, knob (task 8)
 
@@ -503,6 +528,8 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
+- **Wrapped chapters** run full text, so the saving is lost on most PDFs and hard-wrapped text files.
+- **The wrapped-text rule can miss.** A chapter with only one or two wrapped lines, or wrapped lines that are under 2% of it, still gets the short format, and those sentences are cut at the line end. So is a list of unended lines set apart by blank lines.
 
 ## Follow-ups (not tasks here)
 
@@ -531,6 +558,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 10. The units and full skills share "Attribution heuristics" and "Splitting dialogue from narrative tags" word for word, and "Emotion delivery" except its tag-rule bullet.
 11. Units tile every non-whitespace character of a paragraph that holds a word character exactly once, and every unit holds a word. A paragraph with no word character (Coalfall Chapter One's closing `---`) yields no unit.
 12. `stage2-units.ts` is pure: no I/O, no model calls, no config reads.
+13. A chapter whose body has line breaks inside its paragraphs (`hasWrappedLines`, decided on the whole body) never takes the units path, in `compact` or `shadow`.
 
 ## Task breakdown
 
@@ -817,7 +845,7 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 *Benefit (user):* a minor character no longer takes over a main character's lines because of where they sit in the cast list.
 
 - **Files:** `server/src/analyzer/stage2-units.ts` and its test; `server/src/routes/analysis.ts` (`buildStage2ChapterInbox`, `buildStage2ChunkInbox`, units branch only); `server/src/routes/analysis.stage2-units-prompt.test.ts`.
-- **Interface:** `export function orderRosterByMentions<T extends RosterEntry>(roster: readonly T[], text: string, conventions: LanguageConventions): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk). It counts through `buildNameIndex` and the same word split and `nameStemmer` that `findRosterName` uses for spaced scripts; units run on English only, so the CJK branch is not needed.
+- **Interface:** `export function orderRosterByMentions<T extends RosterEntry>(roster: readonly T[], text: string, conventions: LanguageConventions): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk). It counts through `buildNameIndex` and `nameStemmer`; units run on English only, so the CJK branch is not needed. Its word split keeps apostrophes inside a word (`O'Brien`), a name of one or two letters counts where it is capitalised, and an article (`The Captain`) does not count.
 - **Tests:** a character named three times comes before one named once; a one-word mention of a two-word name counts; an alias counts; a name inside a longer word does not (`Ann` in `Anniversary`); a name two entries share counts for neither; ties and unnamed characters keep their order; `narrator` is first even when never named. The units prompt for a chunk is ordered by that chunk's text. The full-text prompt keeps the original order (snapshots untouched).
 - **Mutations:** sort the full-text prompt too; count over the whole chapter for a chunk; count full names only.
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts src/routes/analysis.stage2-units-prompt.test.ts`.

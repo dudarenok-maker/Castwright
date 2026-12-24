@@ -31,6 +31,7 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 
 - [ ] A build of this branch (or its merge) on the box, server restarted.
 - [ ] Two English books the operator owns, plus *The Coalfall Commission* (`server/src/__fixtures__/the-coalfall-commission.md`, imported as a book).
+- [ ] The two measured books have no line breaks inside their paragraphs (an EPUB, not a PDF or a hard-wrapped `.txt`): a wrapped chapter runs full text and is not measured.
 - [ ] The structure engine on (`analyzer.structure.enabled`), `allowCloudFallback` off for the Group B row.
 - [ ] A model and context size recorded for the run (name, `numCtx`).
 
@@ -116,11 +117,12 @@ Result: ______
 
 ### 4.5 Gate legs (clear the handoff directory before each; section 3.7)
 
-All three passed in Run 1. Rerun them only if the gate code has changed since build `0fc681f8`.
+Legs 1 to 3 passed in Run 1. The gate code has changed since build `0fc681f8` (leg 4), so run all four.
 
 1. Knob at `compact`, a Russian chapter: `skipped: language=ru` is logged once and no `stagec2-ch*` file is written.
 2. Knob at `compact` with `prompt.sentenceAttribution` forked: the fork skip line appears once and no `stagec2-ch*` file is written.
 3. Knob at `compact` with `analyzer.structure.enabled` off: `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
+4. Knob at `compact`, one prose chapter of an English PDF: `skipped: line breaks inside paragraphs ch=<id>` is logged once for it and no `stagec2-ch*` file is written. This leg is new since Run 1.
 
 Result: ______
 
