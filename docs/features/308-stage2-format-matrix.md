@@ -112,7 +112,8 @@ Lost speakers and weak styles do not decide anything on their own: a good format
 | Other language, compact 2 points worse | 1% | 54% | 45% |
 
 So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
- The bars may be changed until then, with the owner's agreement; not after.
+
+The bars may be changed until the first scored run, with the owner's agreement; not after.
 
 ## How the default is stored
 
@@ -126,7 +127,8 @@ After the table is set, on a scratch workspace and the local model: *The Coalfal
 
 1. the analysis finishes, with the same chapter count in both runs;
 2. in the short run every source sentence is stored once, in order, with no `[tag]` in it (`full` can drop text on a healthy run, so this is not asked of it);
-3. the "Attributed ~N" counter on screen moves and ends at the total;
+3. the "Attributed ~N" counter on screen moves and ends at the total.
+
 The fallback rate is reported only: a short book makes about six calls, too few to judge it.
 
 A failure of 1 to 3 on a language takes that language out of the table, corrects the report and tests of task 16, and is filed as a bug.
