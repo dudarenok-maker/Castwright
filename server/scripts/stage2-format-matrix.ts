@@ -2,6 +2,7 @@
 
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
          --group <pilot|en|other|all> --max-minutes <m>
+     npx tsx server/scripts/stage2-format-matrix.ts sample
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
@@ -10,6 +11,9 @@
      npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
      npx tsx server/scripts/stage2-format-matrix.ts report
 
+   `sample` builds the English and contemporary passages from the books under the
+   corpus folder, writes them there with their labels and rosters, writes
+   `manifest.json` and prints the tag table. It calls no model.
    `simulate` prints how often the decision rule answers on, off and undecided
    on simulated data; it reads no file and calls no model.
    `cards`, `score` and `report` read the saved results and call no model.
@@ -34,6 +38,7 @@ const LOCAL_MODEL = 'qwen38-cw-iq3-80k';
 const GPU_NAME = '5070 Ti';
 const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
+  '       stage2-format-matrix.ts sample\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
   '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
@@ -354,7 +359,33 @@ async function printReport(): Promise<number> {
   return 0;
 }
 
+async function makeSample(): Promise<number> {
+  const { buildSample, tagTable, writeSample } = await import(
+    '../src/analyzer/attribution-eval/format-matrix/sample.js'
+  );
+  const sample = buildSample(corpus, join(src, 'analyzer/attribution-eval/__fixtures__'));
+  const { words, labelled, parser, byStyle } = sample.speech;
+  const gap = (100 * (parser - labelled)) / words;
+  console.log(
+    `[format-matrix] speech share over ${sample.labels.size} labelled passages: ` +
+      `labels ${((100 * labelled) / words).toFixed(2)}%, parser ${((100 * parser) / words).toFixed(2)}%, ` +
+      `parser less labels ${gap.toFixed(2)} points`,
+  );
+  for (const [style, [a, b]] of Object.entries(byStyle)) {
+    console.log(`[format-matrix] ${style}: mean per passage labels ${a.toFixed(2)}%, parser ${b.toFixed(2)}%`);
+  }
+  if (Math.abs(gap) > 5) {
+    console.error('[format-matrix] the shares are more than 5 points apart: nothing written');
+    return 1;
+  }
+  writeSample(sample, corpus, values.lists);
+  console.log(`[format-matrix] wrote ${sample.passages.length} passages`);
+  console.log(tagTable(sample.passages));
+  return 0;
+}
+
 const COMMANDS: Record<string, () => Promise<number>> = {
+  sample: makeSample,
   cards: makeCards,
   score: scoreAnswers,
   report: printReport,

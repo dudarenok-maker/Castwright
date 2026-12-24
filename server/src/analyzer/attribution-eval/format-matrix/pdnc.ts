@@ -90,7 +90,7 @@ export interface PdncImport {
 }
 
 /* RFC 4180: quoted cells may hold commas, line breaks and doubled quotes. */
-function parseCsv(source: string): Record<string, string>[] {
+export function parseCsv(source: string): Record<string, string>[] {
   const rows: string[][] = [];
   let row: string[] = [];
   for (const m of source.matchAll(/("(?:[^"]|"")*"|[^",\r\n]*)(,|\r?\n|$)/g)) {
@@ -109,7 +109,7 @@ function parseCsv(source: string): Record<string, string>[] {
 const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
 
 /* The strings in a Python list or set literal, such as "{'Ada', \"Ada's\"}". */
-function pythonStrings(literal: string): string[] {
+export function pythonStrings(literal: string): string[] {
   return [...literal.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((m) =>
     (m[1] ?? m[2]).replace(/\\(.)/g, (_, c: string) => ESCAPES[c] ?? c),
   );
