@@ -258,6 +258,7 @@ import {
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import {
   buildStage2Units,
+  orderRosterByMentions,
   renderUnitLines,
   rehydrateUnitsStage2,
   orderUnitEntries,
@@ -3445,6 +3446,19 @@ const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,wh
 numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
 JSON object matching the schema. No prose, no code fences.`;
 
+/* The roster a prompt lists. The units variant puts the characters this call's
+   own text names most first; units run on English only. The full-text variant
+   keeps cast order. */
+function stage2PromptRoster(
+  characters: Stage1Output['characters'],
+  text: string,
+  unitLines: string | undefined,
+): Stage1Output['characters'] {
+  return unitLines === undefined
+    ? characters
+    : orderRosterByMentions(characters, text, conventionsFor('en')!);
+}
+
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
    variant of either builder. */
 export function buildStage2ChapterInbox(
@@ -3500,7 +3514,7 @@ fast — refer back to them only if you genuinely can't disambiguate.
 
 \`\`\`json
 ${JSON.stringify(
-  stage1.characters.map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, chapter.body, unitLines).map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3597,7 +3611,7 @@ id). Name, aliases and role are included for disambiguation.
 
 \`\`\`json
 ${JSON.stringify(
-  stage1.characters.map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, subBody, unitLines).map(stage2RosterEntry),
   null,
   2,
 )}

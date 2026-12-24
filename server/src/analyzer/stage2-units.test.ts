@@ -22,6 +22,7 @@ import {
   mapFullSpeakersOntoUnits,
   normaliseEcho,
   normaliseSpeakerId,
+  orderRosterByMentions,
   orderUnitEntries,
   rehydrateUnitsStage2,
   SH_RUN_LENGTH,
@@ -966,5 +967,79 @@ describe('renderUnitLines', () => {
     expect(renderUnitLines(body, units)).toBe(
       '1: “Leave it,”\n2: said Wren.\n\n3: The kettle had already boiled [emphatic] twice.',
     );
+  });
+});
+
+describe('orderRosterByMentions', () => {
+  type Entry = { id: string; name: string; aliases?: string[] };
+  const order = (cast: Entry[], text: string) =>
+    orderRosterByMentions(cast, text, conventionsFor('en')!).map((c) => c.id);
+
+  it('puts a character named three times before one named once', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'marcus', name: 'Marcus' },
+    ];
+    expect(order(cast, 'Bliss waved. Marcus ran. “Marcus!” Marcus did not stop.')).toEqual([
+      'marcus',
+      'bliss',
+    ]);
+  });
+
+  it('counts a one-word mention of a two-word name', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'marcus-vale', name: 'Marcus Vale' },
+    ];
+    expect(order(cast, 'Vale sat down. Vale stood up. Bliss watched.')).toEqual([
+      'marcus-vale',
+      'bliss',
+    ]);
+  });
+
+  it('counts an alias', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'marcus', name: 'Marcus', aliases: ['Rook'] },
+    ];
+    expect(order(cast, 'Rook nodded. Rook left. Bliss stayed.')).toEqual(['marcus', 'bliss']);
+  });
+
+  it('does not count a name inside a longer word', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'ann', name: 'Ann' },
+    ];
+    expect(order(cast, 'The Anniversary, the Anniversary. Bliss came.')).toEqual(['bliss', 'ann']);
+  });
+
+  it('counts a name two entries share for neither', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'tom-reed', name: 'Tom Reed' },
+      { id: 'tom-hale', name: 'Tom Hale' },
+    ];
+    expect(order(cast, 'Tom, Tom, Tom. Bliss sighed.')).toEqual(['bliss', 'tom-reed', 'tom-hale']);
+  });
+
+  it('keeps the order of ties and of characters the text never names', () => {
+    const cast = [
+      { id: 'quill', name: 'Quill' },
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'marcus', name: 'Marcus' },
+      { id: 'wren', name: 'Wren' },
+    ];
+    expect(order(cast, 'Marcus met Bliss.')).toEqual(['bliss', 'marcus', 'quill', 'wren']);
+  });
+
+  it('puts narrator first even when never named, and returns a new array', () => {
+    const cast = [
+      { id: 'bliss', name: 'Bliss' },
+      { id: 'narrator', name: 'Narrator' },
+      { id: 'marcus', name: 'Marcus' },
+    ];
+    const before = [...cast];
+    expect(order(cast, 'Marcus spoke.')).toEqual(['narrator', 'marcus', 'bliss']);
+    expect(cast).toEqual(before);
   });
 });

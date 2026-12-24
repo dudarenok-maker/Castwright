@@ -8,7 +8,7 @@ import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -154,6 +154,28 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
     if (unit) extend(unit, piece);
   }
   return units;
+}
+
+/** The roster for a units prompt: characters `text` names most come first (name
+    or alias words, as the name index reads them), `narrator` before all; ties
+    keep their order. A minor character listed above the lead could otherwise
+    take all of the lead's lines. */
+export function orderRosterByMentions<T extends RosterEntry>(
+  roster: readonly T[],
+  text: string,
+  conventions: LanguageConventions,
+): T[] {
+  const { stems } = buildNameIndex([...roster], conventions);
+  const mentions = new Map<string, number>();
+  for (const token of text.toLowerCase().split(/[^\p{L}]+/u)) {
+    if (!token) continue;
+    const stem = conventions.nameStemmer(token);
+    if (stem.length < conventions.minStemLength) continue;
+    const id = stems.get(stem);
+    if (id) mentions.set(id, (mentions.get(id) ?? 0) + 1);
+  }
+  const rank = (c: T) => (c.id === 'narrator' ? Infinity : (mentions.get(c.id) ?? 0));
+  return [...roster].sort((a, b) => rank(b) - rank(a));
 }
 
 /** The numbered units of a stage-2 call's body, in reading order: the dialogue

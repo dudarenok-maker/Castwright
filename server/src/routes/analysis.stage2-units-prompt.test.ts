@@ -95,3 +95,57 @@ describe('stage-2 inbox builders with unit lines', () => {
     );
   });
 });
+
+describe('stage-2 roster order in the units prompt (#2366)', () => {
+  const cast = {
+    characters: [
+      { id: 'narrator', name: 'Narrator', role: 'Narrator' },
+      { id: 'quill', name: 'Quill', role: 'Cook' },
+      { id: 'bliss', name: 'Bliss', role: 'Clerk' },
+      { id: 'marcus', name: 'Marcus', role: 'Pilot' },
+    ],
+  } as unknown as Stage1Output;
+  /* Marcus leads the chapter as a whole; Bliss leads the section. */
+  const section = '"Bliss?" said Bliss. Marcus waited.';
+  const whole = { ...chapter, body: `${section}\n\nMarcus ran. Marcus fell. Marcus rose.` };
+  const rosterOf = (prompt: string) => [...prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1]);
+  const chapterPrompt = (unitLines?: string) =>
+    buildStage2ChapterInbox('m-1', 'Synthetic Book', cast, whole, null, unitLines);
+  const chunkPrompt = (unitLines?: string) =>
+    buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      whole,
+      section,
+      null,
+      null,
+      null,
+      unitLines,
+    );
+
+  it('orders a chapter units prompt by the chapter text', () => {
+    expect(rosterOf(chapterPrompt('1: x'))).toEqual(['narrator', 'marcus', 'bliss', 'quill']);
+  });
+
+  it('orders a chunk units prompt by that chunk text, not the whole chapter', () => {
+    expect(rosterOf(chunkPrompt('1: x'))).toEqual(['narrator', 'bliss', 'marcus', 'quill']);
+  });
+
+  it('keeps the cast order in both full-text prompts', () => {
+    const inCastOrder = ['narrator', 'quill', 'bliss', 'marcus'];
+    expect(rosterOf(chapterPrompt())).toEqual(inCastOrder);
+    const marcusSection = buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      whole,
+      'Marcus ran. Marcus fell.',
+      null,
+      null,
+      null,
+    );
+    expect(rosterOf(marcusSection)).toEqual(inCastOrder);
+    expect(rosterOf(chunkPrompt())).toEqual(inCastOrder);
+  });
+});
