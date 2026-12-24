@@ -5,7 +5,7 @@
    order and rewrites it, so keep the report that goes with it.
 
      npx tsx server/scripts/stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...]
-     npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow] */
+     npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow|compact] */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -19,7 +19,7 @@ import {
 } from '../src/analyzer/stage2-units-aggregate.js';
 
 const USAGE =
-  'usage: stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...] | --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow]';
+  'usage: stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...] | --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow|compact]';
 
 function fail(): never {
   console.error(USAGE);
@@ -42,7 +42,7 @@ if (values.shadow?.length && !values['check-calls']) {
     ids.length === 0 ||
     ids.some((n) => !Number.isInteger(n) || n < 0) ||
     Number.isNaN(runStart.getTime()) ||
-    (values.mode !== 'full' && values.mode !== 'shadow')
+    (values.mode !== 'full' && values.mode !== 'shadow' && values.mode !== 'compact')
   ) {
     fail();
   }

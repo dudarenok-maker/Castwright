@@ -392,12 +392,14 @@ export type RunCallsReport = {
 /** Run proof (plan 298 decision N11): counts, per measured chapter, the inbox files
     newer than `runStart`. `full` passes when each chapter has at least one fresh stage-2
     file; `shadow` also needs, for every fresh stage-2 file, a fresh `stagec2` and a
-    fresh `stagef2` file with the same chunk suffix. */
+    fresh `stagef2` file with the same chunk suffix. `compact` passes when each chapter
+    has a fresh `stagec2` file (a stage-2 file is then only a fallback) and no fresh
+    `stagef2` file, which only shadow writes. */
 export function checkRunCalls(
   inboxDir: string,
   runStart: Date,
   chapterIds: number[],
-  mode: 'full' | 'shadow',
+  mode: 'full' | 'shadow' | 'compact',
 ): RunCallsReport {
   const since = runStart.getTime();
   const fresh = new Map<number, { stage2: Set<string>; stagec2: Set<string>; stagef2: Set<string> }>();
@@ -418,7 +420,9 @@ export function checkRunCalls(
   for (const id of chapterIds) {
     const b = fresh.get(id)!;
     perChapter[id] = { stage2: b.stage2.size, stagec2: b.stagec2.size, stagef2: b.stagef2.size };
-    if (b.stage2.size === 0) pass = false;
+    if (mode === 'compact') {
+      if (b.stagec2.size === 0 || b.stagef2.size > 0) pass = false;
+    } else if (b.stage2.size === 0) pass = false;
     if (mode === 'shadow') {
       for (const suffix of b.stage2) {
         if (!b.stagec2.has(suffix) || !b.stagef2.has(suffix)) pass = false;

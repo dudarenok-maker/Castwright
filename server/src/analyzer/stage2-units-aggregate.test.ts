@@ -561,6 +561,27 @@ describe('checkRunCalls', () => {
     expect(out.pass).toBe(true);
     expect(out.perChapter[5]).toEqual({ stage2: 1, stagec2: 1, stagef2: 1 });
   });
+
+  it('passes compact mode on a fresh stagec2 file, with or without a fallback stage2 file', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stagec2-ch3.md', true);
+    touch('m-stagec2-ch4-c1.md', true);
+    touch('m-stage2-ch4-c1.md', true);
+    expect(checkRunCalls(dir, runStart, [3, 4], 'compact').pass).toBe(true);
+  });
+
+  it('fails compact mode on a chapter with no fresh stagec2 file: it ran in full text', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stage2-ch3.md', true);
+    touch('m-stagec2-ch3.md', false);
+    expect(checkRunCalls(dir, runStart, [3], 'compact').pass).toBe(false);
+  });
+
+  it('fails compact mode on a fresh stagef2 file: the run was in shadow', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    for (const kind of ['2', 'c2', 'f2']) touch(`m-stage${kind}-ch3.md`, true);
+    expect(checkRunCalls(dir, runStart, [3], 'compact').pass).toBe(false);
+  });
 });
 
 describe('bar 5: lost speakers', () => {

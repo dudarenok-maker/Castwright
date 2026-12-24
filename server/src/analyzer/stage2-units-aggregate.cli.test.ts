@@ -106,6 +106,15 @@ describe('stage2-units-aggregate CLI', () => {
   });
 });
 
+describe('stage2-units-aggregate CLI: --check-calls', () => {
+  it('accepts --mode compact', () => {
+    const inbox = runDir([]);
+    writeFileSync(join(inbox, 'm-stagec2-ch3.md'), 'x');
+    const out = cli('--check-calls', inbox, '--chapters', '3', '--run-start', '2020-01-01', '--mode', 'compact');
+    expect(line(out, 'run proof')).toBe('run proof: pass');
+  });
+});
+
 describe('stage2-units-aggregate CLI: the lost-speaker key', () => {
   const lostCase = { id: 'wren', units: [1, 2, 3], given: { oduvan: 3 }, givenUnits: { oduvan: [1, 2, 3] } };
 
