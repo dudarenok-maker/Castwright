@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="262" data-publish-id="626c4244175a"></div>
+  <div hidden data-published-as="263" data-publish-id="1abc3581985f"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -962,7 +962,7 @@
         <li><code>shadow</code> on chapters of two English books (copies) and on <em>The Coalfall Commission</em>, until the minimum sample is reached (100 units-attempted calls and 200,000 compared characters), without stopping early because of rejects (stop early only when bar 3 or bar 5 has failed). Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, <code>unlocatedChars</code> and excluded records, <code>serverStampedEmotions</code>, SH-RUN flags by class (<code>shift</code> / <code>speech-only</code>) with run position, the <code>controlShRun</code> rate, <code>evRun</code>, echo counts, splits used, mixed units, unknown speakers, lost-speaker cases, the token ratio (reasoning off), and wall clock.</li>
         <li><code>compact</code> on the same chapters. Record wall clock per chapter, the count of <code>fallback</code> lines, and the narrator share against a run with the knob at <code>full</code>. Run the walkthrough&#39;s steps 2 to 4.</li>
         <li>Endpoint leg: <code>shadow</code> then <code>compact</code> on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.</li>
-        <li>Read at least 50 speech units that differ between units and fullA, picked by script, the two answers in random order (reported to the owner, not a bar).</li>
+        <li>Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).</li>
         <li>Gate legs (passed in run 1; rerun only if the gate code changes), each after clearing the handoff directory: with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written.</li>
         <li>Pass (the go bars, as defined in the plan&#39;s "Rollout"; the script&#39;s verdict is not <code>insufficient</code>): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero <code>shift</code> runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a <code>[tag]</code>; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.</li>
         </ul>

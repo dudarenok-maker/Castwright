@@ -129,7 +129,7 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 2. **Reject screen:** a `compact` run over 100 units calls. At about 30 s a call that is 50 minutes, and roughly as long again for cast detection and escalation, plus fallbacks. More than 5 rejects in the first 100 stops the row there. Tabulate the `aligned=` figure the server logs per chapter: below 80% the structure engine corrects nothing.
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
-5. **Read the speech units that differ** between units and fullA after the run: at least 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
+5. **Read the speech units that differ** between units and fullA after the run: up to 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
 6. Gemini (E125) only after every local bar holds. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
 7. Superseded on 2026-12-24: the default is `compact` on every engine already (see "Decision 2026-12-24: on by default").
 
