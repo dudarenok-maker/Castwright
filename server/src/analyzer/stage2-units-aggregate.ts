@@ -31,6 +31,7 @@ const U_RULE_REASONS: ReadonlySet<string> = new Set([
   'length-mismatch',
   'unit-numbers',
   'empty-speaker',
+  'unknown-speaker',
   'split-not-found',
   'split-ambiguous',
   'shifted',
@@ -47,6 +48,9 @@ export type ShadowAggregate = {
   callsAttempted: number;
   rejectRate: number;
   rejectsByReason: Record<string, number>;
+  /** Units naming a speaker outside the roster, over every record that counted them. */
+  unknownSpeakers: number;
+  unknownSpeakerCalls: Array<{ key: string; count: number }>;
   unitsDisagreement: number;
   controlDisagreement: number;
   comparedChars: number;
@@ -160,6 +164,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
   let rejects = 0;
   const rejectsByReason: Record<string, number> = {};
   const excludedFromBar2: string[] = [];
+  const unknownSpeakerCalls: ShadowAggregate['unknownSpeakerCalls'] = [];
   const shiftAccepted: ShadowAggregate['shiftAccepted'] = [];
   const excludedFromTokens: string[] = [];
   const callsWithoutUsage: string[] = [];
@@ -194,6 +199,8 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
       rejects += 1;
       rejectsByReason[rec.verdict] = (rejectsByReason[rec.verdict] ?? 0) + 1;
     }
+
+    if (rec.unknownSpeakers) unknownSpeakerCalls.push({ key, count: rec.unknownSpeakers });
 
     /* Bar 3: every `shift` run of an accepted reply, not only the longest. `speech-only`
        runs are counted and reported, never gated. */
@@ -288,6 +295,8 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     callsAttempted,
     rejectRate,
     rejectsByReason,
+    unknownSpeakers: unknownSpeakerCalls.reduce((n, call) => n + call.count, 0),
+    unknownSpeakerCalls,
     unitsDisagreement,
     controlDisagreement,
     comparedChars: pool.compared,
@@ -378,8 +387,10 @@ export function formatAggregateReport(
     `control SH-RUN rate: ${pct(a.controlShRunRate)}`,
     `bar 4 token ratio: ${a.tokenRatio === null ? 'null' : pct(a.tokenRatio)} (max ${pct(MAX_TOKEN_RATIO)})`,
     `mixed units: ${a.mixedUnits}, splits: ${a.splits}`,
+    `unknown speakers: ${a.unknownSpeakers}`,
   ];
   const lists: Array<[string, string[]]> = [
+    ['unknown speakers by call', a.unknownSpeakerCalls.map((c) => `${c.key} (${c.count})`)],
     ['excluded from bar 2', a.excludedFromBar2],
     ['excluded from tokens', a.excludedFromTokens],
     ['calls without usage', a.callsWithoutUsage],

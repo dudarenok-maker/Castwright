@@ -441,8 +441,10 @@ const replyFor = (
   units: Stage2Unit[],
   who: (i: number) => string = () => 'narrator',
 ): Entry[] => units.map((unit, i): Entry => [i + 1, echoOf(body, unit), who(i)]);
+/* `a` and `b` are the made-up speakers of the split cases. */
+const ROSTER_IDS: ReadonlySet<string> = new Set(['narrator', ...roster.map((c) => c.id), 'a', 'b']);
 const rebuild = (body: string, units: Stage2Unit[], u: Entry[]) =>
-  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }));
+  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }), ROSTER_IDS);
 const accepted = (result: ReturnType<typeof rebuild>) => {
   if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
   return result;
@@ -730,6 +732,54 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
   it('counts a swapped entry as one stray', () => {
     const u: Entry[] = [[1, 'narrator', 'Word0'], ...reply.slice(1)];
     expect(accepted(rebuild(body, units, u)).echo).toEqual({ own: 9, neighbour: 0, stray: 1 });
+  });
+});
+
+describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
+  const { units, reply } = coalfall;
+  const limit = echoStrayLimit(units.length);
+  /* `reply` with `count` speakers outside the roster, from unit 1 on. */
+  const strangers = (count: number): Entry[] =>
+    reply.map((entry, i): Entry => (i < count ? [entry[0], entry[1], `stranger-${i + 1}`] : entry));
+
+  it('accepts one id outside the roster, keeps it and counts it', () => {
+    const result = accepted(rebuild(coalfallBody, units, strangers(1)));
+    expect(result.unknownSpeakers).toBe(1);
+    expect(result.sentences[0].characterId).toBe('stranger-1');
+  });
+
+  it('accepts as many unknown units as the limit', () => {
+    expect(accepted(rebuild(coalfallBody, units, strangers(limit))).unknownSpeakers).toBe(limit);
+  });
+
+  it('rejects one more than the limit, counting split.who, as unknown-speaker', () => {
+    const u = strangers(limit);
+    const [n, w, who] = u[limit];
+    u[limit] = [n, w, who, { split: { start: 'unused', who: 'stranger-split' } }];
+    expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
+      reason: 'unknown-speaker',
+      detail: `unit ${units[0].id} "stranger-1"`,
+      unknownSpeakers: limit + 1,
+    });
+  });
+
+  const short = synthetic(10);
+  const first = (entry: Entry): Entry[] => [entry, ...short.reply.slice(1)];
+
+  it('counts a unit once when both who and split.who are unknown', () => {
+    const u = first([1, 'Word0', 'x', { split: { start: 'said', who: 'y' } }]);
+    expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
+  });
+
+  it.each(['Narrator', 'narrator ', 'Wren'])('compares ids exactly: %j is unknown', (who) => {
+    const u = first([1, 'Word0', who]);
+    expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
+  });
+
+  it('leaves a blank speaker as empty-speaker', () => {
+    const u = strangers(limit + 1);
+    u[limit + 1] = [u[limit + 1][0], u[limit + 1][1], ' '];
+    expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
   });
 });
 

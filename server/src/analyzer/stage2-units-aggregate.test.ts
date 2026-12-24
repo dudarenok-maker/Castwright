@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShadowRecord } from './stage2-units.js';
-import { aggregateShadowRecords, checkRunCalls, readShadowRecords } from './stage2-units-aggregate.js';
+import {
+  aggregateShadowRecords,
+  checkRunCalls,
+  formatAggregateReport,
+  readShadowRecords,
+} from './stage2-units-aggregate.js';
 
 /* Hand-built records: counts and tokens only, no book text. */
 type Compared = NonNullable<ShadowRecord['unitsVsFullA']>;
@@ -105,6 +110,36 @@ describe('bar 1: reject rate', () => {
     const out = aggregateShadowRecords(records);
     expect(out.rejectRate).toBe(0.02);
     expect(out.rejectsByReason).toEqual({ 'unit-numbers': 1, 'length-mismatch': 1 });
+  });
+
+  it('counts an unknown-speaker reject', () => {
+    const out = aggregateShadowRecords([rejected('unknown-speaker'), ...many(99)]);
+    expect(out.rejectRate).toBe(0.01);
+    expect(out.rejectsByReason).toEqual({ 'unknown-speaker': 1 });
+  });
+
+  it('totals unknownSpeakers and prints each call that has any', () => {
+    const records = [
+      rec({ unknownSpeakers: 2 }),
+      rec({ unknownSpeakers: 0 }),
+      rec(),
+      { ...rejected('unknown-speaker'), unknownSpeakers: 5 },
+    ];
+    const out = aggregateShadowRecords(records, ['one', 'zero', 'old', 'over']);
+    expect(out.unknownSpeakers).toBe(7);
+    expect(out.unknownSpeakerCalls).toEqual([
+      { key: 'one', count: 2 },
+      { key: 'over', count: 5 },
+    ]);
+    const report = formatAggregateReport(out).split('\n');
+    expect(report).toContain('unknown speakers: 7');
+    expect(report).toContain('unknown speakers by call: one (2), over (5)');
+  });
+
+  it('prints a zero total and no list when no call has an unknown speaker', () => {
+    const report = formatAggregateReport(aggregateShadowRecords([rec()]));
+    expect(report).toContain('unknown speakers: 0');
+    expect(report).not.toContain('unknown speakers by call');
   });
 
   it('fails above 5% only because the thrown classes count', () => {
@@ -377,6 +412,19 @@ const timed = (n: number): ShadowRecord => {
   r.calls.fullB.startedAt = at(2);
   return r;
 };
+
+describe('a record saved before unknownSpeakers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shadow-old-'));
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+  it('still parses, and one with the field keeps it', () => {
+    writeFileSync(join(dir, 'a.shadow.json'), JSON.stringify(rec()));
+    writeFileSync(join(dir, 'b.shadow.json'), JSON.stringify(rec({ unknownSpeakers: 3 })));
+    const out = readShadowRecords(dir);
+    expect(out.invalid).toEqual([]);
+    expect(out.records.map((r) => r.unknownSpeakers)).toEqual([undefined, 3]);
+  });
+});
 
 describe('readShadowRecords pooling', () => {
   const dirs: string[] = [];

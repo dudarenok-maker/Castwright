@@ -210,7 +210,7 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
         sentences: paragraphSentences(BODY).map((s) => ({ ...s, characterId: 'someone-else' })),
       }),
       units: async (_m, _c, _p, call) => ({
-        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'someone-else'] as [number, string, string]),
+        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'wren'] as [number, string, string]),
       }),
     });
     const result = await run(double.analyzer);
@@ -233,8 +233,36 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     expect(record.echo).toBeNull();
   });
 
+  it('records how many units named an id outside the roster, accepted or not', async () => {
+    let strangers = 1;
+    const double = shadowDouble({
+      units: async (_m, _c, _p, call) => ({
+        u: goodReply(call.inputBody!).u.map(
+          ([n, w], i) => [n, w, i < strangers ? 'stranger' : 'narrator'] as [number, string, string],
+        ),
+      }),
+    });
+    await run(double.analyzer);
+    expect(await readRecord()).toMatchObject({ verdict: 'accepted', unknownSpeakers: 1 });
+
+    await clearRecords();
+    strangers = UNITS.length;
+    await run(double.analyzer);
+    expect(await readRecord()).toMatchObject({
+      verdict: 'unknown-speaker',
+      unknownSpeakers: UNITS.length,
+    });
+  });
+
   it('compares a reply sent out of order by its numbers, not its array order', async () => {
     const speaker = (i: number) => ['a', 'b', 'c'][i % 3];
+    /* The three made-up speakers go on the roster, so U2 accepts them. */
+    const extras = ['Anzo', 'Borrin', 'Cadwy'].map((name, i) => ({
+      ...STAGE1.characters[0],
+      id: speaker(i),
+      name,
+      aliases: [],
+    }));
     const double = shadowDouble({
       units: async (_m, _c, _p, call) => {
         const u = goodReply(call.inputBody!).u.map(
@@ -252,7 +280,9 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
         })),
       }),
     });
-    await run(double.analyzer);
+    await run(double.analyzer, CHAPTER, {
+      stage1: { ...STAGE1, characters: [...STAGE1.characters, ...extras] },
+    });
     const record = await readRecord();
 
     expect(record.verdict).toBe('accepted');
@@ -448,6 +478,13 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       'a reply missing its last entry',
       'unit-numbers',
       (async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) })) as UnitsFn,
+    ],
+    [
+      'a reply naming several ids outside the roster',
+      'unknown-speaker',
+      (async (_m, _c, _p, call) => ({
+        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'stranger']),
+      })) as UnitsFn,
     ],
     [
       'AnalyzerInvalidOutputError',

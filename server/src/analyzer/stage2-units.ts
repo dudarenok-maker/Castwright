@@ -354,6 +354,7 @@ export function mapFullSpeakersOntoUnits(
 export type UnitsRejectReason =
   | 'unit-numbers'
   | 'empty-speaker'
+  | 'unknown-speaker'
   | 'split-not-found'
   | 'split-ambiguous'
   | 'shifted'
@@ -369,14 +370,16 @@ export type UnitsRehydrateResult =
       serverStampedEmotions: number;
       evRun: ShiftRun;
       echo: EchoCounts;
+      unknownSpeakers: number;
     }
   | {
       ok: false;
       reason: UnitsRejectReason;
       detail: string;
-      /* Both null only when the unit numbers are wrong (U1). */
+      /* All null only when the unit numbers are wrong (U1). */
       evRun: ShiftRun | null;
       echo: EchoCounts | null;
+      unknownSpeakers: number | null;
     };
 
 /* The model writes `c` only below the UI's low-confidence line. */
@@ -463,17 +466,26 @@ export function orderUnitEntries(
 }
 
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; the entry numbered k answers `units[k - 1]`. The reply is accepted
-    whole or rejected whole (rules U1 to U5). */
+    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
+    of the call's prompt, `narrator` included. The reply is accepted whole or
+    rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
+  rosterIds: ReadonlySet<string>,
 ): UnitsRehydrateResult {
   const ordered = orderUnitEntries(units.length, reply);
   if (!ordered.ok) {
-    return { ok: false, reason: 'unit-numbers', detail: ordered.detail, evRun: null, echo: null };
+    return {
+      ok: false,
+      reason: 'unit-numbers',
+      detail: ordered.detail,
+      evRun: null,
+      echo: null,
+      unknownSpeakers: null,
+    };
   }
   const { entries } = ordered;
 
@@ -489,18 +501,28 @@ export function rehydrateUnitsStage2(
     entries.map(([, , who]) => who),
     EV_RUN_LENGTH,
   );
+  /* U2: per unit with a speaker outside the roster, the unit and the first such id. */
+  const unknown = entries.flatMap(([, , who, extras], i) => {
+    const id = [who, extras?.split?.who].find((s) => s !== undefined && !rosterIds.has(s));
+    return id === undefined ? [] : [{ unit: units[i].id, id }];
+  });
+  const unknownSpeakers = unknown.length;
   const reject = (reason: UnitsRejectReason, detail: string): UnitsRehydrateResult => ({
     ok: false,
     reason,
     detail,
     evRun,
     echo,
+    unknownSpeakers,
   });
 
   const blank = entries.findIndex(
     ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
+  if (unknownSpeakers > echoStrayLimit(units.length)) {
+    return reject('unknown-speaker', `unit ${unknown[0].unit} ${JSON.stringify(unknown[0].id)}`);
+  }
 
   const cuts: Array<number | undefined> = [];
   for (const [i, [, , , extras]] of entries.entries()) {
@@ -559,6 +581,7 @@ export function rehydrateUnitsStage2(
     serverStampedEmotions,
     evRun,
     echo,
+    unknownSpeakers,
   };
 }
 
@@ -681,6 +704,9 @@ export const shadowRecordSchema = z.object({
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */
   runnerRetry: z.boolean(),
+  /* Units naming a speaker outside the roster (U2). Absent when U1 failed, when the
+     units call threw, and in records written before the count. */
+  unknownSpeakers: z.number().int().nonnegative().optional(),
   unitsVsFullA: speakerMapComparisonSchema.nullable(),
   fullBVsFullA: speakerMapComparisonSchema.nullable(),
   evRun: shiftRunSchema.nullable(),

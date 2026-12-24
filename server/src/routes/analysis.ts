@@ -3716,6 +3716,7 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
+  rosterIds: ReadonlySet<string>;
   unitLines: string;
   analyzer: Analyzer;
   unitsPrompt: string;
@@ -3765,7 +3766,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3827,6 +3828,7 @@ async function runShadowCall(c: {
         fullA: fullAOutcome,
         fullB: fullBOutcome,
         runnerRetry: usage.units.length >= 2,
+        unknownSpeakers: rebuilt?.unknownSpeakers ?? undefined,
         unitsVsFullA: compared.unitsVsFullA,
         fullBVsFullA: compared.fullBVsFullA,
         evRun: rebuilt?.evRun ?? null,
@@ -4034,6 +4036,8 @@ export async function attributeChapterStage2(opts: {
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
     if (units.length === 0) return fullText();
+    /* The ids of the roster this call's prompt lists (U2). */
+    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
 
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
@@ -4043,6 +4047,7 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
+        rosterIds,
         unitLines: shadowLines,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
@@ -4074,7 +4079,7 @@ export async function attributeChapterStage2(opts: {
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({

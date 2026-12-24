@@ -183,7 +183,9 @@ const replyOf = (text: string, us: Stage2Unit[], who: (i: number) => string): St
   });
 
 const accept = (text: string, us: Stage2Unit[], reply: Stage2UnitsOutput) => {
-  const result = rehydrateUnitsStage2(text, 1, us, reply);
+  /* Every id the reply names is on the roster: U2 is not under test here. */
+  const rosterIds = new Set(reply.u.map(([, , who]) => who));
+  const result = rehydrateUnitsStage2(text, 1, us, reply, rosterIds);
   if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
   return result;
 };
