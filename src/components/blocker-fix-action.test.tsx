@@ -406,6 +406,10 @@ describe('BlockerFixAction — a missed poll', () => {
       'a 502 with an HTML body',
       () => Promise.resolve(new Response('<html>Bad Gateway</html>', { status: 502 })),
     ],
+    [
+      'a 500 with a JSON body',
+      () => Promise.resolve(jsonResponse({ error: 'boom' }, { status: 500 })),
+    ],
     ['an aborted request', () => Promise.reject(new DOMException('aborted', 'AbortError'))],
   ])('keeps polling after %s, says so, and finishes', async (_label, failure) => {
     const { onDone, polls } = await start(failure);
@@ -418,6 +422,21 @@ describe('BlockerFixAction — a missed poll', () => {
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(polls).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const { onDone, polls } = await start(() =>
+      Promise.resolve(jsonResponse({ error: 'no' }, { status })),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer authorized.*paired again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /set up the voice engine runtime/i }),
+    ).toBeEnabled();
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it('gives each poll a timeout signal', async () => {

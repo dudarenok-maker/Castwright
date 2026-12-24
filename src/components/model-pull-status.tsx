@@ -17,7 +17,7 @@
  * `fetch` mocked. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
+import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 
 export interface PullJob {
   id: string;
@@ -126,6 +126,12 @@ export function ModelPullStatus({
           setMissed(0);
           setPullJob(null);
           void refresh();
+          return;
+        }
+        const refused = pollRefusal(res.status);
+        if (refused) {
+          setMissed(0);
+          setPullJob({ ...pullJob, status: 'error', error: refused });
           return;
         }
         if (!res.ok) throw new Error(`pull poll failed: HTTP ${res.status}`);

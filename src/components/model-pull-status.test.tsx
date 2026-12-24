@@ -318,6 +318,19 @@ describe('ModelPullStatus — a poll that fails', () => {
     expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
   });
 
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status })));
+    await pull();
+    await tick();
+    await tick();
+    await tick();
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer authorized.*paired again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(progress()).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-pull-llama3.1:8b')).toBeEnabled();
+  });
+
   it('drops a job the server no longer knows', async () => {
     const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status: 404 })));
     await pull();

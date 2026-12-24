@@ -233,6 +233,22 @@ describe('VenvBootstrap — a poll that fails', () => {
     expect(fetchMock.mock.calls[1]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const onBootstrapped = vi.fn();
+    const polls = stubPolls(http(status));
+    render(<VenvBootstrap status={absent} onBootstrapped={onBootstrapped} />);
+    await setUp();
+    await tick();
+    await tick();
+    await tick();
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('venv-bootstrap-error')).toHaveTextContent(
+      /no longer authorized.*paired again/i,
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(onBootstrapped).not.toHaveBeenCalled();
+  });
+
   it('drops a job the server no longer knows, and only a newer one comes back', async () => {
     const onBootstrapped = vi.fn();
     const polls = stubPolls(http(404));

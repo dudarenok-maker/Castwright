@@ -25,7 +25,7 @@ import type { ModelsStatus, RuntimeProcessState } from '../lib/api';
 import type { components as ApiComponents } from '../lib/api-types';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
 import { RUNTIME_NAME, installedOptionalEngines, runtimeSizeSentence } from './venv-runtime';
-import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
+import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 
 /* fe-57 (#1883): was hand-written, and was WRONG — it declared
    `status: 'installing'`, which this endpoint never emits. The venv
@@ -99,6 +99,12 @@ export function VenvBootstrap({
           setMissed(0);
           setJob((prev) => (prev && jobKey(prev) === jobKey(job) ? null : prev));
           onBootstrapped?.();
+          return;
+        }
+        const refused = pollRefusal(res.status);
+        if (refused) {
+          setMissed(0);
+          setJob({ ...job, status: 'error', error: refused });
           return;
         }
         if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);

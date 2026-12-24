@@ -4,7 +4,7 @@
    button wiring per action kind. */
 import { useEffect, useRef, useState } from 'react';
 import { api, type BlockerAction, type BlockerDiagnosis, type ModelsStatus } from '../lib/api';
-import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
+import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
 import { installedOptionalEngines } from './venv-runtime';
 
@@ -98,6 +98,14 @@ export function BlockerFixAction({
         const res = await fetch(`${endpoint}/${id}`, {
           signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
         });
+        const refused = pollRefusal(res.status);
+        if (refused) {
+          if (!mountedRef.current) return;
+          setLost(false);
+          setBusy(false);
+          setError(refused);
+          return;
+        }
         if (res.status !== 404) {
           if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
           body = (await res.json()) as Job;

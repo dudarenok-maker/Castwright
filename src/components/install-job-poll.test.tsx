@@ -159,6 +159,22 @@ describe.each(cards)('$name install card — polling (#433)', (card) => {
     if (card.detects) expect(detects.mock.calls.length).toBe(detectsBefore + 1);
   });
 
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const onInstalled = vi.fn();
+    const { polls, detects } = stub(() => Promise.resolve(json({ error: 'no' }, status)));
+    await install(onInstalled);
+    const detectsBefore = detects.mock.calls.length;
+    await tick();
+    await tick();
+    await tick();
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer authorized.*paired again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(onInstalled).not.toHaveBeenCalled();
+    expect(detects.mock.calls.length).toBe(detectsBefore);
+  });
+
   it('gives each poll a timeout signal', async () => {
     const { polls } = stub(ok(running));
     await install(vi.fn());
