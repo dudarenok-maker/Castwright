@@ -30,7 +30,7 @@ export function createStage2ShapeLatch(): Stage2ShapeLatch {
 
 const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 /* A line whose last mark ends a sentence or a quotation. */
-const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
+const ENDED_RE = /[.!?…"”'’»)\]。！？」』）】》“«][*_]*$/u;
 /* A line whose first letter, behind any marks, is lowercase. */
 const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
 
