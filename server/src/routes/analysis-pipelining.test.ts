@@ -57,6 +57,9 @@ beforeEach(() => {
      coverage check and is re-analysed, tripling the analyzer call counts. The
      guard itself is covered by stage2-coverage.test.ts. */
   process.env.STAGE2_COVERAGE_RETRIES = '0';
+  /* Full text: the doubles have no units method, and the units gate's one-time
+     prompt read would skew the near-instant dispatch order asserted here. */
+  process.env.STAGE2_OUTPUT_SHAPE = 'full';
 });
 
 afterEach(() => {

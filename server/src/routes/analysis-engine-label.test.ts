@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { engineLabel, engineFallbackMsPerChar, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { FallbackAnalyzer, RunFallbackSwitch, fallbackSwitchKey, type Analyzer, type AnalyzerSelection } from '../analyzer/index.js';
 import { AnalyzerInvalidOutputError, AnalyzerReasoningOverflowError, AnalyzerTruncatedError, AnalyzerUnreachableError } from '../analyzer/errors.js';
@@ -7,7 +7,15 @@ import { getManuscript, putManuscript, removeManuscript } from '../store/manuscr
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 
-afterEach(() => _resetUserSettingsCache());
+/* The doubles here have no units method, so stage 2 runs full text. */
+beforeEach(() => {
+  vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  _resetUserSettingsCache();
+});
 
 describe('engineLabel (#3084 PR 3d)', () => {
   it('labels an endpoint by its saved name and model', () => {

@@ -104,6 +104,11 @@ afterEach(() => {
 });
 
 describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
+  /* `full` is not the default, so say so. */
+  beforeEach(() => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+  });
+
   /* The snapshots were taken from the code before the units seam existed. */
   it.each([
     ['the whole chapter', undefined, FULL],
@@ -684,4 +689,29 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       expect(result.structureReport !== undefined).toBe(first);
     },
   );
+});
+
+describe('attributeChapterStage2 — output shape with the knob unset (default)', () => {
+  /* No env var here; test-setup.ts points user settings at an empty temp file. */
+  beforeEach(() => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('uses the units call for an English chapter', async () => {
+    expect(process.env.STAGE2_OUTPUT_SHAPE).toBeUndefined();
+    const double = unitsDouble();
+    await run(double.analyzer);
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+    expect(double.full).not.toHaveBeenCalled();
+  });
+
+  it('uses full text for a non-English chapter', async () => {
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER, { stageCall: { language: 'ru' } as StageCall });
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(1);
+  });
 });

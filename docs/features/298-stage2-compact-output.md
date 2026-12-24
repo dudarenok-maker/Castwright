@@ -6,7 +6,7 @@ owner: null
 
 # Compact stage-2 output: server-numbered units (#2366)
 
-> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), default `full`. **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the proposed fix (tasks 14 to 18).** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
+> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), with the default then `full`. **The default is `compact` since 2026-12-24; see "Decision 2026-12-24: on by default".** **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the proposed fix (tasks 14 to 18).** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
 > Key files: `server/src/routes/analysis.ts` (`attributeChapterStage2`, the two stage-2 prompt builders), `server/src/analyzer/stage2-units.ts` (new), `server/src/analyzer/stage2-compact.ts`, `server/src/analyzer/stage2-chunk.ts`, `server/src/analyzer/dialogue-structure/parser.ts`, `server/src/analyzer/dialogue-structure/types.ts`, `server/src/handoff/schemas.ts`, `server/src/handoff/protocol.ts`, `server/src/analyzer/runner/transport-analyzer.ts`, `server/src/analyzer/runner/stage-runner.ts`, `skills/audiobook-sentence-attribution.md`
 > URL surface: none (analysis pipeline; one new row on the Advanced settings page, group "Analyzer chunking & truncation guards")
 > OpenAPI ops: none. `Sentence` in `openapi.yaml` is unchanged.
@@ -16,13 +16,23 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second, opt-in output shape for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on. The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order, with no id: `[w, who]` (`w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on. The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order, with no id: `[w, who]` (`w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
-The default stays `full`. A later, separate PR changes it to `compact` (English only, through `UNIT_LANGUAGES`) once the on-box rows pass. That PR is not part of this plan's task list.
+The default is `compact` (English only, through `UNIT_LANGUAGES`); `full` is the opt-out.
+
+## Decision 2026-12-24: on by default
+
+The owner decided on 2026-12-24 to change the default from `full` to `compact` now, ahead of the on-box re-run, instead of in a later PR once the rows pass. It applies to every engine, Gemini included: the knob is global. The gate and the fallback are unchanged, and the eval harness still passes `outputShapeOverride: 'full'`.
+
+What is known at this point:
+
+- The previous shape, without the unit number, failed its first on-box run.
+- The numbered shape has only been measured by an offline replay harness on the local model. It has never been sent to Gemini.
+- B112 (local) and E125 (Gemini) are still owed. They now check a live default instead of gating a flip.
 
 ## Revision 2026-12-24: the reply carries the unit number
 
-> Status: approved by the owner on 2026-12-24 and built in tasks 14 to 18; default still `full`. It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
+> Status: approved by the owner on 2026-12-24 and built in tasks 14 to 18, with the default then `full` (changed the same day, see "Decision 2026-12-24: on by default"). It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
 
 ### Why
 
@@ -108,7 +118,7 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 ### New limits
 
 - **Silent: a right number with a neighbour's speaker**, where the echo still matches. The number proves every line was answered, not that the answer belongs to it. Two lines swapped with each other is the likeliest form; SH-RUN and bar 5 are too coarse to see that.
-- **Silent: one character swapped for another** through a whole call. R3 removed the one case seen on this sample, and nothing checks for it at run time; bar 5 measures it before the default changes. Two run-time checks were tried on the saved replies: one missed the swap, the other also flagged five good calls.
+- **Silent: one character swapped for another** through a whole call. R3 removed the one case seen on this sample, and nothing checks for it at run time; bar 5 measures it on the box, which has not been done for the numbered shape although it is already the default. Two run-time checks were tried on the saved replies: one missed the swap, the other also flagged five good calls.
 - **Silent: R2 hides a little more.** If a line starts `It's` and its neighbour starts `It`, an echo of `it` now reads as `own`. This happened in 5 of the 136 echoes R2 accepted in the first three passes. EV-RUN still applies.
 - **The roster order is a bias, not a neutral list.** A minor character named often in a call moves up. A name two entries share counts for neither, so both sink.
 - **Bar 5 is coarse.** It cannot see a part of one or two lines, a loss of up to half of a character's lines, narrator lines given to a character, or two lines swapped with each other. Bar 2 bounds those only as a share of the text.
@@ -119,9 +129,9 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 2. **Reject screen:** a `compact` run over 100 units calls. At about 30 s a call that is 50 minutes, and roughly as long again for cast detection and escalation, plus fallbacks. More than 5 rejects in the first 100 stops the row there. Tabulate the `aligned=` figure the server logs per chapter: below 80% the structure engine corrects nothing.
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
-5. **Read the speech units that differ** between units and fullA after the run: at least 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner with the flip.
-6. Gemini (E125) only after every local bar holds. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again; the local default does not wait for it.
-7. The default flip stays a separate PR, and covers only the engines whose row passed.
+5. **Read the speech units that differ** between units and fullA after the run: at least 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
+6. Gemini (E125) only after every local bar holds. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
+7. Superseded on 2026-12-24: the default is `compact` on every engine already (see "Decision 2026-12-24: on by default").
 
 ## History
 
@@ -152,7 +162,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 2. **The units path voices every word of the chapter body.** Units tile the body, so nothing the model would have dropped is lost on an accepted reply.
 3. **A forked attribution prompt: units are skipped for the run.** While `prompt.sentenceAttribution` is forked, the run uses the full-text shape and logs one line.
-4. **Default: stays `full` until the on-box rows pass.** A separate PR then flips it.
+4. **Default: `compact`** (owner, 2026-12-24, ahead of the on-box re-run). The 2026-12-04 decision was to stay `full` until the on-box rows passed, with a separate flip PR.
 5. **`confidence` is sent only when below 0.75.** Absent means 0.9.
 6. **Parser tags are dropped from stored text and mapped to `emotion`** by `server/src/handoff/emotion-from-tags.ts` (`extractInlineEmotion`, `:44`): `[shouting]`→`angry`, `[whispers]`→`whisper`, `[excited]`→`excited`; the other tags are removed and set nothing.
 
@@ -393,7 +403,7 @@ Inside `callForBody`, when the gate passes and the knob is `compact`:
 
 **Eval harness.** `attributeChapterStage2` gains `outputShapeOverride?: 'full'`, which skips the gate entirely. The attribution-eval harness passes it (`server/src/analyzer/attribution-eval/run-eval.ts:217`), so an eval run is full text whatever the knob says.
 
-The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default `full`, env `STAGE2_OUTPUT_SHAPE`, group `analyzer-chunking` (after `analyzer.stage2.coverageRetries`, `server/src/config/registry.ts:212-221`), `apply: 'live'`, `risk: 'medium'`, read through `configValue` once per call. Owed with it: `npm run config:sync` (`server/.env.example`); its row in `docs/wiki/Advanced-Settings.md` section 2 (`:130`) with the intro count going from 115 to 116 (`:14`; `scripts/tests/knob-docs-sync.test.mjs` fails otherwise); no frontend change (the settings page renders any registry enum).
+The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default `compact`, env `STAGE2_OUTPUT_SHAPE`, group `analyzer-chunking` (after `analyzer.stage2.coverageRetries`, `server/src/config/registry.ts:212-221`), `apply: 'live'`, `risk: 'medium'`, read through `configValue` once per call. Owed with it: `npm run config:sync` (`server/.env.example`); its row in `docs/wiki/Advanced-Settings.md` section 2 (`:130`) with the intro count going from 115 to 116 (`:14`; `scripts/tests/knob-docs-sync.test.mjs` fails otherwise); no frontend change (the settings page renders any registry enum).
 
 **Cost of a bad call.** A units reply that fails schema validation is retried once by the runner before `AnalyzerInvalidOutputError`: two units generations plus the full-text call. A reply that parses but fails U1 to U5 costs one units generation plus the full-text call. The coverage guard wraps the whole seam (`runStage2WithCoverageGuard`, `stage2-chunk.ts:427`, `:531`), so when the fallback's full-text result fails coverage, each coverage retry runs the units attempt again before its own fallback: worst case per span is `(1 + coverageRetries) × (two units generations + one full-text call)`.
 
@@ -455,7 +465,7 @@ There is no "words newly spoken" field and no lenient rebuild: a rejected units 
 
 ## Rollout
 
-1. **PR B** (tasks 3 to 13): the units path, the language gate, the knob, shadow mode with its same-run control, the abbreviation and initial fix, the duplicated-block refrain fix, Ollama usage, the aggregation script. Default `full`. Behaviour for every existing install is byte-identical, except the refrain fix (task 9), which changes a verdict only on a body that itself repeats 4 or more consecutive sentences, a false positive today.
+1. **PR B** (tasks 3 to 13): the units path, the language gate, the knob, shadow mode with its same-run control, the abbreviation and initial fix, the duplicated-block refrain fix, Ollama usage, the aggregation script. Merged with default `full`, so behaviour for every existing install was byte-identical, except the refrain fix (task 9), which changes a verdict only on a body that itself repeats 4 or more consecutive sentences, a false positive today.
 2. **On-box, English only.** Order: the schema probe, `shadow` on two English books, then `compact`. Every measured run is made on a **copy** of the book (import it again, or copy its workspace folder), never the operator's working copy. All of this goes into the run sheet (task 13):
    - **Reasoning off.** For both rows, the analyzer's reasoning setting is `off` (the `reasoning` value `StageRunner` reads, `stage-runner.ts:284`); every usage report's `reasoningLevel` confirms it. A with-reasoning run may be reported beside it, never gated.
    - **Schema probe first, one call per engine** (Ollama local; the OpenAI-compatible endpoint with structured output on and off; Gemini `json` and `schema`): one chapter in `shadow`, then read its `stagec2` inbox, outbox and shadow record. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with exactly N entries each carrying an echo, and the reply was minified (one line). An engine that fails is recorded and left out of the later runs.
@@ -467,12 +477,12 @@ There is no "words newly spoken" field and no lenient rebuild: a rejected units 
 
    **Minimum sample, per row:** at least 100 units-attempted calls and at least 200,000 compared characters in `unitsVsFullA`. Below either, the row is **insufficient** and is not a pass.
 
-   Go bars for the default flip:
+   Go bars (set as the gate for the default flip; since 2026-12-24 they check the live default):
    - **1. Reject rate ≤ 5%.** Reject rate = (units replies rejected by U1 to U5 + units calls ending in `AnalyzerInvalidOutputError` + units calls ending in `AnalyzerTruncatedError`) ÷ units calls attempted (calls that passed the gate), pooled over every shadow run.
    - **2. Speaker disagreement.** Pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA disagreement + 0.5 points, where disagreement = 1 − Σ`agreeingChars` ÷ Σ`comparedChars` over the records whose units reply was accepted, per character (`compareSpeakerMaps`), over one record set for both pools: a record whose fullB threw or that is more than 10% unlocated is left out of both (counted and reported). 0.5 points is a starting margin, now measured against a real control. `unlocatedChars` is reported beside each figure.
    - **3. Zero `shift` runs in accepted replies**, counting every run in `shRunClasses`, not only the longest. `speech-only` runs are counted and reported, not gated. SH-RUN's false-flag rate is reported from `controlShRun` (fullB as the reply against fullA).
    - **4. Output tokens ≤ 40%, reasoning off.** Output tokens of a call = `outputTokens` as reported (with reasoning off there are no reasoning tokens to count; a report with `reasoningTokens` > 0 marks a misconfigured run). Pooled over every units-attempted call in the shadow records: (Σ output tokens of the units attempt, both transport calls if the runner retried, + Σ output tokens of fullA for each call whose units reply was not accepted, since compact would have fallen back to it) ÷ Σ output tokens of fullA ≤ 0.40. Because it is pooled and includes fallbacks and rejects, it leaves room for bar 1's 5% reject cap. A units-attempted call any of whose counted calls threw before returning a transport result (a truncation returns one first) has no usage: it is left out of the pool and listed, and if such calls exceed 5% of units-attempted calls the row is `insufficient`. The ratio is null only when a returned result lacks `outputTokens`, and a null ratio makes the row `insufficient`, never a pass. The design expects about 0.22 (0.20 to 0.24 minified across three tokenizers, 0.25 to 0.29 with 5% fallbacks); the `{id, w, who}` object shape measured 0.445 and would fail. The bar compares the tokens each call actually emitted, so a model that pretty-prints is measured as it is (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply). Settled without an owner choice: speed is the point of #2366, so a units path that is safe but not faster is not a reason to flip the default.
-3. **Default-flip PR** (decision 4), English only through `UNIT_LANGUAGES`. Not in this plan's tasks.
+3. **Default `compact`** (decision 4), English only through `UNIT_LANGUAGES`: made on 2026-12-24 by owner decision, before step 2 was re-run.
 4. **Russian and other table languages:** see "Follow-ups".
 
 **Undo:** set the knob to `full`. Nothing stored changes shape; no migration in either direction.
@@ -498,7 +508,6 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 
 - **Russian mid-paragraph dash turns in `parseChapterStructure`.** Its own ticket: it changes the structure engine for every Russian book today, not just units, so it needs its own corpus check. Then a larger Russian replay, then a one-line PR adding `ru` to `UNIT_LANGUAGES` citing that check.
 - **Each other table language** (es, fr, de, zh, ja): a measurement, then a one-line PR. zh and ja also need a CJK `splitUnitSentences`.
-- **The default flip** (decision 4).
 - **Raising the stage-2 chunk budget** once units are the default; blocked while a fallback needs the full-text budget.
 
 ## Architectural impact
@@ -842,14 +851,14 @@ Listed per task. All are Vitest server tests in the main battery, plus `npm run 
 
 Steps 2 to 4 need a real model, so they belong to the Group B row.
 
-1. Advanced settings → "Analyzer chunking & truncation guards": the "Stage-2 output shape" row shows `full`.
+1. Advanced settings → "Analyzer chunking & truncation guards": the "Stage-2 output shape" row shows `compact`.
 2. Set it to `compact` and analyse the Coalfall sample book on the local analyzer. The "Attributed ~N" counter moves during each chapter; the log shows no `fallback` line for a clean run.
 3. The manuscript view's sentence rows, speakers and scene breaks look as they do after a `full` run, and no sentence shows a `[tag]`.
-4. Set the knob back to `full` and re-analyse one chapter: the log shows no `stage2-units` line.
+4. Set the knob to `full` and re-analyse one chapter: the log shows no `stage2-units` line.
 
 ### On-box acceptance (owed; the rows are added by task 13)
 
-Neither row can be run by an agent task: each needs a real model. Both must pass before the default-flip PR. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
+Neither row can be run by an agent task: each needs a real model. Both are still owed and now check a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
 
 **Group B row (local analyzer, no TTS sidecar).** *Stage-2 numbered units on a real local model (#2366).*
 Owed:
@@ -873,7 +882,7 @@ Setup: any machine, a Gemini key, the analyzer engine set to Gemini. Criteria: a
 - The emotion, instruct, script-review passes.
 - A roster-legality filter on `who` (today's `reconcileSentenceCharacterIds` path is unchanged).
 - Any change to stored sentences, the analysis cache version, or `openapi.yaml`.
-- Changing the default (a later PR).
+- Changing the default (planned as a later PR; done on 2026-12-24 by owner decision).
 - Porting the B-trim calibrated matcher stack.
 
 ## Where the design and the code disagreed
@@ -904,4 +913,4 @@ Every `file:line` above was re-read against `main` on 2026-12-11 unless noted.
 
 ## Ship notes
 
-(Filled in when status flips to `stable`, by the default-flip PR.)
+(Filled in when status flips to `stable`, once the on-box rows are closed.)
