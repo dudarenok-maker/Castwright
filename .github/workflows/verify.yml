@@ -826,6 +826,20 @@ jobs:
         if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
         run: docker build -t castwright:ci .
 
+      # Plan 307 L12 (#433): so the image cannot quietly grow back. Measured
+      # inside a container: `docker image inspect` reports the compressed size on
+      # a containerd image store.
+      # supports: docker
+      - name: Check the image size
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        run: |
+          kib="$(docker run --rm --entrypoint du castwright:ci -sxk / | cut -f1)"
+          echo "Image size unpacked: $((kib * 1024 / 1000000)) MB"
+          if ! [ "$kib" -le $((600 * 1000 * 1000 / 1024)) ]; then
+            echo "::error::the image is above 600 MB unpacked"
+            exit 1
+          fi
+
       # supports: docker
       - name: Check the compose files
         if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
@@ -838,6 +852,10 @@ jobs:
       # leg: docker
       - name: Smoke-test the image
         if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        # A manual run installs the NVIDIA runtime; a pull request lets detection
+        # decide, which on a runner without a card is the CPU one.
+        env:
+          ACCELERATOR: ${{ github.event_name == 'workflow_dispatch' && 'nvidia' || '' }}
         run: bash docker/smoke.sh castwright:ci
 
       # Also after a failure: a full disk is the likeliest one.

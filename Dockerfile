@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-# Castwright container image (ops-2, #433). See docs/features/306-docker-image.md.
+# Castwright container image (ops-2, #433). See docs/features/307-docker-lean-image.md.
+# Lean on purpose: ffmpeg, the voice engine runtime, voices and the analysis
+# model are installed by the setup wizard on first load, onto the /data volume.
 
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
@@ -15,28 +17,23 @@ RUN npm run build \
 RUN apt-get update && apt-get install -y --no-install-recommends unzip \
  && unzip -q /tmp/app.zip -d /tmp && mv /tmp/castwright-v0.0.0 /app \
  && mv server/node_modules /app/server/node_modules \
- && cp LICENSE NOTICE /app/ && rm -rf /app/src /app/server/src
+ && cp LICENSE NOTICE /app/ && rm -rf /app/src /app/server/src \
+ && find /app -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete \
+ && find /app/server/dist -type f -name '*.test.*' -delete
 
 # Ubuntu 24.04: the validated Linux target. It has Python 3.12 (the only version
-# the sidecar accepts) and ffmpeg 6.1 (the floor is 6.0).
+# the sidecar accepts), which builds the runtime on first load. No ffmpeg: its
+# package brings LLVM and graphics drivers; the wizard installs a pinned build.
 FROM ubuntu:24.04 AS runtime
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    ca-certificates curl ffmpeg libgomp1 lsof mkcert procps python3.12 python3.12-venv tini \
+    ca-certificates curl libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-# Venv first, from only the files it needs, so an app-only change reuses this
-# ~9 GB layer. Coqui's PACKAGE is baked (the venv is image, not volume, so a
-# wizard install of it would vanish with the container); its weights are not.
-COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/scripts/lib ./scripts/lib
-COPY --from=build /app/server/tts-sidecar ./server/tts-sidecar
-COPY docker/install-coqui-packages.mjs ./docker/install-coqui-packages.mjs
-RUN export ACCELERATOR=nvidia PIP_NO_CACHE_DIR=1 \
- && node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12 \
- && node docker/install-coqui-packages.mjs \
- && chmod -R a+rwX server/tts-sidecar/.venv
 COPY --from=build /app ./
+# The tested set of exact package versions. PIP_CONSTRAINT points every pip run
+# at it, so without this copy every one of them fails.
+COPY docker/constraints.txt /app/docker/constraints.txt
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/castwright-entrypoint
 # Paths the app writes under its own root have no env override; they live on the
 # /data volume through these links. voices/ (not voices/kokoro/) is the link, so
@@ -57,6 +54,9 @@ RUN rm -rf server/tts-sidecar/voices server/tts-sidecar/.run server/handoff serv
 ENV NODE_ENV=production HOME=/data APP_RUN_DIR=/data/run APP_LOG_DIR=/data/logs \
     WORKSPACE_DIR=/workspace PYTHONDONTWRITEBYTECODE=1 CASTWRIGHT_CONTAINER=1 \
     TRUST_STORES=nss
+# The runtime and ffmpeg live on the /data volume, so they outlive the container.
+ENV SIDECAR_VENV_DIR=/data/venv PATH=/data/bin:$PATH PIP_NO_CACHE_DIR=1 \
+    PIP_CONSTRAINT=/app/docker/constraints.txt
 VOLUME ["/data", "/workspace"]
 EXPOSE 8080 8443
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD \

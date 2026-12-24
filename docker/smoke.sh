@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Prove a built image works: docker/smoke.sh <image> [extra docker run args, e.g. --gpus all]
-# Needs docker and curl. Downloads the Kokoro weights (~350 MB).
+# Needs docker and curl. Downloads what a first load does: the voice engine
+# runtime (CPU ~2 GB; NVIDIA ~8 GB), ffmpeg (~50 MB) and Kokoro (~350 MB).
+# ACCELERATOR, when set, is passed to the container; unset, detection decides.
 set -euo pipefail
 image="$1"; shift
 name="castwright-smoke-$$"; url=http://127.0.0.1:18080
 fail() { echo "FAIL: $*" >&2; docker logs --tail 60 "$name" >&2 || true; exit 1; }
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name-data" "$name-ws" "$name-dri" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # PUID 1234 has no account in the base image, unlike the default 1000.
 start() { docker run -d --name "$name" -e PUID=1234 -e PGID=1234 -v "$name-data:/data" -v "$name-ws:/workspace" "$@" >/dev/null; }
+stop_cleanly() {
+  docker stop -t 30 "$name" >/dev/null
+  [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "stop was not clean"
+  docker rm "$name" >/dev/null
+}
 wait_healthy() {
   for _ in $(seq 60); do
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ] && return
@@ -24,40 +31,105 @@ until_ok() {
   done
   fail "$3 never matched $2"
 }
+post() { curl -fsS -m 30 -X POST -H 'content-type: application/json' -d '{}' "$url$1"; }
+# Start the runtime install and print its job id.
+bootstrap() {
+  local body
+  body="$(post /api/setup/venv/bootstrap)" || return 1
+  grep -o '"id":"[^"]*"' <<<"$body" | head -1 | cut -d'"' -f4
+}
+# wait_job <seconds> <path>: until the job is installed; stop at once if it failed.
+wait_job() {
+  local body=''
+  for _ in $(seq $(($1 / 5))); do
+    body="$(curl -fsS -m 10 "$url$2" 2>/dev/null || true)"
+    case "$body" in
+      *'"status":"installed"'*) return ;;
+      *'"status":"error"'*) fail "$2 failed: $body" ;;
+    esac
+    sleep 5
+  done
+  fail "$2 never finished: $body"
+}
 smoke() { curl -fsS -m 300 -X POST "$url/api/setup/smoke" | grep -q "\"ok\":true,.*\"durationSec\":[1-9]" || fail "$1"; }
-local_mode=(-p 127.0.0.1:18080:8080 -e LAN_HTTPS=0 -e BIND_HOST=0.0.0.0)
+speaks() {
+  until_ok 300 '"sidecar":{"status":"pass"' /api/setup/readiness
+  until_ok 10 '"installed":true' /api/kokoro/detect
+  smoke "$1"
+}
+stamp=/data/venv/.venv-stamp.json
+req_hash() { docker exec "$name" grep -o '"reqHash": *"[^"]*"' "$stamp"; }
+local_mode=(-p 127.0.0.1:18080:8080 -e LAN_HTTPS=0 -e BIND_HOST=0.0.0.0 ${ACCELERATOR:+-e "ACCELERATOR=$ACCELERATOR"})
+# With no extra argument the container is given no card.
+expected_profile="${ACCELERATOR:-}"
+if [ -z "$expected_profile" ] && [ "$#" = 0 ]; then expected_profile=cpu; fi
 
-echo "1/4 a bare docker run exposes nothing"
+echo "1/6 a bare docker run exposes nothing"
 start -p 127.0.0.1:18080:8080 "$image"
 wait_healthy
 code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/api/library" || true)"
 [ "$code" = 000 ] || fail "bare run answered /api/library with $code"
 docker rm -f "$name" >/dev/null
+docker volume rm "$name-data" "$name-ws" >/dev/null
 
-echo "2/4 local mode serves the app, installs Kokoro and speaks"
+echo "2/6 first load: a cut-off runtime install recovers, then ffmpeg and Kokoro install and it speaks"
 start "${local_mode[@]}" "$@" "$image"
 wait_healthy
 curl -fsS -m 10 "$url/" | grep -q '<div id="root"' || fail "UI not served"
-until_ok 180 '"sidecar":{"status":"pass"' /api/setup/readiness
-curl -fsS -m 30 -X POST -H 'content-type: application/json' -d '{}' "$url/api/kokoro/install" >/dev/null
-until_ok 600 '"installed":true' /api/kokoro/detect
-until_ok 180 '"sidecar":{"status":"pass"' /api/setup/readiness
-smoke "synthesis failed after the install"
-[ "$(docker exec "$name" stat -c %u /data/voices/kokoro/kokoro-v1.0.onnx)" = 1234 ] || fail "app is not running as PUID"
-docker exec -u 1234 -e COQUI_TOS_AGREED=1 "$name" server/tts-sidecar/.venv/bin/python -c "import getpass, TTS; getpass.getuser()" || fail "Coqui is not importable as PUID"
-
-echo "3/4 a new container on the same volume still has the model"
-docker stop -t 30 "$name" >/dev/null
-[ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "stop was not clean"
+for check in sidecar ffmpeg tts analyzer; do
+  until_ok 60 "\"$check\":{\"status\":\"fail\"" /api/setup/readiness
+done
+bootstrap >/dev/null || fail "the runtime install did not start"
+sleep 30
+docker kill "$name" >/dev/null
 docker rm "$name" >/dev/null
 start "${local_mode[@]}" "$@" "$image"
 wait_healthy
-until_ok 180 '"sidecar":{"status":"pass"' /api/setup/readiness
-until_ok 10 '"installed":true' /api/kokoro/detect
-smoke "synthesis failed after recreating the container"
+docker exec "$name" test -d /data/venv || fail "the kill came before the runtime folder existed"
+docker exec "$name" sh -c '! test -e /data/venv/.venv-stamp.json' || fail "the runtime install had finished before the kill"
+job="$(bootstrap)" || fail "the runtime install did not restart"
+wait_job 2400 "/api/setup/venv/bootstrap/$job"
+if [ -n "$expected_profile" ]; then
+  docker exec "$name" grep -q "\"profile\": *\"$expected_profile\"" "$stamp" || fail "the runtime is not the $expected_profile one"
+fi
+post /api/ffmpeg/install >/dev/null || fail "the ffmpeg install did not start"
+until_ok 600 '"installed":true' /api/ffmpeg/detect
+until_ok 300 '"sidecar":{"status":"pass"' /api/setup/readiness
+post /api/kokoro/install >/dev/null || fail "the Kokoro install was refused"
+until_ok 600 '"installed":true' /api/kokoro/detect
+speaks "synthesis failed after the first load"
+[ "$(docker exec "$name" stat -c %u /data/voices/kokoro/kokoro-v1.0.onnx)" = 1234 ] || fail "app is not running as PUID"
+
+echo "3/6 a new container keeps everything and speaks"
+stop_cleanly
+start "${local_mode[@]}" "$@" "$image"
+wait_healthy
+until_ok 10 '"installed":true' /api/ffmpeg/detect
+speaks "synthesis failed after recreating the container"
+
+echo "4/6 a runtime from older requirements is updated at start, then speaks"
+current="$(req_hash)" || fail "the stamp has no reqHash"
+docker exec "$name" sed -i 's/"reqHash": *"[^"]*"/"reqHash": "older"/' "$stamp"
+stop_cleanly
+start "${local_mode[@]}" "$@" "$image"
+wait_healthy
+for _ in $(seq 200); do
+  [ "$(req_hash)" = "$current" ] && break
+  sleep 3
+done
+[ "$(req_hash)" = "$current" ] || fail "the runtime was not updated"
+speaks "synthesis failed after the update"
+stop_cleanly
+
+echo "5/6 the app keeps the group that owns a graphics device"
+docker run --rm --entrypoint sh -v "$name-dri:/dri" "$image" -c 'touch /dri/renderD128 && chgrp 4242 /dri/renderD128'
+start "${local_mode[@]}" -v "$name-dri:/dev/dri" "$@" "$image"
+wait_healthy
+groups="$(docker exec "$name" sh -c 'grep "^Groups:" "/proc/$(pgrep -o -f "^node .*dist/index.js")/status"')"
+grep -qw 4242 <<<"$groups" || fail "the app lost the device's group: $groups"
 docker rm -f "$name" >/dev/null
 
-echo "4/4 LAN mode: HTTPS, this machine trusted, other addresses need a token"
+echo "6/6 LAN mode: HTTPS, this machine trusted, other addresses need a token"
 start --network host -e LAN_HTTPS=1 "$image"
 wait_healthy
 code="$(docker exec "$name" curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/library)"

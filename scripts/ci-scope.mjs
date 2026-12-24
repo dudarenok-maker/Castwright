@@ -31,8 +31,9 @@ export function slugFor(stepName) {
 // docker (ops-2, #433) gates the CI-only image build and smoke test: the Docker
 // files, the scripts, config and manifests the image build runs or installs from,
 // the files it copies in (not the app source, which the ordinary build compiles),
-// and the four server files that decide who may call the API (the smoke test
-// proves a bare `docker run` exposes nothing and LAN mode demands a token).
+// the four server files that decide who may call the API (the smoke test proves
+// a bare `docker run` exposes nothing and LAN mode demands a token), and the
+// server files behind the first-load install it drives.
 // `shared` covers the root manifests.
 const DOCKER_INPUTS = [
   /^Dockerfile$/,
@@ -53,6 +54,12 @@ const DOCKER_INPUTS = [
   /^docs\/local-llm\.md$/,
   /^(LICENSE|NOTICE|vite\.config\.ts)$/,
   /^server\/package\.json$/,
+  // Plan 307: the first-load install the smoke test drives.
+  /^server\/src\/(index|app)\.ts$/,
+  /^server\/src\/tts\/(venv-bootstrap|sidecar-supervisor)\.ts$/,
+  /^server\/src\/ffmpeg\/install-bootstrap\.ts$/,
+  /^server\/src\/diagnostics\/venv\.ts$/,
+  /^server\/src\/routes\/(setup-readiness|setup-diagnosis|models-status)\.ts$/,
 ];
 
 const CI_ONLY = {

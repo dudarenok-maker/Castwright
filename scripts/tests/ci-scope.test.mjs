@@ -243,6 +243,16 @@ for (const path of [
   'NOTICE',
   'vite.config.ts',
   'server/package.json',
+  // Plan 307 (#433): the first-load install the smoke test drives.
+  'server/src/tts/venv-bootstrap.ts',
+  'server/src/ffmpeg/install-bootstrap.ts',
+  'server/src/tts/sidecar-supervisor.ts',
+  'server/src/diagnostics/venv.ts',
+  'server/src/routes/setup-readiness.ts',
+  'server/src/routes/setup-diagnosis.ts',
+  'server/src/routes/models-status.ts',
+  'server/src/index.ts',
+  'server/src/app.ts',
 ]) {
   test(`computeScopes routes ${path} to the docker leg`, () => {
     const scopes = computeScopes([path], { eventName: 'pull_request' });

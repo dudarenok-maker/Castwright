@@ -277,3 +277,82 @@ test('only castwright uses network_mode, with LAN mode on and BIND_HOST dropped'
     }
   }
 });
+
+/** Every `KEY=value` the Dockerfile's ENV instructions set, the last one winning. */
+function imageEnv() {
+  const env = new Map();
+  for (const line of instructions().filter((l) => /^ENV\s/i.test(l))) {
+    for (const [, key, value] of line.matchAll(/\b([A-Z_][A-Z0-9_]*)=(\S+)/g)) env.set(key, value);
+  }
+  return env;
+}
+
+test('the image installs no ffmpeg', () => {
+  const installs = instructions().filter((l) => /apt-get install/.test(l));
+  assert.ok(installs.length > 0, 'no apt-get install line was found');
+  for (const line of installs) assert.doesNotMatch(line, /\bffmpeg\b/);
+});
+
+test('the image bakes no voice engine runtime', () => {
+  assert.doesNotMatch(instructions().join('\n'), /bootstrap-venv|install-coqui|\bpip\s+install\b/);
+});
+
+test('the image keeps the runtime, ffmpeg and the version list where the app expects them', () => {
+  const env = imageEnv();
+  assert.equal(env.get('SIDECAR_VENV_DIR'), '/data/venv');
+  assert.match(env.get('PATH') ?? '', /^"?\/data\/bin:/, '/data/bin is not first on PATH');
+  assert.equal(env.get('PIP_NO_CACHE_DIR'), '1');
+  assert.equal(env.get('PIP_CONSTRAINT'), '/app/docker/constraints.txt');
+});
+
+test('the version list is copied to the PIP_CONSTRAINT path', () => {
+  const target = imageEnv().get('PIP_CONSTRAINT');
+  assert.ok(
+    instructions().includes(`COPY docker/constraints.txt ${target}`),
+    `nothing copies docker/constraints.txt to ${target}`,
+  );
+});
+
+test('the version list leaves out the packages that differ per card', () => {
+  const names = codeLines('docker/constraints.txt')
+    .map((l) => l.trim().split(/[=<>!~@;[\s]/)[0].toLowerCase())
+    .filter(Boolean);
+  assert.ok(names.length > 50, `only ${names.length} packages are listed`);
+  for (const name of names) {
+    assert.doesNotMatch(name, /^(torch|torchaudio|triton.*|nvidia-.*|cuda-.*)$/);
+  }
+});
+
+test('CI fails an image above 600 MB unpacked', () => {
+  const job = /^ {2}docker:\n((?: {4}.*\n|\n)*)/m.exec(read('.github/workflows/verify.yml').replace(/\r/g, ''));
+  assert.ok(job, 'job `docker` not found');
+  const step = /- name: Check the image size\n((?: {8}.*\n)*)/.exec(job[1]);
+  assert.ok(step, 'no image size step in the docker job');
+  assert.match(step[1], /--entrypoint du castwright:ci -sxk \//, 'the unpacked size is not measured');
+  assert.match(step[1], /-le \$\(\(600 \* 1000 \* 1000 \/ 1024\)\)/);
+  assert.match(step[1], /exit 1/);
+  assert.doesNotMatch(step[1], /\|\|\s*true/);
+});
+
+test('the smoke test kills the container during the runtime install and checks it was unfinished', () => {
+  const code = codeLines('docker/smoke.sh').join('\n');
+  const stage = /^echo "2\/6[\s\S]*?^echo "3\/6/m.exec(code);
+  assert.ok(stage, 'stage 2/6 was not found');
+  assert.match(
+    stage[0],
+    /bootstrap[\s\S]*sleep 30\n\s*docker kill "\$name"[\s\S]*test -d \/data\/venv[\s\S]*! test -e \/data\/venv\/\.venv-stamp\.json[\s\S]*bootstrap/,
+  );
+});
+
+test('the smoke test passes ACCELERATOR only when it is set', () => {
+  const code = codeLines('docker/smoke.sh').join('\n');
+  assert.match(code, /\$\{ACCELERATOR:\+-e "ACCELERATOR=\$ACCELERATOR"\}/);
+  assert.equal(code.match(/-e "?ACCELERATOR/g).length, 1, 'ACCELERATOR is passed somewhere else too');
+});
+
+test('a manual run of verify.yml smoke-tests the NVIDIA runtime, a pull request does not', () => {
+  assert.match(
+    read('.github/workflows/verify.yml'),
+    /ACCELERATOR: \$\{\{ github\.event_name == 'workflow_dispatch' && 'nvidia' \|\| '' \}\}/,
+  );
+});
