@@ -123,8 +123,8 @@ the probe says lands.
 ## Run of 2026-12-25 (Cline 3.0.71)
 
 Prompted by
-[open-engine#50](https://github.com/dudarenok-maker/open-engine/issues/50). The
-raw request logs are not committed.
+[#6221](https://github.com/dudarenok-maker/Castwright/issues/6221). The raw
+request logs are not committed.
 
 ### Method
 
@@ -196,6 +196,10 @@ skill. With one name in all four workspace roots and no global copy, the
 - Workspace `.claude/skills/` is read, so the mirror into `~/.agents/skills/`
   and `npm run skills:sync` are retired. Any copy left there must be deleted by
   hand.
+- This is measured for Cline only. The other agents listed above as sharing
+  `~/.agents/skills/` (Gemini CLI, Copilot, Antigravity, Hermes, none tested)
+  lose these two skills when the copies are deleted, and nothing here shows that
+  they read a workspace root.
 - This contradicts the August record (3.0.54) that `.claude/skills` is not read,
   and the record that `~/.cline/skills` is dead. **Whether the version or the
   method explains that is unknown.** 3.0.54 was not re-run. (August used `-p`,

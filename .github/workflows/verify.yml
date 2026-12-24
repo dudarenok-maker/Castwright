@@ -163,9 +163,8 @@ jobs:
         with:
           # Full history: `npm run test:hooks` runs the onbox-register replay
           # test which needs 25 commits of git history via `git log -25 --`.
-          # A shallow (depth-1) clone wouldn't have them, and the test would
-          # silently iterate over nothing, appearing to pass while providing
-          # no actual coverage.
+          # A shallow (depth-1) clone has no parent commit to replay from, so the
+          # test fails ("0 passed the all-contents-available guard").
           fetch-depth: 0
 
       - name: Setup Node + deps
@@ -743,9 +742,8 @@ jobs:
         with:
           # Full history: `npm run test:hooks` runs the onbox-register replay
           # test which needs 25 commits of git history via `git log -25 --`.
-          # A shallow (depth-1) clone doesn't have them, so the replay would
-          # silently iterate over nothing, appearing to pass while providing
-          # no coverage.
+          # A shallow (depth-1) clone has no parent commit to replay from, so the
+          # test fails ("0 passed the all-contents-available guard").
           fetch-depth: 0
 
       - name: Setup Node + deps

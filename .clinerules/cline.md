@@ -112,9 +112,9 @@ this file gets fixed. Anything of general value belongs in `CLAUDE.md` instead.
   so confirm with `Test-Path` rather than an exit code. Full recipe: CLAUDE.md
   "Worktree teardown".
 - **`.claude/` is git-ignored wholesale** -- `.gitignore` has `.claude/*` with
-  only `!.claude/skills/` re-included -- so a new file under it is silently
-  skipped by `git add` and never reaches the PR. Confirm with
-  `git status --short` after adding one.
+  only `!.claude/skills/` and `!.claude/agents/` re-included -- so a new file
+  anywhere else under it is silently skipped by `git add` and never reaches the
+  PR. Confirm with `git status --short` after adding one.
 - **Git-ignored artifacts (`brand/`, `mockups/`, marketing captures) are
   produced in the primary checkout**, never in a worktree: they do not travel
   with the branch and worktree teardown destroys them.
