@@ -253,6 +253,20 @@ for (const path of [
   'server/src/routes/models-status.ts',
   'server/src/index.ts',
   'server/src/app.ts',
+  'server/src/container.ts',
+  'server/src/routes/venv-bootstrap.ts',
+  'server/src/routes/ffmpeg-install.ts',
+  'server/src/routes/kokoro-install.ts',
+  'server/src/routes/lan-cert.ts',
+  'server/src/routes/cert-root.ts',
+  'server/src/tts/runtime-rebuild.ts',
+  'server/src/tts/venv-core-package.ts',
+  'server/src/tts/python-discovery.ts',
+  'server/src/tts/install-bootstrap-shared.ts',
+  'server/src/tts/kokoro-install-bootstrap.ts',
+  'server/src/tts/kokoro-install-detect.ts',
+  'server/src/tts/spawn-sidecar.ts',
+  'server/src/diagnostics/ffmpeg.ts',
 ]) {
   test(`computeScopes routes ${path} to the docker leg`, () => {
     const scopes = computeScopes([path], { eventName: 'pull_request' });

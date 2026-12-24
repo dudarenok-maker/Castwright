@@ -60,6 +60,13 @@ const DOCKER_INPUTS = [
   /^server\/src\/ffmpeg\/install-bootstrap\.ts$/,
   /^server\/src\/diagnostics\/venv\.ts$/,
   /^server\/src\/routes\/(setup-readiness|setup-diagnosis|models-status)\.ts$/,
+  /^server\/src\/routes\/(venv-bootstrap|ffmpeg-install|kokoro-install)\.ts$/,
+  /^server\/src\/tts\/(runtime-rebuild|venv-core-package|python-discovery|spawn-sidecar)\.ts$/,
+  /^server\/src\/tts\/(install-bootstrap-shared|kokoro-install-bootstrap|kokoro-install-detect)\.ts$/,
+  /^server\/src\/diagnostics\/ffmpeg\.ts$/,
+  /^server\/src\/container\.ts$/,
+  // The certificate the LAN stage regenerates and downloads.
+  /^server\/src\/routes\/(lan-cert|cert-root)\.ts$/,
 ];
 
 const CI_ONLY = {
