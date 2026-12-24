@@ -69,6 +69,8 @@ export type ShadowAggregate = {
   splits: number;
   /** Bar 5's cases, for a person to read. */
   lostSpeakers: Array<{ key: string } & LostSpeaker>;
+  /** Accepted calls bar 5 could not check: a full-text call failed. */
+  lostSpeakerUnchecked: string[];
 };
 
 /** Every `*.shadow.json` in `dir` (or in each of several run directories, pooled),
@@ -178,6 +180,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
   let controlShRuns = 0;
   let controlShRunsShifted = 0;
   const lostSpeakers: ShadowAggregate['lostSpeakers'] = [];
+  const lostSpeakerUnchecked: string[] = [];
 
   const pool = {
     compared: 0,
@@ -206,6 +209,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
 
     if (rec.unknownSpeakers) unknownSpeakerCalls.push({ key, count: rec.unknownSpeakers });
     for (const lost of rec.lostSpeakers ?? []) lostSpeakers.push({ key, ...lost });
+    if (accepted && !(rec.fullA.ok && rec.fullB.ok)) lostSpeakerUnchecked.push(key);
 
     /* Bar 3: every `shift` run of an accepted reply, not only the longest. `speech-only`
        runs are counted and reported, never gated. */
@@ -300,9 +304,13 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
       ? 'insufficient'
       : !bars
         ? 'fail'
-        : lostSpeakers.length > 0
-          ? 'needs-reading'
-          : 'pass',
+        : /* Like a call without usage under bar 4: one is enough, and reading the
+             other cases cannot make up for it. */
+          lostSpeakerUnchecked.length > 0
+          ? 'insufficient'
+          : lostSpeakers.length > 0
+            ? 'needs-reading'
+            : 'pass',
     callsAttempted,
     rejectRate,
     rejectsByReason,
@@ -327,6 +335,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     mixedUnits,
     splits,
     lostSpeakers,
+    lostSpeakerUnchecked,
   };
 }
 
@@ -444,10 +453,12 @@ export function formatAggregateReport(
     `mixed units: ${a.mixedUnits}, splits: ${a.splits}`,
     `unknown speakers: ${a.unknownSpeakers}`,
     `bar 5 lost speakers: ${a.lostSpeakers.length}`,
+    `bar 5 calls not checked: ${a.lostSpeakerUnchecked.length}`,
   ];
   const lists: Array<[string, string[]]> = [
     ['unknown speakers by call', a.unknownSpeakerCalls.map((c) => `${c.key} (${c.count})`)],
     ['excluded from bar 2', a.excludedFromBar2],
+    ['not checked by bar 5', a.lostSpeakerUnchecked],
     ['excluded from tokens', a.excludedFromTokens],
     ['calls without usage', a.callsWithoutUsage],
     ['reasoning tokens seen', a.reasoningTokensSeen],

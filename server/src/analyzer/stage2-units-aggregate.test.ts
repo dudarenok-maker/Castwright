@@ -197,7 +197,8 @@ describe('bar 2: speaker disagreement against the same-run control', () => {
     expect(out.excludedFromBar2).toEqual(['bad.shadow.json']);
     expect(out.comparedChars).toBe(200_000);
     expect(out.unitsDisagreement).toBeCloseTo(0.01, 10);
-    expect(out.verdict).toBe('pass');
+    /* Bar 2 does without it, but bar 5 could not check the call. */
+    expect(out.verdict).toBe('insufficient');
   });
 
   it('leaves out a record more than 10% unlocated on either side of either comparison', () => {
@@ -640,5 +641,45 @@ describe('bar 5: lost speakers', () => {
     expect(report.split('\n')).toContain('bar 5 lost speakers: 1');
     expect(report.split('\n')).toContain('lost speaker key: dir/lost-speakers-key.json');
     expect(report).not.toContain('answer1');
+  });
+
+  it.each(['fullA', 'fullB'] as const)(
+    'gives insufficient, and counts the call, when %s failed on an accepted reply',
+    (side) => {
+      const unchecked = rec({
+        [side]: { ok: false, errorClass: 'AnalyzerTruncatedError', sentenceCount: null },
+        unitsVsFullA: null,
+        fullBVsFullA: null,
+        lostSpeakers: null,
+      });
+      const out = aggregateShadowRecords([unchecked, ...many(100)], ['u.shadow.json']);
+      expect(out.verdict).toBe('insufficient');
+      expect(out.lostSpeakerUnchecked).toEqual(['u.shadow.json']);
+      const report = formatAggregateReport(out).split('\n');
+      expect(report).toContain('bar 5 calls not checked: 1');
+      expect(report).toContain('not checked by bar 5: u.shadow.json');
+    },
+  );
+
+  it('keeps fail over an unchecked call, and does not count a rejected reply as unchecked', () => {
+    const failedB = { ok: false, errorClass: 'Error', sentenceCount: null };
+    const out = aggregateShadowRecords([
+      rec({ fullB: failedB }),
+      { ...rejected('shifted'), fullB: failedB },
+      ...many(10, () => rejected('shifted')),
+      ...many(100),
+    ]);
+    expect(out.verdict).toBe('fail');
+    expect(out.lostSpeakerUnchecked).toEqual(['#0']);
+  });
+
+  it('gives insufficient, not needs-reading, when a case sits beside an unchecked call', () => {
+    const out = aggregateShadowRecords([
+      withCase(),
+      rec({ fullB: { ok: false, errorClass: 'Error', sentenceCount: null } }),
+      ...many(100),
+    ]);
+    expect(out.verdict).toBe('insufficient');
+    expect(formatAggregateReport(out)).toContain('lost speaker case 1:');
   });
 });
