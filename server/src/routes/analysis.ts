@@ -271,6 +271,7 @@ import {
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
+  hasWrappedLines,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
@@ -3989,6 +3990,9 @@ export async function attributeChapterStage2(opts: {
      below: units output must never reach the narrator default. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  /* Read off the whole body, so every chunk of the chapter agrees. */
+  const wrapped = hasWrappedLines(opts.chapter.body);
+  let wrappedLogged = false;
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4048,6 +4052,15 @@ export async function attributeChapterStage2(opts: {
       !fpConventions ||
       !opts.analyzer.runStage2ChapterUnits
     ) {
+      return fullText();
+    }
+    if (wrapped) {
+      if (!wrappedLogged) {
+        wrappedLogged = true;
+        console.log(
+          `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${opts.chapter.id}`,
+        );
+      }
       return fullText();
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
