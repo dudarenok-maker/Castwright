@@ -7,7 +7,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { detectVendor, resolveProfile } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
-import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import {
+  classifyVenvState,
+  readStamp,
+  resolveRequired,
+} from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { getKnob } from '../config/registry.js';
 import { resolveKnob } from '../config/resolver.js';
 import { resolveSidecarVenvDir, runtimeState } from '../diagnostics/venv.js';
@@ -80,14 +84,16 @@ function readFallback(venvDir: string): RuntimeRebuildInfo['fallback'] {
   }
 }
 
+function venvPython(venvDir: string): string {
+  return process.platform === 'win32'
+    ? join(venvDir, 'Scripts', 'python.exe')
+    : join(venvDir, 'bin', 'python');
+}
+
 /** True when the runtime was built for another Python than this release wants,
     or its interpreter is gone (existsSync follows a venv's python link). */
 function pythonNeedsRebuild(repoRoot: string, venvDir: string, stampTag: unknown): boolean {
-  const python =
-    process.platform === 'win32'
-      ? join(venvDir, 'Scripts', 'python.exe')
-      : join(venvDir, 'bin', 'python');
-  if (!existsSync(python)) return true;
+  if (!existsSync(venvPython(venvDir))) return true;
   if (typeof stampTag !== 'string') return false;
   try {
     const tagFile = join(repoRoot, 'server', 'tts-sidecar', 'python-tag.txt');
@@ -128,4 +134,25 @@ export function readRuntimeRebuildInfo(
   }
 
   return { profile, wantedProfile, needsRebuild, fallback };
+}
+
+/** Plan 307 task 6 (#433) — true when a container's image has other
+    requirements than the installed runtime and bootstrap-venv.mjs can apply
+    them in place. A runtime that needs a rebuild gets no automatic work. */
+export function needsRuntimeUpdate(repoRoot: string, deps: RuntimeRebuildDeps = {}): boolean {
+  if (process.env.CASTWRIGHT_CONTAINER !== '1') return false;
+  if (runtimeState(repoRoot) !== 'complete') return false;
+  if (readRuntimeRebuildInfo(repoRoot, deps).needsRebuild !== null) return false;
+  const venvDir = resolveSidecarVenvDir(repoRoot);
+  const stamp = readStamp(venvDir);
+  /* The precedence bootstrap-venv.mjs uses, with the ACCELERATOR the job passes
+     it: any other answer says "in place" while the child exits 1. */
+  const profile = resolveProfile({
+    envOverride: resolvedAcceleratorEnv(),
+    wizardChoice: stamp?.profile ?? null,
+    detected: detectVendorOnce(deps),
+  }) as AcceleratorProfile;
+  const required = resolveRequired(join(repoRoot, 'server', 'tts-sidecar'), profile);
+  const venvExists = existsSync(venvPython(venvDir));
+  return classifyVenvState({ venvExists, stamp, required }).action === 'pip-in-place';
 }

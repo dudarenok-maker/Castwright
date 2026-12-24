@@ -3,7 +3,8 @@
 
      GET  /api/setup/venv/detect              — venv + python probe (no job)
      POST /api/setup/venv/bootstrap           — kick off bootstrap-venv.mjs (202 + job);
-                                                `{ rebuild: true }` replaces the runtime (#433)
+                                                `{ rebuild: true }` replaces the runtime,
+                                                `{ update: true }` retries the in-place update (#433)
      GET  /api/setup/venv/bootstrap/:id       — poll job progress
      POST /api/setup/venv/bootstrap/:id/recheck — re-probe venv state
 
@@ -28,6 +29,12 @@ const defaultBootstrap = new VenvBootstrap({ repoRoot: REPO_ROOT });
 let bootstrap: VenvBootstrap = defaultBootstrap;
 registerVenvBootstrap(defaultBootstrap);
 
+/** The instance behind these routes, so boot's runtime update is one of its
+    jobs and can be polled like any other (#433). */
+export function getVenvBootstrap(): VenvBootstrap {
+  return bootstrap;
+}
+
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */
 export function setVenvBootstrap(b: VenvBootstrap): void {
   bootstrap = b;
@@ -44,19 +51,22 @@ venvBootstrapRouter.get('/detect', (_req: Request, res: Response) => {
 
 venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
   const rebuild = req.body?.rebuild === true;
-  if (rebuild) {
-    /* Refused before any hold: a rebuild takes the voice engine away. */
+  const update = !rebuild && req.body?.update === true;
+  if (rebuild || update) {
+    /* Refused before any hold: both take the voice engine away. */
     const busyBooks = activeGenerationBooks();
     if (busyBooks.length > 0 || isAnyDesignBusy() || isAnyAnalysisBusy()) {
       return res.status(409).json({
         error:
           'A generation, voice-design, or analysis job is running — ' +
-          'rebuild the voice engine runtime when the queue is idle.',
+          `${rebuild ? 'rebuild' : 'update'} the voice engine runtime when the queue is idle.`,
         busyBooks,
       });
     }
   }
-  const job = bootstrap.start({ mode: rebuild ? 'rebuild' : 'install' });
+  const job = bootstrap.start(
+    update ? { mode: 'update', hold: true } : { mode: rebuild ? 'rebuild' : 'install' },
+  );
   return res.status(202).json(jobForClient(req, job));
 });
 

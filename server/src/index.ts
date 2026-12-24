@@ -90,7 +90,14 @@ import {
   PARKED_RUNTIME_MISSING,
 } from './tts/sidecar-supervisor.js';
 import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
-import { readRuntimeRebuildInfo, type NeedsRebuild } from './tts/runtime-rebuild.js';
+import {
+  needsRuntimeUpdate,
+  readRuntimeRebuildInfo,
+  type NeedsRebuild,
+} from './tts/runtime-rebuild.js';
+import { venvCorePackageInstalled } from './tts/venv-core-package.js';
+import { getVenvBootstrap } from './routes/venv-bootstrap.js';
+import { PARKED_RUNTIME_UPDATING, type VenvBootstrap } from './tts/venv-bootstrap.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
@@ -256,18 +263,75 @@ export function bootParkForPythonRebuild(
     already run, and `start()` would clear its stopped flag and spawn a sidecar
     that nothing is left to stop (#4961 N6). */
 export async function bootStartSidecarAfterCoquiExtras(
-  supervisor: Pick<SidecarSupervisor, 'start'> & Partial<Pick<SidecarSupervisor, 'parked'>>,
-  ensure: () => Promise<unknown>,
+  supervisor: Pick<SidecarSupervisor, 'start'> &
+    Partial<Pick<SidecarSupervisor, 'parked' | 'unparkAndStart'>>,
+  ensure: BootExtras,
   isShuttingDown: () => boolean = () => false,
 ): Promise<void> {
+  /* #433 — called before anything is awaited, so its park is in place by the
+     time this function first yields. */
+  const update = ensure.runtimeUpdate ? await ensure.runtimeUpdate() : 'none';
+  /* An update that lost the core package leaves nothing to install into or start. */
+  if (update === 'broken' && supervisor.parked?.() != null) return;
+  const updated = update === 'updated' || update === 'usable';
+  if (isShuttingDown()) return;
   try {
-    /* #433 — a parked engine has no runtime for the check to install into. */
-    if (supervisor.parked?.() == null) await ensure();
+    /* #433 — a parked engine has no runtime for the check to install into,
+       except the one boot has just updated. */
+    if (updated || supervisor.parked?.() == null) await ensure();
   } catch (err) {
     console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
   }
   if (isShuttingDown()) return;
+  if (updated && supervisor.parked?.() != null) {
+    try {
+      await supervisor.unparkAndStart?.();
+    } catch (err) {
+      console.error('[sidecar] supervisor failed to start after the runtime update', err);
+    }
+    return;
+  }
   await bootStartSidecarSupervisor(supervisor);
+}
+
+export type RuntimeUpdateOutcome = 'none' | 'updated' | 'usable' | 'broken';
+
+export type BootExtras = (() => Promise<unknown>) & {
+  runtimeUpdate?: () => Promise<RuntimeUpdateOutcome>;
+};
+
+/** #433 — the boot work that precedes the first start: the runtime update, then
+    the Coqui extras. */
+export function afterRuntimeUpdate(
+  runtimeUpdate: () => Promise<RuntimeUpdateOutcome>,
+  ensure: () => Promise<unknown>,
+): BootExtras {
+  return Object.assign(() => ensure(), { runtimeUpdate });
+}
+
+/** #433 — after a container image update, bring the runtime up to its new
+    requirements with the engine parked. `usable`: the update failed but the old
+    runtime can still start; `broken`: it cannot, and the engine stays parked.
+    Never rejects. */
+export async function bootUpdateRuntime(
+  supervisor: Pick<SidecarSupervisor, 'park' | 'parked'>,
+  bootstrap: Pick<VenvBootstrap, 'start' | 'waitFor'>,
+  repoRoot: string,
+  log: (message: string) => void = console.log,
+): Promise<RuntimeUpdateOutcome> {
+  try {
+    /* Parked already: the runtime is missing or needs a rebuild. */
+    if (supervisor.parked() != null || !needsRuntimeUpdate(repoRoot)) return 'none';
+    /* As at boot without a runtime: with auto-start off nothing is parked. */
+    if (getResolvedAutoStartSidecar()) supervisor.park(PARKED_RUNTIME_UPDATING);
+    log('[sidecar] the voice engine runtime has other requirements; updating it.');
+    const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
+    if (job.status === 'installed') return 'updated';
+    console.warn(`[sidecar] the voice engine runtime update failed: ${job.error}`);
+  } catch (err) {
+    console.warn('[sidecar] the voice engine runtime update failed', err);
+  }
+  return venvCorePackageInstalled(repoRoot) ? 'usable' : 'broken';
 }
 
 /** #3713 — startup repair of duplicate bookIds. repairDuplicateBookIds() already
@@ -570,12 +634,15 @@ async function main(): Promise<void> {
     );
     /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
        now, while NO sidecar is running (no hold, no restart), then start it. */
-    void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, () =>
-      ensureCoquiTextSplitPackages({
-        repoRoot: bootRepoRoot,
-        autoStart: getResolvedAutoStartSidecar(),
-        isShuttingDown: () => shuttingDown,
-      }),
+    /* #433 — in a container, a new image's requirements go in first. */
+    void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, afterRuntimeUpdate(
+      () => bootUpdateRuntime(sidecarSupervisor!, getVenvBootstrap(), bootRepoRoot),
+      () =>
+        ensureCoquiTextSplitPackages({
+          repoRoot: bootRepoRoot,
+          autoStart: getResolvedAutoStartSidecar(),
+          isShuttingDown: () => shuttingDown,
+        })),
       () => shuttingDown,
     );
     registerActiveSupervisor(sidecarSupervisor);

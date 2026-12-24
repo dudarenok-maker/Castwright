@@ -271,3 +271,79 @@ describe('POST /api/setup/venv/bootstrap { rebuild: true }', () => {
     expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
   });
 });
+
+/* Plan 307 task 6 (#433) — `{ update: true }`, the Retry after a failed update. */
+describe('POST /api/setup/venv/bootstrap { update: true }', () => {
+  const tmp: string[] = [];
+  beforeEach(() => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    busy.books = [];
+    busy.design = false;
+    busy.analysis = false;
+    for (const d of tmp.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  async function setUp() {
+    const root = mkdtempSync(join(tmpdir(), 'venv-update-route-'));
+    tmp.push(root);
+    const dir = join(root, 'server', 'tts-sidecar', '.venv');
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+    const kill = vi.fn();
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart: true, modelKey: 'kokoro-v1' as never, repoRoot: root }),
+      spawnFn: async (o) =>
+        ({
+          pid: 1,
+          child: {},
+          kill: async () => {
+            kill();
+            setTimeout(() => o.onExit?.(null, 'SIGTERM'), 0);
+          },
+        }) as never,
+      log: () => {},
+      warn: () => {},
+    });
+    await sup.start();
+    const spawnFn = vi.fn(() => fakeChild(0) as never);
+    const bootstrap = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn,
+      getSupervisorFn: () => sup,
+    });
+    setVenvBootstrap(bootstrap);
+    return { kill, spawnFn, bootstrap };
+  }
+
+  it('updates a finished runtime with the running engine held', async () => {
+    const { kill, spawnFn } = await setUp();
+    const app = makeApp();
+    const start = await request(app).post('/api/setup/venv/bootstrap').send({ update: true });
+    expect(start.status).toBe(202);
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('installed');
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a generation', () => (busy.books = ['book-1'])],
+    ['a voice design', () => (busy.design = true)],
+    ['an analysis', () => (busy.analysis = true)],
+  ])('409s while %s runs, before the engine is stopped', async (_n, set) => {
+    const { kill, spawnFn, bootstrap } = await setUp();
+    set();
+    const res = await request(makeApp()).post('/api/setup/venv/bootstrap').send({ update: true });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/update the voice engine runtime when the queue is idle/);
+    expect(bootstrap.getActiveJob()).toBeNull();
+    expect(kill).not.toHaveBeenCalled();
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+});

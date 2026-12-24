@@ -26,6 +26,7 @@ import { probeOllamaHealth } from './ollama-health.js';
 import { computeModelsStatus } from './models-status.js';
 import { engineUsable } from '../tts/models-status.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { getRuntimeUpdate } from '../tts/venv-bootstrap.js';
 import { venvCorePackageInstalled } from '../tts/venv-core-package.js';
 import { probeFfmpeg } from '../diagnostics/ffmpeg.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
@@ -52,6 +53,7 @@ function defaultEndpointConfigured(): boolean {
 export type BlockerCause =
   // sidecar
   | 'python-missing' | 'venv-missing' | 'venv-broken' | 'supervisor-exhausted'
+  | 'venv-updating' | 'venv-update-failed'
   | 'supervisor-tripped' | 'unreachable-transient' | 'unreachable-no-supervisor'
   // tts
   | 'sidecar-blocked' | 'no-engine-installed' | 'weights-missing'
@@ -64,7 +66,7 @@ export type BlockerCause =
   | 'pass';
 
 export type BlockerActionKind =
-  | 'venv-bootstrap' | 'venv-rebuild' | 'qwen-install' | 'kokoro-install' | 'coqui-install'
+  | 'venv-bootstrap' | 'venv-rebuild' | 'venv-update' | 'qwen-install' | 'kokoro-install' | 'coqui-install'
   | 'sidecar-restart' | 'ollama-install' | 'ollama-pull' | 'navigate';
 
 export interface BlockerAction {
@@ -127,7 +129,6 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
      same computation, so the two surfaces can never disagree. */
   const models = await computeModelsStatus(REPO_ROOT);
   const supervisor = getActiveSupervisor();
-
   const sidecar = diagnoseSidecar({
     venvPresent: models.runtime.installedOnDisk,
     pythonFound: models.runtime.pythonFound,
@@ -138,6 +139,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
     supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
     supervisorParked: supervisor?.parked?.() != null,
     needsPythonRebuild: models.runtime.needsRebuild === 'python',
+    runtimeUpdate: getRuntimeUpdate(supervisor?.parked?.() ?? null),
     sidecarReachable: models.runtime.process === 'ready',
   });
 

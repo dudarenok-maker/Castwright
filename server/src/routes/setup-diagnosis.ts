@@ -9,6 +9,7 @@ import { findPython312 } from '../tts/python-discovery.js';
 import type { BlockerDiagnosis, BlockerCause } from './setup-readiness.js';
 import type { PackageFault } from '../tts/models-status.js';
 import type { AnalysisEngine } from '../analyzer/model-id.js';
+import type { RuntimeUpdateState } from '../tts/venv-bootstrap.js';
 
 const PYTHON_PROBE_TTL_MS = 10_000;
 let pythonProbeCache: { found: boolean; expiresAt: number } | null = null;
@@ -47,6 +48,8 @@ export interface SidecarDiagnosisInput {
   /** The runtime is complete but cannot run: another Python, or its interpreter
       is gone (#433). */
   needsPythonRebuild?: boolean;
+  /** The in-place update after an image update: running, or failed (#433). */
+  runtimeUpdate?: RuntimeUpdateState | null;
   /** The existing diagnostics 'sidecar' check reporting reachable. */
   sidecarReachable: boolean;
 }
@@ -62,6 +65,29 @@ function diagnosis(
 }
 
 export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis {
+  if (input.runtimeUpdate?.state === 'updating') {
+    const step = input.runtimeUpdate.step;
+    return diagnosis(
+      'fail',
+      'venv-updating',
+      `The voice engine runtime is being updated${step ? `: ${step}` : '.'}`,
+      'This runs once after an app update and can take several minutes.',
+    );
+  }
+  /* An update that took the core package with it leaves nothing to start. */
+  if (
+    input.runtimeUpdate?.state === 'failed' &&
+    !input.corePackageInstalled &&
+    !input.sidecarReachable
+  ) {
+    return diagnosis(
+      'fail',
+      'venv-broken',
+      'The voice engine runtime update failed and left the runtime unusable.',
+      'Rebuild the voice engine runtime. Your models and voices are kept.',
+      { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+    );
+  }
   /* Ahead of the parked branch, whose "Set up" answers "Already installed.". A
      reachable engine is running from somewhere else and is left to pass. */
   if (input.venvPresent && input.needsPythonRebuild && !input.sidecarReachable) {
@@ -132,6 +158,15 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'unreachable-transient',
       'The voice engine is starting up.',
       'This usually resolves within a few seconds.',
+    );
+  }
+  if (input.runtimeUpdate?.state === 'failed') {
+    return diagnosis(
+      'warn',
+      'venv-update-failed',
+      'The voice engine runtime could not be updated. It is running on the previous one.',
+      'Retry the update, or restart the app to try again.',
+      { kind: 'venv-update', label: 'Retry the update' },
     );
   }
   return diagnosis('pass', 'pass', 'Voice engine ready.', '');

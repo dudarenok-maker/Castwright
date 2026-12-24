@@ -12,6 +12,10 @@
  * the supervisor's hold unless the engine is parked. Every refusal comes before
  * the removal; the busy-job refusal is the route's.
  *
+ * `update` mode (#433) runs the bootstrap over a finished runtime, which pips
+ * the new requirements in place. Boot runs it with the engine parked and starts
+ * the engine itself, so this mode never unparks. The Retry passes `hold`.
+ *
  * The API state is BINARY: `present` (runtimeState() is 'complete') or `absent`.
  * An 'unfinished' folder counts as absent and is removed before the bootstrap
  * runs (#433). Detection is two-pronged: that rule + Python 3.12 reachability.
@@ -32,6 +36,7 @@ import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import {
   removeRuntimeDir,
+  venvCorePackageInstalled,
   resolveSidecarVenvDir,
   runtimeState,
   type RuntimeState,
@@ -50,7 +55,10 @@ export type VenvBootstrapState = 'present' | 'absent';
 
 export type VenvBootstrapJobStatus = 'detecting' | 'bootstrapping' | 'installed' | 'error';
 
-export type VenvBootstrapMode = 'install' | 'rebuild';
+export type VenvBootstrapMode = 'install' | 'rebuild' | 'update';
+
+/** An update that is running, or the last one having failed (#433). */
+export type RuntimeUpdateState = { state: 'updating'; step: string | null } | { state: 'failed' };
 
 export interface VenvBootstrapJob {
   id: string;
@@ -93,6 +101,19 @@ export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
   return registered?.getRunningJob() ?? null;
 }
 
+/** The parked reason while boot updates the runtime to a new image. */
+export const PARKED_RUNTIME_UPDATING = 'The voice engine runtime is being updated.';
+
+/** What readiness reports about the update. Boot keeps the engine parked past
+    the job itself, while the Coqui extras go in: still "updating" then, not
+    "not set up". */
+export function getRuntimeUpdate(parkedReason: string | null): RuntimeUpdateState | null {
+  return (
+    registered?.runtimeUpdate() ??
+    (parkedReason === PARKED_RUNTIME_UPDATING ? { state: 'updating', step: null } : null)
+  );
+}
+
 type BootstrapSupervisor = Pick<
   SidecarSupervisor,
   | 'parked'
@@ -127,6 +148,11 @@ export class VenvBootstrap {
   /* Rebuild jobs that have removed nothing yet. The old runtime still reads as
      complete, so recheck() must not call them done. */
   private untouched = new Set<string>();
+  /* Update jobs. The runtime reads as complete all through one, so recheck()
+     learns nothing from it. */
+  private updates = new Set<string>();
+  private updateFailed = false;
+  private finished = new Map<string, Promise<void>>();
 
   private readonly repoRoot: string;
   private readonly spawnFn: VenvSpawnFn;
@@ -175,9 +201,24 @@ export class VenvBootstrap {
     return job && job.status !== 'installed' && job.status !== 'error' ? job : null;
   }
 
+  runtimeUpdate(): RuntimeUpdateState | null {
+    const job = this.getRunningJob();
+    if (job && this.updates.has(job.id)) return { state: 'updating', step: job.step };
+    return this.updateFailed ? { state: 'failed' } : null;
+  }
+
+  /** Resolves with the job once it has ended, however it ended. */
+  async waitFor(id: string): Promise<VenvBootstrapJob> {
+    await this.finished.get(id);
+    return this.jobs.get(id)!;
+  }
+
   /** Kick off (or return the in-flight) bootstrap job. Returns synchronously;
       the spawn runs in the background and the caller polls GET /bootstrap/:id. */
-  start({ mode = 'install' }: { mode?: VenvBootstrapMode } = {}): VenvBootstrapJob {
+  start({
+    mode = 'install',
+    hold = false,
+  }: { mode?: VenvBootstrapMode; hold?: boolean } = {}): VenvBootstrapJob {
     const existing = this.getRunningJob();
     if (existing) return existing;
     const id = String(this.nextId++);
@@ -192,12 +233,21 @@ export class VenvBootstrap {
     this.jobs.set(id, job);
     this.active = id;
     if (mode === 'rebuild') this.untouched.add(id);
-    const done = mode === 'rebuild' ? this.rebuild(job) : this.run(job);
-    void done.catch((err) => {
-      this.transition(job, 'error', {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
+    if (mode === 'update') this.updates.add(id);
+    const done =
+      mode === 'rebuild'
+        ? this.rebuild(job)
+        : mode === 'update'
+          ? this.runUpdate(job, hold)
+          : this.run(job);
+    this.finished.set(
+      id,
+      done.catch((err) => {
+        this.transition(job, 'error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
     return job;
   }
 
@@ -255,27 +305,62 @@ export class VenvBootstrap {
       return;
     }
 
-    /* Every other state goes through the hold without reading the state first:
-       reading then choosing would race. A refusal rejects before `replace`. */
-    await supervisor.withSidecarHeld(replace, { fenceIfDown: true });
+    await this.finishInstalled(job, await this.runHeld(supervisor, replace));
+  }
+
+  /** Run `fn` with the voice engine stopped, and leave it as a restart needs.
+      Returns the finished job's step text. */
+  private async runHeld(supervisor: BootstrapSupervisor, fn: () => Promise<void>): Promise<string> {
+    /* Every state goes through the hold without reading the state first:
+       reading then choosing would race. A refusal rejects before `fn`. */
+    await supervisor.withSidecarHeld(fn, { fenceIfDown: true });
 
     if (supervisor.tripEvent()) {
       /* resetAndRespawn() would clear the trip, which is kept on purpose. */
-      await this.finishInstalled(
-        job,
+      return (
         'Done. Venv ready. The voice engine stays held down after repeated crash-loop exits — ' +
-          'fix the device assignment and restart the server.',
+        'fix the device assignment and restart the server.'
       );
-      return;
     }
     if (supervisor.exhaustedEvent()) {
       try {
         await supervisor.resetAndRespawn();
       } catch (err) {
-        console.warn('[venv-bootstrap] the voice engine did not start after the rebuild', err);
+        console.warn('[venv-bootstrap] the voice engine did not start after the runtime work', err);
       }
     }
-    await this.finishInstalled(job, 'Done. Venv ready.');
+    return 'Done. Venv ready.';
+  }
+
+  /** bootstrap-venv.mjs over the finished runtime: pip-in-place. Nothing is
+      removed and nothing is unparked. */
+  private async runUpdate(job: VenvBootstrapJob, hold: boolean): Promise<void> {
+    const python = this.findPythonFn();
+    if (python === null) {
+      this.updateFailed = true;
+      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      return;
+    }
+    this.transition(job, 'bootstrapping', { step: 'Updating the voice engine runtime…' });
+    const supervisor = hold ? this.getSupervisorFn() : null;
+    const update = async (): Promise<void> => {
+      try {
+        await this.spawnBootstrap(job, python);
+        this.updateFailed = false;
+      } catch (err) {
+        this.updateFailed = true;
+        /* Parked inside the hold, because releasing the hold spawns. Boot's
+           update is parked already. */
+        if (hold && !venvCorePackageInstalled(this.repoRoot) && getResolvedAutoStartSidecar()) {
+          supervisor?.park?.(PARKED_RUNTIME_MISSING);
+        }
+        throw err;
+      }
+    };
+    let step = 'Done. Venv ready.';
+    if (supervisor) step = await this.runHeld(supervisor, update);
+    else await update();
+    this.transition(job, 'installed', { step });
   }
 
   /** Remove the runtime and build it again. Runs with the engine stopped. A
@@ -293,6 +378,8 @@ export class VenvBootstrap {
         await removeRuntimeDir(this.repoRoot, resolveSidecarVenvDir(this.repoRoot));
       }
       this.untouched.delete(job.id);
+      /* The runtime an update failed on is gone. */
+      this.updateFailed = false;
       this.update(job, { step: 'Starting venv bootstrap…' });
       await this.spawnBootstrap(job, python);
       if (this.detectVenvFn(this.repoRoot) !== 'complete') throw new Error(MISSING_AFTER_EXIT);
@@ -309,7 +396,7 @@ export class VenvBootstrap {
   async recheck(id: string): Promise<VenvBootstrapJob | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
-    if (this.untouched.has(id)) return job;
+    if (this.untouched.has(id) || this.updates.has(id)) return job;
     if (this.detectVenvFn(this.repoRoot) === 'complete' && job.status !== 'installed') {
       await this.finishInstalled(job, 'Done. Venv ready.');
     }
@@ -405,5 +492,8 @@ export class VenvBootstrap {
     this.active = null;
     this.nextId = 1;
     this.untouched.clear();
+    this.updates.clear();
+    this.finished.clear();
+    this.updateFailed = false;
   }
 }

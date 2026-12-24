@@ -124,6 +124,17 @@ describe('GET /api/setup/readiness — orchestration wiring', () => {
     expect(res.body.blockers.sidecar.cause).toBe('venv-missing');
   });
 
+  it('an engine parked for a runtime update reads as updating, not "not set up" (#433)', async () => {
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => null,
+      exhaustedEvent: () => false,
+      parked: () => 'The voice engine runtime is being updated.',
+    });
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(res.body.blockers.sidecar.cause).toBe('venv-updating');
+    expect(res.body.ready).toBe(false);
+  });
+
   it('sanity: an all-healthy system reports ready:true', async () => {
     const res = await request(makeApp()).get('/api/setup/readiness');
     expect(res.status).toBe(200);

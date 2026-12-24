@@ -548,3 +548,47 @@ describe('diagnoseSidecar — a parked voice engine (#433)', () => {
     expect(result.action?.kind).toBe('venv-bootstrap');
   });
 });
+
+describe('diagnoseSidecar — a runtime update after an image update (#433)', () => {
+  const PARKED: SidecarDiagnosisInput = {
+    ...READY,
+    supervisorParked: true,
+    sidecarReachable: false,
+  };
+
+  it('a running update is venv-updating, with the step and no action', () => {
+    const r = diagnoseSidecar({
+      ...PARKED,
+      runtimeUpdate: { state: 'updating', step: 'installing requirements' },
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-updating' });
+    expect(r.message).toContain('installing requirements');
+    expect(r.action).toBeUndefined();
+  });
+
+  it('a failed update with a working runtime warns and offers Retry', () => {
+    const r = diagnoseSidecar({ ...READY, runtimeUpdate: { state: 'failed' } });
+    expect(r).toMatchObject({ status: 'warn', cause: 'venv-update-failed' });
+    expect(r.action?.kind).toBe('venv-update');
+  });
+
+  it('a failed update that left no core package fails and offers Rebuild', () => {
+    const r = diagnoseSidecar({
+      ...PARKED,
+      corePackageInstalled: false,
+      runtimeUpdate: { state: 'failed' },
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
+    expect(r.action?.kind).toBe('venv-rebuild');
+  });
+
+  it('a failed update does not hide an engine that gave up', () => {
+    const r = diagnoseSidecar({
+      ...READY,
+      sidecarReachable: false,
+      supervisorExhausted: true,
+      runtimeUpdate: { state: 'failed' },
+    });
+    expect(r.cause).toBe('supervisor-exhausted');
+  });
+});

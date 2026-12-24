@@ -589,3 +589,176 @@ describe('VenvBootstrap rebuild', () => {
     expect(state.kills).toBe(0);
   });
 });
+
+/* Plan 307 task 6 (#433) — the in-place update after an image update, and its
+   Retry. Real supervisor, real runtime folder, fake spawns. */
+describe('VenvBootstrap update', () => {
+  const UPDATING = 'The voice engine runtime is being updated.';
+
+  /** A finished runtime; `core` also writes the package the engine needs to start. */
+  function makeRuntime(core = true): { root: string; dir: string } {
+    const root = makeUnfinishedRuntime();
+    const dir = join(root, 'server', 'tts-sidecar', '.venv');
+    writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+    if (core) mkdirSync(join(dir, 'Lib', 'site-packages', 'fastapi'), { recursive: true });
+    return { root, dir };
+  }
+
+  function makeEngine() {
+    const state = { kills: 0 };
+    const spawnFn = vi.fn(
+      async (o: SpawnSidecarOpts) =>
+        ({
+          pid: 1,
+          child: {},
+          kill: async () => {
+            state.kills++;
+            setTimeout(() => o.onExit?.(null, 'SIGTERM'), 0);
+          },
+        }) as never,
+    );
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart: true, modelKey: 'kokoro-v1' as never, repoRoot: '/repo' }),
+      spawnFn,
+      delayFn: async () => {},
+      probeFn: async () => false,
+      log: () => {},
+      warn: () => {},
+    });
+    return { sup, spawnFn, state };
+  }
+
+  function makeUpdate(
+    root: string,
+    sup: SidecarSupervisor,
+    opts: { exitCode?: number; onBootstrap?: () => void } = {},
+  ) {
+    const spawnFn = vi.fn(() => {
+      opts.onBootstrap?.();
+      return makeFakeChild(opts.exitCode ?? 0) as never;
+    });
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn,
+      getSupervisorFn: () => sup,
+    });
+    return { b, spawnFn };
+  }
+
+  it('runs the bootstrap on a finished runtime and never unparks the engine', async () => {
+    const { root, dir } = makeRuntime();
+    const { sup, spawnFn: engineSpawn } = makeEngine();
+    sup.park(UPDATING);
+    const hold = vi.spyOn(sup, 'withSidecarHeld');
+    const { b, spawnFn } = makeUpdate(root, sup);
+    const job = await b.waitFor(b.start({ mode: 'update' }).id);
+    expect(job.status).toBe('installed');
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+    expect(hold).not.toHaveBeenCalled();
+    expect(sup.parked()).toBe(UPDATING);
+    expect(engineSpawn).not.toHaveBeenCalled();
+    expect(b.runtimeUpdate()).toBeNull();
+  });
+
+  it('reports the step while it runs', async () => {
+    const { root } = makeRuntime();
+    const { sup } = makeEngine();
+    const seen: unknown[] = [];
+    const made: { b: VenvBootstrap } = makeUpdate(root, sup, {
+      onBootstrap: () => seen.push(made.b.runtimeUpdate()),
+    });
+    await made.b.waitFor(made.b.start({ mode: 'update' }).id);
+    expect(seen).toEqual([{ state: 'updating', step: 'Updating the voice engine runtime…' }]);
+  });
+
+  it('recheck() does not call a running or failed update done', async () => {
+    const { root } = makeRuntime();
+    const { sup } = makeEngine();
+    sup.park(UPDATING);
+    const { b } = makeUpdate(root, sup, { exitCode: 1 });
+    const job = b.start({ mode: 'update' });
+    expect((await b.recheck(job.id))?.status).not.toBe('installed');
+    await b.waitFor(job.id);
+    expect((await b.recheck(job.id))?.status).toBe('error');
+    expect(sup.parked()).toBe(UPDATING);
+  });
+
+  it('a failed update is remembered until a later one succeeds', async () => {
+    const { root } = makeRuntime();
+    const { sup } = makeEngine();
+    let exitCode = 1;
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => makeFakeChild(exitCode) as never,
+      getSupervisorFn: () => sup,
+    });
+    const failed = await b.waitFor(b.start({ mode: 'update' }).id);
+    expect(failed.status).toBe('error');
+    expect(b.runtimeUpdate()).toEqual({ state: 'failed' });
+    exitCode = 0;
+    await b.waitFor(b.start({ mode: 'update' }).id);
+    expect(b.runtimeUpdate()).toBeNull();
+  });
+
+  it('Retry with the engine running: holds it for the update, then starts it again', async () => {
+    const { root } = makeRuntime();
+    const { sup, spawnFn: engineSpawn, state } = makeEngine();
+    await sup.start();
+    const hold = vi.spyOn(sup, 'withSidecarHeld');
+    const during: unknown[] = [];
+    const { b } = makeUpdate(root, sup, {
+      onBootstrap: () => during.push(state.kills, sup.current()),
+    });
+    const job = await b.waitFor(b.start({ mode: 'update', hold: true }).id);
+    expect(job.status).toBe('installed');
+    expect(hold).toHaveBeenCalledWith(expect.any(Function), { fenceIfDown: true });
+    expect(during).toEqual([1, null]);
+    expect(engineSpawn).toHaveBeenCalledTimes(2);
+    expect(sup.current()).not.toBeNull();
+  });
+
+  it('a Retry refused by another hold runs nothing and keeps the earlier failure', async () => {
+    const { root } = makeRuntime();
+    const { sup } = makeEngine();
+    await sup.start();
+    let release: (() => void) | undefined;
+    const other = sup.withSidecarHeld(() => new Promise<void>((r) => (release = r)));
+    await until(() => release !== undefined);
+    const { b, spawnFn } = makeUpdate(root, sup);
+    const job = await b.waitFor(b.start({ mode: 'update', hold: true }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toMatch(/already held/);
+    expect(spawnFn).not.toHaveBeenCalled();
+    release!();
+    await other;
+  });
+
+  it('a failed Retry with the core package still there starts the engine again', async () => {
+    const { root } = makeRuntime();
+    const { sup, spawnFn: engineSpawn } = makeEngine();
+    await sup.start();
+    const { b } = makeUpdate(root, sup, { exitCode: 1 });
+    const job = await b.waitFor(b.start({ mode: 'update', hold: true }).id);
+    expect(job.status).toBe('error');
+    expect(b.runtimeUpdate()).toEqual({ state: 'failed' });
+    expect(sup.parked()).toBeNull();
+    expect(engineSpawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed Retry that lost the core package ends parked, with no spawn in between', async () => {
+    const { root, dir } = makeRuntime();
+    const { sup, spawnFn: engineSpawn } = makeEngine();
+    await sup.start();
+    const { b } = makeUpdate(root, sup, {
+      exitCode: 1,
+      onBootstrap: () => rmSync(join(dir, 'Lib'), { recursive: true, force: true }),
+    });
+    const job = await b.waitFor(b.start({ mode: 'update', hold: true }).id);
+    expect(job.status).toBe('error');
+    expect(sup.parked()).not.toBeNull();
+    expect(engineSpawn).toHaveBeenCalledTimes(1);
+  });
+});

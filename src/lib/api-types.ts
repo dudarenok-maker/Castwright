@@ -8159,9 +8159,9 @@ export interface components {
          *     server/src/routes/setup-readiness.ts — keep them in lockstep.
          * @enum {string}
          */
-        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
+        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "venv-updating" | "venv-update-failed" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
         /** @enum {string} */
-        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "qwen-install" | "kokoro-install" | "coqui-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
+        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "venv-update" | "qwen-install" | "kokoro-install" | "coqui-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
         /** @description A safe automated fix offered alongside a diagnosis. */
         BlockerAction: {
             kind: components["schemas"]["BlockerActionKind"];
@@ -15872,6 +15872,12 @@ export interface operations {
                      *     engine is stopped for the duration.
                      */
                     rebuild?: boolean;
+                    /**
+                     * @description Retry the in-place update of the runtime to this release's
+                     *     requirements. The voice engine is stopped for the duration.
+                     *     Ignored when `rebuild` is true.
+                     */
+                    update?: boolean;
                 };
             };
         };
@@ -15885,7 +15891,7 @@ export interface operations {
                     "application/json": components["schemas"]["VenvBootstrapJob"];
                 };
             };
-            /** @description A rebuild was refused because a generation, voice-design or analysis job is running. */
+            /** @description A rebuild or update was refused because a generation, voice-design or analysis job is running. */
             409: {
                 headers: {
                     [name: string]: unknown;

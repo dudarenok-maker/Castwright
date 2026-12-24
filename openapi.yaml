@@ -6355,6 +6355,12 @@ paths:
                   description: |
                     Remove the voice engine runtime and build it again. The voice
                     engine is stopped for the duration.
+                update:
+                  type: boolean
+                  description: |
+                    Retry the in-place update of the runtime to this release's
+                    requirements. The voice engine is stopped for the duration.
+                    Ignored when `rebuild` is true.
       responses:
         '202':
           description: Job accepted and started.
@@ -6362,7 +6368,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VenvBootstrapJob' }
         '409':
-          description: A rebuild was refused because a generation, voice-design or analysis job is running.
+          description: A rebuild or update was refused because a generation, voice-design or analysis job is running.
           content:
             application/json:
               schema:
@@ -11804,7 +11810,8 @@ components:
         Terminal reason a setup blocker is in its current state. `pass` is the
         shared healthy value. Mirrors BlockerCause in
         server/src/routes/setup-readiness.ts — keep them in lockstep.
-      enum: [python-missing, venv-missing, venv-broken, supervisor-exhausted,
+      enum: [python-missing, venv-missing, venv-broken, venv-updating,
+             venv-update-failed, supervisor-exhausted,
              supervisor-tripped, unreachable-transient, unreachable-no-supervisor,
              sidecar-blocked, no-engine-installed, weights-missing,
              cannot-confirm-engine, package-broken, ffmpeg-missing,
@@ -11813,7 +11820,7 @@ components:
 
     BlockerActionKind:
       type: string
-      enum: [venv-bootstrap, venv-rebuild, qwen-install, kokoro-install, coqui-install,
+      enum: [venv-bootstrap, venv-rebuild, venv-update, qwen-install, kokoro-install, coqui-install,
              sidecar-restart, ollama-install, ollama-pull, navigate]
 
     BlockerAction:
