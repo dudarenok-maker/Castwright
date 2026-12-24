@@ -8,7 +8,7 @@ import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -156,6 +156,52 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
   return units;
 }
 
+/* Words that open or join a name and are not the name. */
+const NAME_ARTICLES = new Set(['the', 'a', 'an', 'of']);
+/* A word as a name is counted: apostrophes inside it kept (`O'Brien`). */
+const MENTION_RE = /\p{L}+(?:'\p{L}+)*/gu;
+
+/** The roster for a units prompt: characters `text` names most come first (name
+    or alias words, as the name index reads them), `narrator` before all; ties
+    keep their order. A minor character listed above the lead could otherwise
+    take all of the lead's lines. */
+export function orderRosterByMentions<T extends RosterEntry>(
+  roster: readonly T[],
+  text: string,
+  conventions: LanguageConventions,
+): T[] {
+  const straight = (s: string): string => s.replaceAll('’', "'");
+  /* Short names are indexed too; `idOf` decides when one counts. */
+  const { stems } = buildNameIndex(
+    /* The name goes in as an alias: the index then skips the lowercase words of
+       a multi-word one (`Lady with the Dog`). */
+    roster.map((c) => ({
+      id: c.id,
+      name: '',
+      aliases: [c.name, ...(c.aliases ?? [])].map(straight),
+    })),
+    { ...conventions, minStemLength: 1 },
+  );
+  const titles = new Set(conventions.abbreviations?.map((a) => a.toLowerCase()));
+  const idOf = (word: string): string | undefined => {
+    const stem = conventions.nameStemmer(word.toLowerCase());
+    if (NAME_ARTICLES.has(stem)) return undefined;
+    /* A short name is told from a word by its capital; `I` and `Mr` are neither. */
+    const short = stem.length < conventions.minStemLength;
+    if (short && (!/^\p{Lu}/u.test(word) || stem === 'i' || titles.has(stem))) return undefined;
+    return stems.get(stem);
+  };
+  const mentions = new Map<string, number>();
+  for (const [word] of straight(text).matchAll(MENTION_RE)) {
+    /* `d'Artagnan` may be listed as `Artagnan`: else try the parts. */
+    for (const id of idOf(word) ? [idOf(word)] : word.split("'").map(idOf)) {
+      if (id) mentions.set(id, (mentions.get(id) ?? 0) + 1);
+    }
+  }
+  const rank = (c: T) => (c.id === 'narrator' ? Infinity : (mentions.get(c.id) ?? 0));
+  return [...roster].sort((a, b) => rank(b) - rank(a));
+}
+
 /** The numbered units of a stage-2 call's body, in reading order: the dialogue
     structure's spans, cut into sentences. */
 export function buildStage2Units(
@@ -194,23 +240,43 @@ export function normaliseEcho(text: string): string | null {
   return word ? word.toLowerCase().replaceAll('’', "'") : null;
 }
 
+const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
+/* The tag a unit opens with, behind any quote marks and spaces. */
+const LEADING_UNIT_TAG_RE = new RegExp(
+  `^[\\s\\p{Quotation_Mark}]*\\[(${AUDIO_TAGS.join('|')})\\]`,
+  'iu',
+);
+
+/** Whether `echo` names the unit `text`: its first word, whole or cut at its
+    apostrophe, or (for an echo with no word) the tag it opens with. */
+function echoesUnit(text: string, echo: string): boolean {
+  const word = normaliseEcho(echo);
+  if (word === null) {
+    const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
+    return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
+  }
+  const first = normaliseEcho(text);
+  return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+}
+
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
-/** Per unit, whether its echo is its own first word (also when a neighbour
-    shares that word), the first word of the unit before or after it, or
+/** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
+    neighbour matches too), is the first word of the unit before or after it, or
     neither. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
 ): Array<'own' | 'neighbour' | 'stray'> {
-  const firstWords = units.map((u) => normaliseEcho(body.slice(u.start, u.end)));
-  return units.map((_, i) => {
+  const texts = units.map((u) => body.slice(u.start, u.end));
+  const firstWords = texts.map(normaliseEcho);
+  return texts.map((text, i) => {
+    if (echoesUnit(text, echoes[i])) return 'own';
     const echo = normaliseEcho(echoes[i]);
     if (echo === null) return 'stray';
-    if (echo === firstWords[i]) return 'own';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
   });
 }
@@ -352,8 +418,9 @@ export function mapFullSpeakersOntoUnits(
 }
 
 export type UnitsRejectReason =
-  | 'length-mismatch'
+  | 'unit-numbers'
   | 'empty-speaker'
+  | 'unknown-speaker'
   | 'split-not-found'
   | 'split-ambiguous'
   | 'shifted'
@@ -369,14 +436,16 @@ export type UnitsRehydrateResult =
       serverStampedEmotions: number;
       evRun: ShiftRun;
       echo: EchoCounts;
+      unknownSpeakers: number;
     }
   | {
       ok: false;
       reason: UnitsRejectReason;
       detail: string;
-      /* Both null only when the length is wrong (U1). */
+      /* All null only when the unit numbers are wrong (U1). */
       evRun: ShiftRun | null;
       echo: EchoCounts | null;
+      unknownSpeakers: number | null;
     };
 
 /* The model writes `c` only below the UI's low-confidence line. */
@@ -426,53 +495,103 @@ function locateSplit(
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
 }
 
+/* How many numbers of each kind a `unit-numbers` detail lists. */
+const LISTED_NUMBERS = 5;
+
+/** U1: the reply's entries in unit order, when their numbers are exactly
+    1..unitCount, each once; else what is wrong with them. `reply` is not
+    changed. */
+export function orderUnitEntries(
+  unitCount: number,
+  reply: Stage2UnitsOutput,
+): { ok: true; entries: Stage2UnitsOutput['u'] } | { ok: false; detail: string } {
+  const seen = new Set<number>();
+  const repeated = new Set<number>();
+  const outOfRange = new Set<number>();
+  for (const [n] of reply.u) {
+    if (n < 1 || n > unitCount) outOfRange.add(n);
+    else if (seen.has(n)) repeated.add(n);
+    else seen.add(n);
+  }
+  const missing: number[] = [];
+  for (let n = 1; n <= unitCount; n++) if (!seen.has(n)) missing.push(n);
+  const wrong = (
+    [
+      ['missing', missing],
+      ['repeated', [...repeated]],
+      ['out of range', [...outOfRange]],
+    ] as const
+  ).filter(([, numbers]) => numbers.length);
+  if (wrong.length) {
+    const detail = wrong
+      .map(([what, numbers]) => `${what} ${numbers.slice(0, LISTED_NUMBERS).join(', ')}`)
+      .join('; ');
+    return { ok: false, detail };
+  }
+  return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; entry k answers `units[k]`. The reply is accepted whole or rejected
-    whole (rules U1 to U5). */
+    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
+    of the call's prompt, `narrator` included. The reply is accepted whole or
+    rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
+  rosterIds: ReadonlySet<string>,
 ): UnitsRehydrateResult {
-  const entries = reply.u;
-  if (entries.length !== units.length) {
+  const ordered = orderUnitEntries(units.length, reply);
+  if (!ordered.ok) {
     return {
       ok: false,
-      reason: 'length-mismatch',
-      detail: `${entries.length} entries for ${units.length} units`,
+      reason: 'unit-numbers',
+      detail: ordered.detail,
       evRun: null,
       echo: null,
+      unknownSpeakers: null,
     };
   }
+  const { entries } = ordered;
 
   const classes = classifyEchoes(
     body,
     units,
-    entries.map(([w]) => w),
+    entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
   for (const kind of classes) echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
-    entries.map(([, who]) => who),
+    entries.map(([, , who]) => who),
     EV_RUN_LENGTH,
   );
+  /* U2: per unit with a speaker outside the roster, the unit and the first such id. */
+  const unknown = entries.flatMap(([, , who, extras], i) => {
+    const id = [who, extras?.split?.who].find((s) => s !== undefined && !rosterIds.has(s));
+    return id === undefined ? [] : [{ unit: units[i].id, id }];
+  });
+  const unknownSpeakers = unknown.length;
   const reject = (reason: UnitsRejectReason, detail: string): UnitsRehydrateResult => ({
     ok: false,
     reason,
     detail,
     evRun,
     echo,
+    unknownSpeakers,
   });
 
   const blank = entries.findIndex(
-    ([, who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
+    ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
+  if (unknownSpeakers > echoStrayLimit(units.length)) {
+    return reject('unknown-speaker', `unit ${unknown[0].unit} ${JSON.stringify(unknown[0].id)}`);
+  }
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , extras]] of entries.entries()) {
+  for (const [i, [, , , extras]] of entries.entries()) {
     if (!extras?.split) continue;
     const cut = locateSplit(body, units[i], extras.split.start);
     if (typeof cut !== 'number') {
@@ -516,7 +635,7 @@ export function rehydrateUnitsStage2(
       ...(emotion ? { emotion } : {}),
     });
   };
-  for (const [i, [, who, extras]] of entries.entries()) {
+  for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
     add(units[i].start, cut ?? units[i].end, who, extras);
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
@@ -528,20 +647,86 @@ export function rehydrateUnitsStage2(
     serverStampedEmotions,
     evRun,
     echo,
+    unknownSpeakers,
   };
 }
 
 type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
 
+/** One character both full replies hear and the units reply mostly does not:
+    the numbers of the units both give to `id`, and who the units reply gives
+    those units to (unit counts and unit numbers per speaker). */
+export type LostSpeaker = {
+  id: string;
+  units: number[];
+  given: Record<string, number>;
+  givenUnits: Record<string, number[]>;
+};
+
+/* Bar 5 sees a character only from this many units, and calls it lost below this
+   share of them. */
+const LOST_MIN_UNITS = 3;
+const LOST_KEPT_SHARE = 0.5;
+
+/** Bar 5 (plan 298, "no lost speaker") over one speaker per unit for each side. */
+function findLostSpeakers(
+  units: Stage2Unit[],
+  fullA: Array<string | undefined>,
+  fullB: Array<string | undefined>,
+  reply: Array<string | undefined>,
+): LostSpeaker[] {
+  const norm = (id: string | undefined) => (id === undefined ? '' : normaliseSpeakerId(id));
+  const heard = new Map<string, number[]>();
+  units.forEach((_, i) => {
+    const id = norm(fullA[i]);
+    if (!id || id === 'narrator' || id !== norm(fullB[i])) return;
+    heard.set(id, [...(heard.get(id) ?? []), i]);
+  });
+  return [...heard].flatMap(([id, at]) => {
+    if (at.length < LOST_MIN_UNITS) return [];
+    const given = new Map<string, number[]>();
+    for (const i of at) given.set(norm(reply[i]), [...(given.get(norm(reply[i])) ?? []), units[i].id]);
+    if ((given.get(id)?.length ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
+    return [
+      {
+        id,
+        units: at.map((i) => units[i].id),
+        given: Object.fromEntries([...given].map(([who, ids]) => [who, ids.length])),
+        givenUnits: Object.fromEntries(given),
+      },
+    ];
+  });
+}
+
+/** A speech unit the units reply and fullA give to different speakers. */
+export type SpeechDiff = { unit: number; units: string; full: string };
+
+function findSpeechDiffs(
+  units: Stage2Unit[],
+  full: Array<string | undefined>,
+  reply: Array<string | undefined>,
+): SpeechDiff[] {
+  return units.flatMap((unit, i) => {
+    const a = full[i];
+    const b = reply[i];
+    if (unit.kind !== 'speech' || a === undefined || b === undefined) return [];
+    /* Both normalised: a difference of case would show which reply an id is from. */
+    const diff = { unit: unit.id, units: normaliseSpeakerId(b), full: normaliseSpeakerId(a) };
+    return diff.units === diff.full ? [] : [diff];
+  });
+}
+
 /** Shadow mode's measurements (plan task 11), all pure. `unitsVsFullA` and
     `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
-    `shRun` whenever a reply parsed and fullA returned; `fullBVsFullA` and
-    `controlShRun` whenever both full calls returned. */
+    `shRun` whenever `entries` (the reply in unit order, `orderUnitEntries`) is
+    non-null and fullA returned; `fullBVsFullA` and `controlShRun` whenever both
+    full calls returned; `lostSpeakers` for an accepted reply with both;
+    `speechDiffs` for an accepted reply with fullA. */
 export function compareUnitsWithFull(
   body: string,
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
-  reply: Stage2UnitsOutput | null,
+  entries: Stage2UnitsOutput['u'] | null,
   echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
@@ -554,13 +739,15 @@ export function compareUnitsWithFull(
   splits: number | null;
   serverStampedEmotions: number | null;
   mixedUnits: number | null;
+  lostSpeakers: LostSpeaker[] | null;
+  speechDiffs: SpeechDiff[] | null;
 } {
   const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
   const shRun =
-    reply && mappedA
+    entries && mappedA
       ? findShiftRuns(
           mappedA.speakers,
-          reply.u.map(([, who]) => who),
+          entries.map(([, , who]) => who),
           SH_RUN_LENGTH,
         )
       : null;
@@ -576,6 +763,10 @@ export function compareUnitsWithFull(
         )
       : null;
   const mappedB = fullA && fullB ? mapFullSpeakersOntoUnits(body, units, fullB) : null;
+  /* The units side is read off the rebuilt sentences, as the full sides are, so
+     a split unit goes to whoever speaks most of it. */
+  const mappedUnits =
+    rebuilt && mappedA ? mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers : null;
   return {
     unitsVsFullA: rebuilt && fullA ? compareSpeakerMaps(body, rebuilt.sentences, fullA) : null,
     fullBVsFullA: fullA && fullB ? compareSpeakerMaps(body, fullB, fullA) : null,
@@ -586,6 +777,11 @@ export function compareUnitsWithFull(
     splits: rebuilt?.splits ?? null,
     serverStampedEmotions: rebuilt?.serverStampedEmotions ?? null,
     mixedUnits: mappedA?.mixedUnits ?? null,
+    lostSpeakers:
+      mappedUnits && mappedA && mappedB
+        ? findLostSpeakers(units, mappedA.speakers, mappedB.speakers, mappedUnits)
+        : null,
+    speechDiffs: mappedUnits && mappedA ? findSpeechDiffs(units, mappedA.speakers, mappedUnits) : null,
   };
 }
 
@@ -649,6 +845,9 @@ export const shadowRecordSchema = z.object({
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */
   runnerRetry: z.boolean(),
+  /* Units naming a speaker outside the roster (U2). Absent when U1 failed, when the
+     units call threw, and in records written before the count. */
+  unknownSpeakers: z.number().int().nonnegative().optional(),
   unitsVsFullA: speakerMapComparisonSchema.nullable(),
   fullBVsFullA: speakerMapComparisonSchema.nullable(),
   evRun: shiftRunSchema.nullable(),
@@ -659,6 +858,25 @@ export const shadowRecordSchema = z.object({
   splits: z.number().int().nonnegative().nullable(),
   serverStampedEmotions: z.number().int().nonnegative().nullable(),
   mixedUnits: z.number().int().nonnegative().nullable(),
+  /* Bar 5. Null unless the reply was accepted and both full calls returned; absent
+     in records written before it. */
+  lostSpeakers: z
+    .array(
+      z.object({
+        id: z.string(),
+        units: z.array(z.number().int().positive()),
+        given: z.record(z.string(), z.number().int().positive()),
+        givenUnits: z.record(z.string(), z.array(z.number().int().positive())),
+      }),
+    )
+    .nullable()
+    .optional(),
+  /* The units to read after the run. Null unless the reply was accepted and fullA
+     returned; absent in records written before it. */
+  speechDiffs: z
+    .array(z.object({ unit: z.number().int().positive(), units: z.string(), full: z.string() }))
+    .nullable()
+    .optional(),
   calls: z.object({
     units: callTimingSchema,
     fullA: callTimingSchema,

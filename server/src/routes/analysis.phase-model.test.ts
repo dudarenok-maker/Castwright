@@ -9,7 +9,7 @@
    Uses the same spy-analyzer + stub-manuscript harness as
    analysis-pipelining.test.ts so no network / Ollama calls are made. */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { buildNonStoryClassifier, buildStage1ChapterInbox, combineAnalysisEngines, contextWindowCastTrimmedWarningMessage, contextWindowTooSmallWarningMessage, tpmCastTrimmedWarningMessage, noteReasoningOverflow, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
@@ -28,6 +28,14 @@ import { resolveStage1ChunkCharBudget, trimStage1CastToFit, STAGE1_CLAMPED_ANSWE
 import { buildSystemInstruction, loadSkill, estimateInputTokens as estimateStage1Tokens } from '../analyzer/gemini.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import { resolveStage2ChunkCharBudget } from '../analyzer/stage2-chunk.js';
+
+/* The spy analyzers have no units method, so stage 2 runs full text. */
+beforeEach(() => {
+  vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 /* ── spy analyzer / selection helpers (mirrors analysis-pipelining.test.ts) */
 

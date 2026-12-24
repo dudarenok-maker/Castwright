@@ -222,7 +222,7 @@ export const stage2CompactSchema = z
   .strict();
 
 /* #2366 (plan 298) — the "numbered units" stage-2 reply: one positional tuple
-   `[first word, speaker, extras?]` per server-built unit. No `.min()` on the
+   `[line number, first word, speaker, extras?]` per server-built unit. No `.min()` on the
    strings or on `u`: the rebuild checks both on every engine. */
 const stage2UnitsSplitSchema = z
   .object({
@@ -241,7 +241,9 @@ const stage2UnitsExtrasSchema = z
   .strict();
 export const stage2UnitsSchema = z
   .object({
-    u: z.array(z.tuple([z.string(), z.string(), stage2UnitsExtrasSchema.optional()])),
+    u: z.array(
+      z.tuple([z.number().int(), z.string(), z.string(), stage2UnitsExtrasSchema.optional()]),
+    ),
   })
   .strict();
 
@@ -252,9 +254,9 @@ export const stage2UnitsGrammarSchema = z
   .object({
     u: z.array(
       z
-        .array(z.union([z.string(), stage2UnitsExtrasSchema]))
-        .min(2)
-        .max(3),
+        .array(z.union([z.number().int(), z.string(), stage2UnitsExtrasSchema]))
+        .min(3)
+        .max(4),
     ),
   })
   .strict();

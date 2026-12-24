@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
 import { readPrompt } from '../config/prompts.js';
-import { createStage2ShapeLatch, resolveStage2Shape } from './stage2-output-shape.js';
+import { createStage2ShapeLatch, hasWrappedLines, resolveStage2Shape } from './stage2-output-shape.js';
 
 vi.mock('../config/prompts.js', () => ({ readPrompt: vi.fn() }));
 
@@ -109,5 +109,78 @@ describe('resolveStage2Shape', () => {
   it('reports only the language reason when the structure engine is also off', async () => {
     await resolveStage2Shape('compact', 'ru', false, createStage2ShapeLatch());
     expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+  });
+});
+
+describe('hasWrappedLines', () => {
+  /* One sentence per paragraph, each on one line. */
+  const PROSE = Array.from({ length: 40 }, (_, i) => `He walked to door number ${i}.`);
+  /* The same sentence hard-wrapped over two lines. */
+  const WRAPPED = 'She had never once thought about how she\nwas going to get out again.';
+
+  it('is false for one paragraph per line, with or without blank lines', () => {
+    expect(hasWrappedLines(PROSE.join('\n'))).toBe(false);
+    expect(hasWrappedLines(PROSE.join('\n\n'))).toBe(false);
+  });
+
+  it.each([
+    ['lines that carry on in lowercase', [WRAPPED, WRAPPED, WRAPPED].join('\n\n')],
+    ['CRLF line ends', [WRAPPED, WRAPPED, WRAPPED].join('\n\n').replaceAll('\n', '\r\n')],
+    ['a blank line between the printed lines', [WRAPPED, WRAPPED, WRAPPED].join('\n').replaceAll('\n', '\n\n')],
+    ['hyphenated line ends', Array(3).fill('It was some-\nthing else.').join('\n')],
+    ['a carry-on behind a quote mark and a parser tag', Array(3).fill('He turned to the\n[excited] “window and ran.').join('\n')],
+  ])('is true for %s', (_name, body) => {
+    expect(hasWrappedLines(body)).toBe(true);
+  });
+
+  it('is true when most lines run into the next one, even before a capital', () => {
+    const lines = Array.from({ length: 12 }, (_, i) => `Shall I compare thee to day ${i},`);
+    expect(hasWrappedLines(lines.join('\n'))).toBe(true);
+  });
+
+  it('is false for one or two stray breaks', () => {
+    expect(hasWrappedLines([...PROSE, WRAPPED].join('\n'))).toBe(false);
+    expect(hasWrappedLines([...PROSE, WRAPPED, WRAPPED].join('\n'))).toBe(false);
+  });
+
+  /* Each of these sits just under one threshold, so loosening it turns it red. */
+  it('is false for three carry-ons that are under 2% of the line pairs', () => {
+    const long = Array.from({ length: 5 }, () => PROSE).flat();
+    expect(hasWrappedLines([...long, WRAPPED, WRAPPED, WRAPPED].join('\n\n'))).toBe(false);
+  });
+
+  it('is false for eight run-on lines that are under 20% of the line pairs', () => {
+    const verse = Array.from({ length: 10 }, (_, i) => `Shall I compare thee to day ${i},`);
+    expect(hasWrappedLines([...verse, ...PROSE, ...PROSE].join('\n'))).toBe(false);
+  });
+
+  it('is false for seven run-on lines, however large their share', () => {
+    const lines = Array.from({ length: 8 }, (_, i) => `Shall I compare thee to day ${i},`);
+    expect(hasWrappedLines(lines.join('\n'))).toBe(false);
+  });
+
+  it('does not read a parser tag before a capital as a lowercase start', () => {
+    const body = Array(3).fill('The list of things\n\n[excited] Then he ran.').join('\n\n');
+    expect(hasWrappedLines(body)).toBe(false);
+  });
+
+  it('does not read a parser tag at a line end as the end of the line', () => {
+    const body = Array(3).fill('She turned to the [sighs]\nwindow and ran.').join('\n\n');
+    expect(hasWrappedLines(body)).toBe(true);
+  });
+
+  it('is false for a short verse in a normal chapter', () => {
+    const verse = 'Twinkle, twinkle, little bat,\nHow I wonder where you are,\nUp above the world so high,\nLike a tea-tray in the sky.';
+    expect(hasWrappedLines([...PROSE, verse, ...PROSE].join('\n\n'))).toBe(false);
+  });
+
+  it('is false for unended lines set apart by blank lines (a list, a contents page)', () => {
+    const list = Array.from({ length: 20 }, (_, i) => `Part ${i}`);
+    expect(hasWrappedLines(list.join('\n\n'))).toBe(false);
+  });
+
+  it('is false for dialogue lines that end their quotation', () => {
+    const talk = Array.from({ length: 12 }, () => '“Where did you go?” “Nowhere at all”\n“Nowhere,” she said.');
+    expect(hasWrappedLines(talk.join('\n'))).toBe(false);
   });
 });

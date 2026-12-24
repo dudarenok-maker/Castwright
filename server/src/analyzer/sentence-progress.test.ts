@@ -32,24 +32,27 @@ describe('countStreamedSentences', () => {
 });
 
 describe('countStreamedSentences on a units reply', () => {
-  const reply = '{"u":[["a","b"],["c"';
+  const reply = '{"u":[[1,"a","b"],[2,"c"';
   const fence = '```json\n';
 
   it('counts one per tuple, and not a split object', () => {
-    const buf = '{"u":[["Leave","oduvan"],["said","narrator",{"split":{"start":"x","who":"b"}}],["The';
+    const buf = '{"u":[[1,"Leave","oduvan"],[2,"said","narrator",{"split":{"start":"x","who":"b"}}],[3,"The';
     expect(countStreamedSentences(buf)).toBe(3);
+  });
+  it('counts numbered tuples', () => {
+    expect(countStreamedSentences('{"u":[[1,"Leave","oduvan"],[2,"said"')).toBe(2);
   });
   it('counts 0 before the first tuple opens', () => {
     expect(countStreamedSentences('{"u":[')).toBe(0);
   });
   it('does not count a [ inside a string', () => {
-    expect(countStreamedSentences('{"u":[["[x] y","a"],["z"')).toBe(2);
+    expect(countStreamedSentences('{"u":[[1,"[x] y","a"],[2,"z"')).toBe(2);
   });
   it('does not end a string at an escaped quote', () => {
-    expect(countStreamedSentences('{"u":[["he said \\"[","a"],["z"')).toBe(2);
+    expect(countStreamedSentences('{"u":[[1,"he said \\"[","a"],[2,"z"')).toBe(2);
   });
   it('ends a string after an escaped backslash', () => {
-    expect(countStreamedSentences('{"u":[["a \\\\","b"],["c"')).toBe(2);
+    expect(countStreamedSentences('{"u":[[1,"a \\\\","b"],[2,"c"')).toBe(2);
   });
   it('skips leading whitespace', () => {
     expect(countStreamedSentences(`  \n${reply}`)).toBe(2);
@@ -59,7 +62,7 @@ describe('countStreamedSentences on a units reply', () => {
     expect(countStreamedSentences(`  \n${fence}${reply}`)).toBe(2);
   });
   it('counts a pretty-printed reply the same', () => {
-    const buf = '{\n  "u": [\n    [\n      "a",\n      "b"\n    ],\n    [\n      "c"';
+    const buf = '{\n  "u": [\n    [\n      1,\n      "a",\n      "b"\n    ],\n    [\n      2,\n      "c"';
     expect(countStreamedSentences(buf)).toBe(2);
   });
   it('counts a full-text reply behind a fence by its characterId keys', () => {

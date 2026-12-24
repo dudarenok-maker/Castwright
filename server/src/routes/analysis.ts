@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, markServedBy, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -258,8 +258,10 @@ import {
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import {
   buildStage2Units,
+  orderRosterByMentions,
   renderUnitLines,
   rehydrateUnitsStage2,
+  orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
   shadowRecordSchema,
@@ -269,6 +271,7 @@ import {
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
+  hasWrappedLines,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
@@ -3440,9 +3443,22 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
-const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[w,who],…]}\`: one tuple per
-numbered line, in order, where \`w\` echoes that line's first word. Return ONLY a
+const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
+numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
 JSON object matching the schema. No prose, no code fences.`;
+
+/* The roster a prompt lists. The units variant puts the characters this call's
+   own text names most first; units run on English only. The full-text variant
+   keeps cast order. */
+function stage2PromptRoster(
+  characters: Stage1Output['characters'],
+  text: string,
+  unitLines: string | undefined,
+): Stage1Output['characters'] {
+  return unitLines === undefined
+    ? characters
+    : orderRosterByMentions(characters, text, conventionsFor('en')!);
+}
 
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
    variant of either builder. */
@@ -3499,7 +3515,7 @@ fast — refer back to them only if you genuinely can't disambiguate.
 
 \`\`\`json
 ${JSON.stringify(
-  stage1.characters.map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, chapter.body, unitLines).map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3596,7 +3612,7 @@ id). Name, aliases and role are included for disambiguation.
 
 \`\`\`json
 ${JSON.stringify(
-  stage1.characters.map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, subBody, unitLines).map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3715,6 +3731,7 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
+  rosterIds: ReadonlySet<string>;
   unitLines: string;
   analyzer: Analyzer;
   unitsPrompt: string;
@@ -3764,7 +3781,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3804,15 +3821,17 @@ async function runShadowCall(c: {
     return fullA;
   } finally {
     try {
-      const echoClasses =
-        reply && reply.u.length === c.units.length
-          ? classifyEchoes(c.body, c.units, reply.u.map(([w]) => w))
-          : null;
+      /* Null when U1 failed: an entry's place then says nothing about its unit. */
+      const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
+      const entries = ordered?.ok ? ordered.entries : null;
+      const echoClasses = entries
+        ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
+        : null;
       const compared = compareUnitsWithFull(
         c.body,
         c.units,
         rebuilt?.ok ? rebuilt : null,
-        reply,
+        entries,
         echoClasses,
         fullA?.sentences ?? null,
         fullB?.sentences ?? null,
@@ -3824,6 +3843,7 @@ async function runShadowCall(c: {
         fullA: fullAOutcome,
         fullB: fullBOutcome,
         runnerRetry: usage.units.length >= 2,
+        unknownSpeakers: rebuilt?.unknownSpeakers ?? undefined,
         unitsVsFullA: compared.unitsVsFullA,
         fullBVsFullA: compared.fullBVsFullA,
         evRun: rebuilt?.evRun ?? null,
@@ -3834,6 +3854,8 @@ async function runShadowCall(c: {
         splits: compared.splits,
         serverStampedEmotions: compared.serverStampedEmotions,
         mixedUnits: compared.mixedUnits,
+        lostSpeakers: compared.lostSpeakers,
+        speechDiffs: compared.speechDiffs,
         calls: {
           units: { ...times.units, usage: usage.units },
           fullA: { ...times.fullA, usage: usage.fullA },
@@ -3968,6 +3990,9 @@ export async function attributeChapterStage2(opts: {
      below: units output must never reach the narrator default. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  /* Read off the whole body, so every chunk of the chapter agrees. */
+  const wrapped = hasWrappedLines(opts.chapter.body);
+  let wrappedLogged = false;
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4029,8 +4054,19 @@ export async function attributeChapterStage2(opts: {
     ) {
       return fullText();
     }
+    if (wrapped) {
+      if (!wrappedLogged) {
+        wrappedLogged = true;
+        console.log(
+          `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${opts.chapter.id}`,
+        );
+      }
+      return fullText();
+    }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
     if (units.length === 0) return fullText();
+    /* The ids of the roster this call's prompt lists (U2). */
+    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
 
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
@@ -4040,6 +4076,7 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
+        rosterIds,
         unitLines: shadowLines,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
@@ -4048,11 +4085,14 @@ export async function attributeChapterStage2(opts: {
       });
     }
 
-    const fallBack = (reason: string) => {
+    /* The reject screen counts these lines. */
+    const logFallback = (reason: string) =>
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+    const fallBack = (reason: string) => {
+      logFallback(reason);
       opts.onStreamReset?.();
       return fullText();
     };
@@ -4067,11 +4107,15 @@ export async function attributeChapterStage2(opts: {
       );
     } catch (err) {
       /* Only an unusable reply falls back. Truncation in particular must reach
-         the chunker's re-split. */
+         the chunker's re-split; it is still a rejected reply, so it is logged.
+         TargetInputOverBudgetError is a refusal before any reply was made. */
+      if (err instanceof AnalyzerTruncatedError && !(err instanceof TargetInputOverBudgetError)) {
+        logFallback('truncated');
+      }
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({

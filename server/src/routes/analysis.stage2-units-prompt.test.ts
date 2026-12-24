@@ -83,6 +83,7 @@ describe('stage-2 inbox builders with unit lines', () => {
     expect(flat).toContain('Return one entry for each numbered unit');
     expect(flat).toContain('numbered-units shape');
     expect(flat).toContain("`w` echoes that line's first word");
+    expect(flat).toContain('{"u":[[n,w,who],…]}');
     expect(flat).not.toContain('For every sentence in the');
     expect(flat).not.toContain('All `chapterId` values');
     expect(prompt).toContain('\nchapterId: 3\n');
@@ -92,5 +93,59 @@ describe('stage-2 inbox builders with unit lines', () => {
     expect(variants[1].prompt).toContain(
       `Do NOT emit any sentences for this text.\n\n${context}\n\n## Section to attribute`,
     );
+  });
+});
+
+describe('stage-2 roster order in the units prompt (#2366)', () => {
+  const cast = {
+    characters: [
+      { id: 'narrator', name: 'Narrator', role: 'Narrator' },
+      { id: 'quill', name: 'Quill', role: 'Cook' },
+      { id: 'bliss', name: 'Bliss', role: 'Clerk' },
+      { id: 'marcus', name: 'Marcus', role: 'Pilot' },
+    ],
+  } as unknown as Stage1Output;
+  /* Marcus leads the chapter as a whole; Bliss leads the section. */
+  const section = '"Bliss?" said Bliss. Marcus waited.';
+  const whole = { ...chapter, body: `${section}\n\nMarcus ran. Marcus fell. Marcus rose.` };
+  const rosterOf = (prompt: string) => [...prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1]);
+  const chapterPrompt = (unitLines?: string) =>
+    buildStage2ChapterInbox('m-1', 'Synthetic Book', cast, whole, null, unitLines);
+  const chunkPrompt = (unitLines?: string) =>
+    buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      whole,
+      section,
+      null,
+      null,
+      null,
+      unitLines,
+    );
+
+  it('orders a chapter units prompt by the chapter text', () => {
+    expect(rosterOf(chapterPrompt('1: x'))).toEqual(['narrator', 'marcus', 'bliss', 'quill']);
+  });
+
+  it('orders a chunk units prompt by that chunk text, not the whole chapter', () => {
+    expect(rosterOf(chunkPrompt('1: x'))).toEqual(['narrator', 'bliss', 'marcus', 'quill']);
+  });
+
+  it('keeps the cast order in both full-text prompts', () => {
+    const inCastOrder = ['narrator', 'quill', 'bliss', 'marcus'];
+    expect(rosterOf(chapterPrompt())).toEqual(inCastOrder);
+    const marcusSection = buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      whole,
+      'Marcus ran. Marcus fell.',
+      null,
+      null,
+      null,
+    );
+    expect(rosterOf(marcusSection)).toEqual(inCastOrder);
+    expect(rosterOf(chunkPrompt())).toEqual(inCastOrder);
   });
 });

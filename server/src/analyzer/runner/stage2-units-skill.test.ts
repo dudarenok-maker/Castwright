@@ -55,6 +55,11 @@ describe('units skill — the reply it asks for', () => {
     expect(stage2UnitsSchema.safeParse(reply).error).toBeUndefined();
   });
 
+  it('numbers the example entries 1 to 5', () => {
+    const reply = stage2UnitsSchema.parse(JSON.parse(exampleLines()[0]));
+    expect(reply.u.map(([n]) => n)).toEqual([1, 2, 3, 4, 5]);
+  });
+
   it('never asks for the sentence text or a chapter id', () => {
     expect(units).not.toContain('`text`');
     expect(units).not.toContain('"text"');
@@ -63,9 +68,9 @@ describe('units skill — the reply it asks for', () => {
 
   it.each([
     'one tuple per numbered line, in the same order',
-    'no id',
+    "`n`, is the line's number, exactly as shown",
     'on one line, minified, with no spaces or indentation',
-    "Element 0, `w`, is a copy of the line's first word, skipping a leading `[tag]` and punctuation",
+    "Element 1, `w`, is a copy of the line's first word, skipping a leading `[tag]` and punctuation",
     'Every line has one',
     '`split.start` is the first three words of the second part, copied from inside that line',
   ])('says: %s', (sentence) => {

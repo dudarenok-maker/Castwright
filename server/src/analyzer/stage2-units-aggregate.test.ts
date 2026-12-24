@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShadowRecord } from './stage2-units.js';
-import { aggregateShadowRecords, checkRunCalls, readShadowRecords } from './stage2-units-aggregate.js';
+import {
+  aggregateShadowRecords,
+  blindLostSpeakers,
+  checkRunCalls,
+  pickDifferingUnits,
+  formatAggregateReport,
+  readShadowRecords,
+} from './stage2-units-aggregate.js';
 
 /* Hand-built records: counts and tokens only, no book text. */
 type Compared = NonNullable<ShadowRecord['unitsVsFullA']>;
@@ -100,6 +107,43 @@ describe('bar 1: reject rate', () => {
     });
   });
 
+  it('counts a unit-numbers reject beside the older length-mismatch records', () => {
+    const records = [rejected('unit-numbers'), rejected('length-mismatch'), ...many(98)];
+    const out = aggregateShadowRecords(records);
+    expect(out.rejectRate).toBe(0.02);
+    expect(out.rejectsByReason).toEqual({ 'unit-numbers': 1, 'length-mismatch': 1 });
+  });
+
+  it('counts an unknown-speaker reject', () => {
+    const out = aggregateShadowRecords([rejected('unknown-speaker'), ...many(99)]);
+    expect(out.rejectRate).toBe(0.01);
+    expect(out.rejectsByReason).toEqual({ 'unknown-speaker': 1 });
+  });
+
+  it('totals unknownSpeakers and prints each call that has any', () => {
+    const records = [
+      rec({ unknownSpeakers: 2 }),
+      rec({ unknownSpeakers: 0 }),
+      rec(),
+      { ...rejected('unknown-speaker'), unknownSpeakers: 5 },
+    ];
+    const out = aggregateShadowRecords(records, ['one', 'zero', 'old', 'over']);
+    expect(out.unknownSpeakers).toBe(7);
+    expect(out.unknownSpeakerCalls).toEqual([
+      { key: 'one', count: 2 },
+      { key: 'over', count: 5 },
+    ]);
+    const report = formatAggregateReport(out).split('\n');
+    expect(report).toContain('unknown speakers: 7');
+    expect(report).toContain('unknown speakers by call: one (2), over (5)');
+  });
+
+  it('prints a zero total and no list when no call has an unknown speaker', () => {
+    const report = formatAggregateReport(aggregateShadowRecords([rec()]));
+    expect(report).toContain('unknown speakers: 0');
+    expect(report).not.toContain('unknown speakers by call');
+  });
+
   it('fails above 5% only because the thrown classes count', () => {
     /* 3 U-rule rejects + 3 thrown = 6%; counting only U-rule rejects would read 3% and pass. */
     const records = [
@@ -154,7 +198,8 @@ describe('bar 2: speaker disagreement against the same-run control', () => {
     expect(out.excludedFromBar2).toEqual(['bad.shadow.json']);
     expect(out.comparedChars).toBe(200_000);
     expect(out.unitsDisagreement).toBeCloseTo(0.01, 10);
-    expect(out.verdict).toBe('pass');
+    /* Bar 2 does without it, but bar 5 could not check the call. */
+    expect(out.verdict).toBe('insufficient');
   });
 
   it('leaves out a record more than 10% unlocated on either side of either comparison', () => {
@@ -371,6 +416,19 @@ const timed = (n: number): ShadowRecord => {
   return r;
 };
 
+describe('a record saved before unknownSpeakers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shadow-old-'));
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+  it('still parses, and one with the field keeps it', () => {
+    writeFileSync(join(dir, 'a.shadow.json'), JSON.stringify(rec()));
+    writeFileSync(join(dir, 'b.shadow.json'), JSON.stringify(rec({ unknownSpeakers: 3 })));
+    const out = readShadowRecords(dir);
+    expect(out.invalid).toEqual([]);
+    expect(out.records.map((r) => r.unknownSpeakers)).toEqual([undefined, 3]);
+  });
+});
+
 describe('readShadowRecords pooling', () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -503,5 +561,192 @@ describe('checkRunCalls', () => {
     const out = checkRunCalls(dir, runStart, [3, 4, 5], 'shadow');
     expect(out.pass).toBe(true);
     expect(out.perChapter[5]).toEqual({ stage2: 1, stagec2: 1, stagef2: 1 });
+  });
+
+  it('passes compact mode on a fresh stagec2 file, with or without a fallback stage2 file', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stagec2-ch3.md', true);
+    touch('m-stagec2-ch4-c1.md', true);
+    touch('m-stage2-ch4-c1.md', true);
+    expect(checkRunCalls(dir, runStart, [3, 4], 'compact').pass).toBe(true);
+  });
+
+  it('fails compact mode on a chapter with no fresh stagec2 file: it ran in full text', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stage2-ch3.md', true);
+    touch('m-stagec2-ch3.md', false);
+    expect(checkRunCalls(dir, runStart, [3], 'compact').pass).toBe(false);
+  });
+
+  it('fails compact mode on a fresh stagef2 file: the run was in shadow', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    for (const kind of ['2', 'c2', 'f2']) touch(`m-stage${kind}-ch3.md`, true);
+    expect(checkRunCalls(dir, runStart, [3], 'compact').pass).toBe(false);
+  });
+});
+
+describe('bar 5: lost speakers', () => {
+  const lostCase = {
+    id: 'wren',
+    units: [4, 5, 9],
+    given: { oduvan: 2, marcus: 1 },
+    givenUnits: { oduvan: [4, 9], marcus: [5] },
+  };
+  const withCase = () => rec({ lostSpeakers: [lostCase] });
+
+  it('turns a pass with one case into needs-reading', () => {
+    const out = aggregateShadowRecords([withCase(), ...many(99)], ['a.shadow.json']);
+    expect(out.verdict).toBe('needs-reading');
+    expect(out.lostSpeakers).toEqual([{ key: 'a.shadow.json', ...lostCase }]);
+  });
+
+  it('still passes records with no case, null, or saved before lostSpeakers', () => {
+    const out = aggregateShadowRecords([
+      rec({ lostSpeakers: [] }),
+      rec({ lostSpeakers: null }),
+      ...many(98),
+    ]);
+    expect(out.verdict).toBe('pass');
+    expect(out.lostSpeakers).toEqual([]);
+  });
+
+  it('leaves fail and insufficient as they are, and prints their cases', () => {
+    const failed = aggregateShadowRecords([
+      withCase(),
+      ...many(10, () => rejected('shifted')),
+      ...many(100),
+    ]);
+    const few = aggregateShadowRecords([withCase()]);
+    expect([failed.verdict, few.verdict]).toEqual(['fail', 'insufficient']);
+    for (const out of [failed, few]) {
+      expect(formatAggregateReport(out)).toContain('lost speaker case 1:');
+    }
+  });
+
+  it('makes no case of the units the units reply leaves with the right speaker', () => {
+    const kept = {
+      key: 'k',
+      id: 'wren',
+      units: [1, 2, 3],
+      given: { wren: 1, q: 2 },
+      givenUnits: { wren: [1], q: [2, 3] },
+    };
+    expect(blindLostSpeakers([kept], () => 0).lines).toEqual([
+      'lost speaker case 1: k units 2, 3: answer 1 = q; answer 2 = wren',
+    ]);
+  });
+
+  it('prints each case unlabelled, in an order only the key records', () => {
+    const out = aggregateShadowRecords([withCase()], ['a.shadow.json']);
+    const unitsFirst = blindLostSpeakers(out.lostSpeakers, () => 0);
+    const fullFirst = blindLostSpeakers(out.lostSpeakers, () => 0.9);
+    /* One speaker per answer: a list on one side would show which is the units reply. */
+    const one = 'lost speaker case 1: a.shadow.json units 4, 9:';
+    const two = 'lost speaker case 2: a.shadow.json units 5:';
+    expect(unitsFirst.lines).toEqual([
+      `${one} answer 1 = oduvan; answer 2 = wren`,
+      `${two} answer 1 = marcus; answer 2 = wren`,
+    ]);
+    expect(fullFirst.lines).toEqual([
+      `${one} answer 1 = wren; answer 2 = oduvan`,
+      `${two} answer 1 = wren; answer 2 = marcus`,
+    ]);
+    const entries = [
+      { case: 1, call: 'a.shadow.json', id: 'wren', units: [4, 9] },
+      { case: 2, call: 'a.shadow.json', id: 'wren', units: [5] },
+    ];
+    expect(unitsFirst.key).toEqual(entries.map((e) => ({ ...e, answer1: 'units', answer2: 'full' })));
+    expect(fullFirst.key).toEqual(entries.map((e) => ({ ...e, answer1: 'full', answer2: 'units' })));
+
+    const report = formatAggregateReport(out, [], [], fullFirst, 'dir/lost-speakers-key.json');
+    expect(report.split('\n')).toContain(fullFirst.lines[0]);
+    expect(report.split('\n')).toContain('bar 5 lost speakers: 1');
+    expect(report.split('\n')).toContain('lost speaker key: dir/lost-speakers-key.json');
+    expect(report).not.toContain('answer1');
+  });
+
+  it.each(['fullA', 'fullB'] as const)(
+    'gives insufficient, and counts the call, when %s failed on an accepted reply',
+    (side) => {
+      const unchecked = rec({
+        [side]: { ok: false, errorClass: 'AnalyzerTruncatedError', sentenceCount: null },
+        unitsVsFullA: null,
+        fullBVsFullA: null,
+        lostSpeakers: null,
+      });
+      const out = aggregateShadowRecords([unchecked, ...many(100)], ['u.shadow.json']);
+      expect(out.verdict).toBe('insufficient');
+      expect(out.lostSpeakerUnchecked).toEqual(['u.shadow.json']);
+      const report = formatAggregateReport(out).split('\n');
+      expect(report).toContain('bar 5 calls not checked: 1');
+      expect(report).toContain('not checked by bar 5: u.shadow.json');
+    },
+  );
+
+  it('keeps fail over an unchecked call, and does not count a rejected reply as unchecked', () => {
+    const failedB = { ok: false, errorClass: 'Error', sentenceCount: null };
+    const out = aggregateShadowRecords([
+      rec({ fullB: failedB }),
+      { ...rejected('shifted'), fullB: failedB },
+      ...many(10, () => rejected('shifted')),
+      ...many(100),
+    ]);
+    expect(out.verdict).toBe('fail');
+    expect(out.lostSpeakerUnchecked).toEqual(['#0']);
+  });
+
+  it('gives insufficient, not needs-reading, when a case sits beside an unchecked call', () => {
+    const out = aggregateShadowRecords([
+      withCase(),
+      rec({ fullB: { ok: false, errorClass: 'Error', sentenceCount: null } }),
+      ...many(100),
+    ]);
+    expect(out.verdict).toBe('insufficient');
+    expect(formatAggregateReport(out)).toContain('lost speaker case 1:');
+  });
+});
+
+describe('differing speech units to read', () => {
+  const diffs = Array.from({ length: 80 }, (_, i) => ({
+    key: 'a.shadow.json',
+    unit: i + 1,
+    units: 'oduvan',
+    full: 'wren',
+  }));
+
+  it('picks 50, the same ones in the same order on every run', () => {
+    const picked = pickDifferingUnits(diffs);
+    expect(picked.lines).toHaveLength(50);
+    expect(pickDifferingUnits([...diffs].reverse())).toEqual(picked);
+    /* A seeded pick, not the first 50. */
+    expect(picked.key.map((k) => k.unit)).not.toEqual(diffs.slice(0, 50).map((d) => d.unit));
+  });
+
+  it('takes them all when there are fewer than 50', () => {
+    expect(pickDifferingUnits(diffs.slice(0, 3)).lines).toHaveLength(3);
+  });
+
+  it('prints them unlabelled, with both orders, and says which was which only in the key', () => {
+    const picked = pickDifferingUnits(diffs);
+    picked.lines.forEach((l, i) => {
+      const { unit, answer1, answer2 } = picked.key[i];
+      const speaker = { units: 'oduvan', full: 'wren' };
+      expect(l).toBe(
+        `differing unit ${i + 1}: a.shadow.json unit ${unit}: ` +
+          `answer 1 = ${speaker[answer1]}; answer 2 = ${speaker[answer2]}`,
+      );
+    });
+    expect(new Set(picked.key.map((k) => k.answer1))).toEqual(new Set(['units', 'full']));
+  });
+
+  it('pools them from the records into the report', () => {
+    const out = aggregateShadowRecords(
+      [rec({ speechDiffs: [{ unit: 7, units: 'oduvan', full: 'wren' }] }), rec(), rec({ speechDiffs: null })],
+      ['a.shadow.json'],
+    );
+    const report = formatAggregateReport(out, [], [], undefined, undefined, 'dir/d.json').split('\n');
+    expect(report).toContain('differing speech units: 1, to read: 1');
+    expect(report).toContain(pickDifferingUnits(out.speechDiffs).lines[0]);
+    expect(report).toContain('differing unit key: dir/d.json');
   });
 });
