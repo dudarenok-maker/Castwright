@@ -3,7 +3,10 @@
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
          --group <pilot|en|other|all> --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts status
+     npx tsx server/scripts/stage2-format-matrix.ts simulate
 
+   `simulate` prints how often the decision rule answers on, off and undecided
+   on simulated data; it reads no file and calls no model.
    `run` stops starting new arms at the time limit; running it again continues.
    Passage texts, rosters, raw replies and results stay under the corpus folder.
    The Gemini key is read from GEMINI_API_KEY only and is never printed. A local
@@ -19,7 +22,8 @@ const LOCAL_MODEL = 'qwen38-cw-iq3-80k';
 const GPU_NAME = '5070 Ti';
 const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
-  '       stage2-format-matrix.ts status';
+  '       stage2-format-matrix.ts status\n' +
+  '       stage2-format-matrix.ts simulate';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const { values, positionals } = parseArgs({
@@ -49,6 +53,18 @@ process.env.OLLAMA_URL ||= 'http://127.0.0.1:11435';
 const runner = await import('../src/analyzer/attribution-eval/format-matrix/runner.js');
 type Engine = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Engine;
 type Passage = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Passage;
+
+if (positionals[0] === 'simulate') {
+  const { simulate } = await import('../src/analyzer/attribution-eval/format-matrix/decide.js');
+  console.log('sample | compact worse by | swap rate | on | off | undecided');
+  for (const r of simulate()) {
+    console.log(
+      `${r.sample} | ${r.worse} | ${r.swapRate ? `1 in ${Math.round(1 / r.swapRate)}` : '0'} | ` +
+        `${r.on.toFixed(0)}% | ${r.off.toFixed(0)}% | ${r.undecided.toFixed(0)}%`,
+    );
+  }
+  process.exit(0);
+}
 
 function readList(name: string): Passage[] {
   const path = join(values.lists, name);

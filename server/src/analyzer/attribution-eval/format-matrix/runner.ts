@@ -35,7 +35,7 @@ export type Arm = 'full' | 'units';
 /* How many English passages per engine are run a second time in both formats. */
 const REPEATED_PASSAGES = 10;
 /* A first try, and one more on a later start. */
-const MAX_TRIES = 2;
+export const MAX_TRIES = 2;
 
 const safeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 
