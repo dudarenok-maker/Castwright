@@ -4,9 +4,21 @@
          --group <pilot|en|other|all> --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
+     npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
+         --lang <de|es|fr|zh|ja|contemporary>
+     npx tsx server/scripts/stage2-format-matrix.ts cards --reader-test
+     npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
+     npx tsx server/scripts/stage2-format-matrix.ts report
 
    `simulate` prints how often the decision rule answers on, off and undecided
    on simulated data; it reads no file and calls no model.
+   `cards`, `score` and `report` read the saved results and call no model.
+   `cards` writes batches of 40 under `<corpus>/cards/<set>/` and their key under
+   `<corpus>/cards/keys/`. A reader's answers go into the set folder as
+   `reader<1|2|3>-batch-N.json`, mapping a card number to A, B, neither or
+   unclear. `score` asks for a third reader by writing the split cards to
+   `split-batch-N.md`. `report` prints markdown; the labels of an English passage
+   are `<corpus>/labels/<id>.json`, a list of {speakerId, start, end}.
    `run` stops starting new arms at the time limit; running it again continues.
    Passage texts, rosters, raw replies and results stay under the corpus folder.
    The Gemini key is read from GEMINI_API_KEY only and is never printed. A local
@@ -23,7 +35,11 @@ const GPU_NAME = '5070 Ti';
 const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
   '       stage2-format-matrix.ts status\n' +
-  '       stage2-format-matrix.ts simulate';
+  '       stage2-format-matrix.ts simulate\n' +
+  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
+  '       stage2-format-matrix.ts cards --reader-test\n' +
+  '       stage2-format-matrix.ts score --answers <card set folder>\n' +
+  '       stage2-format-matrix.ts report';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const { values, positionals } = parseArgs({
@@ -32,6 +48,9 @@ const { values, positionals } = parseArgs({
     engine: { type: 'string' },
     group: { type: 'string' },
     'max-minutes': { type: 'string' },
+    lang: { type: 'string' },
+    'reader-test': { type: 'boolean' },
+    answers: { type: 'string' },
     corpus: { type: 'string', default: 'C:\\Claude\\castwright-corpus\\6180' },
     lists: { type: 'string', default: join(src, 'analyzer/attribution-eval/format-matrix') },
   },
@@ -176,8 +195,8 @@ async function run(): Promise<number> {
       full: await hashFor('per_chapter_stage2', language),
       units: await hashFor('per_chapter_stage2_units', language),
     }),
-    readPassage: (p) => readFileSync(join(corpus, 'passages', `${p.id}.txt`), 'utf8'),
-    readRoster: (p) => readFileSync(join(corpus, 'rosters', `${p.roster}.json`), 'utf8'),
+    readPassage,
+    readRoster,
     ...(engine === 'local' ? { gpuOk } : {}),
   });
   console.log(`[format-matrix] ${JSON.stringify(summary)}`);
@@ -186,7 +205,167 @@ async function run(): Promise<number> {
   return ['done', 'time-limit', 'daily-quota'].includes(summary.stopped) ? 0 : 1;
 }
 
-if (positionals[0] === 'status') {
+const readPassage = (p: Passage) =>
+  readFileSync(join(corpus, 'passages', `${p.id}.txt`), 'utf8');
+const readRoster = (p: Passage) => readFileSync(join(corpus, 'rosters', `${p.roster}.json`), 'utf8');
+const cardsDir = join(corpus, 'cards');
+const ENGINES: Engine[] = ['local', 'gemini'];
+
+/* What `cards`, `score` and `report` share. Loaded on demand, so that `run` and
+   `status` do not wait for it. */
+async function scoring() {
+  const [cards, report, score] = await Promise.all([
+    import('../src/analyzer/attribution-eval/format-matrix/cards.js'),
+    import('../src/analyzer/attribution-eval/format-matrix/report.js'),
+    import('../src/analyzer/attribution-eval/format-matrix/score.js'),
+  ]);
+  const resultsOf = (engine: Engine) =>
+    runner.readJsonl<import('../src/analyzer/attribution-eval/format-matrix/runner.js').ResultLine>(
+      runner.resultsPath(runs, engine, 'all'),
+    );
+  const labels = (p: Passage) =>
+    JSON.parse(
+      readFileSync(join(corpus, 'labels', `${p.id}.json`), 'utf8'),
+    ) as import('../src/analyzer/attribution-eval/format-matrix/score.js').LabelledSpan[];
+  /* A card set's verdicts, or null while cards or answers are missing. */
+  const read = (set: string) => {
+    if (!existsSync(cards.keyPath(cardsDir, set))) return null;
+    const folder = join(cardsDir, set);
+    const key = cards.readKey(folder);
+    const answers = cards.readAnswers(folder);
+    if (key.cards.some((c) => !answers.first.has(c.n) || !answers.second.has(c.n))) return null;
+    const { verdicts, split } = cards.settle(
+      key.cards.map((c) => c.n),
+      answers,
+    );
+    return split.length ? null : { key, verdicts };
+  };
+  return { cards, report, score, resultsOf, labels, read };
+}
+
+async function makeCards(): Promise<number> {
+  const { cards, report, resultsOf, labels } = await scoring();
+  const source = { readPassage, readRoster };
+  let set: import('../src/analyzer/attribution-eval/format-matrix/cards.js').CardSet;
+  if (values['reader-test']) {
+    const english = report.passagesOf(lists.manifest, 'en');
+    const { parseLabelledChapter } = await import('../src/analyzer/attribution-eval/schema.js');
+    const fixtures = join(src, 'analyzer/attribution-eval/__fixtures__');
+    const pools = ENGINES.map((engine) => ({
+      collected: cards.collectDisagreements({
+        planned: english,
+        results: resultsOf(engine),
+        labels,
+        ...source,
+      }),
+      passages: english,
+      source,
+    }));
+    set = cards.buildReaderTest(
+      pools,
+      parseLabelledChapter(
+        JSON.parse(readFileSync(join(fixtures, 'coalfall-de-ch1.de.labelled.json'), 'utf8')),
+      ),
+      readFileSync(join(fixtures, 'coalfall-de.roster.json'), 'utf8'),
+    );
+    if (!set.key.total || set.cards.length < cards.READER_TEST_CARDS) {
+      console.error(
+        `[format-matrix] only ${set.cards.length} of ${cards.READER_TEST_CARDS} cards: ` +
+          `the English results hold ${set.key.total} disagreements`,
+      );
+      return 1;
+    }
+  } else {
+    const engine = ENGINES.find((e) => e === values.engine);
+    const lang = values.lang;
+    if (!engine || !lang || lang === 'en') {
+      console.error(USAGE);
+      return 1;
+    }
+    const planned = report.passagesOf(lists.manifest, lang);
+    const collected = cards.collectDisagreements({
+      planned,
+      results: resultsOf(engine),
+      ...source,
+    });
+    if (!collected.speechWords) {
+      console.error(`[format-matrix] no passage of ${lang} is finished on ${engine}`);
+      return 1;
+    }
+    set = cards.buildCardSet(report.setName(engine, lang), collected, planned, source);
+  }
+  const batches = cards.writeCardSet(cardsDir, set);
+  console.log(
+    `[format-matrix] ${set.key.set}: ${set.cards.length} cards ` +
+      `(${set.key.total} ${values['reader-test'] ? 'English ' : ''}disagreements to draw from), ` +
+      `${batches.length} batches in ${join(cardsDir, set.key.set)}`,
+  );
+  return 0;
+}
+
+async function scoreAnswers(): Promise<number> {
+  const folder = values.answers;
+  if (!folder) {
+    console.error(USAGE);
+    return 1;
+  }
+  const { cards } = await scoring();
+  const key = cards.readKey(folder);
+  const answers = cards.readAnswers(folder);
+  const numbers = key.cards.map((c) => c.n);
+  const { verdicts, split } = cards.settle(numbers, answers);
+  console.log(
+    `[format-matrix] ${key.set}: ${numbers.length} cards, answered by reader 1: ` +
+      `${answers.first.size}, reader 2: ${answers.second.size}, reader 3: ${answers.third.size}`,
+  );
+  if (split.length) {
+    const batches = cards.writeSplitBatches(folder, split);
+    console.log(
+      `[format-matrix] ${split.length} split cards need a third reader: ${batches.join(', ')}`,
+    );
+    return 1;
+  }
+  if (key.kind === 'reader-test') {
+    console.log(JSON.stringify(cards.judgeReaderTest(key, verdicts), null, 2));
+  } else {
+    console.log(JSON.stringify(cards.scoreCards(key, verdicts), null, 2));
+  }
+  return 0;
+}
+
+async function printReport(): Promise<number> {
+  const { cards, report, resultsOf, labels, read } = await scoring();
+  const { simulate } = await import('../src/analyzer/attribution-eval/format-matrix/decide.js');
+  const test = read('reader-test');
+  process.stdout.write(
+    report.buildReport({
+      manifest: lists.manifest,
+      engines: ENGINES.map((engine) => ({ engine, results: resultsOf(engine) })).filter(
+        (e) => e.results.length,
+      ),
+      readPassage,
+      readRoster,
+      labels,
+      cards: read,
+      readerTest: test ? cards.judgeReaderTest(test.key, test.verdicts) : null,
+      simulation: simulate(),
+    }),
+  );
+  return 0;
+}
+
+const COMMANDS: Record<string, () => Promise<number>> = {
+  cards: makeCards,
+  score: scoreAnswers,
+  report: printReport,
+};
+
+if (positionals[0] in COMMANDS) {
+  process.exitCode = await COMMANDS[positionals[0]]().catch((err: Error) => {
+    console.error(`[format-matrix] ${err.name}: ${err.message}`);
+    return 1;
+  });
+} else if (positionals[0] === 'status') {
   printStatus('local');
   printStatus('gemini');
   process.exit(0);

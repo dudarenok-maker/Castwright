@@ -29,6 +29,14 @@ export function tokensOf(text: string, language: string): Token[] {
   }));
 }
 
+/** Where the token ends in the text it came from. */
+export function tokenEnd(text: string, token: Token, language: string): number {
+  const re = /^(?:zh|ja)\b/i.test(language) ? CHAR_RE : WORD_RE;
+  const at = new RegExp(re.source, 'uy');
+  at.lastIndex = token.start;
+  return token.start + (at.exec(text)?.[0].length ?? 0);
+}
+
 /* Myers' diff: for each item of `a`, its partner in `b` on a longest common
    subsequence, or -1. */
 function align(a: string[], b: string[]): Int32Array {
@@ -261,6 +269,8 @@ export interface MeasureInput {
   results: ResultLine[];
   readPassage: (passage: Passage) => string;
   labels: (passage: Passage) => LabelledSpan[];
+  /** In place of the labels, for passages that have none: the card verdicts. */
+  score?: (passage: Passage) => Pick<PassageScore, 'total' | 'full' | 'compact'>;
   draws?: number;
 }
 
@@ -309,7 +319,8 @@ export function measure(input: MeasureInput): Measurement {
       throw new Error(`the text of passage ${passage.id} is not the one its results were made from`);
     }
     const passageTokens = tokensOf(text, passage.language);
-    const truth = truthOf(passageTokens, input.labels(passage));
+    const verdicts = input.score?.(passage);
+    const truth = verdicts ? [] : truthOf(passageTokens, input.labels(passage));
     words += passageTokens.length;
 
     const counts = {} as Record<Arm, ArmCount>;
@@ -331,13 +342,14 @@ export function measure(input: MeasureInput): Measurement {
       total: truth.filter((s) => s !== null).length,
       full: counts.full,
       compact: counts.units,
+      ...verdicts,
     });
   }
 
   if (passages.length && (!tokens.full || !tokens.units)) {
     throw new Error('the results record no output tokens, so the token row cannot be applied');
   }
-  if (passages.length && passages.every((p) => p.total === 0)) {
+  if (!input.score && passages.length && passages.every((p) => p.total === 0)) {
     throw new Error('the labels mark no speech in any scored passage');
   }
   return {
