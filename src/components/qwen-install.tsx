@@ -8,8 +8,9 @@
    Progress is STEP-based (install-qwen3.mjs streams `[install-qwen3]` step
    lines; the multi-GB HF download has no single byte total). */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface QwenInstallJob {
@@ -20,8 +21,6 @@ export interface QwenInstallJob {
   startedAt: number;
   updatedAt: number;
 }
-
-const POLL_INTERVAL_MS = 1_500;
 
 export function QwenInstall({
   status,
@@ -36,39 +35,8 @@ export function QwenInstall({
   const [job, setJob] = useState<QwenInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /* Polls missed in a row; see venv-bootstrap.tsx. */
-  const [missed, setMissed] = useState(0);
 
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/qwen/install/${job.id}`);
-        if (res.status === 404) {
-          /* The server restarted: the parent re-reads the state from disk. */
-          setMissed(0);
-          setJob(null);
-          onInstalled?.();
-          return;
-        }
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as QwenInstallJob;
-        setMissed(0);
-        setJob(body);
-        if (body.status === 'installed') {
-          onInstalled?.();
-        }
-      } catch {
-        setMissed((n) => n + 1);
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, missed, onInstalled]);
+  const lost = useInstallJobPoll('/api/qwen/install', job, setJob, () => onInstalled?.());
 
   const startInstall = async () => {
     setError(null);
@@ -257,7 +225,7 @@ export function QwenInstall({
         <p className="text-xs text-ink/60">
           {job.step ?? 'Downloading the Base + VoiceDesign models (~5 GB) — this can take a few minutes.'}
         </p>
-        {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

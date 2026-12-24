@@ -145,18 +145,21 @@ function scanFile(content: string): ScanResult | null {
 }
 
 /* Keyed on file AND expected count, never file alone — see file header. */
+/* The install cards' job polls live in src/hooks/use-install-job-poll.ts, whose
+   URL is the card's base path plus the job id, so this scan does not see them
+   (the interpolated-endpoint blind spot above). Same local surface. */
 const ALLOWED_DIRECT_FETCH = new Map<string, { count: number; why: string }>([
   [
     'coqui-install.tsx',
-    { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (#2344 brief)' },
+    { count: 1, why: 'local install provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
     'ffmpeg-install.tsx',
-    { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (plan 307, #433)' },
+    { count: 1, why: 'local install provisioning surface, no mock counterpart (plan 307, #433)' },
   ],
   [
     'kokoro-install.tsx',
-    { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (#2344 brief)' },
+    { count: 1, why: 'local install provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
     'mini-player.tsx',
@@ -173,11 +176,11 @@ const ALLOWED_DIRECT_FETCH = new Map<string, { count: number; why: string }>([
   ],
   [
     'ollama-install.tsx',
-    { count: 4, why: 'local install/detect/poll/recheck provisioning surface, no mock counterpart (#2344 brief)' },
+    { count: 3, why: 'local install/detect/recheck provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
     'qwen-install.tsx',
-    { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (#2344 brief)' },
+    { count: 1, why: 'local install provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
     'qwen-status-notice.tsx',
@@ -189,7 +192,7 @@ const ALLOWED_DIRECT_FETCH = new Map<string, { count: number; why: string }>([
   ],
   [
     'whisper-install.tsx',
-    { count: 3, why: 'local detect/install/poll provisioning surface, no mock counterpart (#2344 brief)' },
+    { count: 2, why: 'local detect/install provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
     'views/cast.tsx',

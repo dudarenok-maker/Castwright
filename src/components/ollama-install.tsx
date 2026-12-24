@@ -9,12 +9,13 @@
  *   GET  /api/ollama/install/:id → poll
  *   POST /api/ollama/install/:id/recheck → re-probe (Windows GUI path)
  *
- * The component is intentionally self-contained — it owns its polling
- * loop and doesn't reach into redux. The Admin → Model Manager pane mounts
+ * The component is intentionally self-contained — it owns its install
+ * job and doesn't reach into redux. The Admin → Model Manager pane mounts
  * it and renders it as a fully-encapsulated card. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 
 export interface InstallJob {
   id: string;
@@ -53,7 +54,6 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
   const [job, setJob] = useState<InstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const doDetect = useCallback(async () => {
     try {
@@ -70,33 +70,16 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     void doDetect();
   }, [doDetect]);
 
-  /* Poll the active job once we have one. The polling loop tears
-     itself down on terminal states ('installed' / 'error'). */
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/ollama/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as InstallJob;
-        setJob(body);
-        /* If the job finished while we were polling, refresh the
-           top-level detect probe too so the "installed" banner shows
-           the new version string. */
-        if (body.status === 'installed') {
-          void doDetect();
-          onInstalled?.();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, doDetect, onInstalled]);
+  const lost = useInstallJobPoll(
+    '/api/ollama/install',
+    job,
+    setJob,
+    () => {
+      void doDetect();
+      onInstalled?.();
+    },
+    POLL_INTERVAL_MS,
+  );
 
   const startInstall = async () => {
     setError(null);
@@ -182,6 +165,8 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             {job.platform}/{job.arch}
           </span>
         </div>
+
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
 
         {job.status === 'downloading' && (
           <div>

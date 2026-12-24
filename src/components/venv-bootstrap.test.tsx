@@ -208,6 +208,7 @@ describe('VenvBootstrap — a poll that fails', () => {
   it.each([
     ['a network error', down],
     ['a 503', http(503)],
+    ['a timed-out request', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
   ])('keeps polling after %s, says so, and finishes', async (_name, failure) => {
     const onBootstrapped = vi.fn();
     stubPolls(failure, failure, ok(running), ok({ ...running, status: 'installed' }));
@@ -222,6 +223,14 @@ describe('VenvBootstrap — a poll that fails', () => {
     await tick();
     expect(onBootstrapped).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('venv-bootstrap-ready')).toBeInTheDocument();
+  });
+
+  it('gives each poll a timeout signal', async () => {
+    stubPolls(ok(running));
+    render(<VenvBootstrap status={absent} />);
+    await setUp();
+    await tick();
+    expect(fetchMock.mock.calls[1]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it('drops a job the server no longer knows, and only a newer one comes back', async () => {

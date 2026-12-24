@@ -309,6 +309,15 @@ describe('ModelPullStatus — a poll that fails', () => {
     expect(progress()).not.toBeInTheDocument();
   });
 
+  it('gives each poll a timeout signal, and counts a timeout as a missed poll', async () => {
+    stubPolls(() => Promise.reject(new DOMException('timed out', 'TimeoutError')));
+    await pull();
+    await tick();
+    const poll = fetchMock.mock.calls.find(([url]) => url === '/api/ollama/pull/1');
+    expect(poll?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
+  });
+
   it('drops a job the server no longer knows', async () => {
     const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status: 404 })));
     await pull();

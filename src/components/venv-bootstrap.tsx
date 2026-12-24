@@ -25,6 +25,7 @@ import type { ModelsStatus, RuntimeProcessState } from '../lib/api';
 import type { components as ApiComponents } from '../lib/api-types';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
 import { RUNTIME_NAME, installedOptionalEngines, runtimeSizeSentence } from './venv-runtime';
+import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
 
 /* fe-57 (#1883): was hand-written, and was WRONG — it declared
    `status: 'installing'`, which this endpoint never emits. The venv
@@ -89,7 +90,9 @@ export function VenvBootstrap({
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/setup/venv/bootstrap/${job.id}`);
+        const res = await fetch(`/api/setup/venv/bootstrap/${job.id}`, {
+          signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+        });
         if (res.status === 404) {
           /* The server restarted: the parent re-reads the state from disk. */
           forgotten.current = jobKey(job);

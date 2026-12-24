@@ -219,7 +219,9 @@ describe('StepFfmpeg in a container', () => {
     expect(await screen.findByText('Downloading ffmpeg… 40%', {}, { timeout: 4000 })).toBeInTheDocument();
     await waitFor(() => expect(onRefetch).toHaveBeenCalledTimes(1), { timeout: 4000 });
     expect(fetchMock).toHaveBeenCalledWith('/api/ffmpeg/install', { method: 'POST' });
-    expect(fetchMock).toHaveBeenCalledWith('/api/ffmpeg/install/1');
+    expect(fetchMock).toHaveBeenCalledWith('/api/ffmpeg/install/1', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('shows why a failed job failed and starts again on Try again', async () => {
@@ -241,19 +243,18 @@ describe('StepFfmpeg in a container', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
   });
 
-  it('a refused start and a lost poll both offer Try again', async () => {
+  it('a refused start offers Try again, and an unknown job brings back Install', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'Containers only.' }, 409));
-    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={vi.fn()} />);
+    const onRefetch = vi.fn();
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={onRefetch} />);
     fireEvent.click(await installButton());
     expect(await screen.findByText('Containers only.')).toBeInTheDocument();
 
     fetchMock.mockResolvedValueOnce(json(job({ status: 'detecting' }), 202));
     fetchMock.mockResolvedValueOnce(json({ error: 'gone' }, 404));
     fireEvent.click(screen.getByRole('button', { name: /try again/i }));
-    expect(
-      await screen.findByText(/poll failed: HTTP 404/i, {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /try again/i })).toBeEnabled();
+    await waitFor(() => expect(onRefetch).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    expect(screen.getByRole('button', { name: /install ffmpeg/i })).toBeEnabled();
   });
 
   it('a passing ffmpeg shows the ready card with no Install button', () => {

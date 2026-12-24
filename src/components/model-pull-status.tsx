@@ -17,6 +17,7 @@
  * `fetch` mocked. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
 
 export interface PullJob {
   id: string;
@@ -117,7 +118,9 @@ export function ModelPullStatus({
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/ollama/pull/${pullJob.id}`);
+        const res = await fetch(`/api/ollama/pull/${pullJob.id}`, {
+          signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+        });
         if (res.status === 404) {
           /* The server restarted: re-read which models are on disk. */
           setMissed(0);

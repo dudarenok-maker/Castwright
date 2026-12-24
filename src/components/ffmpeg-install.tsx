@@ -4,10 +4,11 @@
      POST /api/ffmpeg/install     → { id, status, step, error } (202)
      GET  /api/ffmpeg/install/:id → poll
 
-   Owns its job and polling loop, like venv-bootstrap.tsx. */
+   Owns its job; useInstallJobPoll polls it. */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { components as ApiComponents } from '../lib/api-types';
 
 type FfmpegInstallJob = ApiComponents['schemas']['FfmpegInstallJob'];
@@ -19,30 +20,7 @@ export function FfmpegInstall({ onInstalled }: { onInstalled: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!job || job.status === 'installed' || job.status === 'error') return;
-    let alive = true;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/ffmpeg/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as FfmpegInstallJob;
-        if (!alive) return;
-        setJob(body);
-        if (body.status === 'installed') onInstalled();
-      } catch (e) {
-        if (!alive) return;
-        /* Dropping the job brings the button back; a POST returns the job that
-           is still running, so trying again does not start a second one. */
-        setJob(null);
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [job, onInstalled]);
+  const lost = useInstallJobPoll('/api/ffmpeg/install', job, setJob, onInstalled, POLL_INTERVAL_MS);
 
   const start = async () => {
     setError(null);
@@ -65,7 +43,10 @@ export function FfmpegInstall({ onInstalled }: { onInstalled: () => void }) {
     return (
       <div data-testid="ffmpeg-install-job" className="flex items-center gap-3">
         <span className="w-3 h-3 rounded-full border-2 border-magenta border-t-transparent animate-spin shrink-0" />
-        <p className="text-xs text-amber-900">{job.step ?? 'Installing ffmpeg…'}</p>
+        <div>
+          <p className="text-xs text-amber-900">{job.step ?? 'Installing ffmpeg…'}</p>
+          {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
+        </div>
       </div>
     );
   }

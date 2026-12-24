@@ -179,7 +179,9 @@ describe('VenvBootstrap — following and fallback (#433)', () => {
     expect(card).toHaveTextContent('Updating the voice engine runtime');
     expect(card).toHaveTextContent('Installing torch');
     await waitFor(() => expect(onBootstrapped).toHaveBeenCalled(), { timeout: 5000 });
-    expect(fetchMock).toHaveBeenCalledWith('/api/setup/venv/bootstrap/3');
+    expect(fetchMock).toHaveBeenCalledWith('/api/setup/venv/bootstrap/3', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it.each([
