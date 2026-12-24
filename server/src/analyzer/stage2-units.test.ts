@@ -22,6 +22,7 @@ import {
   mapFullSpeakersOntoUnits,
   normaliseEcho,
   normaliseSpeakerId,
+  orderUnitEntries,
   rehydrateUnitsStage2,
   SH_RUN_LENGTH,
   splitUnitSentences,
@@ -439,7 +440,7 @@ const replyFor = (
   body: string,
   units: Stage2Unit[],
   who: (i: number) => string = () => 'narrator',
-): Entry[] => units.map((unit, i): Entry => [echoOf(body, unit), who(i)]);
+): Entry[] => units.map((unit, i): Entry => [i + 1, echoOf(body, unit), who(i)]);
 const rebuild = (body: string, units: Stage2Unit[], u: Entry[]) =>
   rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }));
 const accepted = (result: ReturnType<typeof rebuild>) => {
@@ -513,7 +514,7 @@ describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
 
   it("keeps the reply's own emotion over the tag's", () => {
     const u = [...reply];
-    u[tagged] = [u[tagged][0], u[tagged][1], { e: 'angry' }];
+    u[tagged] = [u[tagged][0], u[tagged][1], u[tagged][2], { e: 'angry' }];
     const own = accepted(rebuild(coalfallBody, units, u));
     expect(own.sentences[tagged].emotion).toBe('angry');
     expect(own.serverStampedEmotions).toBe(result.serverStampedEmotions - 1);
@@ -521,7 +522,7 @@ describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
 
   it('gives an absent confidence 0.9 and keeps a present one', () => {
     const u = [...reply];
-    u[0] = [u[0][0], u[0][1], { c: 0.4 }];
+    u[0] = [u[0][0], u[0][1], u[0][2], { c: 0.4 }];
     const sentences = accepted(rebuild(coalfallBody, units, u)).sentences;
     expect(sentences.slice(0, 2).map((s) => s.confidence)).toEqual([0.4, 0.9]);
   });
@@ -532,7 +533,7 @@ const splitOf = (body: string, start: string, extras: object = {}, own: object =
   const units = buildStage2Units(body, roster, conventionsFor('en')!);
   expect(units).toHaveLength(1);
   return rebuild(body, units, [
-    [echoOf(body, units[0]), 'narrator', { ...own, split: { start, who: 'wren', ...extras } }],
+    [1, echoOf(body, units[0]), 'narrator', { ...own, split: { start, who: 'wren', ...extras } }],
   ]);
 };
 
@@ -581,7 +582,7 @@ describe('rehydrateUnitsStage2 splits', () => {
   ])('moves the cut of %s left over what opens the second part', (body, start, parts) => {
     const { body: line, units } = lineUnits([body]);
     const result = accepted(
-      rebuild(line, units, [[echoOf(line, units[0]), 'a', { split: { start, who: 'b' } }]]),
+      rebuild(line, units, [[1, echoOf(line, units[0]), 'a', { split: { start, who: 'b' } }]]),
     );
     expect(result.sentences.map((s) => s.text)).toEqual(parts);
   });
@@ -589,7 +590,7 @@ describe('rehydrateUnitsStage2 splits', () => {
   it('leaves a closing quote on the first part', () => {
     const { body, units } = lineUnits(['"Wait,"then he ran.']);
     const result = accepted(
-      rebuild(body, units, [['Wait', 'a', { split: { start: 'then', who: 'b' } }]]),
+      rebuild(body, units, [[1, 'Wait', 'a', { split: { start: 'then', who: 'b' } }]]),
     );
     expect(result.sentences.map((s) => s.text)).toEqual(['"Wait,"', 'then he ran.']);
   });
@@ -597,7 +598,7 @@ describe('rehydrateUnitsStage2 splits', () => {
   it('matches the start on word tokens, across punctuation, tags and apostrophe glyphs', () => {
     const { body, units } = lineUnits(['We sat until [sighs] they didn’t, come back.']);
     const result = accepted(
-      rebuild(body, units, [['We', 'a', { split: { start: '"they didn\'t come', who: 'b' } }]]),
+      rebuild(body, units, [[1, 'We', 'a', { split: { start: '"they didn\'t come', who: 'b' } }]]),
     );
     expect(result.sentences.map((s) => s.text)).toEqual([
       'We sat until',
@@ -610,8 +611,8 @@ describe('rehydrateUnitsStage2 splits', () => {
   const withStart = (start: string) =>
     rejected(
       rebuild(two.body, two.units, [
-        ['Alpha', 'a', { split: { start, who: 'b' } }],
-        ['Bravo', 'a'],
+        [1, 'Alpha', 'a', { split: { start, who: 'b' } }],
+        [2, 'Bravo', 'a'],
       ]),
     );
 
@@ -634,7 +635,72 @@ const synthetic = (count: number) => {
   return { body, units, reply: replyFor(body, units) };
 };
 const echoing = (u: Entry[], echoes: Record<number, string>): Entry[] =>
-  u.map((entry, i): Entry => (i in echoes ? [echoes[i], entry[1]] : entry));
+  u.map((entry, i): Entry => (i in echoes ? [entry[0], echoes[i], entry[2]] : entry));
+
+describe('orderUnitEntries', () => {
+  const { reply } = synthetic(10);
+  const order = (count: number, u: Entry[]) => orderUnitEntries(count, stage2UnitsSchema.parse({ u }));
+  const shuffled = [...reply].reverse();
+  const detailOf = (count: number, u: Entry[]): string => {
+    const result = order(count, u);
+    if (result.ok) throw new Error('ordered');
+    return result.detail;
+  };
+
+  it('accepts entries numbered 1..N in order', () => {
+    expect(order(10, reply)).toEqual({ ok: true, entries: reply });
+  });
+
+  it('returns shuffled entries in order, without changing the reply', () => {
+    const parsed = stage2UnitsSchema.parse({ u: shuffled });
+    expect(orderUnitEntries(10, parsed)).toEqual({ ok: true, entries: reply });
+    expect(parsed.u).toEqual(shuffled);
+  });
+
+  it.each([
+    ['one number is missing', reply.filter(([n]) => n !== 4), 'missing 4'],
+    ['one number is repeated', [...reply, reply[6]], 'repeated 7'],
+    ['a number is 0', [...reply, [0, 'x', 'a'] as Entry], 'out of range 0'],
+    ['a number is N + 1', [...reply, [11, 'x', 'a'] as Entry], 'out of range 11'],
+  ])('fails when %s, naming it', (_, u, detail) => {
+    expect(detailOf(10, u)).toBe(detail);
+  });
+
+  it('fails on a repeat that keeps the length at N', () => {
+    const u = reply.map((entry, i): Entry => (i === 3 ? reply[6] : entry));
+    expect(detailOf(10, u)).toBe('missing 4; repeated 7');
+  });
+
+  it('fails on an empty reply', () => {
+    expect(detailOf(2, [])).toBe('missing 1, 2');
+  });
+
+  it('lists five of seven missing numbers', () => {
+    expect(detailOf(10, reply.slice(0, 3))).toBe('missing 4, 5, 6, 7, 8');
+  });
+});
+
+describe('rehydrateUnitsStage2 unit numbers', () => {
+  const { units, reply } = coalfall;
+
+  it('rebuilds a shuffled complete reply like the ordered one', () => {
+    const ordered = accepted(rebuild(coalfallBody, units, reply));
+    const shuffled = accepted(rebuild(coalfallBody, units, [...reply].reverse()));
+    expect(shuffled.sentences).toEqual(ordered.sentences);
+    expect(shuffled.echo).toEqual(ordered.echo);
+  });
+
+  it('rejects a dropped entry balanced by a repeated one as unit-numbers', () => {
+    const u = reply.map((entry, i): Entry => (i === 3 ? reply[6] : entry));
+    expect(u).toHaveLength(units.length);
+    expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
+      reason: 'unit-numbers',
+      detail: 'missing 4; repeated 7',
+      evRun: null,
+      echo: null,
+    });
+  });
+});
 
 describe('rehydrateUnitsStage2 length and speakers', () => {
   const { body, units, reply } = synthetic(10);
@@ -643,17 +709,17 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
     ['one entry too few', reply.slice(1)],
     ['one entry too many', [...reply, reply[0]]],
     ['an empty u array', []],
-  ])('rejects %s as length-mismatch, with no echo or shift figures', (_, u) => {
+  ])('rejects %s as unit-numbers, with no echo or shift figures', (_, u) => {
     expect(rejected(rebuild(body, units, u))).toMatchObject({
-      reason: 'length-mismatch',
+      reason: 'unit-numbers',
       evRun: null,
       echo: null,
     });
   });
 
   it.each([
-    ['an entry', ['Word0', '  '] as Entry],
-    ['a split', ['Word0', 'a', { split: { start: 'said', who: '  ' } }] as Entry],
+    ['an entry', [1, 'Word0', '  '] as Entry],
+    ['a split', [1, 'Word0', 'a', { split: { start: 'said', who: '  ' } }] as Entry],
   ])('rejects a blank speaker on %s as empty-speaker', (_, entry) => {
     const result = rejected(rebuild(body, units, [entry, ...reply.slice(1)]));
     expect(result.reason).toBe('empty-speaker');
@@ -662,7 +728,7 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
   });
 
   it('counts a swapped entry as one stray', () => {
-    const u: Entry[] = [['narrator', 'Word0'], ...reply.slice(1)];
+    const u: Entry[] = [[1, 'narrator', 'Word0'], ...reply.slice(1)];
     expect(accepted(rebuild(body, units, u)).echo).toEqual({ own: 9, neighbour: 0, stray: 1 });
   });
 });
@@ -674,7 +740,10 @@ describe('rehydrateUnitsStage2 drift echo (U5)', () => {
 
   it('rejects a dropped entry balanced by an extra one as shifted', () => {
     const r = forty.reply;
-    const u = [...r.slice(0, 9), ...r.slice(10, 30), r[29], ...r.slice(30)];
+    /* The answers move by one line; the numbers stay 1..40. */
+    const u = [...r.slice(0, 9), ...r.slice(10, 30), r[29], ...r.slice(30)].map(
+      (entry, i): Entry => [i + 1, entry[1], entry[2]],
+    );
     expect(u).toHaveLength(40);
     expect(rejected(rebuild(forty.body, forty.units, u))).toMatchObject({
       reason: 'shifted',
@@ -730,7 +799,7 @@ describe('rehydrateUnitsStage2 drift echo (U5)', () => {
       'He hid.',
     ]);
     const echoes = ['Leave', 'Run', 'mr', 'well-known', '’Tis', "DON'T", 'Can’t', 'He', 'He'];
-    const u = echoes.map((w): Entry => [w, 'a']);
+    const u = echoes.map((w, i): Entry => [i + 1, w, 'a']);
     expect(accepted(rebuild(body, units, u)).echo).toEqual({ own: 9, neighbour: 0, stray: 0 });
   });
 
@@ -740,7 +809,9 @@ describe('rehydrateUnitsStage2 drift echo (U5)', () => {
       (_, i) => i > 0 && i + 10 < units.length && units.slice(i, i + 10).every((u) => !u.evidence),
     );
     expect(from).toBeGreaterThan(0);
-    const u = reply.map((entry, i) => (i >= from && i < from + 10 ? reply[i - d] : entry));
+    const u = reply.map((entry, i): Entry =>
+      i >= from && i < from + 10 ? [entry[0], reply[i - d][1], reply[i - d][2]] : entry,
+    );
     expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
       reason: 'shifted',
       evRun: { shifted: false },
@@ -753,7 +824,7 @@ describe('rehydrateUnitsStage2 evidence shift (EV-RUN)', () => {
   /* A 10-unit run takes its neighbours' speakers; the echoes stay correct. */
   const shiftedAt = (from: number, d: number): Entry[] =>
     reply.map((entry, i): Entry =>
-      i >= from && i < from + 10 ? [entry[0], speakers[i - d]!] : entry,
+      i >= from && i < from + 10 ? [entry[0], entry[1], speakers[i - d]!] : entry,
     );
   const changedEvidence = (from: number, d: number, length = 10): number =>
     units.filter(

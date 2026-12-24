@@ -137,11 +137,15 @@ const ROSTER = dedupeRosterByName(STAGE1.characters, [], {
 const UNITS = buildStage2Units(BODY, ROSTER, conventionsFor('en')!);
 
 /** A units reply that passes U1 to U5: each line's first word, all narrator. */
-const goodReply = (inputBody: string): { u: Array<[string, string]> } => ({
+const goodReply = (inputBody: string): { u: Array<[number, string, string]> } => ({
   u: inputBody
     .split('\n')
     .filter(Boolean)
-    .map((line) => [cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '', 'narrator']),
+    .map((line) => [
+      Number(/^(\d+): /.exec(line)![1]),
+      cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
+      'narrator',
+    ]),
 });
 
 type UnitsFn = NonNullable<Analyzer['runStage2ChapterUnits']>;
@@ -206,7 +210,7 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
         sentences: paragraphSentences(BODY).map((s) => ({ ...s, characterId: 'someone-else' })),
       }),
       units: async (_m, _c, _p, call) => ({
-        u: goodReply(call.inputBody!).u.map(([w]) => [w, 'someone-else'] as [string, string]),
+        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'someone-else'] as [number, string, string]),
       }),
     });
     const result = await run(double.analyzer);
@@ -214,6 +218,45 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     expect(result.sentences).toEqual(expected.sentences);
     expect(double.units).toHaveBeenCalledTimes(1);
     expect(double.full).toHaveBeenCalledTimes(2);
+  });
+
+  it('records a reply missing one number as unit-numbers, with no shift figures', async () => {
+    const double = shadowDouble({
+      units: async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) }),
+    });
+    await run(double.analyzer);
+    const record = await readRecord();
+
+    expect(record.verdict).toBe('unit-numbers');
+    expect(record.shRun).toBeNull();
+    expect(record.evRun).toBeNull();
+    expect(record.echo).toBeNull();
+  });
+
+  it('compares a reply sent out of order by its numbers, not its array order', async () => {
+    const speaker = (i: number) => ['a', 'b', 'c'][i % 3];
+    const double = shadowDouble({
+      units: async (_m, _c, _p, call) => {
+        const u = goodReply(call.inputBody!).u.map(
+          ([n, w], i) => [n, w, speaker(i)] as [number, string, string],
+        );
+        /* Read by position, every entry would hold the next unit's speaker. */
+        return { u: [...u.slice(1), u[0]] };
+      },
+      fullA: async () => ({
+        sentences: UNITS.map((u, i) => ({
+          id: i + 1,
+          chapterId: 1,
+          characterId: speaker(i),
+          text: cutTags(BODY.slice(u.start, u.end)),
+        })),
+      }),
+    });
+    await run(double.analyzer);
+    const record = await readRecord();
+
+    expect(record.verdict).toBe('accepted');
+    expect(record.shRun).toEqual({ shifted: false, longest: 0, offset: null, atUnit: null, runs: [] });
   });
 
   it('calls under the units key, today\'s key and the control flag, with identical full prompts', async () => {
@@ -403,7 +446,7 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
   it.each([
     [
       'a reply missing its last entry',
-      'length-mismatch',
+      'unit-numbers',
       (async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) })) as UnitsFn,
     ],
     [

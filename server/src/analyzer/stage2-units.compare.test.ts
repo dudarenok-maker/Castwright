@@ -179,7 +179,7 @@ const echoOf = (text: string, unit: Stage2Unit): string =>
 /* A reply whose entry k names `who(k)` and echoes unit k's own first word. */
 const replyOf = (text: string, us: Stage2Unit[], who: (i: number) => string): Stage2UnitsOutput =>
   stage2UnitsSchema.parse({
-    u: us.map((unit, i): Entry => [echoOf(text, unit), who(i)]),
+    u: us.map((unit, i): Entry => [i + 1, echoOf(text, unit), who(i)]),
   });
 
 const accept = (text: string, us: Stage2Unit[], reply: Stage2UnitsOutput) => {
@@ -210,11 +210,11 @@ describe('compareUnitsWithFull on Coalfall', () => {
       cutBody,
       units,
       rebuilt,
-      reply,
+      reply.u,
       classifyEchoes(
         cutBody,
         units,
-        reply.u.map(([w]) => w),
+        reply.u.map(([, w]) => w),
       ),
       fullA,
       fullB,
@@ -256,7 +256,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
     const who = (i: number) => (i >= window && i < window + 10 ? speakerOf(i - 1) : speakerOf(i));
     const reply = replyOf(cutBody, units, who);
     expect(units.slice(window, window + 10).some((u) => u.evidence)).toBe(false);
-    const result = compareUnitsWithFull(cutBody, units, null, reply, null, cutFull, cutFull);
+    const result = compareUnitsWithFull(cutBody, units, null, reply.u, null, cutFull, cutFull);
     expect(result.shRun).toMatchObject({ shifted: true, offset: 1 });
     expect(result.shRun!.atUnit).toBeGreaterThanOrEqual(window);
     expect(result.shRun!.atUnit).toBeLessThanOrEqual(window + 10);
@@ -281,7 +281,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
         ? { ...s, emotion: 'excited' as const }
         : s,
     );
-    const result = compareUnitsWithFull(cutBody, units, rebuilt, reply, null, fullA, fullA);
+    const result = compareUnitsWithFull(cutBody, units, rebuilt, reply.u, null, fullA, fullA);
     expect(result.serverStampedEmotions).toBe(1);
     expect(result.unitsVsFullA!.emotionAgreeingChars).toBe(result.unitsVsFullA!.comparedChars);
   });
@@ -302,7 +302,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
 
   it('leaves out what each missing call cannot give', () => {
     const reply = replyOf(cutBody, units, speakerOf);
-    expect(compareUnitsWithFull(cutBody, units, null, reply, null, null, cutFull)).toMatchObject({
+    expect(compareUnitsWithFull(cutBody, units, null, reply.u, null, null, cutFull)).toMatchObject({
       unitsVsFullA: null,
       fullBVsFullA: null,
       shRun: null,
@@ -341,7 +341,7 @@ describe('compareUnitsWithFull synthetic runs', () => {
   const reply = replyOf(text, us, shifted);
 
   it('classes a long speech-only run apart from a later short shift run', () => {
-    const result = compareUnitsWithFull(text, us, rebuilt, reply, ownEchoes(30), fullA, fullA);
+    const result = compareUnitsWithFull(text, us, rebuilt, reply.u, ownEchoes(30), fullA, fullA);
     expect(result.shRun!.runs.map((r) => r.units.length)).toEqual([10, 3]);
     expect(result.shRunClasses).toEqual(['speech-only', 'shift']);
   });
@@ -349,12 +349,12 @@ describe('compareUnitsWithFull synthetic runs', () => {
   it('calls a run with a neighbour echo a shift', () => {
     const echoes = ownEchoes(30);
     echoes[5] = 'neighbour';
-    const result = compareUnitsWithFull(text, us, rebuilt, reply, echoes, fullA, fullA);
+    const result = compareUnitsWithFull(text, us, rebuilt, reply.u, echoes, fullA, fullA);
     expect(result.shRunClasses).toEqual(['shift', 'shift']);
   });
 
   it('gives no classes for a reply that was not accepted', () => {
-    const result = compareUnitsWithFull(text, us, null, reply, null, fullA, fullA);
+    const result = compareUnitsWithFull(text, us, null, reply.u, null, fullA, fullA);
     expect(result.shRun!.runs).toHaveLength(2);
     expect(result.shRunClasses).toBeNull();
   });
@@ -366,7 +366,7 @@ describe('compareUnitsWithFull synthetic runs', () => {
       one,
       [unit],
       null,
-      stage2UnitsSchema.parse({ u: [['Go', 'a']] }),
+      stage2UnitsSchema.parse({ u: [[1, 'Go', 'a']] }).u,
       null,
       [sentence('a', 'Go.'), sentence('b', 'Stay right here.')],
       null,

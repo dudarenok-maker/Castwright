@@ -100,6 +100,13 @@ describe('bar 1: reject rate', () => {
     });
   });
 
+  it('counts a unit-numbers reject beside the older length-mismatch records', () => {
+    const records = [rejected('unit-numbers'), rejected('length-mismatch'), ...many(98)];
+    const out = aggregateShadowRecords(records);
+    expect(out.rejectRate).toBe(0.02);
+    expect(out.rejectsByReason).toEqual({ 'unit-numbers': 1, 'length-mismatch': 1 });
+  });
+
   it('fails above 5% only because the thrown classes count', () => {
     /* 3 U-rule rejects + 3 thrown = 6%; counting only U-rule rejects would read 3% and pass. */
     const records = [

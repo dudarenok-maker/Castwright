@@ -25,9 +25,11 @@ export const MAX_UNLOCATED_SHARE = 0.1;
 /** More than this share of units-attempted calls left out of the token pool gives `insufficient`. */
 export const MAX_TOKEN_EXCLUDED_SHARE = 0.05;
 
-/* The verdicts U1 to U5 write (`UnitsRejectReason`). */
+/* The verdicts U1 to U5 write (`UnitsRejectReason`), and `length-mismatch`, U1's
+   verdict before replies were numbered, so old records still count. */
 const U_RULE_REASONS: ReadonlySet<string> = new Set([
   'length-mismatch',
+  'unit-numbers',
   'empty-speaker',
   'split-not-found',
   'split-ambiguous',

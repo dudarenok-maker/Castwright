@@ -260,6 +260,7 @@ import {
   buildStage2Units,
   renderUnitLines,
   rehydrateUnitsStage2,
+  orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
   shadowRecordSchema,
@@ -3440,8 +3441,8 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
-const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[w,who],…]}\`: one tuple per
-numbered line, in order, where \`w\` echoes that line's first word. Return ONLY a
+const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
+numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
 JSON object matching the schema. No prose, no code fences.`;
 
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
@@ -3804,15 +3805,17 @@ async function runShadowCall(c: {
     return fullA;
   } finally {
     try {
-      const echoClasses =
-        reply && reply.u.length === c.units.length
-          ? classifyEchoes(c.body, c.units, reply.u.map(([w]) => w))
-          : null;
+      /* Null when U1 failed: an entry's place then says nothing about its unit. */
+      const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
+      const entries = ordered?.ok ? ordered.entries : null;
+      const echoClasses = entries
+        ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
+        : null;
       const compared = compareUnitsWithFull(
         c.body,
         c.units,
         rebuilt?.ok ? rebuilt : null,
-        reply,
+        entries,
         echoClasses,
         fullA?.sentences ?? null,
         fullB?.sentences ?? null,

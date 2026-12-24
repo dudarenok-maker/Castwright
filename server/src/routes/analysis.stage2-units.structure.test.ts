@@ -89,7 +89,8 @@ const unitsReply =
     u: call
       .inputBody!.split('\n')
       .filter(Boolean)
-      .map((line, i): [string, string] => [
+      .map((line, i): [number, string, string] => [
+        i + 1,
         cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
         speakerOf(i),
       ]),

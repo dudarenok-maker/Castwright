@@ -352,7 +352,7 @@ export function mapFullSpeakersOntoUnits(
 }
 
 export type UnitsRejectReason =
-  | 'length-mismatch'
+  | 'unit-numbers'
   | 'empty-speaker'
   | 'split-not-found'
   | 'split-ambiguous'
@@ -374,7 +374,7 @@ export type UnitsRehydrateResult =
       ok: false;
       reason: UnitsRejectReason;
       detail: string;
-      /* Both null only when the length is wrong (U1). */
+      /* Both null only when the unit numbers are wrong (U1). */
       evRun: ShiftRun | null;
       echo: EchoCounts | null;
     };
@@ -426,36 +426,67 @@ function locateSplit(
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
 }
 
+/* How many numbers of each kind a `unit-numbers` detail lists. */
+const LISTED_NUMBERS = 5;
+
+/** U1: the reply's entries in unit order, when their numbers are exactly
+    1..unitCount, each once; else what is wrong with them. `reply` is not
+    changed. */
+export function orderUnitEntries(
+  unitCount: number,
+  reply: Stage2UnitsOutput,
+): { ok: true; entries: Stage2UnitsOutput['u'] } | { ok: false; detail: string } {
+  const seen = new Set<number>();
+  const repeated = new Set<number>();
+  const outOfRange = new Set<number>();
+  for (const [n] of reply.u) {
+    if (n < 1 || n > unitCount) outOfRange.add(n);
+    else if (seen.has(n)) repeated.add(n);
+    else seen.add(n);
+  }
+  const missing: number[] = [];
+  for (let n = 1; n <= unitCount; n++) if (!seen.has(n)) missing.push(n);
+  const wrong = (
+    [
+      ['missing', missing],
+      ['repeated', [...repeated]],
+      ['out of range', [...outOfRange]],
+    ] as const
+  ).filter(([, numbers]) => numbers.length);
+  if (wrong.length) {
+    const detail = wrong
+      .map(([what, numbers]) => `${what} ${numbers.slice(0, LISTED_NUMBERS).join(', ')}`)
+      .join('; ');
+    return { ok: false, detail };
+  }
+  return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; entry k answers `units[k]`. The reply is accepted whole or rejected
-    whole (rules U1 to U5). */
+    from; the entry numbered k answers `units[k - 1]`. The reply is accepted
+    whole or rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
 ): UnitsRehydrateResult {
-  const entries = reply.u;
-  if (entries.length !== units.length) {
-    return {
-      ok: false,
-      reason: 'length-mismatch',
-      detail: `${entries.length} entries for ${units.length} units`,
-      evRun: null,
-      echo: null,
-    };
+  const ordered = orderUnitEntries(units.length, reply);
+  if (!ordered.ok) {
+    return { ok: false, reason: 'unit-numbers', detail: ordered.detail, evRun: null, echo: null };
   }
+  const { entries } = ordered;
 
   const classes = classifyEchoes(
     body,
     units,
-    entries.map(([w]) => w),
+    entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
   for (const kind of classes) echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
-    entries.map(([, who]) => who),
+    entries.map(([, , who]) => who),
     EV_RUN_LENGTH,
   );
   const reject = (reason: UnitsRejectReason, detail: string): UnitsRehydrateResult => ({
@@ -467,12 +498,12 @@ export function rehydrateUnitsStage2(
   });
 
   const blank = entries.findIndex(
-    ([, who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
+    ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , extras]] of entries.entries()) {
+  for (const [i, [, , , extras]] of entries.entries()) {
     if (!extras?.split) continue;
     const cut = locateSplit(body, units[i], extras.split.start);
     if (typeof cut !== 'number') {
@@ -516,7 +547,7 @@ export function rehydrateUnitsStage2(
       ...(emotion ? { emotion } : {}),
     });
   };
-  for (const [i, [, who, extras]] of entries.entries()) {
+  for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
     add(units[i].start, cut ?? units[i].end, who, extras);
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
@@ -535,13 +566,14 @@ type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
 
 /** Shadow mode's measurements (plan task 11), all pure. `unitsVsFullA` and
     `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
-    `shRun` whenever a reply parsed and fullA returned; `fullBVsFullA` and
-    `controlShRun` whenever both full calls returned. */
+    `shRun` whenever `entries` (the reply in unit order, `orderUnitEntries`) is
+    non-null and fullA returned; `fullBVsFullA` and `controlShRun` whenever both
+    full calls returned. */
 export function compareUnitsWithFull(
   body: string,
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
-  reply: Stage2UnitsOutput | null,
+  entries: Stage2UnitsOutput['u'] | null,
   echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
@@ -557,10 +589,10 @@ export function compareUnitsWithFull(
 } {
   const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
   const shRun =
-    reply && mappedA
+    entries && mappedA
       ? findShiftRuns(
           mappedA.speakers,
-          reply.u.map(([, who]) => who),
+          entries.map(([, , who]) => who),
           SH_RUN_LENGTH,
         )
       : null;

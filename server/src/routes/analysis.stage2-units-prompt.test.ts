@@ -83,6 +83,7 @@ describe('stage-2 inbox builders with unit lines', () => {
     expect(flat).toContain('Return one entry for each numbered unit');
     expect(flat).toContain('numbered-units shape');
     expect(flat).toContain("`w` echoes that line's first word");
+    expect(flat).toContain('{"u":[[n,w,who],…]}');
     expect(flat).not.toContain('For every sentence in the');
     expect(flat).not.toContain('All `chapterId` values');
     expect(prompt).toContain('\nchapterId: 3\n');
