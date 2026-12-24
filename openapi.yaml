@@ -6328,6 +6328,62 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ModelsStatus' }
 
+  /api/ffmpeg/detect:
+    get:
+      summary: Probe for ffmpeg and ffprobe
+      operationId: detectFfmpeg
+      responses:
+        '200':
+          description: Whether both are on PATH. No job is started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegDetectResult' }
+
+  /api/ffmpeg/install:
+    post:
+      summary: Install ffmpeg inside a container
+      operationId: startFfmpegInstall
+      responses:
+        '202':
+          description: Job accepted and started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegInstallJob' }
+        '409':
+          description: Not running in a container.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+
+  /api/ffmpeg/install/{id}:
+    get:
+      summary: Poll an ffmpeg install job
+      operationId: getFfmpegInstallJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current job state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FfmpegInstallJob' }
+        '404':
+          description: No such job.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+
   /api/setup/venv/detect:
     get:
       summary: Probe the Python venv and interpreter
@@ -11803,6 +11859,30 @@ components:
             designedCount: { type: integer }
             characters: { type: array, items: { $ref: '#/components/schemas/CarriedCharacter' } }
 
+    # --- In-app ffmpeg install, containers only (#433) ---------------
+    FfmpegDetectResult:
+      type: object
+      required: [state, installed]
+      properties:
+        state: { type: string, enum: [installed, not-installed] }
+        installed:
+          type: boolean
+          description: A working ffmpeg and ffprobe are on PATH.
+
+    FfmpegInstallJob:
+      type: object
+      required: [id, status, step, error, startedAt, updatedAt]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [detecting, installing, installed, error] }
+        step:
+          type: string
+          nullable: true
+          description: Progress text, with a percentage while downloading.
+        error: { type: string, nullable: true }
+        startedAt: { type: number }
+        updatedAt: { type: number }
+
     # --- Setup readiness (fe-57 / #1883) -----------------------------
     BlockerCause:
       type: string
@@ -11821,7 +11901,7 @@ components:
     BlockerActionKind:
       type: string
       enum: [venv-bootstrap, venv-rebuild, venv-update, qwen-install, kokoro-install, coqui-install,
-             sidecar-restart, ollama-install, ollama-pull, navigate]
+             ffmpeg-install, sidecar-restart, ollama-install, ollama-pull, navigate]
 
     BlockerAction:
       type: object

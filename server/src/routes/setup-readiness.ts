@@ -67,6 +67,7 @@ export type BlockerCause =
 
 export type BlockerActionKind =
   | 'venv-bootstrap' | 'venv-rebuild' | 'venv-update' | 'qwen-install' | 'kokoro-install' | 'coqui-install'
+  | 'ffmpeg-install'
   | 'sidecar-restart' | 'ollama-install' | 'ollama-pull' | 'navigate';
 
 export interface BlockerAction {

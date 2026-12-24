@@ -26,6 +26,8 @@ export function extractInstallErrorDetail(stderrTail: string): string {
 /** Options for the runChild helper. */
 export interface RunChildHooks {
   onStdoutLine?: (line: string) => void;
+  /** Raw stdout, for a caller that needs the whole output and not progress lines. */
+  onStdoutChunk?: (chunk: string) => void;
   failure: (code: number | null, detail: string) => string;
 }
 
@@ -156,6 +158,7 @@ export function runChild(
     armIdle();
     proc.stdout?.on('data', (b: Buffer) => {
       armIdle();
+      hooks.onStdoutChunk?.(b.toString('utf8'));
       if (!hooks.onStdoutLine) return;
       for (const line of b.toString('utf8').split('\n')) hooks.onStdoutLine(line);
     });

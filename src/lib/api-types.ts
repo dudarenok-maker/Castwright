@@ -3932,6 +3932,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ffmpeg/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Probe for ffmpeg and ffprobe */
+        get: operations["detectFfmpeg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install ffmpeg inside a container */
+        post: operations["startFfmpegInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poll an ffmpeg install job */
+        get: operations["getFfmpegInstallJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup/venv/detect": {
         parameters: {
             query?: never;
@@ -8153,6 +8204,22 @@ export interface components {
                 characters: components["schemas"]["CarriedCharacter"][];
             };
         };
+        FfmpegDetectResult: {
+            /** @enum {string} */
+            state: "installed" | "not-installed";
+            /** @description A working ffmpeg and ffprobe are on PATH. */
+            installed: boolean;
+        };
+        FfmpegInstallJob: {
+            id: string;
+            /** @enum {string} */
+            status: "detecting" | "installing" | "installed" | "error";
+            /** @description Progress text, with a percentage while downloading. */
+            step: string | null;
+            error: string | null;
+            startedAt: number;
+            updatedAt: number;
+        };
         /**
          * @description Terminal reason a setup blocker is in its current state. `pass` is the
          *     shared healthy value. Mirrors BlockerCause in
@@ -8161,7 +8228,7 @@ export interface components {
          */
         BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "venv-updating" | "venv-update-failed" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
         /** @enum {string} */
-        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "venv-update" | "qwen-install" | "kokoro-install" | "coqui-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
+        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "venv-update" | "qwen-install" | "kokoro-install" | "coqui-install" | "ffmpeg-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
         /** @description A safe automated fix offered alongside a diagnosis. */
         BlockerAction: {
             kind: components["schemas"]["BlockerActionKind"];
@@ -15833,6 +15900,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsStatus"];
+                };
+            };
+        };
+    };
+    detectFfmpeg: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether both are on PATH. No job is started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegDetectResult"];
+                };
+            };
+        };
+    };
+    startFfmpegInstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Job accepted and started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description Not running in a container. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    getFfmpegInstallJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description No such job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };

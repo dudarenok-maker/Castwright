@@ -93,6 +93,16 @@ describe('readRuntimeRebuildInfo (#433)', () => {
     expect(info.needsRebuild).toBeNull();
   });
 
+  it('a fallback marker does not hide a changed Python', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('ACCELERATOR', 'amd');
+    const root = makeRuntime(
+      { profile: 'cpu', pythonTag: 'cp311' },
+      { fallback: JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'x' }) },
+    );
+    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+  });
+
   it('a fallback marker naming another card does not hide the rebuild', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     const root = makeRuntime(undefined, {

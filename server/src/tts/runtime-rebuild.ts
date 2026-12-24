@@ -121,10 +121,11 @@ export function readRuntimeRebuildInfo(
   const fallback = complete ? readFallback(venvDir) : null;
 
   let needsRebuild: NeedsRebuild = null;
-  /* A rebuild after a fallback to CPU would fail the same way. */
-  if (complete && fallback?.wanted !== wantedProfile) {
+  if (complete) {
     if (pythonNeedsRebuild(repoRoot, venvDir, stamp?.pythonTag)) needsRebuild = 'python';
     else if (
+      /* A card rebuild after a fallback to CPU would fail the same way. */
+      fallback?.wanted !== wantedProfile &&
       process.env.CASTWRIGHT_CONTAINER === '1' &&
       profile !== null &&
       profile !== wantedProfile

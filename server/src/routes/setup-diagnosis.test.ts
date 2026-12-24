@@ -592,3 +592,38 @@ describe('diagnoseSidecar — a runtime update after an image update (#433)', ()
     expect(r.cause).toBe('supervisor-exhausted');
   });
 });
+
+describe('diagnoseFfmpeg — in a container (#433)', () => {
+  const missing = [
+    ['both-missing', false, false],
+    ['ffmpeg-missing', false, true],
+    ['ffprobe-missing', true, false],
+  ] as const;
+
+  it.each(missing)('%s offers Install ffmpeg', (cause, ffmpegPresent, ffprobePresent) => {
+    const d = diagnoseFfmpeg({
+      ffmpegPresent, ffprobePresent, ...SUPPORTED, version: null, inContainer: true,
+    });
+    expect(d).toMatchObject({ status: 'fail', cause });
+    expect(d.action).toEqual({ kind: 'ffmpeg-install', label: 'Install ffmpeg' });
+    expect(d.remediation).not.toContain('OS');
+  });
+
+  it.each(missing)('%s outside a container offers no button', (cause, ffmpegPresent, ffprobePresent) => {
+    const d = diagnoseFfmpeg({
+      ffmpegPresent, ffprobePresent, ...SUPPORTED, version: null, inContainer: false,
+    });
+    expect(d).toMatchObject({ status: 'fail', cause });
+    expect(d.action).toBeUndefined();
+  });
+
+  it('reads CASTWRIGHT_CONTAINER when the caller does not say', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    try {
+      const d = diagnoseFfmpeg({ ffmpegPresent: false, ffprobePresent: false, ...SUPPORTED });
+      expect(d.action?.kind).toBe('ffmpeg-install');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

@@ -116,7 +116,7 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
   - `profile`: from the stamp;
   - `wantedProfile`: `resolveProfile({ envOverride: <the tts.accelerator setting, null for auto>, wizardChoice: null, detected })`. **Not** `resolveInstallProfile`, which puts the stamp before detection, so nothing would ever differ. Detection runs once per process and is cached;
   - `needsRebuild`: `'python'` when the stamp's `pythonTag` differs or the runtime's python no longer resolves; `'card'` only in a container, when `profile` differs from `wantedProfile`; else `null`;
-  - `fallback`: `{ wanted, reason }` from `.accelerator-fallback.json`. If it names the wanted card, `needsRebuild` is `null`: a rebuild would fail the same way;
+  - `fallback`: `{ wanted, reason }` from `.accelerator-fallback.json`. If it names the wanted card, `needsRebuild` is never `'card'`: that rebuild would fail the same way. `'python'` is reported whatever the marker says;
   - `job`: the running bootstrap job, so a page that did not start it can follow it.
 - Boot also parks the engine when `needsRebuild` is `'python'` and auto-start is on. The diagnosis then is `fail` with the action `venv-rebuild`.
 - `ACCELERATOR` is set in no image or compose file. When a user sets it, the setting is locked, as today.

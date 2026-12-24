@@ -10,6 +10,7 @@ import type { BlockerDiagnosis, BlockerCause } from './setup-readiness.js';
 import type { PackageFault } from '../tts/models-status.js';
 import type { AnalysisEngine } from '../analyzer/model-id.js';
 import type { RuntimeUpdateState } from '../tts/venv-bootstrap.js';
+import { isContainer } from '../container.js';
 
 const PYTHON_PROBE_TTL_MS = 10_000;
 let pythonProbeCache: { found: boolean; expiresAt: number } | null = null;
@@ -315,21 +316,40 @@ export interface FfmpegDiagnosisInput {
   belowFloor: boolean;
   /** The declared floor, for the message copy. Null = check disabled. */
   minimum: string | null;
+  /** Defaults to CASTWRIGHT_CONTAINER (#433). */
+  inContainer?: boolean;
+}
+
+/** A missing binary. In a container the app installs it; elsewhere the user's
+    package manager does. */
+function ffmpegMissing(
+  input: FfmpegDiagnosisInput,
+  cause: BlockerCause,
+  message: string,
+  remediation: string,
+): BlockerDiagnosis {
+  if (input.inContainer ?? isContainer()) {
+    return diagnosis('fail', cause, message, 'Install ffmpeg with the button.', {
+      kind: 'ffmpeg-install',
+      label: 'Install ffmpeg',
+    });
+  }
+  return diagnosis('fail', cause, message, remediation);
 }
 
 export function diagnoseFfmpeg(input: FfmpegDiagnosisInput): BlockerDiagnosis {
   if (!input.ffmpegPresent && !input.ffprobePresent) {
-    return diagnosis(
-      'fail', 'both-missing',
+    return ffmpegMissing(
+      input, 'both-missing',
       'ffmpeg and ffprobe are not on PATH.',
       'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.',
     );
   }
   if (!input.ffmpegPresent) {
-    return diagnosis('fail', 'ffmpeg-missing', 'ffmpeg is not on PATH.', 'Install ffmpeg for your OS, then click Recheck.');
+    return ffmpegMissing(input, 'ffmpeg-missing', 'ffmpeg is not on PATH.', 'Install ffmpeg for your OS, then click Recheck.');
   }
   if (!input.ffprobePresent) {
-    return diagnosis('fail', 'ffprobe-missing', 'ffprobe is not on PATH.', 'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.');
+    return ffmpegMissing(input, 'ffprobe-missing', 'ffprobe is not on PATH.', 'Install ffmpeg (which bundles ffprobe) for your OS, then click Recheck.');
   }
   /* ops-35 (#1877): installed, but older than the declared SUPPORT floor.
      That is "we have not tested this", not "this is broken" — so it WARNS.
