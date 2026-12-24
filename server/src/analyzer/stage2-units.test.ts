@@ -109,9 +109,39 @@ describe('splitUnitSentences', () => {
     expect(splitUnitSentences('   ', 'en')).toEqual([]);
   });
 
-  it('throws for zh and ja, which need a CJK splitter', () => {
-    expect(() => splitUnitSentences('他走了。她留下。', 'zh')).toThrow(/zh/);
-    expect(() => splitUnitSentences('彼は去った。', 'ja-JP')).toThrow(/ja/);
+  it('splits zh and ja after each full-width terminator, with no space needed', () => {
+    expect(pieces('他走了。她留下！谁？好…完', 'zh')).toEqual([
+      '他走了。',
+      '她留下！',
+      '谁？',
+      '好…',
+      '完',
+    ]);
+    expect(pieces('彼は去った。彼女は残った。', 'ja-JP')).toEqual(['彼は去った。', '彼女は残った。']);
+  });
+
+  it('keeps a doubled ellipsis in one piece', () => {
+    expect(pieces('我……不知道。', 'zh')).toEqual(['我……', '不知道。']);
+    expect(pieces('そう……。行こう。', 'ja')).toEqual(['そう……。', '行こう。']);
+  });
+
+  it('keeps a closing quote or bracket with the sentence it ends', () => {
+    expect(pieces('「走。」他说。', 'zh')).toEqual(['「走。」', '他说。']);
+    expect(pieces('“走！”他说。', 'zh')).toEqual(['“走！”', '他说。']);
+    expect(pieces('他走了（真的。）她没走。', 'zh')).toEqual(['他走了（真的。）', '她没走。']);
+    expect(pieces('"走。"他说。"好。"', 'zh')).toEqual(['"走。"', '他说。', '"好。"']);
+  });
+
+  it('keeps every closer of nested brackets with the sentence', () => {
+    expect(pieces('『彼は「行く（今。）」』と言った。', 'ja')).toEqual([
+      '『彼は「行く（今。）」』',
+      'と言った。',
+    ]);
+  });
+
+  it('leaves the next opening quote or bracket with the next sentence', () => {
+    expect(pieces('好。「走。」', 'zh')).toEqual(['好。', '「走。」']);
+    expect(pieces('好。“走。”', 'zh')).toEqual(['好。', '“走。”']);
   });
 });
 
@@ -186,6 +216,90 @@ describe('buildStage2Units on Coalfall Chapter One', () => {
     expect(units[at + 1]).not.toHaveProperty('evidence');
     expect(units[at + 1].paragraph).toBe(units[at].paragraph);
     expect(units[at - 1].paragraph).toBeLessThan(units[at].paragraph);
+  });
+});
+
+describe.each([
+  ['zh', '../__fixtures__/the-coalfall-commission.zh.md'],
+  ['ja', '../__fixtures__/the-coalfall-commission.ja.md'],
+])('buildStage2Units on the %s Coalfall file', (lang, path) => {
+  const bodies = parseText(read(path), {
+    format: 'markdown',
+    extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
+  }).chapters.map((c) => c.body);
+
+  it('tiles every worded paragraph completely into non-empty, ordered units', () => {
+    const wrong: string[] = [];
+    let total = 0;
+    for (const body of bodies) {
+      const units = unitsOf(body, lang);
+      total += units.length;
+      for (const [i, u] of units.entries()) {
+        expect(u.text).toMatch(/[\p{L}\p{N}]/u);
+        if (i > 0) expect(u.start).toBeGreaterThanOrEqual(units[i - 1].end);
+      }
+      let offset = 0;
+      for (const line of body.split('\n')) {
+        if (/[\p{L}\p{N}]/u.test(line)) {
+          for (let i = 0; i < line.length; i++) {
+            const at = offset + i;
+            if (/\S/u.test(line[i]) && units.filter((u) => at >= u.start && at < u.end).length !== 1)
+              wrong.push(`${at}:${line[i]}`);
+          }
+        }
+        offset += line.length + 1;
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(total).toBeGreaterThan(100);
+  });
+
+  it('round-trips a reply that echoes the first two characters of each unit', () => {
+    for (const body of bodies) {
+      const units = buildStage2Units(body, roster, conventionsFor(lang)!);
+      if (!units.length) continue;
+      const echoes = units.map((u) =>
+        [...cutTags(body.slice(u.start, u.end)).match(WORD_TOKEN_RE)![0]].slice(0, 2).join(''),
+      );
+      expect(classifyEchoes(body, units, echoes).filter((c) => c !== 'own')).toEqual([]);
+      const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, echoes[i], 'narrator']) };
+      const result = rehydrateUnitsStage2(body, 1, units, reply, new Set(['narrator']));
+      expect(result).toMatchObject({ ok: true, echo: { own: units.length, neighbour: 0 } });
+    }
+  });
+});
+
+describe('buildStage2Units German closing mark', () => {
+  it('keeps the closing mark with the speech when the tag follows with no space', () => {
+    expect(texts('„Geh jetzt“sagte er.', 'de')).toEqual(['„Geh jetzt“', 'sagte er.']);
+    expect(texts('„Geh jetzt“sagte er', 'de')).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('keeps the closing mark with the first part when a reply splits there', () => {
+    const { body, units } = lineUnits(['„Geh jetzt“sagte er']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Geh', 'narrator', { split: { start: 'sagte', who: 'narrator' } }]] },
+      new Set(['narrator']),
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('still opens the second part with a “ that no „ is waiting for', () => {
+    const { body, units } = lineUnits(['„Nein“, rief er—“Go now']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Nein', 'narrator', { split: { start: 'Go', who: 'narrator' } }]] },
+      new Set(['narrator']),
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '„Nein“, rief er—',
+      '“Go now',
+    ]);
   });
 });
 
@@ -267,6 +381,37 @@ describe('normaliseEcho', () => {
   it('is null when there is no word', () => {
     expect(normaliseEcho('')).toBeNull();
     expect(normaliseEcho('... [laughs]')).toBeNull();
+  });
+});
+
+describe('normaliseEcho in unspaced text', () => {
+  it('cuts a Chinese or Japanese word to its first two characters', () => {
+    expect(normaliseEcho('「炉火已褪成日暮的颜色', true)).toBe('炉火');
+    expect(normaliseEcho('レンが最後の鉱滓を', true)).toBe('レン');
+    expect(normaliseEcho('我……', true)).toBe('我');
+    expect(normaliseEcho('Castwright 原创', true)).toBe('ca');
+  });
+
+  const zh = (lines: string[], echoes: string[]) => {
+    const body = lines.join('\n');
+    return classifyEchoes(body, buildStage2Units(body, roster, conventionsFor('zh')!), echoes);
+  };
+
+  it('matches an echo of the whole clause, or of two characters, to its unit', () => {
+    expect(zh(['说不定是客人。'], ['说不'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['说不定是客人'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['这个'])).toEqual(['stray']);
+  });
+
+  it('cuts a Latin word in unspaced text the same way', () => {
+    expect(zh(['Castwright 原创作品。'], ['Ca'])).toEqual(['own']);
+  });
+
+  it('finds a neighbour echo between unspaced units', () => {
+    expect(zh(['说不定是客人。', '这个时辰。'], ['这个', '这个'])).toEqual([
+      'neighbour',
+      'own',
+    ]);
   });
 });
 

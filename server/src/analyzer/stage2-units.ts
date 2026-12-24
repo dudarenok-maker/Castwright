@@ -33,17 +33,23 @@ export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
 const INITIAL_RE = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\.$/u;
 const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 
-/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. No split
-    after one of the language's `abbreviations` or after an initial. Throws for
-    zh/ja, whose prose this Latin boundary cannot split. */
+/* The zh/ja boundary: full-width sentence-ending marks, plus any closing quotes
+   and brackets after them; no space follows. A straight `"` closes only when an
+   odd number of them precede it, else it opens the next sentence. */
+const UNSPACED_SENTENCE_END_RE =
+  /(?:[。！？…]+(?:[\p{Pe}\p{Pf}]|(?<=^[^"]*"(?:[^"]*"[^"]*")*[^"]*)")*)+/gu;
+
+const isUnspaced = (language: string | undefined): boolean =>
+  language === 'zh' || language === 'ja';
+
+/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. zh/ja split
+    after `。！？…`; other languages split at the Latin boundary, never after one
+    of the language's `abbreviations` or after an initial. */
 export function splitUnitSentences(
   text: string,
   lang: string,
 ): Array<{ start: number; end: number }> {
   const conventions = conventionsFor(lang);
-  if (conventions?.language === 'zh' || conventions?.language === 'ja') {
-    throw new Error(`splitUnitSentences has no sentence splitter for '${conventions.language}'`);
-  }
   const abbreviations = new Set(conventions?.abbreviations);
   const ranges: Array<{ start: number; end: number }> = [];
   const push = (from: number, to: number): void => {
@@ -53,6 +59,14 @@ export function splitUnitSentences(
     if (start < end) ranges.push({ start, end });
   };
   let from = 0;
+  if (isUnspaced(conventions?.language)) {
+    for (const match of text.matchAll(UNSPACED_SENTENCE_END_RE)) {
+      push(from, match.index + match[0].length);
+      from = match.index + match[0].length;
+    }
+    push(from, text.length);
+    return ranges;
+  }
   for (const match of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'g'))) {
     const before = text.slice(from, match.index);
     if (INITIAL_RE.test(before)) continue;
@@ -75,6 +89,8 @@ export interface Stage2Unit {
   paragraph: number;
   kind: SpanEvidence['kind'];
   evidence?: string;
+  /* Set on zh/ja units, whose echo is two characters and not a word. */
+  unspaced?: true;
 }
 
 type Range = { start: number; end: number };
@@ -220,7 +236,12 @@ export function buildStage2Units(
   const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions));
   paragraphs.forEach((paragraph, index) => {
     for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
-      units.push({ id: units.length + 1, paragraph: index, ...unit });
+      units.push({
+        id: units.length + 1,
+        paragraph: index,
+        ...unit,
+        ...(isUnspaced(conventions.language) ? { unspaced: true as const } : {}),
+      });
     }
   });
   return units;
@@ -241,10 +262,13 @@ export function renderUnitLines(body: string, units: Stage2Unit[]): string {
 export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
 
 /** The first word of `text` as the drift echo compares it: parser tags cut,
-    case-folded, `’` read as `'`. Null when it holds no word. */
-export function normaliseEcho(text: string): string | null {
+    case-folded, `’` read as `'`. For `unspaced` (zh/ja) text, where a "word" is
+    a whole clause, its first two characters. Null when it holds no word. */
+export function normaliseEcho(text: string, unspaced = false): string | null {
   const word = cutTags(text).match(WORD_TOKEN_RE)?.[0];
-  return word ? word.toLowerCase().replaceAll('’', "'") : null;
+  if (!word) return null;
+  const whole = word.toLowerCase().replaceAll('’', "'");
+  return unspaced ? [...whole].slice(0, 2).join('') : whole;
 }
 
 const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
@@ -256,13 +280,13 @@ const LEADING_UNIT_TAG_RE = new RegExp(
 
 /** Whether `echo` names the unit `text`: its first word, whole or cut at its
     apostrophe, or (for an echo with no word) the tag it opens with. */
-function echoesUnit(text: string, echo: string): boolean {
-  const word = normaliseEcho(echo);
+function echoesUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  const word = normaliseEcho(echo, unspaced);
   if (word === null) {
     const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
     return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
   }
-  const first = normaliseEcho(text);
+  const first = normaliseEcho(text, unspaced);
   return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
 }
 
@@ -279,10 +303,10 @@ export function classifyEchoes(
   echoes: string[],
 ): Array<'own' | 'neighbour' | 'stray'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
-  const firstWords = texts.map(normaliseEcho);
+  const firstWords = units.map((u, i) => normaliseEcho(texts[i], u.unspaced));
   return texts.map((text, i) => {
-    if (echoesUnit(text, echoes[i])) return 'own';
-    const echo = normaliseEcho(echoes[i]);
+    if (echoesUnit(text, echoes[i], units[i].unspaced)) return 'own';
+    const echo = normaliseEcho(echoes[i], units[i].unspaced);
     if (echo === null) return 'stray';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
   });
@@ -463,6 +487,8 @@ const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i'
     dash does so only when it does not hang off the text before it: `"Go,"then`
     keeps its closing quote. */
 function opensText(body: string, at: number): boolean {
+  /* German closes with `“`: while a `„` waits for it, it opens nothing. */
+  if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
   if ('“‘([{'.includes(body[at])) return true;
   if (!`"'-–—`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);

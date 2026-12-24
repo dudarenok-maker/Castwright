@@ -3443,9 +3443,14 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
-const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
-numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
+function stage2UnitsClosing(language: string | undefined): string {
+  const lang = language ? conventionsFor(language)?.language : undefined;
+  /* A Chinese or Japanese "first word" would be a whole clause (#6180). */
+  const echo = lang === 'zh' || lang === 'ja' ? 'first two characters' : 'first word';
+  return `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
+numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's ${echo}. Return ONLY a
 JSON object matching the schema. No prose, no code fences.`;
+}
 
 /* The roster a prompt lists. The units variant puts the characters this call's
    own text names most first; units run on English only. The full-text variant
@@ -3469,6 +3474,7 @@ export function buildStage2ChapterInbox(
   chapter: { id: number; title: string; body: string },
   firstPersonId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const firstPersonBlock = firstPersonId
     ? `## First-person narrator
@@ -3496,7 +3502,7 @@ JSON object matching the schema. No prose, no code fences.`
 entry for each numbered unit, naming the speaking character (or 'narrator' for
 non-dialogue prose), as a single JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -3547,6 +3553,7 @@ export function buildStage2ChunkInbox(
   firstPersonId: string | null,
   lastSpeakerId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const contextBlock = precedingContext
     ? `## Preceding context (already attributed — do NOT include in your output)
@@ -3596,7 +3603,7 @@ split into numbered units, one per line. Return one entry for each numbered unit
 naming the speaking character (or 'narrator' for non-dialogue prose), as a single
 JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -4015,6 +4022,7 @@ export async function attributeChapterStage2(opts: {
             opts.chapter,
             firstPersonId,
             unitLines,
+            opts.stageCall.language,
           )
         : buildStage2ChunkInbox(
             opts.manuscriptId,
@@ -4026,6 +4034,7 @@ export async function attributeChapterStage2(opts: {
             firstPersonId,
             lastSpeakerId,
             unitLines,
+            opts.stageCall.language,
           );
     /* #2324 — carry this call's sequence so the analyzer keys its handoff
        forensics per call. Spread rather than mutate: `stageCall` is created

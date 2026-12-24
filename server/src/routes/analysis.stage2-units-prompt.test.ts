@@ -149,3 +149,56 @@ describe('stage-2 roster order in the units prompt (#2366)', () => {
     expect(rosterOf(chunkPrompt())).toEqual(inCastOrder);
   });
 });
+
+describe('stage-2 units prompt echo wording by language (#6180)', () => {
+  const unitLines = '1: x';
+  const builders = [
+    {
+      name: 'chapter',
+      build: (language?: string) =>
+        buildStage2ChapterInbox(
+          'm-1',
+          'Synthetic Book',
+          stage1,
+          chapter,
+          null,
+          unitLines,
+          language,
+        ),
+    },
+    {
+      name: 'chunk',
+      build: (language?: string) =>
+        buildStage2ChunkInbox(
+          'm-1',
+          'Synthetic Book',
+          stage1,
+          chapter,
+          subBody,
+          null,
+          null,
+          null,
+          unitLines,
+          language,
+        ),
+    },
+  ];
+
+  it.each(builders)('$name: the en units prompt is byte-identical', ({ build }) => {
+    expect(build('en')).toMatchSnapshot();
+  });
+
+  it.each(builders)('$name: every other spaced language gets the en wording', ({ build }) => {
+    for (const language of [undefined, 'de', 'ru', 'es', 'fr']) {
+      expect(build(language)).toBe(build('en'));
+    }
+  });
+
+  it.each(builders)('$name: asks zh and ja to echo two characters', ({ build }) => {
+    for (const language of ['zh', 'zh-CN', 'ja', 'ja-JP']) {
+      const flat = build(language).replace(/\s+/g, ' ');
+      expect(flat).toContain("`w` echoes that line's first two characters");
+      expect(flat).not.toContain("echoes that line's first word");
+    }
+  });
+});
