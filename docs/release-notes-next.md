@@ -32,6 +32,10 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## 🧪 Opt-in
+
+- **The shorter stage-2 reply format was reworked after its first real-model run failed (#2366).** It stays off by default (`analyzer.stage2.outputShape` = `full`) and is still being tested. Each reply entry now carries its line number, the word check accepts a cut contraction and the line's own tag, the prompt lists the most-named characters first, a reply with several unknown speakers is rejected, and shadow mode records a character who loses their lines.
+
 ## 🛠️ Fixes
 
 - **A fresh Coqui XTTS install no longer reports missing weights (#6136).** The installer now pins `coqui-tts==0.27.5`. 0.28.0 and later store XTTS v2 in the Hugging Face cache, but both weights detectors look in the TTS data directory. **Download weights** on the Coqui card repairs an install that already has 0.28.0 or later. It downloads about 1.8 GB again, and the first copy stays in the Hugging Face cache (`models--tts-hub--XTTS-v2`), where it can be deleted by hand.

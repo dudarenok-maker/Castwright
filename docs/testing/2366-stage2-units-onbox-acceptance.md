@@ -2,7 +2,7 @@
 
 > **This is a working document.** Fill in the `Result:` lines as you run it on the box, with a real model. Do not pre-fill them. An agent task cannot run it: every measured step needs a real analyzer.
 >
-> Plan of record: [`docs/features/298-stage2-compact-output.md`](../features/298-stage2-compact-output.md) ("Shadow mode" and "Rollout")
+> Plan of record: [`docs/features/298-stage2-compact-output.md`](../features/298-stage2-compact-output.md) ("Revision 2026-12-24", "Shadow mode" and "Rollout"; where they disagree, the revision wins)
 > Register rows: [`onbox-acceptance-register.md`](onbox-acceptance-register.md) B112 (local analyzer) and E125 (Gemini)
 > Issue: [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366)
 
@@ -10,7 +10,7 @@
 
 ## 1. Purpose and scope
 
-Plan 298 adds an opt-in stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `full`). In `compact` the server numbers each call's units and the model returns one minified `[firstWord, speaker]` tuple per unit. In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs and the token saving clear the go bars that gate the default flip.
+Plan 298 adds an opt-in stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `full`). In `compact` the server numbers each call's units and the model returns one minified `[number, firstWord, speaker]` tuple per unit (an optional fourth element holds extras). In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs the token saving and the lost-speaker check clear the go bars that gate the default flip. The first run, on the old shape without the number, failed: see "Run 1" below. No step in sections 4 to 7 has been run with the numbered shape.
 
 English only. The language table is `UNIT_LANGUAGES`; Russian is a follow-up and is only checked here to see it skipped.
 
@@ -45,40 +45,76 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 7. **Before the forked-prompt, language and structure-engine-off checks**, clear the handoff directory, so "no `stagec2-ch*` file" is a statement about that run.
 8. **Minimum sample, per row:** at least 100 units-attempted calls and at least 200,000 compared characters in `unitsVsFullA`. Below either, the script's verdict is `insufficient` and the row is not a pass.
 
+## Run 1 (old shape), failed (2026-12-23/24)
+
+These results are for the old `[firstWord, speaker]` shape, build `0fc681f8`. They do not count towards a row and are not to be re-measured. Local model `qwen38-cw-iq3-80k`, Ollama on the RTX 5070 Ti only, reasoning off. Gemini `gemini-3.5-flash-lite`, reasoning `minimal` (its lowest), no reasoning tokens.
+
+Each sample was stopped at 15 calls, so the script's own verdict is `insufficient`. The rows failed because more than 5 rejects rule out 5% in 100 calls.
+
+| Figure | Local | Gemini `json` | Gemini `schema` |
+|---|---|---|---|
+| Rejects | 10 of 15 | 7 of 15 | 10 of 15 |
+| Disagreement, units vs control | 0.96% vs 0.00% | 6.85% vs 5.12% | 4.61% vs 0.26% |
+| Shift runs in accepted replies | 0 | 0 | 0 |
+| Token ratio | 92.26% | 75.77% | 93.73% |
+
+- **Rejects by reason, 27 in all:** 20 wrong count, 5 `echo-mismatch`, 1 `shifted`, 1 invalid JSON.
+- **Schema probes:** Ollama and the llama-swap endpoint (structured output on, then off) each returned 79 entries for 78 units, so they miss the "exactly N" rule. Gemini `json` was accepted; Gemini `schema` was rejected.
+- **`compact` legs:** Gemini 5 of 8 replies fell back; local Coalfall 3 of 3; llama-swap 1 of 1 with structured output on and 1 of 1 off. Every fallback finished in full text. Back on `full`, no `stage2-units` line was logged.
+- **Gate legs** (Russian, forked prompt, structure engine off): all three passed.
+- **Not done:** the on-screen "Attributed ~N" counter check (the `compact` walkthrough).
+
 ## 4. Group B row (B112): local analyzer
+
+Run the legs in this order: 4.1, 4.2, 4.3, 4.4, 4.6. Gemini (section 5) comes only after every local bar holds.
 
 ### 4.1 Schema probe, one call per engine (do this first)
 
 1. With the knob at `shadow`, analyse **one chapter** on Ollama (local) using rules 1 to 5 of section 3, then apply rule 6: copy `inbox/` and `outbox/` into their own `probe-<engine>/` directory (never one of the `--shadow` run directories) and delete every `*.shadow.json` from the live outbox.
 2. Repeat on the OpenAI-compatible endpoint with structured output **on**, then **off**, each time with rule 6 after it.
-3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`, from that engine's `probe-<engine>/` copy. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with exactly N entries each carrying an echo, and the reply was minified (one line).
+3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`, from that engine's `probe-<engine>/` copy. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with entry numbers exactly 1..N (each once), each entry carrying an echo, and the reply was minified (one line). Use the server's own grammar and prompt.
 4. An engine that fails is recorded and left out of the later runs.
 
 Result: ______
 
-### 4.2 `shadow` to the minimum sample
+### 4.2 Reject screen (`compact`)
 
-1. **Delete every `*.shadow.json`** from the live outbox. With the knob at `shadow`, run chapters of two English books (copies) and of *The Coalfall Commission*, repeating sections 3.3 to 3.6 for each run until the sample reaches the minimum (3.8).
-2. Aggregate every run together by repeating `--shadow` once per run directory (the outbox copy from 3.6): `npx tsx server/scripts/stage2-units-aggregate.ts --shadow run-1/outbox --shadow run-2/outbox ...`. Pass every run of this row and no run of another row or mode. The report's `invalid` list and its per-record names carry the directory, so a record is traceable to its run. A `duplicate records dropped: N` line means a record reached the pool twice; N above 0 means a directory was passed twice or a delete was missed, so check the run directories before trusting the figures.
-3. Record the report and the figures named in section 6.
+1. With the knob at `compact`, run chapters of the book copies until at least 100 units calls have been made. At about 30 s a call that is about 50 minutes, and roughly as long again for cast detection and escalation, plus fallbacks.
+2. In `compact` a units call writes a `stagec2` inbox file, and a `stage2` file only when it falls back, so `--check-calls` (3.5) does not apply. Count the fresh `*-stagec2-ch*.md` files as the units calls, and the `[analysis:stage2-units] ... fallback reason=` log lines as the rejects. Apply rule 6 after each run.
+3. **More than 5 rejects in the first 100 calls stops the row here.** Record the rejects by reason; `unit-numbers` and `unknown-speaker` are the two new ones.
+4. From the `[analysis:structure] ch=... aligned=...%` log lines, fill one row per chapter. Below 80% the structure engine corrects nothing.
 
-Result: ______
-
-### 4.3 `compact` on the same chapters
-
-1. Set the knob to `compact` and rerun the same chapters.
-2. Record wall clock per chapter, the count of `fallback` lines in the log, and the narrator share against the `full` run.
-3. Run the plan's walkthrough steps 2 to 4: the "Attributed ~N" counter moves; no sentence shows a `[tag]`; setting the knob back to `full` and re-analysing one chapter logs no `stage2-units` line.
+| Book | Chapter | `aligned=` |
+|---|---|---|
+| | | |
 
 Result: ______
 
-### 4.4 Endpoint leg
+### 4.3 `shadow` to the minimum sample
 
-`shadow`, then `compact`, on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
+1. **Delete every `*.shadow.json`** from the live outbox. With the knob at `shadow`, run chapters of two English books (copies) and of *The Coalfall Commission*, repeating sections 3.3 to 3.6 for each run until the sample reaches 100 units-attempted calls and 200,000 compared characters (3.8). This takes about 10 hours.
+2. **Do not stop early on rejects:** this sample is the only source for bars 2, 3 and 5. Stop early only when bar 3 or bar 5 has failed.
+3. Aggregate every run together by repeating `--shadow` once per run directory (the outbox copy from 3.6): `npx tsx server/scripts/stage2-units-aggregate.ts --shadow run-1/outbox --shadow run-2/outbox ...`. Pass every run of this row and no run of another row or mode. The report's `invalid` list and its per-record names carry the directory, so a record is traceable to its run. A `duplicate records dropped: N` line means a record reached the pool twice; N above 0 means a directory was passed twice or a delete was missed, so check the run directories before trusting the figures.
+4. Record the report and the figures named in section 6, then read the bar 5 cases (section 6).
+
+Result: ______
+
+### 4.4 Endpoint and `compact` legs
+
+**Endpoint:** `shadow`, then `compact`, on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
+
+Result: ______
+
+**`compact`:** on the local analyzer, set the knob to `compact` and rerun the chapters of 4.3:
+
+1. Record wall clock per chapter, the count of `fallback` lines in the log, and the narrator share against the `full` run.
+2. Run the plan's walkthrough steps 2 to 4: the "Attributed ~N" counter moves; no sentence shows a `[tag]`; setting the knob back to `full` and re-analysing one chapter logs no `stage2-units` line.
 
 Result: ______
 
 ### 4.5 Gate legs (clear the handoff directory before each; section 3.7)
+
+All three passed in Run 1. Rerun them only if the gate code has changed since build `0fc681f8`.
 
 1. Knob at `compact`, a Russian chapter: `skipped: language=ru` is logged once and no `stagec2-ch*` file is written.
 2. Knob at `compact` with `prompt.sentenceAttribution` forked: the fork skip line appears once and no `stagec2-ch*` file is written.
@@ -86,32 +122,47 @@ Result: ______
 
 Result: ______
 
+### 4.6 Read the speech units that differ
+
+After the `shadow` run, have a script pick at least 50 speech units where the units reply and fullA give different speakers, and show the two answers in random order, unlabelled. Read each against the text and count: units right, full text right, unclear. This is the only check of which format is right. It does not decide the row; take the result to the owner with the default flip.
+
+Result: ______
+
 ## 5. Group E row (E125): Gemini, no GPU
 
-1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly, applying rule 6 after each (into `probe-json/`, `probe-schema/`).
-2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.2) with `analyzer.gemini.structuredOutput` at its default `json`, then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
-3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema` (4.3).
+Start this only after every local bar holds. Numbering the units does not explain Run 1's bar 2 miss on Gemini (1.7 and 4.4 points over the control), so it may well fail again; the local default does not wait for it.
+
+1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly, applying rule 6 after each (into `probe-json/`, `probe-schema/`). The pass rule is 4.1's: numbers exactly 1..N.
+2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.3) with `analyzer.gemini.structuredOutput` at its default `json`, then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
+3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema` (4.4, `compact`).
 4. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 
-Pass: the same go bars; no new block reason.
+Pass: the same go bars; no new block reason. The default flip is a separate PR and covers only the engines whose row passed.
 
 Result: ______
 
 ## 6. The go bars, and where each figure comes from
 
-Every bar is read from the aggregation script's output for the pooled shadow records. A row passes only when the script's `verdict` is not `insufficient` and all four bars hold.
+Every bar is read from the aggregation script's output for the pooled shadow records. A row passes only when the script's `verdict` is `pass`, or is `needs-reading` and every bar 5 case was read and found not to be a lost speaker. `fail` and `insufficient` are not passes. Bar 2 stays as it is even when its miss comes only from one person being in the roster twice: the row is still a miss, and the owner decides what follows.
 
 | Bar | Script output field | Definition (from the plan's "Rollout") |
 |---|---|---|
-| **1. Reject rate ≤ 5%** | `rejectRate` (reasons in `rejectsByReason`) | (units replies rejected by U1 to U5 + units calls ending in `AnalyzerInvalidOutputError` + units calls ending in `AnalyzerTruncatedError`) ÷ units calls attempted (calls that passed the gate), pooled over every shadow run. |
+| **1. Reject rate ≤ 5%** | `rejectRate` (reasons in `rejectsByReason`) | (units replies rejected by U1 to U5, including `unit-numbers` and `unknown-speaker`, + units calls ending in `AnalyzerInvalidOutputError` + units calls ending in `AnalyzerTruncatedError`) ÷ units calls attempted (calls that passed the gate), pooled over every shadow run. |
 | **2. Speaker disagreement** | `unitsDisagreement` against `controlDisagreement` (`unlocatedChars` and `excludedFromBar2` reported beside them) | Pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA disagreement + 0.5 points, where disagreement = 1 − Σ`agreeingChars` ÷ Σ`comparedChars` over the records whose units reply was accepted, per character. One record set for both pools: a record whose fullB threw, or that is more than 10% unlocated on either side of either comparison, is left out of both (counted and listed in `excludedFromBar2`). |
 | **3. Zero `shift` runs in accepted replies** | `shiftAccepted` (must be empty); `speechOnlyAccepted` and `controlShRunRate` are reported, not gated | Counts every run in `shRunClasses`, not only the longest. `speech-only` runs are counted and reported, not gated. SH-RUN's false-flag rate is reported from `controlShRun` (fullB as the reply against fullA). |
 | **4. Output tokens ≤ 40%, reasoning off** | `tokenRatio` (`excludedFromTokens`, `callsWithoutUsage` and `reasoningTokensSeen` reported beside it) | Pooled over every units-attempted call: (Σ output tokens of the units attempt, both transport calls if the runner retried, + Σ output tokens of fullA for each call whose units reply was not accepted) ÷ Σ output tokens of fullA ≤ 0.40. A call that threw before returning a transport result is left out and listed; if those exceed 5% of units-attempted calls the row is `insufficient`. A null ratio makes the row `insufficient`, never a pass. |
+| **5. No lost speaker** | `lostSpeakers` (printed as `bar 5 lost speakers`, with each case) | For each accepted `shadow` reply: every non-narrator id that fullA and fullB both give to the same three or more units, where the units reply gives that id fewer than half of them. A person reads each case. The row fails if in any of them the units reply gives the lines to the wrong person; another roster entry for the same person is not a failure, and is noted. |
 
 Also record from the shadow records, reported and not gated: runner retries, emotion disagreement (`emotionDisagreement`), `serverStampedEmotions`, `evRun`, echo counts, splits (`splits`), mixed units (`mixedUnits`), and wall clock.
+
+**Reading bar 5.** The report prints each case with the two answers in random order and not labelled. Read each in the text, because full text can be the wrong side. Do not open `lost-speakers-key.json` (written into the first `--shadow` directory) until every case is decided. Each aggregation run draws a new order and rewrites the key, so keep the report that goes with it. Also record the `unknown speakers` count.
+
+| Case | Answer chosen as right | Lost speaker? | Note |
+|---|---|---|---|
+| | | | |
 
 A row that passes also needs: no stored sentence carries a `[tag]`.
 
 ## 7. Closing the rows
 
-Close B112 and E125 in the register only when each carries the script's printed report (`verdict`, every bar's figure, the `--check-calls` output per run) and the model, context size and build used. Rows are removed by the thread that publishes the live view, with `--discharging`.
+Close B112 and E125 in the register only when each carries the script's printed report (`verdict`, every bar's figure including bar 5 and the reader's decisions, the `--check-calls` output per run) and the model, context size and build used. Rows are removed by the thread that publishes the live view, with `--discharging`.

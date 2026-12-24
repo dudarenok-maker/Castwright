@@ -22,7 +22,7 @@ The default stays `full`. A later, separate PR changes it to `compact` (English 
 
 ## Revision 2026-12-24: the reply carries the unit number
 
-> Status: proposed, awaiting the owner's approval. Not built. It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
+> Status: approved by the owner on 2026-12-24 and built in tasks 14 to 18; default still `full`. It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
 
 ### Why
 
