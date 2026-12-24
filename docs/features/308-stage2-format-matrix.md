@@ -15,7 +15,7 @@ PR #6179 turns `compact` on for English on every engine, by owner decision, ahea
 
 ## What is compared
 
-One **passage** is about 5,000 characters of one chapter (about 2,500 for zh and ja), cut at paragraph ends, after line unwrapping. A quarter of the passages are twice the section budget, so that production's later-section prompt, with preceding context, is also tested; 10 of the 15 calls in the last on-box run were of that kind.
+One **passage** is about 5,000 characters of one chapter (about 2,500 for zh and ja), cut at paragraph ends, after line unwrapping. A quarter of the passages are long, about 12,000 characters in every language. That is over production's 9,000-character section budget, so its later-section prompt, with preceding context, is also tested; 10 of the 15 calls in the last on-box run were of that kind.
 
 Each passage goes through production's own `attributeChapterStage2`, structure engine on, once per format. The order alternates between passages. A rejected short reply falls back to full text inside its arm, as in production.
 
@@ -42,13 +42,13 @@ All book text, rosters, raw replies and results stay in `C:\Claude\castwright-co
 
 Main source: the [Project Dialogism Novel Corpus](https://github.com/Priya22/project-dialogism-novel-corpus) (PDNC), CC-BY 4.0 per its README, pinned at `e507a27b89a85c1e9710a897ad0b3f5a9ad73dc4`. Each novel has `novel_text.txt`, `quotation_info.csv` (speaker and span of every quotation) and `character_info.csv` (names and aliases).
 
-- Ten of its 28 novels have lost their apostrophes and are left out: DaisyMiller, HowardsEnd, NightAndDay, NorthangerAbbey, SenseAndSensibility, TheGambler, TheInvisibleMan, ThePictureOfDorianGray, TheSignOfTheFour, WhereAngelsFearToTread. That leaves 18, at most 6 passages each.
+- Ten of its 28 novels have lost their apostrophes and are left out: DaisyMiller, HowardsEnd, NightAndDay, NorthangerAbbey, SenseAndSensibility, TheGambler, TheInvisibleMan, ThePictureOfDorianGray, TheSignOfTheFour, WhereAngelsFearToTread. That leaves 18, at most 7 passages each.
 - About 5% of quotations name a speaker by an alias; resolve through `Aliases`.
 - Spans and text are compared on letters and digits only.
-- All files use straight double quotes, unlike real ebooks. So a third of the passages keep them, a third get curly double quotes and a third British single quotes, set by script from the labelled spans.
+- All files use straight double quotes, unlike real ebooks. So a third of the passages keep them, a third get curly double quotes (`“ ”`) and a third British single quotes (`‘ ’`, with `’` for apostrophes). The script converts every quote mark in the passage, not only the labelled ones: a few belong to letters and signs. Never write a straight `'` as a quote: the parser reads it as an apostrophe and finds no dialogue at all.
 - Added to these: the committed Coalfall chapter and the four hand-corrected *Playing with Fire* chapters. The latter are git-ignored and exist only in the primary checkout, `server/src/analyzer/attribution-eval/corpus/`; copy them to the corpus folder first.
 
-Tags, reported for each passage: first or third person; quote style; dialogue share (over 50% of words, under 20%, between); speakers (up to 2, 3 to 4, 5 or more); book type (literary, crime, children's, other); year. A tag's figure is shown only when it covers at least 4 novels.
+Tags, reported for each passage: first or third person; quote style; dialogue share (over 50% of words, under 20%, between); speakers (up to 2, 3 to 4, 5 or more); book type (literary, crime, children's, other); year. Every tag is shown with its number of novels; under 4 is marked "few books".
 
 ### Contemporary English: 20 passages, no labels
 
@@ -77,9 +77,9 @@ The model's `full` reply retypes the text; about 0.4% (local) and 2.4% (Gemini) 
 
 **Interval:** 95%, bootstrap over books, then passages; 10,000 draws, fixed seed.
 
-**A failed arm.** An arm that errors is tried once more on the next start. If it still fails, its words count as wrong for that format, because that is what a user would get. Failures are also counted by reason: Gemini's copied-text filter is expected to hit `full` harder.
+**A failed arm.** An arm that errors is tried once more on the next start. Only passages where both formats finished are scored. Failures are counted per format and by reason, and have their own row in the rule. Gemini's copied-text filter blocks a whole book at a time and is likelier to hit `full`; counting that as wrong answers would hide any real loss in `compact`.
 
-**The readers are tested before the other languages use any GPU time.** They read 100 cards: real disagreements from the English run, plus cards made from the committed labelled German Coalfall chapter. They must agree with the labels on at least 90%, with at most 15% *unclear*. If they fail, the chain stops and asks the owner; English is still decided. Reading errors pull a score towards 0, so the measured error rate is printed beside every reader-based result.
+**The readers are tested before the other languages use any GPU time.** They read 100 cards: real disagreements from the English run, plus cards made from the committed labelled German Coalfall chapter. They must agree with the labels on at least 90%, with at most 15% *unclear*. If they fail, the chain stops and asks the owner, because no other language can be decided. If the owner says to go on with English alone, the English Gemini run, outcome, app leg and pull request still follow. Before this test the other languages use the GPU only for the short pilot. Reading errors pull a score towards 0, so the measured error rate is printed beside every reader-based result.
 
 **Also reported:** fallback rate by reason, wall time, output tokens, text loss, lost speakers in each direction, every figure by tag and book.
 
@@ -94,50 +94,61 @@ Applied by `decide()`, for each engine and language, in this order:
 | 3 | **off** | more than 20% of short calls fell back |
 | 4 | **off** | compact's output tokens, fallbacks included, are over 70% of full's |
 | 5 | **off** | compact's share of lost words is over full's by more than 0.1 points |
-| 6 | **on** | the interval's low end is −1.5 or higher |
-| 7 | **undecided** | anything else |
+| 6 | **off** | `compact` failed outright on more passages than `full`, by over 2 points of the sample |
+| 7 | **on** | the interval's low end is −1.5 or higher |
+| 8 | **undecided** | anything else |
 
 **Undecided** leaves the default as it is, and the report says what sample would settle it. Tokens stand in for time, because wall time on Gemini includes rate-limit waits.
 
 Lost speakers and weak styles do not decide anything on their own: a good format would trip a "none allowed" rule by chance more often than not. A tag scoring below −2 points, or 3 or more speakers lost net of those `full` loses, is put at the top of the report for the owner.
 
-**Checking the rule.** Before the first scored run, `decide()` is run on simulated data for two equal formats and for one that is 2 points worse, using the noise seen in the pilot. The report prints how often each gets the wrong answer. The bars may be changed until then, with the owner's agreement; not after.
+**Checking the rule.** The noise that matters is a whole character swapped for another in a passage, which is too rare for the pilot to measure. So `decide()` is run on simulated data at fixed swap rates (0, 1 in 60, 1 in 30, 1 in 15) for equal formats and for one that is 1 or 2 points worse, and the report prints how often each gets the wrong answer. The review's simulation, on assumed noise at 1 in 30:
+
+| | on | off | undecided |
+|---|---|---|---|
+| English, equal formats | 68% | 1% | 30% |
+| English, compact 2 points worse | 0% | 84% | 16% |
+| Other language, equal formats | 49% | 1% | 49% |
+| Other language, compact 2 points worse | 1% | 54% | 45% |
+
+So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
+ The bars may be changed until then, with the owner's agreement; not after.
 
 ## How the default is stored
 
-`UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'endpoint', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `endpoint` keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.
+`UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.
 
 The knob keeps its three values. `compact` means "short where the table allows it". If no engine keeps any language, the knob's default returns to `full`.
 
 ## App leg
 
-After the table is set, on a scratch workspace and the local model: *The Coalfall Commission* in English, plus one short public-domain book in each language that was switched on, each once with `full` and once with the default. One English run on Gemini. Check:
+After the table is set, on a scratch workspace and the local model: *The Coalfall Commission* in English, plus one public-domain book of about 15,000 characters in each language that was switched on, each once with `full` and once with the default. One English run on Gemini. Check:
 
 1. the analysis finishes, with the same chapter count in both runs;
 2. in the short run every source sentence is stored once, in order, with no `[tag]` in it (`full` can drop text on a healthy run, so this is not asked of it);
 3. the "Attributed ~N" counter on screen moves and ends at the total;
-4. no more than 20% of calls fall back.
+The fallback rate is reported only: a short book makes about six calls, too few to judge it.
 
-A failure on a language takes that language out of the table, and is filed as a bug.
+A failure of 1 to 3 on a language takes that language out of the table, corrects the report and tests of task 16, and is filed as a bug.
 
 ## Tasks
 
 All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/attribution-eval/format-matrix/`, command in `server/scripts/stage2-format-matrix.ts`. Only tasks 1 to 3 touch code the app runs.
 
 1. **Table and measurement override.** The table; `resolveStage2Shape` takes the engine; both job paths pass it. `outputShapeOverride` also accepts `'units'`: skips the knob and language list, keeps the structure-engine and forked-prompt conditions; no app caller passes it. An optional callback reports the fallback reason. *Mutations:* read another engine's list; let `'units'` skip the forked-prompt check.
-2. **zh and ja: sentences and echo.** `splitUnitSentences` splits after `。！？…` plus any closing quote or bracket. The echo is the first two characters, cut the same way on both sides of the comparison. The units prompt says so for zh and ja only; other languages' prompts stay byte-identical. *Tests* use the committed zh and ja files. *Mutations:* drop the closing-bracket rule; cut only one side.
+2. **zh and ja: sentences and echo.** `splitUnitSentences` splits after `。！？…` plus any closing quote or bracket. The echo is the first two characters, cut the same way on both sides of the comparison. The units prompt says so for zh and ja only; other languages' prompts stay byte-identical. *Tests* use the committed zh and ja files. *Mutations:* drop the closing-bracket rule; cut only one side. Also fix one German case in the same function's input: `„Geh jetzt“sagte er` (no space) must keep the closing mark with the speech.
 3. **zh and ja: names and splits.** `orderRosterByMentions` finds names inside unspaced text (it now sees 4 of 52 mentions in zh Coalfall); `locateSplit` works on characters there. *Mutations:* go back to whole tokens in each.
-4. **Import.** Unwrapping with an offset map; PDNC fetch; labels with start and end offsets (a new schema, since the harness's own has none); aliases; the three quote styles. *Tests* on a small invented novel. *Mutations:* skip the unwrap; ignore aliases.
+4. **Import.** Unwrapping with an offset map; PDNC fetch; labels with start and end offsets (a new schema, since the harness's own has none); aliases; the three quote styles. *Tests* on a small invented novel. *Mutations:* skip the unwrap; ignore aliases; convert only the labelled quote marks. Two tickets: text (unwrap, quote styles), then PDNC (fetch, labels, aliases).
 5. **Runner.** `run --engine <e> --group <g> --max-minutes <m>` works through the manifest and stops cleanly at the limit; a restart continues. Saves every raw reply in the corpus folder, so a scoring bug never needs the GPU again. Each line carries build, model, context size and prompt hashes; a mismatch is refused. If the GPU disappears it stops at once and says so, without recording that passage as failed. *Mutations:* redo finished arms; ignore a mismatch; count a lost GPU as a failed arm.
 6. **Scorer and `decide()`.** *Tests:* each row of the rule alone and their order; a reproducible bootstrap; the simulation. *Mutations:* each row removed; resample passages instead of books.
 7. **Cards and report.** *Tests:* a card never names a format; the key is a separate file; the scaling. *Mutation:* always put compact first.
-8. **Sample.** Choose the books, tag, cut, commit the manifest.
-9. **Rosters** for the languages without labels.
-10. **Pilot.** Two passages per language on both engines, never scored. The parser's speech share must be within 5 points of the labels' share; swapping two characters' lines must lower accuracy by the expected amount; `full` against itself must score 0. Prints the time estimate and the rule's simulated error rates.
+8. **Sample.** Choose the books, tag, cut, commit the manifest. Two tickets: English and contemporary English, then the other languages. Over all labelled English passages together, the parser's speech share must be within 5 points of the labels' share.
+9. **Rosters** for the passages without labels: three tickets, after the reader test.
+10. **Pilot.** Two passages per language on both engines, never scored, with rosters made for those chapters only. Swapping two characters' lines must lower accuracy by the expected amount; `full` against itself must score 0. Prints the time estimate and the rule's simulated error rates.
 11. **Local English:** three tickets.
 12. **Reader test.**
 13. **Local, other languages and contemporary English:** eight tickets.
-14. **Gemini:** three tickets.
+14. **Gemini:** three tickets, spread between the local ones about four apart, so that each falls on its own quota day.
 15. **Blind reading:** three tickets (de and es; fr and contemporary English; zh and ja).
 16. **Outcome.** Run `decide()`, commit the report (`docs/testing/6180-stage2-format-matrix.md`), set the table and knob default with tests that pin them. Update plan 298, `INDEX.md`, both release notes, and rows B112 and E125 on all three surfaces: settle what this proves, keep what it does not (such as llama-swap).
 17. **App leg.**
@@ -145,9 +156,9 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 
 ## Running it
 
-- **A measuring ticket is "take the next 150 minutes of work"**, not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on.
-- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. About 440 local passages, a quarter of them double length, make about 25 hours. The pilot replaces this figure.
-- **Gemini** allows 500 requests a day on the default model. About 440 passages in two formats, plus the double-length ones and fallbacks, need three days. A daily limit ends the ticket cleanly.
+- **A measuring ticket is "take the next 150 minutes of work"**, not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on. A ticket that did no work never files another: it reports why, with the quota reset time if that is the reason, and blocks.
+- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours, plus fallbacks, plus 5 to 7 hours for the rosters. The pilot replaces this figure.
+- **Gemini** allows 500 requests a day on the default model. The run needs about 1,200 to 1,400, so three quota days. A daily limit ends the ticket cleanly.
 - **Graphics card.** Local runs start their own Ollama on `127.0.0.1:11435`, pinned to the 5070 Ti, and stop it by process id. If the card is in use, wait up to 30 minutes, then report. If `nvidia-smi` says the GPU is lost, block the ticket at once: only a reboot brings it back. It dropped out twice on 2026-12-24.
 - Nothing reads or writes the owner's workspace or `~/.castwright`: set `USER_SETTINGS_FILE` and `WORKSPACE_DIR` to scratch paths.
 
