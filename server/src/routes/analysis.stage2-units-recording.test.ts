@@ -1,9 +1,12 @@
-/* #2366 — a truncated units reply re-splits the span instead of falling back to
-   full text, and still writes the `fallback` line the reject screen counts. */
-import { readFileSync } from 'node:fs';
+/* #2366 — what a units call leaves behind for the on-box figures: the `fallback`
+   line of a truncated reply (which re-splits the span instead of falling back to
+   full text), and the differing speech units of a shadow record. */
+import { readFileSync, rmSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, type Stage1Output } from '../handoff/schemas.js';
+import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
+import { shadowRecordSchema } from '../analyzer/stage2-units.js';
 import {
   AnalyzerTargetInputTooLargeError,
   AnalyzerTruncatedError,
@@ -38,6 +41,18 @@ const STAGE1: Stage1Output = {
 
 type UnitsFn = NonNullable<Analyzer['runStage2ChapterUnits']>;
 
+/* Every line's first word, all narrator: passes U1 to U5. */
+const narratorReply = (inputBody: string) => ({
+  u: inputBody
+    .split('\n')
+    .filter(Boolean)
+    .map((line): [number, string, string] => [
+      Number(/^(\d+): /.exec(line)![1]),
+      cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
+      'narrator',
+    ]),
+});
+
 /* The first units call throws `first`; every later one is a good all-narrator reply. */
 async function compactRun(first: Error) {
   vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
@@ -45,16 +60,7 @@ async function compactRun(first: Error) {
   let calls = 0;
   const units = vi.fn<UnitsFn>(async (_m, _c, _p, call) => {
     if (calls++ === 0) throw first;
-    return {
-      u: call
-        .inputBody!.split('\n')
-        .filter(Boolean)
-        .map((line): [number, string, string] => [
-          Number(/^(\d+): /.exec(line)![1]),
-          cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
-          'narrator',
-        ]),
-    };
+    return narratorReply(call.inputBody!);
   });
   const full = vi.fn<Analyzer['runStage2Chapter']>(() => Promise.reject(new Error('not used')));
   await attributeChapterStage2({
@@ -88,5 +94,43 @@ describe('attributeChapterStage2 — a truncated units reply', () => {
   it('writes no line for a span refused before any reply was made', async () => {
     const refusal = new AnalyzerTargetInputTooLargeError('ollama', 'm', 'target', 5, 'context');
     expect(await compactRun(new TargetInputOverBudgetError(refusal))).toEqual([]);
+  });
+});
+
+describe('attributeChapterStage2 — a shadow record', () => {
+  /* Its own manuscript id: other shadow tests clear the records of theirs. */
+  const recordFile = shadowRecordPath('m-speechdiffs', stage2UnitsHandoffKey(1));
+  const clear = () => rmSync(recordFile, { force: true });
+  afterEach(clear);
+
+  it('holds the speech units the units reply and fullA give to different speakers', async () => {
+    clear();
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const full = vi.fn<Analyzer['runStage2Chapter']>(async (_m, _c, _p, call) => ({
+      sentences: call
+        .inputBody!.split(/\n+/)
+        .filter((line) => /[\p{L}\p{N}]/u.test(line))
+        .map((text, i) => ({ id: i + 1, chapterId: 1, characterId: 'wren', confidence: 0.9, text })),
+    }));
+    const units = vi.fn<UnitsFn>(async (_m, _c, _p, call) => narratorReply(call.inputBody!));
+    await attributeChapterStage2({
+      analyzer: {
+        runStage2Chapter: full,
+        runStage2ChapterUnits: units,
+        runAttributionEscalation: () => Promise.resolve(null),
+      } as unknown as Analyzer,
+      manuscriptId: 'm-speechdiffs',
+      title: 'The Coalfall Commission',
+      stage1: STAGE1,
+      chapter: { id: 1, title: 'Chapter One', body: BODY },
+      stageCall: { language: 'en' } as StageCall,
+    });
+
+    const record = shadowRecordSchema.parse(JSON.parse(readFileSync(recordFile, 'utf8')));
+    expect(record.speechDiffs?.length).toBeGreaterThan(0);
+    for (const diff of record.speechDiffs!) {
+      expect(diff).toMatchObject({ units: 'narrator', full: 'wren' });
+    }
   });
 });

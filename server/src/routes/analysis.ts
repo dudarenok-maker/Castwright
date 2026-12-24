@@ -3854,6 +3854,7 @@ async function runShadowCall(c: {
         serverStampedEmotions: compared.serverStampedEmotions,
         mixedUnits: compared.mixedUnits,
         lostSpeakers: compared.lostSpeakers,
+        speechDiffs: compared.speechDiffs,
         calls: {
           units: { ...times.units, usage: usage.units },
           fullA: { ...times.fullA, usage: usage.fullA },

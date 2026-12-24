@@ -674,11 +674,30 @@ function findLostSpeakers(
   });
 }
 
+/** A speech unit the units reply and fullA give to different speakers. */
+export type SpeechDiff = { unit: number; units: string; full: string };
+
+function findSpeechDiffs(
+  units: Stage2Unit[],
+  full: Array<string | undefined>,
+  reply: Array<string | undefined>,
+): SpeechDiff[] {
+  return units.flatMap((unit, i) => {
+    const a = full[i];
+    const b = reply[i];
+    if (unit.kind !== 'speech' || a === undefined || b === undefined) return [];
+    /* Both normalised: a difference of case would show which reply an id is from. */
+    const diff = { unit: unit.id, units: normaliseSpeakerId(b), full: normaliseSpeakerId(a) };
+    return diff.units === diff.full ? [] : [diff];
+  });
+}
+
 /** Shadow mode's measurements (plan task 11), all pure. `unitsVsFullA` and
     `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
     `shRun` whenever `entries` (the reply in unit order, `orderUnitEntries`) is
     non-null and fullA returned; `fullBVsFullA` and `controlShRun` whenever both
-    full calls returned; `lostSpeakers` for an accepted reply with both. */
+    full calls returned; `lostSpeakers` for an accepted reply with both;
+    `speechDiffs` for an accepted reply with fullA. */
 export function compareUnitsWithFull(
   body: string,
   units: Stage2Unit[],
@@ -697,6 +716,7 @@ export function compareUnitsWithFull(
   serverStampedEmotions: number | null;
   mixedUnits: number | null;
   lostSpeakers: LostSpeaker[] | null;
+  speechDiffs: SpeechDiff[] | null;
 } {
   const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
   const shRun =
@@ -719,6 +739,10 @@ export function compareUnitsWithFull(
         )
       : null;
   const mappedB = fullA && fullB ? mapFullSpeakersOntoUnits(body, units, fullB) : null;
+  /* The units side is read off the rebuilt sentences, as the full sides are, so
+     a split unit goes to whoever speaks most of it. */
+  const mappedUnits =
+    rebuilt && mappedA ? mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers : null;
   return {
     unitsVsFullA: rebuilt && fullA ? compareSpeakerMaps(body, rebuilt.sentences, fullA) : null,
     fullBVsFullA: fullA && fullB ? compareSpeakerMaps(body, fullB, fullA) : null,
@@ -729,17 +753,11 @@ export function compareUnitsWithFull(
     splits: rebuilt?.splits ?? null,
     serverStampedEmotions: rebuilt?.serverStampedEmotions ?? null,
     mixedUnits: mappedA?.mixedUnits ?? null,
-    /* The units side is read off the rebuilt sentences, as the full sides are, so
-       a split unit goes to whoever speaks most of it. */
     lostSpeakers:
-      rebuilt && mappedA && mappedB
-        ? findLostSpeakers(
-            units,
-            mappedA.speakers,
-            mappedB.speakers,
-            mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers,
-          )
+      mappedUnits && mappedA && mappedB
+        ? findLostSpeakers(units, mappedA.speakers, mappedB.speakers, mappedUnits)
         : null,
+    speechDiffs: mappedUnits && mappedA ? findSpeechDiffs(units, mappedA.speakers, mappedUnits) : null,
   };
 }
 
@@ -827,6 +845,12 @@ export const shadowRecordSchema = z.object({
         givenUnits: z.record(z.string(), z.array(z.number().int().positive())),
       }),
     )
+    .nullable()
+    .optional(),
+  /* The units to read after the run. Null unless the reply was accepted and fullA
+     returned; absent in records written before it. */
+  speechDiffs: z
+    .array(z.object({ unit: z.number().int().positive(), units: z.string(), full: z.string() }))
     .nullable()
     .optional(),
   calls: z.object({

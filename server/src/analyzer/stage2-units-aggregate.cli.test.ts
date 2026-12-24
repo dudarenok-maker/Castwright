@@ -148,3 +148,18 @@ describe('stage2-units-aggregate CLI: the lost-speaker key', () => {
     expect(line(out, 'lost speaker key')).toBeUndefined();
   });
 });
+
+describe('stage2-units-aggregate CLI: the differing-unit key', () => {
+  it('writes it into the first --shadow directory and prints the path', () => {
+    const one = runDir([1]);
+    writeFileSync(
+      join(one, 'm-stagec2-ch2.shadow.json'),
+      JSON.stringify({ ...record(2), speechDiffs: [{ unit: 7, units: 'oduvan', full: 'wren' }] }),
+    );
+    const out = cli('--shadow', one);
+    const keyPath = join(one, 'differing-units-key.json');
+    expect(line(out, 'differing unit key')).toBe(`differing unit key: ${keyPath}`);
+    expect(JSON.parse(readFileSync(keyPath, 'utf8'))).toMatchObject([{ unit: 7 }]);
+    expect(line(out, 'differing unit 1:')).toMatch(/unit 7: answer 1 = (oduvan|wren); answer 2 = /);
+  });
+});

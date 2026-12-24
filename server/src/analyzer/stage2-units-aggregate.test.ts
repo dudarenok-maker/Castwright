@@ -7,6 +7,7 @@ import {
   aggregateShadowRecords,
   blindLostSpeakers,
   checkRunCalls,
+  pickDifferingUnits,
   formatAggregateReport,
   readShadowRecords,
 } from './stage2-units-aggregate.js';
@@ -702,5 +703,50 @@ describe('bar 5: lost speakers', () => {
     ]);
     expect(out.verdict).toBe('insufficient');
     expect(formatAggregateReport(out)).toContain('lost speaker case 1:');
+  });
+});
+
+describe('differing speech units to read', () => {
+  const diffs = Array.from({ length: 80 }, (_, i) => ({
+    key: 'a.shadow.json',
+    unit: i + 1,
+    units: 'oduvan',
+    full: 'wren',
+  }));
+
+  it('picks 50, the same ones in the same order on every run', () => {
+    const picked = pickDifferingUnits(diffs);
+    expect(picked.lines).toHaveLength(50);
+    expect(pickDifferingUnits([...diffs].reverse())).toEqual(picked);
+    /* A seeded pick, not the first 50. */
+    expect(picked.key.map((k) => k.unit)).not.toEqual(diffs.slice(0, 50).map((d) => d.unit));
+  });
+
+  it('takes them all when there are fewer than 50', () => {
+    expect(pickDifferingUnits(diffs.slice(0, 3)).lines).toHaveLength(3);
+  });
+
+  it('prints them unlabelled, with both orders, and says which was which only in the key', () => {
+    const picked = pickDifferingUnits(diffs);
+    picked.lines.forEach((l, i) => {
+      const { unit, answer1, answer2 } = picked.key[i];
+      const speaker = { units: 'oduvan', full: 'wren' };
+      expect(l).toBe(
+        `differing unit ${i + 1}: a.shadow.json unit ${unit}: ` +
+          `answer 1 = ${speaker[answer1]}; answer 2 = ${speaker[answer2]}`,
+      );
+    });
+    expect(new Set(picked.key.map((k) => k.answer1))).toEqual(new Set(['units', 'full']));
+  });
+
+  it('pools them from the records into the report', () => {
+    const out = aggregateShadowRecords(
+      [rec({ speechDiffs: [{ unit: 7, units: 'oduvan', full: 'wren' }] }), rec(), rec({ speechDiffs: null })],
+      ['a.shadow.json'],
+    );
+    const report = formatAggregateReport(out, [], [], undefined, undefined, 'dir/d.json').split('\n');
+    expect(report).toContain('differing speech units: 1, to read: 1');
+    expect(report).toContain(pickDifferingUnits(out.speechDiffs).lines[0]);
+    expect(report).toContain('differing unit key: dir/d.json');
   });
 });

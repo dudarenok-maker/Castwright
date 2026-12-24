@@ -581,3 +581,33 @@ describe('compareUnitsWithFull lostSpeakers', () => {
     expect(shadowRecordSchema.parse({ ...old, lostSpeakers: cases }).lostSpeakers).toEqual(cases);
   });
 });
+
+describe('compareUnitsWithFull speechDiffs', () => {
+  const text = 'Word0. Word1. Word2.';
+  const us: Stage2Unit[] = (['speech', 'narration', 'speech'] as const).map((kind, i) => {
+    const start = text.indexOf(`Word${i}.`);
+    return { id: i + 1, start, end: start + `Word${i}.`.length, paragraph: 0, kind };
+  });
+  const spoken = (ids: string[]) => us.map((u, i) => sentence(ids[i], text.slice(u.start, u.end)));
+  const diffs = (units_: string[] | null, a: string[] | null) =>
+    compareUnitsWithFull(
+      text,
+      us,
+      units_ ? { sentences: spoken(units_), splits: 0, serverStampedEmotions: 0 } : null,
+      null,
+      null,
+      a ? spoken(a) : null,
+      null,
+    ).speechDiffs;
+
+  it('lists the speech units whose speaker differs from fullA, ids normalised', () => {
+    expect(diffs(['wren', 'wren', 'Pell'], ['wren', 'pell', ' ODUVAN'])).toEqual([
+      { unit: 3, units: 'pell', full: 'oduvan' },
+    ]);
+  });
+
+  it('gives null for a rejected reply or no fullA', () => {
+    expect(diffs(null, ['wren', 'wren', 'wren'])).toBeNull();
+    expect(diffs(['wren', 'wren', 'wren'], null)).toBeNull();
+  });
+});
