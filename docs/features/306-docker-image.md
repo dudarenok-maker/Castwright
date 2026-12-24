@@ -8,7 +8,7 @@ depends-on: 49
 
 **Goal:** `docker compose up -d` on a Linux box with an NVIDIA GPU gives a working Castwright at `http://localhost:8080`, models and settings survive a container being replaced, and every release tag publishes the image to GHCR.
 
-**Reference:** the files that were built and run for this plan are [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), [`docker-compose.cpu.yml`](../../docker-compose.cpu.yml), [`docker-compose.lan.yml`](../../docker-compose.lan.yml), [`docker/entrypoint.sh`](../../docker/entrypoint.sh), [`docker/smoke.sh`](../../docker/smoke.sh) and [`docker/install-coqui-packages.mjs`](../../docker/install-coqui-packages.mjs). Task 4 moved them there unchanged. If this plan and one of them disagree, stop and report it.
+**Reference:** the files that were built and run for this plan are [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), [`docker-compose.cpu.yml`](../../docker-compose.cpu.yml), [`docker-compose.lan.yml`](../../docker-compose.lan.yml), [`docker/entrypoint.sh`](../../docker/entrypoint.sh) and [`docker/smoke.sh`](../../docker/smoke.sh). [Plan 307](307-docker-lean-image.md) changed them since: it removed `docker/install-coqui-packages.mjs` and added `docker/constraints.txt`. If this plan and one of them disagree, stop and report it.
 
 ## Decisions
 

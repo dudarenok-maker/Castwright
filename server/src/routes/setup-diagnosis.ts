@@ -90,7 +90,8 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
     );
   }
   /* Ahead of the parked branch, whose "Set up" answers "Already installed.". A
-     reachable engine is running from somewhere else and is left to pass. */
+     reachable engine is running from somewhere else, so this branch skips it
+     (the next one still reports a parked supervisor). */
   if (input.venvPresent && input.needsPythonRebuild && !input.sidecarReachable) {
     return diagnosis(
       'fail',

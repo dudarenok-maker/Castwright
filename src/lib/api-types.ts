@@ -8320,8 +8320,9 @@ export interface components {
             /**
              * @description `python`: the runtime was built for another Python, or its
              *     interpreter is gone. `card`: in a container only, the installed
-             *     profile differs from `wantedProfile`. Null when `fallback` names
-             *     `wantedProfile`.
+             *     profile differs from `wantedProfile`. Null when neither applies.
+             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
+             *     is still reported.
              * @enum {string|null}
              */
             needsRebuild: "python" | "card" | null;
