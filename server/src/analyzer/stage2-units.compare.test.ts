@@ -179,11 +179,13 @@ const echoOf = (text: string, unit: Stage2Unit): string =>
 /* A reply whose entry k names `who(k)` and echoes unit k's own first word. */
 const replyOf = (text: string, us: Stage2Unit[], who: (i: number) => string): Stage2UnitsOutput =>
   stage2UnitsSchema.parse({
-    u: us.map((unit, i): Entry => [echoOf(text, unit), who(i)]),
+    u: us.map((unit, i): Entry => [i + 1, echoOf(text, unit), who(i)]),
   });
 
 const accept = (text: string, us: Stage2Unit[], reply: Stage2UnitsOutput) => {
-  const result = rehydrateUnitsStage2(text, 1, us, reply);
+  /* Every id the reply names is on the roster: U2 is not under test here. */
+  const rosterIds = new Set(reply.u.map(([, , who]) => who));
+  const result = rehydrateUnitsStage2(text, 1, us, reply, rosterIds);
   if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
   return result;
 };
@@ -210,11 +212,11 @@ describe('compareUnitsWithFull on Coalfall', () => {
       cutBody,
       units,
       rebuilt,
-      reply,
+      reply.u,
       classifyEchoes(
         cutBody,
         units,
-        reply.u.map(([w]) => w),
+        reply.u.map(([, w]) => w),
       ),
       fullA,
       fullB,
@@ -256,7 +258,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
     const who = (i: number) => (i >= window && i < window + 10 ? speakerOf(i - 1) : speakerOf(i));
     const reply = replyOf(cutBody, units, who);
     expect(units.slice(window, window + 10).some((u) => u.evidence)).toBe(false);
-    const result = compareUnitsWithFull(cutBody, units, null, reply, null, cutFull, cutFull);
+    const result = compareUnitsWithFull(cutBody, units, null, reply.u, null, cutFull, cutFull);
     expect(result.shRun).toMatchObject({ shifted: true, offset: 1 });
     expect(result.shRun!.atUnit).toBeGreaterThanOrEqual(window);
     expect(result.shRun!.atUnit).toBeLessThanOrEqual(window + 10);
@@ -281,7 +283,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
         ? { ...s, emotion: 'excited' as const }
         : s,
     );
-    const result = compareUnitsWithFull(cutBody, units, rebuilt, reply, null, fullA, fullA);
+    const result = compareUnitsWithFull(cutBody, units, rebuilt, reply.u, null, fullA, fullA);
     expect(result.serverStampedEmotions).toBe(1);
     expect(result.unitsVsFullA!.emotionAgreeingChars).toBe(result.unitsVsFullA!.comparedChars);
   });
@@ -302,7 +304,7 @@ describe('compareUnitsWithFull on Coalfall', () => {
 
   it('leaves out what each missing call cannot give', () => {
     const reply = replyOf(cutBody, units, speakerOf);
-    expect(compareUnitsWithFull(cutBody, units, null, reply, null, null, cutFull)).toMatchObject({
+    expect(compareUnitsWithFull(cutBody, units, null, reply.u, null, null, cutFull)).toMatchObject({
       unitsVsFullA: null,
       fullBVsFullA: null,
       shRun: null,
@@ -341,7 +343,7 @@ describe('compareUnitsWithFull synthetic runs', () => {
   const reply = replyOf(text, us, shifted);
 
   it('classes a long speech-only run apart from a later short shift run', () => {
-    const result = compareUnitsWithFull(text, us, rebuilt, reply, ownEchoes(30), fullA, fullA);
+    const result = compareUnitsWithFull(text, us, rebuilt, reply.u, ownEchoes(30), fullA, fullA);
     expect(result.shRun!.runs.map((r) => r.units.length)).toEqual([10, 3]);
     expect(result.shRunClasses).toEqual(['speech-only', 'shift']);
   });
@@ -349,12 +351,12 @@ describe('compareUnitsWithFull synthetic runs', () => {
   it('calls a run with a neighbour echo a shift', () => {
     const echoes = ownEchoes(30);
     echoes[5] = 'neighbour';
-    const result = compareUnitsWithFull(text, us, rebuilt, reply, echoes, fullA, fullA);
+    const result = compareUnitsWithFull(text, us, rebuilt, reply.u, echoes, fullA, fullA);
     expect(result.shRunClasses).toEqual(['shift', 'shift']);
   });
 
   it('gives no classes for a reply that was not accepted', () => {
-    const result = compareUnitsWithFull(text, us, null, reply, null, fullA, fullA);
+    const result = compareUnitsWithFull(text, us, null, reply.u, null, fullA, fullA);
     expect(result.shRun!.runs).toHaveLength(2);
     expect(result.shRunClasses).toBeNull();
   });
@@ -366,7 +368,7 @@ describe('compareUnitsWithFull synthetic runs', () => {
       one,
       [unit],
       null,
-      stage2UnitsSchema.parse({ u: [['Go', 'a']] }),
+      stage2UnitsSchema.parse({ u: [[1, 'Go', 'a']] }).u,
       null,
       [sentence('a', 'Go.'), sentence('b', 'Stay right here.')],
       null,
@@ -452,5 +454,160 @@ describe('shadowRecordSchema', () => {
   it('rejects a record without unitCount', () => {
     const { unitCount: _omitted, ...rest } = record;
     expect(shadowRecordSchema.safeParse(rest).success).toBe(false);
+  });
+});
+
+/* ── Bar 5, no lost speaker (plan 298 task 17) ── */
+describe('compareUnitsWithFull lostSpeakers', () => {
+  const text = Array.from({ length: 6 }, (_, i) => `Word${i}.`).join(' ');
+  const us: Stage2Unit[] = Array.from({ length: 6 }, (_, i) => {
+    const start = text.indexOf(`Word${i}.`);
+    return { id: i + 1, start, end: start + `Word${i}.`.length, paragraph: 0, kind: 'speech' };
+  });
+  /* One sentence per unit, the speaker of unit i being ids[i]. */
+  const spoken = (ids: string[]) => us.map((u, i) => sentence(ids[i], text.slice(u.start, u.end)));
+  const lost = (a: string[], b: string[], units_: string[] | null) =>
+    compareUnitsWithFull(
+      text,
+      us,
+      units_ ? { sentences: spoken(units_), splits: 0, serverStampedEmotions: 0 } : null,
+      null,
+      null,
+      spoken(a),
+      spoken(b),
+    ).lostSpeakers;
+  const three = ['wren', 'wren', 'wren', 'x', 'y', 'z'];
+  const none = ['oduvan', 'oduvan', 'marcus', 'x', 'y', 'z'];
+
+  it('records an id both full replies give to three units and the units reply gives to none', () => {
+    expect(lost(three, three, none)).toEqual([
+      {
+        id: 'wren',
+        units: [1, 2, 3],
+        given: { oduvan: 2, marcus: 1 },
+        givenUnits: { oduvan: [1, 2], marcus: [3] },
+      },
+    ]);
+  });
+
+  it('does not record two units', () => {
+    const two = ['wren', 'wren', 'q', 'x', 'y', 'z'];
+    expect(lost(two, two, none)).toEqual([]);
+  });
+
+  it('does not record three units where fullA and fullB disagree on one', () => {
+    const other = ['wren', 'wren', 'q', 'x', 'y', 'z'];
+    expect(lost(three, other, none)).toEqual([]);
+    expect(lost(other, three, none)).toEqual([]);
+  });
+
+  it('does not record an id the units reply keeps on exactly half of its units', () => {
+    const four = ['wren', 'wren', 'wren', 'wren', 'y', 'z'];
+    expect(lost(four, four, ['wren', 'wren', 'q', 'q', 'y', 'z'])).toEqual([]);
+    expect(lost(four, four, ['wren', 'q', 'q', 'q', 'y', 'z'])).toEqual([
+      {
+        id: 'wren',
+        units: [1, 2, 3, 4],
+        given: { wren: 1, q: 3 },
+        givenUnits: { wren: [1], q: [2, 3, 4] },
+      },
+    ]);
+  });
+
+  it('never records narrator', () => {
+    const told = ['narrator', 'narrator', 'Narrator ', 'x', 'y', 'z'];
+    expect(lost(told, told, none)).toEqual([]);
+  });
+
+  it('compares ids through normaliseSpeakerId', () => {
+    const shouted = ['Wren', ' WREN', 'wren', 'x', 'y', 'z'];
+    expect(lost(shouted, three, none)).toMatchObject([{ id: 'wren', units: [1, 2, 3] }]);
+    expect(lost(three, three, shouted)).toEqual([]);
+  });
+
+  it('gives a split unit to the speaker of its larger part', () => {
+    const long = 'Go, said Wren, and stay right where you are now.';
+    const unit: Stage2Unit = { id: 1, start: 0, end: long.length, paragraph: 0, kind: 'speech' };
+    const full = [sentence('wren', long)];
+    const split = [sentence('q', 'Go,'), sentence('wren', long.slice(4))];
+    const result = compareUnitsWithFull(
+      long,
+      [unit],
+      { sentences: split, splits: 1, serverStampedEmotions: 0 },
+      null,
+      null,
+      full,
+      full,
+    );
+    expect(result.lostSpeakers).toEqual([]);
+  });
+
+  it('gives null for a rejected reply or a missing full call', () => {
+    expect(lost(three, three, null)).toBeNull();
+    const rebuilt = { sentences: spoken(none), splits: 0, serverStampedEmotions: 0 };
+    for (const [a, b] of [
+      [null, spoken(three)],
+      [spoken(three), null],
+    ] as const) {
+      expect(compareUnitsWithFull(text, us, rebuilt, null, null, a, b).lostSpeakers).toBeNull();
+    }
+  });
+
+  it('parses a record saved before lostSpeakers, and one that holds cases', () => {
+    const timing = { startedAt: null, endedAt: null, usage: [] };
+    const old = {
+      unitCount: 1,
+      verdict: 'accepted',
+      detail: null,
+      fullA: { ok: true, errorClass: null, sentenceCount: 1 },
+      fullB: { ok: true, errorClass: null, sentenceCount: 1 },
+      runnerRetry: false,
+      unitsVsFullA: null,
+      fullBVsFullA: null,
+      evRun: null,
+      echo: null,
+      shRun: null,
+      shRunClasses: null,
+      controlShRun: null,
+      splits: null,
+      serverStampedEmotions: null,
+      mixedUnits: null,
+      calls: { units: timing, fullA: timing, fullB: timing },
+    };
+    expect(shadowRecordSchema.parse(old).lostSpeakers).toBeUndefined();
+    const cases = [
+      { id: 'wren', units: [1, 2, 3], given: { q: 3 }, givenUnits: { q: [1, 2, 3] } },
+    ];
+    expect(shadowRecordSchema.parse({ ...old, lostSpeakers: cases }).lostSpeakers).toEqual(cases);
+  });
+});
+
+describe('compareUnitsWithFull speechDiffs', () => {
+  const text = 'Word0. Word1. Word2.';
+  const us: Stage2Unit[] = (['speech', 'narration', 'speech'] as const).map((kind, i) => {
+    const start = text.indexOf(`Word${i}.`);
+    return { id: i + 1, start, end: start + `Word${i}.`.length, paragraph: 0, kind };
+  });
+  const spoken = (ids: string[]) => us.map((u, i) => sentence(ids[i], text.slice(u.start, u.end)));
+  const diffs = (units_: string[] | null, a: string[] | null) =>
+    compareUnitsWithFull(
+      text,
+      us,
+      units_ ? { sentences: spoken(units_), splits: 0, serverStampedEmotions: 0 } : null,
+      null,
+      null,
+      a ? spoken(a) : null,
+      null,
+    ).speechDiffs;
+
+  it('lists the speech units whose speaker differs from fullA, ids normalised', () => {
+    expect(diffs(['wren', 'wren', 'Pell'], ['wren', 'pell', ' ODUVAN'])).toEqual([
+      { unit: 3, units: 'pell', full: 'oduvan' },
+    ]);
+  });
+
+  it('gives null for a rejected reply or no fullA', () => {
+    expect(diffs(null, ['wren', 'wren', 'wren'])).toBeNull();
+    expect(diffs(['wren', 'wren', 'wren'], null)).toBeNull();
   });
 });

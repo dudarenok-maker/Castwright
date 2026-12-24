@@ -76,14 +76,14 @@ describe('config registry', () => {
     });
   });
 
-  it('registers the stage-2 output shape knob, offering full, shadow and compact, default full (#2366)', () => {
+  it('registers the stage-2 output shape knob, offering full, shadow and compact, default compact (#2366)', () => {
     expect(getKnob('analyzer.stage2.outputShape')).toMatchObject({
       env: 'STAGE2_OUTPUT_SHAPE',
       group: 'analyzer-chunking',
       label: 'Stage-2 output shape',
       type: 'enum',
       options: ['full', 'shadow', 'compact'],
-      default: 'full',
+      default: 'compact',
       apply: 'live',
       risk: 'medium',
     });

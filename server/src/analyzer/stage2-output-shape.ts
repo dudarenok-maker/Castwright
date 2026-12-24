@@ -4,6 +4,7 @@
    and the structure-engine flag are parameters: this module reads no config. */
 
 import { readPrompt } from '../config/prompts.js';
+import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import { UNIT_LANGUAGES } from './stage2-units.js';
 
@@ -24,6 +25,44 @@ interface LatchState {
 export function createStage2ShapeLatch(): Stage2ShapeLatch {
   const state: LatchState = { logged: new Set() };
   return state as unknown as Stage2ShapeLatch;
+}
+
+const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
+/* A line whose last mark ends a sentence or a quotation. */
+const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
+/* A line whose first letter, behind any marks, is lowercase. */
+const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
+
+/** Whether a chapter body has line breaks inside its paragraphs (PDF,
+    hard-wrapped text). A unit would end at each, so such a chapter runs
+    full text. Two signs, either is enough, both only after an unended line: the
+    next one starts lowercase, or (with no blank line between) most lines do
+    this whatever follows. Calibrated in plan 298, "Wrapped text". */
+export function hasWrappedLines(body: string): boolean {
+  let pairs = 0;
+  let lowercase = 0;
+  let adjacent = 0;
+  let previous = '';
+  let blank = false;
+  for (const raw of body.split('\n')) {
+    const line = raw.replace(TAG_RE, '').trim();
+    if (!line) {
+      blank = true;
+      continue;
+    }
+    if (previous) {
+      pairs++;
+      if (!ENDED_RE.test(previous)) {
+        if (CARRIES_ON_RE.test(line)) lowercase++;
+        if (!blank) adjacent++;
+      }
+    }
+    previous = line;
+    blank = false;
+  }
+  return (
+    (lowercase >= 3 && lowercase >= 0.02 * pairs) || (adjacent >= 8 && adjacent >= 0.2 * pairs)
+  );
 }
 
 export async function resolveStage2Shape(

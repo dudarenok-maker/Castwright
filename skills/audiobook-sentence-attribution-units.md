@@ -27,20 +27,21 @@ Given these numbered lines:
 the whole reply is:
 
 ```json
-{"u":[["CHAPTER","narrator"],["Hard","halloran"],["he","narrator"],["Rocks","marcus",{"e":"excited"}],["Aye","marcus",{"c":0.58,"split":{"start":"and the answer","who":"narrator"}}]]}
+{"u":[[1,"CHAPTER","narrator"],[2,"Hard","halloran"],[3,"he","narrator"],[4,"Rocks","marcus",{"e":"excited"}],[5,"Aye","marcus",{"c":0.58,"split":{"start":"and the answer","who":"narrator"}}]]}
 ```
 
-- `u` holds one tuple per numbered line, in the same order: the first tuple
-  answers line 1, the second line 2, and so on. A tuple carries no id and no
-  line number; its position is what ties it to its line. Never skip, merge or
-  add one. Text shown without a number is context only: give it no tuple.
+- `u` holds one tuple per numbered line, in the same order. Each tuple starts
+  with the number of the line it answers. Every number appears exactly once:
+  never skip, repeat, merge or add one. Text shown without a number is context
+  only: give it no tuple.
 - Send the JSON on one line, minified, with no spaces or indentation.
-- A tuple is `[w, who]`, or `[w, who, extras]`.
-- Element 0, `w`, is a copy of the line's first word, skipping a leading
+- A tuple is `[n, w, who]`, or `[n, w, who, extras]`.
+- Element 0, `n`, is the line's number, exactly as shown, as a JSON integer.
+- Element 1, `w`, is a copy of the line's first word, skipping a leading
   `[tag]` and punctuation. Every line has one. Copy only that one word; the
   rest of the line is never written out.
-- Element 1, `who`, is the id of the character speaking the line, or `narrator`.
-- Element 2, `extras`, is an object holding only what the line needs. Leave it
+- Element 2, `who`, is the id of the character speaking the line, or `narrator`.
+- Element 3, `extras`, is an object holding only what the line needs. Leave it
   out when it would be empty. Its keys:
   - `e` — the emotion (see "Emotion delivery").
   - `c` — your confidence, only when it is below 0.75 (see "Rules").
@@ -153,10 +154,12 @@ If a sentence has no embedded quotes at all, do NOT split it — emit as one ent
 
 ## Common pitfalls
 
-Emit strict JSON. Count the tuples: there must be exactly as many as there are
-numbered lines. Common mistakes:
+Emit strict JSON. Check the numbers: every numbered line's number appears on
+exactly one tuple. Common mistakes:
 
 - Skipping a short line (a heading, a one-word reply) or merging two lines.
+- Writing `n` as a string, or counting on your own instead of copying the
+  number shown before the line.
 - Copying a quote mark, a dash or a `[tag]` into `w` instead of the first word.
 - Naming a `who` that wasn't in the stage-1 roster.
 - Indenting or pretty-printing the reply.

@@ -41,6 +41,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 - **Container behaviour (#433).** The in-app updater answers 409 and its controls are hidden. The library folder is always `/workspace`; a folder saved in the app is ignored.
 - **A reachable Ollama counts as installed (#433).** `/api/ollama/detect` asks the configured URL for `/api/version` when there is no local binary. This applies outside containers too.
 
+## ⚡ Analysis
+
+- **The short stage-2 reply is now on by default (#2366).** `analyzer.stage2.outputShape` defaults to `compact`, for every engine, by owner decision on 2026-12-24 and ahead of the on-box re-run. It applies to English books with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs (most PDFs and hard-wrapped `.txt` files have them, and would otherwise be stored as sentence fragments; `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id>`); any other call runs in full text, and a rejected reply falls back to one full-text call. Set it to `full` to opt out. The previous shape failed its first real-model run; the reworked one (each reply entry carries its line number, the word check accepts a cut contraction and the line's own tag, the prompt lists the most-named characters first, a reply with several unknown speakers is rejected, shadow mode records a character who loses their lines) has only been measured by an offline replay harness on the local model, never on Gemini. On-box acceptance (B112, E125) is still owed.
+
 ## 🛠️ Fixes
 
 - **Voice engine runtime setup (#433).** An unfinished runtime is removed and installed again instead of answering "Already installed."; the voice engine is parked while its runtime is missing or being worked on and starts by itself afterwards; Linux `cpu` installs take torch from the CPU index, not PyPI's CUDA build; Qwen is not recommended without a graphics card.

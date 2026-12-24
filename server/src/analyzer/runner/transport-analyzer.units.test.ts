@@ -6,7 +6,7 @@ import type { StageRunner } from './stage-runner.js';
 import { stage2UnitsGrammarSchema, stage2UnitsSchema } from '../../handoff/schemas.js';
 import type { StageCall } from '../types.js';
 
-const REPLY = { u: [['Leave', 'oduvan']] };
+const REPLY = { u: [[1, 'Leave', 'oduvan']] };
 
 async function unitsSpec(call: StageCall) {
   const runStage = vi.fn().mockResolvedValue(REPLY);

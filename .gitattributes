@@ -90,6 +90,10 @@ docs/testing/onbox-acceptance-register-live-view.html text eol=lf
 # checkout. Mark both binary (the .pt is already covered by `*.pt binary`).
 server/tts-sidecar/tests/golden/probe-voice/* binary
 
+# Vitest writes `.snap` files with LF, so a CRLF checkout is rewritten by a local
+# test run and reads as modified (#2366). Pin to LF.
+*.snap text eol=lf
+
 # Binary files we never want autocrlf to touch.
 *.png binary
 *.jpg binary

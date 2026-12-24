@@ -502,26 +502,30 @@ describe('escalationSchema (srv-59 Task 9) — inner assignment tolerance', () =
 
 describe('stage-2 units schemas (#2366)', () => {
   const accepted: Array<[string, unknown]> = [
-    ['a 2-element entry', { u: [['Leave', 'oduvan']] }],
-    ['a 3-element entry', { u: [['Leave', 'oduvan', { e: 'angry', c: 0.6 }]] }],
+    ['a 3-element entry', { u: [[1, 'Leave', 'oduvan']] }],
+    ['a 4-element entry', { u: [[1, 'Leave', 'oduvan', { e: 'angry', c: 0.6 }]] }],
     [
       'a split',
-      { u: [['The', 'narrator', { split: { start: 'twice', who: 'x', e: 'angry', c: 0.5 } }]] },
+      { u: [[1, 'The', 'narrator', { split: { start: 'twice', who: 'x', e: 'angry', c: 0.5 } }]] },
     ],
-    ['an empty echo', { u: [['', 'oduvan']] }],
+    ['an empty echo', { u: [[1, '', 'oduvan']] }],
     ['no entries', { u: [] }],
   ];
   const rejected: Array<[string, unknown]> = [
-    ['a 1-element entry', { u: [['Leave']] }],
-    ['a 4-element entry', { u: [['Leave', 'oduvan', {}, 'x']] }],
-    ['a number in position 0', { u: [[1, 'oduvan']] }],
-    ['a number in position 1', { u: [['Leave', 1]] }],
-    ['an extras key text', { u: [['Leave', 'oduvan', { text: 'x' }]] }],
-    ['an extras key chapterId', { u: [['Leave', 'oduvan', { chapterId: 1 }]] }],
-    ['an extras key w', { u: [['Leave', 'oduvan', { w: 'x' }]] }],
+    ['a 2-element entry', { u: [[1, 'Leave']] }],
+    ['a 5-element entry', { u: [[1, 'Leave', 'oduvan', {}, 'x']] }],
+    ['a number in position 1', { u: [[1, 1, 'oduvan']] }],
+    ['a number in position 2', { u: [[1, 'Leave', 1]] }],
+    ['a string number', { u: [['1', 'Leave', 'oduvan']] }],
+    ['a fractional number', { u: [[1.5, 'Leave', 'oduvan']] }],
+    ['an entry without a number', { u: [['Leave', 'oduvan']] }],
+    ['a text extras', { u: [[1, 'Leave', 'oduvan', 'e']] }],
+    ['an extras key text', { u: [[1, 'Leave', 'oduvan', { text: 'x' }]] }],
+    ['an extras key chapterId', { u: [[1, 'Leave', 'oduvan', { chapterId: 1 }]] }],
+    ['an extras key w', { u: [[1, 'Leave', 'oduvan', { w: 'x' }]] }],
     [
       'an unknown split key',
-      { u: [['Leave', 'oduvan', { split: { start: 'a', who: 'b', w: 'c' } }]] },
+      { u: [[1, 'Leave', 'oduvan', { split: { start: 'a', who: 'b', w: 'c' } }]] },
     ],
   ];
 
@@ -546,7 +550,7 @@ describe('stage-2 units schemas (#2366)', () => {
     const entry = json.properties.u.items;
     expect(Array.isArray(entry.items)).toBe(false);
     expect(entry.items).toHaveProperty('anyOf');
-    expect(entry).toMatchObject({ minItems: 2, maxItems: 3 });
+    expect(entry).toMatchObject({ minItems: 3, maxItems: 4 });
     const keys = allKeys(json);
     expect(keys.has('additionalItems')).toBe(false);
     expect(keys.has('prefixItems')).toBe(false);

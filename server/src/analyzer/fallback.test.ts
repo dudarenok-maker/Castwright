@@ -398,7 +398,7 @@ describe('FallbackAnalyzer — keyed on AnalyzerUnreachableError (#3084 wave 1)'
 
 /* #2366 (plan 298) — the units method routes exactly as runStage2Chapter does. */
 describe('FallbackAnalyzer.runStage2ChapterUnits', () => {
-  const UNITS = { u: [['Once', 'n']] as Array<[string, string]> };
+  const UNITS = { u: [[1, 'Once', 'n']] as Array<[number, string, string]> };
 
   afterEach(() => {
     _resetUserSettingsCache();

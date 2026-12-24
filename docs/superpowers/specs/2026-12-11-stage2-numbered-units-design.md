@@ -1,5 +1,7 @@
 # Stage 2 on server-numbered units (#2366, revises plan 298)
 
+> **The shape changed on 2026-12-24** after the first on-box run failed: the reply now carries the unit number. See [plan 298](../../features/298-stage2-compact-output.md), "Revision 2026-12-24", which wins where this design differs.
+
 Date: 2026-12-11. Status: design, awaiting owner approval. Revised the same day after an
 adversarial review of plan 298 and an offline calibration of the shift check
 (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`): the shift check, the shadow
