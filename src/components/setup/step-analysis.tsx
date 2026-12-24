@@ -10,6 +10,7 @@ import { GeminiKeyField } from '../account-forms';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { saveGeminiApiKey, fetchAnalyzerModels } from '../../store/account-slice';
 import { MODEL_OPTIONS } from '../../lib/models';
+import { useAppInfo } from '../../lib/use-app-info';
 import { api } from '../../lib/api';
 import type { SetupReadiness, BlockerDiagnosis } from '../../lib/api';
 
@@ -43,6 +44,29 @@ function AnalyzerBadge({ diagnosis }: { diagnosis: BlockerDiagnosis }) {
   );
 }
 
+/* A container can't install Ollama into itself, so this replaces OllamaInstall
+   there (plan 307, #433). */
+function ContainerOllamaHelp() {
+  const code = (text: string) => <code className="font-mono bg-ink/5 px-1 rounded">{text}</code>;
+  return (
+    <div
+      data-testid="analysis-container-ollama"
+      className="rounded-2xl border border-ink/10 bg-white p-4 space-y-2 text-xs text-ink/60 break-words"
+    >
+      <p className="text-sm font-semibold text-ink">Ollama runs outside this container</p>
+      <p>
+        To use the bundled one, add {code('COMPOSE_PROFILES=ollama')} to the {code('.env')} file next
+        to your compose file, then run {code('docker compose up -d')}.
+      </p>
+      <p>
+        To use another one, set {code('OLLAMA_URL')} in {code('.env')} to its address and run the
+        same command. Compose sets this address, so it can’t be changed here.
+      </p>
+      <p>That command recreates the container, so let any install in progress finish first.</p>
+    </div>
+  );
+}
+
 function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="text-base font-semibold text-ink">{children}</h2>;
 }
@@ -50,6 +74,8 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadiness; onRefetch: () => void }) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  const { info } = useAppInfo();
+  const inContainer = info?.container === true;
   const [health, setHealth] = useState<OllamaHealthEnvelope | null>(null);
 
   useEffect(() => {
@@ -96,8 +122,16 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
           Runs the analyzer on your machine — no API key, needs a capable GPU and a one-time
           model download.
         </p>
-        <OllamaInstall onInstalled={onRefetch} />
-        <ModelPullStatus health={health} pullableModels={account.pullableModels} onPulled={handlePulled} />
+        {/* Nothing until /api/info answers: a container must never see the
+            Install button, not even for a moment. */}
+        {info &&
+          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onInstalled={onRefetch} />)}
+        <ModelPullStatus
+          health={health}
+          pullableModels={account.pullableModels}
+          onPulled={handlePulled}
+          inContainer={inContainer}
+        />
         {hasLocalAnalyzerModel && (
           <p data-testid="analysis-local-bridge" className="text-xs text-emerald-700">
             ✓ Local analyzer available — pick it in the Defaults step to use it.

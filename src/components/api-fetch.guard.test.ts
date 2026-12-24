@@ -151,6 +151,10 @@ const ALLOWED_DIRECT_FETCH = new Map<string, { count: number; why: string }>([
     { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (#2344 brief)' },
   ],
   [
+    'ffmpeg-install.tsx',
+    { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (plan 307, #433)' },
+  ],
+  [
     'kokoro-install.tsx',
     { count: 2, why: 'local install/poll provisioning surface, no mock counterpart (#2344 brief)' },
   ],

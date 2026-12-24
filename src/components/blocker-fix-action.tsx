@@ -23,9 +23,10 @@ const JOB_START_ENDPOINT: Partial<Record<BlockerAction['kind'], string>> = {
   'coqui-install': '/api/coqui/install',
   'ollama-install': '/api/ollama/install',
   'ollama-pull': '/api/ollama/pull',
+  'ffmpeg-install': '/api/ffmpeg/install',
 };
 
-/* Every install-job kind (venv-bootstrap, kokoro/qwen/coqui/ollama-install)
+/* Every install-job kind (venv-bootstrap, kokoro/qwen/coqui/ollama/ffmpeg-install)
    reports success as 'installed' — EXCEPT ollama-pull, whose success status
    is 'pulled' (PullJobStatus in server/src/ollama/pull-bootstrap.ts). Missing
    'pulled' here would strand the ollama-pull fix button in "Working…"

@@ -54,6 +54,9 @@ interface ModelPullStatusProps {
   /** Called once when a pull job reaches the terminal 'pulled' state, so a
       parent can re-fetch the model list (e.g. dispatch fetchAnalyzerModels). */
   onPulled?: () => void;
+  /** In a container Ollama can't be installed from the app, so the unreachable
+      notice must not say to. */
+  inContainer?: boolean;
 }
 
 const POLL_INTERVAL_MS = 1_000;
@@ -62,7 +65,12 @@ function formatMB(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullStatusProps) {
+export function ModelPullStatus({
+  health,
+  pullableModels,
+  onPulled,
+  inContainer = false,
+}: ModelPullStatusProps) {
   const [localHealth, setLocalHealth] = useState<OllamaHealthEnvelope | null>(health);
   const [refreshing, setRefreshing] = useState(false);
   const [pullJob, setPullJob] = useState<PullJob | null>(null);
@@ -173,8 +181,9 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
 
       {!isReachable && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          Local Ollama daemon is unreachable. Pulls go through the daemon — start it (or
-          install Ollama in the section above) and click "Refresh available models."
+          {inContainer
+            ? 'Ollama is unreachable. Pulls go through it — set it up as described above and click "Refresh available models."'
+            : 'Local Ollama daemon is unreachable. Pulls go through the daemon — start it (or install Ollama in the section above) and click "Refresh available models."'}
         </div>
       )}
 

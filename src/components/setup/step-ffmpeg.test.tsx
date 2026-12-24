@@ -2,10 +2,21 @@
    Asserts the green "found" card on pass and per-OS install instructions
    + Re-check button on fail. */
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { StepFfmpeg } from './step-ffmpeg';
 import type { SetupReadiness } from '../../lib/api';
+
+const getAppInfoMock = vi.fn();
+vi.mock('../../lib/api', async () => {
+  const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api');
+  return { ...actual, api: { ...actual.api, getAppInfo: () => getAppInfoMock() } };
+});
+
+beforeEach(() => {
+  getAppInfoMock.mockReset();
+  getAppInfoMock.mockResolvedValue({ container: false });
+});
 
 function makeReadiness(status: 'pass' | 'fail' | 'outdated'): SetupReadiness {
   const ffmpeg =
@@ -135,5 +146,127 @@ describe('StepFfmpeg', () => {
       fireEvent.click(screen.getByRole('button', { name: /re-check/i }));
       expect(onRefetch).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+/* Plan 307 task 8 (#433) — a container ships without ffmpeg and has no package
+   manager the user can reach, so the missing card installs it. */
+describe('StepFfmpeg in a container', () => {
+  const fetchMock = vi.fn();
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const job = (patch: Record<string, unknown>) => ({
+    id: '1',
+    status: 'installing',
+    step: null,
+    error: null,
+    startedAt: 0,
+    updatedAt: 0,
+    ...patch,
+  });
+
+  beforeEach(() => {
+    getAppInfoMock.mockResolvedValue({ container: true });
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const noCommands = () => {
+    expect(screen.queryByText(/winget/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/brew /i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/apt install/i)).not.toBeInTheDocument();
+  };
+  const installButton = () => screen.findByRole('button', { name: /^install ffmpeg$/i });
+
+  it('the missing card shows an Install button and no package-manager commands', async () => {
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={vi.fn()} />);
+    expect(await installButton()).toBeInTheDocument();
+    noCommands();
+  });
+
+  it('shows the button at once when the diagnosis offers ffmpeg-install, before /api/info answers', () => {
+    getAppInfoMock.mockReturnValue(new Promise(() => {}));
+    const readiness = makeReadiness('fail');
+    readiness.blockers.ffmpeg.action = { kind: 'ffmpeg-install', label: 'Install ffmpeg' };
+    render(<StepFfmpeg readiness={readiness} onRefetch={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /^install ffmpeg$/i })).toBeInTheDocument();
+    noCommands();
+  });
+
+  it('keeps a Re-check button', async () => {
+    const onRefetch = vi.fn();
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={onRefetch} />);
+    await installButton();
+    fireEvent.click(screen.getByRole('button', { name: /re-check/i }));
+    expect(onRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the job step while installing, then asks for a re-check', async () => {
+    const onRefetch = vi.fn();
+    let polls = 0;
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(json(job({ status: 'detecting' }), 202));
+      polls += 1;
+      return Promise.resolve(
+        json(polls === 1 ? job({ step: 'Downloading ffmpeg… 40%' }) : job({ status: 'installed' })),
+      );
+    });
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={onRefetch} />);
+    fireEvent.click(await installButton());
+    expect(await screen.findByText('Downloading ffmpeg… 40%', {}, { timeout: 4000 })).toBeInTheDocument();
+    await waitFor(() => expect(onRefetch).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    expect(fetchMock).toHaveBeenCalledWith('/api/ffmpeg/install', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/ffmpeg/install/1');
+  });
+
+  it('shows why a failed job failed and starts again on Try again', async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === 'POST'
+          ? json(job({ status: 'detecting' }), 202)
+          : json(job({ status: 'error', error: 'Downloading ffmpeg failed: HTTP 404.' })),
+      ),
+    );
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={vi.fn()} />);
+    fireEvent.click(await installButton());
+    expect(
+      await screen.findByText('Downloading ffmpeg failed: HTTP 404.', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+  });
+
+  it('a refused start and a lost poll both offer Try again', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'Containers only.' }, 409));
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={vi.fn()} />);
+    fireEvent.click(await installButton());
+    expect(await screen.findByText('Containers only.')).toBeInTheDocument();
+
+    fetchMock.mockResolvedValueOnce(json(job({ status: 'detecting' }), 202));
+    fetchMock.mockResolvedValueOnce(json({ error: 'gone' }, 404));
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(
+      await screen.findByText(/poll failed: HTTP 404/i, {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /try again/i })).toBeEnabled();
+  });
+
+  it('a passing ffmpeg shows the ready card with no Install button', () => {
+    render(<StepFfmpeg readiness={makeReadiness('pass')} onRefetch={vi.fn()} />);
+    expect(screen.getByTestId('step-ffmpeg-ready')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install ffmpeg/i })).not.toBeInTheDocument();
+  });
+
+  it('outside a container the missing card has no Install button', async () => {
+    getAppInfoMock.mockResolvedValue({ container: false });
+    render(<StepFfmpeg readiness={makeReadiness('fail')} onRefetch={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByText(/sudo apt install ffmpeg/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install ffmpeg/i })).not.toBeInTheDocument();
   });
 });

@@ -166,6 +166,27 @@ describe('GET /api/setup/readiness — orchestration wiring', () => {
     expect(res.body.ready).toBe(true);
   });
 
+  it('in a container a missing ffmpeg keeps the app locked and offers the install (#433)', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    probeFfmpeg.mockReturnValue({
+      ffmpeg: false,
+      ffprobe: false,
+      version: null,
+      belowFloor: false,
+      minimum: '6.0',
+    });
+    try {
+      const res = await request(makeApp()).get('/api/setup/readiness');
+      expect(res.body.ready).toBe(false);
+      expect(res.body.blockers.ffmpeg).toMatchObject({
+        status: 'fail',
+        action: { kind: 'ffmpeg-install' },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('a MISSING ffmpeg still blocks readiness — absence outranks staleness', async () => {
     probeFfmpeg.mockReturnValue({
       ffmpeg: false,

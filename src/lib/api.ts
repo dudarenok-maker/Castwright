@@ -8163,7 +8163,8 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     lastSeenAppVersion: buildInfo.version,
     showWhatsNew: false,
     releaseNotes,
-    container: false,
+    /* e2e-only: see mockGetSetupReadiness's container hatch. */
+    container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
@@ -9513,6 +9514,15 @@ const mockSidecarVenvMissing: BlockerDiagnosis = {
   action: { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
 };
 
+/* Copied from the server's diagnoseFfmpeg() in a container. */
+const mockFfmpegMissingInContainer: BlockerDiagnosis = {
+  status: 'fail',
+  cause: 'both-missing',
+  message: 'ffmpeg and ffprobe are not on PATH.',
+  remediation: 'Install ffmpeg with the button.',
+  action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
+};
+
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
   if (window.location.hash.includes('setup=notready')) {
     sessionStorage.setItem('mock-setup-readiness', 'notready');
@@ -9525,13 +9535,19 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
      reaches 'installed', so the resulting onDone -> onRefetch actually
      observes the fix instead of replaying the same failure forever. */
   const sidecarFixed = sessionStorage.getItem('mock-venv-fixed') === 'true';
+  /* Same e2e hatch for a container without ffmpeg (setup-ffmpeg-container spec):
+     `mock-container` is seeded before load, `mock-ffmpeg-fixed` once the stubbed
+     install job reaches 'installed'. */
+  const ffmpegMissing =
+    sessionStorage.getItem('mock-container') === 'true' &&
+    sessionStorage.getItem('mock-ffmpeg-fixed') !== 'true';
   return notReady
     ? {
         ready: false,
         completedAt: null,
         blockers: {
           sidecar: sidecarFixed ? mockBlocker('pass') : mockSidecarVenvMissing,
-          ffmpeg: mockBlocker('pass'),
+          ffmpeg: ffmpegMissing ? mockFfmpegMissingInContainer : mockBlocker('pass'),
           tts: mockBlocker('fail'),
           analyzer: mockBlocker('fail'),
         },

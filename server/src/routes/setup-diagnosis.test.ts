@@ -627,3 +627,32 @@ describe('diagnoseFfmpeg — in a container (#433)', () => {
     }
   });
 });
+
+/* Plan 307 task 8 (#433) — the app cannot install Ollama inside a container. */
+describe('diagnoseAnalyzer with Ollama unreachable (#433)', () => {
+  const unreachable = {
+    engine: 'local' as const,
+    ollamaReachable: false,
+    ollamaError: null,
+    modelPulled: false,
+    anyAnalyzerModelPulled: false,
+    expectedModel: 'qwen3.5:4b',
+    pullable: ['qwen3.5:4b'],
+    geminiKeySet: false,
+    defaultEndpointConfigured: false,
+  };
+
+  it('offers ollama-install outside a container', () => {
+    expect(diagnoseAnalyzer({ ...unreachable, inContainer: false }).action?.kind).toBe(
+      'ollama-install',
+    );
+  });
+
+  it('never offers ollama-install in a container, and names the .env settings', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, inContainer: true });
+    expect(r).toMatchObject({ status: 'fail', cause: 'ollama-unreachable' });
+    expect(r.action).toBeUndefined();
+    expect(r.remediation).toContain('COMPOSE_PROFILES=ollama');
+    expect(r.remediation).toContain('OLLAMA_URL');
+  });
+});

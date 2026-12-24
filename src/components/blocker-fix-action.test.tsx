@@ -234,3 +234,36 @@ describe('BlockerFixAction', () => {
     });
   });
 });
+
+describe('BlockerFixAction ffmpeg-install (#433)', () => {
+  it('POSTs the ffmpeg install job, polls it, and calls onDone', async () => {
+    const onDone = vi.fn();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(
+          init?.method === 'POST'
+            ? { id: '1', status: 'detecting', step: null, error: null }
+            : { id: '1', status: 'installed', step: null, error: null },
+        ),
+      ),
+    );
+    render(
+      <BlockerFixAction
+        diagnosis={{
+          status: 'fail',
+          cause: 'both-missing',
+          message: 'x',
+          remediation: 'y',
+          action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
+        }}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /install ffmpeg/i }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/ffmpeg/install',
+      '/api/ffmpeg/install/1',
+    ]);
+  });
+});

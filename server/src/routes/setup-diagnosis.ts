@@ -394,6 +394,8 @@ export interface AnalyzerDiagnosisInput {
   geminiKeySet: boolean;
   /** #3084 — engine 'openai': the default analysis model names a saved endpoint. */
   defaultEndpointConfigured: boolean;
+  /** Defaults to this process: a container cannot install Ollama into itself. */
+  inContainer?: boolean;
 }
 
 export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosis {
@@ -419,6 +421,13 @@ export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosi
     }
   } else {
     if (!input.ollamaReachable) {
+      if (input.inContainer ?? isContainer()) {
+        return diagnosis(
+          'fail', 'ollama-unreachable',
+          input.ollamaError ?? 'The Ollama analyzer is not reachable.',
+          'Set COMPOSE_PROFILES=ollama in .env for the bundled Ollama, or OLLAMA_URL for your own, then run docker compose up -d.',
+        );
+      }
       return diagnosis(
         'fail', 'ollama-unreachable',
         input.ollamaError ?? 'The local Ollama analyzer is not reachable.',
