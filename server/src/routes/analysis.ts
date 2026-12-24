@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, markServedBy, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -271,6 +271,7 @@ import {
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
+  hasWrappedLines,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
@@ -3854,6 +3855,7 @@ async function runShadowCall(c: {
         serverStampedEmotions: compared.serverStampedEmotions,
         mixedUnits: compared.mixedUnits,
         lostSpeakers: compared.lostSpeakers,
+        speechDiffs: compared.speechDiffs,
         calls: {
           units: { ...times.units, usage: usage.units },
           fullA: { ...times.fullA, usage: usage.fullA },
@@ -3988,6 +3990,9 @@ export async function attributeChapterStage2(opts: {
      below: units output must never reach the narrator default. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  /* Read off the whole body, so every chunk of the chapter agrees. */
+  const wrapped = hasWrappedLines(opts.chapter.body);
+  let wrappedLogged = false;
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4049,6 +4054,15 @@ export async function attributeChapterStage2(opts: {
     ) {
       return fullText();
     }
+    if (wrapped) {
+      if (!wrappedLogged) {
+        wrappedLogged = true;
+        console.log(
+          `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${opts.chapter.id}`,
+        );
+      }
+      return fullText();
+    }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
     if (units.length === 0) return fullText();
     /* The ids of the roster this call's prompt lists (U2). */
@@ -4071,11 +4085,14 @@ export async function attributeChapterStage2(opts: {
       });
     }
 
-    const fallBack = (reason: string) => {
+    /* The reject screen counts these lines. */
+    const logFallback = (reason: string) =>
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+    const fallBack = (reason: string) => {
+      logFallback(reason);
       opts.onStreamReset?.();
       return fullText();
     };
@@ -4090,7 +4107,11 @@ export async function attributeChapterStage2(opts: {
       );
     } catch (err) {
       /* Only an unusable reply falls back. Truncation in particular must reach
-         the chunker's re-split. */
+         the chunker's re-split; it is still a rejected reply, so it is logged.
+         TargetInputOverBudgetError is a refusal before any reply was made. */
+      if (err instanceof AnalyzerTruncatedError && !(err instanceof TargetInputOverBudgetError)) {
+        logFallback('truncated');
+      }
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
