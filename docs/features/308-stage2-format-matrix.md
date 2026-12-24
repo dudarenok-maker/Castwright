@@ -144,7 +144,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 5. **Runner.** `run --engine <e> --group <g> --max-minutes <m>` works through the manifest and stops cleanly at the limit; a restart continues. Saves every raw reply in the corpus folder, so a scoring bug never needs the GPU again. Each line carries build, model, context size and prompt hashes; a mismatch is refused. If the GPU disappears it stops at once and says so, without recording that passage as failed. *Mutations:* redo finished arms; ignore a mismatch; count a lost GPU as a failed arm.
 6. **Scorer and `decide()`.** *Tests:* each row of the rule alone and their order; a reproducible bootstrap; the simulation. *Mutations:* each row removed; resample passages instead of books.
 7. **Cards and report.** *Tests:* a card never names a format; the key is a separate file; the scaling. *Mutation:* always put compact first.
-8. **Sample.** Choose the books, tag, cut, commit the manifest. Two tickets: English and contemporary English, then the other languages. Over all labelled English passages together, the parser's speech share must be within 5 points of the labels' share.
+8. **Sample.** Choose the books, tag, cut, commit the manifest. No passage may trip `hasWrappedLines` (`stage2-output-shape.ts`): the app would give it `full` in both arms. Two tickets: English and contemporary English, then the other languages. Over all labelled English passages together, the parser's speech share must be within 5 points of the labels' share.
 9. **Rosters** for the passages without labels: three tickets, after the reader test.
 10. **Pilot.** Two passages per language on both engines, never scored, with rosters made for those chapters only. Swapping two characters' lines must lower accuracy by the expected amount; `full` against itself must score 0. Prints the time estimate and the rule's simulated error rates.
 11. **Local English:** three tickets.
@@ -174,6 +174,7 @@ It ran the real parser and splitter on the sources and simulated the rule. The f
 - PDNC labels quotations only. Narration wrongly given to a character is reported, not gated.
 - The readers are models, tested in English and German only.
 - The result holds for the models measured.
+- Chapters with line breaks inside their paragraphs (most PDFs, hard-wrapped text files) always use `full`, whatever this test decides. The sample is unwrapped first, so it says nothing about them.
 
 ## Out of scope
 
