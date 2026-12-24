@@ -563,7 +563,12 @@ describe('checkRunCalls', () => {
 });
 
 describe('bar 5: lost speakers', () => {
-  const lostCase = { id: 'wren', units: [4, 5, 9], given: { oduvan: 2, marcus: 1 } };
+  const lostCase = {
+    id: 'wren',
+    units: [4, 5, 9],
+    given: { oduvan: 2, marcus: 1 },
+    givenUnits: { oduvan: [4, 9], marcus: [5] },
+  };
   const withCase = () => rec({ lostSpeakers: [lostCase] });
 
   it('turns a pass with one case into needs-reading', () => {
@@ -595,16 +600,40 @@ describe('bar 5: lost speakers', () => {
     }
   });
 
+  it('makes no case of the units the units reply leaves with the right speaker', () => {
+    const kept = {
+      key: 'k',
+      id: 'wren',
+      units: [1, 2, 3],
+      given: { wren: 1, q: 2 },
+      givenUnits: { wren: [1], q: [2, 3] },
+    };
+    expect(blindLostSpeakers([kept], () => 0).lines).toEqual([
+      'lost speaker case 1: k units 2, 3: answer 1 = q; answer 2 = wren',
+    ]);
+  });
+
   it('prints each case unlabelled, in an order only the key records', () => {
     const out = aggregateShadowRecords([withCase()], ['a.shadow.json']);
     const unitsFirst = blindLostSpeakers(out.lostSpeakers, () => 0);
     const fullFirst = blindLostSpeakers(out.lostSpeakers, () => 0.9);
-    const head = 'lost speaker case 1: a.shadow.json units 4, 5, 9:';
-    expect(unitsFirst.lines).toEqual([`${head} answer 1 = oduvan x2, marcus x1; answer 2 = wren x3`]);
-    expect(fullFirst.lines).toEqual([`${head} answer 1 = wren x3; answer 2 = oduvan x2, marcus x1`]);
-    const entry = { case: 1, call: 'a.shadow.json', id: 'wren', units: [4, 5, 9] };
-    expect(unitsFirst.key).toEqual([{ ...entry, answer1: 'units', answer2: 'full' }]);
-    expect(fullFirst.key).toEqual([{ ...entry, answer1: 'full', answer2: 'units' }]);
+    /* One speaker per answer: a list on one side would show which is the units reply. */
+    const one = 'lost speaker case 1: a.shadow.json units 4, 9:';
+    const two = 'lost speaker case 2: a.shadow.json units 5:';
+    expect(unitsFirst.lines).toEqual([
+      `${one} answer 1 = oduvan; answer 2 = wren`,
+      `${two} answer 1 = marcus; answer 2 = wren`,
+    ]);
+    expect(fullFirst.lines).toEqual([
+      `${one} answer 1 = wren; answer 2 = oduvan`,
+      `${two} answer 1 = wren; answer 2 = marcus`,
+    ]);
+    const entries = [
+      { case: 1, call: 'a.shadow.json', id: 'wren', units: [4, 9] },
+      { case: 2, call: 'a.shadow.json', id: 'wren', units: [5] },
+    ];
+    expect(unitsFirst.key).toEqual(entries.map((e) => ({ ...e, answer1: 'units', answer2: 'full' })));
+    expect(fullFirst.key).toEqual(entries.map((e) => ({ ...e, answer1: 'full', answer2: 'units' })));
 
     const report = formatAggregateReport(out, [], [], fullFirst, 'dir/lost-speakers-key.json');
     expect(report.split('\n')).toContain(fullFirst.lines[0]);

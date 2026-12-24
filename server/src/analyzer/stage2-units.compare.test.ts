@@ -481,7 +481,12 @@ describe('compareUnitsWithFull lostSpeakers', () => {
 
   it('records an id both full replies give to three units and the units reply gives to none', () => {
     expect(lost(three, three, none)).toEqual([
-      { id: 'wren', units: [1, 2, 3], given: { oduvan: 2, marcus: 1 } },
+      {
+        id: 'wren',
+        units: [1, 2, 3],
+        given: { oduvan: 2, marcus: 1 },
+        givenUnits: { oduvan: [1, 2], marcus: [3] },
+      },
     ]);
   });
 
@@ -500,7 +505,12 @@ describe('compareUnitsWithFull lostSpeakers', () => {
     const four = ['wren', 'wren', 'wren', 'wren', 'y', 'z'];
     expect(lost(four, four, ['wren', 'wren', 'q', 'q', 'y', 'z'])).toEqual([]);
     expect(lost(four, four, ['wren', 'q', 'q', 'q', 'y', 'z'])).toEqual([
-      { id: 'wren', units: [1, 2, 3, 4], given: { wren: 1, q: 3 } },
+      {
+        id: 'wren',
+        units: [1, 2, 3, 4],
+        given: { wren: 1, q: 3 },
+        givenUnits: { wren: [1], q: [2, 3, 4] },
+      },
     ]);
   });
 
@@ -565,7 +575,9 @@ describe('compareUnitsWithFull lostSpeakers', () => {
       calls: { units: timing, fullA: timing, fullB: timing },
     };
     expect(shadowRecordSchema.parse(old).lostSpeakers).toBeUndefined();
-    const cases = [{ id: 'wren', units: [1, 2, 3], given: { q: 3 } }];
+    const cases = [
+      { id: 'wren', units: [1, 2, 3], given: { q: 3 }, givenUnits: { q: [1, 2, 3] } },
+    ];
     expect(shadowRecordSchema.parse({ ...old, lostSpeakers: cases }).lostSpeakers).toEqual(cases);
   });
 });

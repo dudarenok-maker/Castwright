@@ -345,26 +345,28 @@ export type BlindedCases = {
   }>;
 };
 
-/** Each case with its two answers in random order and no label. `random` is
-    `Math.random` except in tests. */
+/** Each case with its two answers in random order and no label. A lost speaker
+    becomes one case per other speaker the units reply gives their units to, so each
+    answer is one speaker: a list on one side would show which reply it is. `random`
+    is `Math.random` except in tests. */
 export function blindLostSpeakers(
   cases: ShadowAggregate['lostSpeakers'],
   random: () => number = Math.random,
 ): BlindedCases {
-  const speakers = (given: Record<string, number>) =>
-    Object.entries(given)
-      .map(([id, n]) => `${id} x${n}`)
-      .join(', ');
   const out: BlindedCases = { lines: [], key: [] };
-  cases.forEach((c, i) => {
-    const answer = { units: speakers(c.given), full: speakers({ [c.id]: c.units.length }) };
-    const [answer1, answer2]: Side[] = random() < 0.5 ? ['units', 'full'] : ['full', 'units'];
-    out.lines.push(
-      `lost speaker case ${i + 1}: ${c.key} units ${c.units.join(', ')}: ` +
-        `answer 1 = ${answer[answer1]}; answer 2 = ${answer[answer2]}`,
-    );
-    out.key.push({ case: i + 1, call: c.key, id: c.id, units: c.units, answer1, answer2 });
-  });
+  for (const c of cases) {
+    for (const [other, units] of Object.entries(c.givenUnits)) {
+      if (other === c.id) continue;
+      const n = out.key.length + 1;
+      const answer = { units: other, full: c.id };
+      const [answer1, answer2]: Side[] = random() < 0.5 ? ['units', 'full'] : ['full', 'units'];
+      out.lines.push(
+        `lost speaker case ${n}: ${c.key} units ${units.join(', ')}: ` +
+          `answer 1 = ${answer[answer1]}; answer 2 = ${answer[answer2]}`,
+      );
+      out.key.push({ case: n, call: c.key, id: c.id, units, answer1, answer2 });
+    }
+  }
   return out;
 }
 

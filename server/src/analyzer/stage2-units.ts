@@ -631,8 +631,13 @@ type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
 
 /** One character both full replies hear and the units reply mostly does not:
     the numbers of the units both give to `id`, and who the units reply gives
-    those units to (unit counts per speaker). */
-export type LostSpeaker = { id: string; units: number[]; given: Record<string, number> };
+    those units to (unit counts and unit numbers per speaker). */
+export type LostSpeaker = {
+  id: string;
+  units: number[];
+  given: Record<string, number>;
+  givenUnits: Record<string, number[]>;
+};
 
 /* Bar 5 sees a character only from this many units, and calls it lost below this
    share of them. */
@@ -655,10 +660,17 @@ function findLostSpeakers(
   });
   return [...heard].flatMap(([id, at]) => {
     if (at.length < LOST_MIN_UNITS) return [];
-    const given = new Map<string, number>();
-    for (const i of at) given.set(norm(reply[i]), (given.get(norm(reply[i])) ?? 0) + 1);
-    if ((given.get(id) ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
-    return [{ id, units: at.map((i) => units[i].id), given: Object.fromEntries(given) }];
+    const given = new Map<string, number[]>();
+    for (const i of at) given.set(norm(reply[i]), [...(given.get(norm(reply[i])) ?? []), units[i].id]);
+    if ((given.get(id)?.length ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
+    return [
+      {
+        id,
+        units: at.map((i) => units[i].id),
+        given: Object.fromEntries([...given].map(([who, ids]) => [who, ids.length])),
+        givenUnits: Object.fromEntries(given),
+      },
+    ];
   });
 }
 
@@ -812,6 +824,7 @@ export const shadowRecordSchema = z.object({
         id: z.string(),
         units: z.array(z.number().int().positive()),
         given: z.record(z.string(), z.number().int().positive()),
+        givenUnits: z.record(z.string(), z.array(z.number().int().positive())),
       }),
     )
     .nullable()
