@@ -391,12 +391,12 @@ Otherwise the call is today's full-text call, byte-identical. A skip is logged o
 
 ### Wrapped text (added 2026-12-24, after PR review)
 
-In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI, verse) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed. Lines are never joined: some sources put one paragraph on each line with a single newline.
+In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed. Lines are never joined: some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
 
 `hasWrappedLines(body)` (`stage2-output-shape.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
 
 - at least 3 unended lines, and at least 2% of line pairs, are followed by a line that starts lowercase; or
-- at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (verse, and wraps before capitals).
+- at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (wraps before capitals, and verse whose lines have no blank line between them).
 
 A false "wrapped" costs only speed, so the rule leans towards full text.
 
@@ -411,7 +411,7 @@ A false "wrapped" costs only speed, so the rule leans towards full text.
 | PDF fixtures | 14 | 80 | 95.0% | 13 / 10 |
 | Coalfall | 1 | 3 | 0 | 0 / 0 |
 
-Every book in the EPUB sample has at least one full-text chapter (front or back matter, verse, letters); none runs wholly in full text. The worst chapter of 50 units or more that still gets the short format reads 98.6% damage (one MOBI chapter), then 90.2% (one EPUB chapter); the ones inspected are lists and labels of short lines set apart by blank lines, not wrapped prose. The lowercase sign alone left verse in: kept `.txt` chapters then had 49.9% damage, against 23.3% with both signs.
+Every book in the EPUB sample has at least one full-text chapter (front or back matter, some verse, letters); none runs wholly in full text. The worst chapter of 50 units or more that still gets the short format reads 98.6% damage (one MOBI chapter), then 90.2% (one EPUB chapter); the ones inspected are lists and labels of short lines set apart by blank lines, not wrapped prose. Verse set out the same way also gets the short format (see "Limits"). The lowercase sign alone left verse in: kept `.txt` chapters then had 49.9% damage, against 23.3% with both signs.
 
 ### Seam, fallback, knob (task 8)
 
@@ -530,6 +530,8 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
 - **Wrapped chapters** run full text, so the saving is lost on most PDFs and hard-wrapped text files.
 - **The wrapped-text rule can miss.** A chapter with only one or two wrapped lines, or wrapped lines that are under 2% of it, still gets the short format, and those sentences are cut at the line end. So is a list of unended lines set apart by blank lines.
+- **Line-by-line verse in an EPUB or MOBI usually gets the short format.** The extractors leave a blank line after each verse line when the source has a newline after `<br/>`, or puts each line in its own `<p>`, so the second sign counts nothing, and each line is stored as its own sentence. PR review ran the detector over 100 EPUB books: 34 chapters of 50 units or more stay short with at least 25% of their units cut at a line end, in 15 of the books (mostly poetry collections, but some novels too). Accepted: ignoring blank lines in the second sign would send 292 of the 2,891 EPUB chapters to full text, up from 134. The effect on the audio was not measured.
+- **Roster order counts some words that are not mentions.** A name part that is also an ordinary capitalised word counts wherever it appears: `He Yi` scores on every sentence that opens with "He". A name of two or more words written all in lowercase (`old woman`) scores nothing unless an alias names it. Both change only the order of the cast list in the units prompt.
 
 ## Follow-ups (not tasks here)
 
@@ -845,7 +847,7 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 *Benefit (user):* a minor character no longer takes over a main character's lines because of where they sit in the cast list.
 
 - **Files:** `server/src/analyzer/stage2-units.ts` and its test; `server/src/routes/analysis.ts` (`buildStage2ChapterInbox`, `buildStage2ChunkInbox`, units branch only); `server/src/routes/analysis.stage2-units-prompt.test.ts`.
-- **Interface:** `export function orderRosterByMentions<T extends RosterEntry>(roster: readonly T[], text: string, conventions: LanguageConventions): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk). It counts through `buildNameIndex` and `nameStemmer`; units run on English only, so the CJK branch is not needed. Its word split keeps apostrophes inside a word (`O'Brien`), a name of one or two letters counts where it is capitalised, and an article (`The Captain`) does not count.
+- **Interface:** `export function orderRosterByMentions<T extends RosterEntry>(roster: readonly T[], text: string, conventions: LanguageConventions): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk). It counts through `buildNameIndex` and `nameStemmer`; units run on English only, so the CJK branch is not needed. Its word split keeps apostrophes inside a word (`O'Brien`), a name of one or two letters counts where it is capitalised, an article (`The Captain`) does not count, and neither do the lowercase words of a multi-word name (`Lady with the Dog`).
 - **Tests:** a character named three times comes before one named once; a one-word mention of a two-word name counts; an alias counts; a name inside a longer word does not (`Ann` in `Anniversary`); a name two entries share counts for neither; ties and unnamed characters keep their order; `narrator` is first even when never named. The units prompt for a chunk is ordered by that chunk's text. The full-text prompt keeps the original order (snapshots untouched).
 - **Mutations:** sort the full-text prompt too; count over the whole chapter for a chunk; count full names only.
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts src/routes/analysis.stage2-units-prompt.test.ts`.

@@ -34,7 +34,7 @@ const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
 const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
 
 /** Whether a chapter body has line breaks inside its paragraphs (PDF,
-    hard-wrapped text, verse). A unit would end at each, so such a chapter runs
+    hard-wrapped text). A unit would end at each, so such a chapter runs
     full text. Two signs, either is enough, both only after an unended line: the
     next one starts lowercase, or (with no blank line between) most lines do
     this whatever follows. Calibrated in plan 298, "Wrapped text". */
