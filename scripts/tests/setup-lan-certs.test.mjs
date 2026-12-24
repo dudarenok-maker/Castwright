@@ -48,7 +48,7 @@ function runWithUnusableRunDir(...args) {
       { encoding: 'utf8', env: { ...process.env, APP_RUN_DIR: runDir }, windowsHide: true },
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
