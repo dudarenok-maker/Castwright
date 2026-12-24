@@ -19,7 +19,7 @@ The ticket was written in May 2026. These are the points where the code has move
 | D1 | **Two services, not three:** `castwright` (web app, server and sidecar in one container) and `ollama`. Only 8080 is published. | The server serves the built frontend, so there is no 5173 service. It starts, restarts and configures the sidecar as a child process on `127.0.0.1`, installs engines into its venv, and shares its voice files. A separate sidecar container would lose all of that. |
 | D2 | **One image, NVIDIA profile, `linux/amd64`.** It also runs without a GPU: Kokoro on the CPU. | A second CPU image would double the build and test cost. The smoke test runs the published image itself on a runner with no GPU. |
 | D3 | **Two volumes:** `/data` (named) and `/workspace` (bind mount from the host). | Books stay ordinary files the user can back up. `HOME=/data` puts user settings, the Hugging Face cache, XTTS weights and the mkcert CA on the volume with no per-path settings. Four paths under the app root have no override, so they are links into `/data`. |
-| D4 | **The venv is in the image, never on a volume** (the 2026-06-12 decision Z on the ticket). **Coqui's Python package is baked in; its weights are not.** | The Model Manager installs that package into the venv, so it would vanish with the container and leave 1.8 GB of weights that cannot load. |
+| D4 | **Replaced by [plan 307](307-docker-lean-image.md): the venv is not in the image; it is installed on first load into `/data/venv`.** Original decision: **The venv is in the image, never on a volume** (the 2026-06-12 decision Z on the ticket). **Coqui's Python package is baked in; its weights are not.** | The Model Manager installs that package into the venv, so it would vanish with the container and leave 1.8 GB of weights that cannot load. |
 | D5 | **Local mode has no login, so compose publishes it to `127.0.0.1` only.** The image does not set `BIND_HOST` or `LAN_HTTPS`. | A client that reaches the server through Docker's bridge is never loopback, so the usual "this computer is trusted" rule cannot apply. Publishing to loopback gives the same trust, on Docker Engine 28 or newer: older engines let machines on the same network segment reach ports published to `127.0.0.1`, so 28 is the documented minimum. A bare `docker run -p 8080:8080` answers nothing instead of exposing an open API. |
 | D6 | **LAN mode uses the host's network** (`docker-compose.lan.yml`, Linux only). **No `LAN_HOST` setting is added.** | The ticket asked for `LAN_HOST` so that the pairing code carries the host's address. With host networking the server sees the real addresses, so the pairing code, the certificate and the origin check are all right with no code change, and loopback on the host is trusted, so pairing can be started there or through an SSH tunnel. |
 | D7 | **The in-app updater is off in a container.** | It would unpack a release into the container's own layer and then stop the container. Updating is `docker compose pull && docker compose up -d`. |
@@ -32,6 +32,8 @@ The ticket was written in May 2026. These are the points where the code has move
 **Community request #4588.** Its author offered a Dockerfile and was invited on 2026-12-15 to open a PR. There is no PR or public fork as of 2026-12-23. Their finding that `npm run start:prod` exits and stops the container is used here and credited in the release notes. If their PR appears before task 4 starts, stop and post `AGENT BLOCKED`: the owner decides how to combine them.
 
 ## Measured (2026-12-23, Docker Desktop 4.103 on Windows 11, RTX 4070 Laptop 8 GB)
+
+**History:** these sizes and results are for the image with the runtime inside it, which was never released. [Plan 307](307-docker-lean-image.md) replaced it and has the current measurements.
 
 These are results from the reference files, with `coqui-tts` pinned as in #6136.
 
@@ -51,7 +53,7 @@ Building with the companion APK argument also works. Not checked: a native Linux
 
 ## Global constraints
 
-- Nothing under `server/tts-sidecar/**` changes. The image reuses its installers as they are.
+- *Replaced by [plan 307](307-docker-lean-image.md), which changes the sidecar installers.* Nothing under `server/tts-sidecar/**` changes. The image reuses its installers as they are.
 - No behaviour changes outside a container, except task 3 (a reachable Ollama counts as installed).
 - `CASTWRIGHT_CONTAINER` is read directly from the environment, like `APP_RUN_DIR` and `BIND_HOST`. It describes how the app was packaged, so it is not a Settings knob.
 - Shell files stay LF (`.gitattributes` already pins `*.sh` and `*.mjs`): a CRLF entrypoint fails at container start with `no such file or directory`.

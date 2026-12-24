@@ -813,7 +813,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The image is about 16 GB; drop toolchains this job never uses.
+      # A manual run installs the NVIDIA runtime; drop toolchains this job never uses.
       # supports: docker
       - name: Free disk space
         if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
