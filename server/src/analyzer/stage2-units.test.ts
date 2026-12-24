@@ -312,6 +312,38 @@ describe('classifyEchoes', () => {
     const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
     expect(classes(lines, ['Charlie', '', 'Charlei'])).toEqual(['stray', 'stray', 'stray']);
   });
+
+  it.each([
+    ['“It’s late.', 'it'],
+    ['“It’s late.', 'It'],
+    ["Skulduggery's here.", 'skulduggery'],
+  ])('counts the first word of %s cut at its apostrophe (%s) as own', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each(['[excited]', '“[excited]'])("counts the unit's own leading tag %s as own", (echo) => {
+    expect(classes(['“[excited] Oh no!”'], [echo])).toEqual(['own']);
+  });
+
+  it('counts a tag the unit does not open with as stray', () => {
+    expect(classes(['“[excited] Oh no!”'], ['[sighs]'])).toEqual(['stray']);
+    expect(classes(['Oh no!'], ['[excited]'])).toEqual(['stray']);
+  });
+
+  it('counts any other shortening of the first word, and an empty echo, as stray', () => {
+    expect(classes(['It’s late.'], ['its'])).toEqual(['stray']);
+    expect(classes(['It’s late.'], [''])).toEqual(['stray']);
+    expect(classes(["Skulduggery's here."], ['Skul'])).toEqual(['stray']);
+    expect(classes(['Alpha one.'], ['Al'])).toEqual(['stray']);
+  });
+
+  it("still counts the next unit's first word as neighbour", () => {
+    expect(classes(['It’s late.', 'Bravo two.'], ['Bravo', 'Bravo'])).toEqual(['neighbour', 'own']);
+  });
+
+  it('counts a cut contraction as own although the next unit starts with that word', () => {
+    expect(classes(["It's late.", 'It was.'], ['it', 'It'])).toEqual(['own', 'own']);
+  });
 });
 
 describe('normaliseSpeakerId', () => {
@@ -815,6 +847,23 @@ describe('rehydrateUnitsStage2 drift echo (U5)', () => {
     expect(rejected(outcome(forty, { 5: 'x', 9: '', 20: 'x' }))).toMatchObject({
       reason: 'echo-mismatch',
       echo: { stray: 3 },
+    });
+  });
+
+  it('accepts 5 cut contractions in 40 units, but not 5 unrelated words', () => {
+    const cut = [3, 11, 19, 27, 35];
+    const { body, units } = lineUnits(
+      Array.from({ length: 40 }, (_, i) =>
+        cut.includes(i) ? `It's Word${i}.` : `Word${i} was said.`,
+      ),
+    );
+    const reply = replyFor(body, units);
+    const withEcho = (w: string) =>
+      rebuild(body, units, echoing(reply, Object.fromEntries(cut.map((i) => [i, w]))));
+    expect(accepted(withEcho('it')).echo).toEqual({ own: 40, neighbour: 0, stray: 0 });
+    expect(rejected(withEcho('x'))).toMatchObject({
+      reason: 'echo-mismatch',
+      echo: { stray: 5 },
     });
   });
 

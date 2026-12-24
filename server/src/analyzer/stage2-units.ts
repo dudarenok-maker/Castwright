@@ -194,23 +194,43 @@ export function normaliseEcho(text: string): string | null {
   return word ? word.toLowerCase().replaceAll('’', "'") : null;
 }
 
+const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
+/* The tag a unit opens with, behind any quote marks and spaces. */
+const LEADING_UNIT_TAG_RE = new RegExp(
+  `^[\\s\\p{Quotation_Mark}]*\\[(${AUDIO_TAGS.join('|')})\\]`,
+  'iu',
+);
+
+/** Whether `echo` names the unit `text`: its first word, whole or cut at its
+    apostrophe, or (for an echo with no word) the tag it opens with. */
+function echoesUnit(text: string, echo: string): boolean {
+  const word = normaliseEcho(echo);
+  if (word === null) {
+    const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
+    return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
+  }
+  const first = normaliseEcho(text);
+  return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+}
+
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
-/** Per unit, whether its echo is its own first word (also when a neighbour
-    shares that word), the first word of the unit before or after it, or
+/** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
+    neighbour matches too), is the first word of the unit before or after it, or
     neither. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
 ): Array<'own' | 'neighbour' | 'stray'> {
-  const firstWords = units.map((u) => normaliseEcho(body.slice(u.start, u.end)));
-  return units.map((_, i) => {
+  const texts = units.map((u) => body.slice(u.start, u.end));
+  const firstWords = texts.map(normaliseEcho);
+  return texts.map((text, i) => {
+    if (echoesUnit(text, echoes[i])) return 'own';
     const echo = normaliseEcho(echoes[i]);
     if (echo === null) return 'stray';
-    if (echo === firstWords[i]) return 'own';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
   });
 }
