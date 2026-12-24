@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, markServedBy, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -4071,11 +4071,14 @@ export async function attributeChapterStage2(opts: {
       });
     }
 
-    const fallBack = (reason: string) => {
+    /* The reject screen counts these lines. */
+    const logFallback = (reason: string) =>
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+    const fallBack = (reason: string) => {
+      logFallback(reason);
       opts.onStreamReset?.();
       return fullText();
     };
@@ -4090,7 +4093,11 @@ export async function attributeChapterStage2(opts: {
       );
     } catch (err) {
       /* Only an unusable reply falls back. Truncation in particular must reach
-         the chunker's re-split. */
+         the chunker's re-split; it is still a rejected reply, so it is logged.
+         TargetInputOverBudgetError is a refusal before any reply was made. */
+      if (err instanceof AnalyzerTruncatedError && !(err instanceof TargetInputOverBudgetError)) {
+        logFallback('truncated');
+      }
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
