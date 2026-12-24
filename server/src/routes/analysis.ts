@@ -3926,9 +3926,16 @@ export async function attributeChapterStage2(opts: {
   /* #2366 — fired once before a units call's full-text fallback starts: the
      reply streamed so far is discarded, so a live sentence count must restart. */
   onStreamReset?: () => void;
-  /* #2366 — a measurement caller (the attribution eval) pins full text: the
-     units gate is not consulted, whatever the knob says. */
-  outputShapeOverride?: 'full';
+  /* #6180 — the engine configured for the job's phase 1, which picks the units
+     language list. A call that moves to the fallback engine keeps it. Omitted:
+     the knob alone never selects units. */
+  analyzerEngine?: AnalysisEngine;
+  /* #2366 — a measurement caller pins the shape. 'full' (the attribution eval):
+     the units gate is not consulted, whatever the knob says. 'units' (#6180, no
+     app caller): skips the knob and the language list only. */
+  outputShapeOverride?: 'full' | 'units';
+  /* #6180 — told why a units reply was rejected, with the fallback log line. */
+  onUnitsFallback?: (reason: string) => void;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
      key, no env var, no route reads it. Passed to parseChapterStructure. */
   structureOptions?: ParseChapterOptions;
@@ -4040,13 +4047,16 @@ export async function attributeChapterStage2(opts: {
 
     /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
     const shape =
-      opts.outputShapeOverride ??
-      (await resolveStage2Shape(
-        configValue<string>('analyzer.stage2.outputShape'),
-        opts.stageCall.language,
-        structureEnabled,
-        shapeLatch,
-      ));
+      opts.outputShapeOverride === 'full'
+        ? 'full'
+        : await resolveStage2Shape(
+            configValue<string>('analyzer.stage2.outputShape'),
+            opts.stageCall.language,
+            opts.analyzerEngine,
+            structureEnabled,
+            shapeLatch,
+            opts.outputShapeOverride,
+          );
     if (
       (shape !== 'units' && shape !== 'shadow') ||
       !fpConventions ||
@@ -4086,11 +4096,13 @@ export async function attributeChapterStage2(opts: {
     }
 
     /* The reject screen counts these lines. */
-    const logFallback = (reason: string) =>
+    const logFallback = (reason: string) => {
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+      opts.onUnitsFallback?.(reason);
+    };
     const fallBack = (reason: string) => {
       logFallback(reason);
       opts.onStreamReset?.();
@@ -8659,6 +8671,7 @@ async function runMainAnalyzerJobBody(
         dedupConstraints: phase1Stage1 === stage1 ? planConstraints : undefined,
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
+        analyzerEngine: phase1Selection.engine,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11270,6 +11283,7 @@ async function runSubsetAnalyzerJobBody(
           chapter: ch,
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
+          analyzerEngine: phase1Selection.engine,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,

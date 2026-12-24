@@ -74,6 +74,7 @@ async function run(analyzer: Analyzer, chapterBody: string, stage1: Stage1Output
     stage1,
     chapter: { id: 1, title: 'Chapter One', body: chapterBody },
     stageCall: { language: 'en' } as StageCall,
+    analyzerEngine: 'local',
     onStages: (stages) => {
       box.stages = stages;
     },

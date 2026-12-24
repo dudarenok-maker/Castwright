@@ -117,9 +117,11 @@ describe('splitUnitSentences', () => {
 
 describe('UNIT_LANGUAGES', () => {
   it('contains neither zh nor ja', () => {
-    expect(UNIT_LANGUAGES).toEqual(['en']);
-    expect(UNIT_LANGUAGES).not.toContain('zh');
-    expect(UNIT_LANGUAGES).not.toContain('ja');
+    expect(UNIT_LANGUAGES).toEqual({ local: ['en'], gemini: ['en'], openai: ['en'] });
+    for (const languages of Object.values(UNIT_LANGUAGES)) {
+      expect(languages).not.toContain('zh');
+      expect(languages).not.toContain('ja');
+    }
   });
 });
 

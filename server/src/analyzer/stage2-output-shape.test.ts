@@ -3,6 +3,7 @@ import type { MockInstance } from 'vitest';
 
 import { readPrompt } from '../config/prompts.js';
 import { createStage2ShapeLatch, hasWrappedLines, resolveStage2Shape } from './stage2-output-shape.js';
+import { UNIT_LANGUAGES } from './stage2-units.js';
 
 vi.mock('../config/prompts.js', () => ({ readPrompt: vi.fn() }));
 
@@ -35,7 +36,7 @@ describe('resolveStage2Shape', () => {
     ['compact', 'en-GB', 'units'],
     ['shadow', 'en', 'shadow'],
   ])('knob %s with language %s resolves to %s', async (knob, language, shape) => {
-    await expect(resolveStage2Shape(knob, language, true, createStage2ShapeLatch())).resolves.toBe(
+    await expect(resolveStage2Shape(knob, language, 'local', true, createStage2ShapeLatch())).resolves.toBe(
       shape,
     );
     expect(readPromptMock).toHaveBeenCalledWith('prompt.sentenceAttribution');
@@ -43,7 +44,7 @@ describe('resolveStage2Shape', () => {
   });
 
   it('knob full returns full without reading the prompt or logging', async () => {
-    await expect(resolveStage2Shape('full', 'en', true, createStage2ShapeLatch())).resolves.toBe(
+    await expect(resolveStage2Shape('full', 'en', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
     );
     expect(readPromptMock).not.toHaveBeenCalled();
@@ -52,14 +53,14 @@ describe('resolveStage2Shape', () => {
 
   it('skips a language outside UNIT_LANGUAGES, logging once per latch', async () => {
     const latch = createStage2ShapeLatch();
-    await expect(resolveStage2Shape('compact', 'ru', true, latch)).resolves.toBe('full');
-    await expect(resolveStage2Shape('compact', 'ru', true, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
     expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
     expect(readPromptMock).not.toHaveBeenCalled();
   });
 
   it('skips a language with no quote-rules table', async () => {
-    await expect(resolveStage2Shape('compact', 'xx', true, createStage2ShapeLatch())).resolves.toBe(
+    await expect(resolveStage2Shape('compact', 'xx', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
     );
     expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=xx']);
@@ -67,8 +68,8 @@ describe('resolveStage2Shape', () => {
 
   it('skips when the structure engine is off, logging once per latch', async () => {
     const latch = createStage2ShapeLatch();
-    await expect(resolveStage2Shape('compact', 'en', false, latch)).resolves.toBe('full');
-    await expect(resolveStage2Shape('compact', 'en', false, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'en', 'local', false, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'en', 'local', false, latch)).resolves.toBe('full');
     expect(skipLines()).toEqual([
       '[analysis:stage2-units] skipped: analyzer.structure.enabled is off',
     ]);
@@ -78,8 +79,8 @@ describe('resolveStage2Shape', () => {
   it('skips a forked prompt, reading it once and logging once per latch', async () => {
     readPromptMock.mockResolvedValue(promptState(true));
     const latch = createStage2ShapeLatch();
-    await expect(resolveStage2Shape('compact', 'en', true, latch)).resolves.toBe('full');
-    await expect(resolveStage2Shape('compact', 'en', true, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'en', 'local', true, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'en', 'local', true, latch)).resolves.toBe('full');
     expect(readPromptMock).toHaveBeenCalledTimes(1);
     expect(skipLines()).toEqual([
       '[analysis:stage2-units] skipped: prompt.sentenceAttribution is forked',
@@ -90,16 +91,16 @@ describe('resolveStage2Shape', () => {
     const latch = createStage2ShapeLatch();
     await expect(
       Promise.all([
-        resolveStage2Shape('compact', 'en', true, latch),
-        resolveStage2Shape('compact', 'en', true, latch),
+        resolveStage2Shape('compact', 'en', 'local', true, latch),
+        resolveStage2Shape('compact', 'en', 'local', true, latch),
       ]),
     ).resolves.toEqual(['units', 'units']);
     expect(readPromptMock).toHaveBeenCalledTimes(1);
   });
 
   it('logs again on a second latch', async () => {
-    await resolveStage2Shape('compact', 'ru', true, createStage2ShapeLatch());
-    await resolveStage2Shape('compact', 'ru', true, createStage2ShapeLatch());
+    await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
+    await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
     expect(skipLines()).toEqual([
       '[analysis:stage2-units] skipped: language=ru',
       '[analysis:stage2-units] skipped: language=ru',
@@ -107,8 +108,62 @@ describe('resolveStage2Shape', () => {
   });
 
   it('reports only the language reason when the structure engine is also off', async () => {
-    await resolveStage2Shape('compact', 'ru', false, createStage2ShapeLatch());
+    await resolveStage2Shape('compact', 'ru', 'local', false, createStage2ShapeLatch());
     expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+  });
+});
+
+describe('resolveStage2Shape: the per-engine table and the `units` override (#6180)', () => {
+  const table = { ...UNIT_LANGUAGES };
+
+  beforeEach(() => {
+    readPromptMock.mockReset();
+    readPromptMock.mockResolvedValue(promptState(false));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    Object.assign(UNIT_LANGUAGES, table);
+    vi.restoreAllMocks();
+  });
+
+  const shape = (engine: 'local' | 'gemini' | 'openai') =>
+    resolveStage2Shape('compact', 'de', engine, true, createStage2ShapeLatch());
+
+  it.each(['local', 'gemini', 'openai'] as const)(
+    'gives a language on the %s list only the short format on that engine alone',
+    async (listed) => {
+      UNIT_LANGUAGES[listed] = ['en', 'de'];
+      for (const engine of ['local', 'gemini', 'openai'] as const) {
+        await expect(shape(engine)).resolves.toBe(engine === listed ? 'units' : 'full');
+      }
+    },
+  );
+
+  it('keeps full text when the caller names no engine', async () => {
+    await expect(
+      resolveStage2Shape('compact', 'en', undefined, true, createStage2ShapeLatch()),
+    ).resolves.toBe('full');
+  });
+
+  const forced = (language: string, structureEnabled: boolean) =>
+    resolveStage2Shape('full', language, 'local', structureEnabled, createStage2ShapeLatch(), 'units');
+
+  it('`units` skips the knob and the language list', async () => {
+    await expect(forced('de', true)).resolves.toBe('units');
+  });
+
+  it('`units` still refuses a language with no quote-rules table', async () => {
+    await expect(forced('xx', true)).resolves.toBe('full');
+  });
+
+  it('`units` still refuses with the structure engine off', async () => {
+    await expect(forced('de', false)).resolves.toBe('full');
+  });
+
+  it('`units` still refuses a forked attribution prompt', async () => {
+    readPromptMock.mockResolvedValue(promptState(true));
+    await expect(forced('de', true)).resolves.toBe('full');
   });
 });
 
