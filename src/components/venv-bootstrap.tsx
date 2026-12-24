@@ -38,6 +38,9 @@ export type VenvBootstrapJob = ApiComponents['schemas']['VenvBootstrapJob'];
 
 const POLL_INTERVAL_MS = 1_500;
 
+/* A restarted server numbers its jobs from 1 again, so the id alone is not enough. */
+const jobKey = (j: VenvBootstrapJob) => `${j.id}:${j.startedAt}`;
+
 export function VenvBootstrap({
   status,
   engines,
@@ -68,13 +71,16 @@ export function VenvBootstrap({
      failed job has something to say over a runtime that is still there. */
   const [installJobId, setInstallJobId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* Polls missed in a row. Counting them re-arms the poll, since `job` does not
+     change when one fails. */
+  const [missed, setMissed] = useState(0);
+  /* A job the server no longer knows, which a stale `status.job` must not revive. */
+  const forgotten = useRef<string | null>(null);
 
   const running = status.job ?? null;
   useEffect(() => {
-    if (!running) return;
-    setJob((prev) =>
-      prev && prev.id === running.id && prev.startedAt === running.startedAt ? prev : running,
-    );
+    if (!running || jobKey(running) === forgotten.current) return;
+    setJob((prev) => (prev && jobKey(prev) === jobKey(running) ? prev : running));
   }, [running]);
 
   useEffect(() => {
@@ -84,20 +90,29 @@ export function VenvBootstrap({
     pollRef.current = setTimeout(async () => {
       try {
         const res = await fetch(`/api/setup/venv/bootstrap/${job.id}`);
+        if (res.status === 404) {
+          /* The server restarted: the parent re-reads the state from disk. */
+          forgotten.current = jobKey(job);
+          setMissed(0);
+          setJob((prev) => (prev && jobKey(prev) === jobKey(job) ? null : prev));
+          onBootstrapped?.();
+          return;
+        }
         if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
         const body = (await res.json()) as VenvBootstrapJob;
+        setMissed(0);
         setJob(body);
         if (body.status === 'installed' || body.status === 'error') {
           onBootstrapped?.();
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setMissed((n) => n + 1);
       }
     }, POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [job, onBootstrapped]);
+  }, [job, missed, onBootstrapped]);
 
   const startBootstrap = async (rebuild = false) => {
     setError(null);
@@ -153,6 +168,7 @@ export function VenvBootstrap({
           {updating ? '' : `${runtimeSizeSentence(status.wantedProfile)} `}
           This can take several minutes.
         </p>
+        {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

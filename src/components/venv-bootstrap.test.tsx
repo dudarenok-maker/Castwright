@@ -2,7 +2,7 @@
    prop; a stubbed fetch drives only the bootstrap-job POST/poll. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { VenvBootstrap } from './venv-bootstrap';
 
 const fetchMock = vi.fn();
@@ -170,5 +170,84 @@ describe('VenvBootstrap — bootstrap job', () => {
     );
     expect(screen.getByTestId('venv-bootstrap-ready')).toBeInTheDocument();
     expect(screen.queryByTestId('venv-bootstrap-error')).not.toBeInTheDocument();
+  });
+});
+
+/* #433 review — one failed poll must not freeze the progress card. */
+describe('VenvBootstrap — a poll that fails', () => {
+  const running = { id: '1', status: 'bootstrapping', step: 'Installing packages…', error: null, startedAt: 100 };
+  const absent = { installedOnDisk: false, pythonFound: true, process: 'down' as const };
+  const tick = () => act(() => vi.advanceTimersByTimeAsync(1_500));
+
+  /** The POST answers `running`; each poll takes the next answer. */
+  function stubPolls(...answers: Array<() => Promise<Response>>) {
+    const polls = vi.fn();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(jsonResponse(running));
+      polls();
+      return (answers.length > 1 ? answers.shift()! : answers[0]!)();
+    });
+    return polls;
+  }
+  const ok = (body: unknown) => () => Promise.resolve(jsonResponse(body));
+  const down = () => Promise.reject(new TypeError('Failed to fetch'));
+  const http = (status: number) => () => Promise.resolve(jsonResponse({ error: 'no' }, { status }));
+
+  async function setUp() {
+    fireEvent.click(screen.getByRole('button', { name: /set up the voice engine runtime/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['a network error', down],
+    ['a 503', http(503)],
+  ])('keeps polling after %s, says so, and finishes', async (_name, failure) => {
+    const onBootstrapped = vi.fn();
+    stubPolls(failure, failure, ok(running), ok({ ...running, status: 'installed' }));
+    render(<VenvBootstrap status={absent} onBootstrapped={onBootstrapped} />);
+    await setUp();
+    await tick();
+    expect(screen.getByTestId('venv-bootstrap-job')).toHaveTextContent(/connection lost.*retrying/i);
+    await tick();
+    expect(screen.getByTestId('venv-bootstrap-job')).toHaveTextContent(/connection lost.*retrying/i);
+    await tick();
+    expect(screen.getByTestId('venv-bootstrap-job')).not.toHaveTextContent(/connection lost/i);
+    await tick();
+    expect(onBootstrapped).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('venv-bootstrap-ready')).toBeInTheDocument();
+  });
+
+  it('drops a job the server no longer knows, and only a newer one comes back', async () => {
+    const onBootstrapped = vi.fn();
+    const polls = stubPolls(http(404));
+    const { rerender } = render(<VenvBootstrap status={absent} onBootstrapped={onBootstrapped} />);
+    await setUp();
+    await tick();
+    expect(onBootstrapped).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('venv-bootstrap-setup')).toBeInTheDocument();
+
+    /* The parent's last models-status may still name the job just dropped. */
+    rerender(
+      <VenvBootstrap status={{ ...absent, job: { ...running } as never }} onBootstrapped={onBootstrapped} />,
+    );
+    await tick();
+    expect(screen.queryByTestId('venv-bootstrap-job')).not.toBeInTheDocument();
+    expect(polls).toHaveBeenCalledTimes(1);
+
+    /* A restarted server numbers from 1 again; the start time tells them apart. */
+    rerender(
+      <VenvBootstrap
+        status={{ ...absent, job: { ...running, startedAt: 200 } as never }}
+        onBootstrapped={onBootstrapped}
+      />,
+    );
+    expect(screen.getByTestId('venv-bootstrap-job')).toBeInTheDocument();
   });
 });

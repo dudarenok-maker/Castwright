@@ -37,6 +37,8 @@ export function QwenInstall({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* Polls missed in a row; see venv-bootstrap.tsx. */
+  const [missed, setMissed] = useState(0);
 
   useEffect(() => {
     if (!job) return;
@@ -45,20 +47,28 @@ export function QwenInstall({
     pollRef.current = setTimeout(async () => {
       try {
         const res = await fetch(`/api/qwen/install/${job.id}`);
+        if (res.status === 404) {
+          /* The server restarted: the parent re-reads the state from disk. */
+          setMissed(0);
+          setJob(null);
+          onInstalled?.();
+          return;
+        }
         if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
         const body = (await res.json()) as QwenInstallJob;
+        setMissed(0);
         setJob(body);
         if (body.status === 'installed') {
           onInstalled?.();
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setMissed((n) => n + 1);
       }
     }, POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [job, onInstalled]);
+  }, [job, missed, onInstalled]);
 
   const startInstall = async () => {
     setError(null);
@@ -247,6 +257,7 @@ export function QwenInstall({
         <p className="text-xs text-ink/60">
           {job.step ?? 'Downloading the Base + VoiceDesign models (~5 GB) — this can take a few minutes.'}
         </p>
+        {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

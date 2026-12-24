@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { BlockerFixAction } from './blocker-fix-action';
 import { api, type BlockerDiagnosis } from '../lib/api';
 
@@ -344,5 +344,36 @@ describe('BlockerFixAction voice engine runtime actions (#433)', () => {
     render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Retry the update' }));
     expect(await screen.findByText('A generation job is running.')).toBeInTheDocument();
+  });
+});
+
+/* #433 review — a restarted server answers 404 for the job: stop waiting. */
+describe('BlockerFixAction — the job is gone', () => {
+  it('stops polling and asks the parent to re-read', async () => {
+    vi.useFakeTimers();
+    try {
+      const onDone = vi.fn();
+      const polls = vi.fn();
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          return Promise.resolve(
+            jsonResponse({ id: '1', status: 'bootstrapping', step: null, error: null }),
+          );
+        }
+        polls();
+        return Promise.resolve(jsonResponse({ error: 'no such job' }, { status: 404 }));
+      });
+      render(<BlockerFixAction diagnosis={VENV_MISSING} onDone={onDone} />);
+      fireEvent.click(screen.getByRole('button', { name: /set up the voice engine runtime/i }));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(polls).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole('button', { name: /set up the voice engine runtime/i }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

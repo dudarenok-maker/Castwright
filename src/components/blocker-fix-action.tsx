@@ -91,6 +91,13 @@ export function BlockerFixAction({
     pollRef.current = setTimeout(async () => {
       try {
         const res = await fetch(`${endpoint}/${id}`);
+        if (res.status === 404) {
+          /* The server restarted and forgot the job: the parent re-reads. */
+          if (!mountedRef.current) return;
+          setBusy(false);
+          onDone();
+          return;
+        }
         const body = (await res.json()) as Job;
         if (!mountedRef.current) return;
         if (JOB_DONE_STATUSES.includes(body.status)) {

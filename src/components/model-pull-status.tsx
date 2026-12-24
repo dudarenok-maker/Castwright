@@ -76,6 +76,8 @@ export function ModelPullStatus({
   const [pullJob, setPullJob] = useState<PullJob | null>(null);
   const [pullError, setPullError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* Polls missed in a row; see venv-bootstrap.tsx. */
+  const [missed, setMissed] = useState(0);
   /* Guard so onPulled fires exactly once per terminal-pulled job, not on
      every re-run of the polling effect. */
   const notifiedPulledId = useRef<string | null>(null);
@@ -116,17 +118,25 @@ export function ModelPullStatus({
     pollRef.current = setTimeout(async () => {
       try {
         const res = await fetch(`/api/ollama/pull/${pullJob.id}`);
+        if (res.status === 404) {
+          /* The server restarted: re-read which models are on disk. */
+          setMissed(0);
+          setPullJob(null);
+          void refresh();
+          return;
+        }
         if (!res.ok) throw new Error(`pull poll failed: HTTP ${res.status}`);
         const body = (await res.json()) as PullJob;
+        setMissed(0);
         setPullJob(body);
-      } catch (e) {
-        setPullError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setMissed((n) => n + 1);
       }
     }, POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [pullJob, refresh, onPulled]);
+  }, [pullJob, missed, refresh, onPulled]);
 
   const startPull = async (model: string) => {
     setPullError(null);
@@ -262,6 +272,7 @@ export function ModelPullStatus({
           <p>{pullJob.error}</p>
         </div>
       )}
+      {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       {pullError && <p className="text-xs text-rose-700">{pullError}</p>}
     </div>
   );
