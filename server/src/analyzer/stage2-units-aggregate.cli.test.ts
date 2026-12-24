@@ -106,8 +106,17 @@ describe('stage2-units-aggregate CLI', () => {
   });
 });
 
+describe('stage2-units-aggregate CLI: --check-calls', () => {
+  it('accepts --mode compact', () => {
+    const inbox = runDir([]);
+    writeFileSync(join(inbox, 'm-stagec2-ch3.md'), 'x');
+    const out = cli('--check-calls', inbox, '--chapters', '3', '--run-start', '2020-01-01', '--mode', 'compact');
+    expect(line(out, 'run proof')).toBe('run proof: pass');
+  });
+});
+
 describe('stage2-units-aggregate CLI: the lost-speaker key', () => {
-  const lostCase = { id: 'wren', units: [1, 2, 3], given: { oduvan: 3 } };
+  const lostCase = { id: 'wren', units: [1, 2, 3], given: { oduvan: 3 }, givenUnits: { oduvan: [1, 2, 3] } };
 
   it('writes the key into the first --shadow directory, and prints its path, not its content', () => {
     const one = runDir([1]);
@@ -125,8 +134,8 @@ describe('stage2-units-aggregate CLI: the lost-speaker key', () => {
     expect([entry.answer1, entry.answer2].sort()).toEqual(['full', 'units']);
     /* The key says which printed answer is the units reply; the case line does not. */
     const answers = /answer 1 = (.*); answer 2 = (.*)$/.exec(line(out, 'lost speaker case 1')!)!;
-    expect(answers[entry.answer1 === 'units' ? 1 : 2]).toBe('oduvan x3');
-    expect(answers[entry.answer1 === 'full' ? 1 : 2]).toBe('wren x3');
+    expect(answers[entry.answer1 === 'units' ? 1 : 2]).toBe('oduvan');
+    expect(answers[entry.answer1 === 'full' ? 1 : 2]).toBe('wren');
     expect(out).not.toMatch(/answer1|answer2/);
     /* The key is not read back as a record. */
     expect(line(cli('--shadow', one), 'invalid records')).toBeUndefined();
@@ -137,5 +146,20 @@ describe('stage2-units-aggregate CLI: the lost-speaker key', () => {
     const out = cli('--shadow', one);
     expect(existsSync(join(one, 'lost-speakers-key.json'))).toBe(false);
     expect(line(out, 'lost speaker key')).toBeUndefined();
+  });
+});
+
+describe('stage2-units-aggregate CLI: the differing-unit key', () => {
+  it('writes it into the first --shadow directory and prints the path', () => {
+    const one = runDir([1]);
+    writeFileSync(
+      join(one, 'm-stagec2-ch2.shadow.json'),
+      JSON.stringify({ ...record(2), speechDiffs: [{ unit: 7, units: 'oduvan', full: 'wren' }] }),
+    );
+    const out = cli('--shadow', one);
+    const keyPath = join(one, 'differing-units-key.json');
+    expect(line(out, 'differing unit key')).toBe(`differing unit key: ${keyPath}`);
+    expect(JSON.parse(readFileSync(keyPath, 'utf8'))).toMatchObject([{ unit: 7 }]);
+    expect(line(out, 'differing unit 1:')).toMatch(/unit 7: answer 1 = (oduvan|wren); answer 2 = /);
   });
 });

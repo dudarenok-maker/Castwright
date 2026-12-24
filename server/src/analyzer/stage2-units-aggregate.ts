@@ -4,10 +4,16 @@
    calculation. `aggregateShadowRecords` is pure; `readShadowRecords` only lists a
    directory and reads its `*.shadow.json` files. It does not reuse
    `readHandoffCalls`, whose `REPLY_NAME` does not see these files. */
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { shadowRecordSchema, type LostSpeaker, type ShadowRecord } from './stage2-units.js';
+import {
+  shadowRecordSchema,
+  type LostSpeaker,
+  type ShadowRecord,
+  type SpeechDiff,
+} from './stage2-units.js';
 
 const SHADOW_FILE_RE = /\.shadow\.json$/;
 
@@ -24,6 +30,9 @@ export const MAX_TOKEN_RATIO = 0.4;
 export const MAX_UNLOCATED_SHARE = 0.1;
 /** More than this share of units-attempted calls left out of the token pool gives `insufficient`. */
 export const MAX_TOKEN_EXCLUDED_SHARE = 0.05;
+/** How many differing speech units are picked for reading, and the pick's seed. */
+export const DIFFS_TO_READ = 50;
+const DIFF_SEED = '2366';
 
 /* The verdicts U1 to U5 write (`UnitsRejectReason`), and `length-mismatch`, U1's
    verdict before replies were numbered, so old records still count. */
@@ -69,6 +78,10 @@ export type ShadowAggregate = {
   splits: number;
   /** Bar 5's cases, for a person to read. */
   lostSpeakers: Array<{ key: string } & LostSpeaker>;
+  /** Accepted calls bar 5 could not check: a full-text call failed. */
+  lostSpeakerUnchecked: string[];
+  /** Every speech unit the units reply and fullA disagree on. */
+  speechDiffs: Array<{ key: string } & SpeechDiff>;
 };
 
 /** Every `*.shadow.json` in `dir` (or in each of several run directories, pooled),
@@ -178,6 +191,8 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
   let controlShRuns = 0;
   let controlShRunsShifted = 0;
   const lostSpeakers: ShadowAggregate['lostSpeakers'] = [];
+  const lostSpeakerUnchecked: string[] = [];
+  const speechDiffs: ShadowAggregate['speechDiffs'] = [];
 
   const pool = {
     compared: 0,
@@ -206,6 +221,8 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
 
     if (rec.unknownSpeakers) unknownSpeakerCalls.push({ key, count: rec.unknownSpeakers });
     for (const lost of rec.lostSpeakers ?? []) lostSpeakers.push({ key, ...lost });
+    if (accepted && !(rec.fullA.ok && rec.fullB.ok)) lostSpeakerUnchecked.push(key);
+    for (const diff of rec.speechDiffs ?? []) speechDiffs.push({ key, ...diff });
 
     /* Bar 3: every `shift` run of an accepted reply, not only the longest. `speech-only`
        runs are counted and reported, never gated. */
@@ -300,9 +317,13 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
       ? 'insufficient'
       : !bars
         ? 'fail'
-        : lostSpeakers.length > 0
-          ? 'needs-reading'
-          : 'pass',
+        : /* Like a call without usage under bar 4: one is enough, and reading the
+             other cases cannot make up for it. */
+          lostSpeakerUnchecked.length > 0
+          ? 'insufficient'
+          : lostSpeakers.length > 0
+            ? 'needs-reading'
+            : 'pass',
     callsAttempted,
     rejectRate,
     rejectsByReason,
@@ -327,6 +348,8 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     mixedUnits,
     splits,
     lostSpeakers,
+    lostSpeakerUnchecked,
+    speechDiffs,
   };
 }
 
@@ -345,26 +368,58 @@ export type BlindedCases = {
   }>;
 };
 
-/** Each case with its two answers in random order and no label. `random` is
-    `Math.random` except in tests. */
+/** Each case with its two answers in random order and no label. A lost speaker
+    becomes one case per other speaker the units reply gives their units to, so each
+    answer is one speaker: a list on one side would show which reply it is. `random`
+    is `Math.random` except in tests. */
 export function blindLostSpeakers(
   cases: ShadowAggregate['lostSpeakers'],
   random: () => number = Math.random,
 ): BlindedCases {
-  const speakers = (given: Record<string, number>) =>
-    Object.entries(given)
-      .map(([id, n]) => `${id} x${n}`)
-      .join(', ');
   const out: BlindedCases = { lines: [], key: [] };
-  cases.forEach((c, i) => {
-    const answer = { units: speakers(c.given), full: speakers({ [c.id]: c.units.length }) };
-    const [answer1, answer2]: Side[] = random() < 0.5 ? ['units', 'full'] : ['full', 'units'];
-    out.lines.push(
-      `lost speaker case ${i + 1}: ${c.key} units ${c.units.join(', ')}: ` +
-        `answer 1 = ${answer[answer1]}; answer 2 = ${answer[answer2]}`,
-    );
-    out.key.push({ case: i + 1, call: c.key, id: c.id, units: c.units, answer1, answer2 });
-  });
+  for (const c of cases) {
+    for (const [other, units] of Object.entries(c.givenUnits)) {
+      if (other === c.id) continue;
+      const n = out.key.length + 1;
+      const answer = { units: other, full: c.id };
+      const [answer1, answer2]: Side[] = random() < 0.5 ? ['units', 'full'] : ['full', 'units'];
+      out.lines.push(
+        `lost speaker case ${n}: ${c.key} units ${units.join(', ')}: ` +
+          `answer 1 = ${answer[answer1]}; answer 2 = ${answer[answer2]}`,
+      );
+      out.key.push({ case: n, call: c.key, id: c.id, units, answer1, answer2 });
+    }
+  }
+  return out;
+}
+
+/** The differing units picked for reading, as printed, and the key. */
+export type PickedDiffs = {
+  lines: string[];
+  key: Array<{ case: number; call: string; unit: number; answer1: Side; answer2: Side }>;
+};
+
+/** Up to 50 differing speech units, picked and each put in order by a seeded hash of
+    the unit, so the same records give the same report. Not labelled, as in bar 5. */
+export function pickDifferingUnits(diffs: ShadowAggregate['speechDiffs']): PickedDiffs {
+  const out: PickedDiffs = { lines: [], key: [] };
+  diffs
+    .map((d) => ({
+      ...d,
+      hash: createHash('sha256').update(`${DIFF_SEED}|${d.key}|${d.unit}`).digest('hex'),
+    }))
+    .sort((a, b) => a.hash.localeCompare(b.hash))
+    .slice(0, DIFFS_TO_READ)
+    .forEach((d, i) => {
+      /* The last hex digit: the first ones are what the pick sorted on. */
+      const [answer1, answer2]: Side[] =
+        parseInt(d.hash.slice(-1), 16) < 8 ? ['units', 'full'] : ['full', 'units'];
+      out.lines.push(
+        `differing unit ${i + 1}: ${d.key} unit ${d.unit}: ` +
+          `answer 1 = ${d[answer1]}; answer 2 = ${d[answer2]}`,
+      );
+      out.key.push({ case: i + 1, call: d.key, unit: d.unit, answer1, answer2 });
+    });
   return out;
 }
 
@@ -381,12 +436,14 @@ export type RunCallsReport = {
 /** Run proof (plan 298 decision N11): counts, per measured chapter, the inbox files
     newer than `runStart`. `full` passes when each chapter has at least one fresh stage-2
     file; `shadow` also needs, for every fresh stage-2 file, a fresh `stagec2` and a
-    fresh `stagef2` file with the same chunk suffix. */
+    fresh `stagef2` file with the same chunk suffix. `compact` passes when each chapter
+    has a fresh `stagec2` file (a stage-2 file is then only a fallback) and no fresh
+    `stagef2` file, which only shadow writes. */
 export function checkRunCalls(
   inboxDir: string,
   runStart: Date,
   chapterIds: number[],
-  mode: 'full' | 'shadow',
+  mode: 'full' | 'shadow' | 'compact',
 ): RunCallsReport {
   const since = runStart.getTime();
   const fresh = new Map<number, { stage2: Set<string>; stagec2: Set<string>; stagef2: Set<string> }>();
@@ -407,7 +464,9 @@ export function checkRunCalls(
   for (const id of chapterIds) {
     const b = fresh.get(id)!;
     perChapter[id] = { stage2: b.stage2.size, stagec2: b.stagec2.size, stagef2: b.stagef2.size };
-    if (b.stage2.size === 0) pass = false;
+    if (mode === 'compact') {
+      if (b.stagec2.size === 0 || b.stagef2.size > 0) pass = false;
+    } else if (b.stage2.size === 0) pass = false;
     if (mode === 'shadow') {
       for (const suffix of b.stage2) {
         if (!b.stagec2.has(suffix) || !b.stagef2.has(suffix)) pass = false;
@@ -418,13 +477,15 @@ export function checkRunCalls(
 }
 
 /** The aggregate as the CLI prints it: the figures, one per line. `keyPath` is
-    where `lost.key` was written; only the path is printed. */
+    where `lost.key` was written and `diffKeyPath` where the differing units' key
+    was; only the paths are printed. */
 export function formatAggregateReport(
   a: ShadowAggregate,
   invalid: string[] = [],
   duplicates: string[] = [],
   lost: BlindedCases = blindLostSpeakers(a.lostSpeakers),
   keyPath?: string,
+  diffKeyPath?: string,
 ): string {
   const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
   const lines = [
@@ -442,10 +503,12 @@ export function formatAggregateReport(
     `mixed units: ${a.mixedUnits}, splits: ${a.splits}`,
     `unknown speakers: ${a.unknownSpeakers}`,
     `bar 5 lost speakers: ${a.lostSpeakers.length}`,
+    `bar 5 calls not checked: ${a.lostSpeakerUnchecked.length}`,
   ];
   const lists: Array<[string, string[]]> = [
     ['unknown speakers by call', a.unknownSpeakerCalls.map((c) => `${c.key} (${c.count})`)],
     ['excluded from bar 2', a.excludedFromBar2],
+    ['not checked by bar 5', a.lostSpeakerUnchecked],
     ['excluded from tokens', a.excludedFromTokens],
     ['calls without usage', a.callsWithoutUsage],
     ['reasoning tokens seen', a.reasoningTokensSeen],
@@ -459,6 +522,10 @@ export function formatAggregateReport(
   for (const s of a.shiftAccepted) lines.push(`shift: ${s.key} at unit ${s.atUnit} offset ${s.offset}`);
   lines.push(...lost.lines);
   if (keyPath && lost.key.length > 0) lines.push(`lost speaker key: ${keyPath}`);
+  const picked = pickDifferingUnits(a.speechDiffs);
+  lines.push(`differing speech units: ${a.speechDiffs.length}, to read: ${picked.lines.length}`);
+  lines.push(...picked.lines);
+  if (diffKeyPath && picked.key.length > 0) lines.push(`differing unit key: ${diffKeyPath}`);
   return `${lines.join('\n')}\n`;
 }
 

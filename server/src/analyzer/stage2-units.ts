@@ -631,8 +631,13 @@ type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
 
 /** One character both full replies hear and the units reply mostly does not:
     the numbers of the units both give to `id`, and who the units reply gives
-    those units to (unit counts per speaker). */
-export type LostSpeaker = { id: string; units: number[]; given: Record<string, number> };
+    those units to (unit counts and unit numbers per speaker). */
+export type LostSpeaker = {
+  id: string;
+  units: number[];
+  given: Record<string, number>;
+  givenUnits: Record<string, number[]>;
+};
 
 /* Bar 5 sees a character only from this many units, and calls it lost below this
    share of them. */
@@ -655,10 +660,35 @@ function findLostSpeakers(
   });
   return [...heard].flatMap(([id, at]) => {
     if (at.length < LOST_MIN_UNITS) return [];
-    const given = new Map<string, number>();
-    for (const i of at) given.set(norm(reply[i]), (given.get(norm(reply[i])) ?? 0) + 1);
-    if ((given.get(id) ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
-    return [{ id, units: at.map((i) => units[i].id), given: Object.fromEntries(given) }];
+    const given = new Map<string, number[]>();
+    for (const i of at) given.set(norm(reply[i]), [...(given.get(norm(reply[i])) ?? []), units[i].id]);
+    if ((given.get(id)?.length ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
+    return [
+      {
+        id,
+        units: at.map((i) => units[i].id),
+        given: Object.fromEntries([...given].map(([who, ids]) => [who, ids.length])),
+        givenUnits: Object.fromEntries(given),
+      },
+    ];
+  });
+}
+
+/** A speech unit the units reply and fullA give to different speakers. */
+export type SpeechDiff = { unit: number; units: string; full: string };
+
+function findSpeechDiffs(
+  units: Stage2Unit[],
+  full: Array<string | undefined>,
+  reply: Array<string | undefined>,
+): SpeechDiff[] {
+  return units.flatMap((unit, i) => {
+    const a = full[i];
+    const b = reply[i];
+    if (unit.kind !== 'speech' || a === undefined || b === undefined) return [];
+    /* Both normalised: a difference of case would show which reply an id is from. */
+    const diff = { unit: unit.id, units: normaliseSpeakerId(b), full: normaliseSpeakerId(a) };
+    return diff.units === diff.full ? [] : [diff];
   });
 }
 
@@ -666,7 +696,8 @@ function findLostSpeakers(
     `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
     `shRun` whenever `entries` (the reply in unit order, `orderUnitEntries`) is
     non-null and fullA returned; `fullBVsFullA` and `controlShRun` whenever both
-    full calls returned; `lostSpeakers` for an accepted reply with both. */
+    full calls returned; `lostSpeakers` for an accepted reply with both;
+    `speechDiffs` for an accepted reply with fullA. */
 export function compareUnitsWithFull(
   body: string,
   units: Stage2Unit[],
@@ -685,6 +716,7 @@ export function compareUnitsWithFull(
   serverStampedEmotions: number | null;
   mixedUnits: number | null;
   lostSpeakers: LostSpeaker[] | null;
+  speechDiffs: SpeechDiff[] | null;
 } {
   const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
   const shRun =
@@ -707,6 +739,10 @@ export function compareUnitsWithFull(
         )
       : null;
   const mappedB = fullA && fullB ? mapFullSpeakersOntoUnits(body, units, fullB) : null;
+  /* The units side is read off the rebuilt sentences, as the full sides are, so
+     a split unit goes to whoever speaks most of it. */
+  const mappedUnits =
+    rebuilt && mappedA ? mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers : null;
   return {
     unitsVsFullA: rebuilt && fullA ? compareSpeakerMaps(body, rebuilt.sentences, fullA) : null,
     fullBVsFullA: fullA && fullB ? compareSpeakerMaps(body, fullB, fullA) : null,
@@ -717,17 +753,11 @@ export function compareUnitsWithFull(
     splits: rebuilt?.splits ?? null,
     serverStampedEmotions: rebuilt?.serverStampedEmotions ?? null,
     mixedUnits: mappedA?.mixedUnits ?? null,
-    /* The units side is read off the rebuilt sentences, as the full sides are, so
-       a split unit goes to whoever speaks most of it. */
     lostSpeakers:
-      rebuilt && mappedA && mappedB
-        ? findLostSpeakers(
-            units,
-            mappedA.speakers,
-            mappedB.speakers,
-            mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers,
-          )
+      mappedUnits && mappedA && mappedB
+        ? findLostSpeakers(units, mappedA.speakers, mappedB.speakers, mappedUnits)
         : null,
+    speechDiffs: mappedUnits && mappedA ? findSpeechDiffs(units, mappedA.speakers, mappedUnits) : null,
   };
 }
 
@@ -812,8 +842,15 @@ export const shadowRecordSchema = z.object({
         id: z.string(),
         units: z.array(z.number().int().positive()),
         given: z.record(z.string(), z.number().int().positive()),
+        givenUnits: z.record(z.string(), z.array(z.number().int().positive())),
       }),
     )
+    .nullable()
+    .optional(),
+  /* The units to read after the run. Null unless the reply was accepted and fullA
+     returned; absent in records written before it. */
+  speechDiffs: z
+    .array(z.object({ unit: z.number().int().positive(), units: z.string(), full: z.string() }))
     .nullable()
     .optional(),
   calls: z.object({
