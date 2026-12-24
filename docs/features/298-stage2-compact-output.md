@@ -22,7 +22,7 @@ The default stays `full`. A later, separate PR changes it to `compact` (English 
 
 ## Revision 2026-12-24: the reply carries the unit number
 
-> Status: proposed, awaiting the owner's approval. Not built. It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another.
+> Status: proposed, awaiting the owner's approval. Not built. It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
 
 ### Why
 
@@ -43,7 +43,7 @@ Three separate faults:
 2. **The echo rejects good replies.** 5 more rejects were `echo-mismatch`. Once the count is fixed, it is the only reject left, and nearly all of the mismatches are harmless (`it` for `it's`, or the unit's own `[excited]` tag).
 3. **One character can take all of another's lines.** In chapter 6 of the second book, all twelve of the protagonist's lines went to a minor character listed above her in the roster, in every local reply. The structure engine repairs only one of the twelve. Bar 2 does not reliably catch this: it passed two of three prototype passes with the swap present.
 
-Gemini has a fourth: 67 speaker ids that are not in the roster, in 5 of its 30 replies, mostly ids with the surname dropped. Two of those replies were accepted, and `compact` would voice such lines as narrator without a word. The local model wrote one in 3,742 entries of the proposed shape.
+Gemini has a fourth: 67 speaker ids that are not in the roster, in 5 of its 30 replies, mostly ids with the surname dropped. Two of those replies were accepted, and `compact` would voice such lines as narrator without a word. The local model wrote one in the 7,484 entries of the two echo-and-sorted versions below.
 
 ### What was tried
 
@@ -54,20 +54,24 @@ All on the RTX 5070 Ti, with the same local model and the same 15 saved prompts 
 | Built: `[w, who]` | no: 20 of 27 rejects in all runs | 5 of 15 | 0.96 (accepted only) | yes | 0 | 13.3% before fallbacks |
 | `[n, w, who]`, 3 passes | 45 of 45 | 45 of 45 | 0.61, 0.44, 0.47 | yes, every pass | 0 | 18.8% |
 | `[n, who]`, roster sorted, strict schema, 2 passes | 30 of 30 | 30 of 30 | 0.22, 0.22 | no | **1 in each pass** | 14.6% |
-| **`[n, w, who]`, roster sorted, strict schema (proposed)**, 2 passes | 30 of 30 | 30 of 30 | 0.27, 0.18 | no | 0 | 18.8%, 18.9% |
+| `[n, w, who]`, roster sorted by full names, strict schema, 2 passes | 30 of 30 | 30 of 30 | 0.27, 0.18 | no | 0 | 18.8%, 18.9% |
+| **`[n, w, who]`, roster sorted by the server's name index, the server's own schema and system prompt (proposed)**, 2 passes | 30 of 30 | 30 of 30 | 0.24, **0.52** | no | 0 | 18.9%, 18.9% |
 
-- **The sorted roster fixes the swap.** "Sorted" means ordered by how often the call's own text names each character. Changing one thing at a time on chapter 6, twice each: moving her above him fixed all twelve lines both times; giving her an id with different first letters changed nothing.
-- **The echo stays, although it looks redundant.** Dropping it saves a fifth of the output and also fixed the swap. But in one Coalfall section the speakers of three consecutive units then moved by one line, under correct numbers, and EV-RUN did not see it. No shape that echoes the first word did that.
-- **The schema must fix each position.** With a loose "array of integer, string or object" schema, one no-echo reply in 15 wrote its extras as a bare string, which the server would have rejected. With fixed positions no entry was malformed.
-- **R2 is needed.** By today's echo rule the proposed shape gets 13 and 14 of 15 accepted. Of its 55 mismatched echoes, 52 were the two harmless forms.
+- **The sorted roster fixed the swap on this prompt.** "Sorted" means ordered by how often the call's own text names each character. Changing one thing at a time on chapter 6, twice each: moving her above him fixed all twelve lines both times; giving her an id with different first letters changed nothing. Why the model does this is not known, and the same order caused no swap in the book's other 11 calls.
+- **The echo stays, although it looks redundant.** Dropping it saves a fifth of the output and also fixed the swap. But in one Coalfall section the speakers of three consecutive units then moved by one line, under correct numbers, in every no-echo pass, and EV-RUN did not see it. No pass that echoes the first word did that.
+- **The loose schema is enough with the echo.** Without the echo, one reply in 15 wrote its extras as a bare string. With it, no entry was malformed in any pass, so the schema only gains an integer.
+- **R2 is needed.** By today's echo rule each pass of the proposed shape has 14 of 15 accepted, and the full-name version 13 and 14. Of the proposed shape's 48 mismatched echoes, 44 were the two harmless forms.
+- **The 0.52 is a duplicate in the cast, not a wrong person.** In pass 2 five chapter 6 lines went to `mr-bliss` where fullA has `bliss`: one man, listed twice in the roster. fullA and fullB split the same way, which is most of the control's 0.48. Bar 2 cannot tell this from a real error, so a full sample can miss it for this reason alone.
 
-**Which format is right where they differ?** On speech units the proposed shape and fullA differ on 14 and 11 of 965. Read by hand against the text: pass 1, units right 6, full text right 7, unclear 1; pass 2, units right 5, full text right 5, unclear 1. So on this sample the two formats make about the same number of mistakes, in different places. Claude read these, knowing which answer was which, so it is not a blind check.
+**Which format is right where they differ?** On speech units the proposed shape and fullA differ on 12 and 16 of 965. Read against the text: pass 1, units right 6, full text right 5, unclear 1; pass 2, units right 5, full text right 5, unclear 1, and the 5 duplicate-roster lines. So on this sample the two formats make about the same number of mistakes, in different places. Claude read these, knowing which answer was which. The independent reviewer read the full-name version's 25 differing units separately and reached the same counts there (11 units right, 12 full text right, 2 unclear).
 
-On the five chapters that fit in one call (541 units), the structure engine leaves 1 unit different from fullA. The first prototype left 14.
+On the five chapters that fit in one call (541 units), after the structure engine nothing differs from fullA in pass 1, and only the 5 duplicate-roster lines in pass 2. The first prototype left 14.
 
 **What it is worth.** On seven chapters (75,000 characters) of one book, today's shape takes about 2,145 s: cast detection 235 s, stage 2 1,776 s, escalation 134 s (added up from the phases of a shadow run). With the proposed shape stage 2 takes about 372 s, so the same work is about 740 s, close to three times faster. A fallback adds its chunk's full-text time back.
 
-**Limits of this evidence.** One local model, two English books, 15 distinct prompts. The passes repeat the same prompts, so they are close to one sample: zero rejects in 15 only shows the true rate is below about 18%. The sorted roster was found on chapter 6, so its effect there is not independent evidence. The prototype sent a hand-written schema and the raw skill, not the server's grammar and system prompt. Nothing here was sent to Gemini or llama-swap.
+**Noticed, not part of this revision:** escalation took 134 s of that run and accepted none of its 34 windows. At 740 s it would be almost a fifth of the time. Why it accepts nothing on the local model is not known.
+
+**Limits of this evidence.** One local model, two English books, 15 distinct prompts. The passes repeat the same prompts, so they are close to one sample: zero rejects in 15 only shows the true rate is below about 18%. The sorted roster was found on chapter 6, so its effect there is not independent evidence. The last two passes used the server's name index, system prompt and schema (with the integer added), but not its runner. Nothing here was sent to Gemini or llama-swap.
 
 ### Decisions for the owner
 
@@ -75,14 +79,14 @@ On the five chapters that fit in one call (541 units), the structure engine leav
 - **R2. The echo accepts two harmless forms:** the unit's first word cut at its apostrophe (`it` for `it's`), and the unit's own leading parser tag (`[excited]`).
 - **R3. The units prompt lists the roster by how often this call's text names each character.** `narrator` stays first, and ties keep today's order. The full-text prompt does not change.
 - **R4. A reply with several speaker ids outside the roster is rejected.** Up to the echo limit (`max(1, floor(0.05 × N))`) they pass and are handled as they are in full text today, and the count is recorded. Rejecting on the first one would throw away a whole good reply for a single odd line, which the sample did contain.
-- **R5. The four go bars stay as they are, and a fifth is added: no lost speaker.** See "Bar 5".
+- **R5. The four go bars stay as they are, and a fifth is added: no lost speaker.** See "Bar 5". If bar 2 misses only because one person is in the roster twice, the row is still a miss, and the owner decides what follows.
 - **R6. A reply is still accepted whole or discarded whole.** No repair of a partial reply: no unit was missing in any numbered reply, so there is nothing yet to repair.
 
 ### Design
 
 **Reply shape.** `{"u":[[1,"CHAPTER","narrator"],[4,"Rocks","marcus",{"e":"excited"}]]}`. `n` is a JSON integer; a string `"4"` fails validation and takes the runner's existing retry.
 
-**Schema sent to the engine.** Each entry is one of two fixed tuples, with and without `extras`, so an extras object can only stand in the last place. The Gemini adapter cannot carry a tuple: it gets one new rule that turns array-form `items` into `{"anyOf": [...]}` and keeps the length limits, which is the loose form Gemini gets today. Validation stays strict for every engine.
+**Schema sent to the engine.** Today's loose form with an integer added: arrays of three or four items, each an integer, a string or an extras object. No adapter changes. Positions are checked by the strict validation schema, as today.
 
 **U1, replaced.** The set of `n` must be exactly 1..N, each once. Entries are then ordered by `n`. Otherwise the reply is rejected `unit-numbers`; the detail lists the missing, repeated and out-of-range numbers, at most five of each. As before, `evRun` and `echo` are null when U1 fails.
 
@@ -95,23 +99,24 @@ On the five chapters that fit in one call (541 units), the structure engine leav
 
 The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length-mismatch` is no longer written, but the aggregation script still counts it, so old records stay readable.
 
-**Roster order.** For each roster entry, count the whole-word, case-sensitive matches of its name and aliases (longest first) in the text the units tile. Sort by that count, highest first; stable; `narrator` first.
+**Roster order.** Build `buildNameIndex(roster, conventions)` (`server/src/analyzer/dialogue-structure/name-matcher.ts`) and count, for each character, the words of the call's own text whose stem it maps to that id. Sort by that count, highest first; stable; `narrator` first. Counting only full names put characters the text calls by one name at the bottom.
 
-**Bar 5, no lost speaker.** For each accepted `shadow` reply: take every non-narrator id that fullA and fullB **both** give to the same three or more units. If the units reply gives that id fewer than half of those units, record it in `lostSpeakers`. A person reads each case in the text. The row fails if in any of them the units reply is the wrong one. The reading is needed because full text can be the wrong side: in chapter 11 of the sample both full-text replies gave three lines of a car scene to the protagonist's mother, who is not in it.
+**Bar 5, no lost speaker.** For each accepted `shadow` reply: take every non-narrator id that fullA and fullB **both** give to the same three or more units. If the units reply gives that id fewer than half of those units, record it in `lostSpeakers`. A person reads each case in the text, with the two answers in random order and not labelled. The row fails if in any of them the units reply gives the lines to the wrong person; another roster entry for the same person is not a failure, and is noted. The reading is needed because full text can be the wrong side: in chapter 11 of the sample both full-text replies gave three lines of a car scene to the protagonist's mother, who is not in it.
 
 **Unchanged:** the gate, knob, default, fallback, handoff keys, splits, chunk budget, coverage guard, structure engine and stored sentences. `countStreamedSentences` counts opening brackets, so it needs a test but no code change.
 
 ### New limits
 
 - **Silent: a right number with a neighbour's speaker**, where the echo still matches. The number proves every line was answered, not that the answer belongs to it. Two lines swapped with each other is the likeliest form; SH-RUN and bar 5 are too coarse to see that.
-- **Silent: one character swapped for another** through a whole call. R3 removed the one case seen and nothing checks for it at run time; bar 5 measures it before the default changes. Two run-time checks were tried on the saved replies: one missed the swap, the other also flagged five good calls.
+- **Silent: one character swapped for another** through a whole call. R3 removed the one case seen on this sample, and nothing checks for it at run time; bar 5 measures it before the default changes. Two run-time checks were tried on the saved replies: one missed the swap, the other also flagged five good calls.
 - **Silent: R2 hides a little more.** If a line starts `It's` and its neighbour starts `It`, an echo of `it` now reads as `own`. This happened in 5 of the 136 echoes R2 accepted in the first three passes. EV-RUN still applies.
-- **The roster order is a bias, not a neutral list.** A minor character named often in a call moves up. Bar 5 covers this too.
+- **The roster order is a bias, not a neutral list.** A minor character named often in a call moves up. A name two entries share counts for neither, so both sink.
+- **Bar 5 is coarse.** It cannot see a part of one or two lines, a loss of up to half of a character's lines, narrator lines given to a character, or two lines swapped with each other. Bar 2 bounds those only as a share of the text.
 
 ### Re-measurement (replaces the order in "Rollout" step 2; every other rule there still applies)
 
-1. Local schema probe with the server's own grammar and prompt.
-2. **Reject screen:** a `compact` run over 100 units calls. At about 30 s a call this is about 50 minutes plus fallbacks. More than 5 rejects in the first 100 stops the row there.
+1. Schema probe with the server's own grammar and prompt, on Ollama and on the OpenAI-compatible endpoint.
+2. **Reject screen:** a `compact` run over 100 units calls. At about 30 s a call that is 50 minutes, and roughly as long again for cast detection and escalation, plus fallbacks. More than 5 rejects in the first 100 stops the row there. Tabulate the `aligned=` figure the server logs per chapter: below 80% the structure engine corrects nothing.
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
 5. **Read the speech units that differ** between units and fullA after the run: at least 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner with the flip.
@@ -758,12 +763,11 @@ The existing structure fixture switches the guard off for the whole file (`serve
 One task, one commit: the schema, the prompt and the rebuild are only correct together.
 
 - **Files:**
-  - `server/src/handoff/schemas.ts` (`stage2UnitsSchema`, `stage2UnitsGrammarSchema`); `server/src/analyzer/runner/schema-adapters.ts` (the Gemini adapter only); `skills/audiobook-sentence-attribution-units.md`; `server/src/routes/analysis.ts` (`STAGE2_UNITS_CLOSING`, `runShadowCall`, the `rehydrateUnitsStage2` call sites); `server/src/analyzer/stage2-units.ts`; `server/src/analyzer/stage2-units-aggregate.ts` (`U_RULE_REASONS`).
-  - Tests: `stage2-units.test.ts`, `stage2-units.compare.test.ts`, `stage2-units-aggregate.test.ts`, `sentence-progress.test.ts`, `fallback.test.ts` (types a reply as `[string, string]` at `:401`), `runner/stage2-units-skill.test.ts` (pins the old prompt sentences), `runner/schema-adapters.test.ts` (the Gemini adapter cases at `:57`), `runner/transport-analyzer.units.test.ts` (holds an old-shape reply), all under `server/src/analyzer/`; `server/src/handoff/schemas.test.ts` (the draft-07 shape case at `:546`); `server/src/routes/analysis.stage2-units*.test.ts`.
+  - `server/src/handoff/schemas.ts` (`stage2UnitsSchema`, `stage2UnitsGrammarSchema`); `skills/audiobook-sentence-attribution-units.md`; `server/src/routes/analysis.ts` (`STAGE2_UNITS_CLOSING`, `runShadowCall`, the `rehydrateUnitsStage2` call sites); `server/src/analyzer/stage2-units.ts`; `server/src/analyzer/stage2-units-aggregate.ts` (`U_RULE_REASONS`).
+  - Tests: `stage2-units.test.ts`, `stage2-units.compare.test.ts`, `stage2-units-aggregate.test.ts`, `sentence-progress.test.ts`, `fallback.test.ts` (types a reply as `[string, string]` at `:401`), `runner/stage2-units-skill.test.ts` (pins the old prompt sentences), `runner/schema-adapters.test.ts` (the Gemini adapter cases at `:57`, which must still pass), `runner/transport-analyzer.units.test.ts` (holds an old-shape reply), all under `server/src/analyzer/`; `server/src/handoff/schemas.test.ts` (the draft-07 shape case at `:546`); `server/src/routes/analysis.stage2-units*.test.ts`.
 - **Interfaces:**
   - `stage2UnitsSchema`: `u` is an array of `z.tuple([z.number().int(), z.string(), z.string(), stage2UnitsExtrasSchema.optional()])`.
-  - `stage2UnitsGrammarSchema`: `u` is an array of `z.union([z.tuple([z.number().int(), z.string(), z.string()]), z.tuple([z.number().int(), z.string(), z.string(), stage2UnitsExtrasSchema])])`. Its draft-07 form must carry `minItems` and `maxItems` of 3 and 4; add them if `z.toJSONSchema` does not. Its comment (it says why the grammar is not a tuple) is rewritten.
-  - `adaptSchemaForGemini` turns array-form `items` into `{ anyOf: [...] }`. The Ollama and OpenAI adapters pass it through.
+  - `stage2UnitsGrammarSchema`: `u` is an array of `z.array(z.union([z.number().int(), z.string(), stage2UnitsExtrasSchema])).min(3).max(4)`.
   - New in `stage2-units.ts`: `export function orderUnitEntries(unitCount: number, reply: Stage2UnitsOutput): { ok: true; entries: Stage2UnitsOutput['u'] } | { ok: false; detail: string }`. On `ok`, `entries[i][0] === i + 1`. It never mutates `reply`.
   - `rehydrateUnitsStage2(body, chapterId, units, reply, rosterIds: ReadonlySet<string>)` calls `orderUnitEntries` itself, so no caller has to order first. `rosterIds` includes `narrator`.
   - `compareUnitsWithFull` takes the ordered `entries` (or null) in place of `reply`. `runShadowCall` calls `orderUnitEntries` for it and for `classifyEchoes`, null on failure, so `shRun` is null when U1 failed (N9).
@@ -773,11 +777,11 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 - **Tests (each fails before the change):**
   - `orderUnitEntries`: 1..N in order is ok; the same entries shuffled return in order; one missing, one repeated, `0`, and `N + 1` each fail with a detail naming the number; an empty reply for N > 0 fails; seven missing numbers list five.
   - `rehydrateUnitsStage2` on Coalfall: a shuffled complete reply rebuilds the same sentences as the ordered one; dropping an entry and repeating another (length still N) is rejected `unit-numbers` with `evRun` null; one id outside the roster is accepted with `unknownSpeakers` 1, and one more than the limit, counting `split.who`, is rejected `unknown-speaker`; a reply whose speakers and echoes moved by one line under correct numbers is still rejected.
-  - Schemas: `[1,"a","b"]` and `[1,"a","b",{"e":"sad"}]` parse; `["1","a","b"]`, `[1.5,"a","b"]`, `["a","b"]` and `[1,"a","b","e"]` do not. The grammar's draft-07 form keeps both tuples through the Ollama and OpenAI adapters, and becomes `anyOf` with nothing dropped through the Gemini one.
+  - Schemas: `[1,"a","b"]` and `[1,"a","b",{"e":"sad"}]` parse; `["1","a","b"]`, `[1.5,"a","b"]`, `["a","b"]` and `[1,"a","b","e"]` do not. The Gemini adapter still drops nothing from the grammar schema, integer included.
   - The skill's JSON example parses under `stage2UnitsSchema` and its numbers are 1..5.
   - `countStreamedSentences('{"u":[[1,"Leave","oduvan"],[2,"said"')` is 2.
   - The seam: `compact` with a reply missing one number falls back once and logs `fallback reason=unit-numbers`; the same for `unknown-speaker`; `shadow` with a reply missing one number writes a record whose `verdict` is `unit-numbers` and whose `shRun` is null.
-  - Aggregation: records with each of the three reasons count in `rejectRate`, and a saved record without `unknownSpeakers` still parses.
+  - Aggregation: records with each of the three reasons count in `rejectRate`, and a saved record without `unknownSpeakers` still parses. `unknownSpeakers` is printed in total and for each call that has any.
   - The full-text prompt snapshots (invariant 2) pass untouched.
 - **Mutations:** skip the sort; accept a repeated number; compare lengths only; drop `length-mismatch` from `U_RULE_REASONS`; pass unordered entries to `compareUnitsWithFull`; read `who` from index 1; skip the roster check on `split.who`.
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units src/analyzer/sentence-progress.test.ts src/analyzer/fallback.test.ts src/analyzer/runner src/handoff/schemas.test.ts src/routes/analysis.stage2-units`, then `npm run typecheck`.
@@ -804,9 +808,9 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 *Benefit (user):* a minor character no longer takes over a main character's lines because of where they sit in the cast list.
 
 - **Files:** `server/src/analyzer/stage2-units.ts` and its test; `server/src/routes/analysis.ts` (`buildStage2ChapterInbox`, `buildStage2ChunkInbox`, units branch only); `server/src/routes/analysis.stage2-units-prompt.test.ts`.
-- **Interface:** `export function orderRosterByMentions<T extends { id: string; name: string; aliases?: string[] }>(roster: readonly T[], text: string): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk).
-- **Tests:** a character named three times comes before one named once; an alias counts; a name inside a longer word does not (`Ann` in `Anniversary`), including beside Cyrillic letters; ties and unnamed characters keep their order; `narrator` is first even when never named; a name with regex characters does not throw. The units prompt for a chunk is ordered by that chunk's text. The full-text prompt keeps the original order (snapshots untouched).
-- **Mutations:** sort the full-text prompt too; count over the whole chapter for a chunk; drop the word boundary.
+- **Interface:** `export function orderRosterByMentions<T extends RosterEntry>(roster: readonly T[], text: string, conventions: LanguageConventions): T[]`. Pure; returns a new array. `text` is the call's own body (the section, for a chunk). It counts through `buildNameIndex` and the same word split and `nameStemmer` that `findRosterName` uses for spaced scripts; units run on English only, so the CJK branch is not needed.
+- **Tests:** a character named three times comes before one named once; a one-word mention of a two-word name counts; an alias counts; a name inside a longer word does not (`Ann` in `Anniversary`); a name two entries share counts for neither; ties and unnamed characters keep their order; `narrator` is first even when never named. The units prompt for a chunk is ordered by that chunk's text. The full-text prompt keeps the original order (snapshots untouched).
+- **Mutations:** sort the full-text prompt too; count over the whole chapter for a chunk; count full names only.
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts src/routes/analysis.stage2-units-prompt.test.ts`.
 
 ### Task 17. Bar 5: record a lost speaker
@@ -815,10 +819,10 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 
 - **Files:** `server/src/analyzer/stage2-units.ts` (`compareUnitsWithFull`, `shadowRecordSchema`); `server/src/analyzer/stage2-units-aggregate.ts`; their tests; `runShadowCall`.
 - **Interface:** `compareUnitsWithFull` also returns `lostSpeakers: Array<{ id: string; units: number[]; given: Record<string, number> }> | null`, null unless the reply was accepted and both full calls returned. The schema field is optional, so old records parse. Ids are compared through `normaliseSpeakerId`.
-- **Aggregation:** prints every case with its call, id, unit numbers and who got the lines. Any case makes the verdict "needs reading", never "go"; the run sheet records what the reader decided.
-- **Tests:** an id both full replies give to three units and the units reply gives to none is recorded with its unit numbers; two units is not; three units where fullA and fullB disagree is not; exactly half kept is not; `narrator` never is; a rejected reply gives null; one case turns a "go" into "needs reading".
+- **Aggregation:** prints every case with its call, unit numbers and the two answers in random order, not labelled; which was which goes to a separate key file beside the report. Any case makes the verdict "needs reading", never "go"; the run sheet records what the reader decided.
+- **Tests:** an id both full replies give to three units and the units reply gives to none is recorded with its unit numbers; two units is not; three units where fullA and fullB disagree is not; exactly half kept is not; `narrator` never is; a rejected reply gives null; one case turns a "go" into "needs reading"; the seam in `shadow` writes `lostSpeakers` into the record.
 - **Mutations:** use fullA alone; drop the three-unit floor; let "go" through with a case present.
-- **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units`.
+- **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units src/routes/analysis.stage2-units`.
 
 ### Task 18. Record the failed run and re-open the rows for the new shape
 
