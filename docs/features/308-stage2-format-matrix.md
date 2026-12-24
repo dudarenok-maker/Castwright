@@ -158,7 +158,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 
 ## Running it
 
-- **A measuring ticket is "take the next 150 minutes of work"**, not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on. A ticket that did no work never files another: it reports why, with the quota reset time if that is the reason, and blocks.
+- **A measuring ticket is "take the next 60 minutes of work"** (the lane kills a run after 90), not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on. A ticket that did no work never files another: it reports why, with the quota reset time if that is the reason, and blocks.
 - **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours, plus fallbacks, plus 5 to 7 hours for the rosters. The pilot replaces this figure.
 - **Gemini** allows 500 requests a day on the default model. The run needs about 1,200 to 1,400, so three quota days. A daily limit ends the ticket cleanly.
 - **Graphics card.** Local runs start their own Ollama on `127.0.0.1:11435`, pinned to the 5070 Ti, and stop it by process id. If the card is in use, wait up to 30 minutes, then report. If `nvidia-smi` says the GPU is lost, block the ticket at once: only a reboot brings it back. It dropped out twice on 2026-12-24.
