@@ -201,4 +201,51 @@ describe('stage-2 units prompt echo wording by language (#6180)', () => {
       expect(flat).not.toContain("echoes that line's first word");
     }
   });
+
+  it.each(builders)('$name: words split.start in characters for zh and ja only', ({ build }) => {
+    for (const language of ['zh', 'zh-CN', 'ja', 'ja-JP']) {
+      const flat = build(language).replace(/\s+/g, ' ');
+      expect(flat).toContain('`split.start` is the first six characters of the second part');
+    }
+    for (const language of [undefined, 'en', 'de', 'ru', 'es', 'fr']) {
+      expect(build(language)).not.toContain('split.start');
+    }
+  });
+});
+
+describe('stage-2 roster order in a zh or ja units prompt (#6180)', () => {
+  const cast = {
+    characters: [
+      { id: 'bei', name: '贝林', role: 'Mason' },
+      { id: 'bu', name: '布兰', role: 'Mason' },
+    ],
+  } as unknown as Stage1Output;
+  const body = '然后布兰说，布兰走了。';
+  const rosterOf = (prompt: string) => [...prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1]);
+
+  it.each(['zh', 'ja'])('finds names inside unspaced %s text', (language) => {
+    const whole = buildStage2ChapterInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      { ...chapter, body },
+      null,
+      '1: x',
+      language,
+    );
+    const section = buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      chapter,
+      body,
+      null,
+      null,
+      null,
+      '1: x',
+      language,
+    );
+    expect(rosterOf(whole)).toEqual(['bu', 'bei']);
+    expect(rosterOf(section)).toEqual(['bu', 'bei']);
+  });
 });

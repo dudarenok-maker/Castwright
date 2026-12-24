@@ -39,7 +39,8 @@ const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 const UNSPACED_SENTENCE_END_RE =
   /(?:[。！？…]+(?:[\p{Pe}\p{Pf}]|(?<=^[^"]*"(?:[^"]*"[^"]*")*[^"]*)")*)+/gu;
 
-const isUnspaced = (language: string | undefined): boolean =>
+/** Whether `language` (a convention table's) is written without spaces. */
+export const isUnspaced = (language: string | undefined): boolean =>
   language === 'zh' || language === 'ja';
 
 /** Sentence ranges of `text`: offsets into it, whitespace-trimmed. zh/ja split
@@ -184,16 +185,25 @@ const NAME_ARTICLES = new Set(['the', 'a', 'an', 'of']);
 /* A word as a name is counted: apostrophes inside it kept (`O'Brien`). */
 const MENTION_RE = /\p{L}+(?:'\p{L}+)*/gu;
 
-/** The roster for a units prompt: characters `text` names most come first (name
-    or alias words, as the name index reads them), `narrator` before all; ties
-    keep their order. A minor character listed above the lead could otherwise
-    take all of the lead's lines. */
-export function orderRosterByMentions<T extends RosterEntry>(
-  roster: readonly T[],
+/* In zh/ja text, a name is found inside a run of characters. */
+const CJK_NAME_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+/* The marks that join the parts of a transliterated name. */
+const NAME_DOT_RE = /[·・‧•]/u;
+/* A Latin word there ends where the other script starts (`Ann说`). */
+const LATIN_MENTION_RE = /\p{Script=Latin}+(?:'\p{Script=Latin}+)*/gu;
+
+/** How often `text` names each character, by name or alias words as the name
+    index reads them; a character never named has no entry. zh/ja names are
+    found inside unspaced text, the longest first. */
+export function countRosterMentions(
+  roster: readonly RosterEntry[],
   text: string,
   conventions: LanguageConventions,
-): T[] {
+): Map<string, number> {
   const straight = (s: string): string => s.replaceAll('’', "'");
+  const unspaced = isUnspaced(conventions.language);
+  const withParts = (name: string): string[] =>
+    unspaced && NAME_DOT_RE.test(name) ? [name, ...name.split(NAME_DOT_RE)] : [name];
   /* Short names are indexed too; `idOf` decides when one counts. */
   const { stems } = buildNameIndex(
     /* The name goes in as an alias: the index then skips the lowercase words of
@@ -201,7 +211,7 @@ export function orderRosterByMentions<T extends RosterEntry>(
     roster.map((c) => ({
       id: c.id,
       name: '',
-      aliases: [c.name, ...(c.aliases ?? [])].map(straight),
+      aliases: [c.name, ...(c.aliases ?? [])].flatMap(withParts).map(straight),
     })),
     { ...conventions, minStemLength: 1 },
   );
@@ -215,12 +225,38 @@ export function orderRosterByMentions<T extends RosterEntry>(
     return stems.get(stem);
   };
   const mentions = new Map<string, number>();
-  for (const [word] of straight(text).matchAll(MENTION_RE)) {
-    /* `d'Artagnan` may be listed as `Artagnan`: else try the parts. */
-    for (const id of idOf(word) ? [idOf(word)] : word.split("'").map(idOf)) {
-      if (id) mentions.set(id, (mentions.get(id) ?? 0) + 1);
+  const count = (id: string | undefined): void => {
+    if (id) mentions.set(id, (mentions.get(id) ?? 0) + 1);
+  };
+  const body = straight(text);
+  if (unspaced) {
+    /* Longest first, so a name inside a longer one is not counted again. One
+       character is too little to tell a name from a word (`findRosterName`). */
+    const names = [...stems.keys()]
+      .filter((stem) => stem.length >= 2 && CJK_NAME_RE.test(stem))
+      .sort((a, b) => b.length - a.length)
+      .map((stem) => stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (names.length) {
+      for (const [name] of body.matchAll(new RegExp(names.join('|'), 'gu'))) count(stems.get(name));
     }
   }
+  for (const [word] of body.matchAll(unspaced ? LATIN_MENTION_RE : MENTION_RE)) {
+    /* `d'Artagnan` may be listed as `Artagnan`: else try the parts. */
+    for (const id of idOf(word) ? [idOf(word)] : word.split("'").map(idOf)) count(id);
+  }
+  return mentions;
+}
+
+/** The roster for a units prompt: characters `text` names most come first
+    (`countRosterMentions`), `narrator` before all; ties keep their order. A
+    minor character listed above the lead could otherwise take all of the
+    lead's lines. */
+export function orderRosterByMentions<T extends RosterEntry>(
+  roster: readonly T[],
+  text: string,
+  conventions: LanguageConventions,
+): T[] {
+  const mentions = countRosterMentions(roster, text, conventions);
   const rank = (c: T) => (c.id === 'narrator' ? Infinity : (mentions.get(c.id) ?? 0));
   return [...roster].sort((a, b) => rank(b) - rank(a));
 }
@@ -489,7 +525,7 @@ const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i'
 function opensText(body: string, at: number): boolean {
   /* German closes with `“`: while a `„` waits for it, it opens nothing. */
   if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
-  if ('“‘([{'.includes(body[at])) return true;
+  if ('“‘([{「『（《【〈〔'.includes(body[at])) return true;
   if (!`"'-–—`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
 }
@@ -507,17 +543,20 @@ function splitCut(body: string, wordAt: number, floor: number): number {
 }
 
 const wordKey = (word: string): string => word.replaceAll('’', "'");
+/* A zh/ja "word" is a whole clause, so a split there is placed on characters. */
+const CHARACTER_RE = /[\p{L}\p{N}]/gu;
 
-/** U3: the raw offset at which `start` splits `unit`, found on word tokens
-    inside that unit only, or the reason it cannot. */
+/** U3: the raw offset at which `start` splits `unit`, found on word tokens (zh/ja:
+    letters and digits) inside that unit only, or the reason it cannot. */
 function locateSplit(
   body: string,
   unit: Stage2Unit,
   start: string,
 ): number | 'split-not-found' | 'split-ambiguous' {
   const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
-  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
-  const wanted = (cutTags(start).match(WORD_TOKEN_RE) ?? []).map(wordKey);
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
+  const tokens = [...text.matchAll(pattern)];
+  const wanted = (cutTags(start).match(pattern) ?? []).map(wordKey);
   if (!wanted.length) return 'split-not-found';
   const found = tokens.flatMap((_, i) =>
     wanted.every((word, k) => wordKey(tokens[i + k]?.[0] ?? '') === word) ? [i] : [],

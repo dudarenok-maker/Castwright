@@ -258,6 +258,7 @@ import {
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import {
   buildStage2Units,
+  isUnspaced,
   orderRosterByMentions,
   renderUnitLines,
   rehydrateUnitsStage2,
@@ -3444,25 +3445,38 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
 function stage2UnitsClosing(language: string | undefined): string {
-  const lang = language ? conventionsFor(language)?.language : undefined;
-  /* A Chinese or Japanese "first word" would be a whole clause (#6180). */
-  const echo = lang === 'zh' || lang === 'ja' ? 'first two characters' : 'first word';
+  /* A Chinese or Japanese "word" would be a whole clause, for the echo and for
+     the skill's "first three words" of a split (#6180). */
+  const unspaced = isUnspaced(language ? conventionsFor(language)?.language : undefined);
+  const echo = unspaced ? 'first two characters' : 'first word';
+  const split = unspaced
+    ? `
+These lines have no spaces between words, so do not count words for a split:
+\`split.start\` is the first six characters of the second part, copied exactly from
+the line (all of the part if it is shorter; more if those six occur twice in the
+line).`
+    : '';
   return `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
 numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's ${echo}. Return ONLY a
-JSON object matching the schema. No prose, no code fences.`;
+JSON object matching the schema. No prose, no code fences.${split}`;
 }
 
 /* The roster a prompt lists. The units variant puts the characters this call's
-   own text names most first; units run on English only. The full-text variant
-   keeps cast order. */
+   own text names most first: read as zh/ja for those books, else as English.
+   The full-text variant keeps cast order. */
 function stage2PromptRoster(
   characters: Stage1Output['characters'],
   text: string,
   unitLines: string | undefined,
+  language: string | undefined,
 ): Stage1Output['characters'] {
-  return unitLines === undefined
-    ? characters
-    : orderRosterByMentions(characters, text, conventionsFor('en')!);
+  if (unitLines === undefined) return characters;
+  const own = language ? conventionsFor(language) : undefined;
+  return orderRosterByMentions(
+    characters,
+    text,
+    own && isUnspaced(own.language) ? own : conventionsFor('en')!,
+  );
 }
 
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
@@ -3521,7 +3535,7 @@ fast — refer back to them only if you genuinely can't disambiguate.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, chapter.body, unitLines).map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, chapter.body, unitLines, language).map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3619,7 +3633,7 @@ id). Name, aliases and role are included for disambiguation.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, subBody, unitLines).map(stage2RosterEntry),
+  stage2PromptRoster(stage1.characters, subBody, unitLines, language).map(stage2RosterEntry),
   null,
   2,
 )}

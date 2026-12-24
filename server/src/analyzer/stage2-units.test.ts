@@ -16,6 +16,7 @@ import { words } from './stage2-coverage.js';
 import {
   buildStage2Units,
   classifyEchoes,
+  countRosterMentions,
   echoStrayLimit,
   EV_RUN_LENGTH,
   findShiftRuns,
@@ -1241,5 +1242,132 @@ describe('orderRosterByMentions', () => {
     const before = [...cast];
     expect(order(cast, 'Marcus spoke.')).toEqual(['narrator', 'marcus', 'bliss']);
     expect(cast).toEqual(before);
+  });
+});
+
+/* One roster per language; the pairs are a name and the other ways the file
+   writes it. Expected counts are counted from the fixture text, not computed. */
+const castOf = (rows: Array<[string, string, ...string[]]>) =>
+  rows.map(([id, name, ...aliases]) => ({ id, name, aliases }));
+
+describe.each([
+  [
+    'zh',
+    '../__fixtures__/the-coalfall-commission.zh.md',
+    castOf([
+      ['coalfall', '煤落'],
+      ['maerin', '玛俐恩'],
+      ['oduvan', '奥杜万', '奥杜万师傅'],
+      ['pell', '佩尔·霍利斯', '佩尔'],
+      ['wren', '蕊恩', '小雀'],
+    ]),
+    { coalfall: 6, maerin: 11, oduvan: 12, pell: 7, wren: 21 },
+  ],
+  [
+    'ja',
+    '../__fixtures__/the-coalfall-commission.ja.md',
+    castOf([
+      ['coalfall', 'コールフォール'],
+      ['maerin', 'マエリン'],
+      ['oduvan', 'オドゥヴァン', 'オドゥヴァン親方'],
+      ['pell', 'ペル・ホリス', 'ペル'],
+      ['wren', 'レン', 'スズメ'],
+    ]),
+    { coalfall: 6, maerin: 11, oduvan: 12, pell: 7, wren: 22 },
+  ],
+])('countRosterMentions on the %s Coalfall file', (lang, path, cast, expected) => {
+  const text = parseText(read(path), {
+    format: 'markdown',
+    extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
+  })
+    .chapters.map((c) => c.body)
+    .join('\n\n');
+
+  it('counts every mention inside unspaced text', () => {
+    expect(Object.fromEntries(countRosterMentions(cast, text, conventionsFor(lang)!))).toEqual(
+      expected,
+    );
+  });
+});
+
+describe('countRosterMentions in unspaced text', () => {
+  const count = (cast: ReturnType<typeof castOf>, text: string) =>
+    Object.fromEntries(countRosterMentions(cast, text, conventionsFor('zh')!));
+
+  it('does not also count a longer name as the shorter name inside it', () => {
+    const cast = castOf([
+      ['ming', '小明'],
+      ['wang', '王小明'],
+    ]);
+    expect(count(cast, '王小明来了。王小明走了。小明看着。')).toEqual({ wang: 2, ming: 1 });
+  });
+
+  it('counts one part of a name joined by a middle dot', () => {
+    expect(count(castOf([['pell', '佩尔·霍利斯']]), '霍利斯说。佩尔走了。佩尔·霍利斯笑了。')).toEqual({
+      pell: 3,
+    });
+  });
+
+  it('counts a Latin name written against Chinese characters, as a whole word only', () => {
+    const cast = castOf([['ann', 'Ann']]);
+    expect(count(cast, '然后Ann说。Anniversary那天。')).toEqual({ ann: 1 });
+  });
+
+  it('does not count a one-character name', () => {
+    expect(count(castOf([['wang', '王']]), '国王说。王走了。')).toEqual({});
+  });
+
+  it('orders the roster by those counts', () => {
+    const cast = castOf([
+      ['bei', '贝林'],
+      ['bu', '布兰'],
+    ]);
+    const ordered = orderRosterByMentions(cast, '然后布兰说，布兰走了。', conventionsFor('zh')!);
+    expect(ordered.map((c) => c.id)).toEqual(['bu', 'bei']);
+  });
+});
+
+describe('rehydrateUnitsStage2 splits in unspaced text', () => {
+  const split = (line: string, start: string) => {
+    const units: Stage2Unit[] = [
+      { id: 1, start: 0, end: line.length, paragraph: 0, kind: 'speech', unspaced: true },
+    ];
+    const w = normaliseEcho(line, true)!;
+    const result = rehydrateUnitsStage2(
+      line,
+      1,
+      units,
+      { u: [[1, w, 'narrator', { split: { start, who: 'narrator' } }]] },
+      new Set(['narrator']),
+    );
+    return result.ok ? result.sentences.map((s) => s.text) : result.reason;
+  };
+
+  it.each([
+    ['zh', '他走了，她却留下了。', '她却留下', ['他走了，', '她却留下了。']],
+    ['zh', '他走了她却留下了。', '她却留下', ['他走了', '她却留下了。']],
+    ['ja', '彼は去ったが彼女は残った。', '彼女は残', ['彼は去ったが', '彼女は残った。']],
+  ])('places a %s split that starts mid-clause: %s', (_lang, line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it('ignores punctuation and tags in the copied characters', () => {
+    expect(split('他走了她说，好吧。', '她说好')).toEqual(['他走了', '她说，好吧。']);
+    expect(split('他走了[excited]她说好吧。', '她说好')).toEqual(['他走了', '她说好吧。']);
+  });
+
+  it.each(['「', '『', '（', '《'])('moves an opening %s with the second part', (mark) => {
+    expect(split(`他说道${mark}把火浇了`, '把火浇')).toEqual(['他说道', `${mark}把火浇了`]);
+  });
+
+  it('rejects characters that occur twice, overlapping or not', () => {
+    expect(split('他说好的好的。', '好的')).toBe('split-ambiguous');
+    expect(split('他笑哈哈哈。', '哈哈')).toBe('split-ambiguous');
+  });
+
+  it('rejects characters that are absent, empty, or at the start of the line', () => {
+    expect(split('他走了她留下。', '你好')).toBe('split-not-found');
+    expect(split('他走了她留下。', '。')).toBe('split-not-found');
+    expect(split('他走了她留下。', '他走')).toBe('split-not-found');
   });
 });
