@@ -123,7 +123,7 @@ No assertion changes, no mutation. Check: `npm run test:server` and `npm run tes
 
 ### Task 5 - One selection per job
 
-Signatures, exactly (the selection is last and required, so existing readers of the second argument keep working):
+Signatures, exactly (the selection is required everywhere; `opts` stays the second argument of `generateVoiceStylePersona`, because tests read it there):
 
 ```ts
 generateVoiceStylePersona(character, opts, selection: PersonaSelection)
