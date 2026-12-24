@@ -146,7 +146,7 @@ const entrypointCommands = () =>
 test('a folder under /data that cannot be changed warns and does not stop the start', () => {
   const changes = entrypointCommands().filter((l) => /(^|\s)(chown|mkdir -p \/data)/.test(l));
   assert.ok(changes.length >= 4, `expected the chown and mkdir commands, found: ${changes}`);
-  for (const line of changes) assert.match(line, /\|\|\s*(echo "WARNING: |true$)/, line);
+  for (const line of changes) assert.match(line, /\|\|\s*(echo \u0022WARNING: |true$)/, line);
   const own = changes.find((l) => l.startsWith('chown -h'));
   assert.match(own, /WARNING: cannot give \$1 /, 'the warning does not name the folder');
 });
