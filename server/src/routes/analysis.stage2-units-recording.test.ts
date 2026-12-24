@@ -111,7 +111,13 @@ describe('attributeChapterStage2 — a shadow record', () => {
       sentences: call
         .inputBody!.split(/\n+/)
         .filter((line) => /[\p{L}\p{N}]/u.test(line))
-        .map((text, i) => ({ id: i + 1, chapterId: 1, characterId: 'wren', confidence: 0.9, text })),
+        .map((text, i) => ({
+          id: i + 1,
+          chapterId: 1,
+          characterId: 'wren',
+          confidence: 0.9,
+          text,
+        })),
     }));
     const units = vi.fn<UnitsFn>(async (_m, _c, _p, call) => narratorReply(call.inputBody!));
     await attributeChapterStage2({
