@@ -784,7 +784,7 @@ describe('VenvBootstrap update', () => {
     await sup.start();
     const { b } = makeUpdate(root, sup, {
       exitCode: 1,
-      onBootstrap: () => rmSync(join(dir, 'Lib'), { recursive: true, force: true }),
+      onBootstrap: () => rmSync(join(dir, 'Lib'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
     });
     const job = await b.waitFor(b.start({ mode: 'update', hold: true }).id);
     expect(job.status).toBe('error');

@@ -991,7 +991,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
     made.changeRequirements();
     const { sup, order, run, bootstrap } = makeBoot(made.root, {
       exitCode: 1,
-      onBootstrap: () => rmSync(join(made.dir, 'Lib'), { recursive: true, force: true }),
+      onBootstrap: () => rmSync(join(made.dir, 'Lib'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
     });
     await quietly(run);
     expect(order).toEqual(['update (parked)']);

@@ -300,7 +300,7 @@ test('the image bakes no voice engine runtime', () => {
 test('the image keeps the runtime, ffmpeg and the version list where the app expects them', () => {
   const env = imageEnv();
   assert.equal(env.get('SIDECAR_VENV_DIR'), '/data/venv');
-  assert.match(env.get('PATH') ?? '', /^"?\/data\/bin:/, '/data/bin is not first on PATH');
+  assert.match(env.get('PATH') ?? '', /^\u0022?\/data\/bin:/, '/data/bin is not first on PATH');
   assert.equal(env.get('PIP_NO_CACHE_DIR'), '1');
   assert.equal(env.get('PIP_CONSTRAINT'), '/app/docker/constraints.txt');
 });
@@ -347,7 +347,7 @@ test('the smoke test kills the container during the runtime install and checks i
 test('the smoke test passes ACCELERATOR only when it is set', () => {
   const code = codeLines('docker/smoke.sh').join('\n');
   assert.match(code, /\$\{ACCELERATOR:\+-e "ACCELERATOR=\$ACCELERATOR"\}/);
-  assert.equal(code.match(/-e "?ACCELERATOR/g).length, 1, 'ACCELERATOR is passed somewhere else too');
+  assert.equal(code.match(/-e \u0022?ACCELERATOR/g).length, 1, 'ACCELERATOR is passed somewhere else too');
 });
 
 test('a manual run of verify.yml smoke-tests the NVIDIA runtime, a pull request does not', () => {

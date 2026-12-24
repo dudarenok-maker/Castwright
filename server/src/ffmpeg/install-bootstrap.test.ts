@@ -39,7 +39,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'ffmpeg-install-'));
 });
 afterEach(() => {
-  rmSync(home, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   _resetFfmpegCodecCache();
 });
 
