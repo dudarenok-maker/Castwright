@@ -629,11 +629,44 @@ export function rehydrateUnitsStage2(
 
 type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
 
+/** One character both full replies hear and the units reply mostly does not:
+    the numbers of the units both give to `id`, and who the units reply gives
+    those units to (unit counts per speaker). */
+export type LostSpeaker = { id: string; units: number[]; given: Record<string, number> };
+
+/* Bar 5 sees a character only from this many units, and calls it lost below this
+   share of them. */
+const LOST_MIN_UNITS = 3;
+const LOST_KEPT_SHARE = 0.5;
+
+/** Bar 5 (plan 298, "no lost speaker") over one speaker per unit for each side. */
+function findLostSpeakers(
+  units: Stage2Unit[],
+  fullA: Array<string | undefined>,
+  fullB: Array<string | undefined>,
+  reply: Array<string | undefined>,
+): LostSpeaker[] {
+  const norm = (id: string | undefined) => (id === undefined ? '' : normaliseSpeakerId(id));
+  const heard = new Map<string, number[]>();
+  units.forEach((_, i) => {
+    const id = norm(fullA[i]);
+    if (!id || id === 'narrator' || id !== norm(fullB[i])) return;
+    heard.set(id, [...(heard.get(id) ?? []), i]);
+  });
+  return [...heard].flatMap(([id, at]) => {
+    if (at.length < LOST_MIN_UNITS) return [];
+    const given = new Map<string, number>();
+    for (const i of at) given.set(norm(reply[i]), (given.get(norm(reply[i])) ?? 0) + 1);
+    if ((given.get(id) ?? 0) >= at.length * LOST_KEPT_SHARE) return [];
+    return [{ id, units: at.map((i) => units[i].id), given: Object.fromEntries(given) }];
+  });
+}
+
 /** Shadow mode's measurements (plan task 11), all pure. `unitsVsFullA` and
     `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
     `shRun` whenever `entries` (the reply in unit order, `orderUnitEntries`) is
     non-null and fullA returned; `fullBVsFullA` and `controlShRun` whenever both
-    full calls returned. */
+    full calls returned; `lostSpeakers` for an accepted reply with both. */
 export function compareUnitsWithFull(
   body: string,
   units: Stage2Unit[],
@@ -651,6 +684,7 @@ export function compareUnitsWithFull(
   splits: number | null;
   serverStampedEmotions: number | null;
   mixedUnits: number | null;
+  lostSpeakers: LostSpeaker[] | null;
 } {
   const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
   const shRun =
@@ -683,6 +717,17 @@ export function compareUnitsWithFull(
     splits: rebuilt?.splits ?? null,
     serverStampedEmotions: rebuilt?.serverStampedEmotions ?? null,
     mixedUnits: mappedA?.mixedUnits ?? null,
+    /* The units side is read off the rebuilt sentences, as the full sides are, so
+       a split unit goes to whoever speaks most of it. */
+    lostSpeakers:
+      rebuilt && mappedA && mappedB
+        ? findLostSpeakers(
+            units,
+            mappedA.speakers,
+            mappedB.speakers,
+            mapFullSpeakersOntoUnits(body, units, rebuilt.sentences).speakers,
+          )
+        : null,
   };
 }
 
@@ -759,6 +804,18 @@ export const shadowRecordSchema = z.object({
   splits: z.number().int().nonnegative().nullable(),
   serverStampedEmotions: z.number().int().nonnegative().nullable(),
   mixedUnits: z.number().int().nonnegative().nullable(),
+  /* Bar 5. Null unless the reply was accepted and both full calls returned; absent
+     in records written before it. */
+  lostSpeakers: z
+    .array(
+      z.object({
+        id: z.string(),
+        units: z.array(z.number().int().positive()),
+        given: z.record(z.string(), z.number().int().positive()),
+      }),
+    )
+    .nullable()
+    .optional(),
   calls: z.object({
     units: callTimingSchema,
     fullA: callTimingSchema,

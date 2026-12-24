@@ -1,13 +1,13 @@
 /* #2366 (plan 298, task 12, first share). The shadow-record reader and the go-bar
-   aggregation. Every figure and the four bars of "Rollout" step 2 come from this
-   committed code, so the on-box result is reproducible rather than a throwaway
+   aggregation. Every figure, the four bars of "Rollout" step 2 and bar 5's cases
+   (plan "Bar 5, no lost speaker") come from this committed code, so the on-box result is reproducible rather than a throwaway
    calculation. `aggregateShadowRecords` is pure; `readShadowRecords` only lists a
    directory and reads its `*.shadow.json` files. It does not reuse
    `readHandoffCalls`, whose `REPLY_NAME` does not see these files. */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { shadowRecordSchema, type ShadowRecord } from './stage2-units.js';
+import { shadowRecordSchema, type LostSpeaker, type ShadowRecord } from './stage2-units.js';
 
 const SHADOW_FILE_RE = /\.shadow\.json$/;
 
@@ -44,7 +44,8 @@ const REJECTING_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 export type ShadowAggregate = {
-  verdict: 'pass' | 'fail' | 'insufficient';
+  /* `needs-reading`: every other bar passed and `lostSpeakers` holds a case. */
+  verdict: 'pass' | 'needs-reading' | 'fail' | 'insufficient';
   callsAttempted: number;
   rejectRate: number;
   rejectsByReason: Record<string, number>;
@@ -66,6 +67,8 @@ export type ShadowAggregate = {
   reasoningTokensSeen: string[];
   mixedUnits: number;
   splits: number;
+  /** Bar 5's cases, for a person to read. */
+  lostSpeakers: Array<{ key: string } & LostSpeaker>;
 };
 
 /** Every `*.shadow.json` in `dir` (or in each of several run directories, pooled),
@@ -155,7 +158,7 @@ function unlocatedShare(compared: number, unlocated: number): number {
   return total === 0 ? 0 : unlocated / total;
 }
 
-/** The figures and the four go bars over one set of shadow records. `keys[i]`
+/** The figures, the four go bars and bar 5's cases over one set of shadow records. `keys[i]`
     names `records[i]` in the lists (default `#<index>`; pass `readShadowRecords`'s `files`). */
 export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[]): ShadowAggregate {
   const keyOf = (i: number): string => keys?.[i] ?? `#${i}`;
@@ -174,6 +177,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
   let splits = 0;
   let controlShRuns = 0;
   let controlShRunsShifted = 0;
+  const lostSpeakers: ShadowAggregate['lostSpeakers'] = [];
 
   const pool = {
     compared: 0,
@@ -201,6 +205,7 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     }
 
     if (rec.unknownSpeakers) unknownSpeakerCalls.push({ key, count: rec.unknownSpeakers });
+    for (const lost of rec.lostSpeakers ?? []) lostSpeakers.push({ key, ...lost });
 
     /* Bar 3: every `shift` run of an accepted reply, not only the longest. `speech-only`
        runs are counted and reported, never gated. */
@@ -291,7 +296,13 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     tokenRatio <= MAX_TOKEN_RATIO;
 
   return {
-    verdict: insufficient ? 'insufficient' : bars ? 'pass' : 'fail',
+    verdict: insufficient
+      ? 'insufficient'
+      : !bars
+        ? 'fail'
+        : lostSpeakers.length > 0
+          ? 'needs-reading'
+          : 'pass',
     callsAttempted,
     rejectRate,
     rejectsByReason,
@@ -315,7 +326,46 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     reasoningTokensSeen,
     mixedUnits,
     splits,
+    lostSpeakers,
   };
+}
+
+type Side = 'units' | 'full';
+
+/** Bar 5's cases as printed, and the key that says which answer was which. */
+export type BlindedCases = {
+  lines: string[];
+  key: Array<{
+    case: number;
+    call: string;
+    id: string;
+    units: number[];
+    answer1: Side;
+    answer2: Side;
+  }>;
+};
+
+/** Each case with its two answers in random order and no label. `random` is
+    `Math.random` except in tests. */
+export function blindLostSpeakers(
+  cases: ShadowAggregate['lostSpeakers'],
+  random: () => number = Math.random,
+): BlindedCases {
+  const speakers = (given: Record<string, number>) =>
+    Object.entries(given)
+      .map(([id, n]) => `${id} x${n}`)
+      .join(', ');
+  const out: BlindedCases = { lines: [], key: [] };
+  cases.forEach((c, i) => {
+    const answer = { units: speakers(c.given), full: speakers({ [c.id]: c.units.length }) };
+    const [answer1, answer2]: Side[] = random() < 0.5 ? ['units', 'full'] : ['full', 'units'];
+    out.lines.push(
+      `lost speaker case ${i + 1}: ${c.key} units ${c.units.join(', ')}: ` +
+        `answer 1 = ${answer[answer1]}; answer 2 = ${answer[answer2]}`,
+    );
+    out.key.push({ case: i + 1, call: c.key, id: c.id, units: c.units, answer1, answer2 });
+  });
+  return out;
 }
 
 /* Inbox file of one stage-2 call: `<manuscriptId>-stage{2|c2|f2}-ch<N>[-c<seq>].md`
@@ -367,11 +417,14 @@ export function checkRunCalls(
   return { pass, perChapter };
 }
 
-/** The aggregate as the CLI prints it: the figures, one per line. */
+/** The aggregate as the CLI prints it: the figures, one per line. `keyPath` is
+    where `lost.key` was written; only the path is printed. */
 export function formatAggregateReport(
   a: ShadowAggregate,
   invalid: string[] = [],
   duplicates: string[] = [],
+  lost: BlindedCases = blindLostSpeakers(a.lostSpeakers),
+  keyPath?: string,
 ): string {
   const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
   const lines = [
@@ -388,6 +441,7 @@ export function formatAggregateReport(
     `bar 4 token ratio: ${a.tokenRatio === null ? 'null' : pct(a.tokenRatio)} (max ${pct(MAX_TOKEN_RATIO)})`,
     `mixed units: ${a.mixedUnits}, splits: ${a.splits}`,
     `unknown speakers: ${a.unknownSpeakers}`,
+    `bar 5 lost speakers: ${a.lostSpeakers.length}`,
   ];
   const lists: Array<[string, string[]]> = [
     ['unknown speakers by call', a.unknownSpeakerCalls.map((c) => `${c.key} (${c.count})`)],
@@ -403,6 +457,8 @@ export function formatAggregateReport(
   }
   for (const [label, list] of lists) if (list.length > 0) lines.push(`${label}: ${list.join(', ')}`);
   for (const s of a.shiftAccepted) lines.push(`shift: ${s.key} at unit ${s.atUnit} offset ${s.offset}`);
+  lines.push(...lost.lines);
+  if (keyPath && lost.key.length > 0) lines.push(`lost speaker key: ${keyPath}`);
   return `${lines.join('\n')}\n`;
 }
 

@@ -254,6 +254,19 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     });
   });
 
+  it('records a character both full replies hear and the units reply drops', async () => {
+    const asWren = async (c: StageCall) => ({
+      sentences: paragraphSentences(c.inputBody!).map((s) => ({ ...s, characterId: 'wren' })),
+    });
+    await run(shadowDouble({ fullA: asWren, fullB: asWren }).analyzer);
+    const { lostSpeakers } = await readRecord();
+
+    expect(lostSpeakers).toHaveLength(1);
+    expect(lostSpeakers![0].id).toBe('wren');
+    expect(lostSpeakers![0].units.length).toBeGreaterThanOrEqual(3);
+    expect(lostSpeakers![0].given).toEqual({ narrator: lostSpeakers![0].units.length });
+  });
+
   it('compares a reply sent out of order by its numbers, not its array order', async () => {
     const speaker = (i: number) => ['a', 'b', 'c'][i % 3];
     /* The three made-up speakers go on the roster, so U2 accepts them. */

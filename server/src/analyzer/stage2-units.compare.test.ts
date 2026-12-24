@@ -456,3 +456,116 @@ describe('shadowRecordSchema', () => {
     expect(shadowRecordSchema.safeParse(rest).success).toBe(false);
   });
 });
+
+/* ── Bar 5, no lost speaker (plan 298 task 17) ── */
+describe('compareUnitsWithFull lostSpeakers', () => {
+  const text = Array.from({ length: 6 }, (_, i) => `Word${i}.`).join(' ');
+  const us: Stage2Unit[] = Array.from({ length: 6 }, (_, i) => {
+    const start = text.indexOf(`Word${i}.`);
+    return { id: i + 1, start, end: start + `Word${i}.`.length, paragraph: 0, kind: 'speech' };
+  });
+  /* One sentence per unit, the speaker of unit i being ids[i]. */
+  const spoken = (ids: string[]) => us.map((u, i) => sentence(ids[i], text.slice(u.start, u.end)));
+  const lost = (a: string[], b: string[], units_: string[] | null) =>
+    compareUnitsWithFull(
+      text,
+      us,
+      units_ ? { sentences: spoken(units_), splits: 0, serverStampedEmotions: 0 } : null,
+      null,
+      null,
+      spoken(a),
+      spoken(b),
+    ).lostSpeakers;
+  const three = ['wren', 'wren', 'wren', 'x', 'y', 'z'];
+  const none = ['oduvan', 'oduvan', 'marcus', 'x', 'y', 'z'];
+
+  it('records an id both full replies give to three units and the units reply gives to none', () => {
+    expect(lost(three, three, none)).toEqual([
+      { id: 'wren', units: [1, 2, 3], given: { oduvan: 2, marcus: 1 } },
+    ]);
+  });
+
+  it('does not record two units', () => {
+    const two = ['wren', 'wren', 'q', 'x', 'y', 'z'];
+    expect(lost(two, two, none)).toEqual([]);
+  });
+
+  it('does not record three units where fullA and fullB disagree on one', () => {
+    const other = ['wren', 'wren', 'q', 'x', 'y', 'z'];
+    expect(lost(three, other, none)).toEqual([]);
+    expect(lost(other, three, none)).toEqual([]);
+  });
+
+  it('does not record an id the units reply keeps on exactly half of its units', () => {
+    const four = ['wren', 'wren', 'wren', 'wren', 'y', 'z'];
+    expect(lost(four, four, ['wren', 'wren', 'q', 'q', 'y', 'z'])).toEqual([]);
+    expect(lost(four, four, ['wren', 'q', 'q', 'q', 'y', 'z'])).toEqual([
+      { id: 'wren', units: [1, 2, 3, 4], given: { wren: 1, q: 3 } },
+    ]);
+  });
+
+  it('never records narrator', () => {
+    const told = ['narrator', 'narrator', 'Narrator ', 'x', 'y', 'z'];
+    expect(lost(told, told, none)).toEqual([]);
+  });
+
+  it('compares ids through normaliseSpeakerId', () => {
+    const shouted = ['Wren', ' WREN', 'wren', 'x', 'y', 'z'];
+    expect(lost(shouted, three, none)).toMatchObject([{ id: 'wren', units: [1, 2, 3] }]);
+    expect(lost(three, three, shouted)).toEqual([]);
+  });
+
+  it('gives a split unit to the speaker of its larger part', () => {
+    const long = 'Go, said Wren, and stay right where you are now.';
+    const unit: Stage2Unit = { id: 1, start: 0, end: long.length, paragraph: 0, kind: 'speech' };
+    const full = [sentence('wren', long)];
+    const split = [sentence('q', 'Go,'), sentence('wren', long.slice(4))];
+    const result = compareUnitsWithFull(
+      long,
+      [unit],
+      { sentences: split, splits: 1, serverStampedEmotions: 0 },
+      null,
+      null,
+      full,
+      full,
+    );
+    expect(result.lostSpeakers).toEqual([]);
+  });
+
+  it('gives null for a rejected reply or a missing full call', () => {
+    expect(lost(three, three, null)).toBeNull();
+    const rebuilt = { sentences: spoken(none), splits: 0, serverStampedEmotions: 0 };
+    for (const [a, b] of [
+      [null, spoken(three)],
+      [spoken(three), null],
+    ] as const) {
+      expect(compareUnitsWithFull(text, us, rebuilt, null, null, a, b).lostSpeakers).toBeNull();
+    }
+  });
+
+  it('parses a record saved before lostSpeakers, and one that holds cases', () => {
+    const timing = { startedAt: null, endedAt: null, usage: [] };
+    const old = {
+      unitCount: 1,
+      verdict: 'accepted',
+      detail: null,
+      fullA: { ok: true, errorClass: null, sentenceCount: 1 },
+      fullB: { ok: true, errorClass: null, sentenceCount: 1 },
+      runnerRetry: false,
+      unitsVsFullA: null,
+      fullBVsFullA: null,
+      evRun: null,
+      echo: null,
+      shRun: null,
+      shRunClasses: null,
+      controlShRun: null,
+      splits: null,
+      serverStampedEmotions: null,
+      mixedUnits: null,
+      calls: { units: timing, fullA: timing, fullB: timing },
+    };
+    expect(shadowRecordSchema.parse(old).lostSpeakers).toBeUndefined();
+    const cases = [{ id: 'wren', units: [1, 2, 3], given: { q: 3 } }];
+    expect(shadowRecordSchema.parse({ ...old, lostSpeakers: cases }).lostSpeakers).toEqual(cases);
+  });
+});
