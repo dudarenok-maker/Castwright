@@ -117,6 +117,14 @@ function pythonNeedsRebuild(repoRoot: string, venvDir: string, stampTag: unknown
   }
 }
 
+/** The `python` answer of readRuntimeRebuildInfo, without the card detection,
+    which spawns: boot asks this before the server is up. */
+export function needsPythonRebuild(repoRoot: string): boolean {
+  if (runtimeState(repoRoot) !== 'complete') return false;
+  const venvDir = resolveSidecarVenvDir(repoRoot);
+  return pythonNeedsRebuild(repoRoot, venvDir, readStamp(venvDir)?.pythonTag);
+}
+
 export function readRuntimeRebuildInfo(
   repoRoot: string,
   deps: RuntimeRebuildDeps = {},

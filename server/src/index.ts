@@ -92,7 +92,7 @@ import {
 import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
 import {
   needsRuntimeUpdate,
-  readRuntimeRebuildInfo,
+  needsPythonRebuild,
   type NeedsRebuild,
 } from './tts/runtime-rebuild.js';
 import { venvCorePackageInstalled } from './tts/venv-core-package.js';
@@ -331,7 +331,10 @@ export async function bootUpdateRuntime(
   } catch (err) {
     console.warn('[sidecar] the voice engine runtime update failed', err);
   }
-  return venvCorePackageInstalled(repoRoot) ? 'usable' : 'broken';
+  if (venvCorePackageInstalled(repoRoot)) return 'usable';
+  /* Nothing is updating any more, and restart and installs repeat the reason. */
+  if (supervisor.parked() != null) supervisor.park(PARKED_RUNTIME_MISSING);
+  return 'broken';
 }
 
 /** #3713 — startup repair of duplicate bookIds. repairDuplicateBookIds() already
@@ -630,7 +633,7 @@ async function main(): Promise<void> {
     bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot));
     bootParkForPythonRebuild(
       sidecarSupervisor,
-      readRuntimeRebuildInfo(bootRepoRoot).needsRebuild,
+      needsPythonRebuild(bootRepoRoot) ? 'python' : null,
     );
     /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
        now, while NO sidecar is running (no hold, no restart), then start it. */

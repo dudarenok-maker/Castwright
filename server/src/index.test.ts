@@ -27,7 +27,8 @@ import {
 import { VenvBootstrap } from './tts/venv-bootstrap.js';
 import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
 import { runtimeState } from './diagnostics/venv.js';
-import { readRuntimeRebuildInfo } from './tts/runtime-rebuild.js';
+import { needsPythonRebuild } from './tts/runtime-rebuild.js';
+import { PARKED_RUNTIME_MISSING } from './tts/sidecar-supervisor.js';
 import { EventEmitter } from 'node:events';
 import { mkdirSync } from 'node:fs';
 
@@ -785,7 +786,7 @@ describe('boot and auto-start (#433)', () => {
     writeFileSync(join(venv, '.venv-stamp.json'), '{"profile":"cpu"}');
     const park = vi.fn();
     try {
-      bootParkForPythonRebuild({ park }, readRuntimeRebuildInfo(root).needsRebuild, () => {});
+      bootParkForPythonRebuild({ park }, needsPythonRebuild(root) ? 'python' : null, () => {});
       expect(park).toHaveBeenCalledTimes(1);
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -797,7 +798,7 @@ describe('boot and auto-start (#433)', () => {
     const park = source.indexOf('bootParkForPythonRebuild(');
     const call = source.lastIndexOf('bootParkForPythonRebuild(');
     expect(park).toBeGreaterThan(-1);
-    expect(source.slice(call, call + 200)).toContain('readRuntimeRebuildInfo(bootRepoRoot)');
+    expect(source.slice(call, call + 200)).toContain('needsPythonRebuild(bootRepoRoot)');
     expect(call).toBeLessThan(
       source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor'),
     );
@@ -986,7 +987,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
     await sup.stop();
   });
 
-  it('failed, core package gone: stays parked and starts nothing', async () => {
+  it('failed, core package gone: parks as missing and starts nothing', async () => {
     const made = makeRoot();
     made.changeRequirements();
     const { sup, order, run, bootstrap } = makeBoot(made.root, {
@@ -995,8 +996,28 @@ describe('boot updates the runtime after an image update (#433)', () => {
     });
     await quietly(run);
     expect(order).toEqual(['update (parked)']);
-    expect(sup.parked()).toBe(UPDATING);
+    /* Not "being updated": nothing is running, and a restart must say why. */
+    expect(sup.parked()).toBe(PARKED_RUNTIME_MISSING);
     expect(bootstrap.runtimeUpdate()).toEqual({ state: 'failed' });
+    await sup.stop();
+  });
+
+  it('failed, core package gone, auto-start off: parks nothing', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const { sup, run } = makeBoot(made.root, {
+      exitCode: 1,
+      onBootstrap: () =>
+        rmSync(join(made.dir, 'Lib'), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        }),
+    });
+    await quietly(run);
+    expect(sup.parked()).toBeNull();
     await sup.stop();
   });
 

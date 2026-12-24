@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readRuntimeRebuildInfo, _resetDetectedVendorForTests } from './runtime-rebuild.js';
+import {
+  needsPythonRebuild,
+  readRuntimeRebuildInfo,
+  _resetDetectedVendorForTests,
+} from './runtime-rebuild.js';
 
 const tmpDirs: string[] = [];
 beforeEach(() => {
@@ -137,6 +141,15 @@ describe('readRuntimeRebuildInfo (#433)', () => {
     tmpDirs.push(root);
     const info = readRuntimeRebuildInfo(root, container(noCard));
     expect(info).toMatchObject({ profile: null, needsRebuild: null, fallback: null });
+  });
+
+  it('the Python-only answer runs no card detection', () => {
+    expect(needsPythonRebuild(makeRuntime({ profile: 'cpu', pythonTag: 'cp311' }))).toBe(true);
+    expect(needsPythonRebuild(makeRuntime())).toBe(false);
+    /* Nothing was cached, so the next full read still has to probe. */
+    const probe = vi.fn(() => 'VGA: Intel');
+    readRuntimeRebuildInfo(makeRuntime(), { platform: 'linux', probe });
+    expect(probe).toHaveBeenCalledTimes(1);
   });
 
   it('detects the card once per process', () => {
