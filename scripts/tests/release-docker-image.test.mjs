@@ -1,8 +1,9 @@
-// Guards release.yml's `docker-image` job (ops-2, #433; plan 306 task 6). It
-// cannot run before a real release, so these static checks are its only test.
+// Guards release.yml's `docker-image` job (ops-2, #433; plan 306 task 6 and
+// plan 307 task 12). It cannot run before a real release, so these static checks
+// are its only test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -37,7 +38,8 @@ test('publish does not wait on docker-image, directly or through another job', (
 });
 
 test('only docker-image can write packages', () => {
-  assert.deepEqual(imageJob().permissions, { contents: 'read', packages: 'write' });
+  // contents: write is for attaching the compose files to the release.
+  assert.deepEqual(imageJob().permissions, { contents: 'write', packages: 'write' });
   assert.notEqual(doc.permissions, 'write-all');
   assert.equal(doc.permissions?.packages, undefined, 'workflow-level packages permission');
   for (const [name, job] of Object.entries(doc.jobs)) {
@@ -71,7 +73,10 @@ test('latest is pushed only for a tag without a "-" suffix', () => {
   assert.equal(version.length, 1);
   assert.equal(latest.length, 1);
   assert.ok(!('if' in version[0]), 'the version tag is always pushed');
-  assert.equal(latest[0].if, "${{ !contains(github.ref_name, '-') }}");
+  assert.equal(
+    latest[0].if,
+    "${{ !contains(github.ref_name, '-') && steps.highest.outputs.latest == 'true' }}",
+  );
   // No other step may move `latest`.
   assert.equal(steps.filter((s) => runOf(s).includes(':latest')).length, 1);
 });
@@ -122,4 +127,51 @@ test('the companion-apk artifact outlives a day, so the image job can be re-run'
   );
   assert.ok(upload, 'companion-apk upload step missing');
   assert.equal(upload.with['retention-days'], 7);
+});
+
+test('latest moves only after asking whether the tag is the highest released version', () => {
+  const { steps } = imageJob();
+  const ask = steps.findIndex((s) => s.id === 'highest');
+  assert.ok(ask >= 0, 'no step with id `highest`');
+  assert.ok(ask < indexOfRun(steps, 'docker push "$IMAGE:latest"'), 'asked after the push');
+  assert.ok(!('if' in steps[ask]), 'the question must not be skippable');
+  assert.equal(steps[ask].env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
+  assert.deepEqual(runOf(steps[ask]).trim().split('\n'), [
+    `tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')"`,
+    `latest="$(printf '%s\\n' "$tags" | node scripts/release-is-latest.mjs "$TAG")"`,
+    'echo "latest=$latest" >> "$GITHUB_OUTPUT"',
+  ]);
+});
+
+test('the smoke test installs the NVIDIA runtime', () => {
+  const { steps } = imageJob();
+  const smoke = steps[indexOfRun(steps, 'bash docker/smoke.sh')];
+  assert.deepEqual(smoke.env, { ACCELERATOR: 'nvidia' });
+});
+
+test('the size check of verify.yml also stands before the first push', () => {
+  const { steps } = imageJob();
+  const i = steps.findIndex((s) => s.name === 'Check the image size');
+  assert.ok(i > indexOfRun(steps, 'docker build '), 'size check missing or before the build');
+  assert.ok(i < indexOfRun(steps, 'docker push'), 'size check after a push');
+  assert.ok(!('if' in steps[i]), 'the size check must not be skippable');
+  const verify = yaml.load(read('.github/workflows/verify.yml'));
+  const theirs = verify.jobs.docker.steps.find((s) => s.name === 'Check the image size');
+  assert.equal(runOf(steps[i]), runOf(theirs).replace('castwright:ci', '"$IMAGE:$TAG"'));
+});
+
+test('every compose file is attached to the release, and only after the image is pushed', () => {
+  const { steps } = imageJob();
+  const uploads = steps.flatMap((s, i) => (runOf(s).includes('gh release') ? [i] : []));
+  assert.equal(uploads.length, 1, 'expected one upload step');
+  const [upload] = uploads;
+  const lastPush = steps.findLastIndex((s) => runOf(s).includes('docker push'));
+  assert.ok(upload > lastPush, 'compose files uploaded before the image was pushed');
+  assert.ok(!('if' in steps[upload]), 'an older release line needs its compose files too');
+  assert.equal(steps[upload].env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
+  const composeFiles = readdirSync(ROOT).filter((f) => /^docker-compose.*\.yml$/.test(f));
+  assert.equal(composeFiles.length, 4);
+  const words = runOf(steps[upload]).replaceAll('\\\n', ' ').trim().split(/\s+/);
+  assert.deepEqual(words.slice(0, 4), ['gh', 'release', 'upload', '"$TAG"']);
+  assert.deepEqual(words.slice(4).sort(), [...composeFiles, '--clobber'].sort());
 });

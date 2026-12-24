@@ -453,7 +453,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: read
+      # write: the compose files are attached to the release after the push.
+      contents: write
       packages: write
     env:
       # A literal, as in docker-compose.yml: `github.repository` has a capital
@@ -464,7 +465,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The image is about 16 GB; drop toolchains this job never uses.
+      # The smoke test installs the NVIDIA runtime; drop toolchains this job
+      # never uses.
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
@@ -486,7 +488,21 @@ jobs:
             --label "org.opencontainers.image.licenses=FSL-1.1-ALv2" \
             -t "$IMAGE:$TAG" .
 
+      # Plan 307 L12 (#433), as in verify.yml: measured inside a container,
+      # because `docker image inspect` reports the compressed size on a
+      # containerd image store.
+      - name: Check the image size
+        run: |
+          kib="$(docker run --rm --entrypoint du "$IMAGE:$TAG" -sxk / | cut -f1)"
+          echo "Image size unpacked: $((kib * 1024 / 1000000)) MB"
+          if ! [ "$kib" -le $((600 * 1000 * 1000 / 1024)) ]; then
+            echo "::error::the image is above 600 MB unpacked"
+            exit 1
+          fi
+
       - name: Smoke-test the image
+        env:
+          ACCELERATOR: nvidia
         run: bash docker/smoke.sh "$IMAGE:$TAG"
 
       - name: Log in to GHCR
@@ -497,12 +513,32 @@ jobs:
       - name: Push the version tag
         run: docker push "$IMAGE:$TAG"
 
+      # A patch of an older line must not move `latest` back.
+      - name: Is this the highest released version?
+        id: highest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')"
+          latest="$(printf '%s\n' "$tags" | node scripts/release-is-latest.mjs "$TAG")"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
       # A tag with a "-" suffix (v1.2.3-rc.1) is a pre-release: leave `latest`.
       - name: Push latest
-        if: ${{ !contains(github.ref_name, '-') }}
+        if: ${{ !contains(github.ref_name, '-') && steps.highest.outputs.latest == 'true' }}
         run: |
           docker tag "$IMAGE:$TAG" "$IMAGE:latest"
           docker push "$IMAGE:latest"
+
+      # Plan 307 L13: only now, so a downloaded compose file is never newer than
+      # the published image.
+      - name: Attach the compose files to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" \
+            docker-compose.yml docker-compose.cpu.yml \
+            docker-compose.lan.yml docker-compose.amd.yml --clobber
 
   # Ties the release-cut recipe's "clear the board's Done lane" step
   # (CONTRIBUTING.md Recipe step 8) to the pipeline itself. Previously this was
