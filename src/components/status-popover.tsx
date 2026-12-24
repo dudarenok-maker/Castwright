@@ -189,8 +189,10 @@ function DiagnosisBlock({ diagnosis, onDone }: { diagnosis: BlockerDiagnosis; on
   if (diagnosis.status === 'pass') return null;
   if (diagnosis.status === 'warn') {
     return (
-      <div className="mt-2">
+      <div className="mt-2 space-y-1.5">
         <p className="text-sm text-amber-700/80">{diagnosis.message}</p>
+        {/* Renders a button for the failed runtime update only. */}
+        <BlockerFixAction diagnosis={diagnosis} onDone={onDone} />
       </div>
     );
   }

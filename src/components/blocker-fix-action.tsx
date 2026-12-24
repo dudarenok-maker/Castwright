@@ -3,7 +3,9 @@
    loop (mirrors venv-bootstrap.tsx's pattern) so callers don't hand-roll
    button wiring per action kind. */
 import { useEffect, useRef, useState } from 'react';
-import { api, type BlockerAction, type BlockerDiagnosis } from '../lib/api';
+import { api, type BlockerAction, type BlockerDiagnosis, type ModelsStatus } from '../lib/api';
+import { VenvRebuildDialog } from './venv-rebuild-dialog';
+import { installedOptionalEngines } from './venv-runtime';
 
 interface Job {
   id: string;
@@ -18,12 +20,20 @@ interface Job {
 
 const JOB_START_ENDPOINT: Partial<Record<BlockerAction['kind'], string>> = {
   'venv-bootstrap': '/api/setup/venv/bootstrap',
+  'venv-rebuild': '/api/setup/venv/bootstrap',
+  'venv-update': '/api/setup/venv/bootstrap',
   'qwen-install': '/api/qwen/install',
   'kokoro-install': '/api/kokoro/install',
   'coqui-install': '/api/coqui/install',
   'ollama-install': '/api/ollama/install',
   'ollama-pull': '/api/ollama/pull',
   'ffmpeg-install': '/api/ffmpeg/install',
+};
+
+/* Kinds whose body the client knows; the rest send the action's params. */
+const JOB_BODY: Partial<Record<BlockerAction['kind'], Record<string, unknown>>> = {
+  'venv-rebuild': { rebuild: true },
+  'venv-update': { update: true },
 };
 
 /* Every install-job kind (venv-bootstrap, kokoro/qwen/coqui/ollama/ffmpeg-install)
@@ -45,6 +55,9 @@ export function BlockerFixAction({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /* Non-null while the Rebuild confirmation is open. `status` is null when
+     models-status could not be read. */
+  const [rebuildAsk, setRebuildAsk] = useState<{ status: ModelsStatus | null } | null>(null);
   /* Non-null only for the Windows ollama-install manual-installer handshake
      (round-2 plan review finding A1): the generic headless poll loop cannot
      reach a terminal status for this one job, since install-bootstrap.ts's
@@ -68,7 +81,9 @@ export function BlockerFixAction({
   }, []);
 
   const action = diagnosis.action;
-  if (diagnosis.status !== 'fail') return null;
+  /* The one warn with a way out: a failed runtime update (#433). */
+  const retryableWarn = diagnosis.status === 'warn' && diagnosis.cause === 'venv-update-failed';
+  if (diagnosis.status !== 'fail' && !retryableWarn) return null;
   if (!action) return null;
 
   const pollJob = (endpoint: string, id: string) => {
@@ -110,10 +125,11 @@ export function BlockerFixAction({
     setError(null);
     setManualInstallerPath(null);
     try {
+      const payload = JOB_BODY[action.kind] ?? action.params;
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: action.params ? { 'Content-Type': 'application/json' } : undefined,
-        body: action.params ? JSON.stringify(action.params) : undefined,
+        headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
       });
       const body = (await res.json()) as Job;
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -176,7 +192,21 @@ export function BlockerFixAction({
     onDone();
   };
 
+  const askRebuild = async () => {
+    setBusy(true);
+    let status: ModelsStatus | null = null;
+    try {
+      status = await api.getModelsStatus();
+    } catch {
+      /* The confirmation then speaks of every size and both engines. */
+    }
+    if (!mountedRef.current) return;
+    setBusy(false);
+    setRebuildAsk({ status });
+  };
+
   const onClick = () => {
+    if (action.kind === 'venv-rebuild') return void askRebuild();
     if (action.kind === 'sidecar-restart') return void runRestartAction();
     if (action.kind === 'navigate') return runNavigateAction();
     return void runJobAction();
@@ -213,6 +243,18 @@ export function BlockerFixAction({
         {busy ? 'Working…' : action.label}
       </button>
       {error && <p className="text-xs text-rose-700">{error}</p>}
+      <VenvRebuildDialog
+        open={rebuildAsk !== null}
+        wantedProfile={rebuildAsk?.status?.runtime?.wantedProfile}
+        installed={
+          rebuildAsk?.status?.engines ? installedOptionalEngines(rebuildAsk.status.engines) : null
+        }
+        onClose={() => setRebuildAsk(null)}
+        onConfirm={() => {
+          setRebuildAsk(null);
+          void runJobAction();
+        }}
+      />
     </div>
   );
 }

@@ -100,3 +100,21 @@ describe('QwenInstall — install job', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
 });
+
+describe('QwenInstall on a CPU runtime (#433)', () => {
+  it.each(['not-installed', 'weights-missing', 'package-missing'] as const)(
+    'says Qwen needs a graphics card instead of offering it (%s)',
+    (state) => {
+      render(<QwenInstall status={{ state, packageBroken: false, packageFault: 'ok' }} cpuRuntime />);
+      expect(screen.getByTestId('qwen-install-needs-gpu')).toHaveTextContent(/needs a graphics card/i);
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    },
+  );
+
+  it('still shows an installed Qwen as installed', () => {
+    render(
+      <QwenInstall status={{ state: 'ready', packageBroken: false, packageFault: 'ok' }} cpuRuntime />,
+    );
+    expect(screen.getByTestId('qwen-install-ready')).toBeInTheDocument();
+  });
+});

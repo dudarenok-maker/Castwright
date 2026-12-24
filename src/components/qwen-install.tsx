@@ -25,9 +25,12 @@ const POLL_INTERVAL_MS = 1_500;
 
 export function QwenInstall({
   status,
+  cpuRuntime = false,
   onInstalled,
 }: {
   status: { state: EngineHealthState; packageBroken: boolean; packageFault: PackageFault };
+  /** The installed runtime is the CPU one, where Qwen is not offered (#433). */
+  cpuRuntime?: boolean;
   onInstalled?: () => void;
 }) {
   const [job, setJob] = useState<QwenInstallJob | null>(null);
@@ -96,6 +99,20 @@ export function QwenInstall({
               Re-check
             </button>
           </div>
+        </div>
+      );
+    }
+
+    if (cpuRuntime) {
+      return (
+        <div
+          data-testid="qwen-install-needs-gpu"
+          className="rounded-2xl border border-ink/10 bg-white p-4"
+        >
+          <p className="text-sm font-semibold text-ink">Qwen3-TTS needs a graphics card</p>
+          <p className="mt-1 text-xs text-ink/60">
+            The voice engine runtime here runs on the CPU. Kokoro works without a graphics card.
+          </p>
         </div>
       );
     }

@@ -259,3 +259,61 @@ describe('StepVoice', () => {
     });
   });
 });
+
+describe('StepVoice voice engine runtime (#433)', () => {
+  const withRuntime = (over: Partial<ModelsStatus['runtime']>) => {
+    const base = modelsStatus();
+    return { ...base, runtime: { ...base.runtime, ...over } };
+  };
+
+  it('shows one Rebuild button when the card and the diagnosis both ask for it', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(withRuntime({ needsRebuild: 'python' }));
+    renderStepVoice({
+      readiness: {
+        ...allPassReadiness,
+        blockers: {
+          ...allPassReadiness.blockers,
+          sidecar: {
+            status: 'fail',
+            cause: 'venv-broken',
+            message: 'Built for a different Python.',
+            remediation: '',
+            action: { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+          },
+        },
+      },
+    });
+    await screen.findByTestId('venv-bootstrap-ready');
+    expect(screen.getAllByRole('button', { name: /^rebuild/i })).toHaveLength(1);
+  });
+
+  it('offers the Retry button for a failed update', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(withRuntime({}));
+    renderStepVoice({
+      readiness: {
+        ...allPassReadiness,
+        blockers: {
+          ...allPassReadiness.blockers,
+          sidecar: {
+            status: 'warn',
+            cause: 'venv-update-failed',
+            message: 'The voice engine runtime could not be updated.',
+            remediation: '',
+            action: { kind: 'venv-update', label: 'Retry the update' },
+          },
+        },
+      },
+    });
+    expect(await screen.findByRole('button', { name: 'Retry the update' })).toBeInTheDocument();
+    expect(screen.getByText(/could not be updated/i)).toBeInTheDocument();
+  });
+
+  it('does not offer Qwen on a CPU runtime', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
+      withRuntime({ profile: 'cpu', wantedProfile: 'cpu' }),
+    );
+    renderStepVoice();
+    expect(await screen.findByTestId('qwen-install-needs-gpu')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install qwen/i })).not.toBeInTheDocument();
+  });
+});

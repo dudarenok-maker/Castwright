@@ -1460,3 +1460,13 @@ describe('ModelManagerView — keep-alive selector is stable before the account 
     }
   });
 });
+
+describe('ModelManagerView voice engine runtime (#433)', () => {
+  it('always offers Rebuild, naming the installed optional engines', async () => {
+    renderManager();
+    fireEvent.click(await screen.findByRole('button', { name: /^rebuild/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Qwen must be installed again');
+    expect(dialog).not.toHaveTextContent('Coqui');
+  });
+});

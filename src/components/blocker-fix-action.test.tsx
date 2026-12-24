@@ -267,3 +267,82 @@ describe('BlockerFixAction ffmpeg-install (#433)', () => {
     ]);
   });
 });
+
+describe('BlockerFixAction voice engine runtime actions (#433)', () => {
+  const fetchMock = vi.fn();
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const posts = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
+
+  const RETRY: BlockerDiagnosis = {
+    status: 'warn',
+    cause: 'venv-update-failed',
+    message: 'The voice engine runtime could not be updated.',
+    remediation: 'Retry the update.',
+    action: { kind: 'venv-update', label: 'Retry the update' },
+  };
+  const REBUILD: BlockerDiagnosis = {
+    status: 'fail',
+    cause: 'venv-broken',
+    message: 'The voice engine runtime looks incomplete.',
+    remediation: 'Rebuild it.',
+    action: { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+  };
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the Retry button for a failed update and posts { update: true }', async () => {
+    fetchMock.mockResolvedValue(json({ id: '9', status: 'bootstrapping', step: null, error: null }));
+    render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the update' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe('/api/setup/venv/bootstrap');
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ update: true });
+    expect(posts()[0][1].headers).toEqual({ 'Content-Type': 'application/json' });
+  });
+
+  it('still shows no button for another warn', () => {
+    render(
+      <BlockerFixAction diagnosis={{ ...RETRY, cause: 'weights-missing' }} onDone={() => {}} />,
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('posts { rebuild: true } only after the confirmation', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/api/setup/models-status'
+          ? json({
+              runtime: { wantedProfile: 'amd' },
+              engines: {
+                qwen: { state: 'ready', packageFault: 'ok' },
+                coqui: { state: 'not-installed', packageFault: 'ok' },
+              },
+            })
+          : json({ id: '9', status: 'bootstrapping', step: null, error: null }),
+      ),
+    );
+    render(<BlockerFixAction diagnosis={REBUILD} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('about 16 GB');
+    expect(dialog).toHaveTextContent('Qwen must be installed again');
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild runtime' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ rebuild: true });
+  });
+
+  it("shows a 409's own sentence", async () => {
+    fetchMock.mockResolvedValue(json({ error: 'A generation job is running.' }, 409));
+    render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the update' }));
+    expect(await screen.findByText('A generation job is running.')).toBeInTheDocument();
+  });
+});
