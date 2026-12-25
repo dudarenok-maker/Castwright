@@ -17,22 +17,31 @@ import { clearAnalysisCache, saveAnalysisCache, ANALYSIS_CACHE_VERSION } from '.
 import { getManuscript, putManuscript, removeManuscript } from '../store/manuscripts.js';
 import { runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 
-const picked = vi.hoisted(() => ({ phase1: undefined as unknown }));
+const picked = vi.hoisted(() => ({ phase1: undefined as unknown, pipelined: false, clamped: false }));
 
 vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../analyzer/select-analyzer.js')>();
   return {
     ...actual,
     selectAnalyzerForPhase: () => picked.phase1,
-    isPerPhaseModelSelectionActive: () => false,
+    isPerPhaseModelSelectionActive: () => picked.pipelined,
   };
 });
 /* Passes through; recorded so a test can see which engine each chapter warmed. */
 const warm = vi.hoisted(() => vi.fn(async (_sel: { engine: string; model: string }) => {}));
-vi.mock('../analyzer/capacity.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../analyzer/capacity.js')>()),
-  warmCapacityFor: warm,
-}));
+vi.mock('../analyzer/capacity.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../analyzer/capacity.js')>();
+  return {
+    ...actual,
+    warmCapacityFor: warm,
+    /* `clamped`: the local daemon serves less than asked, which is when the cast
+       list is trimmed and the small-window warning is raised. */
+    resolveCapacity: (sel: Parameters<typeof actual.resolveCapacity>[0]) => ({
+      ...actual.resolveCapacity(sel),
+      ...(picked.clamped && sel.engine === 'local' ? { clampedFromNative: true } : {}),
+    }),
+  };
+});
 vi.mock('./ollama-health.js', () => ({
   detectOllamaDevice: vi.fn(async () => 'unknown'),
   unloadResidentOllama: vi.fn(async () => {}),
@@ -47,6 +56,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  picked.pipelined = false;
+  picked.clamped = false;
   Object.assign(UNIT_LANGUAGES, table);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -97,13 +108,19 @@ async function runJob(
     chapters = 1,
     fallbackSwitch,
     body = 'He walked home. '.repeat(20),
-  }: { chapters?: number; fallbackSwitch?: RunFallbackSwitch; body?: string } = {},
+    bodies,
+  }: {
+    chapters?: number;
+    fallbackSwitch?: RunFallbackSwitch;
+    body?: string;
+    bodies?: string[];
+  } = {},
 ) {
   const manuscriptId = `test-units-engine-${kind}-${phase1.engine}-${Date.now()}`;
-  const chapterHints = Array.from({ length: chapters }, (_, i) => ({
+  const chapterHints = (bodies ?? Array<string>(chapters).fill(body)).map((text, i) => ({
     id: i + 1,
     title: `Chapter ${i + 1}`,
-    body,
+    body: text,
   }));
   putManuscript({
     manuscriptId,
@@ -164,6 +181,7 @@ async function runJob(
     removeManuscript(manuscriptId);
     await clearAnalysisCache(manuscriptId);
   }
+  return job;
 }
 
 describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own engine', (kind) => {
@@ -306,5 +324,135 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate after a fallb
 
     expect(gemini.units).not.toHaveBeenCalled();
     expect(gemini.full).toHaveBeenCalledTimes(1);
+  }, 60_000);
+});
+
+/* #6263 — phase 0 of the whole-book job, sized the same way: a switch made by
+   the other phase (or during the warm call) reaches the next chapter's sizing. */
+describe('main job: a phase-0 chapter after a fallback', () => {
+  const LONG_BODY = Array(20).fill('He walked home. '.repeat(20).trim()).join('\n\n');
+  /* More cast than the small local window has room to list. */
+  const BIG_CAST = [
+    ...CHARACTERS,
+    ...Array.from({ length: 60 }, (_, i) => ({
+      id: `extra-${i}`,
+      name: `Extra${i}`,
+      role: 'character',
+      color: 'unset',
+      evidence: EVIDENCE,
+    })),
+  ];
+
+  beforeEach(() => {
+    vi.stubEnv('ANALYZER_OLLAMA_CONCURRENCY', '1');
+    vi.stubEnv('ANALYZER_NUM_CTX', '2048');
+    vi.stubEnv('ANALYZER_PHASE1_MIN_LAG_CHAPTERS', '0');
+    picked.clamped = true;
+    warm.mockReset();
+  });
+
+  function wrapped(
+    primary: Analyzer,
+    target: Analyzer,
+    fallbackSwitch: RunFallbackSwitch,
+  ): AnalyzerSelection {
+    return {
+      analyzer: new FallbackAnalyzer(primary, target, undefined, undefined, {
+        switch: fallbackSwitch,
+        key: 'local',
+      }),
+      engine: 'local',
+      model: 'qwen3.5:4b',
+      fallbackModel: 'gemini-3.6-flash',
+      fallbackEngine: 'gemini',
+    };
+  }
+
+  function stage1Double() {
+    const run = vi.fn<Analyzer['runStage1Chapter']>(
+      async () => ({ characters: CHARACTERS }) as never,
+    );
+    return { run, analyzer: { ...doubles().analyzer, runStage1Chapter: run } as Analyzer };
+  }
+
+  const chapterCalls = (run: ReturnType<typeof stage1Double>['run'], chapterId: number) =>
+    run.mock.calls.filter((c) => c[1] === chapterId);
+
+  it('sizes for Gemini when phase 1 made the switch between two phase-0 chapters', async () => {
+    picked.pipelined = true;
+    const fallbackSwitch = new RunFallbackSwitch();
+    const switched = () => fallbackSwitch.reasonFor('local') !== undefined;
+    const primary = stage1Double();
+    const gemini = stage1Double();
+    /* Phase 1 switches only once chapter 2 is in flight on local, so no phase-0
+       call has seen the switch when chapter 3 is sized. */
+    let chapter2InFlight = false;
+    primary.run.mockImplementation(async (_m, chapterId) => {
+      if (chapterId === 2) {
+        chapter2InFlight = true;
+        await vi.waitFor(() => expect(switched()).toBe(true), 10_000);
+      }
+      return { characters: chapterId === 1 ? CHARACTERS : BIG_CAST } as never;
+    });
+    const down = doubles();
+    down.units.mockImplementation(async () => {
+      await vi.waitFor(() => expect(chapter2InFlight).toBe(true), 10_000);
+      throw new LocalUnreachableError('daemon down');
+    });
+    let localWarmsAfterSwitch = 0;
+    warm.mockImplementation(async (sel) => {
+      if (sel.engine === 'local' && switched()) localWarmsAfterSwitch++;
+    });
+
+    await runJob(
+      'main',
+      wrapped(primary.analyzer, gemini.analyzer, fallbackSwitch),
+      wrapped(down.analyzer, doubles().analyzer, fallbackSwitch),
+      { fallbackSwitch, bodies: [LONG_BODY, 'He walked home.', LONG_BODY] },
+    );
+
+    expect(chapterCalls(primary.run, 1).length).toBeGreaterThan(2);
+    expect(chapterCalls(primary.run, 2)).toHaveLength(1);
+    expect(chapterCalls(primary.run, 3)).toHaveLength(0);
+    expect(chapterCalls(gemini.run, 3)).toHaveLength(1);
+    /* The whole running cast is listed, and no warning says otherwise. */
+    const inbox = String(chapterCalls(gemini.run, 3)[0][2]);
+    expect(BIG_CAST.filter((c) => !inbox.includes(c.id))).toEqual([]);
+    expect(localWarmsAfterSwitch).toBe(0);
+  }, 60_000);
+
+  it('sizes for Gemini when the switch lands during the local warm call', async () => {
+    const fallbackSwitch = new RunFallbackSwitch();
+    const primary = stage1Double();
+    const gemini = stage1Double();
+    warm.mockImplementation(async (sel) => {
+      if (sel.engine === 'local') fallbackSwitch.trip('local', 'Ollama unreachable');
+    });
+
+    const job = await runJob(
+      'main',
+      wrapped(primary.analyzer, gemini.analyzer, fallbackSwitch),
+      selection(doubles().analyzer, 'gemini'),
+      { fallbackSwitch, body: LONG_BODY },
+    );
+
+    expect(primary.run).not.toHaveBeenCalled();
+    expect(gemini.run).toHaveBeenCalledTimes(1);
+    /* No "context window too small" warning about the model that is not serving. */
+    expect(JSON.stringify([...job.replay.warnings.values()])).not.toContain('qwen3.5:4b');
+  }, 60_000);
+
+  it('warns about the small local window while local serves the chapter', async () => {
+    const fallbackSwitch = new RunFallbackSwitch();
+    const primary = stage1Double();
+
+    const job = await runJob(
+      'main',
+      wrapped(primary.analyzer, stage1Double().analyzer, fallbackSwitch),
+      selection(doubles().analyzer, 'gemini'),
+      { fallbackSwitch, body: LONG_BODY },
+    );
+
+    expect(JSON.stringify([...job.replay.warnings.values()])).toContain('qwen3.5:4b');
   }, 60_000);
 });

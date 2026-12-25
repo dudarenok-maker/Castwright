@@ -7636,8 +7636,10 @@ async function runMainAnalyzerJobBody(
                 language: bookLanguage,
                 call: async () => {
                   // #5801 — learn the served context before this chapter's first section is sized.
-                  await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
-                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId }, Array.from(rebuildRoster().values()), ch.body, {
+                  await warmCapacityFor(servingTarget(job, selection, activeEngine, activeModelId), abortController.signal);
+                  /* Read again: the switch can land during the warm call. */
+                  const serving = servingTarget(job, selection, activeEngine, activeModelId);
+                  warnIfWindowTooSmall(windowWarned, send, serving, Array.from(rebuildRoster().values()), ch.body, {
                     seriesPrior,
                     recency: stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
                   });
@@ -7646,7 +7648,7 @@ async function runMainAnalyzerJobBody(
                     charBudget: resolveStage1ChunkCharBudget(
                       // #3084 P30 — read inside the per-chapter closure, from the active
                       // selection: a chapter dispatched after a switch is sized for the target.
-                      resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                      resolveCapacity(serving),
                       ch.body,
                       // #1691 — roster-aware reservation: the running roster
                       // grows with the whole book's cast, so the body budget must
@@ -7677,7 +7679,7 @@ async function runMainAnalyzerJobBody(
                     callForBody: (subBody) => {
                       const fullRoster = Array.from(rebuildRoster().values());
                       const sent = sendCast(
-                        resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                        resolveCapacity(servingTarget(job, selection, activeEngine, activeModelId)),
                         fullRoster,
                         ch.body,
                         seriesPrior,
