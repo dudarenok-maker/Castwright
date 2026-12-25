@@ -372,6 +372,42 @@ const override = (id: string, value: unknown, scope = 'series') =>
 const overrideRow = (id: string, value: unknown) => override(id, value, 'book');
 
 describe('an action on the source leaves a borrowing row alone (#6243)', () => {
+  it.each(
+    (['single design', 'full-cast job'] as const).flatMap((entry) =>
+      [true, false].map((slotted) => ({ entry, slotted, label: slotted ? 'with' : 'without' })),
+    ),
+  )(
+    '$entry of a source $label a slot gives no slot to a borrowing row with its voiceUuid',
+    async ({ entry, slotted }) => {
+      if (slotted) writePt('qwen-u1', 'WREN-VOICE');
+      writeBook('Book One', 1, [
+        row('wren', {
+          voiceUuid: 'u1',
+          ...(slotted ? { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-u1' } } } : {}),
+        }),
+        row('marlow', { voiceId: 'wren', voiceUuid: 'u1' }),
+      ]);
+      const before = readRow('Book One', 'marlow');
+
+      if (slotted && entry === 'full-cast job') {
+        // The job leaves a character that already has a voice.
+        const res = await post('Book One', 'design', { characterIds: ['wren'], modelKey: QWEN_KEY });
+        expect(res.text).toContain('character_skipped');
+      } else {
+        await ENTRY_POINTS[entry]('Book One', 'wren');
+        expect(readPt('qwen-u1')).toBe('STAGED-BY-SIDECAR');
+      }
+      expect(readRow('Book One', 'wren').overrideTtsVoices.qwen.name).toBe('qwen-u1');
+      expect(readRow('Book One', 'marlow')).toEqual(before);
+
+      writePt('qwen-u1', 'WREN-VOICE'); // every staged file has the same bytes
+      await ENTRY_POINTS[entry]('Book One', 'marlow');
+
+      expect(readPt('qwen-u1')).toBe('WREN-VOICE');
+      expect(readRow('Book One', 'marlow').voiceUuid).not.toBe('u1');
+    },
+  );
+
   it.each(ENTRY_NAMES.flatMap((entry) => [true, false].map((isStandalone) => ({ entry, isStandalone }))))(
     '$entry, standalone $isStandalone: a design of the narrator writes to no borrowing row',
     async ({ entry, isStandalone }) => {
@@ -595,6 +631,11 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
       const put = (body: Row) => request(app).put('/api/voices/narrator/override').send({ override: kokoro, ...body });
       expect((await put({ scope: 'book' })).status).toBe(400);
       expect((await put({ scope: 'book', bookId: 'gone' })).status).toBe(404);
+      const unknown = await request(app)
+        .put('/api/voices/nobody/override')
+        .send({ override: kokoro, scope: 'book', bookId: bookId('Book One') });
+      expect(unknown.status).toBe(404);
+      expect(unknown.body.error).toBe('Character "nobody" was not found in this book.');
       const res = await request(app)
         .post('/api/books/gone/cast/tier')
         .send({ voiceId: 'narrator', ttsModelKey: null, scope: 'book' });

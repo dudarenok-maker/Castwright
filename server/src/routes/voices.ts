@@ -985,6 +985,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       }
       const { updated, skipped } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook);
       if (updated === 0 && skipped.length === 0) {
+        if (typeof onlyBook === 'object') {
+          return { status: 404, body: { error: `Character "${voiceId}" was not found in this book.` } };
+        }
         const where = filter
           ? `in series "${filter.author} / ${filter.series}"`
           : 'in any confirmed cast';

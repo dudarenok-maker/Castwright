@@ -2246,6 +2246,7 @@ async function landStagedDesign(
       let slotted = false;
       const characters = cast.characters.map((c) => {
         if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
+        if (c.id !== p.characterId && borrowsVoiceLink(c, cast.characters)) return c; // #6243
         slotted = true;
         return { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
       });
