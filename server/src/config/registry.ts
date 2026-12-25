@@ -1193,7 +1193,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'PERSONA_GEN_LOCAL_MODEL',
     group: 'analyzer-models',
     label: 'Persona local model',
-    help: 'Ollama model tag (e.g. qwen3.5:9b) used when persona generation engine is "local". Blank inherits the analyzer\'s resolved local model, so a box that has run local analysis needs no extra download.',
+    help: 'Ollama model tag (e.g. qwen3.5:9b) used when Ollama writes the voice descriptions (persona generation engine "local", or "auto" with a local default analysis model). Blank inherits the analyzer\'s resolved local model, so a box that has run local analysis needs no extra download.',
     type: 'string',
     default: '',
     apply: 'live',

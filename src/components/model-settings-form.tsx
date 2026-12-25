@@ -510,7 +510,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <FieldRow
           label="Analyzer engine"
           sublabel={
-            'Default — Local routes analysis through the Ollama daemon on this machine, so nothing leaves the box. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps it strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
+            'Default — Local routes analysis through the Ollama daemon on this machine. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps analysis strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
           }
         >
           <select

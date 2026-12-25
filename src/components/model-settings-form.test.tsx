@@ -244,6 +244,24 @@ describe('ModelSettingsForm — analyzer picker group keys (#3710 M4)', () => {
   });
 });
 
+describe('ModelSettingsForm — Analyzer engine sublabel (#6222)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+  });
+
+  // Voice design can send text to Google while analysis stays local, so no text
+  // on this form may promise that nothing leaves the computer. The first
+  // assertion anchors the row, so a deleted sublabel cannot pass the second.
+  it('renders the row text and nowhere says nothing leaves the computer', () => {
+    const { container } = renderForm();
+    expect(
+      screen.getByText(/Local routes analysis through the Ollama daemon on this machine/),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/nothing leaves/i);
+  });
+});
+
 describe('ModelSettingsForm — Voice engine URL sublabel (#2632 N22)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
