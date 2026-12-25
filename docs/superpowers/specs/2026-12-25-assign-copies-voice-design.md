@@ -124,7 +124,7 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 - **A link to a character pinned to a preset.** If that character also has a Qwen voice, the linked row renders in the preset while its pill shows the Qwen state. The page cannot see the source's engine.
 - **A linked copy of a clone** is not marked as a clone in what the page receives, so its pill can say "Designed". The server still refuses to copy it.
 - **Series rebaseline.** It gives characters a shared voice without a link that names a book. Assigning such a character that same voice makes a separate copy.
-- **Later books.** A row in a later book that is linked to the target and has no voice of its own follows the target's new voice.
+- **Later books.** A row in a later book that has a full link to the target and no voice of its own follows the target's new voice: it takes the slot and the `voiceUuid` that names its file. A row that already has a `voiceUuid` keeps it, so a linked row with a uuid and no slot still asks for the file of its own uuid.
 - **"Don't reuse"** on another book can later move rows that stayed on the target's old voice.
 - A target with a real link keeps `voiceId`, so it stays on the earlier book's card.
 - Replaced base voice files stay on disk, and nothing in Castwright brings them back.

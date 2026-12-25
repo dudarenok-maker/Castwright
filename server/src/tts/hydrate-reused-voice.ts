@@ -199,14 +199,14 @@ export async function resolveReusedVoiceFields(
 }
 
 /** Return a shallow copy of `character` enriched with the source book's
-    `ttsEngine` + `overrideTtsVoices` + `voiceStyle` when it's a reuse missing
+    `ttsEngine` + `overrideTtsVoices` + `voiceStyle` + `voiceUuid` when it's a reuse missing
     its own bespoke voice; otherwise return the character unchanged. Merges
     (does not clobber) any existing override slots on the character — its own
     slots win — and keeps the character's own persona when it already has one. */
 export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   character: T,
   load: CastLoader,
-): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle'>> {
+): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle' | 'voiceUuid'>> {
   const resolved = await resolveReusedVoiceFields(character, load);
   if (!resolved) return character;
 
@@ -224,10 +224,17 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
     ...(character.overrideTtsVoices ?? {}),
   };
 
+  /* #6243 — the render reads a designed voice from `qwen-<voiceUuid>`, not from the slot's
+     name, so the uuid travels with the slot. A library slot is named by its libraryUuid. */
+  const voiceUuid =
+    character.voiceUuid ??
+    (resolved.overrideTtsVoices.qwen?.libraryUuid ? undefined : resolved.voiceUuid);
+
   return {
     ...character,
     ttsEngine: character.ttsEngine ?? resolved.ttsEngine ?? null,
     overrideTtsVoices: mergedOverrides,
     voiceStyle: character.voiceStyle ?? resolved.voiceStyle,
+    ...(voiceUuid ? { voiceUuid } : {}),
   };
 }

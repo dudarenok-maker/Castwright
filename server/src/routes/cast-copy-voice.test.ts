@@ -38,6 +38,8 @@ let app: Express;
 let oneId: string;
 let twoId: string;
 let threeId: string;
+let hydrateCastReusedVoices: typeof import('../tts/hydrate-reused-voice-workspace.js').hydrateCastReusedVoices;
+let pickVoiceForEngine: typeof import('../tts/voice-mapping.js').pickVoiceForEngine;
 let runBookJob: typeof import('../workspace/book-jobs.js').runBookJob;
 
 const dirOf = (title: string) => join(root, 'books', AUTHOR, SERIES, title);
@@ -125,6 +127,10 @@ beforeAll(async () => {
   process.env.USER_SETTINGS_FILE = join(root, 'user-settings.json');
   const { castCopyVoiceRouter } = await import('./cast-copy-voice.js');
   const { voicesRouter } = await import('./voices.js');
+  const { bookStateRouter } = await import('./book-state.js');
+  const { castDesignRouter } = await import('./cast-design.js');
+  ({ hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js'));
+  ({ pickVoiceForEngine } = await import('../tts/voice-mapping.js'));
   const { makeBookId } = await import('../workspace/paths.js');
   oneId = makeBookId(AUTHOR, SERIES, 'Book One');
   twoId = makeBookId(AUTHOR, SERIES, 'Book Two');
@@ -134,6 +140,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', castCopyVoiceRouter);
   app.use('/api/voices', voicesRouter);
+  app.use('/api/books', bookStateRouter);
+  app.use('/api/books', castDesignRouter);
 });
 
 beforeEach(() => {
@@ -542,5 +550,33 @@ describe('POST copy-voice', () => {
       finish();
       await job.done;
     }
+  });
+
+  it('S1 a linked row of a later book follows the copy, before and after its cast is saved', async () => {
+    const maerin = character('maerin', 'Maerin', { voiceId: 'maerin' });
+    writeBook('Book One', oneId, [wren(), maerin], 'en');
+    writeBook('Book Two', twoId, [{ ...maerin, voiceState: 'reused', ...linkTo(oneId, 'maerin') }], 'en');
+    expect((await copy({}, oneId, 'maerin')).status).toBe(200);
+    const key = `qwen-${row('Book One', 'maerin').voiceUuid}`;
+    expect(existsSync(join(qwenDir(), `${key}.pt`))).toBe(true);
+    const rendersAs = async () => {
+      const [c] = await hydrateCastReusedVoices([row('Book Two', 'maerin') as never]);
+      return pickVoiceForEngine('qwen', c as never);
+    };
+    expect(await rendersAs()).toBe(key);
+
+    const saved = await request(app)
+      .put(`/api/books/${twoId}/state`)
+      .send({ slice: 'cast', patch: { characters: rows('Book Two') } });
+    expect(saved.status, saved.text).toBeLessThan(300);
+    expect(row('Book Two', 'maerin').overrideTtsVoices.qwen.name).toBe(key);
+    expect(row('Book Two', 'maerin').voiceUuid).toBe(row('Book One', 'maerin').voiceUuid);
+    expect(await rendersAs()).toBe(key);
+
+    const design = await request(app)
+      .post(`/api/books/${twoId}/cast/design`)
+      .send({ characterIds: ['maerin'], modelKey: 'qwen3-tts-0.6b' });
+    expect(design.text).toContain('character_skipped');
+    expect(await rendersAs()).toBe(key);
   });
 });
