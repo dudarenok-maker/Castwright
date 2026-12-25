@@ -234,7 +234,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             type="button"
             onClick={lookAgain}
             disabled={busy}
-            className="px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+            className={`${TOUCH_TARGET} px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50`}
           >
             Re-check
           </button>
@@ -326,7 +326,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             <p className="text-xs font-mono text-amber-900/85 break-all">
               {job.manualInstallerPath}
             </p>
-            <PrimaryButton variant="dark" onClick={recheck} icon={false}>
+            <PrimaryButton variant="dark" onClick={recheck} icon={false} className={TOUCH_TARGET}>
               {busy ? 'Re-checking…' : "I've finished — re-check"}
             </PrimaryButton>
           </div>
@@ -335,7 +335,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
         {job.status === 'error' && (
           <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 space-y-2">
             <p className="text-xs text-rose-900">{job.error ?? 'Install failed.'}</p>
-            <PrimaryButton variant="dark" onClick={startInstall} icon={false}>
+            <PrimaryButton variant="dark" onClick={startInstall} icon={false} className={TOUCH_TARGET}>
               {busy ? 'Retrying…' : 'Try again'}
             </PrimaryButton>
           </div>

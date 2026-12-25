@@ -271,6 +271,47 @@ describe('OllamaInstall — not detected', () => {
   });
 });
 
+describe('OllamaInstall — touch targets', () => {
+  const expectTouchTarget = (button: HTMLElement) =>
+    expect(button).toHaveClass('min-h-[44px]', 'fine-pointer:min-h-0');
+  const job = {
+    id: '7',
+    platform: 'win32',
+    arch: 'x64',
+    bytesReceived: 0,
+    bytesTotal: 0,
+    manualInstallerPath: 'C:\\tmp\\OllamaSetup.exe',
+    error: null,
+  };
+  const startJob = async (status: string) => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        jsonResponse(
+          url.endsWith('/detect') ? { installed: false, version: null } : { ...job, status },
+        ),
+      ),
+    );
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: /install ollama/i }));
+  };
+
+  it('Re-check on the installed card', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse({ installed: true, version: 'ollama version 0.5.4' })),
+    );
+    render(<OllamaInstall />);
+    expectTouchTarget(await screen.findByRole('button', { name: 'Re-check' }));
+  });
+
+  it.each([
+    ['installing', /re-check/i],
+    ['error', /try again/i],
+  ])('the button of a job that is %s', async (status, name) => {
+    await startJob(status);
+    expectTouchTarget(await screen.findByRole('button', { name }));
+  });
+});
+
 describe('OllamaInstall — manual install (canInstall: false, #6138)', () => {
   const COMMAND = 'curl -fsSL https://ollama.com/install.sh | sh';
   const absent = { installed: false, version: null, canInstall: false };
