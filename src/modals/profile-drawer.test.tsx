@@ -205,6 +205,8 @@ function renderDrawer(
     /* Render the drawer from the store's live cast row (as layout.tsx does)
        rather than a static prop, so slot mirrors reach it. */
     live?: boolean;
+    /* Other rows of the book's cast, already in the store when the drawer opens. */
+    castRows?: Character[];
   } = {},
 ) {
   const store = makeStore({
@@ -214,7 +216,9 @@ function renderDrawer(
     myVoices: extra.myVoices,
     libraryStatus: extra.libraryStatus,
   });
-  if (extra.live) store.dispatch(castActions.setCharacters([character]));
+  if (extra.live || extra.castRows) {
+    store.dispatch(castActions.setCharacters([...(extra.castRows ?? []), character]));
+  }
   function LiveCharacter({ children }: { children: (c: Character) => React.ReactElement }) {
     const row = useAppSelector((s) => s.cast.characters.find((c) => c.id === character.id));
     return children(row ?? character);
@@ -3856,14 +3860,15 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     ['only a borrowed voiceId', row],
   ];
 
-  function open(character: Character) {
+  function open(character: Character, castRows?: Character[], voice = sourceCard) {
     setVoiceOverride.mockClear();
     const onSave = vi.fn();
     const utils = renderDrawer(character, {
-      voice: sourceCard,
+      voice,
       bookId: 'book-1',
       onSave,
       live: true,
+      castRows,
     });
     const save = () => {
       fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
@@ -3929,7 +3934,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(next.overrideTtsVoices?.qwen?.name).toBe('qwen-v_src');
     expect(next.voiceUuid).toBeUndefined();
     expect(setVoiceOverride).toHaveBeenCalledWith(
-      'v_src',
+      'halloran',
       { engine: 'qwen', name: 'qwen-v_src' },
       { scope: 'series', bookId: 'book-1' },
     );
@@ -3962,11 +3967,115 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     const next = save();
     expect(next.voiceId).toBe('v_src');
     expect(setVoiceOverride).toHaveBeenCalledWith(
-      'v_src',
+      'halloran',
       { engine: 'qwen', name: 'qwen-halloran' },
       { scope: 'series', bookId: 'book-1' },
     );
   });
+
+  /* The row the borrowed id came from, in the same cast. */
+  const narratorRow: Character = {
+    ...baseChar,
+    id: 'narrator',
+    name: 'Narrator',
+    voiceId: 'v_src',
+    voiceUuid: 'uuid-src',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-uuid-src' } },
+  };
+  const bareSlotRow: Character = { ...row, overrideTtsVoices: { qwen: { name: 'qwen-v_src' } } };
+
+  it("a row with its own slot and only a borrowed voiceId never takes the card's uuid", () => {
+    const { save } = open(bareSlotRow, [{ ...narratorRow, id: 'v_src' }], {
+      ...sourceCard,
+      voiceOwner: { bookId: 'book-1', characterId: 'v_src', character: 'Narrator' },
+    });
+
+    const next = save();
+    expect(next.voiceUuid).toBeUndefined();
+    expect(next.voiceId).toBe('v_src');
+    expect(next.overrideTtsVoices?.qwen?.name).toBe('qwen-v_src');
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'halloran',
+      { engine: 'qwen', name: 'qwen-v_src' },
+      { scope: 'series', bookId: 'book-1' },
+    );
+  });
+
+  it('nor when both rows have a slot and only the other one has a uuid', () => {
+    const { save } = open(bareSlotRow, [narratorRow]);
+    expect(save().voiceUuid).toBeUndefined();
+    expect(setVoiceOverride.mock.calls[0][0]).toBe('halloran');
+  });
+
+  it("nor when only the card says whose voice it is", () => {
+    const { save } = open(bareSlotRow);
+    expect(save().voiceUuid).toBeUndefined();
+  });
+
+  it("a row whose card is its own voice still takes the card's uuid", () => {
+    const { save } = open(bareSlotRow, [], {
+      ...sourceCard,
+      voiceOwner: { bookId: 'book-0', characterId: 'halloran', character: 'Captain Halloran' },
+    });
+    expect(save().voiceUuid).toBe('uuid-src');
+  });
+
+  it.each([
+    ['Auto', { kokoro: { name: 'af_heart' } }, /^Auto/, null, undefined],
+    [
+      'a Kokoro voice',
+      {},
+      /bm_george/i,
+      { engine: 'kokoro', name: 'bm_george' },
+      { kokoro: { name: 'bm_george' } },
+    ],
+  ])(
+    'the preset picker writes %s to the row itself, not to the source',
+    async (_label, own, option, override, saved) => {
+      setVoiceOverride.mockClear();
+      const card: Voice = { ...sourceCard, overrideTtsVoices: { kokoro: { name: 'am_adam' } } };
+      const { store } = renderDrawer(
+        {
+          ...row,
+          ttsEngine: 'kokoro',
+          matchedFrom: { bookTitle: 'Book' } as never,
+          overrideTtsVoices: own,
+        },
+        {
+          voice: card,
+          voices: [card],
+          bookId: 'book-1',
+          live: true,
+          castRows: [narratorRow],
+          baseVoices: ['af_heart', 'am_adam', 'bm_george'].map((name) => ({
+            engine: 'kokoro' as const,
+            name,
+          })),
+        },
+      );
+      const trigger = await screen.findByRole('button', { name: /Model voice override/i });
+      expect(trigger).not.toHaveTextContent(/am_adam/i);
+      fireEvent.click(trigger);
+      fireEvent.click(screen.getByRole('option', { name: option }));
+
+      await waitFor(() =>
+        expect(setVoiceOverride).toHaveBeenCalledWith('halloran', override, {
+          scope: 'series',
+          bookId: 'book-1',
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          store.getState().cast.characters.find((c) => c.id === 'halloran')?.overrideTtsVoices,
+        ).toEqual(saved),
+      );
+      expect(store.getState().voices.voices).toEqual([card]);
+      expect(store.getState().cast.characters.find((c) => c.id === 'narrator')).toEqual(
+        narratorRow,
+      );
+    },
+  );
 
   it('a row with a full link keeps the card voice, uuid and override write', () => {
     const { save } = open({

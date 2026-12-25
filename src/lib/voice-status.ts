@@ -86,6 +86,29 @@ export function countMissingVariants(
 export const hasOwnDesign = (c: Character): boolean =>
   !!(c.overrideTtsVoices?.qwen?.name || c.overrideTtsVoices?.qwen?.libraryUuid);
 
+/** #6243: does this row only borrow its voice link (an old Assign put another character's
+    `voiceId` on it, or a `matchedFrom` that names no book)? The same rule as the server's
+    `borrowsVoiceLink` (server/src/workspace/borrowed-voice-link.ts). */
+export function borrowsVoiceLink(c: Character, cast: Character[]): boolean {
+  if (c.matchedFrom?.bookId) return false;
+  if (c.matchedFrom) return true;
+  if (!c.voiceId || c.voiceId === c.id) return false;
+  return cast.some(
+    (o) =>
+      o.id !== c.id &&
+      (o.id === c.voiceId ||
+        (o.voiceId === c.voiceId &&
+          (!!o.matchedFrom?.bookId ||
+            (hasOwnDesign(o) && (!hasOwnDesign(c) || (!!o.voiceUuid && slotOnLinkFile(c))))))),
+  );
+}
+
+/** A designed slot with no uuid: the row renders from the file under `voiceId`. */
+const slotOnLinkFile = (c: Character): boolean => {
+  const slot = c.overrideTtsVoices?.qwen;
+  return !!slot?.name && !c.voiceUuid && !slot.libraryUuid && slot.provenance !== 'cloned';
+};
+
 /** A full link to a designed voice. A bare voiceId is not one, and the card's ttsVoice comes from the first row scanned. */
 function followsDesignedVoice(c: Character, voice: Voice | undefined): boolean {
   const card = voice?.overrideTtsVoices?.qwen;
