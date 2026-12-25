@@ -29,6 +29,7 @@ import {
 } from './venv-bootstrap.js';
 import {
   VenvBootstrap,
+  withBootInRuntime,
   type VenvBootstrapJobStatus,
 } from '../tts/venv-bootstrap.js';
 
@@ -345,5 +346,35 @@ describe('POST /api/setup/venv/bootstrap { update: true }', () => {
     expect(bootstrap.getActiveJob()).toBeNull();
     expect(kill).not.toHaveBeenCalled();
     expect(spawnFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/setup/venv/bootstrap while boot works in the runtime (#6264)', () => {
+  it.each([
+    ['install', {}],
+    ['rebuild', { rebuild: true }],
+    ['update', { update: true }],
+  ])('409s a request to %s before it does anything, and takes it afterwards', async (_n, body) => {
+    const findPythonFn = vi.fn(() => null);
+    const detectVenvFn = vi.fn(() => 'absent' as const);
+    setVenvBootstrap(new VenvBootstrap({ repoRoot: '/repo', findPythonFn, detectVenvFn }));
+    const app = makeApp();
+    let finish = (): void => {};
+    const boot = withBootInRuntime(() => new Promise<void>((r) => (finish = r)));
+    try {
+      const res = await request(app).post('/api/setup/venv/bootstrap').send(body);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: 'The voice engine runtime is being updated. Try again in a few minutes.',
+        busyBooks: [],
+      });
+      expect(findPythonFn).not.toHaveBeenCalled();
+      expect(detectVenvFn).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await boot;
+    }
+    const after = await request(app).post('/api/setup/venv/bootstrap').send(body);
+    expect(after.status).toBe(202);
   });
 });

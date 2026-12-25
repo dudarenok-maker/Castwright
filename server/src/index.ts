@@ -101,6 +101,7 @@ import { getVenvBootstrap } from './routes/venv-bootstrap.js';
 import {
   getRunningVenvBootstrapJob,
   PARKED_RUNTIME_UPDATING,
+  withBootInRuntime,
   type VenvBootstrap,
 } from './tts/venv-bootstrap.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
@@ -260,7 +261,7 @@ export async function bootStartSidecarAfterCoquiExtras(
   try {
     /* #433 — a parked engine has no runtime for the check to install into,
        except the one boot has just updated. */
-    if (updated || supervisor.parked?.() == null) await ensure();
+    if (updated || supervisor.parked?.() == null) await withBootInRuntime(ensure);
   } catch (err) {
     console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
   }

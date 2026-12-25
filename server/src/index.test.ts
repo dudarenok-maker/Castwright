@@ -24,7 +24,11 @@ import {
   createSidecarSupervisor,
   registerActiveSupervisor,
 } from './tts/sidecar-supervisor.js';
-import { registerVenvBootstrap, VenvBootstrap } from './tts/venv-bootstrap.js';
+import {
+  isBootInRuntime,
+  registerVenvBootstrap,
+  VenvBootstrap,
+} from './tts/venv-bootstrap.js';
 import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
 import { runtimeState } from './diagnostics/venv.js';
 import { needsPythonRebuild } from './tts/runtime-rebuild.js';
@@ -1213,5 +1217,26 @@ describe('boot updates the runtime after an image update (#433)', () => {
     expect(block).toContain(
       'bootUpdateRuntime(sidecarSupervisor!, getVenvBootstrap(), bootRepoRoot)',
     );
+  });
+});
+
+/* #6264 — a Rebuild or install must not remove the runtime under boot's pip run;
+   the route refuses on this flag (routes/venv-bootstrap.route.test.ts). */
+describe('boot marks the runtime as in use while the extras run (#6264)', () => {
+  const supervisor = () => ({ start: vi.fn(async () => {}), parked: () => null });
+
+  it.each(['succeed', 'throw'])('set during the extras, clear after they %s', async (outcome) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen: boolean[] = [isBootInRuntime()];
+    try {
+      await bootStartSidecarAfterCoquiExtras(supervisor(), async () => {
+        seen.push(isBootInRuntime());
+        if (outcome === 'throw') throw new Error('pip exploded');
+      });
+    } finally {
+      warn.mockRestore();
+    }
+    seen.push(isBootInRuntime());
+    expect(seen).toEqual([false, true, false]);
   });
 });

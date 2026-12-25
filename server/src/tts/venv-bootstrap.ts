@@ -101,6 +101,24 @@ export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
   return registered?.getRunningJob() ?? null;
 }
 
+/* #6264 — true while boot itself runs pip in the runtime (the Coqui extras),
+   which is not a job of this class. A runtime job would remove or reinstall
+   the files under it, so the route refuses one. */
+let bootInRuntime = false;
+
+export async function withBootInRuntime<T>(fn: () => Promise<T>): Promise<T> {
+  bootInRuntime = true;
+  try {
+    return await fn();
+  } finally {
+    bootInRuntime = false;
+  }
+}
+
+export function isBootInRuntime(): boolean {
+  return bootInRuntime;
+}
+
 /** The parked reason while boot updates the runtime to a new image. */
 export const PARKED_RUNTIME_UPDATING = 'The voice engine runtime is being updated.';
 
