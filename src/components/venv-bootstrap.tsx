@@ -1,6 +1,8 @@
 /* In-app voice-engine runtime bootstrap affordance (fs-21 wave 1b).
    CONTROLLED: the idle state comes from a required `status` prop (derived from
    models-status by the parent); the card owns only the bootstrap-job POST/poll.
+   It also follows `status.job`, a job this card did not start (#433).
+
    Three idle states driven by status:
 
      1. installedOnDisk                 → green "Voice engine runtime ready" card
@@ -10,7 +12,8 @@
                                           runtime" button that POSTs bootstrap
 
    Routes:
-     POST /api/setup/venv/bootstrap       → { id, status, step, error, ... } (202)
+     POST /api/setup/venv/bootstrap       → { id, status, step, error, ... } (202);
+                                            `{ rebuild: true }` replaces the runtime
      GET  /api/setup/venv/bootstrap/:id   → poll
 
    The process/liveness pill is rendered by the parent (StepVoice), NOT here —
@@ -18,8 +21,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { PrimaryButton } from './primitives';
-import type { RuntimeProcessState } from '../lib/api';
+import type { ModelsStatus, RuntimeProcessState } from '../lib/api';
 import type { components as ApiComponents } from '../lib/api-types';
+import { VenvRebuildDialog } from './venv-rebuild-dialog';
+import { RUNTIME_NAME, installedOptionalEngines, runtimeSizeSentence } from './venv-runtime';
+import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 
 /* fe-57 (#1883): was hand-written, and was WRONG — it declared
    `status: 'installing'`, which this endpoint never emits. The venv
@@ -33,18 +39,50 @@ export type VenvBootstrapJob = ApiComponents['schemas']['VenvBootstrapJob'];
 
 const POLL_INTERVAL_MS = 1_500;
 
+/* A restarted server numbers its jobs from 1 again, so the id alone is not enough. */
+const jobKey = (j: VenvBootstrapJob) => `${j.id}:${j.startedAt}`;
+
 export function VenvBootstrap({
   status,
+  engines,
+  updating = false,
+  allowRebuild = false,
   onBootstrapped,
 }: {
   // `process` is part of the prop shape for uniformity but the CARD is disk-only.
-  status: { installedOnDisk: boolean; pythonFound: boolean; process: RuntimeProcessState };
+  status: {
+    installedOnDisk: boolean;
+    pythonFound: boolean;
+    process: RuntimeProcessState;
+  } & Partial<Pick<ModelsStatus['runtime'], 'wantedProfile' | 'needsRebuild' | 'fallback' | 'job'>>;
+  /** Install states, so a Rebuild can name what it removes. */
+  engines?: ModelsStatus['engines'];
+  /** The running job is the automatic update. */
+  updating?: boolean;
+  /** Offer Rebuild on a runtime nothing is wrong with. */
+  allowRebuild?: boolean;
+  /** Called when a job ends, however it ends. */
   onBootstrapped?: () => void;
 }) {
   const [job, setJob] = useState<VenvBootstrapJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  /* A failed install is stale once the runtime is on disk (#1647); any other
+     failed job has something to say over a runtime that is still there. */
+  const [installJobId, setInstallJobId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* Polls missed in a row. Counting them re-arms the poll, since `job` does not
+     change when one fails. */
+  const [missed, setMissed] = useState(0);
+  /* A job the server no longer knows, which a stale `status.job` must not revive. */
+  const forgotten = useRef<string | null>(null);
+
+  const running = status.job ?? null;
+  useEffect(() => {
+    if (!running || jobKey(running) === forgotten.current) return;
+    setJob((prev) => (prev && jobKey(prev) === jobKey(running) ? prev : running));
+  }, [running]);
 
   useEffect(() => {
     if (!job) return;
@@ -52,35 +90,72 @@ export function VenvBootstrap({
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/setup/venv/bootstrap/${job.id}`);
+        const res = await fetch(`/api/setup/venv/bootstrap/${job.id}`, {
+          signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+        });
+        if (res.status === 404) {
+          /* The server restarted: the parent re-reads the state from disk. */
+          forgotten.current = jobKey(job);
+          setMissed(0);
+          setJob((prev) => (prev && jobKey(prev) === jobKey(job) ? null : prev));
+          onBootstrapped?.();
+          return;
+        }
+        const refused = pollRefusal(res.status);
+        if (refused) {
+          setMissed(0);
+          setJob({ ...job, status: 'error', error: refused });
+          return;
+        }
         if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
         const body = (await res.json()) as VenvBootstrapJob;
+        setMissed(0);
         setJob(body);
-        if (body.status === 'installed') {
+        if (body.status === 'installed' || body.status === 'error') {
           onBootstrapped?.();
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setMissed((n) => n + 1);
       }
     }, POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [job, onBootstrapped]);
+  }, [job, missed, onBootstrapped]);
 
-  const startBootstrap = async () => {
+  const startBootstrap = async (rebuild = false) => {
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch('/api/setup/venv/bootstrap', { method: 'POST' });
-      if (!res.ok) throw new Error(`start failed: HTTP ${res.status}`);
-      setJob((await res.json()) as VenvBootstrapJob);
+      const res = await fetch('/api/setup/venv/bootstrap', {
+        method: 'POST',
+        ...(rebuild
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ rebuild: true }),
+            }
+          : {}),
+      });
+      if (!res.ok) {
+        const refusal = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(refusal?.error ?? `start failed: HTTP ${res.status}`);
+      }
+      const started = (await res.json()) as VenvBootstrapJob;
+      setInstallJobId(rebuild ? null : started.id);
+      setJob(started);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
+
+  const fallbackNote = status.fallback ? (
+    <p className="text-xs text-amber-800">
+      Your {RUNTIME_NAME[status.fallback.wanted as keyof typeof RUNTIME_NAME] ?? status.fallback.wanted}{' '}
+      card could not be used; running on the CPU.
+    </p>
+  ) : null;
 
   // Job in progress. BOTH pre-terminal states must render the card: the job
   // starts at 'detecting' and spends the long tail in 'bootstrapping'.
@@ -93,15 +168,16 @@ export function VenvBootstrap({
       >
         <div className="flex items-center gap-3">
           <span className="w-3 h-3 rounded-full border-2 border-magenta border-t-transparent animate-spin" />
-          <p className="text-sm font-semibold text-ink">Setting up the voice engine runtime…</p>
+          <p className="text-sm font-semibold text-ink">
+            {updating ? 'Updating' : 'Setting up'} the voice engine runtime…
+          </p>
         </div>
+        {job.step && <p className="text-xs text-ink/60">{job.step}</p>}
         <p className="text-xs text-ink/60">
-          {job.step ??
-            'This downloads ~2 GB of Python packages and can take several minutes.'}
+          {updating ? '' : `${runtimeSizeSentence(status.wantedProfile)} `}
+          This can take several minutes.
         </p>
-        <p className="text-xs text-ink/60">
-          This downloads ~2 GB of Python packages and can take several minutes.
-        </p>
+        {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }
@@ -117,7 +193,7 @@ export function VenvBootstrap({
       >
         <p className="text-sm font-semibold text-rose-900">Setup failed</p>
         <p className="text-xs text-rose-900/80">{job.error ?? 'Bootstrap failed.'}</p>
-        <PrimaryButton variant="dark" onClick={startBootstrap} icon={false}>
+        <PrimaryButton variant="dark" onClick={() => void startBootstrap()} icon={false}>
           {busy ? 'Retrying…' : 'Try again'}
         </PrimaryButton>
       </div>
@@ -126,27 +202,69 @@ export function VenvBootstrap({
 
   // State 1: runtime present on disk (or just installed)
   if (status.installedOnDisk || job?.status === 'installed') {
+    const needsRebuild = status.needsRebuild ?? null;
+    const jobError =
+      job?.status === 'error' && job.id !== installJobId ? (job.error ?? 'Failed.') : null;
     return (
       <div
         data-testid="venv-bootstrap-ready"
-        className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4"
+        className={[
+          'rounded-2xl border p-4 space-y-2',
+          needsRebuild ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50',
+        ].join(' ')}
       >
-        <div className="flex items-center gap-3">
-          <span className="w-2 h-2 rounded-full bg-emerald-600" />
-          <div className="flex-1">
-            <p className="text-sm font-semibold text-emerald-900">Voice engine runtime ready</p>
-            <p className="text-xs text-emerald-900/70">
-              The Python runtime is set up — all voice engines can be loaded.
+        <div className="flex items-center gap-3 flex-wrap">
+          <span
+            className={`w-2 h-2 rounded-full ${needsRebuild ? 'bg-amber-600' : 'bg-emerald-600'}`}
+          />
+          <div className="flex-1 min-w-[12rem]">
+            <p
+              className={`text-sm font-semibold ${needsRebuild ? 'text-amber-900' : 'text-emerald-900'}`}
+            >
+              {needsRebuild
+                ? 'Voice engine runtime needs a rebuild'
+                : 'Voice engine runtime ready'}
+            </p>
+            <p
+              className={`text-xs ${needsRebuild ? 'text-amber-900/80' : 'text-emerald-900/70'}`}
+            >
+              {needsRebuild === 'python'
+                ? 'It was built for a different Python and cannot start.'
+                : needsRebuild === 'card'
+                  ? 'It was built for a different card than the one now in use.'
+                  : 'The Python runtime is set up — all voice engines can be loaded.'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onBootstrapped?.()}
-            className="px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+            className="min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
           >
             Re-check
           </button>
+          {(needsRebuild || allowRebuild) && (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              disabled={busy}
+              className="min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs font-semibold text-ink hover:bg-ink/5 disabled:opacity-50"
+            >
+              {busy ? 'Starting…' : 'Rebuild the runtime'}
+            </button>
+          )}
         </div>
+        {fallbackNote}
+        {(error ?? jobError) && <p className="text-xs text-rose-700">{error ?? jobError}</p>}
+        <VenvRebuildDialog
+          open={confirming}
+          wantedProfile={status.wantedProfile}
+          installed={engines ? installedOptionalEngines(engines) : null}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            void startBootstrap(true);
+          }}
+        />
       </div>
     );
   }
@@ -159,9 +277,9 @@ export function VenvBootstrap({
         className="rounded-2xl border border-ink/10 bg-canvas p-4 space-y-3"
       >
         <div>
-          <p className="text-sm font-semibold text-ink">Python 3.11 not found</p>
+          <p className="text-sm font-semibold text-ink">Python 3.12 not found</p>
           <p className="mt-1 text-xs text-ink/60">
-            The voice engine runtime requires Python 3.11. Install it from{' '}
+            The voice engine runtime requires Python 3.12. Install it from{' '}
             <span className="font-medium text-ink">python.org</span>, then run these
             commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
             directory:
@@ -171,7 +289,7 @@ export function VenvBootstrap({
         <div className="space-y-2">
           <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`py -3.11 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements.txt`}
+            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements.txt`}
           </pre>
         </div>
 
@@ -180,7 +298,7 @@ export function VenvBootstrap({
             macOS / Linux
           </p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`python3.11 -m venv .venv\n.venv/bin/python -m pip install -r requirements.txt`}
+            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements.txt`}
           </pre>
         </div>
 
@@ -206,10 +324,15 @@ export function VenvBootstrap({
         <p className="text-sm font-semibold text-ink">Voice engine runtime not set up</p>
         <p className="mt-1 text-xs text-ink/60">
           Voice engines need a Python runtime with their dependencies installed.
-          This is a one-time setup (~2 GB download).
+          This is a one-time setup. {runtimeSizeSentence(status.wantedProfile)}
         </p>
       </div>
-      <PrimaryButton variant="dark" onClick={startBootstrap} disabled={busy} icon={false}>
+      <PrimaryButton
+        variant="dark"
+        onClick={() => void startBootstrap()}
+        disabled={busy}
+        icon={false}
+      >
         {busy ? 'Starting…' : 'Set up the voice engine runtime'}
       </PrimaryButton>
       {error && <p className="text-xs text-rose-700">{error}</p>}

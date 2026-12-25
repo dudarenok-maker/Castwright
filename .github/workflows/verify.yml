@@ -795,6 +795,72 @@ jobs:
         shell: bash
         run: npm run test:hooks
 
+  # ops-2 (#433): build the image, check the compose files and smoke-test the
+  # image, so a change that breaks the container cannot merge. A leg of this
+  # workflow rather than its own, because `npm run verify` is the only battery
+  # check `main` requires. The runner has no GPU: the smoke test runs the
+  # published image itself on the CPU. No Setup Node: the Dockerfile installs
+  # its own. Gated at STEP level like every other leg.
+  docker:
+    name: Docker image (build + smoke)
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # A manual run installs the NVIDIA runtime; drop toolchains this job never uses.
+      # supports: docker
+      - name: Free disk space
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
+      # supports: docker
+      - name: Build the image
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        run: docker build -t castwright:ci .
+
+      # Plan 307 L12 (#433): so the image cannot quietly grow back. Measured
+      # inside a container: `docker image inspect` reports the compressed size on
+      # a containerd image store.
+      # supports: docker
+      - name: Check the image size
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        run: |
+          kib="$(docker run --rm --entrypoint du castwright:ci -sxk / | cut -f1)"
+          echo "Image size unpacked: $((kib * 1024 / 1000000)) MB"
+          if ! [ "$kib" -le $((600 * 1000 * 1000 / 1024)) ]; then
+            echo "::error::the image is above 600 MB unpacked"
+            exit 1
+          fi
+
+      # supports: docker
+      - name: Check the compose files
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.cpu.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.lan.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.amd.yml config -q
+
+      # leg: docker
+      - name: Smoke-test the image
+        if: fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared
+        # A manual run installs the NVIDIA runtime; a pull request lets detection
+        # decide, which on a runner without a card is the CPU one.
+        env:
+          ACCELERATOR: ${{ github.event_name == 'workflow_dispatch' && 'nvidia' || '' }}
+        run: bash docker/smoke.sh castwright:ci
+
+      # Also after a failure: a full disk is the likeliest one.
+      # supports: docker
+      - name: Disk space afterwards
+        if: ${{ !cancelled() && (fromJSON(needs.detect.outputs.scopes).docker || fromJSON(needs.detect.outputs.scopes).shared) }}
+        run: df -h /
+
   # Thin aggregator — see the top-of-file comment. Keeps the "npm run verify"
   # status-check name (required on main's branch-protection ruleset) stable
   # while the real work runs concurrently in the named jobs above.
@@ -812,6 +878,7 @@ jobs:
         e2e-visual,
         build,
         windows-tests,
+        docker,
       ]
     runs-on: ubuntu-latest
     if: always()

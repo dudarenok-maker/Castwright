@@ -17,6 +17,7 @@
  * `fetch` mocked. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 
 export interface PullJob {
   id: string;
@@ -54,6 +55,9 @@ interface ModelPullStatusProps {
   /** Called once when a pull job reaches the terminal 'pulled' state, so a
       parent can re-fetch the model list (e.g. dispatch fetchAnalyzerModels). */
   onPulled?: () => void;
+  /** In a container Ollama can't be installed from the app, so the unreachable
+      notice must not say to. */
+  inContainer?: boolean;
 }
 
 const POLL_INTERVAL_MS = 1_000;
@@ -62,12 +66,19 @@ function formatMB(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullStatusProps) {
+export function ModelPullStatus({
+  health,
+  pullableModels,
+  onPulled,
+  inContainer = false,
+}: ModelPullStatusProps) {
   const [localHealth, setLocalHealth] = useState<OllamaHealthEnvelope | null>(health);
   const [refreshing, setRefreshing] = useState(false);
   const [pullJob, setPullJob] = useState<PullJob | null>(null);
   const [pullError, setPullError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* Polls missed in a row; see venv-bootstrap.tsx. */
+  const [missed, setMissed] = useState(0);
   /* Guard so onPulled fires exactly once per terminal-pulled job, not on
      every re-run of the polling effect. */
   const notifiedPulledId = useRef<string | null>(null);
@@ -107,18 +118,34 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/ollama/pull/${pullJob.id}`);
+        const res = await fetch(`/api/ollama/pull/${pullJob.id}`, {
+          signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+        });
+        if (res.status === 404) {
+          /* The server restarted: re-read which models are on disk. */
+          setMissed(0);
+          setPullJob(null);
+          void refresh();
+          return;
+        }
+        const refused = pollRefusal(res.status);
+        if (refused) {
+          setMissed(0);
+          setPullJob({ ...pullJob, status: 'error', error: refused });
+          return;
+        }
         if (!res.ok) throw new Error(`pull poll failed: HTTP ${res.status}`);
         const body = (await res.json()) as PullJob;
+        setMissed(0);
         setPullJob(body);
-      } catch (e) {
-        setPullError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setMissed((n) => n + 1);
       }
     }, POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [pullJob, refresh, onPulled]);
+  }, [pullJob, missed, refresh, onPulled]);
 
   const startPull = async (model: string) => {
     setPullError(null);
@@ -173,8 +200,9 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
 
       {!isReachable && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          Local Ollama daemon is unreachable. Pulls go through the daemon — start it (or
-          install Ollama in the section above) and click "Refresh available models."
+          {inContainer
+            ? 'Ollama is unreachable. Pulls go through it — set it up as described above and click "Refresh available models."'
+            : 'Local Ollama daemon is unreachable. Pulls go through the daemon — start it (or install Ollama in the section above) and click "Refresh available models."'}
         </div>
       )}
 
@@ -253,6 +281,7 @@ export function ModelPullStatus({ health, pullableModels, onPulled }: ModelPullS
           <p>{pullJob.error}</p>
         </div>
       )}
+      {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       {pullError && <p className="text-xs text-rose-700">{pullError}</p>}
     </div>
   );

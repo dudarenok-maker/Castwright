@@ -512,7 +512,7 @@ Design rationale:
   `api = USE_MOCKS ? mock : real`. Components import from `api.*` with a
   bounded, deliberate exception set: the install/detect/provisioning
   surfaces (`/api/{ollama,qwen,kokoro,coqui,whisper}/{detect,install}`,
-  `/api/ollama/{pull,refresh}`, `/api/setup/venv/bootstrap`,
+  `/api/ollama/{pull,refresh}`, `/api/ffmpeg/*`, `/api/setup/venv/bootstrap`,
   `POST /api/analyzer/endpoints/detect-context`) talk to the local machine
   (Detect reads a user-run llama.cpp / llama-swap server's `/props`) and have
   no mock counterpart; `mini-player`'s `keepalive`

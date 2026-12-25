@@ -7,11 +7,12 @@
      POST /api/whisper/install/:id/recheck → re-probe
 
    Progress is STEP-based (install-whisper.mjs streams `[install-whisper]` step
-   lines). Self-contained — owns its polling loop, no redux. */
+   lines). Self-contained — owns its install job, no redux. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 
 export type WhisperInstallState = 'not-installed' | 'model-missing' | 'ready';
 
@@ -29,8 +30,6 @@ interface DetectResp {
   installed: boolean;
 }
 
-const POLL_INTERVAL_MS = 1_500;
-
 export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {}) {
   const [detect, setDetect] = useState<DetectResp | null>(null);
   const [job, setJob] = useState<WhisperInstallJob | null>(null);
@@ -40,7 +39,6 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
      default (registry.ts), so a failed/slow config fetch never shows a wrong
      model name, only a possibly-stale one. */
   const [asrModel, setAsrModel] = useState<string>('base');
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const doDetect = useCallback(async () => {
     try {
@@ -77,28 +75,10 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/whisper/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as WhisperInstallJob;
-        setJob(body);
-        if (body.status === 'installed') {
-          void doDetect();
-          onInstalled?.();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, doDetect, onInstalled]);
+  const lost = useInstallJobPoll('/api/whisper/install', job, setJob, () => {
+    void doDetect();
+    onInstalled?.();
+  });
 
   const startInstall = async () => {
     setError(null);
@@ -158,6 +138,7 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
         <p className="text-xs text-ink/60">
           {job.step ?? 'Installing faster-whisper + downloading the model — this can take a minute.'}
         </p>
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

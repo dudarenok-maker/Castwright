@@ -42,6 +42,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 
 export type InstallJobStatus =
   | 'idle'
@@ -97,6 +98,10 @@ export interface InstallBootstrapOptions {
   /* Stubbable Ollama detection. Returns the version string if found,
      or null if `ollama -v` is not on PATH. */
   detectOllama?: () => Promise<string | null>;
+  /* Asks the configured Ollama server for its version. detect() uses it only
+     when the local check finds nothing (#433: Ollama in its own container or on
+     another machine). Returns null when there is no valid answer. */
+  probeOllama?: () => Promise<string | null>;
   /* Directory the installer downloads to. Defaults to OS temp.
      Tests pass an isolated dir. */
   downloadDir?: string;
@@ -148,6 +153,21 @@ async function defaultDetectOllama(spawnFn: SpawnFn): Promise<string | null> {
   });
 }
 
+/** Default server probe: GET /api/version on the configured Ollama URL, with a
+    2-second limit. Only a 200 with a string `version` counts. */
+export async function probeOllamaServer(fetchFn: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchFn(`${getResolvedOllamaUrl()}/api/version`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (res.status !== 200) return null;
+    const body = (await res.json()) as { version?: unknown } | null;
+    return typeof body?.version === 'string' ? body.version : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Default HTTP fetcher — adapts global fetch to our HttpResponse shape. */
 async function defaultHttpFn(url: string): Promise<HttpResponse> {
   const res = await fetch(url, { method: 'GET', redirect: 'follow' });
@@ -180,6 +200,7 @@ export class InstallBootstrap {
   private readonly getPlatform: () => NodeJS.Platform;
   private readonly getArch: () => string;
   private readonly detectOllamaFn: () => Promise<string | null>;
+  private readonly probeOllamaFn: () => Promise<string | null>;
   private readonly downloadDir: string;
 
   constructor(opts: InstallBootstrapOptions = {}) {
@@ -196,12 +217,19 @@ export class InstallBootstrap {
     this.getPlatform = opts.getPlatform ?? (() => process.platform);
     this.getArch = opts.getArch ?? (() => process.arch);
     this.detectOllamaFn = opts.detectOllama ?? (() => defaultDetectOllama(this.spawnFn));
+    this.probeOllamaFn =
+      opts.probeOllama ??
+      refuseUnderVitest(
+        () => probeOllamaServer(),
+        'InstallBootstrap: real server probe refused under vitest (#3712); inject probeOllama',
+      );
     this.downloadDir = opts.downloadDir ?? tmpdir();
   }
 
-  /** Detect Ollama without kicking off a job. Used by GET /detect. */
+  /** Detect Ollama without kicking off a job. Used by GET /detect. A local
+      `ollama` wins; otherwise a reachable configured server counts as installed. */
   async detect(): Promise<{ installed: boolean; version: string | null }> {
-    const version = await this.detectOllamaFn();
+    const version = (await this.detectOllamaFn()) ?? (await this.probeOllamaFn());
     return { installed: version !== null, version };
   }
 

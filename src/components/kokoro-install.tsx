@@ -10,8 +10,9 @@
    download has no single byte total). Kokoro is the DEFAULT engine — copy frames
    it as such. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface KokoroInstallJob {
@@ -23,8 +24,6 @@ export interface KokoroInstallJob {
   updatedAt: number;
 }
 
-const POLL_INTERVAL_MS = 1_500;
-
 export function KokoroInstall({
   status,
   onInstalled,
@@ -35,29 +34,8 @@ export function KokoroInstall({
   const [job, setJob] = useState<KokoroInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/kokoro/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as KokoroInstallJob;
-        setJob(body);
-        if (body.status === 'installed') {
-          onInstalled?.();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, onInstalled]);
+  const lost = useInstallJobPoll('/api/kokoro/install', job, setJob, () => onInstalled?.());
 
   const startInstall = async () => {
     setError(null);
@@ -238,6 +216,7 @@ export function KokoroInstall({
         <p className="text-xs text-ink/60">
           {job.step ?? 'Downloading Kokoro weights (~330 MB) — this should only take a minute.'}
         </p>
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

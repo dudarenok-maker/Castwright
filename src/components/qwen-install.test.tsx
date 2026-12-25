@@ -2,7 +2,7 @@
    prop; a stubbed fetch drives only the install-job POST/poll. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { QwenInstall } from './qwen-install';
 
 const fetchMock = vi.fn();
@@ -98,5 +98,80 @@ describe('QwenInstall — install job', () => {
     await waitFor(() => expect(screen.getByTestId('qwen-install-error')).toBeInTheDocument());
     expect(screen.getByText(/pip failed/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
+});
+
+describe('QwenInstall on a CPU runtime (#433)', () => {
+  it.each(['not-installed', 'weights-missing', 'package-missing'] as const)(
+    'says Qwen needs a graphics card instead of offering it (%s)',
+    (state) => {
+      render(<QwenInstall status={{ state, packageBroken: false, packageFault: 'ok' }} cpuRuntime />);
+      expect(screen.getByTestId('qwen-install-needs-gpu')).toHaveTextContent(/needs a graphics card/i);
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    },
+  );
+
+  it('still shows an installed Qwen as installed', () => {
+    render(
+      <QwenInstall status={{ state: 'ready', packageBroken: false, packageFault: 'ok' }} cpuRuntime />,
+    );
+    expect(screen.getByTestId('qwen-install-ready')).toBeInTheDocument();
+  });
+});
+
+/* #433 review — one failed poll must not freeze the progress card. */
+describe('QwenInstall — a poll that fails', () => {
+  const running = { id: '1', status: 'installing', step: 'Pre-fetching models', error: null };
+  const notInstalled = { state: 'not-installed' as const, packageBroken: false, packageFault: 'ok' as const };
+  const tick = () => act(() => vi.advanceTimersByTimeAsync(1_500));
+
+  function stubPolls(...answers: Array<() => Promise<Response>>) {
+    const polls = vi.fn();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(jsonResponse(running));
+      polls();
+      return (answers.length > 1 ? answers.shift()! : answers[0]!)();
+    });
+    return polls;
+  }
+  const ok = (body: unknown) => () => Promise.resolve(jsonResponse(body));
+  const down = () => Promise.reject(new TypeError('Failed to fetch'));
+
+  async function install() {
+    fireEvent.click(screen.getByRole('button', { name: /install qwen3-tts/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps polling after a network error, says so, and finishes', async () => {
+    const onInstalled = vi.fn();
+    stubPolls(down, down, ok(running), ok({ ...running, status: 'installed' }));
+    render(<QwenInstall status={notInstalled} onInstalled={onInstalled} />);
+    await install();
+    await tick();
+    expect(screen.getByTestId('qwen-install-job')).toHaveTextContent(/connection lost.*retrying/i);
+    await tick();
+    await tick();
+    expect(screen.getByTestId('qwen-install-job')).not.toHaveTextContent(/connection lost/i);
+    await tick();
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a job the server no longer knows and asks the parent to re-read', async () => {
+    const onInstalled = vi.fn();
+    const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status: 404 })));
+    render(<QwenInstall status={notInstalled} onInstalled={onInstalled} />);
+    await install();
+    await tick();
+    await tick();
+    expect(screen.getByTestId('qwen-install-not-detected')).toBeInTheDocument();
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+    expect(polls).toHaveBeenCalledTimes(1);
   });
 });

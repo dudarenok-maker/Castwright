@@ -1,7 +1,7 @@
 /* Plan 61 — ModelPullStatus per-row state machine. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { ModelPullStatus } from './model-pull-status';
 
 const fetchMock = vi.fn();
@@ -252,5 +252,92 @@ describe('ModelPullStatus — refresh', () => {
     await waitFor(() => {
       expect(screen.getByTestId('model-row-qwen3.5:4b')).toHaveTextContent(/on disk/i);
     });
+  });
+});
+
+/* #433 review — one failed poll must not freeze the progress bar. */
+describe('ModelPullStatus — a poll that fails', () => {
+  const running = {
+    id: '1',
+    model: 'llama3.1:8b',
+    status: 'pulling',
+    lastStatusMessage: 'downloading',
+    bytesReceived: 1,
+    bytesTotal: 10,
+    error: null,
+    startedAt: 1,
+    updatedAt: 1,
+  };
+  const health = { status: 'reachable' as const, url: '', models: [] };
+  const tick = () => act(() => vi.advanceTimersByTimeAsync(1_000));
+  const progress = () => screen.queryByTestId('model-pull-progress-llama3.1:8b');
+
+  function stubPolls(...answers: Array<() => Promise<Response>>) {
+    const polls = vi.fn();
+    fetchMock.mockImplementation((url: string) => {
+      if (url === '/api/ollama/pull') return Promise.resolve(jsonResponse(running));
+      if (url === '/api/ollama/refresh') return Promise.resolve(jsonResponse(health));
+      polls();
+      return (answers.length > 1 ? answers.shift()! : answers[0]!)();
+    });
+    return polls;
+  }
+
+  async function pull() {
+    render(<ModelPullStatus pullableModels={PULLABLE} health={health} />);
+    fireEvent.click(screen.getByTestId('model-pull-llama3.1:8b'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps polling after a network error, says so, and finishes', async () => {
+    stubPolls(
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(jsonResponse({ ...running, status: 'pulled' })),
+    );
+    await pull();
+    await tick();
+    expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
+    await tick();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(progress()).not.toBeInTheDocument();
+  });
+
+  it('gives each poll a timeout signal, and counts a timeout as a missed poll', async () => {
+    stubPolls(() => Promise.reject(new DOMException('timed out', 'TimeoutError')));
+    await pull();
+    await tick();
+    const poll = fetchMock.mock.calls.find(([url]) => url === '/api/ollama/pull/1');
+    expect(poll?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
+  });
+
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status })));
+    await pull();
+    await tick();
+    await tick();
+    await tick();
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer authorized.*paired again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(progress()).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-pull-llama3.1:8b')).toBeEnabled();
+  });
+
+  it('drops a job the server no longer knows', async () => {
+    const polls = stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status: 404 })));
+    await pull();
+    await tick();
+    await tick();
+    expect(progress()).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-pull-llama3.1:8b')).toBeEnabled();
+    expect(polls).toHaveBeenCalledTimes(1);
   });
 });

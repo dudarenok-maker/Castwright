@@ -5,11 +5,13 @@
 
 import { useEffect, useState } from 'react';
 import { OllamaInstall } from '../ollama-install';
+import { ContainerOllamaHelp } from '../container-ollama-help';
 import { ModelPullStatus, type OllamaHealthEnvelope } from '../model-pull-status';
 import { GeminiKeyField } from '../account-forms';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { saveGeminiApiKey, fetchAnalyzerModels } from '../../store/account-slice';
 import { MODEL_OPTIONS } from '../../lib/models';
+import { useAppInfo } from '../../lib/use-app-info';
 import { api } from '../../lib/api';
 import type { SetupReadiness, BlockerDiagnosis } from '../../lib/api';
 
@@ -50,6 +52,8 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadiness; onRefetch: () => void }) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  const { info } = useAppInfo();
+  const inContainer = info?.container === true;
   const [health, setHealth] = useState<OllamaHealthEnvelope | null>(null);
 
   useEffect(() => {
@@ -96,8 +100,16 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
           Runs the analyzer on your machine — no API key, needs a capable GPU and a one-time
           model download.
         </p>
-        <OllamaInstall onInstalled={onRefetch} />
-        <ModelPullStatus health={health} pullableModels={account.pullableModels} onPulled={handlePulled} />
+        {/* Nothing until /api/info answers: a container must never see the
+            Install button, not even for a moment. */}
+        {info &&
+          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onInstalled={onRefetch} />)}
+        <ModelPullStatus
+          health={health}
+          pullableModels={account.pullableModels}
+          onPulled={handlePulled}
+          inContainer={inContainer}
+        />
         {hasLocalAnalyzerModel && (
           <p data-testid="analysis-local-bridge" className="text-xs text-emerald-700">
             ✓ Local analyzer available — pick it in the Defaults step to use it.

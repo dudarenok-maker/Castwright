@@ -1313,6 +1313,9 @@ describe('forceSidecarRecycle', () => {
       exhaustedEvent: () => false,
       resetAndRespawn: vi.fn(async () => {}),
       withSidecarHeld: vi.fn(async (fn) => fn()),
+      park: () => {},
+      unparkAndStart: async () => {},
+      parked: () => null,
       ...overrides,
     };
   }
@@ -1809,5 +1812,102 @@ describe('supervisor wires the adoption re-arm (#4054)', () => {
     });
     await sup.start();
     expect(spawnFn.mock.calls[0][0].rearmFn).toBe(rearmSidecarParent);
+  });
+});
+
+/* Plan 307 task 3 (#433) — parked: the runtime is missing or being worked on. */
+describe('sidecar supervisor: parked (#433)', () => {
+  const REASON = 'The voice engine runtime is not installed yet.';
+
+  it('parked before the first start: no spawn, the queue waits, parked() names the reason', async () => {
+    const { sup, spawn } = build();
+    expect(sup.parked()).toBeNull();
+    sup.park(REASON);
+    await sup.start();
+    expect(spawn.fn).not.toHaveBeenCalled();
+    expect(sup.current()).toBeNull();
+    expect(sup.recycling()).toBe(true);
+    expect(sup.parked()).toBe(REASON);
+  });
+
+  it('refuses a hold and a restart while parked, without running or spawning anything', async () => {
+    const { sup, spawn } = build();
+    sup.park(REASON);
+    await sup.start();
+    const fn = vi.fn(async () => {});
+    await expect(sup.withSidecarHeld(fn)).rejects.toThrow(REASON);
+    await expect(sup.withSidecarHeld(fn, { fenceIfDown: true })).rejects.toThrow(REASON);
+    await expect(sup.resetAndRespawn()).rejects.toThrow(REASON);
+    expect(fn).not.toHaveBeenCalled();
+    expect(spawn.fn).not.toHaveBeenCalled();
+  });
+
+  it('unparkAndStart() starts the engine, and a hold is accepted straight afterwards', async () => {
+    const { sup, spawn, handles } = build();
+    sup.park(REASON);
+    await sup.start();
+    await sup.unparkAndStart();
+    expect(spawn.fn).toHaveBeenCalledTimes(1);
+    expect(sup.current()).toBe(handles[0]);
+    expect(sup.parked()).toBeNull();
+    expect(sup.recycling()).toBe(false);
+  });
+
+  it('a parked start is never counted as a failure (cap 0: one count would be exhaustion)', async () => {
+    const { sup } = build({ maxConsecutiveFailures: 0 });
+    sup.park(REASON);
+    await sup.start();
+    expect(sup.exhaustedEvent()).toBe(false);
+  });
+
+  it('a retry already pending when the engine is parked neither spawns nor counts', async () => {
+    let release!: () => void;
+    const backoff = new Promise<void>((r) => (release = r));
+    const { sup, spawn } = build({ delayFn: () => backoff, maxConsecutiveFailures: 1 });
+    await sup.start();
+    spawn.exit(1); // one counted failure, retry waiting on the backoff
+    sup.park(REASON);
+    release();
+    await new Promise((r) => setImmediate(r));
+    expect(spawn.fn).toHaveBeenCalledTimes(1);
+    expect(sup.exhaustedEvent()).toBe(false);
+  });
+
+  it('a child that exits while parked is not respawned and not counted', async () => {
+    const { sup, spawn } = build({ maxConsecutiveFailures: 0 });
+    await sup.start();
+    sup.park(REASON);
+    spawn.exit(1);
+    await new Promise((r) => setImmediate(r));
+    expect(spawn.fn).toHaveBeenCalledTimes(1);
+    expect(sup.current()).toBeNull();
+    expect(sup.exhaustedEvent()).toBe(false);
+    expect(sup.recycling()).toBe(true);
+  });
+
+  it('unparkAndStart() clears a give-up count', async () => {
+    const { sup, spawn } = build({ maxConsecutiveFailures: 0 });
+    await sup.start();
+    spawn.exit(1);
+    expect(sup.exhaustedEvent()).toBe(true);
+    sup.park(REASON);
+    await sup.unparkAndStart();
+    expect(sup.exhaustedEvent()).toBe(false);
+    expect(spawn.fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('with auto-start off, unparkAndStart() clears the state and starts nothing', async () => {
+    const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) => (opts.autoStart ? makeHandle() : null));
+    const { sup } = build({
+      buildOpts: async () => ({ ...BASE_OPTS, autoStart: false }),
+      spawnFn,
+    });
+    sup.park(REASON);
+    await sup.start();
+    expect(spawnFn).not.toHaveBeenCalled();
+    await sup.unparkAndStart();
+    expect(sup.parked()).toBeNull();
+    expect(sup.current()).toBeNull();
+    expect(sup.recycling()).toBe(false);
   });
 });

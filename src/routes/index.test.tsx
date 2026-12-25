@@ -9,7 +9,7 @@
 
 import { Suspense } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Outlet, Routes, Route, useNavigate } from 'react-router';
@@ -36,6 +36,7 @@ import {
   learnSliceRevisions,
 } from '../store/persistence-middleware';
 import { createBookStateDisk } from '../test/book-state-disk';
+import { api } from '../lib/api';
 import { router as appRouter } from './index';
 import {
   AnalysingRoute,
@@ -71,10 +72,26 @@ let ollamaResident: string[] = ['qwen3.5:4b'];
    its own suite (components/setup/setup-wizard.test.tsx), so stub the view
    down to the one affordance the route owns: the finish callback. */
 vi.mock('../views/setup', () => ({
-  SetupView: ({ onFinish }: { onFinish: () => void }) => (
-    <button type="button" onClick={onFinish}>
-      Finish setup
-    </button>
+  SetupView: ({
+    readiness,
+    onRefetch,
+    onFinish,
+  }: {
+    readiness: { blockers: { sidecar: { cause: string }; tts: { cause: string } } } | null;
+    onRefetch: () => void;
+    onFinish: () => void;
+  }) => (
+    <>
+      <div data-testid="setup-causes">
+        {readiness ? `${readiness.blockers.sidecar.cause} / ${readiness.blockers.tts.cause}` : ''}
+      </div>
+      <button type="button" onClick={onRefetch}>
+        Recheck
+      </button>
+      <button type="button" onClick={onFinish}>
+        Finish setup
+      </button>
+    </>
   ),
 }));
 
@@ -2499,5 +2516,148 @@ describe('AnalysingRoute — the model on the start request (#5127)', () => {
     );
     const opts = await startRun(store);
     expect(opts.model).toBe('qwen3.5:4b');
+  });
+});
+
+describe('SetupRoute — re-reads readiness while the voice engine is starting (#433)', () => {
+  type Readiness = Awaited<ReturnType<typeof api.getSetupReadiness>>;
+  const answer = (sidecar: string, tts = 'pass') =>
+    ({
+      ready: sidecar === 'pass' && tts === 'pass',
+      completedAt: null,
+      blockers: { sidecar: { cause: sidecar }, tts: { cause: tts } },
+    }) as unknown as Readiness;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const shown = () => screen.getByTestId('setup-causes').textContent;
+
+  async function renderSetup() {
+    const view = render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/setup']}>
+          <Routes>
+            <Route path="/setup" element={<SetupRoute />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    await tick(0);
+    return view;
+  }
+
+  it.each([
+    ['unreachable-transient', 'cannot-confirm-engine'],
+    ['unreachable-transient', 'pass'],
+    ['venv-updating', 'sidecar-blocked'],
+    ['pass', 'cannot-confirm-engine'],
+  ])('goes from %s / %s to ready without a click, then stops reading', async (sidecar, tts) => {
+    const read = vi
+      .spyOn(api, 'getSetupReadiness')
+      .mockResolvedValue(answer('pass'))
+      .mockResolvedValueOnce(answer(sidecar, tts));
+    await renderSetup();
+    expect(shown()).toBe(`${sidecar} / ${tts}`);
+
+    await tick(2_999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(shown()).toBe('pass / pass');
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await tick(9_000);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not poll for a blocker that waiting cannot clear', async () => {
+    const read = vi.spyOn(api, 'getSetupReadiness').mockResolvedValue(answer('venv-missing', 'sidecar-blocked'));
+    await renderSetup();
+    await tick(9_000);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the last answer and keeps polling after a failed read', async () => {
+    const read = vi
+      .spyOn(api, 'getSetupReadiness')
+      .mockResolvedValue(answer('pass'))
+      .mockResolvedValueOnce(answer('unreachable-transient'))
+      .mockRejectedValueOnce(new Error('offline'));
+    await renderSetup();
+
+    await tick(3_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shown()).toBe('unreachable-transient / pass');
+
+    await tick(3_000);
+    expect(shown()).toBe('pass / pass');
+  });
+
+  it('stops polling on unmount', async () => {
+    const read = vi.spyOn(api, 'getSetupReadiness').mockResolvedValue(answer('unreachable-transient'));
+    const view = await renderSetup();
+    await tick(3_000);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    await tick(9_000);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('never runs two reads at once, and reads again for a recheck made during one', async () => {
+    let finish: (r: Readiness) => void = () => {};
+    const read = vi
+      .spyOn(api, 'getSetupReadiness')
+      .mockResolvedValue(answer('pass'))
+      .mockResolvedValueOnce(answer('unreachable-transient'))
+      .mockImplementationOnce(() => new Promise<Readiness>((resolve) => (finish = resolve)));
+    await renderSetup();
+
+    await tick(9_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await act(async () => finish(answer('unreachable-transient')));
+    await tick(0);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(shown()).toBe('pass / pass');
+  });
+
+  it('gives up on a read that never answers and runs the one asked for meanwhile', async () => {
+    /* AbortSignal.timeout runs on a clock the fake timers do not drive. */
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    const read = vi
+      .spyOn(api, 'getSetupReadiness')
+      .mockResolvedValue(answer('pass'))
+      /* A cause that does not poll, so only the clicks ask for reads. */
+      .mockResolvedValueOnce(answer('venv-missing'))
+      /* Like fetch: settles only when its signal aborts it. */
+      .mockImplementationOnce(
+        (signal?: AbortSignal) =>
+          new Promise<Readiness>((_, reject) =>
+            signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+      );
+    await renderSetup();
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+
+    await tick(14_999);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shown()).toBe('venv-missing / pass');
+    await tick(1);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(shown()).toBe('pass / pass');
   });
 });

@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { LanAccessCard } from './lan-access-card';
 import { ApiError } from '../lib/api';
+import { CONTAINER_LAN_OFF_HINT } from '../../server/src/container-lan-hint';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../lib/api')>();
@@ -12,6 +13,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       createDevicePairSession: vi.fn(),
       revokeDevice: vi.fn(),
       regenerateLanCert: vi.fn(),
+      getAppInfo: vi.fn().mockResolvedValue({ container: false }),
       getLanCertStatus: vi.fn().mockResolvedValue({
         requested: true, active: true, boundPort: 8443, health: 'healthy',
         certHosts: ['192.168.1.42'], currentLanIps: ['192.168.1.42'],
@@ -649,5 +651,81 @@ describe('LanAccessCard — #2278 LAN HTTPS port copy', () => {
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText(/https:\/\/localhost/i)).not.toBeInTheDocument();
+  });
+});
+
+// ops-2 (#433) -- a container with LAN off publishes no HTTPS port, so neither
+// authorize button can work; the certificate card below says how to turn it on.
+describe('LanAccessCard in a container (#433)', () => {
+  const setUp = (
+    container: boolean,
+    requested: boolean,
+    devices: (typeof DEVICE)[] = [],
+    hostname = 'localhost',
+  ) => {
+    vi.stubGlobal('location', { hostname, port: '8080' });
+    vi.mocked(api.listDevices).mockResolvedValue({ devices });
+    vi.mocked(api.getAppInfo).mockResolvedValue({ container } as Awaited<
+      ReturnType<typeof api.getAppInfo>
+    >);
+    vi.mocked(api.getLanCertStatus).mockResolvedValue({
+      requested, active: requested, boundPort: 8443, health: 'healthy',
+      certHosts: [], currentLanIps: [], uncoveredIps: [],
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    render(<LanAccessCard />);
+  };
+
+  it('with LAN off hides both authorize buttons and shows the LAN compose instruction', async () => {
+    setUp(true, false);
+    expect(await screen.findByTestId('lan-cert-container-off')).toHaveTextContent(
+      CONTAINER_LAN_OFF_HINT,
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Authorize a device' })).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Authorize this browser' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Device name')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['in a container with LAN on', true, true],
+    ['outside a container with LAN off', false, false],
+    ['outside a container with LAN on', false, true],
+  ])('keeps both authorize buttons %s', async (_n, container, requested) => {
+    setUp(container, requested);
+    await screen.findByTestId('lan-cert-status-admin');
+    await waitFor(() => expect(api.getAppInfo).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Authorize a device' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Authorize this browser' })).toBeInTheDocument();
+  });
+
+  // The server answers 403 to every revoke here: Docker's bridge makes the
+  // browser look remote, even on the computer running Castwright.
+  it.each(['localhost', 'castwright.local'])(
+    'with LAN off hides Revoke and says when devices can be revoked (%s)',
+    async (hostname) => {
+      setUp(true, false, [DEVICE], hostname);
+      expect(
+        await screen.findByText('Devices can be revoked once LAN mode is on.'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Mike phone')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Revoking only works/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['in a container with LAN on', true, true],
+    ['outside a container with LAN off', false, false],
+    ['outside a container with LAN on', false, true],
+  ])('keeps Revoke %s', async (_n, container, requested) => {
+    setUp(container, requested, [DEVICE]);
+    await screen.findByTestId('lan-cert-status-admin');
+    await waitFor(() => expect(api.getAppInfo).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: 'Revoke' })).toBeInTheDocument();
+    expect(screen.queryByText(/once LAN mode is on/)).not.toBeInTheDocument();
   });
 });

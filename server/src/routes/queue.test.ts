@@ -126,6 +126,9 @@ describe('GET /api/queue', () => {
         exhaustedEvent: () => false,
         resetAndRespawn: async () => {},
         withSidecarHeld: (fn) => fn(),
+        park: () => {},
+        unparkAndStart: async () => {},
+        parked: () => null,
       });
 
       const res = await request(app).get('/api/queue');
@@ -144,6 +147,9 @@ describe('GET /api/queue', () => {
         exhaustedEvent: () => false,
         resetAndRespawn: async () => {},
         withSidecarHeld: (fn) => fn(),
+        park: () => {},
+        unparkAndStart: async () => {},
+        parked: () => null,
       });
 
       const res = await request(app).get('/api/queue');
