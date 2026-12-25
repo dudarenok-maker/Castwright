@@ -33,7 +33,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-const base = () => ({ getPlatform: () => 'linux' as const, getArch: () => 'x64', downloadDir: dir });
+const base = () => ({ getPlatform: () => 'darwin' as const, getArch: () => 'x64', downloadDir: dir });
 
 describe('Ollama InstallBootstrap refuses real spawn and download under vitest (#3712)', () => {
   it('O1: default detect rejects with the spawn refusal instead of reading as not installed', async () => {

@@ -539,10 +539,10 @@ steps above). All knobs have safe defaults — set only what you need.
 
 The install bundle ships Kokoro weights for TTS only — the analyzer needs either a local Ollama daemon or a Gemini API key. The default analyzer engine is Local Ollama (set in Admin → Model Manager); if no Ollama daemon is reachable, the analyzer falls back to Gemini when a Gemini API key is set, unless **Analyzer fallback** in Advanced settings is set to something else.
 
-**Option A — Ollama (private, fully on-device).** The Admin → Model Manager view in the running app installs Ollama and pulls models without leaving the UI:
+**Option A — Ollama (private, fully on-device).** Set it up from the Admin → Model Manager view in the running app:
 
 1. Start the app (`npm run start:prod`), open **Admin → Model Manager**.
-2. Click **Install Ollama** (platform-aware bootstrap; Windows / macOS / Linux all covered).
+2. Install Ollama. On Windows and macOS, click **Install Ollama**. On Linux, copy the command that the card shows, run it in a terminal on the computer that runs Castwright, then press **Check again**.
 3. Click **Pull model** and pick e.g. `qwen3.5:4b` (~2.5 GB).
 4. **Admin → Model Manager → Defaults for new books → Analysis model** → pick the pulled model. Save.
 

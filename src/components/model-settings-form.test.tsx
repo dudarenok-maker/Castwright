@@ -31,17 +31,29 @@ vi.mock('../lib/api', () => ({
 /* Stub the raw-fetch installers so their mount-time /detect probes don't fire
    against an absent backend — this suite tests only the readiness badge. */
 vi.mock('./ollama-install', () => ({
-  OllamaInstall: () => <div data-testid="mock-ollama-install" />,
+  OllamaInstall: ({ onChecked }: { onChecked?: () => void }) => (
+    <div data-testid="mock-ollama-install">
+      <button type="button" onClick={onChecked}>
+        mock found
+      </button>
+    </div>
+  ),
 }));
 vi.mock('./model-pull-status', () => ({
   ModelPullStatus: ({
+    health,
     inContainer,
     onRefresh,
   }: {
+    health?: { status: string } | null;
     inContainer?: boolean;
     onRefresh?: () => void;
   }) => (
-    <div data-testid="mock-model-pull-status" data-in-container={String(inContainer)}>
+    <div
+      data-testid="mock-model-pull-status"
+      data-health={health?.status}
+      data-in-container={String(inContainer)}
+    >
       <button type="button" onClick={onRefresh}>
         mock refresh
       </button>
@@ -590,6 +602,53 @@ describe('ModelSettingsForm and the container', () => {
     expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute('data-in-container', 'true');
   });
 
+  it('refreshes the models panel once the Ollama card finds Ollama (#6138)', async () => {
+    const health = (status: 'reachable' | 'unreachable') => ({
+      status,
+      url: '(mock)',
+      models: [],
+      pullable: [],
+    });
+    let running = false;
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () =>
+      health(running ? 'reachable' : 'unreachable'),
+    );
+    renderForm();
+    const found = await screen.findByRole('button', { name: 'mock found' });
+    const panel = screen.getByTestId('mock-model-pull-status');
+    await waitFor(() => expect(panel).toHaveAttribute('data-health', 'unreachable'));
+    running = true;
+    vi.mocked(api.getOllamaHealth).mockClear();
+    fireEvent.click(found);
+    await waitFor(() => expect(panel).toHaveAttribute('data-health', 'reachable'));
+    /* One read for the panel, one for the model pickers. */
+    expect(api.getOllamaHealth).toHaveBeenCalledTimes(2);
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () => health('reachable'));
+  });
+
+  it('a failed Ollama health read leaves no unhandled rejection (#6138)', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () => {
+      throw new Error('health down');
+    });
+    try {
+      renderForm();
+      fireEvent.click(await screen.findByRole('button', { name: 'mock found' }));
+      /* Node reports an unhandled rejection after the microtask queue drains. */
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      vi.mocked(api.getOllamaHealth).mockImplementation(async () => ({
+        status: 'reachable' as const,
+        url: '(mock)',
+        models: [],
+        pullable: [],
+      }));
+    }
+  });
+
   const LAST_SENTENCE =
     'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
 
@@ -598,7 +657,7 @@ describe('ModelSettingsForm and the container', () => {
     await screen.findByTestId('mock-ollama-install');
     expect(
       screen.getByText(
-        `Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. ${LAST_SENTENCE}`,
+        `Install the Ollama daemon and pull analyzer model weights. ${LAST_SENTENCE}`,
       ),
     ).toBeInTheDocument();
   });

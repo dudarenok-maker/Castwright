@@ -65,7 +65,7 @@ const cards: Card[] = [
   },
   {
     name: 'ollama',
-    render: (done) => <OllamaInstall onInstalled={done} />,
+    render: (done) => <OllamaInstall onChecked={done} />,
     button: /^install ollama/i,
     interval: 1_000,
     detects: true,
