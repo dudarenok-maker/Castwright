@@ -419,6 +419,30 @@ describe('an action on the source leaves a borrowing row alone (#6243)', () => {
     expect(readRow('Book One', 'narrator').ttsEngine).toBe('kokoro');
   });
 
+  it('nor from a book whose cast is not confirmed', async () => {
+    const n = narrator(undefined);
+    writeBook('Book One', 1, [n.row, row('bob', { voiceId: 'narrator' })]);
+    const statePath = join(bookDir('Book One'), '.audiobook', 'state.json');
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(readFileSync(statePath, 'utf8')), castConfirmed: false }));
+    const before = readRow('Book One', 'bob');
+    const { ensureCharacterVoiceUuid } = await import('./qwen-voice.js');
+
+    const uuid = await ensureCharacterVoiceUuid(bookDir('Book One'), 'narrator', { author: AUTHOR, series: SERIES });
+
+    expect(readRow('Book One', 'narrator').voiceUuid).toBe(uuid);
+    expect(readRow('Book One', 'bob')).toEqual(before);
+  });
+
+  it("a borrowing row's cloned voice refuses no write to the source, only one to that row", async () => {
+    const n = narrator(NARRATOR_UUID);
+    const coqui = { name: 'xtts-c', libraryUuid: 'c', provenance: 'cloned' };
+    writeBook('Book One', 1, [n.row, row('bob', { voiceId: 'narrator', overrideTtsVoices: { coqui } })]);
+    const before = readRow('Book One', 'bob');
+    expect((await override('narrator', null)).status).toBe(204);
+    expect((await override('bob', null)).status).toBe(409);
+    expect(readRow('Book One', 'bob')).toEqual(before);
+  });
+
   it('a variant of the narrator is not put on a borrowing row', async () => {
     const n = narrator(undefined);
     writeBook('Book One', 1, [n.row, row('bob', borrowedSlot({ overrideTtsVoices: { qwen: { name: n.name } } }))]);
@@ -534,6 +558,9 @@ describe('a borrowed slot whose voice file is gone (#6243)', () => {
   });
 
   it('full-cast job: the row is designed, its persona written first', async () => {
+    /* A persona model on the design's GPU: only the step before the designs may write one. */
+    const { personaSharesGpu } = await import('../analyzer/voice-style.js');
+    vi.mocked(personaSharesGpu).mockReturnValueOnce(true);
     const n = narrator(NARRATOR_UUID);
     writeBook('Book One', 1, [n.row, row('bob', borrowedSlot({ voiceStyle: undefined }))]);
     const before = readRow('Book One', 'narrator');
