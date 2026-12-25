@@ -16,13 +16,17 @@
  *   downloading — pull the vendor installer for the host platform from
  *                 https://ollama.com/download/<asset>. Tracks bytes seen.
  *   installing  — spawn the installer in non-interactive mode (or guide
- *                 the user to run it). On macOS/Linux the installer is a
- *                 script; on Windows it's an .exe that requires a GUI
- *                 click — we surface a "downloaded, please double-click"
- *                 state in that case (see WINDOWS_NOTE).
+ *                 the user to run it). On macOS we unzip the app; on
+ *                 Windows it's an .exe that requires a GUI click — we
+ *                 surface a "downloaded, please double-click" state in
+ *                 that case (see WINDOWS_NOTE).
  *   installed   — re-probe `ollama -v`; on success, terminal state.
  *   error       — surface .error for the UI; the job is removed on the
  *                 next POST /install kick.
+ *
+ * Linux is not installed from here (#6138): Ollama's own command needs an
+ * administrator password, so detect() answers `canInstall: false` and the
+ * install route refuses.
  *
  * Dependency-injectable. `httpFn` and `spawnFn` are constructor params so
  * the route's vitest harness can run the full state machine offline. The
@@ -36,7 +40,7 @@
  */
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, stat, chmod } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -108,19 +112,12 @@ export interface InstallBootstrapOptions {
 }
 
 /** Default vendor URL builder. Mirrors https://ollama.com/download. */
-export function defaultResolveAssetUrl(platform: NodeJS.Platform, arch: string): string {
+export function defaultResolveAssetUrl(platform: NodeJS.Platform, _arch: string): string {
   /* Vendor naming convention as of 2026-05.
      - macOS: Ollama-darwin.zip (universal arm64+x64 in the same archive).
-     - Linux: install.sh (the canonical curl|sh path).
      - Windows: OllamaSetup.exe (GUI installer; user must click).
   */
   if (platform === 'darwin') return 'https://ollama.com/download/Ollama-darwin.zip';
-  if (platform === 'linux') {
-    const arm = arch === 'arm64' || arch === 'aarch64';
-    return arm
-      ? 'https://ollama.com/download/ollama-linux-arm64.tgz'
-      : 'https://ollama.com/download/ollama-linux-amd64.tgz';
-  }
   if (platform === 'win32') return 'https://ollama.com/download/OllamaSetup.exe';
   throw new Error(`Ollama installer is not available for platform '${platform}'.`);
 }
@@ -226,11 +223,16 @@ export class InstallBootstrap {
     this.downloadDir = opts.downloadDir ?? tmpdir();
   }
 
+  /** False on Linux, where the app installs nothing (#6138). */
+  canInstall(): boolean {
+    return this.getPlatform() !== 'linux';
+  }
+
   /** Detect Ollama without kicking off a job. Used by GET /detect. A local
       `ollama` wins; otherwise a reachable configured server counts as installed. */
-  async detect(): Promise<{ installed: boolean; version: string | null }> {
+  async detect(): Promise<{ installed: boolean; version: string | null; canInstall: boolean }> {
     const version = (await this.detectOllamaFn()) ?? (await this.probeOllamaFn());
-    return { installed: version !== null, version };
+    return { installed: version !== null, version, canInstall: this.canInstall() };
   }
 
   /** Get the current job snapshot (or null if no install kicked yet). */
@@ -305,8 +307,8 @@ export class InstallBootstrap {
     const destPath = await this.download(job, url);
 
     /* Step 3: install. Windows uses a GUI .exe — we surface the path
-       and stop, letting the user double-click. macOS/Linux use a
-       headless install script or tarball, which we can run directly. */
+       and stop, letting the user double-click. macOS uses a zip, which
+       we can unpack directly. */
     if (job.platform === 'win32') {
       this.transition(job, 'installing', { manualInstallerPath: destPath });
       /* Mark installed only after the user finishes; the UI re-probes
@@ -393,14 +395,6 @@ export class InstallBootstrap {
          app — the user kicks it manually after the install completes,
          keeping the GUI-app contract honest. */
       await this.spawnAndWait('unzip', ['-o', path, '-d', '/Applications/']);
-      return;
-    }
-    if (platform === 'linux') {
-      /* Linux: chmod +x then run the bash installer script that
-         downloaded earlier. The vendor script wraps tarball-extract +
-         systemd unit + PATH update. */
-      await chmod(path, 0o755);
-      await this.spawnAndWait('bash', [path]);
       return;
     }
     throw new Error(`runInstaller does not support platform '${platform}'.`);

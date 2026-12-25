@@ -399,6 +399,8 @@ export interface AnalyzerDiagnosisInput {
   defaultEndpointConfigured: boolean;
   /** Defaults to this process: a container cannot install Ollama into itself. */
   inContainer?: boolean;
+  /** Defaults to this process: the app does not install Ollama on Linux (#6138). */
+  platform?: NodeJS.Platform;
 }
 
 export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosis {
@@ -429,6 +431,14 @@ export function diagnoseAnalyzer(input: AnalyzerDiagnosisInput): BlockerDiagnosi
           'fail', 'ollama-unreachable',
           input.ollamaError ?? 'The Ollama analyzer is not reachable.',
           'Set COMPOSE_PROFILES=ollama in .env for the bundled Ollama, or OLLAMA_URL for your own, then run docker compose up -d.',
+        );
+      }
+      if ((input.platform ?? process.platform) === 'linux') {
+        return diagnosis(
+          'fail', 'ollama-unreachable',
+          input.ollamaError ?? 'The local Ollama analyzer is not reachable.',
+          'Install and start Ollama. Model Manager shows the command.',
+          { kind: 'navigate', label: 'Open Model Manager', href: '#/models' },
         );
       }
       return diagnosis(

@@ -71,12 +71,6 @@ describe('defaultResolveAssetUrl', () => {
   it('returns the macOS zip on darwin', () => {
     expect(defaultResolveAssetUrl('darwin', 'arm64')).toContain('Ollama-darwin.zip');
   });
-  it('returns the linux amd64 tarball on linux/x64', () => {
-    expect(defaultResolveAssetUrl('linux', 'x64')).toContain('linux-amd64.tgz');
-  });
-  it('returns the linux arm64 tarball on linux/arm64', () => {
-    expect(defaultResolveAssetUrl('linux', 'arm64')).toContain('linux-arm64.tgz');
-  });
   it('returns the windows .exe on win32', () => {
     expect(defaultResolveAssetUrl('win32', 'x64')).toContain('OllamaSetup.exe');
   });
@@ -87,6 +81,21 @@ describe('defaultResolveAssetUrl', () => {
 
 /* The server probe's injected form for tests that are only about the local binary. */
 const noServer = () => Promise.resolve(null);
+
+describe('InstallBootstrap.detect canInstall (#6138)', () => {
+  it.each([
+    ['linux', false],
+    ['darwin', true],
+    ['win32', true],
+  ] as const)('answers canInstall for %s', async (platform, canInstall) => {
+    const boot = new InstallBootstrap({
+      detectOllama: () => Promise.resolve(null),
+      probeOllama: noServer,
+      getPlatform: () => platform,
+    });
+    expect(await boot.detect()).toEqual({ installed: false, version: null, canInstall });
+  });
+});
 
 describe('InstallBootstrap.detect', () => {
   it('returns installed=true with the version when `ollama -v` succeeds', async () => {
@@ -128,6 +137,7 @@ describe('InstallBootstrap.detect with no local binary (#433)', () => {
   /* The real probe logic over a fake fetch, so status and body handling are exercised. */
   function bootWithServer(fetchFn: typeof fetch) {
     return new InstallBootstrap({
+      getPlatform: () => 'darwin',
       detectOllama: () => Promise.resolve(null),
       probeOllama: () => probeOllamaServer(fetchFn),
     });
@@ -140,7 +150,7 @@ describe('InstallBootstrap.detect with no local binary (#433)', () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const fetchFn = answering(200, { version: '0.9.1' });
     const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
-    expect(r).toEqual({ installed: true, version: '0.9.1' });
+    expect(r).toEqual({ installed: true, version: '0.9.1', canInstall: true });
     expect(fetchFn).toHaveBeenCalledWith('http://ollama:11434/api/version', {
       signal: expect.any(AbortSignal),
     });
@@ -150,29 +160,34 @@ describe('InstallBootstrap.detect with no local binary (#433)', () => {
   it('reports not installed when the server is unreachable', async () => {
     const fetchFn = vi.fn(() => Promise.reject(new Error('ECONNREFUSED')));
     const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
-    expect(r).toEqual({ installed: false, version: null });
+    expect(r).toEqual({ installed: false, version: null, canInstall: true });
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it('reports not installed for a 500 whose body has a valid version', async () => {
     const fetchFn = answering(500, { version: '0.9.1' });
     const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
-    expect(r).toEqual({ installed: false, version: null });
+    expect(r).toEqual({ installed: false, version: null, canInstall: true });
   });
 
   it('reports not installed for a 200 without a version', async () => {
     const fetchFn = answering(200, { models: [] });
     const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
-    expect(r).toEqual({ installed: false, version: null });
+    expect(r).toEqual({ installed: false, version: null, canInstall: true });
   });
 
   it('never probes the server when the local binary answers', async () => {
     const probeOllama = vi.fn(noServer);
     const boot = new InstallBootstrap({
+      getPlatform: () => 'darwin',
       detectOllama: () => Promise.resolve('ollama version 0.5.4'),
       probeOllama,
     });
-    expect(await boot.detect()).toEqual({ installed: true, version: 'ollama version 0.5.4' });
+    expect(await boot.detect()).toEqual({
+      installed: true,
+      version: 'ollama version 0.5.4',
+      canInstall: true,
+    });
     expect(probeOllama).not.toHaveBeenCalled();
   });
 
@@ -206,42 +221,6 @@ describe('InstallBootstrap.start — state machine', () => {
     expect(finalJob?.status).toBe('installed');
     /* No network roundtrip — we short-circuited. */
     expect(httpFn).not.toHaveBeenCalled();
-  });
-
-  it('walks detecting → downloading → installing → installed on linux', async () => {
-    /* First detect call (in run): returns null = not installed.
-       Second detect call (post-install): returns the version. */
-    const detect = vi
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce('ollama version 0.5.4');
-    const httpFn = makeHttpFn({ ok: true, body: makeBytes(8 * 1024) });
-    /* The installer subprocess (bash <path>) — return success. */
-    const spawnFn = vi.fn().mockImplementation(() =>
-      makeFakeChild({ exitCode: 0 }),
-    ) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({
-      detectOllama: detect,
-      httpFn,
-      spawnFn,
-      getPlatform: () => 'linux',
-      getArch: () => 'x64',
-      downloadDir,
-    });
-    const job = boot.start();
-    expect(job.status).toBe('detecting');
-    /* Drain microtasks until the state machine completes. We bound
-       this to 200 ticks so a hung test fails loudly. */
-    for (let i = 0; i < 200; i++) {
-      await new Promise((r) => setTimeout(r, 5));
-      const j = boot.getJob(job.id);
-      if (j?.status === 'installed' || j?.status === 'error') break;
-    }
-    const finalJob = boot.getJob(job.id);
-    expect(finalJob?.status).toBe('installed');
-    expect(finalJob?.error).toBeNull();
-    expect(detect).toHaveBeenCalledTimes(2);
-    expect(spawnFn).toHaveBeenCalledWith('bash', expect.any(Array), { windowsHide: true });
   });
 
   it('windows path stays in "installing" with manualInstallerPath set after download', async () => {
@@ -302,7 +281,7 @@ describe('InstallBootstrap.start — state machine', () => {
     const boot = new InstallBootstrap({
       detectOllama: detect,
       httpFn,
-      getPlatform: () => 'linux',
+      getPlatform: () => 'darwin',
       downloadDir,
     });
     const job = boot.start();
@@ -321,7 +300,7 @@ describe('InstallBootstrap.start — state machine', () => {
     const boot = new InstallBootstrap({
       detectOllama: detect,
       httpFn,
-      getPlatform: () => 'linux',
+      getPlatform: () => 'darwin',
       downloadDir,
     });
     const job = boot.start();
@@ -345,7 +324,7 @@ describe('InstallBootstrap.start — state machine', () => {
       detectOllama: vi.fn().mockResolvedValueOnce(null).mockImplementation(detectAfter),
       httpFn,
       spawnFn,
-      getPlatform: () => 'linux',
+      getPlatform: () => 'darwin',
       downloadDir,
     });
     const job = boot.start();
@@ -371,7 +350,7 @@ describe('InstallBootstrap.start — state machine', () => {
     const boot = new InstallBootstrap({
       detectOllama: () => Promise.resolve(null),
       httpFn,
-      getPlatform: () => 'linux',
+      getPlatform: () => 'darwin',
       downloadDir,
     });
     const a = boot.start();

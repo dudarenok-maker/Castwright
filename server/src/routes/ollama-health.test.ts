@@ -703,30 +703,61 @@ describe('GET /api/ollama/detect', () => {
   it('returns installed:true with the version when ollama is on PATH', async () => {
     setOllamaBootstraps({
       install: new InstallBootstrap({
+        getPlatform: () => 'darwin',
         detectOllama: () => Promise.resolve('ollama version 0.5.4'),
       }),
     });
     const res = await request(makeApp()).get('/api/ollama/detect');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ installed: true, version: 'ollama version 0.5.4' });
+    expect(res.body).toEqual({
+      installed: true,
+      version: 'ollama version 0.5.4',
+      canInstall: true,
+    });
   });
 
   it('returns installed:false when ollama is missing', async () => {
     setOllamaBootstraps({
       install: new InstallBootstrap({
+        getPlatform: () => 'darwin',
         detectOllama: () => Promise.resolve(null),
         probeOllama: () => Promise.resolve(null),
       }),
     });
     const res = await request(makeApp()).get('/api/ollama/detect');
-    expect(res.body).toEqual({ installed: false, version: null });
+    expect(res.body).toEqual({ installed: false, version: null, canInstall: true });
   });
 });
 
 describe('POST /api/ollama/install', () => {
+  it('answers 409 manual_install on linux and creates no job (#6138)', async () => {
+    const httpFn = vi.fn();
+    const spawnFn = vi.fn();
+    const detectOllama = vi.fn(() => Promise.resolve(null));
+    const install = new InstallBootstrap({
+      getPlatform: () => 'linux',
+      httpFn,
+      spawnFn,
+      detectOllama,
+    });
+    setOllamaBootstraps({ install });
+    const res = await request(makeApp()).post('/api/ollama/install');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error:
+        "Castwright can't install Ollama on Linux. Install it with Ollama's own command, then check again.",
+      code: 'manual_install',
+    });
+    expect(install.getActiveJob()).toBeNull();
+    expect(detectOllama).not.toHaveBeenCalled();
+    expect(httpFn).not.toHaveBeenCalled();
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
   it('starts a job and returns 202 with the initial snapshot', async () => {
     setOllamaBootstraps({
       install: new InstallBootstrap({
+        getPlatform: () => 'darwin',
         detectOllama: () => Promise.resolve('ollama version 0.5.4'),
       }),
     });
@@ -745,6 +776,7 @@ describe('POST /api/ollama/install', () => {
   it('GET /api/ollama/install/:id returns the job snapshot for a real id', async () => {
     setOllamaBootstraps({
       install: new InstallBootstrap({
+        getPlatform: () => 'darwin',
         detectOllama: () => Promise.resolve('ollama version 0.5.4'),
       }),
     });
