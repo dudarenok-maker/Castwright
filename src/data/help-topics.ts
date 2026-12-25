@@ -363,6 +363,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Your books, voices, library and rendered audio stay on your machine — nothing is uploaded to ' +
       'a Castwright server, and there is no account. Working out who speaks each line reads your ' +
       'chapter text on a local model by default too. Text leaves your machine only on these paths: ' +
+      'a cover search (at import of a book with no cover of its own, or from Find cover image) sends ' +
+      'the title and author to public book catalogues; ' +
       'analysis on the Gemini API sends it the chapter text; an OpenAI-compatible endpoint on another ' +
       'machine or a hosted service such as OpenRouter receives the text of every chapter it analyses; ' +
       "when your chosen analyzer can't be reached, the analyzer fallback target (Gemini by default, if " +

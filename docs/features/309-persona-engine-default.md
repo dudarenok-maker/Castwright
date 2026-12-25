@@ -63,10 +63,12 @@ personaWriter: {
 }
 ```
 
-Problem texts, verbatim, exported once from `voice-style.ts`:
+Problem texts, verbatim. The first three are exported once from `voice-style.ts`; the last is made in `routes/user-settings.ts`, for the report only:
 
 - `NO_PERSONA_WRITER`: "No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager."
 - `PERSONA_GEMINI_NEEDS_KEY`: "Voice descriptions are set to Gemini, but there is no Gemini key. Add one in Model Manager, or change Persona generation engine in Advanced settings."
+- `PERSONA_ENDPOINT_UNREADABLE`: "Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings."
+- A chosen endpoint that is not saved any more: "Voice descriptions are set to the endpoint "<id>", which no longer exists. Pick a model again in Advanced settings."
 
 ## Tasks
 
@@ -147,7 +149,7 @@ And in the voice-style route tests, the first case for `generate-all`. Mutations
 
 - `openapi.yaml`: described, but **not** in `required`, like its neighbours `resolvedSidecarUrl` and `droppedEndpointEntries`; then `npm run openapi:types`.
 - `account-slice` gets no initial value: until the server answers, the browser shows nothing about the writer.
-- An endpoint id that is not saved any more: the id is the label and `problem` is null; the call gives its own error.
+- A chosen endpoint that is not saved any more: `engine` and `label` are null and `problem` names the endpoint id. `resolvePersonaSelection()` is unchanged, so a design job still stops with its own single error.
 - `lockedByEnv` is `resolveKnob(...).source === 'env'`.
 - `sendsChapterTextOnFallback`: a key resolves, `resolveAnalyzerFallbackTarget()` is `gemini`, and task 1's target is `local` or `openai`.
 - The picker label: `routes/config.ts` swaps this knob's value state, as it does for the fallback target, and adds `analyzerEngine.optionLabels.auto` from `resolveAutomaticPersonaSelection()`: "Automatic: <label>" or "Automatic: no model set up". `override-row.tsx` already renders `optionLabels`. It names what Automatic would use, **not** the current writer.
@@ -208,7 +210,7 @@ Add a row to `docs/testing/onbox-acceptance-register.md` and its live view for t
 
 ### Words that are fixed
 
-Registry help: "Which model writes the short voice description behind each designed voice. \"auto\" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. \"gemini\" always uses the Gemini API (Voice-style model). \"local\" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused."
+Registry help: "Which model writes the short voice description behind each designed voice. "auto" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. "gemini" uses the Gemini API (Voice-style model); the exception is PERSONA_GEN_ENGINE=gemini in server/.env or the environment with no Gemini key, which counts as "auto". "local" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused."
 
 ### Verification
 

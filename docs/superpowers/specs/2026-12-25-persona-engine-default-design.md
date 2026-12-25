@@ -123,7 +123,9 @@ The "pause the running generation?" question (`use-local-analyzer-guard`) uses t
    Until it does, Castwright cannot write descriptions.
 ```
 
-The last two states are for a chosen writer. They do not mention analysis, because the chosen writer need not be the analysis model, and a failing analyzer check does not affect them. The lock sentence in the first of them shows only when the setting is locked; it does not name Clean up, which removes only lines that hold a default. "No installed model" means Ollama has answered and lists none; until it answers, the note assumes nothing.
+A chosen persona engine that names an endpoint which is not saved any more is also no writer: "Voice descriptions are set to the endpoint "<id>", which no longer exists. Pick a model again in Advanced settings."
+
+The last two states in the block above are for a chosen writer. They do not mention analysis, because the chosen writer need not be the analysis model, and a failing analyzer check does not affect them. The lock sentence in the first of them shows only when the setting is locked; it does not name Clean up, which removes only lines that hold a default. "No installed model" means Ollama is reachable and lists none; until it answers, or while it cannot be reached, the note assumes nothing.
 
 The third text applies when the server reports no writer, and, while the writer is automatic, in the wizard also when the step's own analyzer check fails (`fail`, not `warn`), and in Model Manager also when the writer is Ollama and it reports no installed model. The server reports "Ollama, qwen3.5:4b" even when Ollama is not installed yet, and a new user must not read that it writes anything. The lock sentence shows only when the setting is locked.
 
@@ -167,7 +169,7 @@ Registry help, `server/.env.example`, in-app Help (`src/data/help-topics.ts`: ke
 - The note in all five states, and the third text on a fresh machine without Ollama, in the wizard and in Model Manager; the fallback sentence.
 - The start line in three places. The pause question is not asked for a local writer.
 - End to end in mock mode: setup without a key shows the note, and the cast page names the writer.
-- On the box, recorded in the acceptance register: a keyless install designs a full cast with a local model.
+- On the box, recorded in plan 309, Ship notes: a keyless install designs a full cast with a local model.
 
 ## Order
 
