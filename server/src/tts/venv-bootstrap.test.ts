@@ -215,6 +215,31 @@ describe('VenvBootstrap', () => {
     expect(existsSync(join(root, 'server', 'tts-sidecar', '.venv', 'bin', 'python'))).toBe(true);
   });
 
+  it('"Set up" on a folder that is not a runtime fails, runs no installer and deletes nothing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'venv-job-'));
+    tmpDirs.push(root);
+    const documents = join(root, 'documents');
+    mkdirSync(join(documents, 'taxes'), { recursive: true });
+    writeFileSync(join(documents, 'letter.txt'), 'x');
+    vi.stubEnv('SIDECAR_VENV_DIR', documents);
+    const spawnFn = vi.fn(() => makeFakeChild(0) as never);
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn,
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)!.status));
+    expect(b.getJob(job.id)?.status).toBe('error');
+    expect(b.getJob(job.id)?.error).toBe(
+      `Refusing to remove ${documents}: it holds files that are not part of a voice engine runtime. ` +
+        'Point SIDECAR_VENV_DIR at an empty folder, then retry.',
+    );
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(existsSync(join(documents, 'letter.txt'))).toBe(true);
+    expect(existsSync(join(documents, 'taxes'))).toBe(true);
+  });
+
   it('a bootstrap that leaves the runtime unfinished ends in error', async () => {
     const root = makeUnfinishedRuntime();
     const b = new VenvBootstrap({
@@ -341,6 +366,115 @@ describe('VenvBootstrap and a parked voice engine', () => {
     const job = b.start();
     await settled(b, job.id);
     expect(unparkAndStart).not.toHaveBeenCalled();
+  });
+});
+
+/* #433 — a failed job does not unpark, so with auto-start off nothing else
+   would let the queue run. Real supervisor; the setting is turned off mid-job or
+   before it through the env override the resolver reads. */
+describe('VenvBootstrap: a failed job with auto-start off', () => {
+  const REASON = 'The voice engine runtime is not installed yet.';
+  const UPDATING = 'The voice engine runtime is being updated.';
+
+  async function parkedEngine(reason: string) {
+    const spawnFn = vi.fn(async (o: SpawnSidecarOpts) =>
+      o.autoStart ? ({ pid: 1, child: {}, kill: async () => {} } as never) : null,
+    );
+    const sup = createSidecarSupervisor({
+      /* The same resolver the job reads, as in the server. */
+      buildOpts: async () => ({
+        autoStart: process.env.DISABLE_AUTOSTART_SIDECAR !== '1',
+        modelKey: 'kokoro-v1' as never,
+        repoRoot: '/repo',
+      }),
+      spawnFn,
+      log: () => {},
+      warn: () => {},
+    });
+    sup.park(reason);
+    await sup.start();
+    spawnFn.mockClear();
+    return { sup, spawnFn };
+  }
+
+  type Opts = {
+    detect?: () => 'absent' | 'complete';
+    python?: boolean;
+    exitCode?: number;
+    onSpawn?: () => void;
+  };
+
+  async function fail(sup: SidecarSupervisor, mode: 'install' | 'rebuild' | 'update', o: Opts = {}) {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: o.detect ?? (() => 'absent'),
+      findPythonFn: () => (o.python === false ? null : { cmd: 'python3.12', args: [] }),
+      spawnFn: () => {
+        o.onSpawn?.();
+        return makeFakeChild(o.exitCode ?? 1) as never;
+      },
+      getSupervisorFn: () => sup,
+    });
+    return b.waitFor(b.start({ mode, hold: false }).id);
+  }
+
+  const turnOff = () => vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+
+  it.each([
+    ['install, the bootstrap fails', 'install', REASON, {}, /exited with code 1/],
+    ['install, no Python', 'install', REASON, { python: false }, /Python 3\.12/],
+    ['install, the runtime is still missing', 'install', REASON, { exitCode: 0 }, /still missing/],
+    ['rebuild, the bootstrap fails', 'rebuild', REASON, {}, /exited with code 1/],
+    ['rebuild, no Python', 'rebuild', REASON, { python: false }, /Python 3\.12/],
+    ['update, the bootstrap fails', 'update', UPDATING, {}, /exited with code 1/],
+    ['update, no Python', 'update', UPDATING, { python: false }, /Python 3\.12/],
+  ] as const)('%s: releases the engine and starts none', async (_n, mode, reason, o, error) => {
+    turnOff();
+    const { sup, spawnFn } = await parkedEngine(reason);
+    const job = await fail(sup, mode, o);
+    expect(job.status).toBe('error');
+    expect(job.error).toMatch(error);
+    expect(sup.parked()).toBeNull();
+    expect(sup.recycling()).toBe(false);
+    expect(sup.current()).toBeNull();
+    expect(spawnFn.mock.calls.every(([opts]) => !opts.autoStart)).toBe(true);
+  });
+
+  it('turned off while the job runs: released when it fails', async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const { sup } = await parkedEngine(REASON);
+    await fail(sup, 'install', { onSpawn: turnOff });
+    expect(sup.parked()).toBeNull();
+  });
+
+  it.each([
+    ['install', REASON],
+    ['rebuild', REASON],
+    ['update', UPDATING],
+  ] as const)('auto-start on: a failed %s leaves the engine parked', async (mode, reason) => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const { sup, spawnFn } = await parkedEngine(reason);
+    expect((await fail(sup, mode)).status).toBe('error');
+    expect(sup.parked()).not.toBeNull();
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
+  it('a release that fails is logged and keeps the job result', async () => {
+    turnOff();
+    const { sup } = await parkedEngine(REASON);
+    vi.spyOn(sup, 'unparkAndStart').mockRejectedValue(new Error('boom'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const job = await fail(sup, 'install');
+      expect(job.status).toBe('error');
+      expect(job.error).toMatch(/exited with code 1/);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('after the failed runtime job'),
+        expect.objectContaining({ message: 'boom' }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

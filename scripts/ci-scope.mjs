@@ -44,6 +44,8 @@ const DOCKER_INPUTS = [
   /^scripts\/lib\//,
   /^server\/tts-sidecar\/(requirements|scripts)\//,
   /^server\/tts-sidecar\/(python-tag\.txt|start\.sh)$/,
+  // The engine the smoke test starts; conftest and the text guard are test code.
+  /^server\/tts-sidecar\/(?!(conftest|exception_text_guard)\.py$)[^/]+\.py$/,
   /^server\/package-lock\.json$/,
   /^\.github\/workflows\/verify\.yml$/,
   /^server\/src\/(bind-host|loopback|lan-auth)\.ts$/,
@@ -56,7 +58,7 @@ const DOCKER_INPUTS = [
   /^server\/package\.json$/,
   // Plan 307: the first-load install the smoke test drives.
   /^server\/src\/(index|app)\.ts$/,
-  /^server\/src\/tts\/(venv-bootstrap|sidecar-supervisor)\.ts$/,
+  /^server\/src\/tts\/(venv-bootstrap|sidecar-supervisor|runtime-park)\.ts$/,
   /^server\/src\/ffmpeg\/install-bootstrap\.ts$/,
   /^server\/src\/diagnostics\/venv\.ts$/,
   /^server\/src\/routes\/(setup-readiness|setup-diagnosis|models-status)\.ts$/,

@@ -337,12 +337,20 @@ leave `OLLAMA_URL` unset for an Ollama on this machine: it is found at
 That command recreates the container, so let any install in progress finish
 first.
 
+If you have been using the bundled Ollama, stop and remove its container (with
+your `-f` options). Its downloaded models stay on disk.
+
+```bash
+docker compose --profile ollama rm -sf ollama
+```
+
 ### Where your data lives
 
-- Models, the voice engine runtime, ffmpeg, settings, saved keys and paired
-  devices are in the `/data` Docker volume.
-- Books are in the `./castwright-workspace` folder next to the compose file. To
-  use another folder, set `CASTWRIGHT_WORKSPACE` in `.env`, for example
+- Models, the voice engine runtime, ffmpeg, settings and saved keys are in the
+  `/data` Docker volume.
+- Books are in the library folder, `./castwright-workspace` next to the compose
+  file. So are your paired phones and tablets, in the file `device-tokens.json`.
+  To use another folder, set `CASTWRIGHT_WORKSPACE` in `.env`, for example
   `CASTWRIGHT_WORKSPACE=/srv/audiobooks`. That is the only way to choose the
   library folder.
 - An existing folder must be writable by `PUID` and `PGID`.
@@ -351,18 +359,43 @@ first.
 
 ### Back up
 
-Back up two things: your library folder, and the `/data` volume, which holds your
-saved keys and paired devices. This copies the volume to a file in the current
-folder, without the runtime (the wizard can install it again):
+Back up two things: your library folder, which holds your books and paired
+devices, and the `/data` volume, which holds your settings and saved keys. This
+copies the volume to a file in the current folder, without the runtime (the
+wizard can install it again):
 
 ```bash
 docker compose stop
-docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 \
-  tar czf /backup/castwright-data.tar.gz --exclude=./venv -C /data .
+docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 sh -c '
+  f=/backup/castwright-data.tar.gz
+  touch "$f" && chmod 600 "$f" &&
+  tar czf "$f" --exclude=./venv -C /data . &&
+  chown "$(stat -c %u:%g /backup)" "$f"'
 docker compose start
 ```
 
-Keep that file private: it contains your keys.
+Only the owner of the current folder can read the file. Keep it private: it
+contains your keys. Keep the library folder private
+too, because of `device-tokens.json`.
+
+### Restore
+
+Put your library folder back first. Then, in the folder with the compose file and
+`castwright-data.tar.gz`, restore the archive into an empty `/data` volume, with
+the app stopped. If an old volume is there, empty it first: run
+`docker compose down`, then `docker volume rm castwright_castwright-data`.
+
+```bash
+docker compose stop
+# Makes the volume if it is missing, so that "Remove" can delete it later.
+docker compose create
+docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 \
+  tar xzf /backup/castwright-data.tar.gz -C /data
+docker compose up -d
+```
+
+Use your `-f` options with `docker compose`, as before. The backup leaves the
+voice engine runtime out, so the setup wizard installs it again afterwards.
 
 ### Security
 
@@ -391,12 +424,15 @@ to **Rebuild**.
 ### Remove
 
 ```bash
-docker compose down -v --rmi all
+docker compose --profile ollama down -v --rmi all
 ```
 
-`-v` deletes your models, the voice engine runtime, ffmpeg, settings, saved keys
-and paired devices. It never deletes your books. Delete the library folder
-yourself if you no longer want them.
+This also removes the bundled Ollama and its models, if you ever used it.
+
+`-v` deletes your models, the voice engine runtime, ffmpeg, settings and saved
+keys. It never deletes your books or your paired devices, which are in the
+library folder. Delete the library folder yourself if you no longer want them. To
+keep the books and remove the pairings, delete `device-tokens.json` from it.
 
 ### Phones and tablets
 

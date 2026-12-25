@@ -91,6 +91,19 @@ describe('computeModelsStatus', () => {
     expect(s.runtime).toMatchObject({ ...rebuildInfo, job });
   });
 
+  it('does not mark Qwen unavailable for a card the probe has not named (#433)', async () => {
+    runtimeState.mockReturnValue('absent');
+    const guess = { ...rebuildInfo, profile: null, wantedProfile: 'cpu', needsRebuild: null };
+    readRuntimeRebuildInfo.mockReturnValueOnce({ ...guess, cardGuessed: true } as never);
+    const guessed = await computeModelsStatus('/repo');
+    expect(guessed.recommendation.expressiveOrMultilingual.engine).toBe('qwen');
+    expect(guessed.runtime).not.toHaveProperty('cardGuessed');
+
+    readRuntimeRebuildInfo.mockReturnValueOnce(guess as never);
+    const known = await computeModelsStatus('/repo');
+    expect(known.recommendation.expressiveOrMultilingual.engine).toBe('coqui');
+  });
+
   it('calls probeSidecarHealth exactly once per computeModelsStatus call', async () => {
     await computeModelsStatus('/repo');
 

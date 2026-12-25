@@ -48,6 +48,36 @@ export function runtimeState(repoRoot: string): RuntimeState {
   return 'unfinished';
 }
 
+/* The dot files the server writes into the runtime. */
+export const COQUI_EXTRAS_MARKER = '.coqui-extras-check-failed.json';
+export const REQ_HASH_FILE = '.req-hash';
+
+/* What may sit directly in a folder we delete: what `python -m venv` and pip
+   create, and the dot files bootstrap-venv.mjs and the server write there. */
+const RUNTIME_ENTRIES = new Set([
+  'bin',
+  'Scripts',
+  'include',
+  'Include',
+  'lib',
+  'Lib',
+  'lib64',
+  'share',
+  '.venv-stamp.json',
+  '.accelerator-fallback.json',
+  COQUI_EXTRAS_MARKER,
+  REQ_HASH_FILE,
+]);
+
+/* SIDECAR_VENV_DIR can point at anything. pyvenv.cfg marks a Python
+   environment; without it (an install or a removal cut off part-way) every entry
+   must be one of ours. An empty folder passes. */
+function holdsOnlyARuntime(dir: string): boolean {
+  if (!lstatSync(dir).isDirectory()) return false;
+  if (existsSync(join(dir, 'pyvenv.cfg'))) return true;
+  return readdirSync(dir).every((name) => RUNTIME_ENTRIES.has(name));
+}
+
 /* The only deletion of the runtime folder. Accepts nothing but the resolved
    folder, and never one that is a link or a junction (its target may be
    anything). `resolve` drops a trailing separator, which would make lstat follow
@@ -60,6 +90,11 @@ export async function removeRuntimeDir(repoRoot: string, dir: string): Promise<v
   if (lstatSync(target).isSymbolicLink()) {
     throw new Error(
       `Refusing to remove ${target}: it is a link. Delete the unfinished runtime yourself, then retry.`,
+    );
+  }
+  if (!holdsOnlyARuntime(target)) {
+    throw new Error(
+      `Refusing to remove ${target}: it holds files that are not part of a voice engine runtime. Point SIDECAR_VENV_DIR at an empty folder, then retry.`,
     );
   }
   await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

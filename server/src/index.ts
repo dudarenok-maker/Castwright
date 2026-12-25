@@ -89,12 +89,13 @@ import {
   type SidecarSupervisor,
   PARKED_RUNTIME_MISSING,
 } from './tts/sidecar-supervisor.js';
-import { runtimeState, type RuntimeState } from './diagnostics/venv.js';
+import { runtimeState } from './diagnostics/venv.js';
 import {
+  mayNeedRuntimeUpdate,
   needsRuntimeUpdate,
   needsPythonRebuild,
-  type NeedsRebuild,
 } from './tts/runtime-rebuild.js';
+import { bootParkWithoutRuntime, bootParkForPythonRebuild } from './tts/runtime-park.js';
 import { venvCorePackageInstalled } from './tts/venv-core-package.js';
 import { getVenvBootstrap } from './routes/venv-bootstrap.js';
 import { PARKED_RUNTIME_UPDATING, type VenvBootstrap } from './tts/venv-bootstrap.js';
@@ -228,32 +229,7 @@ export async function bootStartSidecarSupervisor(
   }
 }
 
-/** #433 — park the voice engine at boot when its runtime is not complete, so
-    nothing spawns (or runs pip) in a runtime that is not there. The venv
-    bootstrap unparks it once the runtime is installed. */
-export function bootParkWithoutRuntime(
-  supervisor: Pick<SidecarSupervisor, 'park'>,
-  state: RuntimeState,
-  log: (message: string) => void = console.log,
-): void {
-  /* With auto-start off nothing is spawned, so there is nothing to park: a park
-     would only hold the queue for an engine the user runs themselves. */
-  if (state === 'complete' || !getResolvedAutoStartSidecar()) return;
-  supervisor.park(PARKED_RUNTIME_MISSING);
-  log(`[sidecar] the voice engine runtime is ${state}; the engine stays parked until it is installed.`);
-}
-
-/** #433 — a complete runtime built for another Python, or whose interpreter is
-    gone, cannot run either. Parked until Rebuild replaces it. */
-export function bootParkForPythonRebuild(
-  supervisor: Pick<SidecarSupervisor, 'park'>,
-  needsRebuild: NeedsRebuild,
-  log: (message: string) => void = console.log,
-): void {
-  if (needsRebuild !== 'python' || !getResolvedAutoStartSidecar()) return;
-  supervisor.park(PARKED_RUNTIME_MISSING);
-  log('[sidecar] the voice engine runtime needs a rebuild for Python; the engine stays parked.');
-}
+export { bootParkWithoutRuntime, bootParkForPythonRebuild };
 
 /** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
     supervisor. `ensure` is contained here too (it never rejects by contract), so
@@ -310,9 +286,9 @@ export function afterRuntimeUpdate(
 }
 
 /** #433 — after a container image update, bring the runtime up to its new
-    requirements with the engine parked. `usable`: the update failed but the old
-    runtime can still start; `broken`: it cannot, and the engine stays parked.
-    Never rejects. */
+    requirements with the engine parked. `usable`: the update failed, or the card
+    turned out to want a rebuild instead, and the old runtime can still start;
+    `broken`: it cannot, and the engine stays parked. Never rejects. */
 export async function bootUpdateRuntime(
   supervisor: Pick<SidecarSupervisor, 'park' | 'parked'>,
   bootstrap: Pick<VenvBootstrap, 'start' | 'waitFor'>,
@@ -321,9 +297,13 @@ export async function bootUpdateRuntime(
 ): Promise<RuntimeUpdateOutcome> {
   try {
     /* Parked already: the runtime is missing or needs a rebuild. */
-    if (supervisor.parked() != null || !needsRuntimeUpdate(repoRoot)) return 'none';
+    if (supervisor.parked() != null || !mayNeedRuntimeUpdate(repoRoot)) return 'none';
     /* As at boot without a runtime: with auto-start off nothing is parked. */
     if (getResolvedAutoStartSidecar()) supervisor.park(PARKED_RUNTIME_UPDATING);
+    /* Parked first: the card probe takes a while. */
+    if (!(await needsRuntimeUpdate(repoRoot))) {
+      return supervisor.parked() != null ? 'usable' : 'none';
+    }
     log('[sidecar] the voice engine runtime has other requirements; updating it.');
     const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
     if (job.status === 'installed') return 'updated';

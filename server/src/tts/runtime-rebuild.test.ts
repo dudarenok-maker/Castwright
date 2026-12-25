@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import {
+  mayNeedRuntimeUpdate,
   needsPythonRebuild,
+  needsRuntimeUpdate,
   readRuntimeRebuildInfo,
   _resetDetectedVendorForTests,
 } from './runtime-rebuild.js';
@@ -63,9 +66,9 @@ const container = (probe: (cmd: string) => string) => ({
 });
 
 describe('readRuntimeRebuildInfo (#433)', () => {
-  it('a changed card with the setting on auto needs a rebuild', () => {
+  it('a changed card with the setting on auto needs a rebuild', async () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
-    const info = readRuntimeRebuildInfo(makeRuntime(), container(nvidiaContainer));
+    const info = await readRuntimeRebuildInfo(makeRuntime(), container(nvidiaContainer));
     expect(info).toEqual({
       profile: 'cpu',
       wantedProfile: 'nvidia',
@@ -74,15 +77,15 @@ describe('readRuntimeRebuildInfo (#433)', () => {
     });
   });
 
-  it('a changed setting needs a rebuild', () => {
+  it('a changed setting needs a rebuild', async () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     vi.stubEnv('ACCELERATOR', 'amd');
     const root = makeRuntime({ profile: 'nvidia', pythonTag: 'cp312' });
-    const info = readRuntimeRebuildInfo(root, container(nvidiaContainer));
+    const info = await readRuntimeRebuildInfo(root, container(nvidiaContainer));
     expect(info).toMatchObject({ profile: 'nvidia', wantedProfile: 'amd', needsRebuild: 'card' });
   });
 
-  it('a fallback marker naming the wanted card asks for no rebuild', () => {
+  it('a fallback marker naming the wanted card asks for no rebuild', async () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     vi.stubEnv('ACCELERATOR', 'amd');
     const root = makeRuntime(undefined, {
@@ -92,71 +95,181 @@ describe('readRuntimeRebuildInfo (#433)', () => {
         reason: 'rocm-install-failed',
       }),
     });
-    const info = readRuntimeRebuildInfo(root, container(noCard));
+    const info = await readRuntimeRebuildInfo(root, container(noCard));
     expect(info.fallback).toEqual({ wanted: 'amd', reason: 'rocm-install-failed' });
     expect(info.needsRebuild).toBeNull();
   });
 
-  it('a fallback marker does not hide a changed Python', () => {
+  it('a fallback marker does not hide a changed Python', async () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     vi.stubEnv('ACCELERATOR', 'amd');
     const root = makeRuntime(
       { profile: 'cpu', pythonTag: 'cp311' },
       { fallback: JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'x' }) },
     );
-    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+    expect((await readRuntimeRebuildInfo(root, container(noCard))).needsRebuild).toBe('python');
   });
 
-  it('a fallback marker naming another card does not hide the rebuild', () => {
+  it('a fallback marker naming another card does not hide the rebuild', async () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     const root = makeRuntime(undefined, {
       fallback: JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'x' }),
     });
-    expect(readRuntimeRebuildInfo(root, container(nvidiaContainer)).needsRebuild).toBe('card');
+    expect((await readRuntimeRebuildInfo(root, container(nvidiaContainer))).needsRebuild).toBe('card');
   });
 
-  it('a corrupt fallback marker reads as none', () => {
+  it('a corrupt fallback marker reads as none', async () => {
     const root = makeRuntime(undefined, { fallback: '{not json' });
-    expect(readRuntimeRebuildInfo(root, container(noCard)).fallback).toBeNull();
+    expect((await readRuntimeRebuildInfo(root, container(noCard))).fallback).toBeNull();
   });
 
-  it('a native nvidia stamp on a machine without a card asks for nothing', () => {
+  it('a native nvidia stamp on a machine without a card asks for nothing', async () => {
     const root = makeRuntime({ profile: 'nvidia', pythonTag: 'cp312' });
-    const info = readRuntimeRebuildInfo(root, { platform: 'linux', probe: () => 'VGA: Intel' });
+    const info = await readRuntimeRebuildInfo(root, { platform: 'linux', probe: () => 'VGA: Intel' });
     expect(info).toMatchObject({ profile: 'nvidia', wantedProfile: 'cpu', needsRebuild: null });
   });
 
-  it('a changed Python needs a rebuild', () => {
+  it('a changed Python needs a rebuild', async () => {
     const root = makeRuntime({ profile: 'cpu', pythonTag: 'cp311' });
-    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+    expect((await readRuntimeRebuildInfo(root, container(noCard))).needsRebuild).toBe('python');
   });
 
-  it('a runtime whose python is gone needs a rebuild', () => {
+  it('a runtime whose python is gone needs a rebuild', async () => {
     const root = makeRuntime(undefined, { python: false });
-    expect(readRuntimeRebuildInfo(root, container(noCard)).needsRebuild).toBe('python');
+    expect((await readRuntimeRebuildInfo(root, container(noCard))).needsRebuild).toBe('python');
   });
 
-  it('no runtime: nothing to rebuild', () => {
+  it('no runtime: nothing to rebuild', async () => {
     const root = mkdtempSync(join(tmpdir(), 'rebuild-'));
     tmpDirs.push(root);
-    const info = readRuntimeRebuildInfo(root, container(noCard));
+    const info = await readRuntimeRebuildInfo(root, container(noCard));
     expect(info).toMatchObject({ profile: null, needsRebuild: null, fallback: null });
   });
 
-  it('the Python-only answer runs no card detection', () => {
+  it('the Python-only answer runs no card detection', async () => {
     expect(needsPythonRebuild(makeRuntime({ profile: 'cpu', pythonTag: 'cp311' }))).toBe(true);
     expect(needsPythonRebuild(makeRuntime())).toBe(false);
     /* Nothing was cached, so the next full read still has to probe. */
     const probe = vi.fn(() => 'VGA: Intel');
-    readRuntimeRebuildInfo(makeRuntime(), { platform: 'linux', probe });
+    await readRuntimeRebuildInfo(makeRuntime(), { platform: 'linux', probe });
     expect(probe).toHaveBeenCalledTimes(1);
   });
 
-  it('detects the card once per process', () => {
+  it('detects the card once per process', async () => {
     const probe = vi.fn(() => 'VGA: Intel');
     const root = makeRuntime();
-    readRuntimeRebuildInfo(root, { platform: 'linux', probe });
-    readRuntimeRebuildInfo(root, { platform: 'linux', probe });
+    await readRuntimeRebuildInfo(root, { platform: 'linux', probe });
+    await readRuntimeRebuildInfo(root, { platform: 'linux', probe });
     expect(probe).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** What exec's own timeout rejects with. */
+const timedOut = () => Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' });
+const linux = (probe: (cmd: string) => string | Promise<string>) => ({
+  platform: 'linux' as const,
+  probe,
+});
+
+describe('the card probe does not block, and a timeout is not an answer (#433)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('callers that ask while a probe runs share it', async () => {
+    let finish: (text: string) => void = () => {};
+    const probe = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+    const root = makeRuntime();
+    const first = readRuntimeRebuildInfo(root, linux(probe));
+    const second = readRuntimeRebuildInfo(root, linux(probe));
+    finish('VGA: NVIDIA');
+    expect((await first).wantedProfile).toBe('nvidia');
+    expect((await second).wantedProfile).toBe('nvidia');
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('a timed-out probe is tried again, at most once a minute', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const probe = vi
+      .fn<(cmd: string) => Promise<string>>()
+      .mockRejectedValueOnce(timedOut())
+      .mockResolvedValue('VGA: NVIDIA');
+    /* No runtime yet, so no stamp stands in for the card. */
+    const root = mkdtempSync(join(tmpdir(), 'rebuild-'));
+    tmpDirs.push(root);
+    expect(await readRuntimeRebuildInfo(root, linux(probe))).toMatchObject({
+      wantedProfile: 'cpu',
+      cardGuessed: true,
+    });
+
+    now.mockReturnValue(1_059_999);
+    await readRuntimeRebuildInfo(root, linux(probe));
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_060_000);
+    const info = await readRuntimeRebuildInfo(root, linux(probe));
+    expect(info.wantedProfile).toBe('nvidia');
+    expect(info).not.toHaveProperty('cardGuessed');
+    now.mockReturnValue(9_000_000);
+    await readRuntimeRebuildInfo(root, linux(probe));
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('a probe command that fails or is absent has answered: no card, asked once', async () => {
+    const probe = vi.fn(async (): Promise<string> => {
+      throw Object.assign(new Error('lspci: not found'), { code: 127, killed: false });
+    });
+    const root = makeRuntime();
+    const info = await readRuntimeRebuildInfo(root, linux(probe));
+    await readRuntimeRebuildInfo(root, linux(probe));
+    expect(info.wantedProfile).toBe('cpu');
+    expect(info).not.toHaveProperty('cardGuessed');
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('while the card is unknown the stamp is wanted and no card rebuild is asked for', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const root = makeRuntime({ profile: 'nvidia', pythonTag: 'cp312' });
+    const info = await readRuntimeRebuildInfo(
+      root,
+      container(() => {
+        throw timedOut();
+      }),
+    );
+    expect(info).toMatchObject({ wantedProfile: 'nvidia', needsRebuild: null });
+    expect(info).not.toHaveProperty('cardGuessed');
+  });
+
+  it('while the card is unknown the setting is wanted, still with no card rebuild', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('ACCELERATOR', 'amd');
+    const info = await readRuntimeRebuildInfo(
+      makeRuntime(),
+      container(() => {
+        throw timedOut();
+      }),
+    );
+    expect(info).toMatchObject({ wantedProfile: 'amd', needsRebuild: null });
+  });
+
+  it('a timed-out probe does not switch off the boot update', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('PIP_CONSTRAINT', undefined);
+    const root = makeRuntime();
+    const sidecar = join(root, 'server', 'tts-sidecar');
+    mkdirSync(join(sidecar, 'requirements'), { recursive: true });
+    for (const f of ['cpu', 'nvidia-cuda', 'amd-rocm', 'base', 'speaker-qa'])
+      writeFileSync(join(sidecar, 'requirements', `${f}.txt`), `${f}==1\n`);
+    writeFileSync(
+      join(sidecar, '.venv', '.venv-stamp.json'),
+      JSON.stringify(resolveRequired(sidecar, 'nvidia')),
+    );
+    writeFileSync(join(sidecar, 'requirements', 'base.txt'), 'base==2\n');
+    expect(mayNeedRuntimeUpdate(root)).toBe(true);
+    const deps = container(() => {
+      throw timedOut();
+    });
+    expect(await needsRuntimeUpdate(root, deps)).toBe(true);
+    /* The same runtime with a probe that answered "no card" wants a rebuild instead. */
+    _resetDetectedVendorForTests();
+    expect(await needsRuntimeUpdate(root, container(noCard))).toBe(false);
   });
 });

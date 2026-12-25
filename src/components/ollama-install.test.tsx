@@ -130,6 +130,29 @@ describe('OllamaInstall — not detected', () => {
     expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
   });
 
+  it('shows a failed re-check on the job card (#433)', async () => {
+    const job = {
+      id: '7',
+      status: 'installing',
+      platform: 'win32',
+      arch: 'x64',
+      bytesReceived: 0,
+      bytesTotal: 0,
+      manualInstallerPath: 'C:\\tmp\\OllamaSetup.exe',
+      error: null,
+    };
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/detect')) return Promise.resolve(jsonResponse({ installed: false, version: null }));
+      if (url.endsWith('/recheck')) return Promise.resolve(jsonResponse({}, { status: 500 }));
+      return Promise.resolve(jsonResponse(job));
+    });
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: /install ollama/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /re-check/i }));
+    expect(await screen.findByText('recheck failed: HTTP 500')).toBeInTheDocument();
+    expect(screen.getByTestId('ollama-install-job')).toBeInTheDocument();
+  });
+
   it('renders the error card when the job ends in error state', async () => {
     fetchMock.mockImplementation((url: string, init: RequestInit | undefined) => {
       if (url.endsWith('/detect')) {

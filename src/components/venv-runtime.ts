@@ -53,12 +53,20 @@ export function installedOptionalEngines(engines: ModelsStatus['engines']): stri
     .map(([, name]) => name);
 }
 
-/** `installed` is null when the install states are unknown. */
-export function reinstallSentence(installed: string[] | null): string | null {
+/** `installed` is null when the install states are unknown. `profile` is what
+    Rebuild will install: the NVIDIA and AMD runtimes bring Qwen with them. */
+export function reinstallSentence(
+  installed: string[] | null,
+  profile: RuntimeProfile | undefined,
+): string | null {
+  const bringsQwen = profile === 'nvidia' || profile === 'amd';
   if (installed === null) {
-    return 'Qwen and Coqui, if installed now, must be installed again afterwards, which is quick because their model files stay.';
+    return bringsQwen
+      ? 'Coqui, if installed now, must be installed again afterwards, which is quick because its model files stay.'
+      : 'Qwen and Coqui, if installed now, must be installed again afterwards, which is quick because their model files stay.';
   }
-  if (installed.length === 0) return null;
-  const their = installed.length > 1 ? 'their model files stay' : 'its model files stay';
-  return `${installed.join(' and ')} must be installed again afterwards, which is quick because ${their}.`;
+  const lost = bringsQwen ? installed.filter((name) => name !== 'Qwen') : installed;
+  if (lost.length === 0) return null;
+  const their = lost.length > 1 ? 'their model files stay' : 'its model files stay';
+  return `${lost.join(' and ')} must be installed again afterwards, which is quick because ${their}.`;
 }

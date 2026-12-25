@@ -139,13 +139,72 @@ describe('removeRuntimeDir', () => {
     expect(existsSync(runtimeDir(root))).toBe(false);
   });
 
+  it('refuses a folder holding files that are not part of a runtime, and deletes nothing', async () => {
+    const root = makeRoot();
+    put(root, 'lib/half', 'thesis.docx', 'photos/cat.jpg');
+    await expect(removeRuntimeDir(root, runtimeDir(root))).rejects.toThrow(
+      /it holds files that are not part of a voice engine runtime\. Point SIDECAR_VENV_DIR at an empty folder, then retry\./,
+    );
+    expect(existsSync(join(runtimeDir(root), 'thesis.docx'))).toBe(true);
+    expect(existsSync(join(runtimeDir(root), 'photos', 'cat.jpg'))).toBe(true);
+    expect(existsSync(join(runtimeDir(root), 'lib', 'half'))).toBe(true);
+  });
+
+  it('refuses a runtime path that is a file, and keeps it', async () => {
+    const root = makeRoot();
+    mkdirSync(join(runtimeDir(root), '..'), { recursive: true });
+    writeFileSync(runtimeDir(root), 'x');
+    await expect(removeRuntimeDir(root, runtimeDir(root))).rejects.toThrow(
+      /not part of a voice engine runtime/,
+    );
+    expect(existsSync(runtimeDir(root))).toBe(true);
+  });
+
+  it.each([
+    ['a cut-off environment with only lib and bin', ['lib/half', 'bin/python']],
+    [
+      'every folder and installer dot file of a cut-off environment',
+      [
+        'bin/x',
+        'Scripts/x',
+        'include/x',
+        'lib/x',
+        'lib64/x',
+        'share/x',
+        '.venv-stamp.json',
+        '.accelerator-fallback.json',
+      ],
+    ],
+    ['the capitalised Windows folders', ['Include/x', 'Lib/x', 'Scripts/x']],
+    [
+      'a cut-off removal holding the Coqui extras marker',
+      ['lib/x', '.coqui-extras-check-failed.json'],
+    ],
+    ['a cut-off removal holding the upgrade requirements hash', ['lib/x', '.req-hash']],
+    ['one with pyvenv.cfg plus a foreign file', ['pyvenv.cfg', 'notes.txt']],
+  ])('removes %s', async (_name, files) => {
+    const root = makeRoot();
+    put(root, ...files);
+    await removeRuntimeDir(root, runtimeDir(root));
+    expect(existsSync(runtimeDir(root))).toBe(false);
+  });
+
+  it('removes an empty folder', async () => {
+    const root = makeRoot();
+    mkdirSync(runtimeDir(root), { recursive: true });
+    await removeRuntimeDir(root, runtimeDir(root));
+    expect(existsSync(runtimeDir(root))).toBe(false);
+  });
+
   it('refuses any other path', async () => {
     const root = makeRoot();
     put(root, 'bin/python');
     const other = join(root, 'keep');
     mkdirSync(other);
     writeFileSync(join(other, 'book.txt'), 'x');
-    await expect(removeRuntimeDir(root, other)).rejects.toThrow(/not the voice engine runtime folder/);
+    await expect(removeRuntimeDir(root, other)).rejects.toThrow(
+      /not the voice engine runtime folder/,
+    );
     await expect(removeRuntimeDir(root, join(runtimeDir(root), '..'))).rejects.toThrow(
       /not the voice engine runtime folder/,
     );
