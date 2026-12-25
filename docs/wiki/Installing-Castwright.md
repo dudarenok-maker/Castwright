@@ -506,8 +506,9 @@ steps above). All knobs have safe defaults — set only what you need.
 **Analyzer**
 
 - **Analyzer engine** — choose **Local Ollama** or **Gemini API** in Admin → Model Manager
-  (defaults to **Local Ollama**). `GEMINI_API_KEY` is required when Gemini API is chosen (or
-  when the analyzer falls back to Gemini because Ollama is unreachable and Cloud fallback is on).
+  (defaults to **Local Ollama**). `GEMINI_API_KEY` is required when Gemini API is chosen. With a
+  key set, the analyzer also falls back to Gemini when Ollama cannot be reached, unless **Analyzer fallback** in
+  Advanced settings is set to something else.
 - `GEMINI_MODEL` — the Gemini model id; plus per-model `GEMINI_RPM_*` /
   `GEMINI_TPM_*` / `GEMINI_RPD_*` rate caps (see `server/.env.example`).
 - `ANALYZER_PHASE0_MODEL` / `ANALYZER_PHASE1_MODEL` /
@@ -551,7 +552,7 @@ steps above). All knobs have safe defaults — set only what you need.
 
 ## Setting up the analyzer
 
-The install bundle ships Kokoro weights for TTS only — the analyzer needs either a local Ollama daemon or a Gemini API key. The default engine is **Local Ollama** (set in Admin → Model Manager); if no Ollama daemon is reachable, the analyzer auto-falls back to the Gemini free tier when a key is configured and Cloud fallback is on.
+The install bundle ships Kokoro weights for TTS only — the analyzer needs either a local Ollama daemon or a Gemini API key. The default engine is **Local Ollama** (set in Admin → Model Manager); if no Ollama daemon is reachable, the analyzer falls back to the Gemini free tier when a key is configured, unless **Analyzer fallback** in Advanced settings is set to something else.
 
 The first-run wizard's **Analysis** step sets this up in-app — local-first, with **Local via Ollama** presented first (list and pull a model without leaving the app) and **Online via Gemini** as the peer option:
 

@@ -1,7 +1,10 @@
 # Security Policy
 
 Castwright is a **local-first, single-user** application: by default the
-analyzer and the voice engine run on your own machine and nothing leaves it.
+analyzer and the voice engine run on your own machine, and with no cloud
+analyzer key set, nothing leaves it. Once a Gemini API key is saved, some text is
+sent to Google: by default the material for voice descriptions, and chapter text
+if the local analyzer cannot be reached.
 The remote attack surface is therefore small and almost entirely **opt-in** —
 it appears only when you deliberately expose the app to your home network
 (`npm run start:lan`) or pair the Android companion. The

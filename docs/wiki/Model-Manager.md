@@ -124,8 +124,9 @@ engine** in [Advanced Settings](Advanced-Settings).
 > to your account and defaults to `local` (Ollama daemon) — or `gemini` to
 > run analysis directly through the free Gemini API. When the engine is
 > `gemini`, a Gemini API key is required; when it's `local`, the analyzer
-> falls back to Gemini if the local daemon becomes unreachable, a Gemini API key
-> is set, and Cloud fallback is on. This is the only control that decides your
+> falls back to Gemini if the local daemon becomes unreachable and a Gemini API
+> key is set, unless **Analyzer fallback** in Advanced settings is set to
+> something else. This is the only control that decides your
 > engine — any stray `ANALYZER` setting in `server/.env` is ignored.
 
 ## Install / update analyzer (Ollama)

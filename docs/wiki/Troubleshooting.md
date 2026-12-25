@@ -96,7 +96,7 @@ When a render goes wrong, Castwright names the failure instead of shrugging. Eve
 
 **What to do:** Check that Ollama is running (ollama serve), or switch the analyzer to Gemini in Admin → Model Manager with a GEMINI_API_KEY. Then retry the chapter or resume the run.
 
-When GEMINI_API_KEY is set and Cloud fallback is on, an unreachable Ollama retries against Gemini, so this error usually means no fallback was configured (check Cloud fallback in Admin → Model Manager), or both engines failed.
+Analyzer fallback in Advanced settings decides where analysis goes when Ollama cannot be reached. By default it is Gemini, which needs a Gemini API key, so this error usually means there was no fallback to use (no key, or Analyzer fallback is Off), or that the fallback failed too.
 
 ### Gemini blocked the chapter (copyright filter)
 
@@ -375,4 +375,4 @@ The analysis-model menu lists the models you've already installed into Ollama �
 
 ### I chose a model on my machine, but the analysis ran on Gemini
 
-When your analyzer engine is set to Local and Ollama can't be reached, Castwright falls back to Gemini — if you've added a Gemini API key and Cloud fallback is on — so a stalled daemon doesn't stall your book. The on-machine models still show in the menu while Ollama is down, which is why a "Local" choice can land on Gemini. Want it to stop and tell you instead? Start Ollama before you analyse, turn off Cloud fallback in analyzer settings, or set the analyzer engine to Gemini outright.
+When your analyzer engine is set to Local and Ollama can't be reached, Castwright falls back to Gemini — if you've added a Gemini API key and left **Analyzer fallback** in Advanced settings on Gemini, its default — so a stalled daemon doesn't stall your book. The on-machine models still show in the menu while Ollama is down, which is why a "Local" choice can land on Gemini. Want it to stop and tell you instead? Start Ollama before you analyse, set **Analyzer fallback** in Advanced settings to Off, or set the analyzer engine to Gemini outright.
