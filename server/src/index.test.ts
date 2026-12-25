@@ -865,6 +865,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
       onBootstrap?: () => void;
       isShuttingDown?: () => boolean;
       noPython?: boolean;
+      log?: (message: string) => void;
     } = {},
   ) {
     const order: string[] = [];
@@ -898,7 +899,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
       bootStartSidecarAfterCoquiExtras(
         sup,
         afterRuntimeUpdate(
-          () => bootUpdateRuntime(sup, bootstrap, root, () => {}),
+          () => bootUpdateRuntime(sup, bootstrap, root, opts.log ?? (() => {})),
           async () => void order.push('coqui'),
         ),
         opts.isShuttingDown,
@@ -1194,6 +1195,38 @@ describe('boot updates the runtime after an image update (#433)', () => {
       });
       expect(order).toEqual(['start']);
       expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+
+    it('stepping aside is logged: the update waits for the next start', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const lines: string[] = [];
+      const { sup, run, bootstrap } = makeBoot(made.root, { log: (m) => lines.push(m) });
+      const done = run();
+      const job = bootstrap.start();
+      await done;
+      await bootstrap.waitFor(job.id);
+      expect(lines).toEqual([
+        '[sidecar] another job has the voice engine; a pending runtime update waits for the next start.',
+      ]);
+      await sup.stop();
+    });
+
+    /* With no profile in the stamp the park comes before the requirement files
+       are read, so a file that is gone fails the check itself. */
+    it('a check that fails after a job took over still steps aside', async () => {
+      const made = makeRoot();
+      writeFileSync(join(made.dir, '.venv-stamp.json'), '{}');
+      const { sup, order, run, bootstrap } = makeBoot(made.root);
+      await quietly(async () => {
+        const done = run();
+        rmSync(join(made.root, 'server', 'tts-sidecar', 'requirements', 'base.txt'));
+        const job = bootstrap.start();
+        await done;
+        await bootstrap.waitFor(job.id);
+      });
+      expect(order).toEqual(['start']);
       await sup.stop();
     });
 

@@ -319,7 +319,10 @@ export async function bootUpdateRuntime(
       if (takenOver()) return false;
       throw err;
     });
-    if (takenOver()) return 'left-to-job';
+    if (takenOver()) {
+      log('[sidecar] another job has the voice engine; a pending runtime update waits for the next start.');
+      return 'left-to-job';
+    }
     if (!needed) return supervisor.parked() != null ? 'usable' : 'none';
     log('[sidecar] the voice engine runtime has other requirements; updating it.');
     const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
