@@ -6381,6 +6381,21 @@ export interface components {
                 characterId: string;
                 character: string;
             };
+            /** @description #6259 — the card's cast rows that the render hydrates from a linked source book, with the engine and voice slots they render with. cast.json does not hold these, and `overrideTtsVoices` on the card carries no preset slot of another row. Absent when the card has no such row. */
+            linkedRows?: {
+                bookId: string;
+                characterId: string;
+                /** @enum {string} */
+                ttsEngine?: "qwen" | "coqui" | "kokoro" | "gemini" | "piper";
+                overrideTtsVoices: {
+                    [key: string]: {
+                        name: string;
+                        libraryUuid?: string;
+                        /** @enum {string} */
+                        provenance?: "designed" | "cloned" | "imported";
+                    };
+                };
+            }[];
             ttsVoice: components["schemas"]["TtsVoiceAssignment"];
             /**
              * @description User-set TTS voice overrides per engine. Each entry pins a

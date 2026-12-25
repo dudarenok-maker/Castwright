@@ -3795,3 +3795,128 @@ describe('GET /api/voices — voiceOwner (#6243)', () => {
     expect(await card('own-e')).not.toHaveProperty('ownerRank');
   });
 });
+
+/* #6259 — an Assign pins one row. A card merges every row with the same voiceId, so it must not
+   hand one row's preset pick to the others. */
+describe('GET /api/voices — preset picks of rows that share a voiceId (#6259)', () => {
+  const AUTHOR_6259 = 'Preset Pick Author';
+  const pin = (name: string) => ({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name } } });
+
+  const book = (series: string, title: string, characters: object[]) =>
+    writeBookOnDisk(workspaceRoot, AUTHOR_6259, series, title, `pp_${title}`, characters);
+  const eliza = (voiceId: string, extra: object = {}) => ({
+    id: 'eliza',
+    name: 'Eliza',
+    voiceId,
+    gender: 'female',
+    ...extra,
+  });
+  const marcus = (voiceId: string, extra: object = {}) => ({
+    id: 'marcus',
+    name: 'Marcus',
+    voiceId,
+    gender: 'male',
+    ...extra,
+  });
+
+  async function card(voiceId: string) {
+    const res = await request(app).get('/api/voices?engine=kokoro');
+    expect(res.status).toBe(200);
+    const found = (res.body.voices as Array<Record<string, any>>).filter((v) => v.id === voiceId);
+    expect(found).toHaveLength(1);
+    return found[0];
+  }
+
+  afterAll(() => {
+    rmSync(join(workspaceRoot, 'books', AUTHOR_6259), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
+
+  it('a pin on a linked row of a later book does not reach the card', async () => {
+    book('S1', 'S1 One', [eliza('pp-linked')]);
+    book('S1', 'S1 Two', [
+      eliza('pp-linked', {
+        ...pin('am_onyx'),
+        matchedFrom: { bookId: 'pp_S1 One', characterId: 'eliza' },
+      }),
+    ]);
+    const v = await card('pp-linked');
+    expect(v.overrideTtsVoices?.kokoro).toBeUndefined();
+    expect(v.overrideTtsVoice).toBeNull();
+    expect(v.ttsVoice.name).not.toBe('am_onyx');
+  });
+
+  it('a card formed from the assigned row reads and carries that row pin', async () => {
+    book('S2', 'A Sequel', [eliza('pp-first', pin('am_onyx'))]);
+    book('S2', 'Z Book', [eliza('pp-first')]);
+    const v = await card('pp-first');
+    expect(v.ttsVoice.name).toBe('am_onyx');
+    expect(v.overrideTtsVoices.kokoro.name).toBe('am_onyx');
+  });
+
+  it.each([
+    ['Eliza first', 'S3', [eliza('pp-S3'), marcus('pp-S3', pin('am_onyx'))], undefined],
+    ['Marcus first', 'S4', [marcus('pp-S4', pin('am_onyx')), eliza('pp-S4')], 'am_onyx'],
+  ])('Marcus on the borrowed voiceId, %s: the card agrees with itself', async (_, s, rows, slot) => {
+    book(s, `${s} Book`, rows);
+    const v = await card(`pp-${s}`);
+    expect(v.overrideTtsVoices?.kokoro?.name).toBe(slot);
+    if (slot) expect(v.ttsVoice.name).toBe(slot);
+    else expect(v.ttsVoice.name).not.toBe('am_onyx');
+  });
+
+  it('keeps the first row own pin when another row has another', async () => {
+    book('S5', 'S5 Book', [eliza('pp-own', pin('bf_emma')), marcus('pp-own', pin('am_onyx'))]);
+    const v = await card('pp-own');
+    expect(v.ttsVoice.name).toBe('bf_emma');
+    expect(v.overrideTtsVoices.kokoro.name).toBe('bf_emma');
+  });
+
+  it('still merges Qwen, cloned and My voices slots from a later row', async () => {
+    const slots = {
+      qwen: { name: 'qwen-pp' },
+      coqui: { name: 'Mine', libraryUuid: 'lib-1', provenance: 'imported' },
+    };
+    book('S6', 'S6 Book', [eliza('pp-merge'), marcus('pp-merge', { overrideTtsVoices: slots })]);
+    book('S7', 'S7 Book', [
+      eliza('pp-clone'),
+      marcus('pp-clone', { overrideTtsVoices: { coqui: { name: 'c', provenance: 'cloned' } } }),
+    ]);
+    expect((await card('pp-merge')).overrideTtsVoices).toEqual(slots);
+    expect((await card('pp-clone')).overrideTtsVoices.coqui.provenance).toBe('cloned');
+  });
+
+  /* The render hydrates a linked row from its source book; cast.json does not hold the result,
+     so the card tells the client what each such row renders with. */
+  it('sends the hydrated slots and engine of a linked row', async () => {
+    const slots = { qwen: { name: 'qwen-pp-l' }, kokoro: { name: 'bf_emma' } };
+    book('S8', 'S8 One', [eliza('pp-hyd', { ttsEngine: 'kokoro', overrideTtsVoices: slots })]);
+    book('S8', 'S8 Two', [
+      eliza('pp-hyd', { matchedFrom: { bookId: 'pp_S8 One', characterId: 'eliza' } }),
+    ]);
+    const v = await card('pp-hyd');
+    expect(v.linkedRows).toEqual([
+      { bookId: 'pp_S8 Two', characterId: 'eliza', ttsEngine: 'kokoro', overrideTtsVoices: slots },
+    ]);
+  });
+
+  it('sends linkedRows when the linked row is the one that forms the card', async () => {
+    const slots = { qwen: { name: 'qwen-pp-f' } };
+    book('S10', 'Z Source', [eliza('pp-form', { ttsEngine: 'kokoro', overrideTtsVoices: slots })]);
+    book('S10', 'A Sequel', [
+      eliza('pp-form', { matchedFrom: { bookId: 'pp_Z Source', characterId: 'eliza' } }),
+    ]);
+    expect((await card('pp-form')).linkedRows).toEqual([
+      { bookId: 'pp_A Sequel', characterId: 'eliza', ttsEngine: 'kokoro', overrideTtsVoices: slots },
+    ]);
+  });
+
+  it('sends no linkedRows for a card with no hydrated row', async () => {
+    book('S9', 'S9 Book', [eliza('pp-plain')]);
+    expect(await card('pp-plain')).not.toHaveProperty('linkedRows');
+  });
+});

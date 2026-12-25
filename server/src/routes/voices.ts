@@ -178,6 +178,14 @@ interface DerivedVoice {
       every row with the same voiceId, so `character` and `bookId` can come from
       a row that only borrowed the id. Absent when no row has a Qwen slot. */
   voiceOwner?: { bookId: string; characterId: string; character: string };
+  /** #6259 — the card's rows that the render hydrates from a source book, with what they
+      render with. Absent when the card has none. */
+  linkedRows?: Array<{
+    bookId: string;
+    characterId: string;
+    ttsEngine?: TtsEngine;
+    overrideTtsVoices: NonNullable<CastCharacter['overrideTtsVoices']>;
+  }>;
 }
 
 /* Read-time migration. Older cast.json files (pre-Kokoro) stored a
@@ -442,8 +450,20 @@ async function aggregateVoices(
                 : hasSlot(onDisk[i])
                   ? 2
                   : 1;
+          /* #6259 — what a row hydrated from its source book renders with. cast.json does not
+             hold it, and the card takes no preset slot from another row. */
+          const linkedRow =
+            rawC === onDisk[i]
+              ? undefined
+              : {
+                  bookId: state.bookId,
+                  characterId: c.id,
+                  ttsEngine: c.ttsEngine ?? undefined,
+                  overrideTtsVoices: overrideMap ?? {},
+                };
           const existing = acc.get(dedupKey);
           if (existing) {
+            if (linkedRow) (existing.linkedRows ??= []).push(linkedRow);
             existing.books.add(state.bookId);
             existing.usedIn = existing.books.size;
             /* Promote to generated if this book rendered the voice, even
@@ -479,10 +499,10 @@ async function aggregateVoices(
               existing.bookId = state.bookId;
               existing.bookSeries = normaliseSeries(seriesName);
             }
-            /* Merge override maps across books with the same voiceId.
-               Conflicts are unlikely (the override write loops every
-               cast.json), but if they happen, first-seen wins per
-               engine slot. */
+            /* Merge override maps across books with the same voiceId: Qwen, cloned and My
+               voices slots, first-seen wins per engine. A plain preset pick belongs to its
+               own row (#6259), so the card keeps only the first row's, which its
+               `ttsVoice` was computed from. */
             if (overrideMap) {
               const merged: Partial<
                 Record<
@@ -494,7 +514,8 @@ async function aggregateVoices(
               };
               for (const [eng, val] of Object.entries(overrideMap)) {
                 const e = eng as TtsEngine;
-                if (val?.name && !merged[e]?.name) {
+                const shared = e === 'qwen' || val?.libraryUuid || val?.provenance === 'cloned';
+                if (shared && val?.name && !merged[e]?.name) {
                   merged[e] = {
                     name: val.name,
                     libraryUuid: val.libraryUuid,
@@ -599,6 +620,7 @@ async function aggregateVoices(
             languageCode,
             voiceOwner,
             ownerRank,
+            linkedRows: linkedRow ? [linkedRow] : undefined,
             books: new Set([state.bookId]),
           });
         }
