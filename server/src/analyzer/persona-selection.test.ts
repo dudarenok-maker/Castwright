@@ -42,7 +42,7 @@ const ENDPOINT = { engine: 'openai', endpointId: 'lab', model: 'qwen3:30b' };
 const NONE = { engine: null, problem: NO_PERSONA_WRITER };
 
 beforeEach(() => {
-  rmSync(settingsDir, { recursive: true, force: true });
+  rmSync(settingsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(settingsDir, { recursive: true });
   _resetUserSettingsCache();
   vi.stubEnv('GEMINI_API_KEY', '');
@@ -57,7 +57,7 @@ afterEach(() => {
   _resetUserSettingsCache();
 });
 afterAll(() => {
-  rmSync(settingsDir, { recursive: true, force: true });
+  rmSync(settingsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (previousSettingsFile === undefined) delete process.env.USER_SETTINGS_FILE;
   else process.env.USER_SETTINGS_FILE = previousSettingsFile;
 });
