@@ -27,9 +27,9 @@ non-fork subagent, or the routing instruction is silently void.
 ## Named dispatch roles
 
 **This table governs one surface: Claude Code `subagent_type` dispatch.**
-Nothing else reads `.claude/agents/` — not the worker CLIs (`claude`,
-`copilot`, `cline`), not Cline, which resolves skills from `~/.agents/skills/`
-and cannot select a subagent's model at all. Editing a row here changes what
+Nothing else reads `.claude/agents/` — not the worker CLIs (`claude`, `copilot`,
+`cline`). Cline reads this repo's skills but takes agent definitions only from
+`.cline/agents/`. Editing a row here changes what
 `Agent({subagent_type: '<name>'})` does, and nothing else.
 
 **The other execution lane is governed too — just not here, and not by this
@@ -54,7 +54,7 @@ gate stops depending on what the dispatching session happened to be set to.
 | `fix-agent` | Cheap | `haiku` | `medium` | One incidental finding: one fix, one paired regression test |
 | `scout` | Cheap | `haiku` | `low` | Mechanical search-and-report; running a command and summarising it |
 
-**`model:` and `effort:` are Claude Code only — Cline cannot select either.**
+**`model:` and `effort:` are Claude Code only — Cline reads neither key.**
 
 **This table is a closed registry.** Every `.claude/agents/**` file — nested
 subdirectories included — in this repo must have a row here, and every row
