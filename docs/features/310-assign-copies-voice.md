@@ -455,6 +455,18 @@ Where this differs from the task text above, this holds.
 - The series rebaseline (`voice-override-linked.ts`, and `merge-series-cast.ts` in the browser) takes a borrowing row's key as its own id, decided among its own book's rows and again inside the cast lock. A borrowing row it writes loses the link.
 - `PUT /api/voices/:voiceId/override` with `scope: 'series'` writes a confirmed standalone book instead of answering 404.
 
+## After review pass 2 (PR #6270)
+
+Where this differs from the text above, this holds.
+
+- A write by voice id passes over every borrowing row, in every book. `forEachMatchingCastCharacter` no longer matches such a row by its own id; `addressedBy` in `voices.ts` is the one rule for the writes and for the clone check.
+- Scope `book` on the override and tier routes writes one row, named by its character id, in one book. The profile, the Cast page and the start of a render use it for a borrowing row (`setTierForCast`).
+- `borrowsVoiceLink` is false for a row whose `voiceId` is its own id, or absent. The profile drawer uses that rule alone.
+- `withoutDeadSlots` leaves a slot out only when the folder of the voices opens. The render uses it as well, before the question about a fallback voice.
+- `clonedElsewhereInSeries` uses the row's own link id (`voiceLinkId`) on both sides.
+- `asLinkTarget` gives a later book the row's own id, in the library scan and in `link-prior`.
+- `voiceOwner` prefers the row that holds the voice to a row linked to it.
+
 ## Test plan
 
 ### Automated coverage
