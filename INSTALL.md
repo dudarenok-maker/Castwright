@@ -304,6 +304,13 @@ leave `OLLAMA_URL` unset for an Ollama on this machine: it is found at
 That command recreates the container, so let any install in progress finish
 first.
 
+If you have been using the bundled Ollama, stop and remove its container (with
+your `-f` options). Its downloaded models stay on disk.
+
+```bash
+docker compose --profile ollama rm -sf ollama
+```
+
 ### Where your data lives
 
 - Models, the voice engine runtime, ffmpeg, settings and saved keys are in the
@@ -326,22 +333,29 @@ wizard can install it again):
 
 ```bash
 docker compose stop
-docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 \
-  tar czf /backup/castwright-data.tar.gz --exclude=./venv -C /data .
+docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 sh -c '
+  f=/backup/castwright-data.tar.gz
+  touch "$f" && chmod 600 "$f" &&
+  tar czf "$f" --exclude=./venv -C /data . &&
+  chown "$(stat -c %u:%g /backup)" "$f"'
 docker compose start
 ```
 
-Keep that file private: it contains your keys. Keep the library folder private
+Only the owner of the current folder can read the file. Keep it private: it
+contains your keys. Keep the library folder private
 too, because of `device-tokens.json`.
 
 ### Restore
 
 Put your library folder back first. Then, in the folder with the compose file and
 `castwright-data.tar.gz`, restore the archive into an empty `/data` volume, with
-the app stopped:
+the app stopped. If an old volume is there, empty it first: run
+`docker compose down`, then `docker volume rm castwright_castwright-data`.
 
 ```bash
 docker compose stop
+# Makes the volume if it is missing, so that "Remove" can delete it later.
+docker compose create
 docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.04 \
   tar xzf /backup/castwright-data.tar.gz -C /data
 docker compose up -d
@@ -377,8 +391,10 @@ to **Rebuild**.
 ### Remove
 
 ```bash
-docker compose down -v --rmi all
+docker compose --profile ollama down -v --rmi all
 ```
+
+This also removes the bundled Ollama and its models, if you ever used it.
 
 `-v` deletes your models, the voice engine runtime, ffmpeg, settings and saved
 keys. It never deletes your books or your paired devices, which are in the
