@@ -86,6 +86,16 @@ describe('PersonaWriterNote', () => {
     );
   });
 
+  it('state 3: key saved, chosen Ollama with no installed model: it cannot write yet', () => {
+    show(writer({ choice: 'chosen' }), true, false, true);
+    expect(note().textContent).toBe(NO_MODEL);
+  });
+
+  it('state 3: key saved, a chosen endpoint is not affected by an empty Ollama', () => {
+    show(lab(), true, false, true);
+    expect(note().textContent).toBe('Voice descriptions are written by Lab, m0, not Gemini.');
+  });
+
   it('state 3: key saved with no writer at all shows the problem', () => {
     show(writer({ engine: null, label: null, problem: NO_WRITER }), true);
     expect(note().textContent).toBe(NO_WRITER);

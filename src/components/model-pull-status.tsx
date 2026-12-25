@@ -128,7 +128,7 @@ export function ModelPullStatus({
           /* The server restarted: re-read which models are on disk. */
           setMissed(0);
           setPullJob(null);
-          void refresh();
+          void refresh().then(() => onRefresh?.());
           return;
         }
         const refused = pollRefusal(res.status);
@@ -148,7 +148,7 @@ export function ModelPullStatus({
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
     };
-  }, [pullJob, missed, refresh, onPulled]);
+  }, [pullJob, missed, refresh, onPulled, onRefresh]);
 
   const startPull = async (model: string) => {
     setPullError(null);

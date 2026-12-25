@@ -130,13 +130,13 @@ function findEndpoint(endpointId: string): AnalyzerEndpoint | undefined {
 }
 
 /** The writer's display name: 'Gemini', 'Ollama, <model>' or '<endpoint name>, <model>'; null when
-    there is none. An endpoint that is not saved any more is named by its id. */
+    there is none, also when the endpoint is not saved any more. */
 export function personaSelectionLabel(selection: PersonaSelection): string | null {
   if (selection.engine === null) return null;
   if (selection.engine === 'gemini') return 'Gemini';
   if (selection.engine === 'local') return `Ollama, ${selection.model}`;
   const endpoint = findEndpoint(selection.endpointId);
-  return endpoint ? `${endpoint.name}, ${selection.model}` : selection.endpointId;
+  return endpoint ? `${endpoint.name}, ${selection.model}` : null;
 }
 
 /** True when the persona call can land on the card the Qwen VoiceDesign model uses — the condition

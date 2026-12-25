@@ -7045,9 +7045,9 @@ components:
               type: string
               nullable: true
               description: |
-                `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>` (the
-                endpoint id when that endpoint is not saved any more); `null`
-                when no model can write.
+                `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>`; `null`
+                when no model can write, including a chosen endpoint that is not
+                saved any more.
             problem:
               type: string
               nullable: true

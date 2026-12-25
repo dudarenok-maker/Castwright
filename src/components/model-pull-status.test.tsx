@@ -340,4 +340,25 @@ describe('ModelPullStatus — a poll that fails', () => {
     expect(screen.getByTestId('model-pull-llama3.1:8b')).toBeEnabled();
     expect(polls).toHaveBeenCalledTimes(1);
   });
+
+  it('tells the parent to re-read once when the job is gone', async () => {
+    stubPolls(() => Promise.resolve(jsonResponse({ error: 'no' }, { status: 404 })));
+    const onRefresh = vi.fn();
+    const onPulled = vi.fn();
+    render(
+      <ModelPullStatus
+        pullableModels={PULLABLE}
+        health={health}
+        onRefresh={onRefresh}
+        onPulled={onPulled}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('model-pull-llama3.1:8b'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await tick();
+    await tick();
+    await tick();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onPulled).not.toHaveBeenCalled();
+  });
 });

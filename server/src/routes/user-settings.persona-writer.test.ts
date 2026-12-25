@@ -203,6 +203,24 @@ describe('personaWriter in the settings response', () => {
     });
   });
 
+  it('for a gone endpoint locked by the environment, says to change the server/.env line', async () => {
+    process.env.PERSONA_GEN_ENGINE = 'openai:lab::qwen3';
+    expect(await getWriter()).toMatchObject({
+      engine: null,
+      label: null,
+      problem:
+        'Voice descriptions are set to the endpoint "lab", which no longer exists. Change or remove the PERSONA_GEN_ENGINE line in server/.env, then restart Castwright.',
+      choice: 'chosen',
+      lockedByEnv: true,
+    });
+  });
+
+  /* So the "cannot be read" text never reaches a locked setting. */
+  it('ignores an unusable endpoint model from the environment instead of locking to it', async () => {
+    process.env.PERSONA_GEN_ENGINE = 'openai:lab::';
+    expect(await getWriter()).toMatchObject({ choice: 'automatic', problem: null, lockedByEnv: false });
+  });
+
   it('sendsChapterTextOnFallback is true with a key, the Gemini fallback and a local or endpoint primary', async () => {
     expect(await saveKey(KEY)).toMatchObject({ sendsChapterTextOnFallback: true });
     await saveLabEndpoint();

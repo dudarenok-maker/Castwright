@@ -4510,9 +4510,9 @@ export interface components {
                  */
                 engine: string | null;
                 /**
-                 * @description `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>` (the
-                 *     endpoint id when that endpoint is not saved any more); `null`
-                 *     when no model can write.
+                 * @description `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>`; `null`
+                 *     when no model can write, including a chosen endpoint that is not
+                 *     saved any more.
                  */
                 label: string | null;
                 /** @description Why no model can write, when `engine` is `null`; else `null`. */

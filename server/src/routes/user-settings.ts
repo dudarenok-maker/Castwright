@@ -119,18 +119,23 @@ interface PersonaWriter {
 
 function personaWriter(endpoints: UserSettings['analyzerEndpoints']): PersonaWriter {
   let selection = resolvePersonaSelection();
+  const { effective, source } = resolveKnob(getKnob('analyzer.personaGeneration.engine')!);
   /* A chosen endpoint that is no longer saved cannot write. Only the report says so here: a
      design job stops with its own single error. */
   if (selection.engine === 'openai') {
     const { endpointId } = selection;
     if (!endpoints.some((e) => e.id === endpointId)) {
+      /* A value locked by the environment cannot be changed in Advanced settings. */
+      const fix =
+        source === 'env'
+          ? 'Change or remove the PERSONA_GEN_ENGINE line in server/.env, then restart Castwright.'
+          : 'Pick a model again in Advanced settings.';
       selection = {
         engine: null,
-        problem: `Voice descriptions are set to the endpoint "${endpointId}", which no longer exists. Pick a model again in Advanced settings.`,
+        problem: `Voice descriptions are set to the endpoint "${endpointId}", which no longer exists. ${fix}`,
       };
     }
   }
-  const { effective, source } = resolveKnob(getKnob('analyzer.personaGeneration.engine')!);
   const hasKey = Boolean(getResolvedGeminiApiKey());
   /* `gemini` from the environment with no key is the line old installers wrote, not a choice. */
   const automatic = effective === 'auto' || (effective === 'gemini' && !hasKey && source !== 'override');

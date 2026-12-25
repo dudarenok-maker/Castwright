@@ -49,15 +49,15 @@ function mainText(
       ? `${sent} If that setting is locked by server/.env, remove the line with Clean up, then restart Castwright.`
       : sent;
   }
+  if (writer.engine === 'local' && writer.choice === 'chosen' && ollamaHasNoModel) {
+    return `Voice descriptions are set to ${writer.label}, but Ollama has no model installed. Until it does, Castwright cannot write descriptions.`;
+  }
   if (keySaved) {
     return writer.engine === null
       ? writer.problem
       : `Voice descriptions are written by ${writer.label}, not Gemini.`;
   }
   if (writer.engine !== null && writer.choice === 'chosen') {
-    if (writer.engine === 'local' && ollamaHasNoModel) {
-      return `Voice descriptions are set to ${writer.label}, but Ollama has no model installed. Until it does, Castwright cannot write descriptions.`;
-    }
     const written = `Voice descriptions are written by ${writer.label}, as set in Advanced settings. You can add a Gemini key at any time.`;
     return writer.lockedByEnv
       ? `${written} If that setting is locked by server/.env, change or remove the line there, then restart Castwright.`

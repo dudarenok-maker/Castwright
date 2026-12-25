@@ -43,6 +43,7 @@ describe('privacy & offline Help topics (local-first mirror, #1793)', () => {
 
   it('names every path text can leave the machine: Gemini analysis, a remote endpoint, a fallback target when it takes over, cloud escalation, persona generation and Gemini voices (#3084 P30)', () => {
     const privacy = byId('is-my-data-private')!.body;
+    expect(privacy).toMatch(/cover search .* sends the title and author to public book catalogues/);
     expect(privacy).toMatch(/Gemini API/);
     expect(privacy).toMatch(/OpenAI-compatible endpoint/);
     expect(privacy).toMatch(/OpenRouter/);
