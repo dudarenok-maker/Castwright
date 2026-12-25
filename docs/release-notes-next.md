@@ -40,6 +40,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 - **The rest is installed on first load (#433).** The image has no ffmpeg and no Python environment. The setup wizard installs a pinned ffmpeg and the runtime for the card (NVIDIA about 8 GB, AMD about 16 GB, CPU about 2 GB) onto the `/data` volume, from a tested list of exact package versions. A changed card is offered **Rebuild**; an image with changed requirements updates the runtime by itself at start.
 - **Container behaviour (#433).** The in-app updater answers 409 and its controls are hidden. The library folder is always `/workspace`; a folder saved in the app is ignored.
 - **A reachable Ollama counts as installed (#433).** `/api/ollama/detect` asks the configured URL for `/api/version` when there is no local binary. This applies outside containers too.
+- **Docker follow-ups (#6264).** A home folder reached through a link is shown as `~` to paired devices on Linux and macOS too. A runtime job started during the boot card check keeps the voice engine to itself, the check is waited for at most 11 s, and the wizard says when the card could not be checked.
 
 ## ⚡ Analysis
 
