@@ -98,7 +98,11 @@ import {
 import { bootParkWithoutRuntime, bootParkForPythonRebuild } from './tts/runtime-park.js';
 import { venvCorePackageInstalled } from './tts/venv-core-package.js';
 import { getVenvBootstrap } from './routes/venv-bootstrap.js';
-import { PARKED_RUNTIME_UPDATING, type VenvBootstrap } from './tts/venv-bootstrap.js';
+import {
+  getRunningVenvBootstrapJob,
+  PARKED_RUNTIME_UPDATING,
+  type VenvBootstrap,
+} from './tts/venv-bootstrap.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
@@ -247,6 +251,8 @@ export async function bootStartSidecarAfterCoquiExtras(
   /* #433 — called before anything is awaited, so its park is in place by the
      time this function first yields. */
   const update = ensure.runtimeUpdate ? await ensure.runtimeUpdate() : 'none';
+  /* Another runtime job has the engine; its own end starts it. */
+  if (update === 'left-to-job') return;
   /* An update that lost the core package leaves nothing to install into or start. */
   if (update === 'broken' && supervisor.parked?.() != null) return;
   const updated = update === 'updated' || update === 'usable';
@@ -270,7 +276,7 @@ export async function bootStartSidecarAfterCoquiExtras(
   await bootStartSidecarSupervisor(supervisor);
 }
 
-export type RuntimeUpdateOutcome = 'none' | 'updated' | 'usable' | 'broken';
+export type RuntimeUpdateOutcome = 'none' | 'updated' | 'usable' | 'broken' | 'left-to-job';
 
 export type BootExtras = (() => Promise<unknown>) & {
   runtimeUpdate?: () => Promise<RuntimeUpdateOutcome>;
@@ -288,7 +294,9 @@ export function afterRuntimeUpdate(
 /** #433 — after a container image update, bring the runtime up to its new
     requirements with the engine parked. `usable`: the update failed, or the card
     turned out to want a rebuild instead, and the old runtime can still start;
-    `broken`: it cannot, and the engine stays parked. Never rejects. */
+    `broken`: it cannot, and the engine stays parked. `left-to-job`: a runtime
+    job asked for during the card check took over, so boot does nothing more.
+    Never rejects. */
 export async function bootUpdateRuntime(
   supervisor: Pick<SidecarSupervisor, 'park' | 'parked'>,
   bootstrap: Pick<VenvBootstrap, 'start' | 'waitFor'>,
@@ -299,11 +307,19 @@ export async function bootUpdateRuntime(
     /* Parked already: the runtime is missing or needs a rebuild. */
     if (supervisor.parked() != null || !mayNeedRuntimeUpdate(repoRoot)) return 'none';
     /* As at boot without a runtime: with auto-start off nothing is parked. */
-    if (getResolvedAutoStartSidecar()) supervisor.park(PARKED_RUNTIME_UPDATING);
-    /* Parked first: the card probe takes a while. */
-    if (!(await needsRuntimeUpdate(repoRoot))) {
-      return supervisor.parked() != null ? 'usable' : 'none';
-    }
+    const parkedHere = getResolvedAutoStartSidecar();
+    if (parkedHere) supervisor.park(PARKED_RUNTIME_UPDATING);
+    /* Parked first: the card probe takes a while. A Rebuild or install asked for
+       meanwhile may be replacing the runtime, or have started the engine. */
+    const takenOver = () =>
+      getRunningVenvBootstrapJob() !== null ||
+      (parkedHere && supervisor.parked() !== PARKED_RUNTIME_UPDATING);
+    const needed = await needsRuntimeUpdate(repoRoot).catch((err: unknown) => {
+      if (takenOver()) return false;
+      throw err;
+    });
+    if (takenOver()) return 'left-to-job';
+    if (!needed) return supervisor.parked() != null ? 'usable' : 'none';
     log('[sidecar] the voice engine runtime has other requirements; updating it.');
     const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
     if (job.status === 'installed') return 'updated';
