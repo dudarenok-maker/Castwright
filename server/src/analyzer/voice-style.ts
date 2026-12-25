@@ -35,7 +35,12 @@ import { endpointsSharingDevice } from '../gpu/endpoint-eviction.js';
 import { GeminiAnalyzer, stripCodeFences } from './gemini.js';
 import { OllamaAnalyzer, resolveOllamaTemperature, PERSONA_ABSOLUTE_MAX_MS } from './ollama.js';
 import { OpenAIAnalyzer } from './openai.js';
-import { endpointModelId, inferEngineFromModelId, parseEndpointModelId } from './model-id.js';
+import {
+  ENDPOINT_ID_PATTERN,
+  endpointModelId,
+  inferEngineFromModelId,
+  parseEndpointModelId,
+} from './model-id.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { assertPersonaReasoningAllowed } from './capabilities.js';
 import type { StageRunner } from './runner/stage-runner.js';
@@ -71,6 +76,14 @@ export const NO_PERSONA_WRITER =
   'No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager.';
 export const PERSONA_GEMINI_NEEDS_KEY =
   'Voice descriptions are set to Gemini, but there is no Gemini key. Add one in Model Manager, or change Persona generation engine in Advanced settings.';
+export const PERSONA_ENDPOINT_UNREADABLE =
+  'Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings.';
+
+/* The id grammar parses an empty model name and an over-long endpoint id, which no request can
+   use. Only a hand-edited settings file or a direct API call holds one. */
+function isUsableEndpointModel(endpointId: string, model: string): boolean {
+  return ENDPOINT_ID_PATTERN.test(endpointId) && model.length > 0;
+}
 
 /** The persona engine selection, from `analyzer.personaGeneration.engine` (pattern-validated:
     `auto`, `local`, `gemini`, or `openai:<endpointId>::<model>`). `engine: null` means no model
@@ -85,7 +98,11 @@ export function resolvePersonaSelection(): PersonaSelection {
   const value = configValue<string>('analyzer.personaGeneration.engine');
   if (value === 'local') return { engine: 'local', model: resolvePersonaLocalModel() };
   const endpointModel = parseEndpointModelId(value);
-  if (endpointModel) return { engine: 'openai', endpointId: endpointModel.endpointId, model: endpointModel.model };
+  if (endpointModel) {
+    const { endpointId, model } = endpointModel;
+    if (!isUsableEndpointModel(endpointId, model)) return { engine: null, problem: PERSONA_ENDPOINT_UNREADABLE };
+    return { engine: 'openai', endpointId, model };
+  }
   if (value === 'gemini') {
     if (getResolvedGeminiApiKey()) return { engine: 'gemini', model: resolveVoiceStyleModel() };
     /* Old installers wrote PERSONA_GEN_ENGINE=gemini into server/.env, so without a key only a
@@ -102,7 +119,9 @@ export function resolveAutomaticPersonaSelection(): PersonaSelection {
   if (getResolvedGeminiApiKey()) return { engine: 'gemini', model: resolveVoiceStyleModel() };
   const target = resolveDefaultAnalysisTarget();
   if (target.engine === 'local') return { engine: 'local', model: explicitPersonaLocalModel() ?? target.model };
-  if (target.engine === 'openai') return { engine: 'openai', endpointId: target.endpointId, model: target.model };
+  if (target.engine === 'openai' && isUsableEndpointModel(target.endpointId, target.model)) {
+    return { engine: 'openai', endpointId: target.endpointId, model: target.model };
+  }
   return { engine: null, problem: NO_PERSONA_WRITER };
 }
 

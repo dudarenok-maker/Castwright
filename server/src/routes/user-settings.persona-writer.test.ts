@@ -15,6 +15,9 @@ const NONE =
   'No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager.';
 const GEMINI_NEEDS_KEY =
   'Voice descriptions are set to Gemini, but there is no Gemini key. Add one in Model Manager, or change Persona generation engine in Advanced settings.';
+const UNREADABLE =
+  'Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings.';
+const LONG_ID = 'a'.repeat(41);
 const ENV_KEYS = [
   'GEMINI_API_KEY',
   'PERSONA_GEN_ENGINE',
@@ -217,6 +220,31 @@ describe('personaWriter in the settings response', () => {
     expect(values[KNOB].analyzerEngine.optionLabels).toEqual({ auto: 'Automatic: Gemini' });
     expect(await pickerLabel()).toBe('Automatic: Gemini');
     expect(await getWriter()).toMatchObject({ engine: 'local', choice: 'chosen' });
+  });
+
+  it.each([
+    ['no model name', 'openai:lab::'],
+    ['an endpoint id over 40 characters', `openai:${LONG_ID}::m`],
+  ])('a persona engine override with %s reports no writer, not a 500', async (_what, value) => {
+    await saveLabEndpoint();
+    /* PUT /api/config refuses these, so only a hand-edited file or a direct call holds one. */
+    const res = await request(app)
+      .put('/api/user/settings')
+      .send({ configOverrides: { [KNOB]: value } });
+    expect(res.status).toBe(200);
+    const expected = { engine: null, label: null, problem: UNREADABLE, choice: 'chosen' };
+    expect(res.body.personaWriter).toMatchObject(expected);
+    expect(await getWriter()).toMatchObject(expected);
+  });
+
+  it.each([
+    ['no model name', 'openai:lab::'],
+    ['an endpoint id over 40 characters', `openai:${LONG_ID}::m`],
+  ])('a default analysis model with %s reports no writer, not a 500', async (_what, value) => {
+    await saveLabEndpoint();
+    const expected = { engine: null, label: null, problem: NONE, choice: 'automatic' };
+    expect(await saveSettings({ analysisEngine: 'openai', defaultAnalysisModel: value })).toMatchObject(expected);
+    expect(await getWriter()).toMatchObject(expected);
   });
 
   it('never puts the key in a response', async () => {
