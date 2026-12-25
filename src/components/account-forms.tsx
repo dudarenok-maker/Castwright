@@ -148,8 +148,8 @@ export function GeminiKeyField({
     }
   };
 
-  const placeholder =
-    status === 'set' ? '••••••••  (key on file — type to overwrite)' : 'Paste your Gemini API key';
+  /* Short enough to fit the field at 375 px; the label and the pill say the rest. */
+  const placeholder = status === 'set' ? 'Type to replace' : 'Paste your key';
 
   return (
     <div className="block">

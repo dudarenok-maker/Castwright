@@ -12,9 +12,9 @@
 
 Plan 298 adds a second stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `compact`). In `compact` the server numbers each call's units and the model returns one minified `[number, firstWord, speaker]` tuple per unit (an optional fourth element holds extras). In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs, the token saving and the lost-speaker check clear the go bars. The first run, on the old shape without the number, failed: see "Run 1" below. No step in sections 4 to 7 has been run with the numbered shape.
 
-**The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). These rows now check a live default instead of gating a flip. The numbered shape has only been measured by an offline replay harness on the local model, never on Gemini. An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
+**The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). B112 now checks a live default instead of gating a flip. **Since 2026-12-25 the app does not use the shape on Gemini** (owner decision after the #6180 pilot): `compact` and `shadow` both run full text there, so E125 is to be settled by the #6180 test, which forces the shape (section 5). On the local model the numbered shape has only been measured by an offline replay harness. An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
 
-English only. The language table is `UNIT_LANGUAGES`; Russian is a follow-up and is only checked here to see it skipped.
+English only. The language table is `UNIT_LANGUAGES`, one list per analyzer engine (`local` and `openai`: `en`; `gemini`: none); Russian is a follow-up and is only checked here to see it skipped.
 
 There is **no separate control run**: fullB, made inside every `shadow` call, is the control.
 
@@ -120,7 +120,7 @@ Result: ______
 
 Legs 1 to 3 passed in Run 1. The gate code has changed since build `0fc681f8` (leg 4), so run all four.
 
-1. Knob at `compact`, a Russian chapter: `skipped: language=ru` is logged once and no `stagec2-ch*` file is written.
+1. Knob at `compact`, a Russian chapter: `skipped: language=ru engine=local` is logged once and no `stagec2-ch*` file is written.
 2. Knob at `compact` with `prompt.sentenceAttribution` forked: the fork skip line appears once and no `stagec2-ch*` file is written.
 3. Knob at `compact` with `analyzer.structure.enabled` off: `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
 4. Knob at `compact`, one prose chapter of an English PDF: `skipped: line breaks inside paragraphs ch=<id>` is logged once for it and no `stagec2-ch*` file is written. This leg is new since Run 1.
@@ -135,14 +135,16 @@ Result: ______
 
 ## 5. Group E row (E125): Gemini, no GPU
 
-Start this only after every local bar holds. Numbering the units does not explain Run 1's bar 2 miss on Gemini (1.7 and 4.4 points over the control), so it may well fail again. Gemini already runs `compact` by default and has never been sent the numbered shape.
+**Not runnable through the app since 2026-12-25.** With the engine set to Gemini, `compact` and `shadow` both run full text (the log says `skipped: language=en engine=gemini`), so steps 1 to 3 below, the `shadow` ones included, write no `stagec2` file. This row is to be settled by the #6180 test, which forces the shape; the steps and pass rule below say what has to be measured.
+
+Start this only after every local bar holds. Numbering the units does not explain Run 1's bar 2 miss on Gemini (1.7 and 4.4 points over the control), so it may well fail again. The only Gemini calls with the numbered shape are the #6180 pilot's.
 
 1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly, applying rule 6 after each (into `probe-json/`, `probe-schema/`). The pass rule is 4.1's: numbers exactly 1..N.
 2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.3) with `analyzer.gemini.structuredOutput` at its default `json`, then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
 3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema` (4.4, `compact`).
 4. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 
-Pass: the same go bars; no new block reason. The default is already `compact` on every engine, so take a miss to the owner; `full` is the opt-out.
+Pass: the same go bars; no new block reason. Gemini runs full text until the owner decides otherwise, so take the result to the owner either way.
 
 Result: ______
 

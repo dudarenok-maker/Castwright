@@ -11,7 +11,7 @@ import { servedModels, _resetEndpointRuntimeForTest } from './transports/endpoin
 import { analyzerRateLimiter } from './rate-limit.js';
 import { endpointModelId } from './model-id.js';
 import { AnalysisAbortedError } from './errors.js';
-import { generateVoiceStylePersona } from './voice-style.js';
+import { generateVoiceStylePersona, resolvePersonaSelection } from './voice-style.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 
 let server: Server | undefined;
@@ -92,7 +92,7 @@ describe('endpoint persona wiring', () => {
       analyzerEndpointKeys: { lab: { origin: new URL(baseUrl).origin, key: 'sk-test' } },
     });
     const acquire = vi.spyOn(analyzerRateLimiter, 'acquire');
-    await expect(generateVoiceStylePersona(CHAR)).resolves.toBe('A calm, low voice.');
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).resolves.toBe('A calm, low voice.');
     expect(seen[0].headers.authorization).toBe('Bearer sk-test');
     expect(seen[0].busyDuringCall).toBe(true);
     expect(isEndpointBusy('lab')).toBe(false); // a call registration only: no run mark outlives the persona
@@ -104,7 +104,7 @@ describe('endpoint persona wiring', () => {
   it('does not register an endpoint on no card as busy', async () => {
     const baseUrl = await startHeldServer(50);
     _setUserSettingsCacheForTest({ analyzerEndpoints: [endpoint(baseUrl, { gpu: 'none' })] });
-    await generateVoiceStylePersona(CHAR);
+    await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection());
     expect(seen[0].busyDuringCall).toBe(false);
     expect(seen[0].headers.authorization).toBeUndefined();
   });
@@ -112,7 +112,7 @@ describe('endpoint persona wiring', () => {
   it('serialises concurrent personas at the endpoint concurrency of 1', async () => {
     const baseUrl = await startHeldServer(150);
     _setUserSettingsCacheForTest({ analyzerEndpoints: [endpoint(baseUrl, { concurrency: 1 })] });
-    await Promise.all([generateVoiceStylePersona(CHAR), generateVoiceStylePersona(CHAR)]);
+    await Promise.all([generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection()), generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())]);
     expect(seen).toHaveLength(2);
     expect(peak).toBe(1);
   });
@@ -141,7 +141,7 @@ describe('endpoint persona wiring', () => {
     });
     _setUserSettingsCacheForTest({ analyzerEndpoints: [endpoint(baseUrl, { gpu: 'none' })] });
     const ac = new AbortController();
-    const pending = generateVoiceStylePersona(CHAR, { signal: ac.signal }).catch((e: unknown) => e);
+    const pending = generateVoiceStylePersona(CHAR, { signal: ac.signal }, resolvePersonaSelection()).catch((e: unknown) => e);
     await requestArrived;
     ac.abort();
     expect(await pending).toBeInstanceOf(AnalysisAbortedError);

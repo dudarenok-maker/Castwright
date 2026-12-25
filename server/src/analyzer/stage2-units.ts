@@ -8,6 +8,7 @@ import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
+import type { AnalysisEngine } from './model-id.js';
 import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
@@ -19,8 +20,15 @@ import { REASONING_LEVELS } from './reasoning-level.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
-/** Languages the units shape is switched on for. */
-export const UNIT_LANGUAGES: readonly string[] = ['en'];
+/** Languages the units shape is switched on for, per analyzer engine (#6180).
+    `openai` (any OpenAI-compatible endpoint) is not measured: it keeps `en` by
+    the owner's decision. `gemini` is off since 2026-12-25, by owner decision
+    after the #6180 pilot; the full test decides. */
+export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
+  local: ['en'],
+  gemini: [],
+  openai: ['en'],
+};
 
 /* A period after a lone capital is an initial ("Seamus T. Steepe"). */
 const INITIAL_RE = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\.$/u;

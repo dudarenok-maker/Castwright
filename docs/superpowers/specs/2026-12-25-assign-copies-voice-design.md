@@ -128,6 +128,7 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 
 ## Known limits, not changed here
 
+- If one book lists the same person as two rows, a series rebaseline gives both the first row's `voiceId`. The second then reads as a borrowing row, so a later preset pick or emotion variant for one no longer reaches the other. Merging the rows avoids it; the decision is in #6283.
 - **Preset engines:** Assign writes the source's `voiceId`, which only seeds the choice inside the target's own voice profile. So the target may get a different preset voice from the one on the card. This needs its own decision.
 - **Rows that share a voice file.** Two rows of one book can hold the same slot and uuid from before this change. Such a row has a voice and is not in "Design full cast", but a new design on either side still changes both, as today. Assigning the voice again gives the row its own copy.
 - **The quality tier** is still matched by the borrowed id too: pinning it on one of the two rows pins both. It is a setting, not a voice.

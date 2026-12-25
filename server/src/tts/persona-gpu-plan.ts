@@ -1,6 +1,6 @@
 import { activeGenerationBooks } from '../routes/generation.js';
 import { isOtherBookDesignBusy, isAnyAnalysisBusy } from './design-lock.js';
-import { personaSharesGpu } from '../analyzer/voice-style.js';
+import { personaSharesGpu, type PersonaSelection } from '../analyzer/voice-style.js';
 
 /* Voice-design (persona) keep-alive is a fixed window, independent of the
    per-model analyzer map: the persona local model is kept warm across a
@@ -60,8 +60,9 @@ export function resolvePersonaGpuPlan(bookDir: string): PersonaGpuPlan {
     unused — there is nothing here to abort. */
 export async function preparePersonaBatch(
   bookDir: string,
+  selection: PersonaSelection,
   _signal?: AbortSignal,
 ): Promise<{ onCpu: boolean; keepAlive: string | number }> {
-  if (!personaSharesGpu()) return { onCpu: false, keepAlive: 0 };
+  if (!personaSharesGpu(selection)) return { onCpu: false, keepAlive: 0 };
   return resolvePersonaGpuPlan(bookDir);
 }

@@ -34,6 +34,7 @@ import { fetchSidecarDevices, type SidecarDevicesResponse } from '../gpu/fetch-s
 import { ensureGpuDeviceListWarm } from '../gpu/ensure-gpu-device-list-warm.js';
 import { fallbackTargetSaveError, fallbackTargetValueState, personaEngineSaveError } from '../analyzer/fallback-target.js';
 import { parseEndpointModelId } from '../analyzer/model-id.js';
+import { personaSelectionLabel, resolveAutomaticPersonaSelection } from '../analyzer/voice-style.js';
 import type { KnobValueState } from '../config/types.js';
 
 export const configRouter = Router();
@@ -47,11 +48,17 @@ let tmpSeq = 0;
 let serverEnvPathOverride: string | null = null;
 
 /* #3084 P30 — resolveAll() reads resolveKnob, which knows nothing of the fallback target's legacy
-   step; Advanced Settings must show the target that actually applies. */
+   step; Advanced Settings must show the target that actually applies.
+   #6222 — the persona engine's `auto` option says what Automatic would use, not who writes now. */
 function clientValues(): Record<string, KnobValueState> {
   const values = resolveAll();
   const key = 'analyzer.fallback.target';
   if (values[key]) values[key] = fallbackTargetValueState(values[key]);
+  const personaKey = 'analyzer.personaGeneration.engine';
+  if (values[personaKey]) {
+    const label = personaSelectionLabel(resolveAutomaticPersonaSelection()) ?? 'no model set up';
+    values[personaKey] = { ...values[personaKey], analyzerEngine: { optionLabels: { auto: `Automatic: ${label}` } } };
+  }
   return values;
 }
 

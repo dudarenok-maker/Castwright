@@ -500,6 +500,7 @@ export function CastView({
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter);
   const ttsEngine = engineForModelKey(ttsModelKey);
   /* "Design full cast" — the open book + the in-flight bulk-design snapshot. */
   const bookId = useAppSelector((s) => (s.ui.stage.kind === 'ready' ? s.ui.stage.bookId : null));
@@ -1532,6 +1533,7 @@ export function CastView({
                         else startDesign(scope);
                       }}
                       onClose={() => setScopeOpen(false)}
+                      personaWriter={personaWriter}
                     />
                   </>
                 )}

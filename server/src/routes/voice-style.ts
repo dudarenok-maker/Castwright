@@ -28,7 +28,7 @@ import {
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
 import { readJson } from '../workspace/state-io.js';
-import { generateVoiceStylePersona } from '../analyzer/voice-style.js';
+import { generateVoiceStylePersona, resolvePersonaSelection } from '../analyzer/voice-style.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { preparePersonaBatch } from '../tts/persona-gpu-plan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -88,8 +88,9 @@ voiceStyleRouter.post(
       }
 
       try {
-        const prep = await preparePersonaBatch(bookDir);
-        const voiceStyle = await generateVoiceStylePersona(cast.characters[idx], prep);
+        const selection = resolvePersonaSelection();
+        const prep = await preparePersonaBatch(bookDir, selection);
+        const voiceStyle = await generateVoiceStylePersona(cast.characters[idx], prep, selection);
         const written = await writeVoiceStylePersona(bookDir, characterId, voiceStyle);
         if (!written) {
           return res.status(404).json({ error: `Character "${characterId}" not found.` });
@@ -169,17 +170,18 @@ voiceStyleRouter.post(
     const voiceStyles: Record<string, string> = {};
     const failures: Record<string, string> = {};
 
-    /* Resolve the GPU plan once for the whole batch — one evict / one decision,
+    /* Resolve the writer (#6222) and the GPU plan once for the whole batch — one evict / one decision,
        not per-character — then thread prep into every generateVoiceStylePersona
        call. ONE Gemini/Ollama call per character; the shared rate limiter gates
        cadence. A per-character throw is caught and recorded so one bad character
        can't abort the batch. Neither this nor the LLM call below ever runs
        inside a cast lock. */
-    const prep = await preparePersonaBatch(bookDir);
+    const selection = resolvePersonaSelection();
+    const prep = await preparePersonaBatch(bookDir, selection);
     for (const c of cast.characters) {
       if (!includeNarrator && isNarrator(c)) continue;
       try {
-        const voiceStyle = await generateVoiceStylePersona(c, prep);
+        const voiceStyle = await generateVoiceStylePersona(c, prep, selection);
         /* Semantic change from the pre-fix-round behaviour: each character's
            persona now lands via its OWN locked read-modify-write the moment
            it's generated, against whatever the cast looks like AT THAT

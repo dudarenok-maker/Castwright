@@ -96,7 +96,7 @@ When a render goes wrong, Castwright names the failure instead of shrugging. Eve
 
 **What to do:** Check that Ollama is running (ollama serve), or switch the analyzer to Gemini in Admin → Model Manager with a GEMINI_API_KEY. Then retry the chapter or resume the run.
 
-When GEMINI_API_KEY is set and Cloud fallback is on, an unreachable Ollama retries against Gemini, so this error usually means no fallback was configured (check Cloud fallback in Admin → Model Manager), or both engines failed.
+Analyzer fallback in Advanced settings decides where analysis goes when Ollama cannot be reached. By default it is Gemini, which needs a Gemini API key, so this error usually means there was no fallback to use (no key, or Analyzer fallback is Off), or that the fallback failed too.
 
 ### Gemini blocked the chapter (copyright filter)
 
@@ -305,7 +305,11 @@ In Advanced Configuration each voice engine has its own device pin, listed by th
 
 ### Can I design voices without a Gemini API key?
 
-Yes — voice design's description-writing step has its own engine, **Persona generation engine** in Advanced settings. Set it to Local and Castwright drafts each character's voice from a model running entirely on your machine, so a fully offline setup, or one with no cloud key, can still design a full cast from scratch. Gemini is its default for the richest descriptions; Local is the road for a no-key or offline setup. If you've connected an OpenAI-compatible server for analysis, one of its models is a third option: it uses the same limits as analysis, a model whose server isn't set up is refused when you save it and again when the design runs, and Castwright never quietly switches to Gemini in its place.
+Yes. Before a voice is designed, a model writes a short description of how the character sounds, and **Persona generation engine** in Advanced settings picks that model. On **Automatic**, the default, Gemini writes it when a Gemini key is saved; otherwise your default analysis model does, on Ollama or on an OpenAI-compatible server. An old `PERSONA_GEN_ENGINE=gemini` line in `server/.env` with no key counts as Automatic.
+
+If you see "No model is set up to write voice descriptions", add a Gemini key or choose a default analysis model in Model Manager. If you see "Voice descriptions are set to Gemini, but there is no Gemini key", add one, or change **Persona generation engine**. When the writer is Ollama and Ollama isn't running, the design stops and says Ollama can't be reached; start Ollama and design again. Castwright never switches to another model when the selected one fails.
+
+With a key saved, set **Persona generation engine** to Local if you want to design voices offline.
 
 ### Why is my character gasping, sighing, or laughing when the book doesn't say so?
 
@@ -371,4 +375,4 @@ The analysis-model menu lists the models you've already installed into Ollama �
 
 ### I chose a model on my machine, but the analysis ran on Gemini
 
-When your analyzer engine is set to Local and Ollama can't be reached, Castwright falls back to Gemini — if you've added a Gemini API key and Cloud fallback is on — so a stalled daemon doesn't stall your book. The on-machine models still show in the menu while Ollama is down, which is why a "Local" choice can land on Gemini. Want it to stop and tell you instead? Start Ollama before you analyse, turn off Cloud fallback in analyzer settings, or set the analyzer engine to Gemini outright.
+When your analyzer engine is set to Local and Ollama can't be reached, Castwright falls back to Gemini — if you've added a Gemini API key and left **Analyzer fallback** in Advanced settings on Gemini, its default — so a stalled daemon doesn't stall your book. The on-machine models still show in the menu while Ollama is down, which is why a "Local" choice can land on Gemini. Want it to stop and tell you instead? Start Ollama before you analyse, set **Analyzer fallback** in Advanced settings to Off, or set the analyzer engine to Gemini outright.

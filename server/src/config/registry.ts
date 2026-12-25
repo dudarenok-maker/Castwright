@@ -224,7 +224,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'STAGE2_OUTPUT_SHAPE',
     group: 'analyzer-chunking',
     label: 'Stage-2 output shape',
-    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English books with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs (many PDFs and hard-wrapped text files have them); any other call runs "full".',
+    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs (many PDFs and hard-wrapped text files have them); any other call runs "full".',
     type: 'enum', options: ['full', 'shadow', 'compact'],
     default: 'compact',
     apply: 'live', risk: 'medium',
@@ -1176,14 +1176,15 @@ export const KNOBS: ConfigKnob[] = [
     env: 'PERSONA_GEN_ENGINE',
     group: 'analyzer-models',
     label: 'Persona generation engine',
-    help: '"gemini" (default) designs each cast member\'s voice persona via the Gemini API (Voice-style model) — the locked quality choice. "local" routes it through the local Ollama daemon (Persona local model) so a no-Gemini install can still design voices. An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) routes it to that endpoint, with its rate limits, concurrency and GPU card. No silent cross-provider fallback: gemini with no key, local with the daemon down, or an endpoint that is missing or unreachable, fails with a clear message. Saving an endpoint model whose endpoint is not configured is refused.',
+    help: 'Which model writes the short voice description behind each designed voice. "auto" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. "gemini" uses the Gemini API (Voice-style model); the exception is PERSONA_GEN_ENGINE=gemini in server/.env or the environment with no Gemini key, which counts as "auto". "local" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused.',
     type: 'analyzer-engine',
-    options: ['local', 'gemini'],
-    /* local | gemini | an endpoint model id — the grammar of analyzer/model-id.ts, repeated as a literal
+    options: ['auto', 'local', 'gemini'],
+    /* auto | local | gemini | an endpoint model id — the grammar of analyzer/model-id.ts, repeated as a literal
        because registry.ts must stay pure data (registry-imports.guard.test.ts); registry.test.ts pins it
        against parseEndpointModelId over the shared id case table. Case-sensitive, like the old enum. */
-    pattern: /^(local|gemini|openai:[a-z0-9-]{1,40}::.+)$/,
-    default: 'gemini',
+    pattern: /^(auto|local|gemini|openai:[a-z0-9-]{1,40}::.+)$/,
+    default: 'auto',
+    formerDefaults: ['gemini'],
     apply: 'live',
     risk: 'medium',
   },
@@ -1192,7 +1193,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'PERSONA_GEN_LOCAL_MODEL',
     group: 'analyzer-models',
     label: 'Persona local model',
-    help: 'Ollama model tag (e.g. qwen3.5:9b) used when persona generation engine is "local". Blank inherits the analyzer\'s resolved local model, so a box that has run local analysis needs no extra download.',
+    help: 'Ollama model tag (e.g. qwen3.5:9b) used when Ollama writes the voice descriptions (persona generation engine "local", or "auto" with a local default analysis model). Blank inherits the analyzer\'s resolved local model, so a box that has run local analysis needs no extra download.',
     type: 'string',
     default: '',
     apply: 'live',

@@ -71,7 +71,12 @@ import {
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { ScanBlindError } from '../workspace/scan-blind.js';
-import { personaSharesGpu, generateVoiceStylePersona } from '../analyzer/voice-style.js';
+import {
+  personaSharesGpu,
+  generateVoiceStylePersona,
+  resolvePersonaSelection,
+  type PersonaSelection,
+} from '../analyzer/voice-style.js';
 import {
   AnalysisAbortedError,
   AnalyzerUnreachableError,
@@ -330,7 +335,12 @@ const PERSONA_HEARTBEAT_MS = 6000;
     - Any other per-character error → recorded to `job.failures` +
       `character_failed` broadcast + continue (design loop will skip
       characters whose persona we could not set). */
-async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu: boolean): Promise<void> {
+async function runPersonaPrePass(
+  job: DesignJob,
+  tasks: DesignTask[],
+  sharesGpu: boolean,
+  selection: PersonaSelection,
+): Promise<void> {
   if (!sharesGpu) return;
 
   // Deduplicate to base tasks only — variants always reuse the base persona.
@@ -338,7 +348,7 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
   if (baseIds.length === 0) return;
 
   // One GPU decision (evict / CPU-fallback) for the entire batch.
-  const prep = await preparePersonaBatch(job.bookDir, job.controller.signal);
+  const prep = await preparePersonaBatch(job.bookDir, selection, job.controller.signal);
 
   // Emit the same `heartbeat` event type the design loop uses so the pill's
   // stall heuristic resets on a known event.
@@ -360,7 +370,11 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
       if (character.overrideTtsVoices?.qwen?.name) continue;
 
       try {
-        const persona = await generateVoiceStylePersona(character, { ...prep, signal: job.controller.signal });
+        const persona = await generateVoiceStylePersona(
+          character,
+          { ...prep, signal: job.controller.signal },
+          selection,
+        );
         // Minimal-patch write so a concurrent edit to another character survives. Inside the same
         // try as the generate, like the lazy path: an fs error here fails this character, not the run.
         await writeVoiceStylePersona(job.bookDir, characterId, persona);
@@ -409,9 +423,11 @@ async function runDesignJob(
   castConfirmed: boolean,
 ): Promise<void> {
   /* Decided ONCE per job: the pre-pass and the per-character lazy-skip below must agree, or a
-     mid-job flip leaves a persona-less character that neither of them records. */
-  const sharesGpu = personaSharesGpu();
-  await runPersonaPrePass(job, tasks, sharesGpu);
+     mid-job flip leaves a persona-less character that neither of them records. The writer is picked
+     once too (#6222): with `auto`, a key saved mid-job must not switch it. */
+  const selection = resolvePersonaSelection();
+  const sharesGpu = personaSharesGpu(selection);
+  await runPersonaPrePass(job, tasks, sharesGpu, selection);
   if (job.controller.signal.aborted) {
     endJob(job, {
       type: 'idle',
@@ -664,7 +680,11 @@ async function runDesignJob(
            the pre-pass (runPersonaPrePass), so the non-local path here is the
            only one that needs this wrapper. */
         try {
-          persona = await generateVoiceStylePersona(character, { signal: job.controller.signal });
+          persona = await generateVoiceStylePersona(
+            character,
+            { signal: job.controller.signal },
+            selection,
+          );
           await writeVoiceStylePersona(job.bookDir, characterId, persona);
         } catch (e) {
           /* #3084 W4 — a pause aborted the call (the job signal now reaches the transport): a clean

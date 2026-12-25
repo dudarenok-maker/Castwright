@@ -7,6 +7,7 @@ import { Provider } from 'react-redux';
 import { uiSlice } from '../store/ui-slice';
 import { voicesSlice, voicesActions } from '../store/voices-slice';
 import { notificationsSlice, selectToasts } from '../store/notifications-slice';
+import { localWriter, noWriter } from '../test/persona-writers';
 import { castSlice, castActions } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
 import { castDesignSlice, castDesignActions } from '../store/cast-design-slice';
@@ -150,6 +151,7 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }:
       manuscript: manuscriptSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
       notifications: notificationsSlice.reducer,
+      account: accountSlice.reducer,
     },
     preloadedState: {
       /* #3519 — the slices hold the book the drawer is opened on. */
@@ -1503,6 +1505,18 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     const select = screen.getByLabelText('Voice engine for this character');
     fireEvent.change(select, { target: { value: 'qwen' } });
   }
+
+  it.each([
+    ['a writer', localWriter, 'Voice descriptions: Ollama, qwen3.5:4b'],
+    ['no writer', noWriter, noWriter.problem!],
+  ])('passes the reported writer to the voice picker: %s (#6222)', (_name, personaWriter, text) => {
+    const { store } = renderWithBook({ ...baseChar, voiceStyle: 'a steady adult voice' });
+    act(() => {
+      store.dispatch({ type: 'account/fetch/fulfilled', payload: { personaWriter } });
+    });
+    selectQwen();
+    expect(screen.getByTestId('persona-writer-line')).toHaveTextContent(text);
+  });
 
   it('shows the persona textarea + Regenerate + Design buttons when Qwen is selected', async () => {
     renderWithBook({ ...baseChar, voiceStyle: 'a steady adult voice' });
@@ -3384,7 +3398,7 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
   /* The guard reads chapters/account/config, which the shared makeStore omits. */
   function renderGuarded(
     character: Character,
-    seed: { streaming?: boolean; personaEngine?: string } = {},
+    seed: { streaming?: boolean; personaWriter?: string } = {},
   ) {
     const store = configureStore({
       reducer: {
@@ -3475,7 +3489,7 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
   });
 
   it('a Gemini persona engine generates directly with no dialog', async () => {
-    renderGuarded({ ...baseChar, voiceStyle: 'old persona' }, { personaEngine: 'gemini' });
+    renderGuarded({ ...baseChar, voiceStyle: 'old persona' }, { personaWriter: 'gemini' });
     selectQwen();
     fireEvent.click(screen.getByTestId('qwen-regenerate-persona'));
 
