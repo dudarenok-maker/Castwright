@@ -432,6 +432,19 @@ describe('a home folder reached through a link is matched resolved too (#6264)',
     expect(collapseHomePath('/home/ann/x', o)).toBe('~/x');
   });
 
+  it.each([
+    ['linux', '/home/Ann', '/home/ann'],
+    ['darwin', '/Users/Ann', '/Users/ann'],
+  ] as const)('%s: matches a resolved home that differs only in letter case', (platform, home, real) => {
+    const o = { home, platform, resolve: (p: string) => (p === home ? real : p) };
+    expect(textForClient(peer, `pip failed at ${real}/castwright/x`, o)).toBe(
+      'pip failed at ~/castwright/x',
+    );
+    expect(collapseHomePath(`${real}/castwright/x`, o)).toBe('~/castwright/x');
+    expect(textForClient(peer, `see ${home}/x`, o)).toBe('see ~/x');
+    expect(collapseHomePath(`${home}/x`, o)).toBe('~/x');
+  });
+
   it('tries the longest spelling first', () => {
     /* The real home sits below the written one, which would otherwise match first. */
     const o = linked('linux', '/home/ann/home');

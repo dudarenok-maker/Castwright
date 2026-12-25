@@ -43,7 +43,12 @@ function resolveExisting(p: string): string {
   }
 }
 
-const normKey = (p: string) => p.split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
+/* Letter case is folded on win32 only: elsewhere the match is case-sensitive, so a
+   spelling that differs only in case is another spelling to match. */
+const normKey = (p: string, win: boolean) => {
+  const key = p.split(/[\\/]+/).filter(Boolean).join('/');
+  return win ? key.toLowerCase() : key;
+};
 
 /* Other spellings of the home dir, each a WHOLE path: the resolved (real) home (on every
    platform: Node resolves links in its own paths), and every
@@ -62,17 +67,18 @@ const spellingCache = new Map<string, string[]>();
 function homeSpellings(
   home: string,
   hints: string[],
+  win: boolean,
   resolve?: (p: string) => string,
 ): string[] {
-  const cacheKey = `${home}|${hints.join('|')}`;
+  const cacheKey = `${win}|${home}|${hints.join('|')}`;
   const cached = resolve ? undefined : spellingCache.get(cacheKey);
   if (cached) return cached;
   const out: string[] = [];
   const res = resolve ?? resolveExisting;
   try {
     const realHome = res(home);
-    const realKey = normKey(realHome);
-    const seen = new Set([normKey(home)]);
+    const realKey = normKey(realHome, win);
+    const seen = new Set([normKey(home, win)]);
     if (!seen.has(realKey)) {
       out.push(realHome);
       seen.add(realKey);
@@ -87,9 +93,9 @@ function homeSpellings(
         const cut = hs.length - (segs(res(hs.join('\\'))) - segs(realHome));
         if (cut < 1 || cut > hs.length) continue;
         const prefix = hs.slice(0, cut).join('\\');
-        const key = normKey(prefix);
+        const key = normKey(prefix, win);
         if (seen.has(key)) continue;
-        if (normKey(res(prefix)) === realKey) {
+        if (normKey(res(prefix), win) === realKey) {
           out.push(prefix);
           seen.add(key);
         }
@@ -118,7 +124,8 @@ function homeRegexSource(home: string, win: boolean, shortPaths?: string[], reso
   const sepRe = win ? '[\\\\/]+' : '/+';
   const split = win ? /[\\/]+/ : /\/+/;
   const spell = (p: string) => p.split(split).map(escRe).join(sepRe);
-  const alts = homeSpellings(home, win ? (shortPaths ?? defaultShortPaths()) : [], resolve);
+  const hints = win ? (shortPaths ?? defaultShortPaths()) : [];
+  const alts = homeSpellings(home, hints, win, resolve);
   const longestFirst = [home, ...alts].sort((a, b) => b.length - a.length);
   return `(?:${longestFirst.map(spell).join('|')})`;
 }
