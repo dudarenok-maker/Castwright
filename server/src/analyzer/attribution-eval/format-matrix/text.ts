@@ -54,8 +54,39 @@ function carriesOn(line: string, next: string, width: number, unspaced: boolean)
   return line.length + word > width * 0.8;
 }
 
+/* Aozora markup in Japanese files. A note is `［＃…］` and may quote one other.
+   Ruby is kana in `《》` after a kanji (`※` stands for one the file cannot
+   encode) or after a base that `｜` opens; anything else in `《》` is text. */
+const NOTE_RE = /［＃(?:[^［］\n]|［[^［］\n]*］)*］/gu;
+const RUBY = '《[\\p{sc=Hiragana}\\p{sc=Katakana}ー゛゜〱-〵]+》';
+const BASED_RUBY_RE = new RegExp(`(｜)[^｜《》\\n]+(${RUBY})`, 'gu');
+const KANJI_RUBY_RE = new RegExp(`(?<=[\\p{sc=Han}※])${RUBY}`, 'gu');
+
+/** The text without what `re` finds: its two groups if it has them, else the match. */
+function without(prepared: PreparedText, re: RegExp): PreparedText {
+  let text = '';
+  const toSource: number[] = [];
+  let kept = 0;
+  const cut = (from: number, length: number) => {
+    text += prepared.text.slice(kept, from);
+    for (let i = kept; i < from; i++) toSource.push(prepared.toSource[i]);
+    kept = from + length;
+  };
+  for (const match of prepared.text.matchAll(re)) {
+    const [whole, opening, closing] = match;
+    if (opening === undefined) cut(match.index, whole.length);
+    else {
+      cut(match.index, opening.length);
+      cut(match.index + whole.length - closing.length, closing.length);
+    }
+  }
+  cut(prepared.text.length, 0);
+  toSource.push(prepared.toSource[prepared.text.length]);
+  return { text, toSource };
+}
+
 /** Removes the licence wrapper and joins the lines inside each paragraph, with a
-    space, or with nothing for zh and ja. */
+    space, or with nothing for zh and ja. Japanese also loses its ruby and notes. */
 export function prepareText(source: string, language: string): PreparedText {
   const unspaced = /^(?:zh|ja)\b/i.test(language);
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
@@ -85,7 +116,9 @@ export function prepareText(source: string, language: string): PreparedText {
     at += lines[i].length + 1;
   }
   toSource.push(source.length);
-  return { text, toSource };
+  const prepared = { text, toSource };
+  if (!/^ja\b/i.test(language)) return prepared;
+  return [NOTE_RE, BASED_RUBY_RE, KANJI_RUBY_RE].reduce(without, prepared);
 }
 
 export function sourceOffset(prepared: PreparedText, index: number): number {

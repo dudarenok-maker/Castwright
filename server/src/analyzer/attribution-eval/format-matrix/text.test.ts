@@ -229,3 +229,47 @@ describe('cutPassages', () => {
     expect(cutPassages('a'.repeat(40), 100)).toEqual([]);
   });
 });
+
+describe('prepareText reading notes (ja)', () => {
+  const ja = (source: string) => prepareText(source, 'ja').text;
+
+  it('drops kana ruby that follows kanji', () => {
+    expect(ja('港町《みなとまち》の人々《ひとびと》は珈琲《コーヒー》を飲《の》んだ。')).toBe(
+      '港町の人々は珈琲を飲んだ。',
+    );
+  });
+
+  it('drops the ruby and the mark that opens its base', () => {
+    expect(ja('彼は｜おもて通り《おもてどおり》を歩《ある》いた。')).toBe('彼はおもて通りを歩いた。');
+  });
+
+  it('keeps enclosed text that is not ruby', () => {
+    const source = '雑誌《青い灯台》と小説《灯台守の記》を読み、あの《ひかり》も見た。';
+    expect(ja(source)).toBe(source);
+  });
+
+  it('drops an editor note, also one that quotes another note or stands before ruby', () => {
+    expect(ja('［＃３字下げ］第一章［＃「第一章」は中見出し］')).toBe('第一章');
+    expect(ja('古い※［＃「※［＃「木＋灯」］」、1-2-3］《ランプ》だ。')).toBe('古い※だ。');
+    expect(ja('灯台［＃「灯台」に傍点］《とうだい》だ。')).toBe('灯台だ。');
+  });
+
+  it('keeps toSource on the right characters after a removal', () => {
+    const source = '\uFEFF［＃２字下げ］港《みなと》で｜舟《ふね》を待《ま》つ。\r\n\u3000次の朝《あさ》だ。';
+    const prepared = prepareText(source, 'ja');
+    expect(prepared.text).toBe('港で舟を待つ。\n\u3000次の朝だ。');
+    expect(prepared.toSource).toHaveLength(prepared.text.length + 1);
+    for (let i = 0; i < prepared.text.length; i++) {
+      expect(source[sourceOffset(prepared, i)]).toBe(prepared.text[i]);
+    }
+    expect(prepared.toSource[prepared.text.length]).toBe(source.length);
+    expect(textOffset(prepared, source.indexOf('舟'))).toBe(prepared.text.indexOf('舟'));
+  });
+
+  it.each([
+    ['zh', '他读了杂志《あおい》和小说《灯台》。［＃注］｜港《みなと》'],
+    ['en', 'He wrote 港《みなと》 and ｜boat《ふね》 [＃］［＃x］ in the log.'],
+  ])('leaves %s text as it is', (language, source) => {
+    expect(prepareText(source, language).text).toBe(source);
+  });
+});
