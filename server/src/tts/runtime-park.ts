@@ -60,8 +60,8 @@ export async function applyAutoStartChange(wasOn: boolean): Promise<void> {
       bootParkForPythonRebuild(supervisor, needsPythonRebuild(REPO_ROOT) ? 'python' : null);
       return;
     }
-    /* A running job unparks at its end. Boot's update outlasts its job, while
-       the Coqui extras go in. */
+    /* A running job releases at its end, failed or not. Boot's update outlasts
+       its job, while the Coqui extras go in. */
     if (parked === null || parked === PARKED_RUNTIME_UPDATING) return;
     if (getRunningVenvBootstrapJob()) return;
     await supervisor.unparkAndStart();
