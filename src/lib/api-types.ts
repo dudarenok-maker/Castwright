@@ -6256,6 +6256,12 @@ export interface components {
             sampled?: boolean;
             /** @description BCP-47 code of a designed Qwen voice's baked manifest language (e.g. 'ru' for Russian). Derived from the sidecar manifest `{ language }` word via the registry reverse-lookup. Absent for preset/catalog voices and voices whose manifest is missing or has no language field. */
             languageCode?: string;
+            /** @description The character whose cast row holds the Qwen voice of this card. A card merges every row with the same voiceId, so `character` and `bookId` can come from a row that only borrowed the id. A row that did not borrow it is named before one that did. Absent when no row on the card has a Qwen voice. */
+            voiceOwner?: {
+                bookId: string;
+                characterId: string;
+                character: string;
+            };
             ttsVoice: components["schemas"]["TtsVoiceAssignment"];
             /**
              * @description User-set TTS voice overrides per engine. Each entry pins a

@@ -9199,6 +9199,19 @@ components:
             `{ language }` word via the registry reverse-lookup.
             Absent for preset/catalog voices and voices whose manifest is
             missing or has no language field.
+        voiceOwner:
+          type: object
+          required: [bookId, characterId, character]
+          description: >-
+            The character whose cast row holds the Qwen voice of this card. A
+            card merges every row with the same voiceId, so `character` and
+            `bookId` can come from a row that only borrowed the id. A row that
+            did not borrow it is named before one that did. Absent when no row
+            on the card has a Qwen voice.
+          properties:
+            bookId: { type: string }
+            characterId: { type: string }
+            character: { type: string }
         ttsVoice: { $ref: '#/components/schemas/TtsVoiceAssignment' }
         overrideTtsVoices:
           type: object

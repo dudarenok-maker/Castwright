@@ -74,6 +74,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import { borrowsVoiceLink } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -173,6 +174,10 @@ interface DerivedVoice {
       Derived from the sidecar manifest `{ language }` word via codeForSidecarName.
       Absent for presets and voices whose manifest is missing or has no language. */
   languageCode?: string;
+  /** #6243 — the character whose row holds the card's Qwen voice. A card merges
+      every row with the same voiceId, so `character` and `bookId` can come from
+      a row that only borrowed the id. Absent when no row has a Qwen slot. */
+  voiceOwner?: { bookId: string; characterId: string; character: string };
 }
 
 /* Read-time migration. Older cast.json files (pre-Kokoro) stored a
@@ -310,7 +315,7 @@ async function aggregateVoices(
 
   /* voiceId → derived voice (first occurrence wins on identity fields;
      usedIn aggregates across every book that contains the same voiceId). */
-  const acc = new Map<string, DerivedVoice & { books: Set<string> }>();
+  const acc = new Map<string, DerivedVoice & { books: Set<string>; ownerRank: number }>();
 
   /* bookId → its (author, series, isStandalone), recorded for every book that
      contributes voices. Used after the scan to resolve which voices belong to
@@ -419,6 +424,13 @@ async function aggregateVoices(
           const overrideMap = c.overrideTtsVoices ?? null;
           const overrideForEngine = overrideMap?.[engine] ?? null;
           const legacyShape = overrideForEngine ? { engine, name: overrideForEngine.name } : null;
+          const qwenSlot = overrideMap?.qwen;
+          const voiceOwner =
+            qwenSlot?.name || qwenSlot?.libraryUuid
+              ? { bookId: state.bookId, characterId: c.id, character: c.name ?? c.id }
+              : undefined;
+          /* A row that only borrowed the card's voiceId (an old Assign) owns it last. */
+          const ownerRank = !voiceOwner ? -1 : borrowsVoiceLink(rawC, cast.characters) ? 0 : 1;
           const existing = acc.get(dedupKey);
           if (existing) {
             existing.books.add(state.bookId);
@@ -483,6 +495,10 @@ async function aggregateVoices(
               existing.overrideTtsVoice = merged[engine]
                 ? { engine, name: merged[engine]!.name }
                 : null;
+            }
+            if (ownerRank > existing.ownerRank) {
+              existing.voiceOwner = voiceOwner;
+              existing.ownerRank = ownerRank;
             }
             continue;
           }
@@ -570,6 +586,8 @@ async function aggregateVoices(
             overrideTtsVoice: legacyShape,
             voiceUuid: c.voiceUuid,
             languageCode,
+            voiceOwner,
+            ownerRank,
             books: new Set([state.bookId]),
           });
         }
@@ -599,10 +617,10 @@ async function aggregateVoices(
     }
   }
 
-  /* Strip the internal `books` Set and sort: pinned first, then by usedIn
+  /* Strip the internal `books` Set and `ownerRank`, and sort: pinned first, then by usedIn
      desc, then by character name. */
   return Array.from(acc.values())
-    .map(({ books: _b, ...v }) => v)
+    .map(({ books: _b, ownerRank: _r, ...v }) => v)
     .sort((a, b) => {
       const ap = a.pinned ? 1 : 0;
       const bp = b.pinned ? 1 : 0;
