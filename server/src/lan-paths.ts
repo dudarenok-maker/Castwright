@@ -45,7 +45,8 @@ function resolveExisting(p: string): string {
 
 const normKey = (p: string) => p.split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
 
-/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home, and every
+/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home (on every
+   platform: Node resolves links in its own paths), and every
    hint prefix (`os.tmpdir()`, TEMP, ... which the OS writes in short form) that resolves
    to it, cut at the depth the RESOLVED hint sits below the resolved home. Windows' short-name algorithm is not modelled
    (non-ASCII letters, hash forms and `~N` collisions all break a model); the filesystem
@@ -110,15 +111,16 @@ function defaultShortPaths(): string[] {
 
 /* Regex source matching the home dir however a path spells it: any run of
    separators between segments (`C:\Users\a`, `C:/Users/a`, the doubled
-   `C:\\Users\\a` of a Python repr), plus, on win32, each verified alternative spelling of
-   the whole path (resolved home, 8.3 hint prefix). Callers append their own boundary
+   `C:\\Users\\a` of a Python repr), plus each verified alternative spelling of
+   the whole path (resolved home; on win32 also an 8.3 hint prefix), longest first. Callers append their own boundary
    lookahead. */
 function homeRegexSource(home: string, win: boolean, shortPaths?: string[], resolve?: (p: string) => string): string {
   const sepRe = win ? '[\\\\/]+' : '/+';
   const split = win ? /[\\/]+/ : /\/+/;
   const spell = (p: string) => p.split(split).map(escRe).join(sepRe);
-  const alts = win ? homeSpellings(home, shortPaths ?? defaultShortPaths(), resolve) : [];
-  return `(?:${[home, ...alts].map(spell).join('|')})`;
+  const alts = homeSpellings(home, win ? (shortPaths ?? defaultShortPaths()) : [], resolve);
+  const longestFirst = [home, ...alts].sort((a, b) => b.length - a.length);
+  return `(?:${longestFirst.map(spell).join('|')})`;
 }
 
 function trimHome(home: string, win: boolean): string {
