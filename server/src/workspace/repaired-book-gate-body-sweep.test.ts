@@ -1,5 +1,6 @@
 /* #3713 / PR #4004 pass 4 -- the remaining writes that name a book in the request BODY (or query) rather
-   than the path: POST /books/:id/cast/add-from-roster and /cast/link-prior (body `targetBookId`) and
+   than the path: POST /books/:id/cast/add-from-roster and /cast/link-prior (body `targetBookId`),
+   POST /books/:id/cast/:characterId/copy-voice (body `sourceBookId`, #6243) and
    PUT /voices/:id/override (series scope, `bookId`). Each answers 409 without the current repair epoch on a
    repaired book and changes nothing on disk; with it, it succeeds. The real sweep repairs a pair in a temp
    workspace and the real routers serve it. */
@@ -26,12 +27,14 @@ beforeAll(async () => {
   const { castLinkPriorRouter } = await import('../routes/cast-link-prior.js');
   const { castNotLinkedToRouter } = await import('../routes/cast-not-linked-to.js');
   const { voicesRouter } = await import('../routes/voices.js');
+  const { castCopyVoiceRouter } = await import('../routes/cast-copy-voice.js');
   app = express();
   app.use(express.json());
   app.use('/api/books/:bookId', gate.repairedBookGate);
   app.use('/api/books', castAddFromRosterRouter);
   app.use('/api/books', castLinkPriorRouter);
   app.use('/api/books', castNotLinkedToRouter);
+  app.use('/api/books', castCopyVoiceRouter);
   app.use('/api/voices', voicesRouter);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -121,6 +124,39 @@ describe('POST /books/:id/cast/link-prior with a repaired targetBookId (#3713)',
     const res = await request(app).post(`/api/books/${SRC}/cast/link-prior`).set('X-Repair-Epoch', gate.currentRepairEpoch()!).send(body);
     expect(res.status).toBe(200);
     expect(read(kept)).not.toBe(before);
+  });
+});
+
+describe('POST /books/:id/cast/:characterId/copy-voice with a repaired sourceBookId (#6243)', () => {
+  const body = { sourceBookId: DUP, sourceCharacterId: 'c0' };
+  const url = `/api/books/${SRC}/cast/c0/copy-voice`;
+
+  /* The kept twin's c0 gets a designed voice, so the copy has something to copy. */
+  async function repairedWithVoice() {
+    await repaired();
+    const cast = JSON.parse(read(kept));
+    cast.characters[0].overrideTtsVoices = { qwen: { name: 'qwen-u_sweep' } };
+    cast.characters[0].voiceUuid = 'u_sweep';
+    writeFileSync(paths.castJsonPath(kept), JSON.stringify(cast));
+    mkdirSync(join(root, 'voices', 'qwen'), { recursive: true });
+    writeFileSync(paths.qwenVoicePtPath('qwen-u_sweep'), 'pt');
+  }
+
+  it('no epoch: 409 book_repaired_reload and neither cast.json changes', async () => {
+    await repairedWithVoice();
+    const before = [read(src), read(kept)];
+    const res = await request(app).post(url).send(body);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_repaired_reload');
+    expect([read(src), read(kept)]).toEqual(before);
+  });
+
+  it('with the current epoch the voice is copied', async () => {
+    await repairedWithVoice();
+    const res = await request(app).post(url).set('X-Repair-Epoch', gate.currentRepairEpoch()!).send(body);
+    expect(res.status).toBe(200);
+    expect(res.body.copied).toBe(true);
+    expect(JSON.parse(read(src)).characters[0].overrideTtsVoices.qwen.name).toBeTruthy();
   });
 });
 

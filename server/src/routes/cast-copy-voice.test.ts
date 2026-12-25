@@ -37,6 +37,8 @@ let root: string;
 let app: Express;
 let oneId: string;
 let twoId: string;
+let threeId: string;
+let runBookJob: typeof import('../workspace/book-jobs.js').runBookJob;
 
 const dirOf = (title: string) => join(root, 'books', AUTHOR, SERIES, title);
 const castFile = (title: string) => join(dirOf(title), '.audiobook', 'cast.json');
@@ -50,7 +52,7 @@ const separated = (): string[] => {
 };
 const voice = (name: string, body = name) => writeFileSync(join(qwenDir(), name), body);
 
-function writeBook(title: string, id: string, characters: object[]) {
+function writeBook(title: string, id: string, characters: object[], language?: string) {
   const dir = dirOf(title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
@@ -64,6 +66,7 @@ function writeBook(title: string, id: string, characters: object[]) {
       seriesPosition: null,
       isStandalone: false,
       manuscriptFile: 'manuscript.txt',
+      language,
       castConfirmed: true,
       chapters: [],
       coverGradient: ['#000', '#fff'],
@@ -125,6 +128,8 @@ beforeAll(async () => {
   const { makeBookId } = await import('../workspace/paths.js');
   oneId = makeBookId(AUTHOR, SERIES, 'Book One');
   twoId = makeBookId(AUTHOR, SERIES, 'Book Two');
+  threeId = makeBookId(AUTHOR, SERIES, 'Book Three');
+  ({ runBookJob } = await import('../workspace/book-jobs.js'));
   app = express();
   app.use(express.json());
   app.use('/api/books', castCopyVoiceRouter);
@@ -135,6 +140,7 @@ beforeEach(() => {
   Object.assign(fail, { copySuffix: null, castWrite: false, fired: false });
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(root, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
   voice(`${SRC_KEY}.pt`);
   voice(`${SRC_KEY}.json`, '{"rev":"r1"}');
@@ -414,5 +420,127 @@ describe('POST copy-voice', () => {
       error: "Own uses a cloned voice. Remove it in the character's profile first, then assign this one.",
       code: 'target_cloned',
     });
+  });
+
+  /* A library voice on a cast slot, labelled designed, whatever its entry says. */
+  const libSlot = { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' };
+  function libraryVoice(manifest: string) {
+    mkdirSync(join(root, 'voice-library', 'lib'), { recursive: true });
+    writeFileSync(join(root, 'voice-library', 'lib', 'voice.json'), manifest);
+    voice('qwen-lib.pt');
+  }
+  const entry = (provenance: string) => JSON.stringify({ voiceUuid: 'lib', name: 'Library', provenance });
+
+  it('R1 refuses a library copy of a clone, direct and through a link', async () => {
+    libraryVoice(entry('cloned'));
+    books([wren({ overrideTtsVoices: { qwen: libSlot } })], [bob()]);
+    await expectRefused(() => copy(), 409, CLONED);
+    books(
+      [
+        character('wren', 'Wren', linkTo(oneId, 'origin')),
+        character('origin', 'Origin', { overrideTtsVoices: { qwen: libSlot } }),
+      ],
+      [bob()],
+    );
+    await expectRefused(() => copy(), 409, CLONED);
+  });
+
+  it('R1 refuses a cloned target even with replace: true', async () => {
+    books([wren()], [bob({ overrideTtsVoices: clonedSlot })]);
+    await expectRefused(() => copy({ replace: true }), 409, {
+      error: "Bob uses a cloned voice. Remove it in the character's profile first, then assign this one.",
+      code: 'target_cloned',
+    });
+  });
+
+  it('R1 copies onto a target that is only linked to a clone', async () => {
+    books([wren(), character('clone', 'Clone', { overrideTtsVoices: clonedSlot })], [bob(linkTo(oneId, 'clone'))]);
+    const res = await copy();
+    expect(res.status).toBe(200);
+    expect(res.body.copied).toBe(true);
+  });
+
+  const UNREADABLE = {
+    error: "Couldn't read this voice's details just now, so it wasn't assigned. Try again in a moment.",
+  };
+  const damage = (title: string, file: string) => writeFileSync(join(dirOf(title), '.audiobook', file), '{ damaged');
+
+  it.each(['source', 'target'])('R2 answers 503 for a damaged library entry of the %s', async (side) => {
+    libraryVoice('{ damaged');
+    const lib = { overrideTtsVoices: { qwen: libSlot } };
+    books([wren(side === 'source' ? lib : {})], [bob(side === 'target' ? lib : {})]);
+    await expectRefused(() => copy(), 503, UNREADABLE);
+  });
+
+  it.each([
+    ['source', 'cast.json'],
+    ['source', 'state.json'],
+    ['target', 'cast.json'],
+    ['target', 'state.json'],
+  ])('R2 answers 503 when the book the %s links to has a damaged %s', async (side, file) => {
+    const link = linkTo(threeId, 'far');
+    books(
+      [side === 'source' ? character('wren', 'Wren', link) : wren()],
+      [bob(side === 'target' ? link : {})],
+    );
+    writeBook('Book Three', threeId, [character('far', 'Far', { overrideTtsVoices: slot(SRC_KEY) })]);
+    damage('Book Three', file);
+    await expectRefused(() => copy(), 503, UNREADABLE);
+  });
+
+  it("R2 answers 503 when the source book's own cast.json is damaged", async () => {
+    books([wren()], [bob()]);
+    damage('Book One', 'cast.json');
+    await expectRefused(() => copy(), 503, UNREADABLE);
+  });
+
+  const recordedAs = (language: string) => voice(`${SRC_KEY}.json`, JSON.stringify({ rev: 'r1', language }));
+  const booksWithTargetIn = (language: string) => {
+    writeBook('Book One', oneId, [wren()]);
+    writeBook('Book Two', twoId, [bob()], language);
+  };
+
+  it('R3 refuses a voice recorded in another language than a non-English book', async () => {
+    recordedAs('English');
+    booksWithTargetIn('ru');
+    await expectRefused(() => copy(), 409, {
+      error:
+        "This voice was designed for another language, so it can't read this book. Design a voice for Bob instead.",
+      code: 'wrong_language',
+    });
+  });
+
+  it.each([
+    ['ru', 'Russian'],
+    ['en', 'Russian'],
+  ])('R3 copies onto a %s book a voice recorded as %s', async (bookLanguage, recorded) => {
+    recordedAs(recorded);
+    booksWithTargetIn(bookLanguage);
+    expect((await copy()).status).toBe(200);
+  });
+
+  it('R4 asks before replacing a designed Coqui library voice, and keeps its slot', async () => {
+    const coqui = { name: 'xtts-lib', libraryUuid: 'lib-coqui', provenance: 'designed' };
+    books([wren()], [bob({ overrideTtsVoices: { coqui } })]);
+    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+    expect((await copy({ replace: true })).status).toBe(200);
+    expect(row('Book Two', 'bob').overrideTtsVoices.coqui).toEqual(coqui);
+    expect(row('Book Two', 'bob').overrideTtsVoices.qwen.name).toBeTruthy();
+  });
+
+  it('R5 refuses while an analysis holds the target book', async () => {
+    books([wren()], [bob()]);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    const job = (await runBookJob(twoId, 'analysis', () => gate)) as { done: Promise<void> };
+    try {
+      await expectRefused(() => copy(), 409, {
+        error: expect.stringContaining('Its cast is read-only until the analysis finishes'),
+        code: 'book_busy',
+      });
+    } finally {
+      finish();
+      await job.done;
+    }
   });
 });

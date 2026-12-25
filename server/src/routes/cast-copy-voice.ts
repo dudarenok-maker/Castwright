@@ -9,13 +9,18 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
+import { libraryVoiceForEngine } from '../tts/clone-engines.js';
+import { isNonEnglish, sidecarLanguageName } from '../tts/language.js';
 import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { BOOK_GONE, withBookOps } from '../workspace/book-op-lock.js';
 import { borrowsVoiceLink, withoutVoiceLink } from '../workspace/borrowed-voice-link.js';
 import { withCastLocks } from '../workspace/cast-lock.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { castJsonPath } from '../workspace/paths.js';
+import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
+import { bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { dropStaleVariants, qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
@@ -26,6 +31,7 @@ import {
   withDeclineMark,
   type MarkedCharacter,
 } from './qwen-voice.js';
+import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
 
 export const castCopyVoiceRouter = Router();
@@ -61,11 +67,17 @@ castCopyVoiceRouter.post(
       return res.status(400).json({ error: "A character can't be given a copy of its own voice." });
     }
 
+    /* The path book is gated by the mount; the source book is named in the body. */
+    if (await refuseUnreadRepairedBooks([sourceBookId], req, res)) return;
+
     /* For the refusal that is thrown from the file copy, outside the locks. */
     let sourceName = '';
     try {
       const answer = await withBookOps([bookId, sourceBookId], async (books) => {
-        const dir = books.find((h) => h.bookId === bookId)!.bookDir;
+        const busy = castIdentityBusyRefusal(bookId);
+        if (busy) return { status: 409, body: busy };
+        const targetBook = books.find((h) => h.bookId === bookId)!;
+        const dir = targetBook.bookDir;
         const sourceDir = books.find((h) => h.bookId === sourceBookId)!.bookDir;
         return withCastLocks([...new Set([dir, sourceDir])], async (): Promise<Answer> => {
           let cast: CastFile | null;
@@ -118,7 +130,25 @@ castCopyVoiceRouter.post(
           const sameVoice = own.kind === 'voice' && qwenVariantBaseKey(own.row) === sourceKey;
           if (sameVoice && !borrowed) return { status: 200, body: { copied: false, character: target } };
 
-          const hasVoice = own.kind === 'voice' && !sameVoice;
+          const language = bookStateLanguageOrNull(targetBook.state);
+          if (
+            language &&
+            isNonEnglish(language) &&
+            (
+              await clearMismatchedDesignedVoices(
+                [structuredClone(source) as CastCharacter],
+                sidecarLanguageName(language),
+                language,
+              )
+            ).length
+          ) {
+            return refuse(
+              409,
+              `This voice was designed for another language, so it can't read this book. Design a voice for ${target.name} instead.`,
+              'wrong_language',
+            );
+          }
+          const hasVoice = (own.kind === 'voice' && !sameVoice) || !!libraryVoiceForEngine(target, 'coqui');
           if (hasVoice && b.replace !== true) {
             return refuse(409, `${target.name} already has a designed voice.`, 'voice_exists');
           }
