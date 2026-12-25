@@ -80,7 +80,7 @@ Building with the companion APK argument also works. Not checked: a native Linux
 
 `GET /api/ollama/detect` only runs `ollama -v`, so with Ollama in its own container, or on another machine, the wizard offers to install something that is already running.
 
-- In `server/src/ollama/install-bootstrap.ts`, `detect()` keeps the local check first. If that finds nothing, it asks `getResolvedOllamaUrl()` (`server/src/config/ollama-resolved.ts`) for `/api/version`, with a 2-second limit. A 200 with a string `version` gives `{ installed: true, version }`. Anything else gives today's result.
+- In `server/src/ollama/install-bootstrap.ts`, `detect()` keeps the local check first. If that finds nothing, it asks `getResolvedOllamaUrl()` (`server/src/config/ollama-resolved.ts`) for `/api/version`, with a 2-second limit. A 200 with a string `version` gives `{ installed: true, version }`. Anything else gives today's result. (Since #6138, on Linux the local check is skipped and only the server counts.)
 - The probe is an option of the constructor, like `detectOllama`. Its default is wrapped in `refuseUnderVitest` like the neighbouring defaults, and that refusal must escape rather than read as "not installed" (see the comment near line 130). Existing `detect()` tests that inject only `spawnFn` or `detectOllama` (`install-bootstrap.test.ts`, near lines 97 to 116; `ollama-health.test.ts`, near line 715) must inject a probe too.
 - **Tests:** no local binary and a reachable server gives installed with that version; no local binary gives not installed for an unreachable server, for a 500 whose body has a valid `version`, and for a 200 without `version`; with a local binary the probe is never called.
 - **Mutations:** skip the probe; accept a non-200.
@@ -161,7 +161,7 @@ Building with the companion APK argument also works. Not checked: a native Linux
 
 - AMD GPUs, `arm64`, Kubernetes, Podman, rootless Docker, SELinux labels, Windows or macOS as documented Docker hosts.
 - A login for local mode. Someone who wants it on the network uses the LAN file or their own proxy with a login.
-- The in-app Ollama installer on Linux. Reading the code for this plan showed that it downloads a `.tgz` and runs it with `bash`, which cannot work. Compose users never need it after task 3. Its download address also answers 404 now. #6138 has the decision the owner has to make.
+- The in-app Ollama installer on Linux. Reading the code for this plan showed that it downloaded a `.tgz` and ran it with `bash`, which could not work, and its download address also answered 404. Solved since, in #6138: the app no longer installs Ollama on Linux, and the card shows the official install command with **Check again**. Compose users never need it after task 3.
 - Removing an Ollama model from the app when Ollama is in another container: the app runs a local `ollama rm`. INSTALL gives the command instead.
 
 ## Ship notes

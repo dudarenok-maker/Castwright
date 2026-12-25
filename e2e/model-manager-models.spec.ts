@@ -232,3 +232,35 @@ test.describe('plan 61 — in-app multi-model management UX', () => {
     await expect(page.getByTestId(`model-row-${UNCURATED}`)).toContainText(/on disk/i);
   });
 });
+
+test.describe('Ollama on Linux — manual command (#6138)', () => {
+  test('shows the command, then the installed card after Check again, without sideways scroll', async ({
+    page,
+  }) => {
+    let installed = false;
+    await page.route('**/api/ollama/detect', (route) =>
+      route.fulfill({
+        json: installed
+          ? { installed: true, version: 'ollama version 0.5.4 (mock)', canInstall: false }
+          : { installed: false, version: null, canInstall: false },
+      }),
+    );
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto('/#/models');
+    await waitForRouteReady(page);
+
+    const card = page.getByTestId('ollama-install-manual');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('curl -fsSL https://ollama.com/install.sh | sh');
+    await expect(page.getByRole('button', { name: 'Install Ollama' })).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+
+    installed = true;
+    await card.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByTestId('ollama-install-ready')).toBeVisible();
+  });
+});

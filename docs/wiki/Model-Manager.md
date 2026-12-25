@@ -137,8 +137,10 @@ engine** in [Advanced Settings](Advanced-Settings).
   <img alt="Install / update analyzer" src="images/model-manager/07-install-ollama.png">
 </picture>
 
-Install the Ollama daemon and pull analyzer model weights without dropping
-to a terminal — pull-tag UI plus a live health probe. The voice-engine / ASR
+Install the Ollama daemon and pull analyzer model weights — pull-tag UI plus
+a live health probe. On Windows and macOS, click **Install Ollama**. On Linux
+the app doesn't install it: copy the command that the card shows, run it in a
+terminal on the computer that runs Castwright, then press **Check again**. The voice-engine / ASR
 models (Kokoro, Qwen, Coqui, Whisper) install from their own rows in
 **Installed models** above, not here.
 

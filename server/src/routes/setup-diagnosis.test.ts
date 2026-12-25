@@ -373,6 +373,7 @@ const ANALYZER_LOCAL_READY: AnalyzerDiagnosisInput = {
   pullable: ['qwen3.5:9b'],
   geminiKeySet: true,
   defaultEndpointConfigured: false,
+  platform: 'win32' as const,
 };
 
 describe('diagnoseAnalyzer', () => {
@@ -446,7 +447,7 @@ describe('diagnoseAnalyzer tri-state', () => {
     expect(diagnoseAnalyzer({ ...base, engine: 'local', geminiKeySet: true, ollamaReachable: true, modelPulled: false, anyAnalyzerModelPulled: false }).status).toBe('fail');
   });
   it('local + daemon unreachable → fail with ollama-install action', () => {
-    const d = diagnoseAnalyzer({ ...base, engine: 'local', geminiKeySet: false, ollamaReachable: false, modelPulled: false, anyAnalyzerModelPulled: false });
+    const d = diagnoseAnalyzer({ ...base, platform: 'win32', engine: 'local', geminiKeySet: false, ollamaReachable: false, modelPulled: false, anyAnalyzerModelPulled: false });
     expect(d.status).toBe('fail');
     expect(d.action?.kind).toBe('ollama-install');
   });
@@ -640,6 +641,7 @@ describe('diagnoseAnalyzer with Ollama unreachable (#433)', () => {
     pullable: ['qwen3.5:4b'],
     geminiKeySet: false,
     defaultEndpointConfigured: false,
+    platform: 'win32' as const,
   };
 
   it('offers ollama-install outside a container', () => {
@@ -654,6 +656,19 @@ describe('diagnoseAnalyzer with Ollama unreachable (#433)', () => {
     expect(r.action).toBeUndefined();
     expect(r.remediation).toContain('COMPOSE_PROFILES=ollama');
     expect(r.remediation).toContain('OLLAMA_URL');
+  });
+
+  it('on Linux outside a container points at Model Manager instead of installing (#6138)', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, platform: 'linux', inContainer: false });
+    expect(r).toMatchObject({ status: 'fail', cause: 'ollama-unreachable' });
+    expect(r.remediation).toBe('Install and start Ollama. Model Manager shows the command.');
+    expect(r.action).toEqual({ kind: 'navigate', label: 'Open Model Manager', href: '#/models' });
+  });
+
+  it('on Linux in a container keeps the .env advice and offers no action (#6138)', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, platform: 'linux', inContainer: true });
+    expect(r.action).toBeUndefined();
+    expect(r.remediation).toContain('COMPOSE_PROFILES=ollama');
   });
 });
 

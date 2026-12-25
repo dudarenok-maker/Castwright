@@ -7,7 +7,7 @@
    own Save (the server merges partial patches). The workspace-dir field
    deliberately stays in Account (a user-library concern, not a model one). */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrimaryButton, Checkbox } from './primitives';
 import { FieldRow, ReadOnlyRow, GeminiKeyField, analyzerModelLabel } from './account-forms';
 import { catalogEntryFor, runLabelSuffixes } from '../lib/model-label';
@@ -105,7 +105,7 @@ const CONTAINER_INSTALL_HELP = `Pull analyzer model weights without dropping to 
 const GROUP_MODELS_INSTALL: ConfigGroup = {
   id: 'model-install',
   label: 'Install / update analyzer (Ollama)',
-  help: `Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. ${VOICE_MODELS_HELP}`,
+  help: `Install the Ollama daemon and pull analyzer model weights. ${VOICE_MODELS_HELP}`,
   risk: 'low',
   collapsedByDefault: false,
 };
@@ -640,17 +640,22 @@ function ModelsCardBody() {
     null,
   );
 
+  const readHealth = useCallback(() => {
+    void api
+      .getOllamaHealth()
+      .then((h) => setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
-    let cancelled = false;
-    void (async () => {
-      const h = await api.getOllamaHealth();
-      if (!cancelled) setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [dispatch]);
+    readHealth();
+  }, [dispatch, readHealth]);
+
+  const handleOllamaChecked = () => {
+    readHealth();
+    void dispatch(fetchAnalyzerModels());
+  };
 
   return (
     <div data-testid="account-models-card" className="space-y-6">
@@ -662,7 +667,12 @@ function ModelsCardBody() {
         </p>
         {/* Nothing until /api/info answers: a container must never see the
             Install button, not even for a moment. */}
-        {info && (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall />)}
+        {info &&
+          (inContainer ? (
+            <ContainerOllamaHelp />
+          ) : (
+            <OllamaInstall onChecked={handleOllamaChecked} />
+          ))}
       </div>
 
       <div>
