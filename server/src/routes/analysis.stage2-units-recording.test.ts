@@ -74,6 +74,7 @@ async function compactRun(first: Error) {
     stage1: STAGE1,
     chapter: { id: 1, title: 'Chapter One', body: BODY },
     stageCall: { language: 'en' } as StageCall,
+    analyzerEngine: 'local',
   });
   expect(units.mock.calls.length).toBeGreaterThanOrEqual(3);
   expect(full).not.toHaveBeenCalled();
@@ -131,6 +132,7 @@ describe('attributeChapterStage2 — a shadow record', () => {
       stage1: STAGE1,
       chapter: { id: 1, title: 'Chapter One', body: BODY },
       stageCall: { language: 'en' } as StageCall,
+      analyzerEngine: 'local',
     });
 
     const record = shadowRecordSchema.parse(JSON.parse(readFileSync(recordFile, 'utf8')));
