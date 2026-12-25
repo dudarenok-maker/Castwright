@@ -1,6 +1,7 @@
-/* The English sample of the stage-2 format test (plan 308, "Sample" and task 8):
-   120 labelled passages and 20 contemporary ones, chosen with a fixed seed from a
-   named list of books. Texts, labels and rosters are written under the corpus
+/* The sample of the stage-2 format test (plan 308, "Sample" and task 8): 120
+   labelled English passages and 20 contemporary ones, chosen with a fixed seed
+   from a named list of books, and the other languages from `sample-other.ts`.
+   Texts, labels and rosters are written under the corpus
    folder; the manifest holds ids, offsets, hashes and tags only. Offsets count in
    the book's text after unwrapping. Reachable from nothing in the app. */
 
@@ -14,8 +15,12 @@ import { parseRosterSnapshot, type RosterSnapshot } from '../roster-schema.js';
 import { parseLabelledChapter } from '../schema.js';
 import { loadPdncNovel, parseCsv, PDNC_NOVELS, pythonStrings } from './pdnc.js';
 import { sha256, type Passage } from './runner.js';
+import { dialogueTag, pickPassages, type BookPool, type Candidate } from './pick.js';
+import { otherPassages } from './sample-other.js';
 import { seeded, tokensOf, truthOf, type LabelledSpan } from './score.js';
 import { cutPassages, passageTarget, prepareText, setQuoteStyle, textOffset, type QuoteStyle } from './text.js';
+
+export { dialogueTag, pickPassages, type Candidate };
 
 export const SAMPLE_SEED = 6180;
 const LABELLED = 120;
@@ -238,9 +243,6 @@ export function pdncRoster(csv: string): { roster: RosterSnapshot; ids: Map<stri
   return { roster: { characters }, ids };
 }
 
-export const dialogueTag = (share: number) =>
-  share > 0.5 ? 'over 50%' : share < 0.2 ? 'under 20%' : 'between';
-
 export const speakersTag = (n: number) => (n <= 2 ? 'up to 2' : n <= 4 ? '3 to 4' : '5 or more');
 
 /** First person when the narration says I more than he, she and they. */
@@ -256,52 +258,6 @@ export function personOf(text: string, speech: { start: number; end: number }[])
   return count(/\b(?:I|[Mm]e|[Mm]y)\b/g) > count(/\b(?:[Hh]e|[Ss]he|[Tt]hey|[Hh]im|[Hh]er)\b/g)
     ? 'first'
     : 'third';
-}
-
-export interface Candidate {
-  bookId: string;
-  /** The chapter or book that `start` and `end` count in. */
-  unit: string;
-  start: number;
-  end: number;
-  long: boolean;
-  /** What the picks are spread over. */
-  bucket: string;
-}
-
-export interface BookPool<T extends Candidate = Candidate> {
-  bookId: string;
-  quota: number;
-  longQuota: number;
-  candidates: T[];
-}
-
-/** One passage from each book in turn until every quota is met: the long ones
-    first, each from the bucket with the fewest picks so far, by chance within it. */
-export function pickPassages<T extends Candidate>(books: BookPool<T>[], seed: number): T[] {
-  const random = seeded(seed);
-  const picked: T[] = [];
-  const inBucket = new Map<string, number>();
-  const rounds = Math.max(...books.map((b) => b.quota));
-  for (let round = 0; round < rounds; round++) {
-    for (const book of books) {
-      if (round >= book.quota) continue;
-      const mine = picked.filter((p) => p.bookId === book.bookId);
-      const long = mine.filter((p) => p.long).length < book.longQuota;
-      const open = book.candidates.filter(
-        (c) =>
-          c.long === long &&
-          !mine.some((p) => p.unit === c.unit && c.start < p.end && p.start < c.end),
-      );
-      if (!open.length) throw new Error(`${book.bookId} has too few passages for its quota`);
-      const least = Math.min(...open.map((c) => inBucket.get(c.bucket) ?? 0));
-      const best = open.filter((c) => (inBucket.get(c.bucket) ?? 0) === least);
-      const choice = best[Math.floor(random() * best.length)];
-      inBucket.set(choice.bucket, least + 1);
-      picked.push(choice);
-    }
-  }
-  return picked;
 }
 
 interface Source extends Candidate {
@@ -469,7 +425,9 @@ export interface Sample {
   speech: { words: number; labelled: number; parser: number; byStyle: Record<string, [number, number]> };
 }
 
-export function buildSample(corpus: string, fixtures: string): Sample {
+/** `corpus` is the test's folder; `booksDir` holds the other languages' books,
+    one folder a language. */
+export function buildSample(corpus: string, fixtures: string, booksDir: string): Sample {
   const own = ownBooks(corpus, fixtures);
   const novels = pdncBooks(corpus);
   for (const book of [...own, ...novels]) {
@@ -607,6 +565,10 @@ export function buildSample(corpus: string, fixtures: string): Sample {
       },
     );
   }
+
+  const other = otherPassages(booksDir, SAMPLE_SEED);
+  out.passages.push(...other.passages);
+  for (const [id, text] of other.texts) out.texts.set(id, text);
   return out;
 }
 
@@ -630,7 +592,8 @@ export function writeSample(sample: Sample, corpus: string, lists: string): void
 /** Passages and books behind each tag value, per group. */
 export function tagTable(passages: Sample['passages']): string {
   const rows = new Map<string, { en: number; contemporary: number; books: Set<string> }>();
-  for (const p of passages) {
+  /* The other languages have their own table. */
+  for (const p of passages.filter((x) => x.group !== 'other')) {
     for (const [tag, value] of Object.entries(p.tags as Record<string, string>)) {
       const key = `${tag} | ${value}`;
       const row = rows.get(key) ?? { en: 0, contemporary: 0, books: new Set<string>() };

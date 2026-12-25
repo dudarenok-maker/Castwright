@@ -12,8 +12,10 @@
      npx tsx server/scripts/stage2-format-matrix.ts report
 
    `sample` builds the English and contemporary passages from the books under the
-   corpus folder, writes them there with their labels and rosters, writes
-   `manifest.json` and prints the tag table. It calls no model.
+   corpus folder, and the other languages' from the `books` folder beside it,
+   writes them under the corpus folder with the English labels and rosters,
+   writes `manifest.json` and prints the tag and language tables. It calls no
+   model.
    `simulate` prints how often the decision rule answers on, off and undecided
    on simulated data; it reads no file and calls no model.
    `cards`, `score` and `report` read the saved results and call no model.
@@ -363,7 +365,14 @@ async function makeSample(): Promise<number> {
   const { buildSample, tagTable, writeSample } = await import(
     '../src/analyzer/attribution-eval/format-matrix/sample.js'
   );
-  const sample = buildSample(corpus, join(src, 'analyzer/attribution-eval/__fixtures__'));
+  const { languageTable } = await import(
+    '../src/analyzer/attribution-eval/format-matrix/sample-other.js'
+  );
+  const sample = buildSample(
+    corpus,
+    join(src, 'analyzer/attribution-eval/__fixtures__'),
+    join(corpus, '..', 'books'),
+  );
   const { words, labelled, parser, byStyle } = sample.speech;
   const gap = (100 * (parser - labelled)) / words;
   console.log(
@@ -381,6 +390,7 @@ async function makeSample(): Promise<number> {
   writeSample(sample, corpus, values.lists);
   console.log(`[format-matrix] wrote ${sample.passages.length} passages`);
   console.log(tagTable(sample.passages));
+  console.log(languageTable(sample.passages));
   return 0;
 }
 
