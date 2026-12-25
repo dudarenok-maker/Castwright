@@ -28,25 +28,18 @@ this file gets fixed. Anything of general value belongs in `CLAUDE.md` instead.
 
 ## Cline-specific
 
-- **Skills resolve from `~/.agents/skills/`; a workspace `.claude/skills/` is
-  not read.** Both proven by probe (2026-08-13,
-  `docs/testing/agent-skill-resolution-probe.md`), as is `~/.cline/skills`
-  being dead. `npm run skills:sync` re-mirrors `.claude/skills/pr-review-gate/`
-  and `.claude/skills/model-routing/` there after a change lands -- a
-  per-machine step, since the target is under `$HOME`, so CI cannot run it
-  and a fresh clone has no mirror. It always reads content from `main`'s
-  committed git blob, never from whatever branch is checked out, so it's
-  safe to run from any branch or worktree once the change has merged (#3001)
-  -- don't run it before merging, since a not-yet-merged change isn't on
-  `main` yet and will just be skipped. Do not read that as an exhaustive
-  list of skill roots: the loader composes skill roots from its rule
-  directories (`skillsPath: join(<ruleDir>, "skills")`), so workspace
-  roots may also work. They are untested, and presence in the code is not
-  proof -- `~/.cline/skills` sits in that same list and is dead. Treat anything
-  beyond the two probed answers as unverified (#2368).
-- **Model tiers are not selectable, so a Cline review pass does NOT discharge
-  the merge gate.** The probe above recorded `CLINE_TIER_SELECTABLE: no`,
-  observing a subagent backed by `deepseek-v4-flash`; subagents do start cold
+- **The repo's own skills resolve.** All four workspace roots work --
+  `.clinerules/skills`, `.cline/skills`, `.agents/skills` and `.claude/skills`
+  -- so `pr-review-gate` and `model-routing` need no install step. **A
+  same-named global skill (`~/.agents/skills/` or `~/.cline/skills/`) silently
+  overrides the repo's**, so delete any leftover copy of either there. Probed
+  2026-12-25 on Cline 3.0.71
+  (`docs/testing/agent-skill-resolution-probe.md`).
+- **`spawn_agent` can't choose a model, so a Cline review pass does NOT
+  discharge the merge gate.** It takes only a system prompt and a task. Named
+  `.cline/agents` definitions can choose one, via `modelId:`, but this repo
+  ships none and a cross-provider one is untested. The 2026-08-13 probe observed
+  a subagent backed by `deepseek-v4-flash`; subagents do start cold
   (`CLINE_SUBAGENT_COLD: yes`, self-reported, not independently reproduced).
   Independence is the property people check and it is the one Cline has -- the
   tier is the one it lacks. So CLAUDE.md's "Model routing" table (Haiku /
@@ -119,9 +112,9 @@ this file gets fixed. Anything of general value belongs in `CLAUDE.md` instead.
   so confirm with `Test-Path` rather than an exit code. Full recipe: CLAUDE.md
   "Worktree teardown".
 - **`.claude/` is git-ignored wholesale** -- `.gitignore` has `.claude/*` with
-  only `!.claude/skills/` re-included -- so a new file under it is silently
-  skipped by `git add` and never reaches the PR. Confirm with
-  `git status --short` after adding one.
+  only `!.claude/skills/` and `!.claude/agents/` re-included -- so a new file
+  anywhere else under it is silently skipped by `git add` and never reaches the
+  PR. Confirm with `git status --short` after adding one.
 - **Git-ignored artifacts (`brand/`, `mockups/`, marketing captures) are
   produced in the primary checkout**, never in a worktree: they do not travel
   with the branch and worktree teardown destroys them.
