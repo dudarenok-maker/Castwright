@@ -24,6 +24,8 @@ export interface ConfigKnob {
   type: KnobType;
   /** The shipped default — MUST equal the current code default. */
   default: number | boolean | string;
+  /** Values that were the shipped default before. "Clean up" still offers an env line holding one. */
+  formerDefaults?: (number | boolean | string)[];
   min?: number;
   max?: number;
   step?: number;

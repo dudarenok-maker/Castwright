@@ -313,10 +313,11 @@ describe('analyzer.personaGeneration.engine', () => {
     delete process.env.PERSONA_GEN_ENGINE;
   });
 
-  it('is an analyzer-engine knob offering auto, local and gemini, default gemini, env PERSONA_GEN_ENGINE', () => {
+  it('is an analyzer-engine knob offering auto, local and gemini, default auto, env PERSONA_GEN_ENGINE', () => {
     expect(knob().type).toBe('analyzer-engine');
     expect(knob().options).toEqual(['auto', 'local', 'gemini']);
-    expect(knob().default).toBe('gemini');
+    expect(knob().default).toBe('auto');
+    expect(knob().formerDefaults).toEqual(['gemini']);
     expect(knob().env).toBe('PERSONA_GEN_ENGINE');
     expect(knob().apply).toBe('live');
   });
