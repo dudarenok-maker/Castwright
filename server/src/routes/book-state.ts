@@ -178,7 +178,7 @@ import {
   preserveNotLinkedToOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
-import { withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import { voiceLinkId, withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   collectOrphanedCharacterFallbacks,
@@ -816,10 +816,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
         })
       : new Set<string>();
     if (cast?.characters && Array.isArray(cast.characters)) {
+      const rows = (cast.characters as unknown as BorrowableRow[]).filter((c) => c && typeof c === 'object');
       for (const c of cast.characters as Array<{ id?: unknown; voiceId?: unknown } & Record<string, unknown>>) {
         if (!c || typeof c !== 'object') continue;
-        const linkId = (typeof c.voiceId === 'string' ? c.voiceId : undefined)
-          ?? (typeof c.id === 'string' ? c.id : undefined);
+        const linkId = typeof c.id === 'string' ? voiceLinkId(c as unknown as BorrowableRow, rows) : undefined;
         c.clonedElsewhereInSeries = linkId ? clonedVoiceIds.has(linkId) : false;
       }
     }

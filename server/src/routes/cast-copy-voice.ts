@@ -126,7 +126,10 @@ castCopyVoiceRouter.post(
 
           const linkedTo = target.matchedFrom?.bookId;
           const borrowed =
-            !linkedTo && (borrowsVoiceLink(target, cast.characters) || target.voiceId === (src.voiceId ?? src.id));
+            !linkedTo &&
+            (borrowsVoiceLink(target, cast.characters) ||
+              !!target.matchedFrom ||
+              target.voiceId === (src.voiceId ?? src.id));
           const sameVoice = own.kind === 'voice' && qwenVariantBaseKey(own.row) === sourceKey;
           /* Only a full link shares a voice on purpose. Without one the two rows write to one
              file, so the target gets a file of its own. */

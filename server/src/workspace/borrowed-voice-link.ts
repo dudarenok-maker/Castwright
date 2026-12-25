@@ -1,6 +1,7 @@
 /* #6243: a voice link that an old "Assign" left on a row. It names another character's voice but
    holds no voice, and a design of the row would write to that character's voice through it. */
-import { stat } from 'node:fs/promises';
+import { opendir, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { qwenVoicePtPath } from './paths.js';
@@ -24,12 +25,12 @@ export const hasSlot = (r: BorrowableRow): boolean =>
     (r.overrideTtsVoice?.engine === 'qwen' && r.overrideTtsVoice.name)
   );
 
-/** Does this row carry a link it only borrowed? Never true for a link that names a book.
+/** Does this row carry a link it only borrowed? Never true for a link that names a book, or for a
+    row whose link id is its own.
     The browser has the same rule (src/lib/voice-status.ts). */
 export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boolean {
-  if (row.matchedFrom?.bookId) return false;
+  if (row.matchedFrom?.bookId || (row.voiceId ?? row.id) === row.id) return false;
   if (row.matchedFrom) return true;
-  if (!row.voiceId || row.voiceId === row.id) return false;
   return rows.some(
     (o) =>
       o.id !== row.id &&
@@ -74,13 +75,21 @@ export function withoutQwenSlot<T extends BorrowableRow>(row: T): T {
   return next;
 }
 
-/** Is there no voice file for this key? Only "not found" says so; any other error does not. */
+/** Is there no voice file for this key? Only "not found" in a folder that opens says so: with the
+    folder itself away (a drive not mounted yet, a broken junction) every voice is "not found". */
 async function voiceFileGone(key: string): Promise<boolean> {
+  const file = qwenVoicePtPath(key);
   try {
-    await stat(qwenVoicePtPath(key));
+    await stat(file);
     return false;
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+  }
+  try {
+    await (await opendir(dirname(file))).close();
+    return true;
+  } catch {
+    return false;
   }
 }
 

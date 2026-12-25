@@ -99,9 +99,8 @@ export const hasSlot = (c: Character): boolean => {
     `voiceId` on it, or a `matchedFrom` that names no book)? The same rule as the server's
     `borrowsVoiceLink` (server/src/workspace/borrowed-voice-link.ts). */
 export function borrowsVoiceLink(c: Character, cast: Character[]): boolean {
-  if (c.matchedFrom?.bookId) return false;
+  if (c.matchedFrom?.bookId || (c.voiceId ?? c.id) === c.id) return false;
   if (c.matchedFrom) return true;
-  if (!c.voiceId || c.voiceId === c.id) return false;
   return cast.some(
     (o) =>
       o.id !== c.id &&

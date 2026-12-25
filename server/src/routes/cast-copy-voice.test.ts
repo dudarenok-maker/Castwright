@@ -614,6 +614,12 @@ describe('POST copy-voice', () => {
     expect(row('Book Two', 'bob')).not.toHaveProperty('matchedFrom');
   });
 
+  it('drops a matchedFrom that names no book from a row under its own id', async () => {
+    books([wren()], [bob({ voiceId: 'bob', matchedFrom: { bookTitle: 'Book One' } })]);
+    expect((await copy()).status).toBe(200);
+    expect(row('Book Two', 'bob')).not.toHaveProperty('matchedFrom');
+  });
+
   it("removes the target's staged preview of the voice it leaves, and no other row's", async () => {
     books([wren()], [designedBob()]);
     voice(`${BOB_KEY}.pt`);

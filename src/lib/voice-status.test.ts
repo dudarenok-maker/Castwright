@@ -454,7 +454,14 @@ describe('borrowsVoiceLink (#6243)', () => {
   /** [what, the row, another row of the same book, does the row only borrow its link] */
   const CASES: [string, Row, Row, boolean][] = [
     ['a full link', { id: 'bob', voiceId: 'v', ...full }, { id: 'v' }, false],
-    ['a title-only matchedFrom', { id: 'bob', matchedFrom: { bookTitle: 'One' } }, { id: 'x' }, true],
+    ['a title-only matchedFrom', { id: 'bob', voiceId: 'v', matchedFrom: { bookTitle: 'One' } }, { id: 'x' }, true],
+    ['a title-only matchedFrom and no voiceId', { id: 'bob', matchedFrom: { bookTitle: 'One' } }, { id: 'x' }, false],
+    [
+      'a title-only matchedFrom and its own id as voiceId',
+      { id: 'bob', voiceId: 'bob', matchedFrom: { bookTitle: 'One' } },
+      { id: 'x', voiceId: 'bob', ...slot },
+      false,
+    ],
     ['no voiceId', { id: 'bob' }, { id: 'x' }, false],
     ['its own id as voiceId', { id: 'bob', voiceId: 'bob' }, { id: 'x', voiceId: 'bob', ...slot }, false],
     ['a voiceId no other row has', { id: 'bob', voiceId: 'v' }, { id: 'x', voiceId: 'w', ...slot }, false],
