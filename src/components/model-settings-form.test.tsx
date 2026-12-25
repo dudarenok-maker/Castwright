@@ -570,3 +570,62 @@ describe('ModelSettingsForm and the container', () => {
     expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
   });
 });
+
+/* #6222 — the note under the Gemini key field in Model Manager. */
+describe('ModelSettingsForm — persona writer note', () => {
+  const localWriter = {
+    engine: 'local',
+    label: 'Ollama, qwen3.5:4b',
+    problem: null,
+    choice: 'automatic' as const,
+    lockedByEnv: false,
+    sendsChapterTextOnFallback: false,
+  };
+  const installed = [{ name: 'qwen3.5:4b' }] as ReturnType<
+    typeof accountSlice.getInitialState
+  >['localAnalyzerModels'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+  });
+
+  it('sits directly under the Gemini key field', () => {
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: installed });
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note.previousElementSibling).toContainElement(screen.getByLabelText('Gemini API key'));
+    expect(note).toHaveTextContent('Without a Gemini key, Ollama, qwen3.5:4b also writes');
+  });
+
+  it('on a fresh machine without Ollama says analysis is not set up yet', () => {
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: [] });
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent('Until one works, Castwright cannot write descriptions.');
+    expect(note).not.toHaveTextContent('qwen3.5:4b');
+  });
+
+  it('an endpoint writer needs no installed Ollama model', () => {
+    renderForm({
+      personaWriter: { ...localWriter, engine: 'openai:lab::m0', label: 'Lab, m0' },
+      localAnalyzerModels: [],
+    });
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Without a Gemini key, Lab, m0 also writes',
+    );
+  });
+
+  it('changes the text when a key is saved, without a reload', async () => {
+    vi.mocked(api.putGeminiKey).mockResolvedValue({
+      apiKeyStatus: 'set',
+      personaWriter: { ...localWriter, engine: 'gemini', label: 'Gemini' },
+    } as never);
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: installed });
+    fireEvent.change(screen.getByLabelText('Gemini API key'), { target: { value: 'test-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'With this key, Gemini writes',
+      ),
+    );
+  });
+});

@@ -7,7 +7,7 @@
    ollama-install.test.tsx. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { accountSlice } from '../../store/account-slice';
@@ -19,6 +19,7 @@ import type { SetupReadiness } from '../../lib/api';
 const getOllamaHealthMock = vi.fn();
 
 const getAppInfoMock = vi.fn();
+const putGeminiKeyMock = vi.fn();
 
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api');
@@ -28,6 +29,7 @@ vi.mock('../../lib/api', async () => {
       ...actual.api,
       getOllamaHealth: () => getOllamaHealthMock(),
       getAppInfo: () => getAppInfoMock(),
+      putGeminiKey: (key: string | null) => putGeminiKeyMock(key),
     },
   };
 });
@@ -179,5 +181,65 @@ describe('StepAnalysis and the container', () => {
     expect(screen.queryByTestId('ollama-install-not-detected')).not.toBeInTheDocument();
     expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain('/api/ollama/detect');
+  });
+});
+
+/* #6222 — the note under the Gemini key field in first-run setup. */
+describe('StepAnalysis and the persona writer note', () => {
+  const localWriter = {
+    engine: 'local',
+    label: 'Ollama, qwen3.5:4b',
+    problem: null,
+    choice: 'automatic' as const,
+    lockedByEnv: false,
+    sendsChapterTextOnFallback: false,
+  };
+  const withAnalyzer = (status: 'warn' | 'fail'): SetupReadiness => ({
+    ...readiness,
+    blockers: { ...readiness.blockers, analyzer: { ...readiness.blockers.analyzer, status } },
+  });
+  const show = (status: 'warn' | 'fail') => {
+    const store = makeStore({ personaWriter: localWriter });
+    return render(
+      <Provider store={store}>
+        <StepAnalysis readiness={withAnalyzer(status)} onRefetch={() => {}} />
+      </Provider>,
+    );
+  };
+
+  it('sits directly under the Gemini key field', () => {
+    show('warn');
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note.previousElementSibling).toContainElement(screen.getByLabelText('Gemini API key'));
+  });
+
+  it('shows the "also writes" text when the analyzer check only warns', () => {
+    show('warn');
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Without a Gemini key, Ollama, qwen3.5:4b also writes',
+    );
+  });
+
+  it('on a fresh machine without Ollama says analysis is not set up yet', () => {
+    show('fail');
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent('Until one works, Castwright cannot write descriptions.');
+    expect(note).not.toHaveTextContent('qwen3.5:4b');
+  });
+
+  it('changes the text when a key is saved, without a reload', async () => {
+    putGeminiKeyMock.mockResolvedValue({
+      apiKeyStatus: 'set',
+      personaWriter: { ...localWriter, engine: 'gemini', label: 'Gemini' },
+    });
+    show('warn');
+    fireEvent.change(screen.getByLabelText('Gemini API key'), { target: { value: 'test-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'With this key, Gemini writes',
+      ),
+    );
+    expect(putGeminiKeyMock).toHaveBeenCalledWith('test-key');
   });
 });

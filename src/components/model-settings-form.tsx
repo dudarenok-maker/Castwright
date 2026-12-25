@@ -33,6 +33,7 @@ import { ContainerOllamaHelp } from './container-ollama-help';
 import { useAppInfo } from '../lib/use-app-info';
 import { engineForModelId, type AnalysisEngine } from '../lib/model-id';
 import { ModelPullStatus } from './model-pull-status';
+import { PersonaWriterNote } from './persona-writer-note';
 import { AnalyzerEndpointsSection } from './settings/analyzer-endpoints-section';
 
 /* #3141 step 3 — read-only display for a field whose editing moved to
@@ -533,6 +534,13 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <GeminiKeyField
           status={account.apiKeyStatus}
           onSave={(key) => dispatch(saveGeminiApiKey(key))}
+        />
+        <PersonaWriterNote
+          writer={account.personaWriter}
+          keySaved={account.apiKeyStatus === 'set'}
+          analysisNotReady={
+            account.personaWriter?.engine === 'local' && account.localAnalyzerModels.length === 0
+          }
         />
       </SettingsSection>
 
