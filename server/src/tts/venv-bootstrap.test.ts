@@ -215,6 +215,31 @@ describe('VenvBootstrap', () => {
     expect(existsSync(join(root, 'server', 'tts-sidecar', '.venv', 'bin', 'python'))).toBe(true);
   });
 
+  it('"Set up" on a folder that is not a runtime fails, runs no installer and deletes nothing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'venv-job-'));
+    tmpDirs.push(root);
+    const documents = join(root, 'documents');
+    mkdirSync(join(documents, 'taxes'), { recursive: true });
+    writeFileSync(join(documents, 'letter.txt'), 'x');
+    vi.stubEnv('SIDECAR_VENV_DIR', documents);
+    const spawnFn = vi.fn(() => makeFakeChild(0) as never);
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn,
+    });
+    const job = b.start();
+    await until(() => ['installed', 'error'].includes(b.getJob(job.id)!.status));
+    expect(b.getJob(job.id)?.status).toBe('error');
+    expect(b.getJob(job.id)?.error).toBe(
+      `Refusing to remove ${documents}: it holds files that are not part of a voice engine runtime. ` +
+        'Point SIDECAR_VENV_DIR at an empty folder, then retry.',
+    );
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(existsSync(join(documents, 'letter.txt'))).toBe(true);
+    expect(existsSync(join(documents, 'taxes'))).toBe(true);
+  });
+
   it('a bootstrap that leaves the runtime unfinished ends in error', async () => {
     const root = makeUnfinishedRuntime();
     const b = new VenvBootstrap({
