@@ -54,11 +54,13 @@ export function assignPresetFlow(args: {
       return toast(`${card.character} has no designed voice yet. Design one first, then assign it.`);
     }
     const { engine, name } = pick;
-    const cardSlot = card.overrideTtsVoices?.[engine];
-    if (cardSlot?.provenance === 'cloned') {
+    /* Every slot, not only `engine`'s: cloned and My voices slots exist only on
+       the clone-capable engines, whatever engine the card names. */
+    const cardSlots = Object.values(card.overrideTtsVoices ?? {});
+    if (cardSlots.some((s) => s?.provenance === 'cloned')) {
       return toast('This is a cloned voice, or a copy of one. Assign it from My voices instead.');
     }
-    if (cardSlot?.libraryUuid) {
+    if (cardSlots.some((s) => s?.libraryUuid)) {
       return toast('This voice comes from My voices. Assign it from there instead.');
     }
     /* The route accepts a write beside a clone on the same engine, and the clone

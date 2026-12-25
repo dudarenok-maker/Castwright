@@ -168,13 +168,13 @@ describe('assignPresetFlow (#6259)', () => {
     [
       'a cloned card slot',
       bob,
-      card({ overrideTtsVoices: { kokoro: { name: 'x', provenance: 'cloned' } } }),
+      card({ overrideTtsVoices: { qwen: { name: 'x', provenance: 'cloned' } } }),
       'This is a cloned voice, or a copy of one. Assign it from My voices instead.',
     ],
     [
       'a My voices card slot',
       bob,
-      card({ overrideTtsVoices: { kokoro: { name: 'x', libraryUuid: 'l1' } } }),
+      card({ overrideTtsVoices: { coqui: { name: 'x', libraryUuid: 'l1' } } }),
       'This voice comes from My voices. Assign it from there instead.',
     ],
     [
@@ -191,6 +191,30 @@ describe('assignPresetFlow (#6259)', () => {
     expect(setVoiceOverride).not.toHaveBeenCalled();
     expect(row(store)).toEqual(beforeRow);
   });
+
+  const CLONED = 'This is a cloned voice, or a copy of one. Assign it from My voices instead.';
+  const MY_VOICES = 'This voice comes from My voices. Assign it from there instead.';
+
+  it.each<[string, Voice['overrideTtsVoices'], string]>([
+    ['cloned on qwen', { qwen: { name: 'x', provenance: 'cloned' } }, CLONED],
+    ['designed on qwen', { qwen: { name: 'x', libraryUuid: 'l1' } }, MY_VOICES],
+    ['cloned on coqui', { coqui: { name: 'x', provenance: 'cloned' } }, CLONED],
+    [
+      'designed on qwen and cloned on coqui',
+      { qwen: { name: 'x', libraryUuid: 'l1' }, coqui: { name: 'y', provenance: 'cloned' } },
+      CLONED,
+    ],
+  ])(
+    'on a Kokoro project refuses a Kokoro-named card whose library slot is %s',
+    async (_name, overrideTtsVoices, message) => {
+      const store = makeStore(bob);
+      const beforeRow = row(store);
+      await run(store, card({ overrideTtsVoices }));
+      expect(setVoiceOverride).not.toHaveBeenCalled();
+      expect(toasts(store)).toEqual([message]);
+      expect(row(store)).toBe(beforeRow);
+    },
+  );
 
   it('after an old borrowing Assign, the label and status name the pinned voice', async () => {
     const borrowed = card();
