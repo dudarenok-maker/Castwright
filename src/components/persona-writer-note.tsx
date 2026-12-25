@@ -8,10 +8,14 @@ export function PersonaWriterNote({
   writer,
   keySaved,
   analysisNotReady,
+  ollamaHasNoModel,
 }: {
   writer: UserSettings['personaWriter'];
   keySaved: boolean;
+  /* About the analysis model, so it applies only while the writer is automatic. */
   analysisNotReady: boolean;
+  /* Ollama has answered and lists no installed model. */
+  ollamaHasNoModel: boolean;
 }) {
   if (!writer) return null;
   return (
@@ -19,7 +23,7 @@ export function PersonaWriterNote({
       data-testid="persona-writer-note"
       className="mt-2 space-y-1 text-xs text-ink/60 wrap-break-word"
     >
-      <p>{mainText(writer, keySaved, analysisNotReady)}</p>
+      <p>{mainText(writer, keySaved, analysisNotReady, ollamaHasNoModel)}</p>
       {writer.sendsChapterTextOnFallback && (
         <p>
           If the local model or endpoint cannot be reached during analysis, chapter text is sent to
@@ -35,6 +39,7 @@ function mainText(
   writer: NonNullable<UserSettings['personaWriter']>,
   keySaved: boolean,
   analysisNotReady: boolean,
+  ollamaHasNoModel: boolean,
 ): string | null {
   if (writer.engine === null && writer.choice === 'chosen') return writer.problem;
   if (keySaved && writer.engine === 'gemini') {
@@ -48,6 +53,15 @@ function mainText(
     return writer.engine === null
       ? writer.problem
       : `Voice descriptions are written by ${writer.label}, not Gemini.`;
+  }
+  if (writer.engine !== null && writer.choice === 'chosen') {
+    if (writer.engine === 'local' && ollamaHasNoModel) {
+      return `Voice descriptions are set to ${writer.label}, but Ollama has no model installed. Until it does, Castwright cannot write descriptions.`;
+    }
+    const written = `Voice descriptions are written by ${writer.label}, as set in Advanced settings. You can add a Gemini key at any time.`;
+    return writer.lockedByEnv
+      ? `${written} If that setting is locked by server/.env, change or remove the line there, then restart Castwright.`
+      : written;
   }
   if (writer.engine === null || analysisNotReady) {
     return 'Without a Gemini key, the model you set up for analysis also writes the short description behind each designed voice. Until one works, Castwright cannot write descriptions.';

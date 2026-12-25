@@ -630,6 +630,12 @@ describe('ModelSettingsForm — persona writer note', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.getOllamaHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(mock)',
+      models: [],
+      pullable: [],
+    } as never);
   });
 
   it('sits directly under the Gemini key field', () => {
@@ -639,11 +645,23 @@ describe('ModelSettingsForm — persona writer note', () => {
     expect(note).toHaveTextContent('Without a Gemini key, Ollama, qwen3.5:4b also writes');
   });
 
-  it('on a fresh machine without Ollama says analysis is not set up yet', () => {
+  it('on a fresh machine without Ollama says analysis is not set up yet', async () => {
     renderForm({ personaWriter: localWriter, localAnalyzerModels: [] });
+    await screen.findByText(/Until one works/);
     const note = screen.getByTestId('persona-writer-note');
     expect(note).toHaveTextContent('Until one works, Castwright cannot write descriptions.');
     expect(note).not.toHaveTextContent('qwen3.5:4b');
+  });
+
+  it('claims nothing about installed models before Ollama has answered', () => {
+    vi.mocked(api.getOllamaHealth).mockReturnValue(new Promise(() => {}));
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: [] });
+    expect(screen.getByTestId('persona-writer-note')).not.toHaveTextContent('Until one works');
+  });
+
+  it('says a chosen Ollama writer has no model once Ollama has answered', async () => {
+    renderForm({ personaWriter: { ...localWriter, choice: 'chosen' }, localAnalyzerModels: [] });
+    await screen.findByText(/but Ollama has no model installed/);
   });
 
   it('an endpoint writer needs no installed Ollama model', () => {

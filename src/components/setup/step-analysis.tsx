@@ -130,6 +130,9 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
             writer={account.personaWriter}
             keySaved={account.apiKeyStatus === 'set'}
             analysisNotReady={readiness.blockers.analyzer.status === 'fail'}
+            ollamaHasNoModel={
+              account.localAnalyzerModelsKnown === true && account.localAnalyzerModels.length === 0
+            }
           />
         </div>
       </section>

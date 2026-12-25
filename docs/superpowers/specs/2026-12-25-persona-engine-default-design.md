@@ -112,9 +112,22 @@ The "pause the running generation?" question (`use-local-analyzer-guard`) uses t
 
  Gemini picked in Advanced settings, no key:
    The second text from section 3.
+
+ No key, a writer chosen in Advanced settings that can write:
+   Voice descriptions are written by <label>, as set in Advanced settings. You
+   can add a Gemini key at any time. If that setting is locked by server/.env,
+   change or remove the line there, then restart Castwright.
+
+ No key, Ollama chosen, no installed model:
+   Voice descriptions are set to <label>, but Ollama has no model installed.
+   Until it does, Castwright cannot write descriptions.
 ```
 
-The third text applies when the server reports no writer, in the wizard also when the step's own analyzer check fails (`fail`, not `warn`), and in Model Manager also when the writer is Ollama and it reports no installed model. The server reports "Ollama, qwen3.5:4b" even when Ollama is not installed yet, and a new user must not read that it writes anything. The lock sentence shows only when the setting is locked.
+The last two states are for a chosen writer. They do not mention analysis, because the chosen writer need not be the analysis model, and a failing analyzer check does not affect them. The lock sentence in the first of them shows only when the setting is locked; it does not name Clean up, which removes only lines that hold a default. "No installed model" means Ollama has answered and lists none; until it answers, the note assumes nothing.
+
+The third text applies when the server reports no writer, and, while the writer is automatic, in the wizard also when the step's own analyzer check fails (`fail`, not `warn`), and in Model Manager also when the writer is Ollama and it reports no installed model. The server reports "Ollama, qwen3.5:4b" even when Ollama is not installed yet, and a new user must not read that it writes anything. The lock sentence shows only when the setting is locked.
+
+A saved value that names an endpoint with no model, or an endpoint id over 40 characters, is no writer: as a chosen persona engine its text is "Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings.", and as the default analysis model it is the "none" text of section 3.
 
 If a saved key also makes Gemini the fallback for analysis (`analyzer.fallback.target`), one more sentence says that chapter text goes to Google when the local model or endpoint cannot be reached.
 

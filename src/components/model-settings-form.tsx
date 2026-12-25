@@ -136,6 +136,8 @@ export const MODEL_SETTINGS_SECTIONS: SectionNavItem[] = [
 export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  const ollamaHasNoModel =
+    account.localAnalyzerModelsKnown === true && account.localAnalyzerModels.length === 0;
   const { info: appInfo } = useAppInfo();
   const modelsInstallGroup =
     appInfo?.container === true
@@ -547,9 +549,8 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <PersonaWriterNote
           writer={account.personaWriter}
           keySaved={account.apiKeyStatus === 'set'}
-          analysisNotReady={
-            account.personaWriter?.engine === 'local' && account.localAnalyzerModels.length === 0
-          }
+          analysisNotReady={account.personaWriter?.engine === 'local' && ollamaHasNoModel}
+          ollamaHasNoModel={ollamaHasNoModel}
         />
       </SettingsSection>
 

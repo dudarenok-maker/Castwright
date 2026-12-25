@@ -198,8 +198,8 @@ describe('StepAnalysis and the persona writer note', () => {
     ...readiness,
     blockers: { ...readiness.blockers, analyzer: { ...readiness.blockers.analyzer, status } },
   });
-  const show = (status: 'warn' | 'fail') => {
-    const store = makeStore({ personaWriter: localWriter });
+  const show = (status: 'warn' | 'fail', writer: object = localWriter) => {
+    const store = makeStore({ personaWriter: writer } as never);
     return render(
       <Provider store={store}>
         <StepAnalysis readiness={withAnalyzer(status)} onRefetch={() => {}} />
@@ -225,6 +225,18 @@ describe('StepAnalysis and the persona writer note', () => {
     const note = screen.getByTestId('persona-writer-note');
     expect(note).toHaveTextContent('Until one works, Castwright cannot write descriptions.');
     expect(note).not.toHaveTextContent('qwen3.5:4b');
+  });
+
+  it('a failing local analyzer check says nothing about a chosen endpoint writer', () => {
+    show('fail', { ...localWriter, engine: 'openai:lab::m0', label: 'Lab, m0', choice: 'chosen' });
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Voice descriptions are written by Lab, m0, as set in Advanced settings.',
+    );
+  });
+
+  it('says a chosen Ollama writer has no model once Ollama has answered', async () => {
+    show('warn', { ...localWriter, choice: 'chosen' });
+    await screen.findByText(/but Ollama has no model installed/);
   });
 
   it('changes the text when a key is saved, without a reload', async () => {

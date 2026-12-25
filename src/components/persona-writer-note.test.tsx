@@ -32,9 +32,28 @@ const NOT_SET_UP =
 const FALLBACK =
   'If the local model or endpoint cannot be reached during analysis, chapter text is sent to Google too. You can turn that off under Analyzer fallback in Advanced settings.';
 
-function show(w: Writer | undefined, keySaved = false, analysisNotReady = false) {
+const CHOSEN =
+  'Voice descriptions are written by Lab, m0, as set in Advanced settings. You can add a Gemini key at any time.';
+const CHOSEN_LOCK =
+  'If that setting is locked by server/.env, change or remove the line there, then restart Castwright.';
+const NO_MODEL =
+  'Voice descriptions are set to Ollama, qwen3.5:4b, but Ollama has no model installed. Until it does, Castwright cannot write descriptions.';
+const lab = (over: Partial<Writer> = {}) =>
+  writer({ engine: 'openai:lab::m0', label: 'Lab, m0', choice: 'chosen', ...over });
+
+function show(
+  w: Writer | undefined,
+  keySaved = false,
+  analysisNotReady = false,
+  ollamaHasNoModel = false,
+) {
   return render(
-    <PersonaWriterNote writer={w} keySaved={keySaved} analysisNotReady={analysisNotReady} />,
+    <PersonaWriterNote
+      writer={w}
+      keySaved={keySaved}
+      analysisNotReady={analysisNotReady}
+      ollamaHasNoModel={ollamaHasNoModel}
+    />,
   );
 }
 const note = () => screen.getByTestId('persona-writer-note');
@@ -85,6 +104,28 @@ describe('PersonaWriterNote', () => {
   it('state 5: no key, the analysis model also writes', () => {
     show(writer());
     expect(note().textContent).toBe(ALSO);
+  });
+
+  it('no key, a chosen writer: says it writes, whatever the analyzer check says', () => {
+    show(lab(), false, true, true);
+    expect(note().textContent).toBe(CHOSEN);
+  });
+
+  it('no key, a chosen writer locked by the environment: says how to change it', () => {
+    show(lab({ lockedByEnv: true }));
+    expect(note().textContent).toBe(`${CHOSEN} ${CHOSEN_LOCK}`);
+  });
+
+  it('no key, chosen Ollama with no installed model: it cannot write yet', () => {
+    show(writer({ choice: 'chosen' }), false, false, true);
+    expect(note().textContent).toBe(NO_MODEL);
+  });
+
+  it('no key, chosen Ollama with a model installed: says it writes', () => {
+    show(writer({ choice: 'chosen' }), false, true, false);
+    expect(note().textContent).toBe(
+      'Voice descriptions are written by Ollama, qwen3.5:4b, as set in Advanced settings. You can add a Gemini key at any time.',
+    );
   });
 
   it('adds the fallback sentence only when chapter text can fall back to Google', () => {
