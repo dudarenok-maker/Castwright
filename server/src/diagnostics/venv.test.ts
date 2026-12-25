@@ -176,6 +176,11 @@ describe('removeRuntimeDir', () => {
       ],
     ],
     ['the capitalised Windows folders', ['Include/x', 'Lib/x', 'Scripts/x']],
+    [
+      'a cut-off removal holding the Coqui extras marker',
+      ['lib/x', '.coqui-extras-check-failed.json'],
+    ],
+    ['a cut-off removal holding the upgrade requirements hash', ['lib/x', '.req-hash']],
     ['one with pyvenv.cfg plus a foreign file', ['pyvenv.cfg', 'notes.txt']],
   ])('removes %s', async (_name, files) => {
     const root = makeRoot();
@@ -197,7 +202,9 @@ describe('removeRuntimeDir', () => {
     const other = join(root, 'keep');
     mkdirSync(other);
     writeFileSync(join(other, 'book.txt'), 'x');
-    await expect(removeRuntimeDir(root, other)).rejects.toThrow(/not the voice engine runtime folder/);
+    await expect(removeRuntimeDir(root, other)).rejects.toThrow(
+      /not the voice engine runtime folder/,
+    );
     await expect(removeRuntimeDir(root, join(runtimeDir(root), '..'))).rejects.toThrow(
       /not the voice engine runtime folder/,
     );

@@ -48,8 +48,12 @@ export function runtimeState(repoRoot: string): RuntimeState {
   return 'unfinished';
 }
 
+/* The dot files the server writes into the runtime. */
+export const COQUI_EXTRAS_MARKER = '.coqui-extras-check-failed.json';
+export const REQ_HASH_FILE = '.req-hash';
+
 /* What may sit directly in a folder we delete: what `python -m venv` and pip
-   create, and the dot files bootstrap-venv.mjs writes there. */
+   create, and the dot files bootstrap-venv.mjs and the server write there. */
 const RUNTIME_ENTRIES = new Set([
   'bin',
   'Scripts',
@@ -61,6 +65,8 @@ const RUNTIME_ENTRIES = new Set([
   'share',
   '.venv-stamp.json',
   '.accelerator-fallback.json',
+  COQUI_EXTRAS_MARKER,
+  REQ_HASH_FILE,
 ]);
 
 /* SIDECAR_VENV_DIR can point at anything. pyvenv.cfg marks a Python
