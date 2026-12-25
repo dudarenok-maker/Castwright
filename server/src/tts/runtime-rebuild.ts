@@ -1,8 +1,9 @@
 /* Plan 307 task 5 (#433) — which runtime is installed, which one this machine
    wants, and whether that calls for a rebuild. Read by the polled models-status
-   route, so it may not spawn per call: the card is detected once per process. */
+   route, so it may neither spawn per call nor block: the card is probed in the
+   background and detected once per process. */
 
-import { execSync } from 'node:child_process';
+import { exec } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
@@ -31,9 +32,15 @@ export interface RuntimeRebuildInfo {
 
 export interface RuntimeRebuildDeps {
   platform?: NodeJS.Platform;
-  probe?: (cmd: string) => string;
+  probe?: (cmd: string) => string | Promise<string>;
   exists?: (path: string) => boolean;
 }
+
+export type RuntimeRebuildReading = RuntimeRebuildInfo & {
+  /** The card probe timed out and nothing else names a card, so wantedProfile
+      is only a placeholder. Not part of the API. */
+  cardGuessed?: true;
+};
 
 /** The chosen accelerator profile to pass to bootstrap-venv (AMD phase 2), or
     null for 'auto' (default) → leave ACCELERATOR unset so the bootstrap detects
@@ -60,29 +67,70 @@ export function updateAcceleratorEnv(repoRoot: string): string | null {
 }
 
 const defaultProbe = refuseUnderVitest(
-  (cmd: string): string =>
-    execSync(cmd, {
-      encoding: 'utf8',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 10_000,
+  (cmd: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      exec(cmd, { encoding: 'utf8', windowsHide: true, timeout: 10_000 }, (err, stdout) =>
+        err ? reject(err) : resolve(stdout),
+      );
     }),
   'runtime-rebuild: real card probe refused under vitest (#3712); inject probe',
 );
 
-let detectedVendor: AcceleratorProfile | null = null;
+/** How long after a timed-out probe the card is asked for again. */
+const PROBE_RETRY_MS = 60_000;
 
-function detectVendorOnce(deps: RuntimeRebuildDeps): AcceleratorProfile {
-  detectedVendor ??= detectVendor({
-    platform: deps.platform ?? process.platform,
-    probe: deps.probe ?? defaultProbe,
-    exists: deps.exists,
+let detectedVendor: AcceleratorProfile | null = null;
+let pendingVendor: Promise<AcceleratorProfile | null> | null = null;
+let timedOutAt: number | null = null;
+
+/* detectVendor takes a synchronous probe and holds the vendor rules, so it is
+   asked twice: once to name the command, once with that command's answer.
+   Null: the command timed out, which says nothing about the card. */
+async function probeVendor(deps: RuntimeRebuildDeps): Promise<AcceleratorProfile | null> {
+  const args = { platform: deps.platform ?? process.platform, exists: deps.exists };
+  let command: string | undefined;
+  const unasked = detectVendor({
+    ...args,
+    probe: (cmd: string) => {
+      command = cmd;
+      throw new Error('not run yet');
+    },
   }) as AcceleratorProfile;
-  return detectedVendor;
+  if (command === undefined) return unasked;
+  let answer: () => string;
+  try {
+    const text = await (deps.probe ?? defaultProbe)(command);
+    answer = () => text;
+  } catch (err) {
+    if ((err as { killed?: boolean }).killed) return null;
+    answer = () => {
+      throw err;
+    };
+  }
+  return detectVendor({ ...args, probe: answer }) as AcceleratorProfile;
+}
+
+/** The card, or null while it is unknown. One probe at a time, shared. */
+function detectVendorOnce(deps: RuntimeRebuildDeps): Promise<AcceleratorProfile | null> {
+  if (detectedVendor !== null) return Promise.resolve(detectedVendor);
+  if (pendingVendor) return pendingVendor;
+  if (timedOutAt !== null && Date.now() - timedOutAt < PROBE_RETRY_MS) return Promise.resolve(null);
+  pendingVendor = probeVendor(deps)
+    .then((vendor) => {
+      if (vendor === null) timedOutAt = Date.now();
+      else detectedVendor = vendor;
+      return vendor;
+    })
+    .finally(() => {
+      pendingVendor = null;
+    });
+  return pendingVendor;
 }
 
 export function _resetDetectedVendorForTests(): void {
   detectedVendor = null;
+  pendingVendor = null;
+  timedOutAt = null;
 }
 
 function readFallback(venvDir: string): RuntimeRebuildInfo['fallback'] {
@@ -125,20 +173,23 @@ export function needsPythonRebuild(repoRoot: string): boolean {
   return pythonNeedsRebuild(repoRoot, venvDir, readStamp(venvDir)?.pythonTag);
 }
 
-export function readRuntimeRebuildInfo(
+export async function readRuntimeRebuildInfo(
   repoRoot: string,
   deps: RuntimeRebuildDeps = {},
-): RuntimeRebuildInfo {
+): Promise<RuntimeRebuildReading> {
+  const detected = await detectVendorOnce(deps);
   const venvDir = resolveSidecarVenvDir(repoRoot);
   const complete = runtimeState(repoRoot) === 'complete';
   const stamp = complete ? readStamp(venvDir) : null;
   const profile = typeof stamp?.profile === 'string' ? stamp.profile : null;
+  const setting = resolvedAcceleratorEnv();
   /* Not resolveInstallProfile: that puts the stamp before detection, so the
-     wanted card would always equal the installed one. */
+     wanted card would always equal the installed one. The stamp stands in only
+     while the card is unknown. */
   const wantedProfile = resolveProfile({
-    envOverride: resolvedAcceleratorEnv(),
-    wizardChoice: null,
-    detected: detectVendorOnce(deps),
+    envOverride: setting,
+    wizardChoice: detected === null ? profile : null,
+    detected,
   }) as AcceleratorProfile;
   const fallback = complete ? readFallback(venvDir) : null;
 
@@ -146,6 +197,7 @@ export function readRuntimeRebuildInfo(
   if (complete) {
     if (pythonNeedsRebuild(repoRoot, venvDir, stamp?.pythonTag)) needsRebuild = 'python';
     else if (
+      detected !== null &&
       /* A card rebuild after a fallback to CPU would fail the same way. */
       fallback?.wanted !== wantedProfile &&
       process.env.CASTWRIGHT_CONTAINER === '1' &&
@@ -156,16 +208,15 @@ export function readRuntimeRebuildInfo(
     }
   }
 
-  return { profile, wantedProfile, needsRebuild, fallback };
+  const info = { profile, wantedProfile, needsRebuild, fallback };
+  return detected === null && setting === null && profile === null
+    ? { ...info, cardGuessed: true }
+    : info;
 }
 
-/** Plan 307 task 6 (#433) — true when a container's image has other
-    requirements than the installed runtime and bootstrap-venv.mjs can apply
-    them in place. A runtime that needs a rebuild gets no automatic work. */
-export function needsRuntimeUpdate(repoRoot: string, deps: RuntimeRebuildDeps = {}): boolean {
-  if (process.env.CASTWRIGHT_CONTAINER !== '1') return false;
-  if (runtimeState(repoRoot) !== 'complete') return false;
-  if (readRuntimeRebuildInfo(repoRoot, deps).needsRebuild !== null) return false;
+/** Whether the installed runtime can be brought to the image's requirements in
+    place, for a machine whose card is `detected`. */
+function updatesInPlace(repoRoot: string, detected: AcceleratorProfile | null): boolean {
   const venvDir = resolveSidecarVenvDir(repoRoot);
   const stamp = readStamp(venvDir);
   /* The precedence bootstrap-venv.mjs uses, with the ACCELERATOR the job passes
@@ -173,9 +224,34 @@ export function needsRuntimeUpdate(repoRoot: string, deps: RuntimeRebuildDeps = 
   const profile = resolveProfile({
     envOverride: updateAcceleratorEnv(repoRoot),
     wizardChoice: stamp?.profile ?? null,
-    detected: detectVendorOnce(deps),
+    detected,
   }) as AcceleratorProfile;
   const required = resolveRequired(join(repoRoot, 'server', 'tts-sidecar'), profile);
   const venvExists = existsSync(venvPython(venvDir));
   return classifyVenvState({ venvExists, stamp, required }).action === 'pip-in-place';
+}
+
+/** The part of needsRuntimeUpdate that needs no card, so boot can park before
+    it waits for the probe. False: there is surely no update. */
+export function mayNeedRuntimeUpdate(repoRoot: string): boolean {
+  if (process.env.CASTWRIGHT_CONTAINER !== '1') return false;
+  if (runtimeState(repoRoot) !== 'complete') return false;
+  if (needsPythonRebuild(repoRoot)) return false;
+  const stamp = readStamp(resolveSidecarVenvDir(repoRoot));
+  /* With neither, the card decides the profile. */
+  if (updateAcceleratorEnv(repoRoot) === null && typeof stamp?.profile !== 'string') return true;
+  return updatesInPlace(repoRoot, null);
+}
+
+/** Plan 307 task 6 (#433) — true when a container's image has other
+    requirements than the installed runtime and bootstrap-venv.mjs can apply
+    them in place. A runtime that needs a rebuild gets no automatic work. */
+export async function needsRuntimeUpdate(
+  repoRoot: string,
+  deps: RuntimeRebuildDeps = {},
+): Promise<boolean> {
+  if (process.env.CASTWRIGHT_CONTAINER !== '1') return false;
+  if (runtimeState(repoRoot) !== 'complete') return false;
+  if ((await readRuntimeRebuildInfo(repoRoot, deps)).needsRebuild !== null) return false;
+  return updatesInPlace(repoRoot, await detectVendorOnce(deps));
 }

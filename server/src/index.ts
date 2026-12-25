@@ -91,6 +91,7 @@ import {
 } from './tts/sidecar-supervisor.js';
 import { runtimeState } from './diagnostics/venv.js';
 import {
+  mayNeedRuntimeUpdate,
   needsRuntimeUpdate,
   needsPythonRebuild,
 } from './tts/runtime-rebuild.js';
@@ -285,9 +286,9 @@ export function afterRuntimeUpdate(
 }
 
 /** #433 — after a container image update, bring the runtime up to its new
-    requirements with the engine parked. `usable`: the update failed but the old
-    runtime can still start; `broken`: it cannot, and the engine stays parked.
-    Never rejects. */
+    requirements with the engine parked. `usable`: the update failed, or the card
+    turned out to want a rebuild instead, and the old runtime can still start;
+    `broken`: it cannot, and the engine stays parked. Never rejects. */
 export async function bootUpdateRuntime(
   supervisor: Pick<SidecarSupervisor, 'park' | 'parked'>,
   bootstrap: Pick<VenvBootstrap, 'start' | 'waitFor'>,
@@ -296,9 +297,13 @@ export async function bootUpdateRuntime(
 ): Promise<RuntimeUpdateOutcome> {
   try {
     /* Parked already: the runtime is missing or needs a rebuild. */
-    if (supervisor.parked() != null || !needsRuntimeUpdate(repoRoot)) return 'none';
+    if (supervisor.parked() != null || !mayNeedRuntimeUpdate(repoRoot)) return 'none';
     /* As at boot without a runtime: with auto-start off nothing is parked. */
     if (getResolvedAutoStartSidecar()) supervisor.park(PARKED_RUNTIME_UPDATING);
+    /* Parked first: the card probe takes a while. */
+    if (!(await needsRuntimeUpdate(repoRoot))) {
+      return supervisor.parked() != null ? 'usable' : 'none';
+    }
     log('[sidecar] the voice engine runtime has other requirements; updating it.');
     const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
     if (job.status === 'installed') return 'updated';
