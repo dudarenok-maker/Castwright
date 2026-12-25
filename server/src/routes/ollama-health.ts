@@ -565,7 +565,8 @@ ollamaHealthRouter.post('/unload', async (req: Request, res: Response) => {
  * Plan 61 — in-app multi-model management UX
  * ============================================================
  *
- * GET  /api/ollama/detect       — is `ollama` already on PATH?
+ * GET  /api/ollama/detect       — is Ollama installed? (on Linux: does a server
+ *                                 answer; elsewhere also a local `ollama -v`)
  * POST /api/ollama/install      — kick off the vendor installer download
  *                                 (409 `manual_install` on Linux)
  * GET  /api/ollama/install/:id  — poll install-job progress

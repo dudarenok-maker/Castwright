@@ -74,7 +74,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
     void dispatch(fetchAnalyzerModels());
   };
 
-  const handleInstalled = () => {
+  const handleOllamaChecked = () => {
     readHealth();
     handlePulled();
   };
@@ -111,7 +111,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
         {/* Nothing until /api/info answers: a container must never see the
             Install button, not even for a moment. */}
         {info &&
-          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onInstalled={handleInstalled} />)}
+          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onChecked={handleOllamaChecked} />)}
         <ModelPullStatus
           health={health}
           pullableModels={account.pullableModels}

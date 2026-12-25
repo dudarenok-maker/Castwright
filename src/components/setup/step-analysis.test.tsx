@@ -166,6 +166,56 @@ describe('StepAnalysis after Ollama is found (#6138)', () => {
   });
 });
 
+describe('StepAnalysis after a press on the Ollama card (#6138)', () => {
+  const absent = { installed: false, version: null, canInstall: false };
+  const present = { installed: true, version: '0.9.1', canInstall: false };
+  const up = {
+    status: 'reachable',
+    url: 'http://localhost:11434',
+    models: ['qwen3.5:4b'],
+    pullable: ['qwen3.5:4b'],
+  };
+  const down = { status: 'unreachable', url: up.url, pullable: up.pullable };
+  const show = () =>
+    render(
+      <Provider store={makeStore()}>
+        <StepAnalysis readiness={readiness} onRefetch={() => {}} />
+      </Provider>,
+    );
+  const detectAnswers = (...answers: unknown[]) => {
+    let call = 0;
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(answers[Math.min(call++, answers.length - 1)])),
+    );
+  };
+
+  it('refreshes the model pickers once Ollama is found', async () => {
+    detectAnswers(absent, present);
+    let running = false;
+    getOllamaHealthMock.mockImplementation(() => Promise.resolve(running ? up : down));
+    show();
+    const press = await screen.findByRole('button', { name: 'Check again' });
+    expect(screen.queryByTestId('analysis-local-bridge')).not.toBeInTheDocument();
+    running = true;
+    fireEvent.click(press);
+    /* The bridge line reads the pickers' list from the store. */
+    expect(await screen.findByTestId('analysis-local-bridge')).toBeInTheDocument();
+  });
+
+  it('says the daemon is unreachable after a Re-check that finds Ollama gone', async () => {
+    detectAnswers(present, absent);
+    let running = true;
+    getOllamaHealthMock.mockImplementation(() => Promise.resolve(running ? up : down));
+    show();
+    const press = await screen.findByRole('button', { name: 'Re-check' });
+    await screen.findByTestId('analysis-local-bridge');
+    running = false;
+    fireEvent.click(press);
+    expect(await screen.findByText(/ollama daemon is unreachable/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-local-bridge')).not.toBeInTheDocument();
+  });
+});
+
 /* Plan 307 task 8 (#433) — inside a container "Install Ollama" cannot work. */
 describe('StepAnalysis and the container', () => {
   const show = () =>

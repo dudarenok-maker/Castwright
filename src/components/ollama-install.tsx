@@ -124,7 +124,9 @@ function ManualInstall({
   );
 }
 
-export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}) {
+/* onChecked: detect has answered again (found or not) or a job has ended, so the
+   host re-reads what sits beside the card. */
+export function OllamaInstall({ onChecked }: { onChecked?: () => void } = {}) {
   const [detect, setDetect] = useState<DetectResp | null>(null);
   const [job, setJob] = useState<InstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +139,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
       if (!res.ok) throw new Error(`detect failed: HTTP ${res.status}`);
       const body = (await res.json()) as DetectResp;
       setDetect(body);
+      setError(null);
       return body;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -148,16 +151,15 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     void doDetect();
   }, [doDetect]);
 
-  /* Asks detect again; onInstalled lets the host re-read what sits beside the card. */
   const lookAgain = useCallback(async () => {
     setError(null);
     setStillAbsent(false);
     setBusy(true);
     const body = await doDetect();
     setBusy(false);
-    if (body?.installed) onInstalled?.();
+    if (body) onChecked?.();
     return body;
-  }, [doDetect, onInstalled]);
+  }, [doDetect, onChecked]);
 
   const lost = useInstallJobPoll(
     '/api/ollama/install',
@@ -165,7 +167,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     setJob,
     () => {
       void doDetect();
-      onInstalled?.();
+      onChecked?.();
     },
     POLL_INTERVAL_MS,
   );
@@ -202,7 +204,8 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     }
   };
 
-  /* The manual card's button: only there does "still not answering" make sense. */
+  /* Re-check and the manual card's button: a user who pressed one of them and
+     lands on, or stays on, the manual card may only need to start Ollama. */
   const checkAgain = async () => {
     const body = await lookAgain();
     if (body && !body.installed) setStillAbsent(true);
@@ -232,7 +235,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
           </div>
           <button
             type="button"
-            onClick={lookAgain}
+            onClick={checkAgain}
             disabled={busy}
             className={`${TOUCH_TARGET} px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50`}
           >

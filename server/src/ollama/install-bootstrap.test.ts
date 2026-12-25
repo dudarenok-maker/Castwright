@@ -175,9 +175,9 @@ describe('InstallBootstrap.detect on Windows and macOS with the server stopped (
     },
   );
 
-  it('reads the client version from CRLF output', async () => {
-    const stdout = STOPPED_SERVER_OUTPUT.replace(/\n/g, '\r\n');
-    expect((await boot('win32', stdout).detect()).version).toBe('0.40.26');
+  it('leaves no carriage return on the version of CRLF output', async () => {
+    const stdout = 'ollama version is 0.5.4\r\n\r\nWarning: client version is 0.40.26\r\n';
+    expect((await boot('win32', `\r\n${stdout}`).detect()).version).toBe('ollama version is 0.5.4');
   });
 
   it('stays installed with no version when only a warning is printed', async () => {

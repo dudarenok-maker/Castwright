@@ -652,7 +652,7 @@ function ModelsCardBody() {
     readHealth();
   }, [dispatch, readHealth]);
 
-  const handleInstalled = () => {
+  const handleOllamaChecked = () => {
     readHealth();
     void dispatch(fetchAnalyzerModels());
   };
@@ -671,7 +671,7 @@ function ModelsCardBody() {
           (inContainer ? (
             <ContainerOllamaHelp />
           ) : (
-            <OllamaInstall onInstalled={handleInstalled} />
+            <OllamaInstall onChecked={handleOllamaChecked} />
           ))}
       </div>
 

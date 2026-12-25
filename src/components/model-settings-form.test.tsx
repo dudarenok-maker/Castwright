@@ -31,9 +31,9 @@ vi.mock('../lib/api', () => ({
 /* Stub the raw-fetch installers so their mount-time /detect probes don't fire
    against an absent backend — this suite tests only the readiness badge. */
 vi.mock('./ollama-install', () => ({
-  OllamaInstall: ({ onInstalled }: { onInstalled?: () => void }) => (
+  OllamaInstall: ({ onChecked }: { onChecked?: () => void }) => (
     <div data-testid="mock-ollama-install">
-      <button type="button" onClick={onInstalled}>
+      <button type="button" onClick={onChecked}>
         mock found
       </button>
     </div>
