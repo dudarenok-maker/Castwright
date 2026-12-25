@@ -3377,6 +3377,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/cast/{characterId}/copy-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a voice by giving the character its own copy of it —
+         * @description Copies the source character's designed Qwen voice onto the target, all
+         *     or nothing: the voice files (with the emotion variants still current for
+         *     their base) go to a fresh `voiceUuid`, the target moves to Qwen and takes
+         *     the source's `voiceStyle`, and a link it only borrowed is dropped. A real
+         *     series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
+         *     source's files and row never change, and later changes on either side
+         *     stay separate. A cloned voice, or a row linked to one, is never copied.
+         */
+        post: operations["copyVoiceToCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/cast/link-prior": {
         parameters: {
             query?: never;
@@ -14868,6 +14894,84 @@ export interface operations {
              *     was unreadable, moved or changed during the step and a retry can work.
              */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    copyVoiceToCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceBookId: string;
+                    sourceCharacterId: string;
+                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. */
+                    replace?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The target character as it is now. `copied` false means it already uses that voice and did not borrow its link, so nothing changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        copied: boolean;
+                        character: components["schemas"]["Character"];
+                    };
+                };
+            };
+            /** @description A field is missing, or source and target are the same character */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A book, the target or the source is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description Nothing changed. `code` is one of `book_busy` (an analysis holds the
+             *     target book), `book_repaired_reload` (either book was repaired; reload),
+             *     `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
+             *     `voice_exists` or `voice_files_missing`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The voice is being saved at that moment, a disk error, or a lock
+             *     timeout. Nothing changed; the `error` sentence holds no path.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A cast, a linked book or a library entry could not be read. Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

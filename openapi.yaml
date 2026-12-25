@@ -5579,6 +5579,63 @@ paths:
             path-free sentence; one ending "try again." means a book in the series
             was unreadable, moved or changed during the step and a retry can work.
 
+  /api/books/{bookId}/cast/{characterId}/copy-voice:
+    post:
+      summary: Assign a voice by giving the character its own copy of it — #6243
+      operationId: copyVoiceToCharacter
+      description: |
+        Copies the source character's designed Qwen voice onto the target, all
+        or nothing: the voice files (with the emotion variants still current for
+        their base) go to a fresh `voiceUuid`, the target moves to Qwen and takes
+        the source's `voiceStyle`, and a link it only borrowed is dropped. A real
+        series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
+        source's files and row never change, and later changes on either side
+        stay separate. A cloned voice, or a row linked to one, is never copied.
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+        - { in: path, name: characterId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceBookId, sourceCharacterId]
+              properties:
+                sourceBookId: { type: string }
+                sourceCharacterId: { type: string }
+                replace:
+                  type: boolean
+                  description: Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`.
+      responses:
+        '200':
+          description: The target character as it is now. `copied` false means it already uses that voice and did not borrow its link, so nothing changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [copied, character]
+                properties:
+                  copied: { type: boolean }
+                  character:
+                    $ref: '#/components/schemas/Character'
+        '400':
+          description: A field is missing, or source and target are the same character
+        '404':
+          description: A book, the target or the source is gone
+        '409':
+          description: |
+            Nothing changed. `code` is one of `book_busy` (an analysis holds the
+            target book), `book_repaired_reload` (either book was repaired; reload),
+            `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
+            `voice_exists` or `voice_files_missing`.
+        '500':
+          description: |
+            The voice is being saved at that moment, a disk error, or a lock
+            timeout. Nothing changed; the `error` sentence holds no path.
+        '503':
+          description: A cast, a linked book or a library entry could not be read. Nothing changed.
+
   /api/books/{bookId}/cast/link-prior:
     post:
       summary: Link a character to the same character in a prior book of the series (manual continuity link)

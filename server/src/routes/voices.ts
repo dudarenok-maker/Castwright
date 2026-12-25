@@ -185,7 +185,7 @@ interface DerivedVoice {
    strictly more expressive — fold the legacy field into the right slot
    and drop it. New writes always emit `overrideTtsVoices`; the singular
    field is removed once a cast is normalised so we don't carry both. */
-function normaliseCastCharacter(c: CastCharacter): CastCharacter {
+export function normaliseCastCharacter<T extends CastCharacter>(c: T): T {
   const legacy = c.overrideTtsVoice;
   if (!legacy || !legacy.name || !legacy.engine) return c;
   const existing = c.overrideTtsVoices ?? {};

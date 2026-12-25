@@ -1,0 +1,56 @@
+/* #6243: the voice a cast row renders with, for a route that is about to copy it. The render's resolver
+   (hydrate-reused-voice.ts) answers null for "a clone", "could not be read" and "no voice" alike. */
+
+import { normaliseCastCharacter } from '../routes/voices.js';
+import { castJsonPath } from '../workspace/paths.js';
+import { findBookByBookId, findStatelessBookDirByBookId } from '../workspace/scan.js';
+import { readJson } from '../workspace/state-io.js';
+import { characterHasClonedSlot } from './clone-engines.js';
+import type { ReuseHydratable } from './hydrate-reused-voice.js';
+import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
+import type { CastCharacter } from './synthesise-chapter.js';
+
+export type VoiceForCopy<T> =
+  | { kind: 'voice'; row: T }
+  | { kind: 'cloned'; own: boolean } // own: on the row itself, not at the end of its link
+  | { kind: 'unreadable' }
+  | { kind: 'none' };
+
+const MAX_HOPS = 8;
+
+
+export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): Promise<VoiceForCopy<T>> {
+  let row = start;
+  const seen = new Set<string>();
+  for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
+    const copy = structuredClone(row);
+    let unreadable = false;
+    await markLinkedCloneSlots([copy], undefined, {
+      failClosed: true,
+      onUnreadable: () => {
+        unreadable = true;
+      },
+    });
+    if (unreadable) return { kind: 'unreadable' };
+    if (characterHasClonedSlot(copy)) return { kind: 'cloned', own: hop === 0 };
+    const slot = row.overrideTtsVoices?.qwen;
+    if (slot?.name || slot?.libraryUuid) return { kind: 'voice', row };
+
+    const { bookId, characterId } = row.matchedFrom ?? {};
+    if (!bookId || !characterId || seen.has(`${bookId}::${characterId}`)) return { kind: 'none' };
+    seen.add(`${bookId}::${characterId}`);
+    let rows: T[] | undefined;
+    try {
+      const located = await findBookByBookId(bookId);
+      if (!located) return { kind: (await findStatelessBookDirByBookId(bookId)) ? 'unreadable' : 'none' };
+      rows = (await readJson<{ characters?: T[] }>(castJsonPath(located.bookDir)))?.characters;
+    } catch (e) {
+      console.warn('[copy-voice] a linked book could not be read', e);
+      return { kind: 'unreadable' };
+    }
+    const next = rows?.find((c) => c.id === characterId);
+    if (!next) return { kind: 'none' };
+    row = normaliseCastCharacter(next as T & CastCharacter);
+  }
+  return { kind: 'none' };
+}
