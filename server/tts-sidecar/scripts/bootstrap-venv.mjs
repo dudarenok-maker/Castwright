@@ -299,14 +299,26 @@ function fail(message) {
   process.exit(1);
 }
 
+/** Run the venv's python for the Coqui update: `capture` returns stdout, else the
+    output goes to the console. Injectable for tests. */
+function defaultRunPython(venvPy, args, { capture = false } = {}) {
+  // #3712: same call-time rule as installForProfile's default runPip.
+  if (process.env.VITEST) {
+    throw new Error(
+      'updateCoquiPackages: real Python run refused under vitest (#3712); inject runPython',
+    );
+  }
+  return spawnSync(venvPy, args, {
+    ...(capture ? { encoding: 'utf8' } : { stdio: 'inherit' }),
+    windowsHide: true,
+  });
+}
+
 /** #6265 — the requirements install moves only what it asks for, so Coqui's own
     packages need the installer's pip steps to reach a new tested version list.
     No weights download and no audio check. Exits 1 on any doubt or failure. */
-function updateCoquiPackages(venvPy) {
-  const probe = spawnSync(venvPy, ['-c', COQUI_INSTALLED_CODE], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
+  const probe = runPython(venvPy, ['-c', COQUI_INSTALLED_CODE], { capture: true });
   const answer = probe.status === 0 ? String(probe.stdout).trim() : null;
   if (answer === 'no') return;
   if (answer !== 'yes') fail('FAIL: could not check whether Coqui is installed');
@@ -314,13 +326,14 @@ function updateCoquiPackages(venvPy) {
   log("Updating Coqui's packages to the tested versions");
   const constraints = writeSanitizedConstraintsFile(join(SIDECAR_DIR, 'requirements', 'base.txt'));
   for (const { args, failMsg } of coquiPipInstallSteps(constraints)) {
-    const r = spawnSync(venvPy, args, { stdio: 'inherit', windowsHide: true });
+    const r = runPython(venvPy, args);
     if (r.status !== 0) fail(failMsg);
   }
 }
 
-/** `runPip` is injectable for tests (see installForProfile). */
-export function main({ runPip } = {}) {
+/** `runPip` (see installForProfile) and `runPython` (the Coqui update) are
+    injectable for tests. */
+export function main({ runPip, runPython } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -358,7 +371,7 @@ export function main({ runPip } = {}) {
     // the ROCm install fails, so re-stamp the profile + its reqHash accordingly.
     const effective = runInstall(venvPy, profile, venvDir, runPip);
     const constraintList = process.env.PIP_CONSTRAINT;
-    if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy);
+    if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
     const effReq = resolveRequired(SIDECAR_DIR, effective);
     writeStamp(venvDir, { ...(stamp ?? {}), profile: effective, reqHash: effReq.reqHash });
     log('done');

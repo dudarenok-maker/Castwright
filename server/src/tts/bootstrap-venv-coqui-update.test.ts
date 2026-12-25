@@ -1,6 +1,7 @@
 /* #6265 — a requirements update in place also moves Coqui's packages when the
    image ships a tested version list (PIP_CONSTRAINT) and Coqui is installed.
-   node:child_process is mocked and runPip is injected: no Python, no pip. */
+   node:child_process is mocked, runPip and runPython are injected: no Python,
+   no pip. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -48,6 +49,8 @@ let output: string;
 let probe: { status: number | null; stdout: string; error?: Error };
 /** A pip step whose args include this string fails. */
 let failStep: string | null;
+/** The exit status of that step; null is a process killed by a signal. */
+let failStatus: number | null;
 let argv: string[];
 
 function record(kind: Call['kind'], args: string[]) {
@@ -59,6 +62,9 @@ const runPip = (args: string[]) => {
   return true;
 };
 
+/** Passes the call on to the mocked spawnSync, which records and answers it. */
+const runPython = (py: string, args: string[]) => spawnSync(py, args, { windowsHide: true });
+
 beforeEach(() => {
   venvDir = mkdtempSync(join(tmpdir(), 'coqui-update-'));
   listFile = join(venvDir, 'constraints.txt');
@@ -68,6 +74,7 @@ beforeEach(() => {
   output = '';
   probe = { status: 0, stdout: 'yes\n' };
   failStep = null;
+  failStatus = 1;
   argv = process.argv;
   vi.stubEnv('SIDECAR_VENV_DIR', venvDir);
   vi.stubEnv('ACCELERATOR', 'cpu');
@@ -76,7 +83,7 @@ beforeEach(() => {
   vi.mocked(spawnSync).mockImplementation(((_cmd: string, args: string[]) => {
     record('spawn', args);
     if (args[0] === '-c' && args[1].includes('coqui-tts')) return probe;
-    return { status: failStep && args.includes(failStep) ? 1 : 0, stdout: '' };
+    return { status: failStep && args.includes(failStep) ? failStatus : 0, stdout: '' };
   }) as unknown as typeof spawnSync);
   const capture = (chunk: unknown) => {
     output += String(chunk);
@@ -136,7 +143,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     const runtime = runtimeCalls();
     driftedVenv();
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     expect(calls.map((c) => c.kind)).toEqual([
       ...runtime.map(() => 'runtime'),
@@ -154,7 +161,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
   it('asks importlib.metadata for the coqui-tts distribution', () => {
     driftedVenv();
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     expect(spawned()[0].args[1]).toContain('importlib.metadata');
     expect(spawned()[0].args[1]).toContain("'coqui-tts'");
@@ -164,7 +171,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     probe = { status: 0, stdout: 'no\n' };
     driftedVenv();
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     expect(pipSpawns()).toEqual([]);
     expect(output).not.toContain(NOTICE);
@@ -175,11 +182,12 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     ['the check exits non-zero', { status: 1, stdout: '' }],
     ['the check cannot be spawned', { status: null, stdout: '', error: new Error('ENOENT') }],
     ['the check prints neither answer', { status: 0, stdout: '' }],
+    ['the check is killed by a signal', { status: null, stdout: 'yes\n' }],
   ])('fails without a stamp when %s', (_name, result) => {
     probe = result;
     driftedVenv();
 
-    expect(() => main({ runPip })).toThrow('exit 1');
+    expect(() => main({ runPip, runPython })).toThrow('exit 1');
 
     expect(pipSpawns()).toEqual([]);
     expect(output).toContain('FAIL: could not check whether Coqui is installed');
@@ -194,11 +202,35 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     failStep = marker;
     driftedVenv();
 
-    expect(() => main({ runPip })).toThrow('exit 1');
+    expect(() => main({ runPip, runPython })).toThrow('exit 1');
 
     expect(pipSpawns()).toHaveLength(index + 1);
     expect(output).toContain(coquiSteps()[index].failMsg);
     expect(readStamp(venvDir)?.reqHash).toBe('old');
+  });
+
+  it('a step killed by a signal exits 1 and writes no stamp', () => {
+    failStep = 'torchcodec';
+    failStatus = null;
+    driftedVenv();
+
+    expect(() => main({ runPip, runPython })).toThrow('exit 1');
+
+    expect(pipSpawns()).toHaveLength(2);
+    expect(output).toContain(coquiSteps()[1].failMsg);
+    expect(readStamp(venvDir)?.reqHash).toBe('old');
+  });
+
+  it('by default captures the check and lets the steps write to the console', () => {
+    // spawnSync is mocked in this file, so lifting the refusal runs nothing.
+    vi.stubEnv('VITEST', '');
+    driftedVenv();
+
+    main({ runPip });
+
+    const [check, ...steps] = vi.mocked(spawnSync).mock.calls.map((c) => c[2]);
+    expect(check).toEqual({ encoding: 'utf8', windowsHide: true });
+    expect(steps).toEqual(coquiSteps().map(() => ({ stdio: 'inherit', windowsHide: true })));
   });
 
   it.each([
@@ -209,7 +241,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     const runtime = runtimeCalls();
     driftedVenv();
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     expect(calls.map((c) => c.args)).toEqual(runtime);
     expect(spawnSync).toHaveBeenCalledTimes(0);
@@ -219,7 +251,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
   it('never runs the weights download or the audio check', () => {
     driftedVenv();
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     const everyArg = calls.flatMap((c) => c.args);
     expect(everyArg).not.toContain(COQUI_PREFETCH_CODE);
@@ -230,7 +262,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
   it('runs no Coqui step on a fresh install', () => {
     process.argv = ['node', 'bootstrap-venv.mjs', 'python3'];
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     const coquiCalls = spawned().filter(
       (c) => c.args.includes('pip') || c.args.join(' ').includes('coqui-tts'),
@@ -242,7 +274,7 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
   it('runs no Coqui step on an up-to-date runtime', () => {
     driftedVenv(newHash());
 
-    main({ runPip });
+    main({ runPip, runPython });
 
     expect(calls).toEqual([]);
   });
