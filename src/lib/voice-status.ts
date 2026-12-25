@@ -83,7 +83,7 @@ export function countMissingVariants(
   return n;
 }
 
-const hasOwnDesign = (c: Character): boolean =>
+export const hasOwnDesign = (c: Character): boolean =>
   !!(c.overrideTtsVoices?.qwen?.name || c.overrideTtsVoices?.qwen?.libraryUuid);
 
 /** A full link to a designed voice. A bare voiceId is not one, and the card's ttsVoice comes from the first row scanned. */
