@@ -172,6 +172,18 @@ describe('PUT /voices/:id/override (series scope) with a repaired bookId (#3713)
         expect([read(src), read(kept)]).toEqual(before);
   });
 
+  it('scope book is gated the same way, and writes with the epoch (#6243)', async () => {
+    await repaired();
+    const before = read(kept);
+    const put = () => request(app).put('/api/voices/c0/override');
+    const refused = await put().send({ ...body, scope: 'book' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('book_repaired_reload');
+    expect(read(kept)).toBe(before);
+    expect((await put().set('X-Repair-Epoch', gate.currentRepairEpoch()!).send({ ...body, scope: 'book' })).status).toBe(204);
+    expect(read(kept)).toContain('af_heart');
+  });
+
   it('the bookId in the query is gated the same way', async () => {
     await repaired();
     const res = await request(app).put(`/api/voices/c0/override?scope=series&bookId=${DUP}`).send({ override: { engine: 'kokoro', name: 'af_heart' } });

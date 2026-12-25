@@ -438,7 +438,8 @@ describe('an action on the source leaves a borrowing row alone (#6243)', () => {
     expect(readRow('Book One', 'bob')).toEqual(before);
   });
 
-  it("a borrowing row's cloned voice refuses no write to the source, only one to that row", async () => {
+  it.each([false, true])("a borrowing row's cloned voice refuses no write to the source, only one to that row (standalone %s)", async (isStandalone) => {
+    standalone = isStandalone;
     const n = narrator(NARRATOR_UUID);
     const coqui = { name: 'xtts-c', libraryUuid: 'c', provenance: 'cloned' };
     writeBook('Book One', 1, [n.row, row('bob', { voiceId: 'narrator', overrideTtsVoices: { coqui } })]);

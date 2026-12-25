@@ -1,7 +1,17 @@
 /* #6243 -- which rows only borrowed their voice link. src/lib/voice-status.test.ts holds the same
    table for the browser's copy of the rule: change both. */
-import { describe, expect, it } from 'vitest';
-import { borrowsVoiceLink, type BorrowableRow } from './borrowed-voice-link.js';
+import { describe, expect, it, vi } from 'vitest';
+import { borrowsVoiceLink, withoutDeadSlots, type BorrowableRow } from './borrowed-voice-link.js';
+
+/* The voices folder opens; `statCode` is what a look at the voice file fails with. */
+const fsFault = vi.hoisted(() => ({ statCode: 'ENOENT' }));
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs/promises')>()),
+  stat: async () => {
+    throw Object.assign(new Error('stat'), { code: fsFault.statCode });
+  },
+  opendir: async () => ({ close: async () => undefined }),
+}));
 
 type Row = BorrowableRow;
 const slot = { overrideTtsVoices: { qwen: { name: 'qwen-u' } } };
@@ -61,5 +71,17 @@ const CASES: [string, Row, Row, boolean][] = [
 describe('borrowsVoiceLink (#6243)', () => {
   it.each(CASES)('%s', (_what, row, other, borrows) => {
     expect(borrowsVoiceLink(row, [other, row])).toBe(borrows);
+  });
+});
+
+describe('withoutDeadSlots (#6243)', () => {
+  it.each([
+    ['ENOENT', false],
+    ['EBUSY', true],
+    ['EACCES', true],
+  ])('a voice file that fails with %s: the slot is served %s', async (code, served) => {
+    fsFault.statCode = code;
+    const rows: Row[] = [{ id: 'v' }, { id: 'bob', voiceId: 'v', ...slot }];
+    expect(!!(await withoutDeadSlots(rows))[1].overrideTtsVoices?.qwen).toBe(served);
   });
 });

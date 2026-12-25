@@ -122,6 +122,21 @@ describe('linkSeriesReuseAtAnalysis (plan 126 Facet A)', () => {
     },
   );
 
+  /* The row Bob borrowed from takes a new voice id when the pass links it. */
+  it('still knows a borrowed voice id after the row it came from was linked', async () => {
+    const source: LinkableCharacter = {
+      id: 'x',
+      name: 'Wren',
+      voiceId: 'marlow',
+      overrideTtsVoices: { qwen: { name: 'qwen-x' } },
+      notLinkedTo: [{ bookId: BOOK1, characterId: 'marlow' }],
+    };
+    const bob: LinkableCharacter = { id: 'bob', name: 'Bob', voiceId: 'marlow' };
+    await linkSeriesReuseAtAnalysis(BOOK2, [source, bob], baseOptions());
+    expect(source.voiceId).toBe('wren');
+    expect(bob.matchedFrom).toBeUndefined();
+  });
+
   it('never auto-links a notLinkedTo pair', async () => {
     const characters: LinkableCharacter[] = [
       {
