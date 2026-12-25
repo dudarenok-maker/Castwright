@@ -53,6 +53,7 @@ import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice'
 import { distinctDriftChapterCount } from '../store/revisions-slice';
 import { handleCastIdentityBusy, rehydrateCastAfterAnalysis } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
+import { assignPresetFlow } from '../store/assign-preset-flow';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { sampleScopeFor } from '../lib/sample-scope';
@@ -1261,35 +1262,44 @@ export function CastView({
     }
   }
 
-  function applyPresetVoice(charId: string, voice: Voice) {
-    setCharacters((prev) =>
-      prev.map((c) =>
-        c.id === charId
-          ? {
-              ...c,
-              voiceId: voice.id,
-              voiceState: voice.source === 'library' ? 'reused' : 'tuned',
-              attributes: voice.attributes,
-              matchedFrom:
-                voice.source === 'library'
-                  ? { bookTitle: voice.bookTitle, confidence: 0.92 }
-                  : undefined,
-            }
-          : c,
+  /* One Assign at a time, whichever flow it takes. */
+  async function oneAssignAtATime(run: () => Promise<void>) {
+    if (copyingVoice.current) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'info',
+          message: 'Still assigning the last voice. Try again in a moment.',
+        }),
+      );
+      return;
+    }
+    copyingVoice.current = true;
+    try {
+      await run();
+    } finally {
+      copyingVoice.current = false;
+    }
+  }
+
+  /* #6259 — between two presets, Assign pins the voice named on the card. */
+  async function assignPreset(charId: string, voice: Voice) {
+    if (!bookId) return;
+    await oneAssignAtATime(() =>
+      dispatch(
+        assignPresetFlow({ bookId, characterId: charId, card: voice, projectEngine: ttsEngine }),
       ),
     );
   }
 
-  /* #6243 — when either engine is Qwen, Assign copies the voice on the server.
-     Between two presets it is still the plain cast write above. */
+  /* #6243 — when either engine is Qwen, Assign copies the voice on the server. */
   async function assignVoice(charId: string, voice: Voice, replace = false) {
     const target = characters.find((c) => c.id === charId);
     if (!target) return;
-    const toast = (message: string, kind: 'error' | 'info' = 'error') => {
-      dispatch(notificationsActions.pushToast({ kind, message }));
+    const toast = (message: string) => {
+      dispatch(notificationsActions.pushToast({ kind: 'error', message }));
     };
     const effective = effectiveEngineFor(target);
-    if (effective !== 'qwen' && ttsEngine !== 'qwen') return applyPresetVoice(charId, voice);
+    if (effective !== 'qwen' && ttsEngine !== 'qwen') return assignPreset(charId, voice);
     const cloned = [effective, ttsEngine].some(
       (e) => voice.overrideTtsVoices?.[e]?.provenance === 'cloned',
     );
@@ -1301,21 +1311,15 @@ export function CastView({
       if (effective === 'qwen') {
         return toast(`${voice.character} has no designed voice yet. Design one first, then assign it.`);
       }
-      return applyPresetVoice(charId, voice);
+      return assignPreset(charId, voice);
     }
     if (!bookId || (owner.bookId === bookId && owner.characterId === charId)) return;
-    if (copyingVoice.current) {
-      return toast('Still assigning the last voice. Try again in a moment.', 'info');
-    }
-    copyingVoice.current = true;
-    try {
+    await oneAssignAtATime(async () => {
       const outcome = await dispatch(
         copyVoiceFlow({ bookId, characterId: charId, owner, engine: ttsEngine, replace }),
       );
       if (outcome === 'voice_exists') setReplaceAsk({ bookId, charId, voice });
-    } finally {
-      copyingVoice.current = false;
-    }
+    });
   }
 
   /* Tier-2b merge-suggestion handlers. Accept folds the source character

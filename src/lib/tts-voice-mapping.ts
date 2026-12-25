@@ -11,7 +11,7 @@
 
 import type { Character, Voice, TtsEngine } from './types';
 import { NARRATOR_CHARACTER_IDS } from './narrator-ids';
-import { hasDesignedVoice } from './voice-status';
+import { hasDesignedVoice, rendersInQwen } from './voice-status';
 
 /* Single source of truth for the engine union: the OpenAPI-derived type in
    ./types (BaseVoice.engine). Re-exported here so the many
@@ -389,6 +389,13 @@ export function resolveDisplayTtsVoice(
     if (voice?.ttsVoice?.provider === 'qwen' && voice.ttsVoice.name) return voice.ttsVoice;
     return own;
   }
+  /* #6259 — a preset voice pinned on the row is what it speaks; the card found by an
+     old borrowed `voiceId` names another character's voice. A library slot keeps the
+     card's line. */
+  const engine = c.ttsEngine ?? projectEngine;
+  const pin = c.overrideTtsVoices?.[engine];
+  if (voice && pin?.name && !pin.libraryUuid && !rendersInQwen(c, voice, engine))
+    return { provider: engine, name: pin.name, description: describeVoice(engine, pin.name) };
   return voice?.ttsVoice ?? resolveTtsVoiceForCharacter(c, projectEngine);
 }
 
