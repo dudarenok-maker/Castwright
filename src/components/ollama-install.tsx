@@ -98,6 +98,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
 
   const recheck = async () => {
     if (!job) return;
+    setError(null);
     setBusy(true);
     try {
       const res = await fetch(`/api/ollama/install/${job.id}/recheck`, { method: 'POST' });
@@ -167,6 +168,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
         </div>
 
         {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
+        {error && <p className="text-xs text-rose-700">{error}</p>}
 
         {job.status === 'downloading' && (
           <div>

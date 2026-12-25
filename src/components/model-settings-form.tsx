@@ -435,7 +435,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       <SettingsSection group={GROUP_VOICE_ENGINE} overriddenCount={0}>
         <FieldRow
           label="Auto-start with server"
-          sublabel="When the analysis server starts (start-app.bat or `cd server && npm run dev`), automatically spawn the Python voice engine as a child process. Disable to run `npm run tts:sidecar` yourself, e.g. for debugging or to swap engines per-session. Takes effect on the next server restart."
+          sublabel="When the analysis server starts (start-app.bat or `cd server && npm run dev`), automatically spawn the Python voice engine as a child process. Disable to run `npm run tts:sidecar` yourself, e.g. for debugging or to swap engines per-session. Changing this does not start or stop the engine until the next server restart, but turning it off releases a queue that is waiting for an engine that is not installed."
         >
           <Checkbox
             checked={autoStartSidecar}

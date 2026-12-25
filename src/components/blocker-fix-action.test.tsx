@@ -175,6 +175,28 @@ describe('BlockerFixAction', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
+  it('a Recheck the restarted server no longer knows shows its error (#433)', async () => {
+    const onDone = vi.fn();
+    const job = { id: '5', status: 'installing', step: null, error: null };
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/recheck')
+          ? jsonResponse({ error: 'Unknown install job.' }, { status: 404 })
+          : jsonResponse({ ...job, manualInstallerPath: 'C:\\tmp\\OllamaSetup.exe' }),
+      ),
+    );
+    render(
+      <BlockerFixAction
+        diagnosis={{ status: 'fail', cause: 'ollama-unreachable', message: 'x', remediation: 'y', action: { kind: 'ollama-install', label: 'Install Ollama' } }}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /install ollama/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /recheck/i }));
+    expect(await screen.findByText('Unknown install job.')).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   describe('#2344 — sidecar-restart routed through api.restartSidecar(), not a raw fetch', () => {
     const SIDECAR_RESTART_ACTION: BlockerDiagnosis = {
       status: 'fail',
