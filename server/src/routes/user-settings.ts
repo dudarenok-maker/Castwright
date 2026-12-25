@@ -23,6 +23,7 @@ import {
   writeUserSettings,
   writeGeminiApiKey,
   getResolvedGeminiApiKey,
+  getResolvedAutoStartSidecar,
   getResolvedGenerationWorkers,
   getResolvedSidecarUrl,
   getResolvedTtsModelKey,
@@ -46,6 +47,7 @@ import {
 } from '../workspace/analyzer-request-controls.js';
 import { capabilityRecordFor } from '../analyzer/capabilities.js';
 import { normalizeModelTag } from '../analyzer/ollama-tag.js';
+import { applyAutoStartChange } from '../tts/runtime-park.js';
 
 export const userSettingsRouter = Router();
 
@@ -249,7 +251,9 @@ userSettingsRouter.put('/', async (req: Request, res: Response) => {
         if (typeof toWrite[k] === 'string') toWrite[k] = expandHomePath(toWrite[k]);
       }
     }
+    const autoStartWasOn = getResolvedAutoStartSidecar();
     const updated = await writeUserSettings(withNormalizedOllamaReasoningKeys(toWrite));
+    await applyAutoStartChange(autoStartWasOn); // #433
     res.json(envDerived(updated, req));
   } catch (err) {
     if (err instanceof z.ZodError) {
