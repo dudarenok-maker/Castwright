@@ -74,7 +74,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, hasSlot, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -369,7 +369,8 @@ async function aggregateVoices(
            already-designed characters). Mirrors the same hydration the
            generation path applies, so the cast view and what actually renders
            agree. */
-        cast.characters = await hydrateCastReusedVoices(cast.characters, reuseLoader);
+        const onDisk = cast.characters;
+        cast.characters = await hydrateCastReusedVoices(onDisk, reuseLoader);
 
         /* For the Qwen engine, collect which designed voiceIds actually
            rendered audio in this book (scanning the per-chapter segments).
@@ -380,7 +381,7 @@ async function aggregateVoices(
             ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
             : new Set<string>();
 
-        for (const rawC of cast.characters) {
+        for (const [i, rawC] of cast.characters.entries()) {
           /* Apply read-time migration so the rest of this loop never
              sees the legacy singular field. */
           const c = normaliseCastCharacter(rawC);
@@ -429,8 +430,18 @@ async function aggregateVoices(
             qwenSlot?.name || qwenSlot?.libraryUuid
               ? { bookId: state.bookId, characterId: c.id, character: c.name ?? c.id }
               : undefined;
-          /* A row that only borrowed the card's voiceId (an old Assign) owns it last. */
-          const ownerRank = !voiceOwner ? -1 : borrowsVoiceLink(rawC, cast.characters) ? 0 : 1;
+          /* A row that only borrowed the card's voiceId (an old Assign) owns it last, and a row
+             linked to another book shares that book's voice: it owns it only without the row it
+             links to, and before a row whose slot the hydration above filled in. */
+          const ownerRank = !voiceOwner
+            ? -1
+            : borrowsVoiceLink(rawC, cast.characters)
+              ? 0
+              : !(rawC as BorrowableRow).matchedFrom?.bookId
+                ? 3
+                : hasSlot(onDisk[i])
+                  ? 2
+                  : 1;
           const existing = acc.get(dedupKey);
           if (existing) {
             existing.books.add(state.bookId);

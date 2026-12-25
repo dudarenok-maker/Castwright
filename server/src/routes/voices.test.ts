@@ -3729,6 +3729,33 @@ describe('GET /api/voices — voiceOwner (#6243)', () => {
     book('E1', [{ id: 'eve', name: 'Eve', voiceId: 'own-e', overrideTtsVoices: { kokoro: { name: 'af_bella' } } }]);
   });
 
+  /* A full link that is scanned before the row it links to: it shares that row's voice. */
+  it.each([
+    ['its slot saved', { overrideTtsVoices: qwen('qwen-own-f') }],
+    ['no slot on disk', {}],
+  ])('names the row a link points at, not the linked row with %s', async (_, slot) => {
+    const link = { bookId: 'owner_F2', characterId: 'own-f' };
+    book('F1', [{ id: 'fay', name: 'Fay', voiceId: 'own-f', matchedFrom: link, ...slot }]);
+    book('F2', [{ id: 'own-f', name: 'Fern', voiceId: 'own-f', overrideTtsVoices: qwen('qwen-own-f') }]);
+    expect((await card('own-f')).voiceOwner).toEqual(ownerOf('F2', 'own-f', 'Fern'));
+  });
+
+  /* The book a link names can be gone: then a row that holds the slot itself is the better owner. */
+  it('names a linked row with a slot on disk over one that only takes it from its link', async () => {
+    const chain = { bookId: 'owner_G2', characterId: 'gus' };
+    book('G1', [{ id: 'gil', name: 'Gil', voiceId: 'own-g', matchedFrom: chain }]);
+    book('G2', [
+      {
+        id: 'gus',
+        name: 'Gus',
+        voiceId: 'own-g',
+        matchedFrom: { bookId: 'owner_gone', characterId: 'gus' },
+        overrideTtsVoices: qwen('qwen-own-g'),
+      },
+    ]);
+    expect((await card('own-g')).voiceOwner).toEqual(ownerOf('G2', 'gus', 'Gus'));
+  });
+
   async function card(voiceId: string, engine = 'qwen') {
     const res = await request(app).get(`/api/voices?engine=${engine}`);
     expect(res.status).toBe(200);
