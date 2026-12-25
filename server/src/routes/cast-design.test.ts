@@ -66,6 +66,7 @@ const { personaMock, personaSharesGpuMock } = vi.hoisted(() => ({
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona: personaMock,
   personaSharesGpu: personaSharesGpuMock,
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 
 /* Passthrough mock — persona-gpu-plan.preparePersonaBatch so the pre-pass

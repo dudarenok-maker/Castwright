@@ -38,6 +38,7 @@ vi.mock('../tts/persona-gpu-plan.js', () => ({
 const generateVoiceStylePersona = vi.fn();
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona,
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 
 const AUTHOR = 'Della Renwick';
