@@ -16049,7 +16049,12 @@ export interface operations {
                     "application/json": components["schemas"]["VenvBootstrapJob"];
                 };
             };
-            /** @description A rebuild or update was refused because a generation, voice-design or analysis job is running. */
+            /**
+             * @description The request was refused. Any request, a plain install included, is
+             *     refused while the app adds packages to the runtime at start. A
+             *     rebuild or update is also refused while a generation, voice-design
+             *     or analysis job is running. `error` says which.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
