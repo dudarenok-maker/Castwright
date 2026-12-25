@@ -6,7 +6,7 @@
  * real process spawn — the suite must pass on CI runners with no
  * Ollama installed. */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import { Readable } from 'node:stream';
 import {
   InstallBootstrap,
   defaultResolveAssetUrl,
+  probeOllamaServer,
   type HttpFn,
   type SpawnFn,
 } from './install-bootstrap.js';
@@ -84,12 +85,15 @@ describe('defaultResolveAssetUrl', () => {
   });
 });
 
+/* The server probe's injected form for tests that are only about the local binary. */
+const noServer = () => Promise.resolve(null);
+
 describe('InstallBootstrap.detect', () => {
   it('returns installed=true with the version when `ollama -v` succeeds', async () => {
     const spawnFn = vi.fn().mockReturnValue(
       makeFakeChild({ stdout: 'ollama version 0.5.4\n', exitCode: 0 }),
     ) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
     const r = await boot.detect();
     expect(r.installed).toBe(true);
     expect(r.version).toBe('ollama version 0.5.4');
@@ -99,7 +103,7 @@ describe('InstallBootstrap.detect', () => {
     const spawnFn = vi.fn().mockImplementation(() => {
       throw new Error('ENOENT');
     }) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
     const r = await boot.detect();
     expect(r.installed).toBe(false);
     expect(r.version).toBeNull();
@@ -109,9 +113,74 @@ describe('InstallBootstrap.detect', () => {
     const spawnFn = vi
       .fn()
       .mockReturnValue(makeFakeChild({ exitCode: 1 })) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
     const r = await boot.detect();
     expect(r.installed).toBe(false);
+  });
+});
+
+describe('InstallBootstrap.detect with no local binary (#433)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  /* The real probe logic over a fake fetch, so status and body handling are exercised. */
+  function bootWithServer(fetchFn: typeof fetch) {
+    return new InstallBootstrap({
+      detectOllama: () => Promise.resolve(null),
+      probeOllama: () => probeOllamaServer(fetchFn),
+    });
+  }
+  const answering = (status: number, body: unknown) =>
+    vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+
+  it('counts a reachable server as installed, with the version it reports', async () => {
+    vi.stubEnv('OLLAMA_URL', 'http://ollama:11434/');
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchFn = answering(200, { version: '0.9.1' });
+    const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
+    expect(r).toEqual({ installed: true, version: '0.9.1' });
+    expect(fetchFn).toHaveBeenCalledWith('http://ollama:11434/api/version', {
+      signal: expect.any(AbortSignal),
+    });
+    expect(timeout).toHaveBeenCalledWith(2000);
+  });
+
+  it('reports not installed when the server is unreachable', async () => {
+    const fetchFn = vi.fn(() => Promise.reject(new Error('ECONNREFUSED')));
+    const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
+    expect(r).toEqual({ installed: false, version: null });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports not installed for a 500 whose body has a valid version', async () => {
+    const fetchFn = answering(500, { version: '0.9.1' });
+    const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
+    expect(r).toEqual({ installed: false, version: null });
+  });
+
+  it('reports not installed for a 200 without a version', async () => {
+    const fetchFn = answering(200, { models: [] });
+    const r = await bootWithServer(fetchFn as unknown as typeof fetch).detect();
+    expect(r).toEqual({ installed: false, version: null });
+  });
+
+  it('never probes the server when the local binary answers', async () => {
+    const probeOllama = vi.fn(noServer);
+    const boot = new InstallBootstrap({
+      detectOllama: () => Promise.resolve('ollama version 0.5.4'),
+      probeOllama,
+    });
+    expect(await boot.detect()).toEqual({ installed: true, version: 'ollama version 0.5.4' });
+    expect(probeOllama).not.toHaveBeenCalled();
+  });
+
+  it('refuses the default probe under vitest instead of reading as not installed', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no network'));
+    const boot = new InstallBootstrap({ detectOllama: () => Promise.resolve(null) });
+    await expect(boot.detect()).rejects.toThrow(/real server probe refused under vitest/);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

@@ -7,7 +7,7 @@
 // server .ts can statically import from it inertly (a sibling .d.mts supplies types).
 
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -113,6 +113,11 @@ export function overlayFileForProfile(profile) {
  * invisible to reqHash — a version bump there left reqHash unchanged and
  * decideVenvAction wrongly reported 'noop'. Defaults to 'nvidia' so a caller
  * that passes nothing reproduces today's behaviour exactly.
+ *
+ * When `PIP_CONSTRAINT` names a file (the Docker image ships a tested version
+ * list), its text is hashed last, so a changed list counts as changed
+ * requirements. Unset, the hash is unchanged. A value that is not an existing
+ * path (pip also takes URLs) adds nothing.
  * @param {string} sidecarDir  Absolute path to server/tts-sidecar.
  * @param {string} [profile='nvidia']  Effective install profile.
  * @returns {{pythonTag: string, profile: string, reqHash: string}}
@@ -125,5 +130,8 @@ export function resolveRequired(sidecarDir, profile = 'nvidia') {
   );
   const base = readFileSync(join(sidecarDir, 'requirements', 'base.txt'), 'utf8');
   const speakerQa = readFileSync(join(sidecarDir, 'requirements', 'speaker-qa.txt'), 'utf8');
-  return { pythonTag, profile, reqHash: computeReqHash([overlay, base, speakerQa]) };
+  const files = [overlay, base, speakerQa];
+  const constraint = process.env.PIP_CONSTRAINT;
+  if (constraint && existsSync(constraint)) files.push(readFileSync(constraint, 'utf8'));
+  return { pythonTag, profile, reqHash: computeReqHash(files) };
 }

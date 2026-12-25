@@ -23,6 +23,7 @@ import {
   writeUserSettings,
   writeGeminiApiKey,
   getResolvedGeminiApiKey,
+  getResolvedAutoStartSidecar,
   getResolvedGenerationWorkers,
   getResolvedSidecarUrl,
   getResolvedTtsModelKey,
@@ -46,6 +47,7 @@ import {
 } from '../workspace/analyzer-request-controls.js';
 import { capabilityRecordFor } from '../analyzer/capabilities.js';
 import { normalizeModelTag } from '../analyzer/ollama-tag.js';
+import { applyAutoStartChange } from '../tts/runtime-park.js';
 
 export const userSettingsRouter = Router();
 
@@ -66,7 +68,7 @@ const RETIRED_ANALYZER_FIELDS = [
 interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'analyzerEndpointKeys'> {
   apiKeyStatus: 'set' | 'unset';
   workspaceRoot: string;
-  workspaceSource: 'env' | 'default' | 'override';
+  workspaceSource: 'env' | 'default' | 'override' | 'container';
   /* #3084 — per endpoint id; the keys themselves are never returned. */
   analyzerEndpointKeyStatus: Record<string, EndpointKeyStatus>;
   /* #3084 F5 — every unacknowledged drop from Task 3b.6's read-time safety net.
@@ -249,7 +251,9 @@ userSettingsRouter.put('/', async (req: Request, res: Response) => {
         if (typeof toWrite[k] === 'string') toWrite[k] = expandHomePath(toWrite[k]);
       }
     }
+    const autoStartWasOn = getResolvedAutoStartSidecar();
     const updated = await writeUserSettings(withNormalizedOllamaReasoningKeys(toWrite));
+    await applyAutoStartChange(autoStartWasOn); // #433
     res.json(envDerived(updated, req));
   } catch (err) {
     if (err instanceof z.ZodError) {

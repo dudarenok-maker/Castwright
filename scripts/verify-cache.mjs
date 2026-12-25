@@ -247,6 +247,21 @@ export const STEPS = [
            or break a citation — prints test:hooks [cached] and leaves the
            citation checker stale-green. Same #1847 trap as docs/testing/** above. */
         'docs/features/**',
+        /* The Docker files (ops-2, #433): docker-files.test.mjs reads each as
+           TEXT at RUNTIME. Without these, a diff that opens a published port to
+           the network would not run the test that forbids it. */
+        'Dockerfile',
+        '.dockerignore',
+        'docker-compose*.yml',
+        'docker/**',
+        'server/tts-sidecar/python-tag.txt',
+        /* python-version-text.test.mjs (#433) reads both as TEXT at RUNTIME. */
+        'server/tts-sidecar/start.sh',
+        'src/components/venv-bootstrap.tsx',
+        /* install-docs-address.test.mjs (#433) reads both install guides as TEXT
+           at RUNTIME. */
+        'INSTALL.md',
+        'docs/wiki/Installing-Castwright.md',
       ],
       /* preflight-ffmpeg.cjs is an input because ffmpeg-version.test.mjs
          requires it — a diff that breaks the parser must run its own test.
@@ -484,6 +499,9 @@ export const STEPS = [
            import this server module directly, so an edit to it alone must
            schedule the frontend suite. */
         'server/src/tts/clone-engines.ts',
+        /* The certificate card (lan-cert-status.tsx) imports the container LAN hint, so an edit to
+           it alone must schedule the frontend suite (#433). */
+        'server/src/container-lan-hint.ts',
         /* #4915 — src/mocks/no-real-home-path.test.ts imports this matcher and
            holds all of its spelling cases, so an edit to it alone must run them. */
         'scripts/lib/home-path.mjs',

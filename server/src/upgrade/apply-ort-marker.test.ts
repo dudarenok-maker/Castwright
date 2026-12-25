@@ -165,11 +165,29 @@ describe('pipInstall ORT marker wiring', () => {
     );
   });
 
-  it('on cpu runs no index pre-install', async () => {
-    const h = harness('cpu');
-    await h.steps.loadPlanner(h.rel);
-    await h.steps.pipInstall(h.rel);
-    expect(h.calls.length).toBeGreaterThan(0);
-    expect(h.calls.some((c) => c.includes('--index-url'))).toBe(false);
+  // The cpu recipe differs by platform (linux pre-installs from the cpu index),
+  // so both are stubbed to run on every CI OS.
+  describe.each([
+    ['win32', []],
+    [
+      'linux',
+      [
+        'pip -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu',
+      ],
+    ],
+  ])('on cpu on %s', (platform, expected) => {
+    const realPlatform = process.platform;
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+    });
+
+    it(`runs ${expected.length} index pre-install(s)`, async () => {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+      const h = harness('cpu');
+      await h.steps.loadPlanner(h.rel);
+      await h.steps.pipInstall(h.rel);
+      expect(h.calls.length).toBeGreaterThan(0);
+      expect(h.calls.filter((c) => c.includes('--index-url'))).toEqual(expected);
+    });
   });
 });

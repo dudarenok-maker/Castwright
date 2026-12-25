@@ -215,3 +215,61 @@ describe('installForProfile ORT marker wiring', () => {
     expect(h.calls).not.toContain('marker:write');
   });
 });
+
+/* #433 (plan 307, task 1): the AMD install and its CPU fallback, call by call.
+   The last path segment is kept so the lists do not depend on the checkout. */
+describe('installForProfile — AMD pip calls in order (#433)', () => {
+  let stdoutSpy: MockInstance;
+  beforeEach(() => {
+    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    stdoutSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  const shown = (calls: string[][]) => calls.map((c) => c.join(' ').replace(/-r \S+[\\/]/, '-r '));
+  const ROCM =
+    'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
+  const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
+  const CPU_INDEX =
+    'install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu';
+
+  it('in a container: the ROCm index first, then the amd overlay', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const pip = fakePip();
+    expect(installForProfile('/py', 'amd', pip.run, 'linux', null)).toBe('amd');
+    expect(shown(pip.calls)).toEqual([ROCM, 'install -r amd-rocm.txt']);
+  });
+
+  it('fallback: uninstall the ROCm torch, then the CPU index, then the CPU overlay', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const pip = fakePip(['amd-rocm.txt']);
+    expect(installForProfile('/py', 'amd', pip.run, 'linux', null)).toBe('cpu');
+    expect(shown(pip.calls)).toEqual([
+      ROCM,
+      'install -r amd-rocm.txt',
+      UNINSTALL,
+      CPU_INDEX,
+      'install -r cpu.txt',
+    ]);
+  });
+
+  it('win32 fallback has no CPU pre-install: uninstall, then the CPU overlay', () => {
+    const pip = fakePip(['torch-2.8.0a0']);
+    expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('cpu');
+    expect(shown(pip.calls).slice(1)).toEqual([UNINSTALL, 'install -r cpu.txt']);
+  });
+
+  it('a failed uninstall is fatal: the ROCm torch would otherwise stay under a cpu stamp', () => {
+    const pip = fakePip(['torch-2.8.0a0', 'uninstall']);
+    expect(() => installForProfile('/py', 'amd', pip.run, 'win32', null)).toThrow(/CPU fallback/);
+    expect(shown(pip.calls)).not.toContain('install -r cpu.txt');
+  });
+
+  it('cpu on linux: the CPU index, then the CPU overlay', () => {
+    const pip = fakePip();
+    expect(installForProfile('/py', 'cpu', pip.run, 'linux', null)).toBe('cpu');
+    expect(shown(pip.calls)).toEqual([CPU_INDEX, 'install -r cpu.txt']);
+  });
+});

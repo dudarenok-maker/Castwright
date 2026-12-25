@@ -9,7 +9,7 @@
    isMainModule guard at the bottom of index.ts keeps `main()` from running
    merely because this test imports the module). */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,17 @@ import {
   writeServerOwner,
 } from '../../scripts/lib/server-owner.mjs';
 import { listenWithAutoRebind, type RebindServer } from './crash-logging.js';
+import {
+  createSidecarSupervisor,
+  registerActiveSupervisor,
+} from './tts/sidecar-supervisor.js';
+import { VenvBootstrap } from './tts/venv-bootstrap.js';
+import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
+import { runtimeState } from './diagnostics/venv.js';
+import { needsPythonRebuild } from './tts/runtime-rebuild.js';
+import { PARKED_RUNTIME_MISSING } from './tts/sidecar-supervisor.js';
+import { EventEmitter } from 'node:events';
+import { mkdirSync } from 'node:fs';
 
 /* #3174 (G4) — bootWarmUserSettings() calls the real (module-level)
    readUserSettings import, so forcing its malformed-file throw needs the
@@ -47,11 +58,17 @@ import {
   bootWarmUserSettings,
   bootStartSidecarSupervisor,
   bootStartSidecarAfterCoquiExtras,
+  bootParkWithoutRuntime,
+  bootParkForPythonRebuild,
   bootRepairDuplicateBookIds,
   bootWarnWorkspaceOverride,
   publishServerOwnerMarker,
+  bootUpdateRuntime,
+  afterRuntimeUpdate,
   type ShutdownDeps,
 } from './index.js';
+import { _resetDetectedVendorForTests } from './tts/runtime-rebuild.js';
+import { resolveRequired } from '../tts-sidecar/scripts/venv-migration.mjs';
 
 function makeDeps(overrides: Partial<ShutdownDeps> = {}): {
   deps: ShutdownDeps;
@@ -599,5 +616,484 @@ describe('shutdown() wiring of the install-children reaper (#4961 N1)', () => {
   it('passes killLiveInstallChildren as killInstallChildren', () => {
     const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
     expect(source).toMatch(/killInstallChildren:\s*\(\)\s*=>\s*killLiveInstallChildren\(\)/);
+  });
+});
+
+describe('boot parks the voice engine until its runtime is complete (#433)', () => {
+  const REASON = 'The voice engine runtime is not installed yet.';
+
+  it.each(['absent', 'unfinished'] as const)('parks on a %s runtime, with one log line', (state) => {
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkWithoutRuntime({ park }, state, log);
+    expect(park).toHaveBeenCalledWith(REASON);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not park a complete runtime', () => {
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkWithoutRuntime({ park }, 'complete', log);
+    expect(park).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('skips the Coqui extras pip run while parked, and still calls start()', async () => {
+    const order: string[] = [];
+    const supervisor = {
+      start: vi.fn(async () => void order.push('start')),
+      parked: () => REASON,
+    };
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => void order.push('ensure'));
+    expect(order).toEqual(['start']);
+  });
+
+  it('main() parks before the first start', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const park = source.indexOf('bootParkWithoutRuntime(sidecarSupervisor, runtimeState(bootRepoRoot))');
+    expect(park).toBeGreaterThan(-1);
+    expect(park).toBeLessThan(
+      source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor'),
+    );
+  });
+
+  it('empty runtime: boot, install, and a Kokoro install is accepted straight afterwards', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    const root = mkdtempSync(join(tmpdir(), 'park-e2e-'));
+    const fakeChild = () => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+      });
+      queueMicrotask(() => child.emit('close', 0));
+      return child as never;
+    };
+    const spawnSidecarFn = vi.fn(async (opts: { onExit?: (c: number, s: null) => void }) => ({
+      pid: 1,
+      child: {} as never,
+      kill: async () => opts.onExit?.(0, null),
+    }));
+    const supervisor = createSidecarSupervisor({
+      buildOpts: async () => ({
+        autoStart: true,
+        modelKey: 'kokoro-v1' as never,
+        repoRoot: root,
+      }),
+      spawnFn: spawnSidecarFn,
+      log: () => {},
+      warn: () => {},
+    });
+    try {
+      bootParkWithoutRuntime(supervisor, runtimeState(root), () => {});
+      await bootStartSidecarAfterCoquiExtras(supervisor, async () => {});
+      registerActiveSupervisor(supervisor);
+      expect(spawnSidecarFn).not.toHaveBeenCalled();
+
+      const venv = new VenvBootstrap({
+        repoRoot: root,
+        findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+        spawnFn: () => {
+          const dir = join(root, 'server', 'tts-sidecar', '.venv');
+          mkdirSync(join(dir, 'bin'), { recursive: true });
+          writeFileSync(join(dir, 'bin', 'python'), '');
+          writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+          return fakeChild();
+        },
+      });
+      const venvJob = venv.start();
+      await vi.waitFor(() => expect(venv.getJob(venvJob.id)?.status).toBe('installed'));
+
+      let kokoroInstalled = false;
+      const kokoro = new KokoroInstallBootstrap({
+        repoRoot: root,
+        detectFn: () => kokoroInstalled,
+        spawnFn: () => {
+          kokoroInstalled = true;
+          return fakeChild();
+        },
+        verifyImportFn: async () => {},
+        restoreOrtFn: async () => ({ status: 'skipped' }) as never,
+        generationActiveFn: () => false,
+      });
+      const kokoroJob = kokoro.start();
+      await vi.waitFor(() =>
+        expect(['installed', 'error']).toContain(kokoro.getJob(kokoroJob.id)?.status),
+      );
+      expect(kokoro.getJob(kokoroJob.id)?.error).toBeNull();
+      expect(kokoro.getJob(kokoroJob.id)?.status).toBe('installed');
+    } finally {
+      registerActiveSupervisor(null);
+      await supervisor.stop();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+});
+
+/* #433 — with auto-start off nothing is spawned, so there is nothing to park: a
+   parked engine would hold the queue for an engine the user runs themselves. */
+describe('boot and auto-start (#433)', () => {
+  function makeSupervisor() {
+    return createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart: false, modelKey: 'kokoro-v1' as never, repoRoot: '/r' }),
+      spawnFn: async () => null,
+      log: () => {},
+      warn: () => {},
+    });
+  }
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('auto-start off and no runtime: boot leaves the engine unparked and the queue free', async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const supervisor = makeSupervisor();
+    bootParkWithoutRuntime(supervisor, 'absent', () => {});
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => {});
+    expect(supervisor.parked()).toBeNull();
+    expect(supervisor.recycling()).toBe(false);
+    await supervisor.stop();
+  });
+
+  it('auto-start off: a Python that needs a rebuild does not park either', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const park = vi.fn();
+    bootParkForPythonRebuild({ park }, 'python', () => {});
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it('parks for a Python rebuild, with one log line', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const park = vi.fn();
+    const log = vi.fn();
+    bootParkForPythonRebuild({ park }, 'python', log);
+    expect(park).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['card', null] as const)('does not park for needsRebuild %s', (needs) => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const park = vi.fn();
+    bootParkForPythonRebuild({ park }, needs, () => {});
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it('a runtime whose python is gone is parked at boot', () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    const root = mkdtempSync(join(tmpdir(), 'gone-python-'));
+    const venv = join(root, 'server', 'tts-sidecar', '.venv');
+    mkdirSync(venv, { recursive: true });
+    writeFileSync(join(venv, '.venv-stamp.json'), '{"profile":"cpu"}');
+    const park = vi.fn();
+    try {
+      bootParkForPythonRebuild({ park }, needsPythonRebuild(root) ? 'python' : null, () => {});
+      expect(park).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('main() parks for a Python rebuild before the first start', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const park = source.indexOf('bootParkForPythonRebuild(');
+    const call = source.lastIndexOf('bootParkForPythonRebuild(');
+    expect(park).toBeGreaterThan(-1);
+    expect(source.slice(call, call + 200)).toContain('needsPythonRebuild(bootRepoRoot)');
+    expect(call).toBeLessThan(
+      source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor'),
+    );
+  });
+});
+
+/* Plan 307 task 6 (#433) — a container whose image has other requirements
+   updates the runtime at boot, with the engine parked. Real runtime folder,
+   real supervisor and VenvBootstrap, fake spawns. */
+describe('boot updates the runtime after an image update (#433)', () => {
+  const UPDATING = 'The voice engine runtime is being updated.';
+  const roots: string[] = [];
+
+  beforeEach(() => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    vi.stubEnv('PIP_CONSTRAINT', undefined);
+    vi.stubEnv('ACCELERATOR', undefined);
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    _resetDetectedVendorForTests();
+  });
+  afterEach(() => {
+    _resetDetectedVendorForTests();
+    vi.unstubAllEnvs();
+    for (const d of roots.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** A repo root with requirements files and a runtime stamped as matching them. */
+  function makeRoot() {
+    const root = mkdtempSync(join(tmpdir(), 'update-boot-'));
+    roots.push(root);
+    const sidecar = join(root, 'server', 'tts-sidecar');
+    mkdirSync(join(sidecar, 'requirements'), { recursive: true });
+    writeFileSync(join(sidecar, 'python-tag.txt'), 'cp312\n');
+    for (const f of ['cpu', 'nvidia-cuda', 'amd-rocm', 'base', 'speaker-qa']) {
+      writeFileSync(join(sidecar, 'requirements', `${f}.txt`), `${f}==1\n`);
+    }
+    const constraints = join(root, 'constraints.txt');
+    writeFileSync(constraints, 'numpy==1\n');
+    vi.stubEnv('PIP_CONSTRAINT', constraints);
+    const dir = join(sidecar, '.venv');
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    mkdirSync(join(dir, 'Scripts'), { recursive: true });
+    writeFileSync(join(dir, 'bin', 'python'), '');
+    writeFileSync(join(dir, 'Scripts', 'python.exe'), '');
+    mkdirSync(join(dir, 'Lib', 'site-packages', 'fastapi'), { recursive: true });
+    writeFileSync(join(dir, '.venv-stamp.json'), JSON.stringify(resolveRequired(sidecar, 'cpu')));
+    const changeRequirements = () =>
+      writeFileSync(join(sidecar, 'requirements', 'base.txt'), 'base==2\n');
+    const changeList = () => writeFileSync(constraints, 'numpy==2\n');
+    return { root, dir, changeRequirements, changeList };
+  }
+
+  function makeBoot(
+    root: string,
+    opts: { exitCode?: number; onBootstrap?: () => void; isShuttingDown?: () => boolean } = {},
+  ) {
+    const order: string[] = [];
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => ({ autoStart: true, modelKey: 'kokoro-v1' as never, repoRoot: root }),
+      spawnFn: async () => {
+        order.push('start');
+        return { pid: 1, child: {}, kill: async () => {} } as never;
+      },
+      log: () => {},
+      warn: () => {},
+    });
+    const bootstrap = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => {
+        order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
+        opts.onBootstrap?.();
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+        });
+        queueMicrotask(() => child.emit('close', opts.exitCode ?? 0));
+        return child as never;
+      },
+      getSupervisorFn: () => sup,
+    });
+    const run = () =>
+      bootStartSidecarAfterCoquiExtras(
+        sup,
+        afterRuntimeUpdate(
+          () => bootUpdateRuntime(sup, bootstrap, root, () => {}),
+          async () => void order.push('coqui'),
+        ),
+        opts.isShuttingDown,
+      );
+    return { sup, bootstrap, order, run };
+  }
+
+  async function quietly(fn: () => Promise<void>): Promise<void> {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await fn();
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it.each(['changeRequirements', 'changeList'] as const)(
+    '%s: parks, updates, runs the Coqui extras, then starts the engine',
+    async (change) => {
+      const made = makeRoot();
+      made[change]();
+      const { sup, order, run } = makeBoot(made.root);
+      const done = run();
+      /* Parked before anything is awaited, so no request meets an unparked engine. */
+      expect(sup.parked()).toBe(UPDATING);
+      await done;
+      expect(order).toEqual(['update (parked)', 'coqui', 'start']);
+      expect(sup.parked()).toBeNull();
+      expect(sup.current()).not.toBeNull();
+      await sup.stop();
+    },
+  );
+
+  it('a card that does not match the runtime releases the park and starts the engine as it is', async () => {
+    const made = makeRoot();
+    writeFileSync(
+      join(made.dir, '.venv-stamp.json'),
+      JSON.stringify(resolveRequired(join(made.root, 'server', 'tts-sidecar'), 'nvidia')),
+    );
+    made.changeRequirements();
+    const { sup, order, run, bootstrap } = makeBoot(made.root);
+    const done = run();
+    /* The card is not known yet, so the park is already in place. */
+    expect(sup.parked()).toBe(UPDATING);
+    await done;
+    expect(order).toEqual(['coqui', 'start']);
+    expect(sup.parked()).toBeNull();
+    expect(sup.current()).not.toBeNull();
+    expect(bootstrap.getActiveJob()).toBeNull();
+    await sup.stop();
+  });
+
+  it('unchanged requirements start no update', async () => {
+    const { root } = makeRoot();
+    const { sup, order, run, bootstrap } = makeBoot(root);
+    await run();
+    expect(order).toEqual(['coqui', 'start']);
+    expect(bootstrap.getActiveJob()).toBeNull();
+    await sup.stop();
+  });
+
+  it('never outside a container', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['coqui', 'start']);
+    await sup.stop();
+  });
+
+  it('a changed card setting starts no update', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['coqui', 'start']);
+    await sup.stop();
+  });
+
+  const fellBackFromAmd = (dir: string) => {
+    vi.stubEnv('ACCELERATOR', 'amd');
+    writeFileSync(
+      join(dir, '.accelerator-fallback.json'),
+      '{"requested":"amd","effective":"cpu","reason":"rocm-install-failed"}',
+    );
+  };
+
+  it('a card setting that already fell back to CPU still updates changed requirements', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    fellBackFromAmd(made.dir);
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['update (parked)', 'coqui', 'start']);
+    await sup.stop();
+  });
+
+  it('a card setting that already fell back to CPU starts no update when nothing changed', async () => {
+    const made = makeRoot();
+    fellBackFromAmd(made.dir);
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['coqui', 'start']);
+    await sup.stop();
+  });
+
+  it('failed, core package still there: starts the engine on the old runtime', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    const { sup, order, run, bootstrap } = makeBoot(made.root, { exitCode: 1 });
+    await quietly(run);
+    expect(order).toEqual(['update (parked)', 'coqui', 'start']);
+    expect(sup.parked()).toBeNull();
+    expect(bootstrap.runtimeUpdate()).toEqual({ state: 'failed' });
+    await sup.stop();
+  });
+
+  it('failed, core package gone: parks as missing and starts nothing', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    const { sup, order, run, bootstrap } = makeBoot(made.root, {
+      exitCode: 1,
+      onBootstrap: () => rmSync(join(made.dir, 'Lib'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+    });
+    await quietly(run);
+    expect(order).toEqual(['update (parked)']);
+    /* Not "being updated": nothing is running, and a restart must say why. */
+    expect(sup.parked()).toBe(PARKED_RUNTIME_MISSING);
+    expect(bootstrap.runtimeUpdate()).toEqual({ state: 'failed' });
+    await sup.stop();
+  });
+
+  it('failed, core package gone, auto-start off: parks nothing', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const { sup, run } = makeBoot(made.root, {
+      exitCode: 1,
+      onBootstrap: () =>
+        rmSync(join(made.dir, 'Lib'), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        }),
+    });
+    await quietly(run);
+    expect(sup.parked()).toBeNull();
+    await sup.stop();
+  });
+
+  it.each([
+    ['core package still there', false],
+    ['core package gone', true],
+  ])('failed, %s, auto-start turned off during the update: not parked', async (_n, lost) => {
+    const made = makeRoot();
+    made.changeRequirements();
+    const { sup, order, run } = makeBoot(made.root, {
+      exitCode: 1,
+      onBootstrap: () => {
+        vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+        if (lost)
+          rmSync(join(made.dir, 'Lib'), {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+          });
+      },
+    });
+    await quietly(run);
+    expect(order[0]).toBe('update (parked)');
+    expect(sup.parked()).toBeNull();
+    await sup.stop();
+  });
+
+  it('auto-start off: updates without parking', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order[0]).toBe('update');
+    expect(sup.parked()).toBeNull();
+    await sup.stop();
+  });
+
+  it('shutdown during the update: the engine is not started', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    let down = false;
+    const { order, run } = makeBoot(made.root, {
+      isShuttingDown: () => down,
+      onBootstrap: () => (down = true),
+    });
+    await run();
+    expect(order).toEqual(['update (parked)']);
+  });
+
+  it('main() runs the update through bootStartSidecarAfterCoquiExtras', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    const block = source.slice(wired, source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+    expect(block).toContain(
+      'bootUpdateRuntime(sidecarSupervisor!, getVenvBootstrap(), bootRepoRoot)',
+    );
   });
 });

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { api, ApiError } from '../lib/api';
+import { useAppInfo } from '../lib/use-app-info';
 import { IconClose, IconCopy, IconQrCode, IconShield, IconCheck } from '../lib/icons';
 import type { PairSessionInfo } from '../lib/types';
 import { PairingQr } from '../components/pairing/pairing-qr';
@@ -31,6 +32,8 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
   // HTML 403 from an interposed proxy or the :443 forwarder, say — see
   // ApiError.fromServer and the catch below (round 3, Finding 1).
   const [restrictedMessage, setRestrictedMessage] = useState('');
+  /* The server's 409 reason: 'not-lan-https', 'no-lan-url' or 'no-ca'. */
+  const [unavailableReason, setUnavailableReason] = useState('');
   const [label, setLabel] = useState('');
   /* Bumped on every open and every generate(); an in-flight createPairSession
      whose token no longer matches is stale (the modal was reopened or the user
@@ -76,6 +79,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
         const is409 = code !== undefined ? code === 409 : /\b409\b/.test(msg);
         const is403 = code !== undefined ? code === 403 : /\b403\b/.test(msg);
         if (is409) {
+          setUnavailableReason(msg);
           setStatus('unavailable');
         } else if (is403) {
           // #2278 review round 3, Finding 1 — only trust the server's own
@@ -182,29 +186,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
               </p>
             )}
 
-            {status === 'unavailable' && (
-              <div data-testid="pair-device-unavailable" className="space-y-3">
-                <p>
-                  Pairing needs the server running in <strong>LAN HTTPS mode</strong> with a local
-                  certificate and an access token — that's what lets the app trust and authenticate
-                  to your server over Wi‑Fi.
-                </p>
-                <ol className="list-decimal pl-5 space-y-1 text-ink/65">
-                  <li>
-                    Run <code className="bg-ink/5 px-1 rounded">npm run install:cert-mobile</code> once
-                    to create the local certificate.
-                  </li>
-                  <li>
-                    Set <code className="bg-ink/5 px-1 rounded">LAN_AUTH_TOKEN</code> in{' '}
-                    <code className="bg-ink/5 px-1 rounded">server/.env</code>.
-                  </li>
-                  <li>
-                    Start the server with{' '}
-                    <code className="bg-ink/5 px-1 rounded">npm run start:lan</code>, then reopen this.
-                  </li>
-                </ol>
-              </div>
-            )}
+            {status === 'unavailable' && <UnavailablePanel reason={unavailableReason} />}
 
             {status === 'ready' && info && (
               <div className="space-y-4">
@@ -237,6 +219,50 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
         </div>
       </div>
     </>
+  );
+}
+
+/** The 409 panel. A container has no checkout to run npm in, and its entrypoint
+    creates the certificate at every start, so there the fix is a restart. Its own
+    component so that /api/info is only polled while the panel shows. */
+function UnavailablePanel({ reason }: { reason: string }) {
+  const { info, error } = useAppInfo();
+  // Show nothing until we know which instructions apply.
+  if (!info && !error) return <div data-testid="pair-device-unavailable" />;
+  if (info?.container) {
+    return (
+      <div data-testid="pair-device-unavailable" className="space-y-3">
+        <p>Pairing isn't ready yet.</p>
+        <p>
+          {reason === 'no-lan-url'
+            ? 'Connect the computer running Castwright to your network, restart the Castwright container, then reopen this.'
+            : 'Restart the Castwright container, then reopen this.'}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div data-testid="pair-device-unavailable" className="space-y-3">
+      <p>
+        Pairing needs the server running in <strong>LAN HTTPS mode</strong> with a local certificate
+        and an access token — that's what lets the app trust and authenticate to your server over
+        Wi‑Fi.
+      </p>
+      <ol className="list-decimal pl-5 space-y-1 text-ink/65">
+        <li>
+          Run <code className="bg-ink/5 px-1 rounded">npm run install:cert-mobile</code> once to
+          create the local certificate.
+        </li>
+        <li>
+          Set <code className="bg-ink/5 px-1 rounded">LAN_AUTH_TOKEN</code> in{' '}
+          <code className="bg-ink/5 px-1 rounded">server/.env</code>.
+        </li>
+        <li>
+          Start the server with <code className="bg-ink/5 px-1 rounded">npm run start:lan</code>,
+          then reopen this.
+        </li>
+      </ol>
+    </div>
   );
 }
 

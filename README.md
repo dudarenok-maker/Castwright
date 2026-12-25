@@ -41,6 +41,7 @@ with real screenshots.
 
 - New here? Start at [Getting Started](https://github.com/dudarenok-maker/Castwright/wiki/Getting-Started).
 - Installing from the release zip? See [INSTALL.md](./INSTALL.md).
+- Running a Linux server with Docker? See [Docker (Linux)](./INSTALL.md#docker-linux).
 - Release history: [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## License

@@ -1,6 +1,6 @@
 /* venv-migration.mjs is a pure, side-effect-free decision module (no CLI guard),
    so importing it here is inert. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -324,5 +324,46 @@ describe('resolveRequired (shared by bootstrap-venv + apply.ts)', () => {
       const freshStamp = { pythonTag: required.pythonTag, profile: required.profile, reqHash: currentHash };
       expect(decideVenvAction({ stamp: freshStamp, required })).toBe('noop');
     });
+  });
+});
+
+/* #433 (plan 307, L3): the shipped version list counts as a requirement. */
+describe('resolveRequired and PIP_CONSTRAINT', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const read = (f: string) => readFileSync(join(SIDECAR_DIR, 'requirements', f), 'utf8');
+  const plain = () =>
+    computeReqHash([read('nvidia-cuda.txt'), read('base.txt'), read('speaker-qa.txt')]);
+
+  it('unset, the hash is the three requirement files and nothing else', () => {
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    expect(resolveRequired(SIDECAR_DIR).reqHash).toBe(plain());
+  });
+
+  it('set, the list is hashed after them, and a changed list changes the hash', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'constraint-'));
+    try {
+      const list = join(dir, 'constraints.txt');
+      writeFileSync(list, 'numpy==2.0.0\n', 'utf8');
+      vi.stubEnv('PIP_CONSTRAINT', list);
+      const first = resolveRequired(SIDECAR_DIR).reqHash;
+      expect(first).toBe(
+        computeReqHash([
+          read('nvidia-cuda.txt'),
+          read('base.txt'),
+          read('speaker-qa.txt'),
+          'numpy==2.0.0\n',
+        ]),
+      );
+      writeFileSync(list, 'numpy==2.0.1\n', 'utf8');
+      expect(resolveRequired(SIDECAR_DIR).reqHash).not.toBe(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('a value that names no file (pip also takes URLs) does not throw and adds nothing', () => {
+    vi.stubEnv('PIP_CONSTRAINT', 'https://example.invalid/constraints.txt');
+    expect(resolveRequired(SIDECAR_DIR).reqHash).toBe(plain());
   });
 });

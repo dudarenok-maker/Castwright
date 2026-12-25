@@ -262,6 +262,9 @@ export interface AppInfo {
   lastSeenAppVersion: string | null;
   showWhatsNew: boolean;
   releaseNotes: string;
+  /* ops-2 — true when the server runs in a container, where the in-app updater
+     is off. Optional: absent on an older server. */
+  container?: boolean;
   /* fs-43 — host hardware for the "Will it run on my machine?" panel
      (server-sourced; optional, absent on an older server). */
   hardware?: {

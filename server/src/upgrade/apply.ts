@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { REQ_HASH_FILE } from '../diagnostics/venv.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { assertPlansUnderstood, assertTorchPinsPresent, loadCandidatePlanner, readTorchPinSpecs, type CandidatePlanner } from './candidate-planner.js';
 import {
@@ -342,7 +343,7 @@ export function createApplySteps(
     deps.run ??
     refuseUnderVitest(run, 'createApplySteps: real spawn refused under vitest (#3712); inject deps.run');
   const npm = isWin() ? 'npm.cmd' : 'npm';
-  const reqHashFile = join(opts.venvDir, '.req-hash');
+  const reqHashFile = join(opts.venvDir, REQ_HASH_FILE);
   const venvPython = isWin()
     ? join(opts.venvDir, 'Scripts', 'python.exe')
     : join(opts.venvDir, 'bin', 'python');

@@ -35,6 +35,7 @@ import { CoquiInstall } from '../components/coqui-install';
 import { KokoroInstall } from '../components/kokoro-install';
 import { QwenInstall } from '../components/qwen-install';
 import { WhisperInstall } from '../components/whisper-install';
+import { VenvBootstrap } from '../components/venv-bootstrap';
 
 const INVENTORY_POLL_MS = 30_000;
 
@@ -107,7 +108,13 @@ function renderInstaller(id: string, modelsStatus: ModelsStatus | null, onInstal
     const status = modelsStatus.engines[engineKey];
     if (id === 'kokoro') return <KokoroInstall status={status} onInstalled={onInstalled} />;
     if (id === 'coqui') return <CoquiInstall status={status} onInstalled={onInstalled} />;
-    return <QwenInstall status={status} onInstalled={onInstalled} />;
+    return (
+      <QwenInstall
+        status={status}
+        cpuRuntime={modelsStatus.runtime.profile === 'cpu'}
+        onInstalled={onInstalled}
+      />
+    );
   }
   if (id === 'whisper') return <WhisperInstall onInstalled={onInstalled} />; // ASR — self-fetch
   return null;
@@ -216,6 +223,11 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
     }
   }, []);
 
+  const refetchAfterRuntimeJob = useCallback(() => {
+    void refetch();
+    void refetchModelsStatus();
+  }, [refetch, refetchModelsStatus]);
+
   useEffect(() => {
     void refetch();
     void refetchModelsStatus();
@@ -257,6 +269,18 @@ function ModelInventory({ keepAliveMap }: { keepAliveMap: Record<string, number>
         <p className="mt-2 text-xs text-amber-700">
           Couldn't refresh just now — showing last known.
         </p>
+      )}
+
+      {/* Rebuild is always offered here, so a damaged runtime has a way out. */}
+      {modelsStatus && (
+        <div className="mt-4">
+          <VenvBootstrap
+            status={modelsStatus.runtime}
+            engines={modelsStatus.engines}
+            allowRebuild
+            onBootstrapped={refetchAfterRuntimeJob}
+          />
+        </div>
       )}
 
       {/* TTS rows grouped under Standard / Optional add-ons subheadings. ASR

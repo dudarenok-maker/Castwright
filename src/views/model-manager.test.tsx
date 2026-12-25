@@ -38,7 +38,7 @@ void _installStateExhaustive;
    models-status the card body reads (#1647). */
 const { MODELS_STATUS } = vi.hoisted(() => ({
   MODELS_STATUS: {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
     engines: {
       kokoro: { state: 'ready', packageBroken: false, packageFault: 'ok' },
       qwen: { state: 'ready', packageBroken: false, packageFault: 'ok' },
@@ -1457,6 +1457,23 @@ describe('ModelManagerView — keep-alive selector is stable before the account 
       expect(unstable).toEqual([]);
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe('ModelManagerView voice engine runtime (#433)', () => {
+  it('always offers Rebuild, naming the installed optional engines', async () => {
+    /* Only CPU and Apple rebuilds lose Qwen. */
+    const runtime: { wantedProfile: string } = MODELS_STATUS.runtime;
+    runtime.wantedProfile = 'cpu';
+    try {
+      renderManager();
+      fireEvent.click(await screen.findByRole('button', { name: /^rebuild/i }));
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('Qwen must be installed again');
+      expect(dialog).not.toHaveTextContent('Coqui');
+    } finally {
+      runtime.wantedProfile = 'nvidia';
     }
   });
 });

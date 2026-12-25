@@ -15,6 +15,7 @@
 // Side-effect-guarded (see the bottom) so importing it is inert.
 
 import { execSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 /**
@@ -33,6 +34,11 @@ export function parseVendorFromProbe(platform, probeText) {
   return 'cpu';
 }
 
+/** True inside the Docker image. Read at call time, not at import. */
+function inContainer() {
+  return process.env.CASTWRIGHT_CONTAINER === '1';
+}
+
 /**
  * Detect GPU vendor by running a platform probe via the injected `probe`
  * function. This indirection keeps the function testable without real
@@ -42,11 +48,25 @@ export function parseVendorFromProbe(platform, probeText) {
  * this injected parameter for a real `exec(...)` spawn. Any probe failure
  * degrades to 'cpu' (never throws). darwin short-circuits to 'apple' without
  * probing.
- * @param {{platform: string, probe: (cmd: string) => string}} args
+ *
+ * In a container the card is what Docker passed in, not what `lspci` lists (it
+ * shows the host's cards whether or not the container may use them, and none
+ * under WSL): `nvidia-smi -L` succeeds → nvidia; else `/dev/kfd` exists → amd;
+ * else cpu.
+ * @param {{platform: string, probe: (cmd: string) => string,
+ *          exists?: (path: string) => boolean}} args
  * @returns {'nvidia'|'amd'|'apple'|'cpu'}
  */
-export function detectVendor({ platform, probe }) {
+export function detectVendor({ platform, probe, exists = existsSync }) {
   if (platform === 'darwin') return 'apple';
+  if (inContainer()) {
+    try {
+      probe('nvidia-smi -L');
+      return 'nvidia';
+    } catch {
+      return exists('/dev/kfd') ? 'amd' : 'cpu';
+    }
+  }
   const cmd =
     platform === 'win32'
       ? 'powershell -NoProfile -Command "(Get-CimInstance Win32_VideoController).Name"'
@@ -151,8 +171,10 @@ export function ortProviders(profile, platform) {
  * extra can leave the CPU build owning the namespace. AMD pre-installs the ROCm torch
  * wheels (a {wheels:[…]} list) BEFORE the engine packages — install-torch.mjs
  * runs them; their alpha local-version tags can't be pinned in amd-rocm.txt.
- * The CPU recipe (cpu-index torch) is a Phase-2 improvement.
- * @returns {{torchPreinstall: null | {wheels:string[]} | {source:string,url:string}, ortPackage: string}}
+ * On linux the cpu recipe pre-installs from the cpu index, and amd in a
+ * container from the ROCm index; both are `{source:'index'}` shapes.
+ * @returns {{torchPreinstall: null | {wheels:string[]} | {source:string,url:string,specs?:string[]},
+ *            ortPackage: string}}
  */
 export function installRecipe(profile, platform) {
   if (profile === 'nvidia')
@@ -169,10 +191,23 @@ export function installRecipe(profile, platform) {
       ortPackage: 'onnxruntime-gpu',
     };
   if (profile === 'amd') {
+    // In the Linux container: PyTorch's own ROCm index. An index, not wheel URLs,
+    // because triton-rocm 3.6.0 is only there and not on PyPI. The specs travel
+    // with the recipe: amd-rocm.txt pins no torch.
+    if (platform === 'linux' && inContainer()) {
+      return {
+        torchPreinstall: {
+          source: 'index',
+          url: 'https://download.pytorch.org/whl/rocm7.2',
+          specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'],
+        },
+        ortPackage: 'onnxruntime',
+      };
+    }
     // S0.2 desk-verified ROCm-Windows preview wheels (alpha; ROCm 6.4.4). The amd
     // overlay uses coqui-tts WITHOUT [codec] (no torchcodec). Import-ability +
-    // synthesis on real AMD silicon are OWED (Wave H2). Linux ROCm wheels are
-    // resolved in Wave H if/when an AMD-Linux box validates them.
+    // synthesis on real AMD silicon are OWED (Wave H2). Native Linux has no
+    // wheels here (empty list, planned as `skip`).
     const ROCM = 'https://repo.radeon.com/rocm/windows/rocm-rel-6.4.4/';
     return {
       torchPreinstall: {
@@ -190,12 +225,15 @@ export function installRecipe(profile, platform) {
       ortPackage: 'onnxruntime',
     };
   }
-  // cpu / apple — torch comes from the overlay / PyPI (unchanged). A cu128-style
-  // cpu-index pre-install is DEFERRED: it would help a Linux cpu box (PyPI's
-  // default torch on Linux is the CUDA wheel, wrong for a cpu profile), but the
-  // apple profile shares this branch and the whl/cpu index lacks mac/MPS wheels,
-  // so enabling it needs Linux + macOS validation first. planTorchPreinstall
-  // already understands the `{source:'index'}` shape, so it's a one-line flip then.
+  // PyPI's default torch on Linux is the CUDA build, wrong for a cpu profile.
+  if (profile === 'cpu' && platform === 'linux') {
+    return {
+      torchPreinstall: { source: 'index', url: 'https://download.pytorch.org/whl/cpu' },
+      ortPackage: 'onnxruntime',
+    };
+  }
+  // cpu on win32 / darwin, and apple — torch comes from the overlay / PyPI (the
+  // whl/cpu index lacks mac/MPS wheels).
   return {
     torchPreinstall: null,
     ortPackage: 'onnxruntime',
