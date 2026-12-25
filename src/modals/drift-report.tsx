@@ -1014,17 +1014,14 @@ function DriftListenWidget({
              book's default (#1839) — mirrors cast.tsx's effectiveEngineFor /
              profile-drawer.tsx's currentEngine: the character's own ttsEngine
              override wins, else the session default. */
-          const effectiveEngine = character?.ttsEngine ?? engineForModelKey(ttsModelKey);
+          const row = character && withLinkedSlots(character, voice, bookId);
+          const effectiveEngine = row?.ttsEngine ?? engineForModelKey(ttsModelKey);
           const sample = await api.getVoiceSample({
             voiceId: voice.id,
             /* A preset engine speaks the row's own pick, not the merged card's (#6259). */
             voice:
-              character && effectiveEngine !== 'qwen'
-                ? presetSampleSubject(
-                    voice,
-                    withLinkedSlots(character, voice, bookId),
-                    effectiveEngine,
-                  )
+              row && effectiveEngine !== 'qwen'
+                ? presetSampleSubject(voice, row, effectiveEngine)
                 : voice,
             modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
             characterHint: character

@@ -51,7 +51,11 @@ import { rebaselineActions, includedProposals, type Proposal } from '../store/re
 import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
-import { presetSampleSubject, resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import {
+  presetSampleSubject,
+  resolveDisplayTtsVoice,
+  withLinkedSlots,
+} from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
@@ -572,7 +576,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
        default (#1839) — mirrors cast.tsx's effectiveEngineFor / profile-
        drawer.tsx's currentEngine, and this file's own designOne, which
        already resolves the Qwen design tier through the same mapper. */
-    const effectiveEngine = character.ttsEngine ?? engineForModelKey(ttsModelKey);
+    const row = withLinkedSlots(character, matched, bookId);
+    const effectiveEngine = row.ttsEngine ?? engineForModelKey(ttsModelKey);
     try {
       await playSampleWithAutoLoad({
         args: {
@@ -581,7 +586,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           voice:
             effectiveEngine === 'qwen'
               ? subject
-              : presetSampleSubject(subject, character, effectiveEngine),
+              : presetSampleSubject(subject, row, effectiveEngine),
           modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
           characterHint: buildCharacterHint(character),
         },
@@ -697,6 +702,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
               <ProposeStep
                 proposals={proposalList}
                 ttsModelKey={ttsModelKey}
+                bookId={bookId}
                 charById={charById}
                 voices={voices}
                 playbackUrl={playback.currentUrl}
@@ -901,6 +907,7 @@ function ProposeStep({
   charById,
   voices,
   ttsModelKey,
+  bookId,
   playbackUrl,
   playbackPlaying,
   onPlayCurrent,
@@ -915,6 +922,7 @@ function ProposeStep({
   charById: Map<string, Character>;
   voices: Voice[];
   ttsModelKey: TtsModelKey;
+  bookId: string;
   playbackUrl: string | null;
   playbackPlaying: boolean;
   onPlayCurrent: (c: Character) => void;
@@ -937,10 +945,11 @@ function ProposeStep({
         if (!character) return null;
         const matched = findVoiceForCharacter(character, voices);
         /* #6259 — a row on a preset engine speaks its own voice, not its card's. */
-        const engine = character.ttsEngine ?? engineForModelKey(ttsModelKey);
+        const row = withLinkedSlots(character, matched, bookId);
+        const projectEngine = engineForModelKey(ttsModelKey);
         const currentVoiceName =
-          engine !== 'qwen'
-            ? resolveTtsVoiceForCharacter(character, engine).name
+          (row.ttsEngine ?? projectEngine) !== 'qwen'
+            ? resolveDisplayTtsVoice(row, matched, projectEngine).name
             : (matched?.ttsVoice?.name ?? 'Current voice');
         const proposedPlaying = playbackPlaying && !!p.previewUrl && playbackUrl === p.previewUrl;
         return (

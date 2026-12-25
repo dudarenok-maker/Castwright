@@ -550,6 +550,27 @@ describe('DriftReportModal — Listen A/B compare player (bug 8)', () => {
     expect(sent.voice.overrideTtsVoices).toBeNull();
   });
 
+  it('auditions a linked row in the engine it takes from its source book (#6259)', async () => {
+    const linked = {
+      ...elizaVoice,
+      linkedRows: [
+        {
+          bookId: 'b-keeper',
+          characterId: 'eliza',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+        },
+      ],
+    } as Voice;
+    renderModalWithVoices([makeEvent({})], [linked]);
+    fireEvent.click(screen.getByTestId('drift-listen-drift:book-A:1:eliza:voice'));
+    fireEvent.click(screen.getByTestId('drift-play-voice-drift:book-A:1:eliza:voice'));
+    await waitFor(() => expect(getVoiceSampleSpy).toHaveBeenCalledTimes(1));
+    expect(getVoiceSampleSpy.mock.calls[0][0]).toMatchObject({
+      modelKey: expect.stringMatching(/^qwen/),
+    });
+  });
+
   it('starting B while A is playing hands the mutex to B (only one side shows Pause)', async () => {
     renderModalWithVoices([makeEvent({})]);
     fireEvent.click(screen.getByTestId('drift-listen-drift:book-A:1:eliza:voice'));

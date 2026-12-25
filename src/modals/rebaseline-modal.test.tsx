@@ -1615,4 +1615,38 @@ describe('RebaselineModal — current voice of a preset row (#6259)', () => {
     const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
     expect(voice.overrideTtsVoices).toEqual({ kokoro: { name: 'bf_emma' } });
   });
+
+  it('reads and plays the Qwen voice a linked row takes from its source book', async () => {
+    const linked = {
+      ...VOICES[0],
+      ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed' },
+      linkedRows: [
+        {
+          bookId: 'book-1',
+          characterId: 'maerin',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+        },
+      ],
+    } as (typeof VOICES)[number];
+    const store = makeStore(CHARACTERS, [linked, VOICES[1]]);
+    store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    const row = await screen.findByTestId('rebaseline-proposal-maerin');
+    expect(row).toHaveTextContent('qwen-source');
+
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    fireEvent.click(screen.getByTestId('rebaseline-play-current-maerin'));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalled());
+    const { modelKey } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
+    expect(modelKey).toMatch(/^qwen/);
+  });
 });
