@@ -32,6 +32,18 @@ async function expectFits(page: Page, el: Locator) {
   expect(await el.evaluate((n) => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(0);
 }
 
+/* A placeholder wider than its field is cut off; scrollWidth does not see it. */
+async function expectPlaceholderFits(input: Locator) {
+  const spare = await input.evaluate((el: HTMLInputElement) => {
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${style.fontSize} ${style.fontFamily}`;
+    const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return room - ctx.measureText(el.placeholder).width;
+  });
+  expect(spare).toBeGreaterThanOrEqual(0);
+}
+
 async function shoot(page: Page, el: Locator, file: string) {
   await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
   await page.screenshot({ path: test.info().outputPath(file), animations: 'disabled' });
@@ -53,9 +65,12 @@ for (const size of WIDTHS) {
       await shoot(page, note, `setup-no-key-${size.name}.png`);
       await expectFits(page, note);
 
-      await page.getByLabel('Gemini API key', { exact: true }).fill('not-a-real-key');
+      const keyField = page.getByLabel('Gemini API key', { exact: true });
+      await expectPlaceholderFits(keyField);
+      await keyField.fill('not-a-real-key');
       await page.getByRole('button', { name: 'Save key' }).click();
       await expect(note.locator('p')).toHaveText([GEMINI_WRITES, FALLBACK]);
+      await expectPlaceholderFits(keyField);
       await shoot(page, note, `setup-key-saved-${size.name}.png`);
       await expectFits(page, note);
     });
