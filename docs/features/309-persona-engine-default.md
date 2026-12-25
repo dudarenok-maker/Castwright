@@ -6,7 +6,7 @@ owner: null
 
 # Voice design without a Gemini key: the persona engine default (#6222, srv-101)
 
-> Status: active (planned; not built)
+> Status: active (built on the branch; not merged, on-box check owed as register row A147)
 > Design: `docs/superpowers/specs/2026-12-25-persona-engine-default-design.md` (binding; this plan says how)
 > Key files: `server/src/analyzer/default-analysis-target.ts` (new), `server/src/analyzer/voice-style.ts`, `server/src/config/registry.ts`, `server/src/config/resolver.ts`, `server/src/routes/cast-design.ts`, `server/src/routes/user-settings.ts`, `src/components/persona-writer-note.tsx` (new), `src/components/persona-writer-line.tsx` (new)
 > URL surface: first-run setup (Analysis), Admin → Model Manager, Advanced settings, the cast page, the profile drawer

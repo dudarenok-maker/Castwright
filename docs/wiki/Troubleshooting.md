@@ -305,7 +305,11 @@ In Advanced Configuration each voice engine has its own device pin, listed by th
 
 ### Can I design voices without a Gemini API key?
 
-Yes — voice design's description-writing step has its own engine, **Persona generation engine** in Advanced settings. Set it to Local and Castwright drafts each character's voice from a model running entirely on your machine, so a fully offline setup, or one with no cloud key, can still design a full cast from scratch. Gemini is its default for the richest descriptions; Local is the road for a no-key or offline setup. If you've connected an OpenAI-compatible server for analysis, one of its models is a third option: it uses the same limits as analysis, a model whose server isn't set up is refused when you save it and again when the design runs, and Castwright never quietly switches to Gemini in its place.
+Yes. Before a voice is designed, a model writes a short description of how the character sounds, and **Persona generation engine** in Advanced settings picks that model. On **Automatic**, the default, Gemini writes it when a Gemini key is saved; otherwise your default analysis model does, on Ollama or on an OpenAI-compatible server. An old `PERSONA_GEN_ENGINE=gemini` line in `server/.env` with no key counts as Automatic.
+
+If you see "No model is set up to write voice descriptions", add a Gemini key or choose a default analysis model in Model Manager. If you see "Voice descriptions are set to Gemini, but there is no Gemini key", add one, or change **Persona generation engine**. When the writer is Ollama and Ollama isn't running, the design stops and says Ollama can't be reached; start Ollama and design again. Castwright never switches to another model when the selected one fails.
+
+With a key saved, set **Persona generation engine** to Local if you want to design voices offline.
 
 ### Why is my character gasping, sighing, or laughing when the book doesn't say so?
 

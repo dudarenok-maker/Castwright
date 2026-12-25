@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A147 -->
+<!-- next-id: A148 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -720,6 +720,21 @@ The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/
 **Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
 
 **Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
+
+### A147 · A keyless install designs a full cast with a local model ([#6222](https://github.com/dudarenok-maker/Castwright/issues/6222)) · **a GPU box with the Qwen sidecar and a local Ollama; no Gemini key**
+
+The automated tests and the mock end-to-end spec prove which model is selected and what the screens say. They do not show a real local model writing the descriptions and VoiceDesign then loading on the same card.
+
+**Owed:**
+
+- **A keyless install designs a full cast.** With no Gemini key, Ollama running with the default analysis model and no Persona generation engine chosen, Design full cast gives every character a voice. Setup and the scope picker name the Ollama model.
+- **The old installer line does the same.** With `PERSONA_GEN_ENGINE=gemini` in `server/.env` and no key, Design full cast gives every character a voice written by the same Ollama model.
+
+**Proven so far:** Not yet run.
+
+**Setup:** A GPU box with the Qwen sidecar (VoiceDesign) and a local Ollama daemon, no Gemini key in settings or environment, a scratch workspace with a book whose characters have no persona yet, on a build of the #6222 branch or later.
+
+**Criteria:** The bullets above; plan [309, section "Verification"](../features/309-persona-engine-default.md). Clears when the outcome of each bullet is recorded, pass or fail; issue [#6222](https://github.com/dudarenok-maker/Castwright/issues/6222).
 
 ## Group B — local Ollama analyzer only
 

@@ -34,6 +34,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### Voice design without a Gemini key (new)
+
+- **A keyless install designs voices with no setting change (#6222).** `analyzer.personaGeneration.engine` gains `auto` ("Automatic"), now the default: Gemini when a Gemini key resolves, otherwise the default analysis model (Ollama or an OpenAI-compatible endpoint). Installs with a key, and any engine chosen in Advanced settings, behave as before. `PERSONA_GEN_ENGINE=gemini` from the environment with no key counts as `auto`, and **Clean up** offers to remove that line. There is no fallback to another model: when Ollama is the writer and is not running, the design job stops and says Ollama cannot be reached. Setup, Model Manager and each design start point name the writer, which the server reports as `personaWriter`.
+
 ### Docker image and compose file (new)
 
 - **`docker compose up -d` runs Castwright on Linux (#433).** Each release tag publishes `ghcr.io/dudarenok-maker/castwright` (`linux/amd64`, about 440 MB unpacked, CI fails above 600 MB) and then attaches the compose files to the release. `docker-compose.cpu.yml` drops the GPU; `docker-compose.amd.yml` passes in an AMD card (experimental, not tried on one); `docker-compose.lan.yml` adds HTTPS and device pairing on the host's network. Ollama is the `ollama` compose profile; `OLLAMA_URL` points at any other one. Local mode is published to `127.0.0.1` only and needs Docker Engine 28+. Tested on Docker Desktop; a native Linux GPU host is not confirmed. See `INSTALL.md`, "Docker (Linux)". Thanks to @famewolf for #4588: `npm run start:prod` exits and stops the container, so the image runs the server directly.

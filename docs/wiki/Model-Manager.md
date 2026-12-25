@@ -107,11 +107,18 @@ opt in.
 | Voice engine URL | Base URL of the TTS sidecar. Leave blank to use the voice engine bundled with the app | (blank; the field shows the automatic address) | string, private/loopback host only |
 | Analyzer engine | Routes analysis through Gemini direct vs. local Ollama for THIS account | `local` | local / gemini |
 | Ollama URL | Base URL of the local Ollama daemon | `http://localhost:11434` | string |
-| Gemini API key | API key for Gemini analyzer/persona calls | (unset) | string |
+| Gemini API key | API key for Gemini analyzer calls and voice descriptions; optional for voice design | (unset) | string |
 
 The Gemini API key field carries a **"Get a Gemini API key"** link to a
 one-minute [step-by-step walkthrough](Getting-a-Gemini-API-Key), so you don't
 have to hunt for where Google issues one.
+
+A note under the field says who writes the short description behind each
+designed voice. With a key saved, Gemini writes it by default, and the
+character's name, profile and up to six of their lines are sent to Google, even
+if your books are analysed by a local model. Without a key, your default
+analysis model writes it. To pick a different writer, set **Persona generation
+engine** in [Advanced Settings](Advanced-Settings).
 
 > **Your analyzer engine choice is here in the Model Manager.** It's saved
 > to your account and defaults to `local` (Ollama daemon) — or `gemini` to

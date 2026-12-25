@@ -48,7 +48,11 @@ describe('privacy & offline Help topics (local-first mirror, #1793)', () => {
     expect(privacy).toMatch(/OpenRouter/);
     expect(privacy).toMatch(/fallback target .* when it takes over/);
     expect(privacy).toMatch(/attribution escalation set to cloud/);
-    expect(privacy).toMatch(/persona generation, whose engine defaults to Gemini/);
+    expect(privacy).toMatch(/persona generation, the short description behind each designed voice/);
+    expect(privacy).toContain('name, profile and up to six of their lines');
+    expect(privacy).toContain('even if your books are analysed by a local model');
+    expect(privacy).toContain('With no key, your default analysis model writes it');
+    expect(privacy).not.toMatch(/whose engine defaults to Gemini/);
     expect(privacy).toMatch(/Gemini voice/);
     expect(privacy).toMatch(/Advanced Settings → Analyzer fallback/);
     expect(privacy).not.toMatch(/The one thing that can leave your machine is/);
@@ -58,11 +62,18 @@ describe('privacy & offline Help topics (local-first mirror, #1793)', () => {
     expect(offline).toMatch(/persona generation on Gemini/);
     expect(offline).toMatch(/Gemini voices/);
     expect(offline).toContain(
-      'Voice design has its own Persona generation engine in Advanced settings, which defaults to Gemini; set it to Local and a no-key, fully-offline setup can still design a full cast from scratch.',
+      'Voice design needs no Gemini key: on Automatic, the Persona generation engine uses your default analysis model when no key is saved. With a key saved it uses Gemini, so set it to Local to design voices offline.',
     );
     expect(offline).not.toMatch(/Voice design follows the same analyzer engine/);
     expect(offline).not.toMatch(/nothing is sent anywhere while Castwright synthesises/);
     expect(offline).not.toMatch(/is the one part that wants a connection/);
+  });
+
+  it('the keyless voice design topic says no key is needed and who writes the descriptions (#6222)', () => {
+    const body = byId('design-without-cloud-key')!.body;
+    expect(body).toContain('On Automatic, the default, Gemini writes it when a Gemini key is saved');
+    expect(body).toContain('otherwise your default analysis model does');
+    expect(body).not.toMatch(/Gemini is its default/);
   });
 
   it('the Local-ran-on-Gemini topic points at Advanced Settings → Analyzer fallback, not the removed switch (#3084 P30)', () => {
