@@ -370,7 +370,7 @@ async function aggregateVoices(
            generation path applies, so the cast view and what actually renders
            agree. */
         const onDisk = cast.characters;
-        cast.characters = await hydrateCastReusedVoices(onDisk, reuseLoader);
+        cast.characters = await hydrateCastReusedVoices(cast.characters, reuseLoader);
 
         /* For the Qwen engine, collect which designed voiceIds actually
            rendered audio in this book (scanning the per-chapter segments).

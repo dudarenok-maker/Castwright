@@ -1364,7 +1364,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      already-designed characters. */
   /* #6243 — a slot that names a voice the row has no file for is left out, for this run only, so
      that the row is asked about below like any row without a voice. */
-  cast.characters = await hydrateCastReusedVoices(await withoutDeadSlots(cast.characters));
+  cast.characters = await withoutDeadSlots(cast.characters);
+  cast.characters = await hydrateCastReusedVoices(cast.characters);
   await markLinkedCloneSlots(cast.characters); // #5766
 
   /* fs-2 — never-cross-language enforcement (server-authoritative layer). For a

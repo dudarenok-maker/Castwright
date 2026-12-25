@@ -200,7 +200,11 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
       <VoiceLibraryPanel
         library={[makeVoice('v_shared', 'Shared voice')]}
         characters={[
-          makeCharacter('different-char', 'v_shared') /* explicit voiceId match */,
+          /* explicit voiceId match, with the link of a reuse: without one the row only borrowed the id (#6243) */
+          {
+            ...makeCharacter('different-char', 'v_shared'),
+            matchedFrom: { bookId: 'book-0', characterId: 'x', bookTitle: 'Book 0', confidence: 1 },
+          },
           makeCharacter('v_shared', '') /* id collides with the voice id */,
         ]}
         draggingVoiceId={null}
