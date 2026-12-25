@@ -129,9 +129,10 @@ tool names, so the mechanism ports:
   Premium tier.
 - **Cline** — dispatches subagents via `spawn_agent`, and they start cold
   (recorded in `docs/testing/agent-skill-resolution-probe.md`). **That is not
-  sufficient on its own.** Cline cannot select its subagent's model — the
-  probe records `CLINE_TIER_SELECTABLE: no`, observed running
-  `deepseek-v4-flash` — so a Cline-run pass is independent but **flash-tier**,
+  sufficient on its own.** `spawn_agent` cannot select its subagent's model —
+  the 2026-08-13 probe observed it running `deepseek-v4-flash`, and only a
+  named `.cline/agents` definition can pick one (this repo ships none) — so a
+  Cline-run pass is independent but **flash-tier**,
   and this section's Premium requirement is unmet. Two conditions, both
   required, and the tier one is the easier to forget because independence is
   the property people check:
