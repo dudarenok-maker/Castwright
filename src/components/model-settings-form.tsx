@@ -640,18 +640,20 @@ function ModelsCardBody() {
     null,
   );
 
-  const readHealth = useCallback(async () => {
-    const h = await api.getOllamaHealth();
-    setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope);
+  const readHealth = useCallback(() => {
+    void api
+      .getOllamaHealth()
+      .then((h) => setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
-    void readHealth();
+    readHealth();
   }, [dispatch, readHealth]);
 
   const handleInstalled = () => {
-    void readHealth();
+    readHealth();
     void dispatch(fetchAnalyzerModels());
   };
 

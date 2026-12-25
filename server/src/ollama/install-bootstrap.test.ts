@@ -156,6 +156,40 @@ describe('InstallBootstrap.detect on Linux asks the server only (#6138)', () => 
   });
 });
 
+describe('InstallBootstrap.detect on Windows and macOS with the server stopped (#6138)', () => {
+  const boot = (platform: NodeJS.Platform, stdout: string) =>
+    new InstallBootstrap({
+      spawnFn: vi.fn(() => makeFakeChild({ stdout })) as unknown as SpawnFn,
+      probeOllama: noServer,
+      getPlatform: () => platform,
+    });
+
+  it.each(['darwin', 'win32'] as const)(
+    'reports the client version, not the warning, on %s',
+    async (platform) => {
+      expect(await boot(platform, STOPPED_SERVER_OUTPUT).detect()).toEqual({
+        installed: true,
+        version: '0.40.26',
+        canInstall: true,
+      });
+    },
+  );
+
+  it('reads the client version from CRLF output', async () => {
+    const stdout = STOPPED_SERVER_OUTPUT.replace(/\n/g, '\r\n');
+    expect((await boot('win32', stdout).detect()).version).toBe('0.40.26');
+  });
+
+  it('stays installed with no version when only a warning is printed', async () => {
+    const stdout = 'Warning: could not connect to a running Ollama instance\n';
+    expect(await boot('darwin', stdout).detect()).toEqual({
+      installed: true,
+      version: null,
+      canInstall: true,
+    });
+  });
+});
+
 describe('InstallBootstrap.detect with no local binary (#433)', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

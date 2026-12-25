@@ -626,6 +626,29 @@ describe('ModelSettingsForm and the container', () => {
     vi.mocked(api.getOllamaHealth).mockImplementation(async () => health('reachable'));
   });
 
+  it('a failed Ollama health read leaves no unhandled rejection (#6138)', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () => {
+      throw new Error('health down');
+    });
+    try {
+      renderForm();
+      fireEvent.click(await screen.findByRole('button', { name: 'mock found' }));
+      /* Node reports an unhandled rejection after the microtask queue drains. */
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      vi.mocked(api.getOllamaHealth).mockImplementation(async () => ({
+        status: 'reachable' as const,
+        url: '(mock)',
+        models: [],
+        pullable: [],
+      }));
+    }
+  });
+
   const LAST_SENTENCE =
     'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
 

@@ -99,8 +99,8 @@ export interface InstallBootstrapOptions {
      process.arch. */
   getPlatform?: () => NodeJS.Platform;
   getArch?: () => string;
-  /* Stubbable Ollama detection. Returns the version string if found,
-     or null if `ollama -v` is not on PATH. */
+  /* Stubbable Ollama detection. Returns the version string if found ('' when
+     found but no version can be read), or null if `ollama -v` is not on PATH. */
   detectOllama?: () => Promise<string | null>;
   /* Asks the configured Ollama server for its version. detect() uses it when
      the local check finds nothing (#433: Ollama in its own container or on
@@ -123,7 +123,16 @@ export function defaultResolveAssetUrl(platform: NodeJS.Platform): string {
   throw new Error(`Ollama installer is not available for platform '${platform}'.`);
 }
 
-/** Default detector: spawn `ollama -v` and read its first line. */
+/** The version in `ollama -v` output, or '' when none can be read. While no
+    server answers, the client prints only warnings, one of which names its own
+    version; a warning line is never the version (#6138). */
+function versionFromCliOutput(output: string): string {
+  const lines = output.split('\n').map((line) => line.trim());
+  const first = lines.find((line) => line !== '' && !line.startsWith('Warning:'));
+  return first ?? /client version is (\S+)/.exec(output)?.[1] ?? '';
+}
+
+/** Default detector: spawn `ollama -v` and read the version it prints. */
 async function defaultDetectOllama(spawnFn: SpawnFn): Promise<string | null> {
   return new Promise((resolve) => {
     let proc: ChildProcess;
@@ -143,7 +152,7 @@ async function defaultDetectOllama(spawnFn: SpawnFn): Promise<string | null> {
     proc.on('error', () => resolve(null));
     proc.on('close', (code) => {
       if (code === 0 && stdout.trim().length > 0) {
-        resolve(stdout.trim().split('\n')[0]);
+        resolve(versionFromCliOutput(stdout));
       } else {
         resolve(null);
       }
@@ -236,7 +245,7 @@ export class InstallBootstrap {
   async detect(): Promise<{ installed: boolean; version: string | null; canInstall: boolean }> {
     const local = this.getPlatform() === 'linux' ? null : await this.detectOllamaFn();
     const version = local ?? (await this.probeOllamaFn());
-    return { installed: version !== null, version, canInstall: this.canInstall() };
+    return { installed: version !== null, version: version || null, canInstall: this.canInstall() };
   }
 
   /** Get the current job snapshot (or null if no install kicked yet). */

@@ -239,6 +239,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             Re-check
           </button>
         </div>
+        {error && <p className="mt-2 text-xs text-rose-700">{error}</p>}
       </div>
     );
   }

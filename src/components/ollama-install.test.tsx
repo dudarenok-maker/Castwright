@@ -382,6 +382,21 @@ describe('OllamaInstall — manual install (canInstall: false, #6138)', () => {
     expect(screen.queryByText(SENTENCE)).not.toBeInTheDocument();
   });
 
+  it('a failed Re-check on the installed card shows the error', async () => {
+    detectSequence(answer(present), failed);
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check' }));
+    expect(await screen.findByText(HTTP_502)).toBeInTheDocument();
+    expect(screen.getByTestId('ollama-install-ready')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Re-check' })).toBeEnabled();
+  });
+
+  it('the installed card says "version unknown" when there is no version', async () => {
+    detectAnswers({ installed: true, version: null, canInstall: true });
+    render(<OllamaInstall />);
+    expect(await screen.findByText('version unknown')).toBeInTheDocument();
+  });
+
   it('Re-check on the installed card calls onInstalled when Ollama is found', async () => {
     const onInstalled = vi.fn();
     detectAnswers(present);
