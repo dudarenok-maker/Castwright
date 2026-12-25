@@ -1266,6 +1266,27 @@ describe('AdvancedView — persona engine row (analyzer-engine picker)', () => {
       expect([...select.options].map((o) => o.value)).toEqual(['auto', 'local', 'gemini', 'openai:lab::qwen3-30b']),
     );
   });
+
+  it('shows the server\'s "Automatic: ..." label on the auto option (#6222)', async () => {
+    const personaDescriptor = allKnobDescriptors().find((d) => d.key === 'analyzer.personaGeneration.engine');
+    mockGetConfig.mockResolvedValue({
+      ...FIXTURE_CONFIG,
+      groups: [{ id: 'analyzer-models', label: 'Analyzer models', help: 'Models.', risk: 'low', collapsedByDefault: false }],
+      descriptors: [{ ...personaDescriptor!, group: 'analyzer-models' }],
+      values: {
+        'analyzer.personaGeneration.engine': {
+          key: 'analyzer.personaGeneration.engine',
+          effective: 'auto',
+          source: 'default',
+          locked: false,
+          overridden: false,
+          analyzerEngine: { localModel: 'qwen3.5:4b', optionLabels: { auto: 'Automatic: Ollama, qwen3.5:4b' } },
+        },
+      },
+    });
+    renderView();
+    expect(await screen.findByRole('option', { name: 'Automatic: Ollama, qwen3.5:4b' })).toHaveValue('auto');
+  });
 });
 
 /* ── #2131 — Whisper model load failure on the qa.asr.model row ───────────── */

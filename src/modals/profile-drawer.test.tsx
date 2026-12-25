@@ -3373,7 +3373,7 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
   /* The guard reads chapters/account/config, which the shared makeStore omits. */
   function renderGuarded(
     character: Character,
-    seed: { streaming?: boolean; personaEngine?: string } = {},
+    seed: { streaming?: boolean; personaWriter?: string } = {},
   ) {
     const store = configureStore({
       reducer: {
@@ -3464,7 +3464,7 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
   });
 
   it('a Gemini persona engine generates directly with no dialog', async () => {
-    renderGuarded({ ...baseChar, voiceStyle: 'old persona' }, { personaEngine: 'gemini' });
+    renderGuarded({ ...baseChar, voiceStyle: 'old persona' }, { personaWriter: 'gemini' });
     selectQwen();
     fireEvent.click(screen.getByTestId('qwen-regenerate-persona'));
 
