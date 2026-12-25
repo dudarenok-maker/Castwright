@@ -104,6 +104,7 @@ import {
   type CastCharacter,
 } from '../tts/synthesise-chapter.js';
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
+import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { computeRunQwenNeeds, type RunQwenNeedsInput } from '../tts/qwen-run-needs.js';
@@ -1361,7 +1362,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      every downstream consumer (engine detection, synthesiseChapter routing,
      drift snapshots) sees the real designed voice. No-op for non-reused or
      already-designed characters. */
-  cast.characters = await hydrateCastReusedVoices(cast.characters);
+  /* #6243 — a slot that names a voice the row has no file for is left out, for this run only, so
+     that the row is asked about below like any row without a voice. */
+  cast.characters = await hydrateCastReusedVoices(await withoutDeadSlots(cast.characters));
   await markLinkedCloneSlots(cast.characters); // #5766
 
   /* fs-2 — never-cross-language enforcement (server-authoritative layer). For a
