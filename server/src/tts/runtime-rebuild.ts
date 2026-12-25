@@ -66,11 +66,19 @@ export function updateAcceleratorEnv(repoRoot: string): string | null {
   return typeof stamped === 'string' ? stamped : setting;
 }
 
+/** The exec limit for the probe command. */
+const PROBE_EXEC_LIMIT_MS = 10_000;
+/** How long callers wait for a probe. Its own limit: a child stuck in a driver
+    cannot be killed, so the exec limit alone never calls back. */
+const PROBE_WAIT_MS = PROBE_EXEC_LIMIT_MS + 1_000;
+
 const defaultProbe = refuseUnderVitest(
   (cmd: string): Promise<string> =>
     new Promise((resolve, reject) => {
-      exec(cmd, { encoding: 'utf8', windowsHide: true, timeout: 10_000 }, (err, stdout) =>
-        err ? reject(err) : resolve(stdout),
+      exec(
+        cmd,
+        { encoding: 'utf8', windowsHide: true, timeout: PROBE_EXEC_LIMIT_MS },
+        (err, stdout) => (err ? reject(err) : resolve(stdout)),
       );
     }),
   'runtime-rebuild: real card probe refused under vitest (#3712); inject probe',
@@ -110,20 +118,29 @@ async function probeVendor(deps: RuntimeRebuildDeps): Promise<AcceleratorProfile
   return detectVendor({ ...args, probe: answer }) as AcceleratorProfile;
 }
 
-/** The card, or null while it is unknown. One probe at a time, shared. */
+/** The card, or null while it is unknown. One probe at a time, shared. One that
+    outlives PROBE_WAIT_MS answers null to everyone from then on, without being
+    started again; an answer it gives later is kept like any other. */
 function detectVendorOnce(deps: RuntimeRebuildDeps): Promise<AcceleratorProfile | null> {
   if (detectedVendor !== null) return Promise.resolve(detectedVendor);
   if (pendingVendor) return pendingVendor;
   if (timedOutAt !== null && Date.now() - timedOutAt < PROBE_RETRY_MS) return Promise.resolve(null);
-  pendingVendor = probeVendor(deps)
-    .then((vendor) => {
-      if (vendor === null) timedOutAt = Date.now();
-      else detectedVendor = vendor;
-      return vendor;
-    })
-    .finally(() => {
-      pendingVendor = null;
-    });
+  pendingVendor = new Promise((resolve, reject) => {
+    const limit = setTimeout(() => resolve(null), PROBE_WAIT_MS);
+    limit.unref();
+    void probeVendor(deps)
+      .then((vendor) => {
+        if (vendor === null) timedOutAt = Date.now();
+        else detectedVendor = vendor;
+        return vendor;
+      })
+      .finally(() => {
+        clearTimeout(limit);
+        /* Not before the probe itself has ended: never two at once. */
+        pendingVendor = null;
+      })
+      .then(resolve, reject);
+  });
   return pendingVendor;
 }
 

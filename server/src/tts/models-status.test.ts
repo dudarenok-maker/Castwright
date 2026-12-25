@@ -277,3 +277,27 @@ describe('unknown is never broken (fail-open)', () => {
     expect(s.engines.qwen.packageBroken).toBe(false);
   });
 });
+
+describe('buildModelsStatus and a card that could not be checked (#6264)', () => {
+  const none = {
+    packageOnDisk: false,
+    weightsOnDisk: false,
+    loaded: false,
+    importOk: undefined,
+    specPresent: undefined,
+  };
+  const build = (cardGuessed?: boolean) =>
+    buildModelsStatus({
+      ...base,
+      engines: { kokoro: none, qwen: none, coqui: none },
+      cardGuessed,
+    });
+
+  it('says so in the response', () => {
+    expect(build(true).runtime.cardUnknown).toBe(true);
+  });
+
+  it('says nothing once the card is known', () => {
+    expect(build(undefined).runtime).not.toHaveProperty('cardUnknown');
+  });
+});

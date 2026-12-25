@@ -20,6 +20,9 @@ export interface RuntimeStatus {
   /* #433 — see runtime-rebuild.ts. */
   profile: RuntimeRebuildInfo['profile'];
   wantedProfile: RuntimeRebuildInfo['wantedProfile'];
+  /** Set only while the card could not be checked: wantedProfile is then a
+      placeholder. */
+  cardUnknown?: boolean;
   needsRebuild: RuntimeRebuildInfo['needsRebuild'];
   fallback: RuntimeRebuildInfo['fallback'];
   /** The running runtime bootstrap job, or null. */
@@ -151,7 +154,7 @@ export function buildModelsStatus(input: BuildModelsStatusInput): ModelsStatus {
     profile === 'cpu' || (!installedOnDisk && wantedProfile === 'cpu' && !input.cardGuessed);
   const qwenUnavailable = cpuRuntime && !input.engines.qwen.packageOnDisk;
   return {
-    runtime: input.runtime,
+    runtime: input.cardGuessed ? { ...input.runtime, cardUnknown: true } : input.runtime,
     engines,
     info: input.info,
     recommendation: recommendEngines(input.info.vramTotalMb, qwenUnavailable),

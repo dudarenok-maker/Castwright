@@ -98,6 +98,7 @@ describe('computeModelsStatus', () => {
     const guessed = await computeModelsStatus('/repo');
     expect(guessed.recommendation.expressiveOrMultilingual.engine).toBe('qwen');
     expect(guessed.runtime).not.toHaveProperty('cardGuessed');
+    expect(guessed.runtime.cardUnknown).toBe(true);
 
     readRuntimeRebuildInfo.mockReturnValueOnce(guess as never);
     const known = await computeModelsStatus('/repo');
