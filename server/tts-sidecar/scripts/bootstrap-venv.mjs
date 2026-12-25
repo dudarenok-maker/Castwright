@@ -15,8 +15,9 @@
 //        - needs-reinstall (python/profile mismatch, or an un-stamped existing
 //          venv): print reinstall guidance + exit non-zero WITHOUT touching the
 //          venv. Never pip into a mismatched interpreter.
-//        - pip-in-place (only requirements drifted): pip install, refresh the
-//          stamp's reqHash.
+//        - pip-in-place (only requirements drifted): pip install, move Coqui's
+//          packages too when PIP_CONSTRAINT names a tested list and Coqui is
+//          installed (#6265), then refresh the stamp's reqHash.
 //        - noop (everything matches): nothing to do.
 //
 // Usage (the caller resolves <pythonCmd> to a 3.12 interpreter):
@@ -37,6 +38,8 @@ import {
 import { resolveInstallProfile } from './accelerator-profile.mjs';
 import { planTorchPreinstall } from './install-torch.mjs';
 import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite } from './install-ort.mjs';
+import { coquiPipInstallSteps } from './install-coqui.mjs';
+import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const REAL_MARKER = { del: applyOrtMarkerDelete, write: applyOrtMarkerWrite };
@@ -281,7 +284,43 @@ export function installForProfile(
   return profile;
 }
 
-function main() {
+/** Prints 'yes' or 'no'. Any other outcome means the question went unanswered. */
+const COQUI_INSTALLED_CODE = [
+  'import importlib.metadata as m',
+  'try:',
+  "    m.distribution('coqui-tts')",
+  "    print('yes')",
+  'except m.PackageNotFoundError:',
+  "    print('no')",
+].join('\n');
+
+function fail(message) {
+  process.stderr.write(`[bootstrap-venv] ${message}\n`);
+  process.exit(1);
+}
+
+/** #6265 — the requirements install moves only what it asks for, so Coqui's own
+    packages need the installer's pip steps to reach a new tested version list.
+    No weights download and no audio check. Exits 1 on any doubt or failure. */
+function updateCoquiPackages(venvPy) {
+  const probe = spawnSync(venvPy, ['-c', COQUI_INSTALLED_CODE], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  const answer = probe.status === 0 ? String(probe.stdout).trim() : null;
+  if (answer === 'no') return;
+  if (answer !== 'yes') fail('FAIL: could not check whether Coqui is installed');
+
+  log("Updating Coqui's packages to the tested versions");
+  const constraints = writeSanitizedConstraintsFile(join(SIDECAR_DIR, 'requirements', 'base.txt'));
+  for (const { args, failMsg } of coquiPipInstallSteps(constraints)) {
+    const r = spawnSync(venvPy, args, { stdio: 'inherit', windowsHide: true });
+    if (r.status !== 0) fail(failMsg);
+  }
+}
+
+/** `runPip` is injectable for tests (see installForProfile). */
+export function main({ runPip } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -317,7 +356,9 @@ function main() {
     const venvPy = venvPythonPath(venvDir, platform);
     // installForProfile returns the EFFECTIVE profile — amd may degrade to cpu if
     // the ROCm install fails, so re-stamp the profile + its reqHash accordingly.
-    const effective = runInstall(venvPy, profile, venvDir);
+    const effective = runInstall(venvPy, profile, venvDir, runPip);
+    const constraintList = process.env.PIP_CONSTRAINT;
+    if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy);
     const effReq = resolveRequired(SIDECAR_DIR, effective);
     writeStamp(venvDir, { ...(stamp ?? {}), profile: effective, reqHash: effReq.reqHash });
     log('done');
@@ -345,7 +386,7 @@ function main() {
 
   const venvPy = venvPythonPath(venvDir, platform);
   // Effective profile — amd may degrade to cpu on a ROCm-install failure.
-  const effective = runInstall(venvPy, profile, venvDir);
+  const effective = runInstall(venvPy, profile, venvDir, runPip);
 
   // Stamp the tag of the REAL interpreter, not the required tag, so a
   // mis-supplied 3.11 python stamps cp311 (a later run then flags it). Stamp the
@@ -365,9 +406,9 @@ function main() {
 
 /** Wrap installForProfile so a hard (non-fallback) failure prints a clean message
     and exits non-zero instead of dumping a stack — preserving the prior CLI UX. */
-function runInstall(venvPy, profile, venvDir) {
+function runInstall(venvPy, profile, venvDir, runPip) {
   try {
-    return installForProfile(venvPy, profile, undefined, process.platform, venvDir);
+    return installForProfile(venvPy, profile, runPip, process.platform, venvDir);
   } catch (err) {
     process.stderr.write(`[bootstrap-venv] FAIL: ${err instanceof Error ? err.message : err}\n`);
     process.exit(1);
