@@ -55,7 +55,7 @@ const separated = (): string[] => {
 };
 const voice = (name: string, body = name) => writeFileSync(join(qwenDir(), name), body);
 
-function writeBook(title: string, id: string, characters: object[], language?: string) {
+function writeBook(title: string, id: string, characters: object[], language = 'en') {
   const dir = dirOf(title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
@@ -69,7 +69,7 @@ function writeBook(title: string, id: string, characters: object[], language?: s
       seriesPosition: null,
       isStandalone: false,
       manuscriptFile: 'manuscript.txt',
-      language,
+      language: language,
       castConfirmed: true,
       chapters: [],
       coverGradient: ['#000', '#fff'],
