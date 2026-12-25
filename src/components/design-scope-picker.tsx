@@ -90,7 +90,7 @@ export function DesignScopePicker({
       role="menu"
       aria-label="Choose what to design"
       data-testid="design-scope-picker"
-      className="absolute right-0 top-full mt-2 w-80 bg-white rounded-2xl shadow-float border border-ink/10 overflow-hidden z-50 fade-in"
+      className="absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-float border border-ink/10 overflow-hidden z-50 fade-in"
     >
       <div className="flex items-center justify-between px-4 pt-3 pb-1">
         <span className="text-[10px] uppercase tracking-widest text-ink/60 font-semibold">
