@@ -274,6 +274,7 @@ export function ProfileDrawer({
   const readOnly = useCastReadOnly();
   const store = useStore<RootState>();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter);
   /* #3084 W4 — a persona engine on the Voice engine's card pauses a running render first. */
   const { guard: personaGuard, modal: personaGuardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
   const ttsEngine = engineForModelKey(ttsModelKey);
@@ -1438,6 +1439,7 @@ export function ProfileDrawer({
               onPersonaChange={setPersona}
               onRegeneratePersona={() => void generatePersona()}
               personaBusy={personaBusy}
+              personaWriter={personaWriter}
               onDesignVoice={() => designVoice()}
               designBusy={sliceDesigning || bulkDesignActive}
               designPhase={slicePhase}

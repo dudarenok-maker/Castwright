@@ -12,6 +12,8 @@
 import { useEffect, type JSX } from 'react';
 import { IconSparkle, IconClose, IconCheck, IconAlertTri } from '../lib/icons';
 import type { CastDesignScope } from '../store/cast-design-slice';
+import type { UserSettings } from '../lib/types';
+import { PersonaWriterLine } from './persona-writer-line';
 
 export function DesignScopePicker({
   baseCount,
@@ -21,6 +23,7 @@ export function DesignScopePicker({
   variantBlockedChars,
   onPick,
   onClose,
+  personaWriter,
 }: {
   baseCount: number;
   /** Total (character × emotion) variant tasks across the whole cast. */
@@ -33,6 +36,8 @@ export function DesignScopePicker({
   variantBlockedChars: number;
   onPick: (scope: CastDesignScope) => void;
   onClose: () => void;
+  /** #6222 — the writer the server reports; absent until it answers. */
+  personaWriter?: UserSettings['personaWriter'];
 }): JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -95,6 +100,7 @@ export function DesignScopePicker({
           <IconClose className="w-3.5 h-3.5" />
         </button>
       </div>
+      <PersonaWriterLine writer={personaWriter} className="px-4 pb-2" />
 
       <Row
         scope="bases"

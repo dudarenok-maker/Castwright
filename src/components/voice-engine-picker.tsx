@@ -20,7 +20,8 @@
    controlled presentational component. */
 
 import { IconSparkle, IconRefresh, IconWaveform, IconSpinner, IconPause } from '../lib/icons';
-import type { TtsEngine, TtsModelKey } from '../lib/types';
+import type { TtsEngine, TtsModelKey, UserSettings } from '../lib/types';
+import { PersonaWriterLine } from './persona-writer-line';
 import { type DesignPhase } from '../lib/design-phase';
 import { DesignProgress } from './design-progress';
 import { Checkbox } from './primitives';
@@ -63,6 +64,8 @@ interface Props {
   /** Re-generate the persona via Gemini. */
   onRegeneratePersona: () => void;
   personaBusy: boolean;
+  /** #6222 — who writes the persona, as the server reports it; absent until it answers. */
+  personaWriter?: UserSettings['personaWriter'];
   /** Design + audition the bespoke voice from the current persona. */
   onDesignVoice: () => void;
   designBusy: boolean;
@@ -99,6 +102,7 @@ export function VoiceEnginePicker({
   onPersonaChange,
   onRegeneratePersona,
   personaBusy,
+  personaWriter,
   onDesignVoice,
   designBusy,
   designPhase,
@@ -187,6 +191,7 @@ export function VoiceEnginePicker({
                 <span>{personaBusy ? 'Generating…' : 'Regenerate'}</span>
               </button>
             </div>
+            <PersonaWriterLine writer={personaWriter} className="mb-1" />
             <textarea
               id="qwen-persona"
               aria-label="Voice persona"
