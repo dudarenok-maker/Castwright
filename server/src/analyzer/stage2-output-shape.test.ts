@@ -43,6 +43,27 @@ describe('resolveStage2Shape', () => {
     expect(skipLines()).toEqual([]);
   });
 
+  it.each(['compact', 'shadow'])(
+    'keeps full text for English on Gemini with knob %s, and says which engine',
+    async (knob) => {
+      await expect(
+        resolveStage2Shape(knob, 'en', 'gemini', true, createStage2ShapeLatch()),
+      ).resolves.toBe('full');
+      expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=en engine=gemini']);
+    },
+  );
+
+  it.each([
+    ['local', 'compact', 'units'],
+    ['local', 'shadow', 'shadow'],
+    ['openai', 'compact', 'units'],
+    ['openai', 'shadow', 'shadow'],
+  ] as const)('gives English on %s with knob %s the shape %s', async (engine, knob, shape) => {
+    await expect(
+      resolveStage2Shape(knob, 'en', engine, true, createStage2ShapeLatch()),
+    ).resolves.toBe(shape);
+  });
+
   it('knob full returns full without reading the prompt or logging', async () => {
     await expect(resolveStage2Shape('full', 'en', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
@@ -55,7 +76,7 @@ describe('resolveStage2Shape', () => {
     const latch = createStage2ShapeLatch();
     await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
     await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
     expect(readPromptMock).not.toHaveBeenCalled();
   });
 
@@ -63,7 +84,7 @@ describe('resolveStage2Shape', () => {
     await expect(resolveStage2Shape('compact', 'xx', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
     );
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=xx']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=xx engine=local']);
   });
 
   it('skips when the structure engine is off, logging once per latch', async () => {
@@ -102,14 +123,14 @@ describe('resolveStage2Shape', () => {
     await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
     await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
     expect(skipLines()).toEqual([
-      '[analysis:stage2-units] skipped: language=ru',
-      '[analysis:stage2-units] skipped: language=ru',
+      '[analysis:stage2-units] skipped: language=ru engine=local',
+      '[analysis:stage2-units] skipped: language=ru engine=local',
     ]);
   });
 
   it('reports only the language reason when the structure engine is also off', async () => {
     await resolveStage2Shape('compact', 'ru', 'local', false, createStage2ShapeLatch());
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
   });
 });
 

@@ -22,10 +22,11 @@ import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for, per analyzer engine (#6180).
     `openai` (any OpenAI-compatible endpoint) is not measured: it keeps `en` by
-    the owner's decision. */
+    the owner's decision. `gemini` is off since 2026-12-25, by owner decision
+    after the #6180 pilot; the full test decides. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
   local: ['en'],
-  gemini: ['en'],
+  gemini: [],
   openai: ['en'],
 };
 

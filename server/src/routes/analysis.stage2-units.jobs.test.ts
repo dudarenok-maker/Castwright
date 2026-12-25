@@ -57,15 +57,16 @@ function doubles() {
         'narrator',
       ]),
   }));
+  const full = vi.fn(async (_m: string, chapterId: number) => ({
+    sentences: [{ id: 1, chapterId, characterId: 'narrator', text: 'He walked home.' }],
+  }));
   const analyzer = {
     runStage1Chapter: async () => ({ characters: CHARACTERS }),
-    runStage2Chapter: async (_m: string, chapterId: number) => ({
-      sentences: [{ id: 1, chapterId, characterId: 'narrator', text: 'He walked home.' }],
-    }),
+    runStage2Chapter: full,
     runStage2ChapterUnits: units,
     runAttributionEscalation: async () => null,
   } as unknown as Analyzer;
-  return { analyzer, units };
+  return { analyzer, units, full };
 }
 
 const selection = (analyzer: Analyzer, engine: AnalysisEngine): AnalyzerSelection => ({
@@ -146,5 +147,18 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own
     await runJob(kind, selection(doubles().analyzer, other), selection(phase1.analyzer, engine));
 
     expect(phase1.units).toHaveBeenCalled();
+  }, 60_000);
+
+  /* The shipped language table and the knob's default (compact). */
+  it.each([
+    ['gemini', false],
+    ['local', true],
+  ] as const)('English on %s makes a units call: %s', async (engine, short) => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', undefined);
+    const phase1 = doubles();
+    await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine));
+
+    expect(phase1.units.mock.calls.length > 0).toBe(short);
+    expect(phase1.full.mock.calls.length > 0).toBe(!short);
   }, 60_000);
 });

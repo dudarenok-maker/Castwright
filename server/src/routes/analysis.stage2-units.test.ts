@@ -602,7 +602,7 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(2);
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
   });
 
   it('runs full text on a forked attribution prompt, logging the skip once per run', async () => {

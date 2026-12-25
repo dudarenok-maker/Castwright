@@ -92,7 +92,7 @@ export async function resolveStage2Shape(
   const base = language?.toLowerCase().split(/[-_]/u)[0];
   const listed = (name: string) => !!engine && UNIT_LANGUAGES[engine].includes(name);
   if (!conventionsFor(language) || !base || !(override || listed(base))) {
-    return skip(`language=${language ?? 'unknown'}`);
+    return skip(`language=${language ?? 'unknown'} engine=${engine ?? 'none'}`);
   }
   if (!structureEnabled) return skip('analyzer.structure.enabled is off');
 
