@@ -27,6 +27,12 @@ vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
     isPerPhaseModelSelectionActive: () => false,
   };
 });
+/* Passes through; recorded so a test can see which engine each chapter warmed. */
+const warm = vi.hoisted(() => vi.fn(async (_sel: { engine: string; model: string }) => {}));
+vi.mock('../analyzer/capacity.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../analyzer/capacity.js')>()),
+  warmCapacityFor: warm,
+}));
 vi.mock('./ollama-health.js', () => ({
   detectOllamaDevice: vi.fn(async () => 'unknown'),
   unloadResidentOllama: vi.fn(async () => {}),
@@ -87,13 +93,17 @@ async function runJob(
   kind: 'main' | 'subset',
   phase0: AnalyzerSelection,
   phase1: AnalyzerSelection,
-  { chapters = 1, fallbackSwitch }: { chapters?: number; fallbackSwitch?: RunFallbackSwitch } = {},
+  {
+    chapters = 1,
+    fallbackSwitch,
+    body = 'He walked home. '.repeat(20),
+  }: { chapters?: number; fallbackSwitch?: RunFallbackSwitch; body?: string } = {},
 ) {
   const manuscriptId = `test-units-engine-${kind}-${phase1.engine}-${Date.now()}`;
   const chapterHints = Array.from({ length: chapters }, (_, i) => ({
     id: i + 1,
     title: `Chapter ${i + 1}`,
-    body: 'He walked home. '.repeat(20),
+    body,
   }));
   putManuscript({
     manuscriptId,
@@ -236,5 +246,65 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate after a fallb
     expect(primary.units).not.toHaveBeenCalled();
     expect(gemini.units).not.toHaveBeenCalled();
     expect(chapterIds(gemini.full)).toEqual([1, 2, 3]);
+  }, 60_000);
+
+  /* #6263 — a local window this small cuts the chapter into several sections;
+     sized for Gemini it is one call. */
+  const LONG_BODY = Array(20).fill('He walked home. '.repeat(20).trim()).join('\n\n');
+
+  async function runLong(fallbackSwitch: RunFallbackSwitch, phase1: AnalyzerSelection) {
+    await runJob(kind, selection(doubles().analyzer, 'gemini'), phase1, {
+      fallbackSwitch,
+      body: LONG_BODY,
+    });
+  }
+
+  /* Echoes the section it is sent, so the coverage guard accepts it. */
+  function echo(double: ReturnType<typeof doubles>) {
+    double.full.mockImplementation(async (...args: unknown[]) => {
+      const [, chapterId, , call] = args as [string, number, string, { inputBody: string }];
+      return {
+        sentences: call.inputBody
+          .split(/(?<=\.)\s+/)
+          .filter(Boolean)
+          .map((text, i) => ({ id: i + 1, chapterId, characterId: 'narrator', text })),
+      };
+    });
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('ANALYZER_NUM_CTX', '2048');
+    warm.mockReset();
+  });
+
+  it('sizes a long chapter into several sections while local serves it', async () => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    const { fallbackSwitch, primary, phase1 } = localWithGeminiFallback();
+    echo(primary);
+    await runLong(fallbackSwitch, phase1);
+
+    expect(primary.full.mock.calls.length).toBeGreaterThan(2);
+  }, 60_000);
+
+  it('sizes the first chapter for Gemini when phase 0 had already switched', async () => {
+    const { fallbackSwitch, gemini, phase1 } = localWithGeminiFallback();
+    echo(gemini);
+    fallbackSwitch.trip('local', 'Ollama unreachable');
+    await runLong(fallbackSwitch, phase1);
+
+    expect(gemini.full).toHaveBeenCalledTimes(1);
+    expect(warm.mock.calls.map(([sel]) => sel.engine)).not.toContain('local');
+  }, 60_000);
+
+  it('sizes for Gemini when the switch lands during the local warm call', async () => {
+    const { fallbackSwitch, gemini, phase1 } = localWithGeminiFallback();
+    echo(gemini);
+    warm.mockImplementation(async (sel) => {
+      if (sel.engine === 'local') fallbackSwitch.trip('local', 'Ollama unreachable');
+    });
+    await runLong(fallbackSwitch, phase1);
+
+    expect(gemini.units).not.toHaveBeenCalled();
+    expect(gemini.full).toHaveBeenCalledTimes(1);
   }, 60_000);
 });

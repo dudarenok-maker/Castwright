@@ -4755,10 +4755,14 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
   return engineLabel(engine, modelId);
 }
 
-/* #6180 — the engine a chapter starting now is sent to. The run switch covers the same gap as in `servingLabel`. */
-function servingEngine(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine): AnalysisEngine {
-  const switched = job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined;
-  return (switched && selection.fallbackEngine) || engine;
+/* #6180, #6263 — the engine and model a chapter starting now is sent to: they pick its size and its stage-2
+   format. The run switch covers the same gap as in `servingLabel`. */
+function servingTarget(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, model: string): { engine: AnalysisEngine; model: string } {
+  const { fallbackEngine, fallbackModel } = selection;
+  if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
+    return { engine: fallbackEngine, model: fallbackModel };
+  }
+  return { engine, model };
 }
 
 /* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
@@ -8659,7 +8663,9 @@ async function runMainAnalyzerJobBody(
          result stands in, and every success step below still runs. */
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${i + 1}/${totalChapters} — no words to attribute.`);
-      if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+      if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+      /* Read again: the switch can land during the warm call. */
+      const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
       const {
         sentences: stage2Sentences,
         coverage: coverageVerdict,
@@ -8676,8 +8682,8 @@ async function runMainAnalyzerJobBody(
            predates the plan; every other chapter reads the plan-applied roster. */
         dedupConstraints: phase1Stage1 === stage1 ? planConstraints : undefined,
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-        capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-        analyzerEngine: servingEngine(job, phase1Selection, phase1Engine),
+        capacity: resolveCapacity(serving),
+        analyzerEngine: serving.engine,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11273,7 +11279,9 @@ async function runSubsetAnalyzerJobBody(
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${ch.id} — no words to attribute.`);
       try {
-        if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+        if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+        /* Read again: the switch can land during the warm call. */
+        const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
         ({
           sentences: chapterSentences,
           coverage: subsetCoverageVerdict,
@@ -11288,8 +11296,8 @@ async function runSubsetAnalyzerJobBody(
           dedupConstraints: planConstraints,
           chapter: ch,
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-          capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-          analyzerEngine: servingEngine(job, phase1Selection, phase1Engine),
+          capacity: resolveCapacity(serving),
+          analyzerEngine: serving.engine,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,
