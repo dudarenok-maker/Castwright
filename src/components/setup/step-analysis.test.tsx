@@ -239,6 +239,35 @@ describe('StepAnalysis and the persona writer note', () => {
     await screen.findByText(/but Ollama has no model installed/);
   });
 
+  it('does not say a chosen Ollama writer has no model while Ollama is unreachable', async () => {
+    getOllamaHealthMock.mockResolvedValue({ status: 'unreachable', url: 'http://localhost:11434' });
+    show('warn', { ...localWriter, choice: 'chosen' });
+    /* The unreachable notice shows once Ollama health has answered. */
+    await screen.findByText(/ollama daemon is unreachable/i);
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent('as set in Advanced settings.');
+    expect(note).not.toHaveTextContent('no model installed');
+  });
+
+  it('drops "no model installed" after "Refresh available models" finds one', async () => {
+    show('warn', { ...localWriter, choice: 'chosen' });
+    await screen.findByText(/but Ollama has no model installed/);
+    const back = {
+      status: 'reachable',
+      url: 'http://localhost:11434',
+      models: ['qwen3.5:4b'],
+      pullable: ['qwen3.5:4b'],
+    };
+    getOllamaHealthMock.mockResolvedValue(back);
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(back)));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh available models' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'Voice descriptions are written by Ollama, qwen3.5:4b, as set in Advanced settings.',
+      ),
+    );
+  });
+
   it('changes the text when a key is saved, without a reload', async () => {
     putGeminiKeyMock.mockResolvedValue({
       apiKeyStatus: 'set',

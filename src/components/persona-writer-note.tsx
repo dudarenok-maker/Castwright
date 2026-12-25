@@ -14,7 +14,7 @@ export function PersonaWriterNote({
   keySaved: boolean;
   /* About the analysis model, so it applies only while the writer is automatic. */
   analysisNotReady: boolean;
-  /* Ollama has answered and lists no installed model. */
+  /* Ollama is reachable and lists no installed model. */
   ollamaHasNoModel: boolean;
 }) {
   if (!writer) return null;

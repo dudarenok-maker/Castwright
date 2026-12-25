@@ -55,6 +55,8 @@ interface ModelPullStatusProps {
   /** Called once when a pull job reaches the terminal 'pulled' state, so a
       parent can re-fetch the model list (e.g. dispatch fetchAnalyzerModels). */
   onPulled?: () => void;
+  /** Called after "Refresh available models", so the parent can re-read its own list. */
+  onRefresh?: () => void;
   /** In a container Ollama can't be installed from the app, so the unreachable
       notice must not say to. */
   inContainer?: boolean;
@@ -70,6 +72,7 @@ export function ModelPullStatus({
   health,
   pullableModels,
   onPulled,
+  onRefresh,
   inContainer = false,
 }: ModelPullStatusProps) {
   const [localHealth, setLocalHealth] = useState<OllamaHealthEnvelope | null>(health);
@@ -189,7 +192,7 @@ export function ModelPullStatus({
         </p>
         <button
           type="button"
-          onClick={refresh}
+          onClick={() => void refresh().then(() => onRefresh?.())}
           disabled={refreshing}
           data-testid="model-pull-refresh"
           className="px-3 py-1.5 rounded-full border border-ink/15 bg-white text-xs text-ink hover:bg-ink/5 disabled:opacity-50"

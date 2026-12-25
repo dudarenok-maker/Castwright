@@ -34,8 +34,18 @@ vi.mock('./ollama-install', () => ({
   OllamaInstall: () => <div data-testid="mock-ollama-install" />,
 }));
 vi.mock('./model-pull-status', () => ({
-  ModelPullStatus: ({ inContainer }: { inContainer?: boolean }) => (
-    <div data-testid="mock-model-pull-status" data-in-container={String(inContainer)} />
+  ModelPullStatus: ({
+    inContainer,
+    onRefresh,
+  }: {
+    inContainer?: boolean;
+    onRefresh?: () => void;
+  }) => (
+    <div data-testid="mock-model-pull-status" data-in-container={String(inContainer)}>
+      <button type="button" onClick={onRefresh}>
+        mock refresh
+      </button>
+    </div>
   ),
 }));
 
@@ -55,11 +65,12 @@ function renderForm(account: Partial<ReturnType<typeof accountSlice.getInitialSt
     reducer: { account: accountSlice.reducer, ui: uiSlice.reducer, chapters: chaptersSlice.reducer, library: librarySlice.reducer, config: configSlice.reducer },
     preloadedState: { account: { ...accountSlice.getInitialState(), ...account } },
   });
-  return render(
+  const view = render(
     <Provider store={store}>
       <ModelSettingsForm embedded />
     </Provider>,
   );
+  return { ...view, store };
 }
 
 describe('ModelSettingsForm — unreadable settings file (#3625)', () => {
@@ -662,6 +673,48 @@ describe('ModelSettingsForm — persona writer note', () => {
   it('says a chosen Ollama writer has no model once Ollama has answered', async () => {
     renderForm({ personaWriter: { ...localWriter, choice: 'chosen' }, localAnalyzerModels: [] });
     await screen.findByText(/but Ollama has no model installed/);
+  });
+
+  const unreachable = { status: 'unreachable', url: '(mock)', pullable: [] } as never;
+  const answered = (store: ReturnType<typeof renderForm>['store']) =>
+    waitFor(() => expect(store.getState().account.localAnalyzerModelsKnown).toBe(true));
+
+  it('does not say a chosen Ollama writer has no model while Ollama is unreachable', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: { ...localWriter, choice: 'chosen' } });
+    await answered(store);
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent(
+      'Voice descriptions are written by Ollama, qwen3.5:4b, as set in Advanced settings.',
+    );
+    expect(note).not.toHaveTextContent('no model installed');
+  });
+
+  it('keeps "not set up yet" for an automatic writer while Ollama is unreachable', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: localWriter });
+    await answered(store);
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Until one works, Castwright cannot write descriptions.',
+    );
+  });
+
+  it('follows "Refresh available models" once Ollama is back', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: localWriter });
+    await answered(store);
+    vi.mocked(api.getOllamaHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(mock)',
+      models: ['qwen3.5:4b'],
+      pullable: [],
+    } as never);
+    fireEvent.click(screen.getByRole('button', { name: 'mock refresh' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'Ollama, qwen3.5:4b also writes',
+      ),
+    );
   });
 
   it('an endpoint writer needs no installed Ollama model', () => {

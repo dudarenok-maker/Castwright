@@ -109,6 +109,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
           health={health}
           pullableModels={account.pullableModels}
           onPulled={handlePulled}
+          onRefresh={handlePulled}
           inContainer={inContainer}
         />
         {hasLocalAnalyzerModel && (
@@ -131,7 +132,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
             keySaved={account.apiKeyStatus === 'set'}
             analysisNotReady={readiness.blockers.analyzer.status === 'fail'}
             ollamaHasNoModel={
-              account.localAnalyzerModelsKnown === true && account.localAnalyzerModels.length === 0
+              account.localAnalyzerReachable === true && account.localAnalyzerModels.length === 0
             }
           />
         </div>
