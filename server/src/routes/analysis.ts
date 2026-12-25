@@ -3926,9 +3926,9 @@ export async function attributeChapterStage2(opts: {
   /* #2366 — fired once before a units call's full-text fallback starts: the
      reply streamed so far is discarded, so a live sentence count must restart. */
   onStreamReset?: () => void;
-  /* #6180 — the engine configured for the job's phase 1, which picks the units
-     language list. A call that moves to the fallback engine keeps it. Omitted:
-     the knob alone never selects units. */
+  /* #6180 — the engine in use when the chapter starts, which picks the units
+     language list. A chapter already running when the run moves to the fallback
+     engine keeps its format. Omitted: the knob alone never selects units. */
   analyzerEngine?: AnalysisEngine;
   /* #2366 — a measurement caller pins the shape. 'full' (the attribution eval):
      the units gate is not consulted, whatever the knob says. 'units' (#6180, no
@@ -4753,6 +4753,12 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
     return engineLabel(fallbackEngine, fallbackModel);
   }
   return engineLabel(engine, modelId);
+}
+
+/* #6180 — the engine a chapter starting now is sent to. The run switch covers the same gap as in `servingLabel`. */
+function servingEngine(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine): AnalysisEngine {
+  const switched = job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined;
+  return (switched && selection.fallbackEngine) || engine;
 }
 
 /* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
@@ -8671,7 +8677,7 @@ async function runMainAnalyzerJobBody(
         dedupConstraints: phase1Stage1 === stage1 ? planConstraints : undefined,
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-        analyzerEngine: phase1Selection.engine,
+        analyzerEngine: servingEngine(job, phase1Selection, phase1Engine),
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11283,7 +11289,7 @@ async function runSubsetAnalyzerJobBody(
           chapter: ch,
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-          analyzerEngine: phase1Selection.engine,
+          analyzerEngine: servingEngine(job, phase1Selection, phase1Engine),
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,

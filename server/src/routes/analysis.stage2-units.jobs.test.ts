@@ -3,7 +3,13 @@
    so a job passing another engine, or none, makes no units call. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
+import { LocalUnreachableError } from '../analyzer/errors.js';
+import {
+  FallbackAnalyzer,
+  RunFallbackSwitch,
+  type Analyzer,
+  type AnalyzerSelection,
+} from '../analyzer/index.js';
 import type { AnalysisEngine } from '../analyzer/model-id.js';
 import { UNIT_LANGUAGES } from '../analyzer/stage2-units.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
@@ -77,9 +83,18 @@ const selection = (analyzer: Analyzer, engine: AnalysisEngine): AnalyzerSelectio
   fallbackEngine: null,
 });
 
-async function runJob(kind: 'main' | 'subset', phase0: AnalyzerSelection, phase1: AnalyzerSelection) {
+async function runJob(
+  kind: 'main' | 'subset',
+  phase0: AnalyzerSelection,
+  phase1: AnalyzerSelection,
+  { chapters = 1, fallbackSwitch }: { chapters?: number; fallbackSwitch?: RunFallbackSwitch } = {},
+) {
   const manuscriptId = `test-units-engine-${kind}-${phase1.engine}-${Date.now()}`;
-  const chapterHints = [{ id: 1, title: 'Chapter 1', body: 'He walked home. '.repeat(20) }];
+  const chapterHints = Array.from({ length: chapters }, (_, i) => ({
+    id: i + 1,
+    title: `Chapter ${i + 1}`,
+    body: 'He walked home. '.repeat(20),
+  }));
   putManuscript({
     manuscriptId,
     format: 'plaintext',
@@ -95,7 +110,8 @@ async function runJob(kind: 'main' | 'subset', phase0: AnalyzerSelection, phase1
     subscribers: new Set(),
     manuscriptId,
     kind,
-    ...(kind === 'subset' ? { subsetChapterIds: [1] } : {}),
+    ...(kind === 'subset' ? { subsetChapterIds: chapterHints.map((c) => c.id) } : {}),
+    fallbackSwitch,
     bookDir: null,
     engine: phase0.engine,
     replay: {
@@ -127,7 +143,10 @@ async function runJob(kind: 'main' | 'subset', phase0: AnalyzerSelection, phase1
       await saveAnalysisCache(manuscriptId, {
         version: ANALYSIS_CACHE_VERSION,
         chapters: {},
-        stage1: { characters: CHARACTERS, chapters: [{ id: 1, title: 'Chapter 1' }] },
+        stage1: {
+          characters: CHARACTERS,
+          chapters: chapterHints.map(({ id, title }) => ({ id, title })),
+        },
       } as never);
       await runSubsetAnalyzerJob(job, record, phase0, phase1, chapterHints as never, true);
     }
@@ -160,5 +179,62 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own
 
     expect(phase1.units.mock.calls.length > 0).toBe(short);
     expect(phase1.full.mock.calls.length > 0).toBe(!short);
+  }, 60_000);
+});
+
+/* #2366 — a local run that falls back to Gemini: the format follows the engine
+   in use when a chapter starts. One chapter at a time, so the order is fixed. */
+describe.each(['main', 'subset'] as const)('%s job: the units gate after a fallback', (kind) => {
+  /* Local wrapped as `withFallback` wraps it; the daemon is down for every units
+     call, so the target is a Gemini double. */
+  function localWithGeminiFallback() {
+    const fallbackSwitch = new RunFallbackSwitch();
+    const primary = doubles();
+    primary.units.mockImplementation(async () => {
+      throw new LocalUnreachableError('daemon down');
+    });
+    const gemini = doubles();
+    const phase1: AnalyzerSelection = {
+      analyzer: new FallbackAnalyzer(primary.analyzer, gemini.analyzer, undefined, undefined, {
+        switch: fallbackSwitch,
+        key: 'local',
+      }),
+      engine: 'local',
+      model: 'qwen3.5:4b',
+      fallbackModel: 'gemini-3.6-flash',
+      fallbackEngine: 'gemini',
+    };
+    return { fallbackSwitch, primary, gemini, phase1 };
+  }
+  const chapterIds = (mock: { mock: { calls: unknown[][] } }) => mock.mock.calls.map((c) => c[1]);
+
+  beforeEach(() => {
+    vi.stubEnv('ANALYZER_OLLAMA_CONCURRENCY', '1');
+  });
+
+  it('asks Gemini for full text from the chapter after the switch', async () => {
+    const { fallbackSwitch, primary, gemini, phase1 } = localWithGeminiFallback();
+    await runJob(kind, selection(doubles().analyzer, 'local'), phase1, {
+      chapters: 3,
+      fallbackSwitch,
+    });
+
+    /* Chapter 1 was already under way, so it keeps the short format. */
+    expect(chapterIds(primary.units)).toEqual([1]);
+    expect(chapterIds(gemini.units)).toEqual([1]);
+    expect(chapterIds(gemini.full)).toEqual([2, 3]);
+  }, 60_000);
+
+  it('asks Gemini for full text when phase 0 had already switched', async () => {
+    const { fallbackSwitch, primary, gemini, phase1 } = localWithGeminiFallback();
+    fallbackSwitch.trip('local', 'Ollama unreachable');
+    await runJob(kind, selection(doubles().analyzer, 'local'), phase1, {
+      chapters: 3,
+      fallbackSwitch,
+    });
+
+    expect(primary.units).not.toHaveBeenCalled();
+    expect(gemini.units).not.toHaveBeenCalled();
+    expect(chapterIds(gemini.full)).toEqual([1, 2, 3]);
   }, 60_000);
 });

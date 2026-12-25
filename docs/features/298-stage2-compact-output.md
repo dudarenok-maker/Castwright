@@ -16,7 +16,7 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the configured analyzer engine (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
 The default is `compact` (English only, and not on Gemini, through `UNIT_LANGUAGES`); `full` is the opt-out.
 
@@ -27,14 +27,14 @@ The owner decided on 2026-12-24 to change the default from `full` to `compact` n
 What is known at this point:
 
 - The previous shape, without the unit number, failed its first on-box run.
-- The numbered shape has only been measured by an offline replay harness on the local model. It has never been sent to Gemini.
-- B112 (local) and E125 (Gemini) are still owed. They now check a live default instead of gating a flip.
+- The numbered shape had then only been measured by an offline replay harness on the local model, and never sent to Gemini.
+- B112 (local) and E125 (Gemini) are still owed. B112 now checks a live default instead of gating a flip; since 2026-12-25 E125 does not (see the next section).
 
 ## Decision 2026-12-25: Gemini keeps full text
 
-The owner decided on 2026-12-25 that the units shape is not used when the configured analyzer engine is Gemini, until the full format test (#6180) says otherwise. In the #6180 pilot, Gemini's short replies for both English passages were rejected and redone in full text (9 of 12 passages over six languages had a rejection); one English passage went from 14 s to 27 s, the other from 92 s to 57 s. `UNIT_LANGUAGES.gemini` is empty, so `compact` and `shadow` both run full text on Gemini. The knob's values and default are unchanged, and `local` and `openai` keep `en`.
+The owner decided on 2026-12-25 that the units shape is not used on the Gemini analyzer engine, until the full format test (#6180) says otherwise. In the #6180 pilot, Gemini's short replies for both English passages were rejected and redone in full text (9 of 12 passages over six languages had a rejection); one English passage went from 14 s to 27 s, the other from 92 s to 57 s. `UNIT_LANGUAGES.gemini` is empty, so `compact` and `shadow` both run full text on Gemini. The knob's values and default are unchanged, and `local` and `openai` keep `en`.
 
-The format follows the configured engine. A call that falls back to another engine keeps it: a Gemini run that falls back to local stays full text, and a local run that falls back to Gemini still asks for units.
+The format follows the engine in use when a chapter starts. A local or endpoint run that falls back to Gemini asks for full text from then on, whether phase 0 or phase 1 made the switch; a chapter already running at that moment may finish in the format it started with. A Gemini run has no fallback.
 
 ## Revision 2026-12-24: the reply carries the unit number
 
@@ -212,7 +212,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 ### Left to the implementer (the design leaves these open)
 
-The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (unreachable while `UNIT_LANGUAGES = ['en']`; may be left unimplemented behind a test that pins it unreachable), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
+The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (no engine's `UNIT_LANGUAGES` list has them; only the measurement override `outputShapeOverride: 'units'`, which no app caller passes, reaches the splitter, and it throws for them), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
 
 ## Findings from reading the code
 
@@ -388,7 +388,7 @@ The units path applies to a call only when all hold:
 
 1. the knob `analyzer.stage2.outputShape` is `compact` or `shadow`;
 2. `conventionsFor(stageCall.language)` returns a table (`lang/index.ts:14-17`);
-3. that language's base code (`'en-GB'` → `'en'`) is in the configured engine's list in `UNIT_LANGUAGES` (exported from `stage2-units.ts`, value `{ local: ['en'], gemini: [], openai: ['en'] }`);
+3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en'], gemini: [], openai: ['en'] }`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
 5. `prompt.sentenceAttribution` is not forked (decision 3);
 6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below).
@@ -894,7 +894,7 @@ Steps 2 to 4 need a real model, so they belong to the Group B row.
 
 ### On-box acceptance (owed; the rows are added by task 13)
 
-Neither row can be run by an agent task: each needs a real model. Both are still owed and now check a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
+Neither row can be run by an agent task: each needs a real model. Both are still owed; the Group B row now checks a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
 
 **Group B row (local analyzer, no TTS sidecar).** *Stage-2 numbered units on a real local model (#2366).*
 Owed:
