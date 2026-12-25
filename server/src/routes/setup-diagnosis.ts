@@ -255,7 +255,9 @@ export function diagnoseTts(sidecar: BlockerDiagnosis, input: TtsDiagnosisInput)
       ENGINE_INSTALL_ACTION[input.weightsMissingEngine],
     );
   }
-  if (sidecar.status !== 'pass') {
+  /* Only a failing sidecar leaves the engine unconfirmed. A warn (a failed
+     runtime update, #433) means it answered and is speaking. */
+  if (sidecar.status === 'fail') {
     return diagnosis(
       'fail',
       'cannot-confirm-engine',

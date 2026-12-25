@@ -242,13 +242,30 @@ export class VenvBootstrap {
           : this.run(job);
     this.finished.set(
       id,
-      done.catch((err) => {
-        this.transition(job, 'error', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }),
+      done
+        .catch((err) => {
+          this.transition(job, 'error', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+        .then(() => this.releaseAfterFailure(job)),
     );
     return job;
+  }
+
+  /** A failed job does not unpark. With auto-start off the person runs their own
+      engine, so a parked one would hold the queue for good: release it, as
+      turning auto-start off does. Every way a job fails ends here. */
+  private async releaseAfterFailure(job: VenvBootstrapJob): Promise<void> {
+    if (job.status !== 'error') return;
+    try {
+      if (getResolvedAutoStartSidecar()) return;
+      const supervisor = this.getSupervisorFn();
+      /* Optional call: route tests register partial supervisor stubs. */
+      if (supervisor?.parked?.() != null) await supervisor.unparkAndStart();
+    } catch (err) {
+      console.warn('[venv-bootstrap] could not release the voice engine after the failed runtime job', err);
+    }
   }
 
   private async run(job: VenvBootstrapJob): Promise<void> {

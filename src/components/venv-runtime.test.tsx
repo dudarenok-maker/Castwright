@@ -3,7 +3,7 @@
    button. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { VenvBootstrap } from './venv-bootstrap';
 import type { ModelsStatus } from '../lib/api';
 
@@ -111,17 +111,55 @@ describe('VenvBootstrap — Rebuild (#433)', () => {
     expect(posts()).toHaveLength(0);
   });
 
+  const QWEN_AND_COQUI =
+    'Qwen and Coqui must be installed again afterwards, which is quick because their model files stay.';
+  const QWEN = 'Qwen must be installed again afterwards, which is quick because its model files stay.';
+  const COQUI = 'Coqui must be installed again afterwards, which is quick because its model files stay.';
+  const BOTH_IF =
+    'Qwen and Coqui, if installed now, must be installed again afterwards, which is quick because their model files stay.';
+  const COQUI_IF =
+    'Coqui, if installed now, must be installed again afterwards, which is quick because its model files stay.';
+
+  /* NVIDIA and AMD bring Qwen with the runtime; CPU and Apple do not. `states`
+     is [qwen, coqui], or null when the install states are unknown. */
   it.each([
-    [true, true, /Qwen and Coqui must be installed again/, null],
-    [true, false, /Qwen must be installed again/, /Coqui/],
-    [false, true, /Coqui must be installed again/, /Qwen/],
-    [false, false, null, /installed again|Qwen|Coqui/],
-  ])('confirmation with qwen=%s coqui=%s', (qwen, coqui, shown, absent) => {
-    render(<VenvBootstrap status={runtime()} engines={engines(qwen, coqui)} allowRebuild />);
+    ['cpu', [true, true], QWEN_AND_COQUI],
+    ['cpu', [true, false], QWEN],
+    ['cpu', [false, true], COQUI],
+    ['cpu', [false, false], null],
+    ['cpu', null, BOTH_IF],
+    ['apple', [true, true], QWEN_AND_COQUI],
+    ['apple', [true, false], QWEN],
+    ['apple', [false, true], COQUI],
+    ['apple', [false, false], null],
+    ['apple', null, BOTH_IF],
+    ['nvidia', [true, true], COQUI],
+    ['nvidia', [true, false], null],
+    ['nvidia', [false, true], COQUI],
+    ['nvidia', [false, false], null],
+    ['nvidia', null, COQUI_IF],
+    ['amd', [true, true], COQUI],
+    ['amd', [true, false], null],
+    ['amd', [false, true], COQUI],
+    ['amd', [false, false], null],
+    ['amd', null, COQUI_IF],
+    [undefined, [true, true], QWEN_AND_COQUI],
+    [undefined, [true, false], QWEN],
+    [undefined, [false, true], COQUI],
+    [undefined, [false, false], null],
+    [undefined, null, BOTH_IF],
+  ] as const)('confirmation for %s with [qwen, coqui]=%j', (wanted, states, sentence) => {
+    render(
+      <VenvBootstrap
+        status={runtime({ wantedProfile: wanted })}
+        engines={states ? engines(states[0], states[1]) : undefined}
+        allowRebuild
+      />,
+    );
     fireEvent.click(rebuildButton());
     const dialog = screen.getByRole('dialog');
-    if (shown) expect(dialog).toHaveTextContent(shown);
-    if (absent) expect(dialog).not.toHaveTextContent(absent);
+    if (sentence) expect(within(dialog).getByText(sentence)).toBeInTheDocument();
+    else expect(dialog).not.toHaveTextContent(/installed again|Qwen|Coqui/);
   });
 
   it('refreshes the page when the rebuild job ends as installed', async () => {

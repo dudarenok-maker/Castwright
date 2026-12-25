@@ -3,7 +3,7 @@
    something different from the current redux state. The Layout component
    owns the reverse direction (Redux→URL sync). */
 
-import { useEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
 import {
   createHashRouter,
   Navigate,
@@ -493,6 +493,9 @@ function ModelManagerRoute() {
   return <ModelManagerView />;
 }
 
+/* How often setup re-reads readiness while the voice engine is starting (#433). */
+const SETUP_POLL_MS = 3_000;
+
 /* fs-21 — first-run setup wizard. Fetches readiness on mount; Wave 2 adds
    re-fetch, guided/checklist mode, and onFinish navigation. */
 export function SetupRoute() {
@@ -501,17 +504,51 @@ export function SetupRoute() {
   const navigate = useNavigate();
   const [readiness, setReadiness] = useState<Awaited<ReturnType<typeof api.getSetupReadiness>> | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    api.getSetupReadiness().then((r) => { if (!cancelled) setReadiness(r); }).catch(() => {});
-    return () => { cancelled = true; };
+  const mounted = useRef(true);
+  const reading = useRef(false);
+  const readAgain = useRef(false);
+
+  /* One read at a time. A request made during a read runs after it, so the
+     answer to a finished fix action is never dropped. A failed read keeps the
+     last answer. */
+  const refetch = useCallback(async () => {
+    if (reading.current) {
+      readAgain.current = true;
+      return;
+    }
+    reading.current = true;
+    do {
+      readAgain.current = false;
+      try {
+        const r = await api.getSetupReadiness();
+        if (mounted.current) setReadiness(r);
+      } catch {
+        /* keep the last answer */
+      }
+    } while (readAgain.current && mounted.current);
+    reading.current = false;
   }, []);
 
-  const refetch = () => {
-    let cancelled = false;
-    api.getSetupReadiness().then((r) => { if (!cancelled) setReadiness(r); }).catch(() => {});
-    return () => { cancelled = true; };
-  };
+  useEffect(() => {
+    mounted.current = true;
+    void refetch();
+    return () => { mounted.current = false; };
+  }, [refetch]);
+
+  /* The voice engine finishes starting on its own, with no job to end (#433). */
+  const sidecarCause = readiness?.blockers.sidecar.cause;
+  const engineStarting =
+    sidecarCause === 'unreachable-transient' ||
+    sidecarCause === 'venv-updating' ||
+    readiness?.blockers.tts.cause === 'cannot-confirm-engine';
+
+  useEffect(() => {
+    if (!engineStarting) return;
+    const timer = setInterval(() => {
+      if (!reading.current) void refetch();
+    }, SETUP_POLL_MS);
+    return () => clearInterval(timer);
+  }, [engineStarting, refetch]);
 
   const mode: 'guided' | 'checklist' = readiness?.completedAt ? 'checklist' : 'guided';
 

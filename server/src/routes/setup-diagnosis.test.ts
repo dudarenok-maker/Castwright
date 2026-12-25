@@ -656,3 +656,21 @@ describe('diagnoseAnalyzer with Ollama unreachable (#433)', () => {
     expect(r.remediation).toContain('OLLAMA_URL');
   });
 });
+
+describe('diagnoseTts — after a failed runtime update the engine still speaks (#433)', () => {
+  const SIDECAR_UPDATE_FAILED = diagnoseSidecar({ ...READY, runtimeUpdate: { state: 'failed' } });
+
+  it('passes when the sidecar only warns and an engine is usable', () => {
+    expect(SIDECAR_UPDATE_FAILED).toMatchObject({ status: 'warn', cause: 'venv-update-failed' });
+    expect(diagnoseTts(SIDECAR_UPDATE_FAILED, TTS_READY)).toMatchObject({ status: 'pass', cause: 'pass' });
+  });
+
+  it('still gives the specific reason when the sidecar warns and no engine is usable', () => {
+    const r = diagnoseTts(SIDECAR_UPDATE_FAILED, {
+      ...TTS_READY,
+      anyEngineUsable: false,
+      kokoroPackageFault: 'broken',
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'package-broken' });
+  });
+});

@@ -97,10 +97,14 @@ const GROUP_ANALYZER_ENDPOINTS: ConfigGroup = {
   risk: 'low',
   collapsedByDefault: false,
 };
+const VOICE_MODELS_HELP =
+  'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
+/* The app cannot install Ollama from inside a container. */
+const CONTAINER_INSTALL_HELP = `Pull analyzer model weights without dropping to a terminal. Ollama runs next to this container and is set up in the .env file. ${VOICE_MODELS_HELP}`;
 const GROUP_MODELS_INSTALL: ConfigGroup = {
   id: 'model-install',
   label: 'Install / update analyzer (Ollama)',
-  help: 'Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.',
+  help: `Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. ${VOICE_MODELS_HELP}`,
   risk: 'low',
   collapsedByDefault: false,
 };
@@ -131,6 +135,11 @@ export const MODEL_SETTINGS_SECTIONS: SectionNavItem[] = [
 export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  const { info: appInfo } = useAppInfo();
+  const modelsInstallGroup =
+    appInfo?.container === true
+      ? { ...GROUP_MODELS_INSTALL, help: CONTAINER_INSTALL_HELP }
+      : GROUP_MODELS_INSTALL;
 
   /* Dynamic curated ∪ live-Ollama-tag union for the three analyzer-model
      pickers (default + phase 0 + phase 1), so a pulled-but-uncurated tag is
@@ -540,7 +549,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <AnalyzerEndpointsSection />
       </SettingsSection>
 
-      <SettingsSection group={GROUP_MODELS_INSTALL} overriddenCount={0}>
+      <SettingsSection group={modelsInstallGroup} overriddenCount={0}>
         <ModelsCardBody />
       </SettingsSection>
 

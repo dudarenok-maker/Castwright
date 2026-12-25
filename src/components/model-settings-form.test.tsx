@@ -561,6 +561,30 @@ describe('ModelSettingsForm and the container', () => {
     expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute('data-in-container', 'true');
   });
 
+  const LAST_SENTENCE =
+    'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
+
+  it('outside a container says it installs the Ollama daemon', async () => {
+    renderForm();
+    await screen.findByTestId('mock-ollama-install');
+    expect(
+      screen.getByText(
+        `Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('in a container says Ollama is set up in the .env file', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    renderForm();
+    expect(
+      await screen.findByText(
+        `Pull analyzer model weights without dropping to a terminal. Ollama runs next to this container and is set up in the .env file. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Install the Ollama daemon/)).not.toBeInTheDocument();
+  });
+
   it('offers neither before /api/info answers', async () => {
     vi.mocked(api.getAppInfo).mockReturnValue(new Promise<Info>(() => {}));
     renderForm();
