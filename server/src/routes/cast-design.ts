@@ -40,7 +40,7 @@ import { sidecarLanguageName } from '../tts/language.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
-import { readRowForDesign } from '../workspace/borrowed-voice-link.js';
+import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   isLockAcquisitionTimeout,
@@ -58,6 +58,7 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
+  readRowForDesign,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
 } from './qwen-voice.js';
@@ -350,7 +351,8 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
       if (job.controller.signal.aborted) return;
 
       const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-      const character = cast?.characters?.find((c) => c.id === characterId);
+      const rows = await withoutDeadSlots(cast?.characters ?? []);
+      const character = rows.find((c) => c.id === characterId);
       if (!character) continue; // deleted mid-run — silently skip
 
       // Idempotent: already has a persona or is already designed.
@@ -484,7 +486,7 @@ async function runDesignJob(
        wait for the cast lock: a throw fails this character, not the run. */
     let character: CastCharacter | undefined;
     try {
-      character = await readRowForDesign<CastCharacter>(job.bookDir, characterId);
+      character = await readRowForDesign(job.bookDir, characterId);
     } catch (e) {
       const reason = itemFailureReason(e, requestFailureMessageFs(e, (e as Error).message));
       job.failures.push({ characterId, name: characterId, error: reason });

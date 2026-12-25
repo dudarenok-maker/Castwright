@@ -53,7 +53,14 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
-import { readRowForDesign } from '../workspace/borrowed-voice-link.js';
+import {
+  borrowsVoiceLink,
+  hasSlot,
+  slotOnLinkFile,
+  voiceLinkId,
+  withoutQwenSlot,
+  withoutVoiceLink,
+} from '../workspace/borrowed-voice-link.js';
 import {
   forgetSeparatedVoice,
   isSeparatedVoice,
@@ -69,7 +76,7 @@ import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
 import { withDesignLock, designBusyKind, isAnalysisBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
-import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches } from './voices.js';
+import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import {
@@ -79,7 +86,7 @@ import {
   voiceSamplePublicUrl,
 } from '../tts/voice-sample-cache.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
-import { characterHasClonedSlot } from '../tts/clone-engines.js';
+import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
 import {
   legacyKeyHolderBookIds,
   namedQwenVoices,
@@ -252,7 +259,9 @@ export async function persistEmotionVariant(
        'applied' and 'notFound' be told apart below. */
     let residualSkip = false;
     const scopedUuid = await separatedUuidOf(character);
-    const updated = await forEachMatchingCastCharacter(character.voiceId ?? character.id, seriesFilter, (c) => {
+    const linkId = voiceLinkId(character, cast.characters);
+    const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c, _dir, borrowed) => {
+      if (borrowed && c.id !== linkId) return c; // #6243 — the source's variant is not this row's
       /* A separated row's variant lands only on rows holding its uuid (the scan above
          counted only their clones), so a clone on any other row is not a race. */
       if (scopedUuid && c.voiceUuid !== scopedUuid) return c;
@@ -549,6 +558,56 @@ export async function mintVoiceCopy(sourceKey: string, withVariants: boolean): P
     emotions: VARIANT_EMOTIONS.filter((e) => files.includes(qwenVoicePtPath(`${key}__${e}`))),
     undo,
   };
+}
+
+/** Read the row a design is about to start from. A borrowed link (#6243) is dropped from cast.json
+    first, so nothing the design does reaches the character it names:
+    - with no Qwen slot the `voiceUuid` goes too: an older design can have stamped the source's;
+    - with a slot and no uuid the row renders from the file under the borrowed id, so it gets a copy
+      of that voice, or loses the slot when there is no such file. */
+export async function readRowForDesign(bookDir: string, characterId: string): Promise<CastCharacter | undefined> {
+  const read = async () => {
+    const cast = await readJson<CastFile>(castJsonPath(bookDir));
+    const row = cast?.characters?.find((c) => c.id === characterId);
+    const damagedClone = !!row && hasClonedProvenance(row, 'qwen') && !row.overrideTtsVoices?.qwen?.libraryUuid;
+    return { cast, row, repair: !!row && !damagedClone && borrowsVoiceLink(row, cast!.characters) };
+  };
+  const peek = await read();
+  if (!peek.repair) return peek.row;
+  return withCastLock(bookDir, async () => {
+    const { cast, row, repair } = await read();
+    if (!cast || !row || !repair) return row;
+    let next = withoutVoiceLink(row);
+    let copy: VoiceCopy | undefined;
+    if (!hasSlot(row)) delete next.voiceUuid;
+    else if (slotOnLinkFile(row)) {
+      const slot = normaliseCastCharacter(row).overrideTtsVoices!.qwen!;
+      try {
+        copy = await mintVoiceCopy(qwenStorageKey(row, row.id), !!slot.variants);
+      } catch (e) {
+        if (!(e instanceof VoiceFilesMissingError)) throw e;
+      }
+      next = withoutQwenSlot(next);
+      if (copy) {
+        const { key, voiceUuid } = copy;
+        const kept = copy.emotions.filter((e) => slot.variants?.[e as Exclude<Emotion, 'neutral'>]);
+        const variants = Object.fromEntries(kept.map((e) => [e, { name: `${key}__${e}` }]));
+        next.voiceUuid = voiceUuid;
+        next.overrideTtsVoices = {
+          ...next.overrideTtsVoices,
+          qwen: { name: key, ...(kept.length ? { variants } : {}) },
+        };
+      }
+    }
+    cast.characters[cast.characters.indexOf(row)] = next;
+    try {
+      await writeJsonAtomic(castJsonPath(bookDir), cast);
+    } catch (e) {
+      await copy?.undo();
+      throw e;
+    }
+    return next;
+  });
 }
 
 /* #4037 — point a stamped row's stored variant names at the new key. The slot's own
@@ -1290,9 +1349,10 @@ async function stampOwnRow(
     if (!fresh || idx === -1) return undefined;
     const row = fresh.characters[idx];
     if (row.voiceUuid) return row.voiceUuid;
+    const before = [...fresh.characters];
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
-      if (c.voiceUuid) continue;
+      if (c.voiceUuid || (i !== idx && borrowsVoiceLink(c, before))) continue; // #6243
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
         if (rekey) refreshVariantCopies(c, rekey.from, rekey.to, rekey.prints, rekey.copied);
@@ -1446,8 +1506,8 @@ async function mintSeriesVoiceUuid(
        same book that throws, leaves the copies with no book naming them. */
     let stampedAny = false;
     let stampedInBook = false;
-    const stamp = (c: CastCharacter): CastCharacter => {
-      if (c.voiceUuid) return c;
+    const stamp = (c: CastCharacter, _dir: string, borrowed: boolean): CastCharacter => {
+      if (c.voiceUuid || borrowed) return c; // #6243 — a borrowing row is not on this voice
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
       return withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`);
@@ -1536,8 +1596,10 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
         await removeFiles(copied);
       }
       let dirty = false;
+      const before = [...freshCast.characters];
       for (let i = 0; i < freshCast.characters.length; i++) {
         if (freshCast.characters[i].voiceUuid) continue;
+        if (before[i].id !== characterId && borrowsVoiceLink(before[i], before)) continue; // #6243
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
           freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
@@ -2074,7 +2136,7 @@ async function shareFirstDesign(
       if (!cast?.characters) continue;
       let changed = false;
       const characters = cast.characters.map((c) => {
-        if (!takes(c as MarkedCharacter, otherBook)) return c;
+        if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters)) return c;
         changed = true;
         return stamp(c as MarkedCharacter);
       });
@@ -2578,7 +2640,7 @@ qwenVoiceRouter.post(
       });
     }
     /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice. */
-    const character = await readRowForDesign<CastCharacter>(bookDir, characterId);
+    const character = await readRowForDesign(bookDir, characterId);
     if (!character) {
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }

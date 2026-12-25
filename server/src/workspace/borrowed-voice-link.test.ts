@@ -1,0 +1,38 @@
+/* #6243 -- which rows only borrowed their voice link. src/lib/voice-status.test.ts holds the same
+   table for the browser's copy of the rule: change both. */
+import { describe, expect, it } from 'vitest';
+import { borrowsVoiceLink, type BorrowableRow } from './borrowed-voice-link.js';
+
+type Row = BorrowableRow;
+const slot = { overrideTtsVoices: { qwen: { name: 'qwen-u' } } };
+const full = { matchedFrom: { bookId: 'b0', characterId: 'x', confidence: 1 } };
+/** [what, the row, another row of the same book, does the row only borrow its link] */
+const CASES: [string, Row, Row, boolean][] = [
+  ['a full link', { id: 'bob', voiceId: 'v', ...full }, { id: 'v' }, false],
+  ['a title-only matchedFrom', { id: 'bob', matchedFrom: {} }, { id: 'x' }, true],
+  ['no voiceId', { id: 'bob' }, { id: 'x' }, false],
+  ['its own id as voiceId', { id: 'bob', voiceId: 'bob' }, { id: 'x', voiceId: 'bob', ...slot }, false],
+  ['a voiceId no other row has', { id: 'bob', voiceId: 'v' }, { id: 'x', voiceId: 'w', ...slot }, false],
+  ["another row's id", { id: 'bob', voiceId: 'v', ...slot }, { id: 'v' }, true],
+  ['the voiceId of a fully linked row', { id: 'bob', voiceId: 'v', ...slot }, { id: 'x', voiceId: 'v', ...full }, true],
+  ['no slot, and the voiceId of a row with one', { id: 'bob', voiceId: 'v' }, { id: 'x', voiceId: 'v', ...slot }, true],
+  ['a slot, and the voiceId of a row with none', { id: 'bob', voiceId: 'v', ...slot }, { id: 'x', voiceId: 'v' }, false],
+  [
+    'a slot with no uuid, and the voiceId of a row with a slot and a uuid',
+    { id: 'bob', voiceId: 'v', ...slot },
+    { id: 'x', voiceId: 'v', voiceUuid: 'u', ...slot },
+    true,
+  ],
+  [
+    'a slot and a uuid, and the voiceId of a row with both',
+    { id: 'bob', voiceId: 'v', voiceUuid: 'w', ...slot },
+    { id: 'x', voiceId: 'v', voiceUuid: 'u', ...slot },
+    false,
+  ],
+];
+
+describe('borrowsVoiceLink (#6243)', () => {
+  it.each(CASES)('%s', (_what, row, other, borrows) => {
+    expect(borrowsVoiceLink(row, [other, row])).toBe(borrows);
+  });
+});

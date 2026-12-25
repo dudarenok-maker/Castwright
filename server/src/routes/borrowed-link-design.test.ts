@@ -2,7 +2,7 @@
    A design matches rows by `voiceId ?? id`, so designing that row wrote onto the character
    it was borrowed from. Every design entry point now drops the borrowed link first. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -172,13 +172,17 @@ beforeAll(async () => {
   const { castDesignRouter } = await import('./cast-design.js');
   const { singleDesignRouter } = await import('./single-design.js');
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  const { voicesRouter } = await import('./voices.js');
+  const { bookStateRouter } = await import('./book-state.js');
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
-  ({ readRowForDesign } = await import('../workspace/borrowed-voice-link.js'));
+  ({ readRowForDesign } = await import('./qwen-voice.js'));
   app = express();
   app.use(express.json());
   app.use('/api/books', castDesignRouter);
   app.use('/api/books', singleDesignRouter);
   app.use('/api/books', qwenVoiceRouter);
+  app.use('/api/books', bookStateRouter);
+  app.use('/api/voices', voicesRouter);
 });
 
 beforeEach(() => {
@@ -346,5 +350,230 @@ describe('readRowForDesign (#6243)', () => {
     const bob = readRow('Book One', 'bob');
     expect(bob.voiceId).toBeUndefined();
     expect(bob.voiceUuid).toBe('bob-uuid');
+  });
+});
+
+/** Bob's row after an old Assign and a later design of the narrator: a slot with the narrator's
+    voice name, no uuid, and the narrator's `voiceId`. It renders from `qwen-narrator`. */
+const borrowedSlot = (extra: Row = {}): Row => ({
+  voiceId: 'narrator',
+  ttsEngine: 'qwen',
+  overrideTtsVoices: { qwen: { name: `qwen-${NARRATOR_UUID}` } },
+  ...extra,
+});
+const override = (id: string, value: unknown) =>
+  request(app)
+    .put(`/api/voices/${id}/override`)
+    .send({ override: value, scope: 'series', bookId: bookId('Book One') });
+
+describe('an action on the source leaves a borrowing row alone (#6243)', () => {
+  it.each(ENTRY_NAMES.flatMap((entry) => [true, false].map((isStandalone) => ({ entry, isStandalone }))))(
+    '$entry, standalone $isStandalone: a design of the narrator writes to no borrowing row',
+    async ({ entry, isStandalone }) => {
+      standalone = isStandalone;
+      writeBook('Book One', 1, [
+        row('narrator', { voiceId: 'narrator' }),
+        row('bob', { voiceId: 'narrator' }),
+        row('dan', { voiceId: 'dan' }),
+      ]);
+      writeBook('Book Two', 2, [row('cal', { voiceId: 'narrator', matchedFrom: { bookTitle: 'Book One' } })]);
+      const before = { bob: readRow('Book One', 'bob'), cal: readRow('Book Two', 'cal') };
+
+      await ENTRY_POINTS[entry]('Book One', 'narrator');
+      const name = `qwen-${readRow('Book One', 'narrator').voiceUuid}`;
+      expect((await override('narrator', { engine: 'qwen', name })).status).toBe(204);
+
+      expect(readRow('Book One', 'narrator').overrideTtsVoices.qwen.name).toBe(name);
+      expect(readRow('Book One', 'bob')).toEqual(before.bob);
+      expect(readRow('Book Two', 'cal')).toEqual(before.cal);
+    },
+  );
+
+  it('a uuid minted from the old-format voice is not put on a borrowing row, which keeps that voice', async () => {
+    const n = narrator(undefined);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot({ overrideTtsVoices: { qwen: { name: n.name } } }))]);
+    const before = readRow('Book One', 'bob');
+
+    await ENTRY_POINTS['JSON route']('Book One', 'narrator');
+
+    expect(readRow('Book One', 'narrator').voiceUuid).toEqual(expect.any(String));
+    expect(readRow('Book One', 'bob')).toEqual(before);
+    expect(readPt('qwen-narrator')).toBe('NARRATOR-VOICE');
+  });
+
+  it('nor when the shared voiceId is no row id, before and after the source has a uuid', async () => {
+    writeBook('Book One', 1, [
+      row('narrator', { voiceId: 'v_n', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-v_n' } } }),
+      row('bob', { voiceId: 'v_n' }),
+      row('dan', { voiceId: 'v_n', overrideTtsVoices: { qwen: { name: `qwen-${NARRATOR_UUID}` } } }),
+    ]);
+    const bob = readRow('Book One', 'bob');
+    await ENTRY_POINTS['JSON route']('Book One', 'narrator');
+    expect(readRow('Book One', 'bob')).toEqual(bob);
+
+    const dan = readRow('Book One', 'dan');
+    writeBook('Book One', 1, [readRow('Book One', 'narrator'), { ...dan, voiceUuid: undefined }]);
+    const before = readRow('Book One', 'dan');
+    expect((await override('v_n', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect(readRow('Book One', 'dan')).toEqual(before);
+    expect(readRow('Book One', 'narrator').ttsEngine).toBe('kokoro');
+  });
+
+  it('a variant of the narrator is not put on a borrowing row', async () => {
+    const n = narrator(undefined);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot({ overrideTtsVoices: { qwen: { name: n.name } } }))]);
+    const before = readRow('Book One', 'bob');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+
+    expect(
+      await persistEmotionVariant(bookDir('Book One'), 'narrator', 'sad', 'qwen-narrator__sad', {
+        author: AUTHOR,
+        series: SERIES,
+      }),
+    ).toBe('applied');
+
+    expect(readRow('Book One', 'bob')).toEqual(before);
+  });
+
+  it.each([
+    ['Auto', null],
+    ['a Kokoro pick', { engine: 'kokoro', name: 'af_heart' }],
+  ])('%s on the narrator changes no borrowing row', async (_label, value) => {
+    const n = narrator(NARRATOR_UUID);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot())]);
+    const before = readRow('Book One', 'bob');
+    expect((await override('narrator', value)).status).toBe(204);
+    expect(readRow('Book One', 'bob')).toEqual(before);
+  });
+});
+
+describe("a write that names a borrowing row's own id (#6243)", () => {
+  const libraryNarrator = () =>
+    row('narrator', {
+      voiceId: 'narrator',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } },
+    });
+
+  it.each([true, false])('reaches that row and never the source (standalone %s)', async (isStandalone) => {
+    standalone = isStandalone;
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writeBook('Book One', 1, [libraryNarrator(), row('bob', borrowedSlot())]);
+    const before = readRow('Book One', 'narrator');
+
+    expect((await override('bob', { engine: 'qwen', name: `qwen-${NARRATOR_UUID}` })).status).toBe(204);
+    expect(readRow('Book One', 'bob')).toMatchObject(borrowedSlot());
+
+    expect((await override('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect(readRow('Book One', 'bob').ttsEngine).toBe('kokoro');
+
+    expect((await override('bob', null)).status).toBe(204);
+    expect(readRow('Book One', 'bob').overrideTtsVoices).toBeUndefined();
+    expect(readRow('Book One', 'narrator')).toEqual(before);
+  });
+
+  it('is not refused for a clone on the source, and never names a voice the row cannot render', async () => {
+    writeBook('Book One', 1, [
+      row('narrator', {
+        voiceId: 'narrator',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-c', libraryUuid: 'c', provenance: 'cloned' } },
+      }),
+      row('bob', { voiceId: 'narrator' }),
+    ]);
+    const before = readRow('Book One', 'bob');
+    expect((await override('bob', { engine: 'qwen', name: 'qwen-other' })).status).toBe(404);
+    expect(readRow('Book One', 'bob')).toEqual(before);
+    expect((await override('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+  });
+
+  it.each(['single design', 'JSON route'] as const)(
+    '%s of a row with a slot and no uuid never touches the source',
+    async (entry) => {
+      writePt('qwen-narrator', 'OLD-VOICE');
+      writeBook('Book One', 1, [libraryNarrator(), row('bob', borrowedSlot())]);
+      const before = readRow('Book One', 'narrator');
+
+      const path = entry === 'single design' ? 'bob/design-voice/stream' : 'bob/design-voice';
+      const res = await post('Book One', path, {
+        persona: 'a bright voice',
+        sampleVoiceId: 'bob',
+        modelKey: QWEN_KEY,
+      });
+      expect(res.status).toBe(200);
+
+      const bob = readRow('Book One', 'bob');
+      expect(readRow('Book One', 'narrator')).toEqual(before);
+      expect(readPt('qwen-narrator')).toBe('OLD-VOICE');
+      expect(bob.voiceId).toBeUndefined();
+      expect(bob.overrideTtsVoices.qwen.name).toBe(`qwen-${bob.voiceUuid}`);
+      expect(existsSync(qwenVoicePtPath(`qwen-${bob.voiceUuid}`))).toBe(true);
+    },
+  );
+});
+
+describe('a borrowed slot whose voice file is gone (#6243)', () => {
+  const served = async () => {
+    const res = await request(app).get(`/api/books/${bookId('Book One')}/state`);
+    expect(res.status).toBe(200);
+    return (res.body.cast.characters as Row[]).find((c) => c.id === 'bob')!;
+  };
+
+  it('is not served, so the row reads "Needs voice"', async () => {
+    const n = narrator(NARRATOR_UUID);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot())]);
+    expect((await served()).overrideTtsVoices?.qwen).toBeUndefined();
+    expect(readRow('Book One', 'bob')).toMatchObject(borrowedSlot());
+  });
+
+  it('is served while the file under its voiceId is there', async () => {
+    const n = narrator(NARRATOR_UUID);
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot())]);
+    expect((await served()).overrideTtsVoices.qwen.name).toBe(`qwen-${NARRATOR_UUID}`);
+  });
+
+  it('full-cast job: the row is designed, its persona written first', async () => {
+    const n = narrator(NARRATOR_UUID);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot({ voiceStyle: undefined }))]);
+    const before = readRow('Book One', 'narrator');
+
+    await ENTRY_POINTS['full-cast job']('Book One', 'bob');
+
+    expect(readRow('Book One', 'bob').voiceStyle).toBe('a bright voice');
+    expectOwnVoice(readRow('Book One', 'bob'), 'full-cast job');
+    expect(readRow('Book One', 'narrator')).toEqual(before);
+    expect(readPt(n.name)).toBe('NARRATOR-VOICE');
+  });
+});
+
+describe('readRowForDesign on a slot with no uuid (#6243)', () => {
+  it('gives the row a copy of the voice it renders from, variants included', async () => {
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writePt('qwen-narrator__sad', 'OLD-SAD');
+    const qwen = { name: 'qwen-narrator', variants: { sad: { name: 'qwen-narrator__sad' }, angry: { name: 'x' } } };
+    writeBook('Book One', 1, [row('narrator', { voiceId: 'narrator' }), row('bob', borrowedSlot({ overrideTtsVoices: { qwen } }))]);
+
+    await readRowForDesign(bookDir('Book One'), 'bob');
+
+    const bob = readRow('Book One', 'bob');
+    const key = `qwen-${bob.voiceUuid}`;
+    expect(bob.voiceId).toBeUndefined();
+    expect(bob.overrideTtsVoices.qwen).toEqual({ name: key, variants: { sad: { name: `${key}__sad` } } });
+    expect(readPt(key)).toBe('OLD-VOICE');
+    expect(readPt(`${key}__sad`)).toBe('OLD-SAD');
+    expect(readPt('qwen-narrator')).toBe('OLD-VOICE');
+  });
+
+  it('keeps the voice of a row in the old override format', async () => {
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writeBook('Book One', 1, [
+      row('narrator', { voiceId: 'narrator' }),
+      row('bob', { voiceId: 'narrator', overrideTtsVoice: { engine: 'qwen', name: 'qwen-narrator' } }),
+    ]);
+    await readRowForDesign(bookDir('Book One'), 'bob');
+    const bob = readRow('Book One', 'bob');
+    expect(bob.overrideTtsVoices.qwen.name).toBe(`qwen-${bob.voiceUuid}`);
+    expect(readPt(`qwen-${bob.voiceUuid}`)).toBe('OLD-VOICE');
   });
 });

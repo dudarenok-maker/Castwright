@@ -15,7 +15,7 @@ import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { BOOK_GONE, withBookOps } from '../workspace/book-op-lock.js';
-import { borrowsVoiceLink, withoutVoiceLink } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, withoutDeadSlots, withoutVoiceLink } from '../workspace/borrowed-voice-link.js';
 import { withCastLocks } from '../workspace/cast-lock.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { castJsonPath } from '../workspace/paths.js';
@@ -98,7 +98,7 @@ castCopyVoiceRouter.post(
             return refuse(404, "That voice's character isn't in its book any more. Reload the page and try again.");
           }
           const src = normaliseCastCharacter(found);
-          const target = normaliseCastCharacter(cast.characters[i]);
+          const target = normaliseCastCharacter((await withoutDeadSlots(cast.characters))[i]);
           sourceName = src.name ?? '';
 
           const from = await resolveVoiceForCopy(src);

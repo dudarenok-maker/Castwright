@@ -1,8 +1,9 @@
 /* #6243: a voice link that an old "Assign" left on a row. It names another character's voice but
    holds no voice, and a design of the row would write to that character's voice through it. */
-import { withCastLock } from './cast-lock.js';
-import { castJsonPath } from './paths.js';
-import { readJson, writeJsonAtomic } from './state-io.js';
+import { stat } from 'node:fs/promises';
+import { hasClonedProvenance } from '../tts/clone-engines.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { qwenVoicePtPath } from './paths.js';
 
 export interface BorrowableRow {
   id: string;
@@ -16,14 +17,15 @@ export interface BorrowableRow {
 }
 
 /* The singular overrideTtsVoice is the old format; the render still counts it (voice-mapping.ts). */
-const hasSlot = (r: BorrowableRow): boolean =>
+export const hasSlot = (r: BorrowableRow): boolean =>
   !!(
     r.overrideTtsVoices?.qwen?.name ||
     r.overrideTtsVoices?.qwen?.libraryUuid ||
     (r.overrideTtsVoice?.engine === 'qwen' && r.overrideTtsVoice.name)
   );
 
-/** Does this row carry a link it only borrowed? Never true for a link that names a book. */
+/** Does this row carry a link it only borrowed? Never true for a link that names a book.
+    The browser has the same rule (src/lib/voice-status.ts). */
 export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boolean {
   if (row.matchedFrom?.bookId) return false;
   if (row.matchedFrom) return true;
@@ -32,7 +34,9 @@ export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boo
     (o) =>
       o.id !== row.id &&
       (o.id === row.voiceId ||
-        (o.voiceId === row.voiceId && (!!o.matchedFrom?.bookId || (hasSlot(o) && !hasSlot(row))))),
+        (o.voiceId === row.voiceId &&
+          (!!o.matchedFrom?.bookId ||
+            (hasSlot(o) && (!hasSlot(row) || (!!o.voiceUuid && slotOnLinkFile(row))))))),
   );
 }
 
@@ -46,29 +50,49 @@ export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   return next;
 }
 
-/** Read the row a design is about to start from, dropping a borrowed link from cast.json first.
-    A row with no Qwen slot loses its `voiceUuid` too: an older design can have stamped the
-    source's uuid on it. A slot without a uuid renders from the file under `voiceId`, so that
-    row is left as it is. */
-export async function readRowForDesign<T extends BorrowableRow>(
-  bookDir: string,
-  characterId: string,
-): Promise<T | undefined> {
-  const read = async () => {
-    const cast = await readJson<{ characters?: T[] }>(castJsonPath(bookDir));
-    const row = cast?.characters?.find((c) => c.id === characterId);
-    const repair = !!row && borrowsVoiceLink(row, cast!.characters!) && (!hasSlot(row) || !!row.voiceUuid);
-    return { cast, row, repair };
-  };
-  const peek = await read();
-  if (!peek.repair) return peek.row;
-  return withCastLock(bookDir, async () => {
-    const { cast, row, repair } = await read();
-    if (!cast?.characters || !row || !repair) return row;
-    const next = withoutVoiceLink(row);
-    if (!hasSlot(row)) delete next.voiceUuid;
-    cast.characters[cast.characters.indexOf(row)] = next;
-    await writeJsonAtomic(castJsonPath(bookDir), cast);
-    return next;
-  });
+/** The id this row's voice is written under: its own when its link is only borrowed. */
+export function voiceLinkId(row: BorrowableRow, rows: BorrowableRow[]): string {
+  return borrowsVoiceLink(row, rows) ? row.id : (row.voiceId ?? row.id);
+}
+
+/** A designed slot with no uuid: the row renders from the file under `voiceId`, whatever the slot
+    is called. A cloned slot is never one, even with its library id missing. */
+export function slotOnLinkFile(row: BorrowableRow): boolean {
+  return (
+    hasSlot(row) && !row.voiceUuid && !row.overrideTtsVoices?.qwen?.libraryUuid && !hasClonedProvenance(row, 'qwen')
+  );
+}
+
+/** The row with no Qwen slot, in the old format or the new one. */
+export function withoutQwenSlot<T extends BorrowableRow>(row: T): T {
+  const next = { ...row };
+  if (next.overrideTtsVoices) {
+    next.overrideTtsVoices = { ...next.overrideTtsVoices };
+    delete next.overrideTtsVoices.qwen;
+  }
+  if (next.overrideTtsVoice?.engine === 'qwen') delete next.overrideTtsVoice;
+  return next;
+}
+
+/** Is there no voice file for this key? Only "not found" says so; any other error does not. */
+async function voiceFileGone(key: string): Promise<boolean> {
+  try {
+    await stat(qwenVoicePtPath(key));
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/** The rows as the render sees them. A design of the source used to write its slot onto every row
+    that borrowed its link, so such a slot can name a voice the row has no file for: it is left
+    out, and the row reads as one that needs a voice. */
+export async function withoutDeadSlots<T extends BorrowableRow>(rows: T[]): Promise<T[]> {
+  return Promise.all(
+    rows.map(async (row) =>
+      borrowsVoiceLink(row, rows) && slotOnLinkFile(row) && (await voiceFileGone(qwenStorageKey(row, row.id)))
+        ? withoutQwenSlot(row)
+        : row,
+    ),
+  );
 }

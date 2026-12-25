@@ -625,4 +625,12 @@ describe('POST copy-voice', () => {
     expect(existsSync(join(qwenDir(), mine))).toBe(false);
     expect(existsSync(join(qwenDir(), theirs))).toBe(true);
   });
+
+  it('asks nothing about a borrowed slot whose voice file is gone', async () => {
+    books([wren(), bob({ voiceId: 'wren', overrideTtsVoices: slot(SRC_KEY) })], [character('other', 'Other')]);
+    const res = await copy({}, oneId);
+    expect(res.status).toBe(200);
+    expect(row('Book One', 'bob').overrideTtsVoices).toEqual(slot(`qwen-${row('Book One', 'bob').voiceUuid}`));
+    expect(row('Book One', 'wren')).toEqual(wren());
+  });
 });

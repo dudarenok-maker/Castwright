@@ -74,7 +74,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, voiceLinkId } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -768,7 +768,7 @@ export async function hasClonedSlotAmongMatches(
     const cast = await readJson<CastJson>(castJsonPath(onlyBookDir));
     if (!cast?.characters?.length) return false;
     for (const c of cast.characters) {
-      if ((c.voiceId ?? c.id) !== voiceId) continue;
+      if (voiceLinkId(c, cast.characters) !== voiceId) continue;
       if (cloned(c)) return true;
     }
     return false;
@@ -789,7 +789,7 @@ export async function hasClonedSlotAmongMatches(
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
-          if ((c.voiceId ?? c.id) !== voiceId) continue;
+          if (voiceLinkId(c, cast.characters) !== voiceId) continue;
           if (cloned(c)) return true;
         }
       }
@@ -842,7 +842,7 @@ export async function findClonedVoiceIdsAmongMatches(
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
-          if (characterHasClonedSlot(c)) cloned.add(c.voiceId ?? c.id);
+          if (characterHasClonedSlot(c)) cloned.add(voiceLinkId(c, cast.characters));
         }
       }
     }
@@ -989,8 +989,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
          the old folder from a lock-free peek). The series walk below runs only when
          that locked read says the book is confirmed, and takes each book's op itself
          (never nested). A Save for a book that is gone falls through to the walk. */
+      /* #6243 -- a standalone has no series, and the walk skips it: the write is for that book. */
       const own = await withBookOp(bookId!, async (b) =>
-        b.state.castConfirmed === true ? undefined : apply(undefined, b.bookDir),
+        b.state.castConfirmed === true && b.state.isStandalone !== true ? undefined : apply(undefined, b.bookDir),
       );
       if (own !== undefined && own !== BOOK_GONE) return respond(own);
     }
@@ -1072,7 +1073,9 @@ function assertBooksTreeListable(): void {
 export async function forEachMatchingCastCharacter(
   voiceId: string,
   seriesFilter: { author: string; series: string } | undefined,
-  mutate: (character: CastCharacter, bookDir: string) => CastCharacter,
+  /* #6243 — `borrowed`: the row only borrowed its link (borrowed-voice-link.ts). It is matched
+     by the borrowed id AND by its own; a mutate that writes a voice must take only the latter. */
+  mutate: (character: CastCharacter, bookDir: string, borrowed: boolean) => CastCharacter,
   /* fs-61 — when `seriesFilter` is absent, restrict the write to exactly this
      book's directory instead of the whole workspace. Every standalone book
      resolves to the same synthetic (author: X, series: "Standalones") pair,
@@ -1109,11 +1112,13 @@ export async function forEachMatchingCastCharacter(
       if (!cast?.characters?.length) return 0;
       let updated = 0;
       let dirty = false;
+      const before = [...cast.characters];
       for (let i = 0; i < cast.characters.length; i++) {
         const original = cast.characters[i];
+        const borrowed = borrowsVoiceLink(original, before);
         const id = original.voiceId ?? original.id;
-        if (id !== voiceId) continue;
-        const next = mutate(original, onlyBookDir);
+        if (id !== voiceId && !(borrowed && original.id === voiceId)) continue;
+        const next = mutate(original, onlyBookDir, borrowed);
         cast.characters[i] = next;
         dirty = true;
         /* A `mutate` that deliberately declines a character (a clone-consent
@@ -1175,11 +1180,13 @@ export async function forEachMatchingCastCharacter(
             if (!cast?.characters?.length) return 0;
             let bookUpdated = 0;
             let dirty = false;
+            const before = [...cast.characters];
             for (let i = 0; i < cast.characters.length; i++) {
               const original = cast.characters[i];
+              const borrowed = borrowsVoiceLink(original, before);
               const id = original.voiceId ?? original.id;
-              if (id !== voiceId) continue;
-              const next = mutate(original, dir);
+              if (id !== voiceId && !(borrowed && original.id === voiceId)) continue;
+              const next = mutate(original, dir, borrowed);
               cast.characters[i] = next;
               dirty = true;
               /* See the onlyBookDir branch above — a declined (same-reference)
@@ -1323,7 +1330,14 @@ export async function applyOverrideToCastFiles(
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
-    (original, dir) => {
+    (original, dir, borrowed) => {
+      /* #6243 — a borrowing row takes only a write that names its own id, and a designed voice
+         only under a name it renders from or already has. */
+      if (borrowed) {
+        if (original.id !== voiceId) return original;
+        const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
+        if (override?.engine === 'qwen' && !ownNames.includes(override.name)) return original;
+      }
       if (
         keepOwnSlot &&
         override?.engine === 'qwen' &&

@@ -178,6 +178,7 @@ import {
   preserveNotLinkedToOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
+import { withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   collectOrphanedCharacterFallbacks,
@@ -554,7 +555,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
     /* #4040 — serve no emotion variant whose base was redesigned since (after the
        tokens above, which describe the bytes on disk). */
     if (cast?.characters && Array.isArray(cast.characters)) {
-      cast.characters = await dropStaleVariants(cast.characters);
+      /* #6243 — nor a borrowed slot whose voice file is gone: the row needs a voice. */
+      cast.characters = await withoutDeadSlots(
+        (await dropStaleVariants(cast.characters)) as BorrowableRow[],
+      );
     }
 
     /* #2040 Wave 3 review round 1 IMPORTANT — loaded as its OWN statement
