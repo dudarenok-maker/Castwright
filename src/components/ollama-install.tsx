@@ -2,9 +2,11 @@
  *
  * State machine surfaced to the user:
  *   not-detected → installing (with progress %) → installed-and-ready
+ * On Linux (canInstall: false) the app installs nothing: the card shows the
+ * command to run and a "Check again" button instead (#6138).
  *
  * Backed by:
- *   GET  /api/ollama/detect      → { installed, version }
+ *   GET  /api/ollama/detect      → { installed, version, canInstall }
  *   POST /api/ollama/install     → { id, status, ... } (202)
  *   GET  /api/ollama/install/:id → poll
  *   POST /api/ollama/install/:id/recheck → re-probe (Windows GUI path)
@@ -13,7 +15,7 @@
  * job and doesn't reach into redux. The Admin → Model Manager pane mounts
  * it and renders it as a fully-encapsulated card. */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PrimaryButton } from './primitives';
 import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 
@@ -33,11 +35,17 @@ export interface InstallJob {
 interface DetectResp {
   installed: boolean;
   version: string | null;
+  /* Missing counts as true. */
+  canInstall?: boolean;
 }
 
 /* Poll interval while a job is mid-flight. Slow enough to keep the
    server happy, fast enough that a progress bar feels responsive. */
 const POLL_INTERVAL_MS = 1_000;
+
+const LINUX_INSTALL_COMMAND = 'curl -fsSL https://ollama.com/install.sh | sh';
+
+const TOUCH_TARGET = 'min-h-[44px] fine-pointer:min-h-0';
 
 function pct(job: InstallJob): number | null {
   if (job.status === 'installed') return 100;
@@ -49,11 +57,79 @@ function formatMB(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function ManualInstall({
+  busy,
+  stillAbsent,
+  error,
+  onCheck,
+}: {
+  busy: boolean;
+  stillAbsent: boolean;
+  error: string | null;
+  onCheck: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const resetRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(resetRef.current), []);
+
+  const copy = async () => {
+    try {
+      /* Missing over plain HTTP on a phone; the text stays selectable. */
+      await navigator.clipboard.writeText(LINUX_INSTALL_COMMAND);
+      setCopied(true);
+      clearTimeout(resetRef.current);
+      resetRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="ollama-install-manual"
+      className="rounded-2xl border border-ink/10 bg-white p-4 space-y-3 text-xs text-ink/60 break-words"
+    >
+      <p className="text-sm font-semibold text-ink">Install Ollama with one command</p>
+      <p>
+        Castwright can't install Ollama on Linux by itself. Run this in a terminal on the computer
+        that runs Castwright:
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="min-w-0 flex-1 basis-48 select-all whitespace-pre-wrap break-all rounded-xl bg-ink/5 p-3 font-mono text-ink">
+          {LINUX_INSTALL_COMMAND}
+        </code>
+        <PrimaryButton variant="ghost" size="sm" onClick={copy} icon={false} className={TOUCH_TARGET}>
+          {copied ? 'Copied' : 'Copy'}
+        </PrimaryButton>
+      </div>
+      <p>It asks for your password. When it's done, press Check again.</p>
+      <PrimaryButton
+        variant="dark"
+        onClick={onCheck}
+        disabled={busy}
+        icon={false}
+        className={TOUCH_TARGET}
+      >
+        Check again
+      </PrimaryButton>
+      {stillAbsent && (
+        <p role="status">
+          Ollama isn't answering yet. If the command has finished, start it with "ollama serve", then
+          check again.
+        </p>
+      )}
+      {error && <p className="text-rose-700">{error}</p>}
+    </div>
+  );
+}
+
 export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}) {
   const [detect, setDetect] = useState<DetectResp | null>(null);
   const [job, setJob] = useState<InstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stillAbsent, setStillAbsent] = useState(false);
 
   const doDetect = useCallback(async () => {
     try {
@@ -61,8 +137,10 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
       if (!res.ok) throw new Error(`detect failed: HTTP ${res.status}`);
       const body = (await res.json()) as DetectResp;
       setDetect(body);
+      return body;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return null;
     }
   }, []);
 
@@ -113,11 +191,23 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     }
   };
 
-  /* Three top-level states the UI surfaces:
+  const checkAgain = async () => {
+    setError(null);
+    setStillAbsent(false);
+    setBusy(true);
+    const body = await doDetect();
+    setBusy(false);
+    if (body?.installed) onInstalled?.();
+    else if (body) setStillAbsent(true);
+  };
+
+  /* Top-level states the UI surfaces:
        1. installed (either detected at boot or the job just finished)
        2. in-flight job (detecting / downloading / installing)
-       3. not-installed, no active job — show the "Install Ollama" button
-     Plus error overlays. */
+       3. not-installed, no active job — show the "Install Ollama" button, or
+          the manual command when the server can't install it
+     Plus error overlays. Until detect answers, no install affordance shows:
+     the server may be one that can't install. */
 
   if (detect?.installed) {
     return (
@@ -143,6 +233,38 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
           </button>
         </div>
       </div>
+    );
+  }
+
+  if (!detect) {
+    return (
+      <div
+        data-testid="ollama-install-checking"
+        className="rounded-2xl border border-ink/10 bg-white p-4 space-y-3 text-xs text-ink/60"
+      >
+        {error ? (
+          <>
+            <p className="text-rose-700">{error}</p>
+            <PrimaryButton
+              variant="dark"
+              onClick={checkAgain}
+              disabled={busy}
+              icon={false}
+              className={TOUCH_TARGET}
+            >
+              Check again
+            </PrimaryButton>
+          </>
+        ) : (
+          <p>Checking for Ollama…</p>
+        )}
+      </div>
+    );
+  }
+
+  if (detect.canInstall === false) {
+    return (
+      <ManualInstall busy={busy} stillAbsent={stillAbsent} error={error} onCheck={checkAgain} />
     );
   }
 

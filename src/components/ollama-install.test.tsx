@@ -242,3 +242,91 @@ describe('OllamaInstall — not detected', () => {
     await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1), { timeout: 5000 });
   });
 });
+
+describe('OllamaInstall — manual install (canInstall: false, #6138)', () => {
+  const COMMAND = 'curl -fsSL https://ollama.com/install.sh | sh';
+  const absent = { installed: false, version: null, canInstall: false };
+  const present = { installed: true, version: 'ollama version 0.5.4', canInstall: false };
+
+  function detectAnswers(...answers: unknown[]) {
+    let i = 0;
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(answers[Math.min(i++, answers.length - 1)])),
+    );
+  }
+
+  it('shows the manual card with the exact command and no Install button', async () => {
+    detectAnswers(absent);
+    render(<OllamaInstall />);
+    const card = await screen.findByTestId('ollama-install-manual');
+    expect(screen.getByText('Install Ollama with one command')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Castwright can't install Ollama on Linux by itself. Run this in a terminal on the computer that runs Castwright:",
+      ),
+    ).toBeInTheDocument();
+    expect(card.querySelector('code')?.textContent).toBe(COMMAND);
+    expect(
+      screen.getByText("It asks for your password. When it's done, press Check again."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install/i })).not.toBeInTheDocument();
+  });
+
+  it('shows no Install button before detect has answered', () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    render(<OllamaInstall />);
+    expect(screen.queryByRole('button', { name: /install/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the Install button when canInstall is true', async () => {
+    detectAnswers({ installed: false, version: null, canInstall: true });
+    render(<OllamaInstall />);
+    expect(await screen.findByRole('button', { name: 'Install Ollama' })).toBeInTheDocument();
+    expect(screen.queryByTestId('ollama-install-manual')).not.toBeInTheDocument();
+  });
+
+  it('Check again with an installed answer shows the installed card and calls onInstalled once', async () => {
+    const onInstalled = vi.fn();
+    detectAnswers(absent, present);
+    render(<OllamaInstall onInstalled={onInstalled} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByTestId('ollama-install-ready')).toBeInTheDocument();
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('Check again without success shows the "not answering yet" sentence', async () => {
+    const onInstalled = vi.fn();
+    const sentence =
+      'Ollama isn\'t answering yet. If the command has finished, start it with "ollama serve", then check again.';
+    detectAnswers(absent, absent);
+    render(<OllamaInstall onInstalled={onInstalled} />);
+    const button = await screen.findByRole('button', { name: 'Check again' });
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(onInstalled).not.toHaveBeenCalled();
+  });
+
+  it('Copy writes the command and says Copied', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    detectAnswers(absent);
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(COMMAND);
+  });
+
+  it.each([
+    ['rejects', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } }],
+    ['is missing', {}],
+  ])('a clipboard that %s does not throw and leaves the command', async (_name, nav) => {
+    vi.stubGlobal('navigator', nav);
+    detectAnswers(absent);
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument());
+    expect(screen.getByText(COMMAND)).toBeInTheDocument();
+  });
+});
