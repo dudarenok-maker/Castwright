@@ -31,7 +31,7 @@ Owner decision, final: **copy**. The character gets its own copy of the voice. L
 8. **A target with its own designed voice asks first,** a designed library voice on Coqui included. The server decides (`voice_exists`), so a stale page cannot replace a voice without the question.
 9. **A voice in the wrong language is refused** in exactly the cases where the render would drop it: the target's book is not English, and the voice's file does not record that book's language.
 10. **Emotion variants are copied** if they are still current for the source's base voice. Stale ones may be copied on disk, but the row does not name them, and the sweep at server start removes them.
-11. **When both engines are presets, today's write stays,** for every card.
+11. **Replaced by #6259.** Between preset voices, Assign pins exactly the voice named on the card, for that row only: it writes that engine's slot on the target and moves the target to that engine. A cloned card, a card from My voices and a target that uses a cloned voice are refused, with nothing written.
 12. **The copy is a different person.** See "The copied row".
 13. **An analysis in progress refuses the copy** with the usual `book_busy` answer. A locked row can be assigned, as today, and stays locked.
 
@@ -73,7 +73,7 @@ The profile drawer has the same problem in the browser: it starts from the card'
 
 | Effective engine | Project engine | Source card | Target | Result |
 |---|---|---|---|---|
-| preset | preset | any | any | Today's preset write, unchanged |
+| preset | preset | any | any | The voice named on the card is pinned on this row and the row moves to that engine; a cloned card, a card from My voices or a target with a cloned voice is refused (#6259) |
 | either is Qwen | either is Qwen | cloned, in the slot of either engine | any | Refused; nothing written |
 | either is Qwen | either is Qwen | has `voiceOwner` | uses a cloned voice | Refused |
 | either is Qwen | either is Qwen | has `voiceOwner` | is that character, or is properly linked to that voice | Nothing changes |
@@ -81,7 +81,7 @@ The profile drawer has the same problem in the browser: it starts from the card'
 | either is Qwen | either is Qwen | has `voiceOwner` | own designed voice | Asks; copied on yes |
 | either is Qwen | either is Qwen | has `voiceOwner` | no designed voice | Copied; target set to Qwen |
 | Qwen | any | no `voiceOwner` | any | "No designed voice yet"; nothing written |
-| preset (pinned) | Qwen | no `voiceOwner` | any | Today's preset write |
+| preset (pinned) | Qwen | no `voiceOwner` | any | The card's preset voice for the target's engine is pinned on this row, with the same refusals; a card with no such voice writes nothing (#6259) |
 
 Presets are Kokoro, Coqui and Gemini. A target pinned to a preset engine on a Qwen project moves to Qwen when it gets a copy: the user picked a Qwen voice for it. One copy runs at a time. A second Assign meanwhile shows "Still assigning the last voice. Try again in a moment." and does nothing.
 
@@ -132,7 +132,6 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 ## Known limits, not changed here
 
 - If one book lists the same person as two rows, a series rebaseline gives both the first row's `voiceId`. The second then reads as a borrowing row, so a later preset pick or emotion variant for one no longer reaches the other. Merging the rows avoids it; the decision is in #6283.
-- **Preset engines:** Assign writes the source's `voiceId`, which only seeds the choice inside the target's own voice profile. So the target may get a different preset voice from the one on the card. This needs its own decision.
 - **Rows that share a voice file.** Two rows of one book can hold the same slot and uuid from before this change. Such a row has a voice and is not in "Design full cast", but a new design on either side still changes both, as today. Assigning the voice again gives the row its own copy.
 - **A source from before `voiceUuid`.** The source has a slot and no uuid, and an old Assign gave its `voiceId` to a row that later got a voice and a uuid of its own. If no row has that `voiceId` as its id, nothing in the rows says which one borrowed it, and the source is taken for the borrower. Its voice is kept: a design first copies its file to a uuid of its own.
 - **Names on a shared card.** A borrowing row still finds the source's card, so a label that comes from the card (its name, "Sampled", "Generated") can be the source's until the row is designed or assigned again.
