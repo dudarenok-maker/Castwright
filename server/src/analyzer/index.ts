@@ -38,8 +38,8 @@ import {
   getResolvedOllamaUrl,
   getResolvedOllamaModel,
   getResolvedGeminiAnalysisModel,
-  chosenLocalModelUnderGemini,
 } from '../config/ollama-resolved.js';
+import { resolveDefaultAnalysisTarget } from './default-analysis-target.js';
 import { configValue } from '../config/resolver.js';
 import { inferEngineFromModelId, parseEndpointModelId, type AnalysisEngine } from './model-id.js';
 import { resolveEndpointApiKey } from '../workspace/analyzer-endpoints.js';
@@ -126,11 +126,29 @@ export function fallbackSwitchKey(primary: Pick<AnalyzerSelection, 'engine' | 'm
   return primary.engine === 'local' ? 'local' : `${primary.engine}:${primary.model}`;
 }
 
+function geminiKeyRequiredError(): Error {
+  return new Error(
+    'GEMINI_API_KEY is required when analyzer engine is Gemini. ' +
+      'Set it in Admin → Model Manager → Gemini API key, ' +
+      'or in server/.env for CI / power users.',
+  );
+}
+
 export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelection {
-  /* #5127 — a local model picked under the Gemini engine runs locally when the request names none. */
+  /* #6222 — a request that names no model and no engine takes the default target. */
   if (!opts.model && !opts.engine) {
-    const localPick = chosenLocalModelUnderGemini();
-    if (localPick) return selectAnalyzer({ ...opts, model: localPick, modelSource: 'settings' });
+    const target = resolveDefaultAnalysisTarget();
+    if (target.engine === null) {
+      if (target.refusal === 'no-gemini-key') throw geminiKeyRequiredError();
+      /* Only the OpenAI-compatible engine takes the caller's source for a saved id. */
+      const source =
+        getResolvedAnalysisEngine() === 'openai' && target.reason !== 'none-chosen'
+          ? (opts.modelSource ?? 'settings')
+          : 'settings';
+      throw new AnalyzerEndpointMissingError(target.endpointId, source, target.reason);
+    }
+    const model = target.engine === 'openai' ? target.modelId : target.model;
+    return selectAnalyzer({ ...opts, engine: target.engine, model, modelSource: 'settings' });
   }
   const engine = opts.engine ?? (opts.model ? inferEngineFromModelId(opts.model) : getResolvedAnalysisEngine());
   /* Plan 49 — read the Gemini API key via the resolver: env wins for CI /
@@ -173,13 +191,7 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
   }
 
   // engine === 'gemini'
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is required when analyzer engine is Gemini. ' +
-        'Set it in Admin → Model Manager → Gemini API key, ' +
-        'or in server/.env for CI / power users.',
-    );
-  }
+  if (!apiKey) throw geminiKeyRequiredError();
   const model = opts.model ?? getResolvedGeminiAnalysisModel();
   return {
     analyzer: new GeminiAnalyzer({ apiKey, model }),

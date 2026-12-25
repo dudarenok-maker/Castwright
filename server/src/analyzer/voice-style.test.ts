@@ -24,6 +24,7 @@ import {
   resolvePersonaLocalModel,
   personaSharesGpu,
   generateVoiceStylePersona,
+  PERSONA_GEMINI_NEEDS_KEY,
 } from './voice-style.js';
 
 const generateContentStream = vi.fn();
@@ -43,12 +44,14 @@ const STOP = (text: string) => stream([{ text, candidates: [{ finishReason: 'STO
 
 let mockApiKey: string | null = 'test-key';
 let mockSettingsPatch: Record<string, unknown> = {};
+/* Hoisted: the resolver reads overrides while this file's imports are still resolving. */
+const overrides = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 vi.mock('../workspace/user-settings.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/user-settings.js')>();
   return {
     ...actual,
     getResolvedGeminiApiKey: () => mockApiKey,
-    readConfigOverrides: () => ({}),
+    readConfigOverrides: () => overrides.current,
     getCachedUserSettings: () => ({ ...actual.DEFAULT_USER_SETTINGS, ...mockSettingsPatch }),
   };
 });
@@ -146,6 +149,7 @@ beforeEach(() => {
   analyzerRateLimiter._reset();
   mockApiKey = 'test-key';
   mockSettingsPatch = {};
+  overrides.current = {};
   delete process.env.VOICE_STYLE_MODEL;
   generateContentStream.mockImplementation(async () =>
     STOP('a poised, confident teenage girl, warm and a little playful, mid-paced'),
@@ -309,47 +313,47 @@ describe('personaSharesGpu', () => {
 
   it("local shares the GPU (today's rule); gemini never does", () => {
     process.env.PERSONA_GEN_ENGINE = 'local';
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
     process.env.PERSONA_GEN_ENGINE = 'gemini';
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
   });
 
   it('an endpoint on no card does not share; one on any card does', () => {
     onEndpoint('none');
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
     onEndpoint('any');
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
   });
 
   it('an endpoint pinned to a card shares only with a Qwen on that card (unknown card fails closed)', () => {
     onEndpoint('cuda:1');
     process.env.QWEN_DEVICE = 'cuda:1';
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
     process.env.QWEN_DEVICE = 'cuda:0';
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
     process.env.QWEN_DEVICE = 'cpu';
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
     process.env.QWEN_DEVICE = 'auto';
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
   });
 
   it('an endpoint id missing from settings fails closed', () => {
     process.env.PERSONA_GEN_ENGINE = 'openai:gone::qwen3';
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
   });
 
   it('an endpoint on any card shares only with a Qwen on a card (W3d same-card rule)', () => {
     onEndpoint('any');
     process.env.QWEN_DEVICE = 'cpu';
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
     process.env.QWEN_DEVICE = 'cuda:1';
-    expect(personaSharesGpu()).toBe(true);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(true);
   });
 });
 
 describe('generateVoiceStylePersona — gemini', () => {
   it('pins the model to gemini-3.1-flash-lite and returns the cleaned persona', async () => {
-    const persona = await generateVoiceStylePersona(MAERIN);
+    const persona = await generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection());
     expect(persona).toBe('a poised, confident teenage girl, warm and a little playful, mid-paced');
     expect(generateContentStream).toHaveBeenCalledTimes(1);
     const call = generateContentStream.mock.calls[0][0] as { model: string; contents: unknown };
@@ -359,7 +363,7 @@ describe('generateVoiceStylePersona — gemini', () => {
 
   it('honours the VOICE_STYLE_MODEL env override', async () => {
     process.env.VOICE_STYLE_MODEL = 'gemini-3-flash-preview';
-    await generateVoiceStylePersona(MAERIN);
+    await generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection());
     expect((generateContentStream.mock.calls[0][0] as { model: string }).model).toBe('gemini-3-flash-preview');
     delete process.env.VOICE_STYLE_MODEL;
   });
@@ -368,26 +372,37 @@ describe('generateVoiceStylePersona — gemini', () => {
     generateContentStream.mockImplementation(async () =>
       STOP('```\nPersona: a warm, gravelly older man, slow and weary\n```'),
     );
-    await expect(generateVoiceStylePersona(MAERIN)).resolves.toBe('a warm, gravelly older man, slow and weary');
+    await expect(generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection())).resolves.toBe('a warm, gravelly older man, slow and weary');
   });
 
   it('throws a clear message when no Gemini API key resolves (no network call)', async () => {
     mockApiKey = null;
-    await expect(generateVoiceStylePersona(MAERIN)).rejects.toThrow(/GEMINI_API_KEY is required/);
+    /* #6222 — only a Gemini engine saved in Advanced settings still insists on a key. */
+    overrides.current = { 'analyzer.personaGeneration.engine': 'gemini' };
+    await expect(generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection())).rejects.toThrow(PERSONA_GEMINI_NEEDS_KEY);
     expect(generateContentStream).not.toHaveBeenCalled();
     mockApiKey = 'test-key';
   });
 
+  it('fails without a request when the key is deleted after the selection was made', async () => {
+    const selection = resolvePersonaSelection();
+    mockApiKey = null;
+    await expect(generateVoiceStylePersona(MAERIN, {}, selection)).rejects.toThrow(
+      /GEMINI_API_KEY is required/,
+    );
+    expect(generateContentStream).not.toHaveBeenCalled();
+  });
+
   it('throws when the model returns an empty persona', async () => {
     generateContentStream.mockImplementation(async () => STOP('   '));
-    await expect(generateVoiceStylePersona(MAERIN)).rejects.toThrow(/empty persona/);
+    await expect(generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection())).rejects.toThrow(/empty persona/);
   });
 
   it("acquires the limiter with today's estimate: ceil(prompt.length / 4) + 200", async () => {
     const acquire = vi.spyOn(analyzerRateLimiter, 'acquire');
     const { buildVoiceStylePrompt } = await import('./voice-style.js');
     const prompt = await buildVoiceStylePrompt(MAERIN);
-    await generateVoiceStylePersona(MAERIN);
+    await generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection());
     expect(acquire.mock.calls[0][0]).toBe('gemini-3.1-flash-lite');
     expect(acquire.mock.calls[0][1]).toBe(Math.ceil(prompt.length / 4) + 200);
     acquire.mockRestore();
@@ -409,7 +424,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     process.env.PERSONA_GEN_ENGINE = 'local';
     const { OllamaTransport } = await import('./transports/ollama-transport.js');
     const send = vi.spyOn(OllamaTransport.prototype, 'send').mockResolvedValue(DONE("A weary miner's voice."));
-    await expect(generateVoiceStylePersona(CHAR, { onCpu: true, keepAlive: 300 })).resolves.toBe("A weary miner's voice.");
+    await expect(generateVoiceStylePersona(CHAR, { onCpu: true, keepAlive: 300 }, resolvePersonaSelection())).resolves.toBe("A weary miner's voice.");
     expect(send).toHaveBeenCalledOnce();
     const req = send.mock.calls[0][0];
     expect(req.structuredOutput).toEqual({ mode: 'off' });
@@ -423,7 +438,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     const { OllamaTransport } = await import('./transports/ollama-transport.js');
     const { LocalUnreachableError } = await import('./ollama.js');
     vi.spyOn(OllamaTransport.prototype, 'send').mockRejectedValue(new LocalUnreachableError('Ollama unreachable'));
-    await expect(generateVoiceStylePersona(CHAR)).rejects.toBeInstanceOf(LocalUnreachableError);
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).rejects.toBeInstanceOf(LocalUnreachableError);
     expect(generateContentStream).not.toHaveBeenCalled();
   });
 
@@ -432,7 +447,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     mockSettingsPatch = { analyzerEndpoints: [ENDPOINT()] };
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const send = vi.spyOn(OpenAITransport.prototype, 'send').mockResolvedValue(DONE('A calm voice.'));
-    await expect(generateVoiceStylePersona(CHAR, { onCpu: true, keepAlive: 300 })).resolves.toBe('A calm voice.');
+    await expect(generateVoiceStylePersona(CHAR, { onCpu: true, keepAlive: 300 }, resolvePersonaSelection())).resolves.toBe('A calm voice.');
     const req = send.mock.calls[0][0];
     expect(req.freeText).toEqual({ absoluteMaxMs: PERSONA_ABSOLUTE_MAX_MS }); // no onCpu / keepAlive for an endpoint
     expect(req.temperature).toBeUndefined();
@@ -444,7 +459,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const { AnalyzerEndpointMissingError } = await import('./errors.js');
     const send = vi.spyOn(OpenAITransport.prototype, 'send');
-    const err = (await generateVoiceStylePersona(CHAR).catch((e: unknown) => e)) as InstanceType<typeof AnalyzerEndpointMissingError>;
+    const err = (await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection()).catch((e: unknown) => e)) as InstanceType<typeof AnalyzerEndpointMissingError>;
     expect(err).toBeInstanceOf(AnalyzerEndpointMissingError);
     expect(err.endpointId).toBe('gone');
     expect(err.source).toBe('persona');
@@ -461,7 +476,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const { AnalyzerKeyOriginError } = await import('./errors.js');
     const send = vi.spyOn(OpenAITransport.prototype, 'send');
-    await expect(generateVoiceStylePersona(CHAR)).rejects.toBeInstanceOf(AnalyzerKeyOriginError);
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).rejects.toBeInstanceOf(AnalyzerKeyOriginError);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -471,7 +486,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const { AnalyzerUnreachableError } = await import('./errors.js');
     vi.spyOn(OpenAITransport.prototype, 'send').mockRejectedValue(new AnalyzerUnreachableError('Lab is unreachable', 'openai'));
-    await expect(generateVoiceStylePersona(CHAR)).rejects.toBeInstanceOf(AnalyzerUnreachableError);
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).rejects.toBeInstanceOf(AnalyzerUnreachableError);
     expect(generateContentStream).not.toHaveBeenCalled();
   });
 
@@ -480,7 +495,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     process.env.PERSONA_GEN_ENGINE = 'local';
     const { OllamaTransport } = await import('./transports/ollama-transport.js');
     const ollamaSend = vi.spyOn(OllamaTransport.prototype, 'send').mockResolvedValue(DONE('A voice.'));
-    await generateVoiceStylePersona(CHAR, { onCpu: false, keepAlive: 0, signal: ac.signal });
+    await generateVoiceStylePersona(CHAR, { onCpu: false, keepAlive: 0, signal: ac.signal }, resolvePersonaSelection());
     expect(ollamaSend.mock.calls[0][0].signal).toBe(ac.signal);
     expect(ollamaSend.mock.calls[0][0].freeText).toEqual({ onCpu: false, keepAlive: 0, absoluteMaxMs: PERSONA_ABSOLUTE_MAX_MS });
 
@@ -488,7 +503,7 @@ describe('generateVoiceStylePersona — local and endpoint dispatch', () => {
     mockSettingsPatch = { analyzerEndpoints: [ENDPOINT()] };
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const openaiSend = vi.spyOn(OpenAITransport.prototype, 'send').mockResolvedValue(DONE('A voice.'));
-    await generateVoiceStylePersona(CHAR, { signal: ac.signal });
+    await generateVoiceStylePersona(CHAR, { signal: ac.signal }, resolvePersonaSelection());
     expect(openaiSend.mock.calls[0][0].signal).toBe(ac.signal);
   });
 });
@@ -505,7 +520,7 @@ describe('generateVoiceStylePersona gemini branch redaction (#3084 P22)', () => 
     registerKnownSecretsProvider({ known: () => [SECRET], load: async () => [SECRET] });
     vi.spyOn(analyzerRateLimiter, 'acquire').mockResolvedValue(undefined as any);
     generateContentStream.mockRejectedValue(new Error(`upstream said key ${SECRET} is invalid`));
-    const err = await generateVoiceStylePersona(CHAR).then(() => null, (e: unknown) => e);
+    const err = await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection()).then(() => null, (e: unknown) => e);
     expect((err as Error).message).toBe('upstream said key [redacted] is invalid');
     expect(`${(err as Error).stack}`).not.toContain(SECRET);
   });
@@ -515,7 +530,7 @@ describe('generateVoiceStylePersona gemini branch redaction (#3084 P22)', () => 
     vi.spyOn(analyzerRateLimiter, 'acquire').mockResolvedValue(undefined as any);
     const upstream = new Error('quota exceeded');
     generateContentStream.mockRejectedValue(upstream);
-    await expect(generateVoiceStylePersona(CHAR)).rejects.toBe(upstream);
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).rejects.toBe(upstream);
   });
 });
 
@@ -535,9 +550,9 @@ describe("persona generation reads its own model's reasoning entry (#3084 wave 5
       .spyOn(OllamaTransport.prototype, 'send')
       .mockResolvedValue({ text: 'A voice.', reasoningSeen: false, finish: 'stop', receivedBytes: 8 });
     process.env.PERSONA_GEN_LOCAL_MODEL = 'qwen3.5:9b';
-    await generateVoiceStylePersona(CHAR);
+    await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection());
     process.env.PERSONA_GEN_LOCAL_MODEL = 'qwen3.5:4b';
-    await generateVoiceStylePersona(CHAR);
+    await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection());
     expect(send.mock.calls.map(([sent]) => sent.reasoning)).toEqual(['model-default', 'on']);
   });
 });
@@ -557,7 +572,7 @@ describe('persona generation refuses a stored reasoning level no longer offered 
     const { OllamaTransport } = await import('./transports/ollama-transport.js');
     const { AnalyzerReasoningUnavailableError } = await import('./errors.js');
     const send = vi.spyOn(OllamaTransport.prototype, 'send');
-    const err = await generateVoiceStylePersona(CHAR).catch((e: unknown) => e);
+    const err = await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AnalyzerReasoningUnavailableError);
     expect(err).toMatchObject({ modelId: 'qwen3.5:9b', level: 'low', engine: 'local' });
     expect(send).not.toHaveBeenCalled();
@@ -569,7 +584,7 @@ describe('persona generation refuses a stored reasoning level no longer offered 
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const { AnalyzerReasoningUnavailableError } = await import('./errors.js');
     const send = vi.spyOn(OpenAITransport.prototype, 'send');
-    await expect(generateVoiceStylePersona(CHAR)).rejects.toBeInstanceOf(AnalyzerReasoningUnavailableError);
+    await expect(generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection())).rejects.toBeInstanceOf(AnalyzerReasoningUnavailableError);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -590,7 +605,7 @@ describe('persona generation refuses a stored reasoning level no longer offered 
     const { OpenAITransport } = await import('./transports/openai-transport.js');
     const { AnalyzerCapabilityRejectedError } = await import('./errors.js');
     const send = vi.spyOn(OpenAITransport.prototype, 'send');
-    const err = await generateVoiceStylePersona(CHAR).catch((e: unknown) => e);
+    const err = await generateVoiceStylePersona(CHAR, {}, resolvePersonaSelection()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AnalyzerCapabilityRejectedError);
     expect(err).toMatchObject({ setting: 'reasoning', value: 'on' });
     expect(send).not.toHaveBeenCalled();

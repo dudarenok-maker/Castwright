@@ -12,6 +12,7 @@
 import { useId } from 'react';
 import { IconClose } from '../lib/icons';
 import { PrimaryButton } from '../components/primitives';
+import { PersonaWriterLine } from '../components/persona-writer-line';
 import { useAppDispatch, useAppSelector } from '../store';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { uiActions } from '../store/ui-slice';
@@ -41,6 +42,7 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   const { guard: designGuard, modal: designGuardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
   const designActive = useAppSelector((s) => s.castDesign.active);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter);
   const characters = useAppSelector((s) => s.cast.characters);
   const undesigned = useAppSelector((s) =>
     selectUndesignedQwenCharacters(s, gate.bookId),
@@ -140,6 +142,7 @@ function VoiceReadinessGateBody({ gate }: { gate: { bookId: string } }) {
                 ))}
               </ul>
             )}
+            <PersonaWriterLine writer={personaWriter} className="mt-3" />
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">

@@ -8,6 +8,7 @@ import { OllamaInstall } from '../ollama-install';
 import { ContainerOllamaHelp } from '../container-ollama-help';
 import { ModelPullStatus, type OllamaHealthEnvelope } from '../model-pull-status';
 import { GeminiKeyField } from '../account-forms';
+import { PersonaWriterNote } from '../persona-writer-note';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { saveGeminiApiKey, fetchAnalyzerModels } from '../../store/account-slice';
 import { MODEL_OPTIONS } from '../../lib/models';
@@ -108,6 +109,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
           health={health}
           pullableModels={account.pullableModels}
           onPulled={handlePulled}
+          onRefresh={handlePulled}
           inContainer={inContainer}
         />
         {hasLocalAnalyzerModel && (
@@ -125,6 +127,14 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
         </p>
         <div className="rounded-2xl border border-ink/10 bg-white p-4">
           <GeminiKeyField status={account.apiKeyStatus} onSave={handleGeminiSave} />
+          <PersonaWriterNote
+            writer={account.personaWriter}
+            keySaved={account.apiKeyStatus === 'set'}
+            analysisNotReady={readiness.blockers.analyzer.status === 'fail'}
+            ollamaHasNoModel={
+              account.localAnalyzerReachable === true && account.localAnalyzerModels.length === 0
+            }
+          />
         </div>
       </section>
     </div>

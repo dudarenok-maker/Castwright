@@ -16,6 +16,8 @@ import { castSlice } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
 import type { OrphanedCharacterFallback } from '../store/cast-slice';
 import { castDesignSlice, castDesignActions } from '../store/cast-design-slice';
+import { accountSlice } from '../store/account-slice';
+import { localWriter, noWriter } from '../test/persona-writers';
 import { voicesSlice } from '../store/voices-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { CastView } from './cast';
@@ -3452,6 +3454,7 @@ describe('CastView — Design full cast button', () => {
       modelKey?: TtsModelKey;
       ready?: boolean;
       designActive?: DesignActive;
+      personaWriter?: typeof localWriter;
     } = {},
   ) {
     const actions: Array<{ type: string; payload?: unknown }> = [];
@@ -3464,11 +3467,18 @@ describe('CastView — Design full cast button', () => {
         ui: uiSlice.reducer,
         cast: castSlice.reducer,
         castDesign: castDesignSlice.reducer,
+        account: accountSlice.reducer,
       },
       preloadedState: opts.designActive ? { castDesign: { active: opts.designActive } } : undefined,
       middleware: (g) => g().concat(recorder),
     });
     if (opts.modelKey) store.dispatch(uiSlice.actions.setTtsModelKey(opts.modelKey));
+    if (opts.personaWriter) {
+      store.dispatch({
+        type: 'account/fetch/fulfilled',
+        payload: { personaWriter: opts.personaWriter },
+      });
+    }
     if (opts.ready) store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'complete' }));
     render(
       <Provider store={store}>
@@ -3519,6 +3529,15 @@ describe('CastView — Design full cast button', () => {
     const btn = screen.getByTestId('design-full-cast');
     expect(btn).toBeDisabled();
     expect(btn.getAttribute('data-tour-id')).toBe('design-full-cast-btn');
+  });
+
+  it.each([
+    ['a writer', localWriter, 'Voice descriptions: Ollama, qwen3.5:4b'],
+    ['no writer', noWriter, noWriter.problem!],
+  ])('passes the reported writer to the scope picker: %s (#6222)', (_name, personaWriter, text) => {
+    setup({ modelKey: 'qwen3-tts-0.6b', ready: true, personaWriter });
+    fireEvent.click(screen.getByTestId('design-full-cast'));
+    expect(screen.getByTestId('persona-writer-line')).toHaveTextContent(text);
   });
 
   it('click opens the scope picker (no immediate dispatch)', () => {

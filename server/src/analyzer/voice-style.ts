@@ -18,8 +18,9 @@
          gender, age, role, description, tone metrics, AND their collected
          dialogue evidence quotes (reusing `buildHintFromCast`).
 
-   `analyzer.personaGeneration.engine` picks `gemini`, `local` (Ollama) or an
-   OpenAI-compatible endpoint model (`openai:<endpointId>::<model>`). Every
+   `analyzer.personaGeneration.engine` picks `auto`, `gemini`, `local` (Ollama) or an
+   OpenAI-compatible endpoint model (`openai:<endpointId>::<model>`). `auto` is Gemini
+   when a key is saved, else the default analysis model, else no writer (#6222). Every
    engine runs through the analyzer's stage runner free-text path
    (`StageRunner.runFreeText`) and its transport, so the limiter, endpoint
    concurrency, GPU in-flight accounting and request ceilings apply exactly as
@@ -34,12 +35,19 @@ import { endpointsSharingDevice } from '../gpu/endpoint-eviction.js';
 import { GeminiAnalyzer, stripCodeFences } from './gemini.js';
 import { OllamaAnalyzer, resolveOllamaTemperature, PERSONA_ABSOLUTE_MAX_MS } from './ollama.js';
 import { OpenAIAnalyzer } from './openai.js';
-import { endpointModelId, inferEngineFromModelId, parseEndpointModelId } from './model-id.js';
+import {
+  ENDPOINT_ID_PATTERN,
+  endpointModelId,
+  inferEngineFromModelId,
+  parseEndpointModelId,
+} from './model-id.js';
 import { AnalyzerEndpointMissingError } from './errors.js';
 import { assertPersonaReasoningAllowed } from './capabilities.js';
 import type { StageRunner } from './runner/stage-runner.js';
 import { readPrompt } from '../config/prompts.js';
-import { configValue } from '../config/resolver.js';
+import { configValue, resolveKnob } from '../config/resolver.js';
+import { getKnob } from '../config/registry.js';
+import { resolveDefaultAnalysisTarget } from './default-analysis-target.js';
 
 /** Load the voice-style system instruction, resolving through the prompt-fork
     loader so a user-edited fork in ~/.castwright/prompts/prompt.voiceStyle.md
@@ -64,37 +72,84 @@ export function resolveVoiceStyleModel(): string {
   return configValue<string>('analyzer.gemini.voiceStyleModel');
 }
 
+export const NO_PERSONA_WRITER =
+  'No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager.';
+export const PERSONA_GEMINI_NEEDS_KEY =
+  'Voice descriptions are set to Gemini, but there is no Gemini key. Add one in Model Manager, or change Persona generation engine in Advanced settings.';
+export const PERSONA_ENDPOINT_UNREADABLE =
+  'Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings.';
+
+/* The id grammar parses an empty model name and an over-long endpoint id, which no request can
+   use. Only a hand-edited settings file or a direct API call holds one. */
+function isUsableEndpointModel(endpointId: string, model: string): boolean {
+  return ENDPOINT_ID_PATTERN.test(endpointId) && model.length > 0;
+}
+
 /** The persona engine selection, from `analyzer.personaGeneration.engine` (pattern-validated:
-    `local`, `gemini`, or `openai:<endpointId>::<model>`). */
+    `auto`, `local`, `gemini`, or `openai:<endpointId>::<model>`). `engine: null` means no model
+    can write, and `problem` says why. */
 export type PersonaSelection =
   | { engine: 'local'; model: string }
   | { engine: 'gemini'; model: string }
-  | { engine: 'openai'; endpointId: string; model: string };
+  | { engine: 'openai'; endpointId: string; model: string }
+  | { engine: null; problem: string };
 
 export function resolvePersonaSelection(): PersonaSelection {
   const value = configValue<string>('analyzer.personaGeneration.engine');
   if (value === 'local') return { engine: 'local', model: resolvePersonaLocalModel() };
   const endpointModel = parseEndpointModelId(value);
-  if (endpointModel) return { engine: 'openai', endpointId: endpointModel.endpointId, model: endpointModel.model };
-  return { engine: 'gemini', model: resolveVoiceStyleModel() };
+  if (endpointModel) {
+    const { endpointId, model } = endpointModel;
+    if (!isUsableEndpointModel(endpointId, model)) return { engine: null, problem: PERSONA_ENDPOINT_UNREADABLE };
+    return { engine: 'openai', endpointId, model };
+  }
+  if (value === 'gemini') {
+    if (getResolvedGeminiApiKey()) return { engine: 'gemini', model: resolveVoiceStyleModel() };
+    /* Old installers wrote PERSONA_GEN_ENGINE=gemini into server/.env, so without a key only a
+       value saved in Advanced settings counts as a choice. */
+    if (resolveKnob(getKnob('analyzer.personaGeneration.engine')!).source === 'override') {
+      return { engine: null, problem: PERSONA_GEMINI_NEEDS_KEY };
+    }
+  }
+  return resolveAutomaticPersonaSelection();
+}
+
+/** What `auto` gives, whatever is chosen. */
+export function resolveAutomaticPersonaSelection(): PersonaSelection {
+  if (getResolvedGeminiApiKey()) return { engine: 'gemini', model: resolveVoiceStyleModel() };
+  const target = resolveDefaultAnalysisTarget();
+  if (target.engine === 'local') return { engine: 'local', model: explicitPersonaLocalModel() ?? target.model };
+  if (target.engine === 'openai' && isUsableEndpointModel(target.endpointId, target.model)) {
+    return { engine: 'openai', endpointId: target.endpointId, model: target.model };
+  }
+  return { engine: null, problem: NO_PERSONA_WRITER };
 }
 
 function findEndpoint(endpointId: string): AnalyzerEndpoint | undefined {
   return getCachedUserSettings().analyzerEndpoints.find((e) => e.id === endpointId);
 }
 
+/** The writer's display name: 'Gemini', 'Ollama, <model>' or '<endpoint name>, <model>'; null when
+    there is none, also when the endpoint is not saved any more. */
+export function personaSelectionLabel(selection: PersonaSelection): string | null {
+  if (selection.engine === null) return null;
+  if (selection.engine === 'gemini') return 'Gemini';
+  if (selection.engine === 'local') return `Ollama, ${selection.model}`;
+  const endpoint = findEndpoint(selection.endpointId);
+  return endpoint ? `${endpoint.name}, ${selection.model}` : null;
+}
+
 /** True when the persona call can land on the card the Qwen VoiceDesign model uses — the condition
     under which cast design must generate personas BEFORE VoiceDesign loads (plan 108) and
     preparePersonaBatch must plan the GPU:
       - local Ollama: always (the rule before #3084);
-      - gemini: never;
+      - gemini, or no writer: never;
       - an endpoint: W3d's endpointsSharingDevice against Qwen's pinned `cuda:N` (`any` shares every card); a Qwen device that names no
         single card (`auto`, `cuda`, an unreconciled `cuda-uuid:`) fails closed; `cpu`/`mps` never share;
         `gpu: 'none'` never shares; an endpoint id missing from settings fails closed. */
-export function personaSharesGpu(): boolean {
-  const selection = resolvePersonaSelection();
+export function personaSharesGpu(selection: PersonaSelection): boolean {
   if (selection.engine === 'local') return true;
-  if (selection.engine === 'gemini') return false;
+  if (selection.engine === null || selection.engine === 'gemini') return false;
   const endpoint = findEndpoint(selection.endpointId);
   if (!endpoint) return true;
   if (endpoint.gpu === 'none') return false;
@@ -110,10 +165,13 @@ export function personaSharesGpu(): boolean {
     endpoint id (#3084 grammar) is not an Ollama tag, so it inherits too; a bare
     colonless tag (`llama2`) is kept — Ollama resolves it to `:latest`. */
 export function resolvePersonaLocalModel(): string {
+  return explicitPersonaLocalModel() ?? getResolvedOllamaModel();
+}
+
+/** "Persona local model" when it names an Ollama tag, else null. */
+function explicitPersonaLocalModel(): string | null {
   const explicit = configValue<string>('analyzer.personaGeneration.localModel').trim();
-  return explicit.length > 0 && inferEngineFromModelId(explicit) !== 'openai'
-    ? explicit
-    : getResolvedOllamaModel();
+  return explicit.length > 0 && inferEngineFromModelId(explicit) !== 'openai' ? explicit : null;
 }
 
 /* Tone metrics are 0–100. Translate the two that matter most for a voice
@@ -215,7 +273,7 @@ const GEMINI_KEY_REQUIRED =
 /* Build the analyzer for the selected engine and hand back its stage runner. Every selection error
    (no Gemini key, endpoint missing, key stored for another origin) throws HERE, before any prompt is
    built or any request is sent. */
-function personaRunner(selection: PersonaSelection): StageRunner {
+function personaRunner(selection: Exclude<PersonaSelection, { engine: null }>): StageRunner {
   switch (selection.engine) {
     case 'local':
       return new OllamaAnalyzer({ url: getResolvedOllamaUrl(), model: selection.model }).runner;
@@ -235,22 +293,25 @@ function personaRunner(selection: PersonaSelection): StageRunner {
   }
 }
 
-/** Generate a voice-style persona for ONE character through the selected engine.
+/** Generate a voice-style persona for ONE character through the engine in `selection`, which the
+    caller resolves once per design job or persona request (#6222) — never here.
     `opts` places the LOCAL (Ollama) call only — CPU vs GPU and its keep_alive window, from
     preparePersonaBatch; the Gemini and endpoint transports ignore it.
     - local  → Ollama non-streaming call; LocalUnreachableError when the daemon is down.
     - gemini → Gemini through the limiter; a clear error when no key resolves.
     - openai → the endpoint through its transport; AnalyzerEndpointMissingError /
                AnalyzerKeyOriginError before any call, AnalyzerUnreachableError when it is down.
+    - no writer → an Error carrying the selection's `problem`, before anything is built or sent.
     `opts.signal` aborts the call on every engine (the design job passes its own).
     Every engine is bounded by PERSONA_ABSOLUTE_MAX_MS, applied by its transport as
     min(its request ceiling, this) (#3725, owner decision 4.3-B1); that ceiling is terminal.
     Never falls back to another engine. */
 export async function generateVoiceStylePersona(
   character: CastCharacter,
-  opts: { onCpu?: boolean; keepAlive?: string | number; signal?: AbortSignal } = {},
+  opts: { onCpu?: boolean; keepAlive?: string | number; signal?: AbortSignal },
+  selection: PersonaSelection,
 ): Promise<string> {
-  const selection = resolvePersonaSelection();
+  if (selection.engine === null) throw new Error(selection.problem);
   const runner = personaRunner(selection);
   /* P17 + 5.4-D1 — refuse a stored reasoning level the rules no longer offer, or one this model's own
      Test rejected, before the prompt is built or any request exists (after personaRunner, so a

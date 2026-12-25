@@ -10,7 +10,6 @@
 import { getResolvedAnalysisEngine, type UserSettings } from '../workspace/user-settings.js';
 /* #3192 moved both resolvers into this leaf: env → Advanced Settings override → default. */
 import {
-  chosenLocalModelUnderGemini,
   getResolvedGeminiAnalysisModel,
   getResolvedOllamaModel,
   getResolvedOllamaUrl,
@@ -20,6 +19,7 @@ import { inferEngineFromModelId, type AnalysisEngine } from './model-id.js';
 import { assertAnalyzerTargetUsable } from './capabilities.js';
 import { resolvePhaseModelSelection, type AnalysisPhase } from './select-analyzer.js';
 import { ollamaModelDigest } from './ollama-digest.js';
+import { resolveDefaultAnalysisTarget } from './default-analysis-target.js';
 
 export interface PreflightTarget {
   modelId: string;
@@ -29,7 +29,8 @@ export interface PreflightTarget {
   engine: AnalysisEngine;
 }
 
-function engineDefaultModelId(engine: AnalysisEngine, settings: UserSettings): string {
+/* Only for a default that selection refuses; preflight itself does not refuse. */
+function refusedDefaultModelId(engine: AnalysisEngine, settings: UserSettings): string {
   /* Nothing chosen: an empty id, never a throw (the analysis routes' refusal path is later). */
   if (engine === 'openai') return settings.defaultAnalysisModel ?? '';
   if (engine === 'gemini') return getResolvedGeminiAnalysisModel();
@@ -51,10 +52,13 @@ export function preflightTargets(
   return phases.map((phase) => {
     const resolved = resolvePhaseModelSelection({ phase, model: requestedModel, phaseModel: requestedPhaseModels[phase] });
     if (resolved.modelId === null) {
-      const localPick = chosenLocalModelUnderGemini();
-      if (localPick) return { modelId: localPick, source: 'settings', engine: 'local' };
+      const target = resolveDefaultAnalysisTarget();
+      if (target.engine !== null) {
+        const modelId = target.engine === 'openai' ? target.modelId : target.model;
+        return { modelId, source: 'settings', engine: target.engine };
+      }
       const engine = getResolvedAnalysisEngine();
-      return { modelId: engineDefaultModelId(engine, settings), source: 'settings', engine };
+      return { modelId: refusedDefaultModelId(engine, settings), source: 'settings', engine };
     }
     return {
       modelId: resolved.modelId,

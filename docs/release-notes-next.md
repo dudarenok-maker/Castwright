@@ -34,6 +34,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### Voice design without a Gemini key (new)
+
+- **A keyless install designs voices with no setting change (#6222).** `analyzer.personaGeneration.engine` gains `auto` ("Automatic"), now the default: Gemini when a Gemini key resolves, otherwise the default analysis model (Ollama or an OpenAI-compatible endpoint). Installs with a key, and any engine chosen in Advanced settings, behave as before. `PERSONA_GEN_ENGINE=gemini` from the environment with no key counts as `auto`, and **Clean up** offers to remove that line. There is no fallback to another model: when Ollama is the writer and is not running, the design job stops and says Ollama cannot be reached. Setup, Model Manager and each design start point name the writer, which the server reports as `personaWriter`.
+
 ### Docker image and compose file (new)
 
 - **`docker compose up -d` runs Castwright on Linux (#433).** Each release tag publishes `ghcr.io/dudarenok-maker/castwright` (`linux/amd64`, about 440 MB unpacked, CI fails above 600 MB) and then attaches the compose files to the release. `docker-compose.cpu.yml` drops the GPU; `docker-compose.amd.yml` passes in an AMD card (experimental, not tried on one); `docker-compose.lan.yml` adds HTTPS and device pairing on the host's network. Ollama is the `ollama` compose profile; `OLLAMA_URL` points at any other one. Local mode is published to `127.0.0.1` only and needs Docker Engine 28+. Tested on Docker Desktop; a native Linux GPU host is not confirmed. See `INSTALL.md`, "Docker (Linux)". Thanks to @famewolf for #4588: `npm run start:prod` exits and stops the container, so the image runs the server directly.
@@ -50,6 +54,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## 🛠️ Fixes
 
+- **The "Design full cast" scope picker stays on screen (#6222).** It now opens from the button's left edge; it hung off the left of the screen at phone, tablet and desktop widths.
 - **Voice engine runtime setup (#433).** An unfinished runtime is removed and installed again instead of answering "Already installed."; the voice engine is parked while its runtime is missing or being worked on and starts by itself afterwards; Linux `cpu` installs take torch from the CPU index, not PyPI's CUDA build; Qwen is not recommended without a graphics card.
 - **A fresh Coqui XTTS install no longer reports missing weights (#6136).** The installer now pins `coqui-tts==0.27.5`. 0.28.0 and later store XTTS v2 in the Hugging Face cache, but both weights detectors look in the TTS data directory. **Download weights** on the Coqui card repairs an install that already has 0.28.0 or later. It downloads about 1.8 GB again, and the first copy stays in the Hugging Face cache (`models--tts-hub--XTTS-v2`), where it can be deleted by hand.
 - **PDFs with numbered bookmarks, wrapped headings or mid-page headings now split at their chapters (#6118).** Extractor version 8, PDF only; books pinned to 1-7 re-read byte-identically. A bookmark whose heading wraps onto two or three lines is now found. An outline that is not trusted as is, is retried with one leading number stripped from each title (`2. 1. Title` for a heading printed `1. Title`). Bold headings of at least 1.2x body size are read anywhere on the page, not only in its first 3 lines. The last two replace the version-7 result only when they add more than 2 chapters. A title page or contents list in the chapter style can become a short chapter, as can bold section headings in that style. Measurements: `docs/testing/6063-pdf-numbered-headings.md`.

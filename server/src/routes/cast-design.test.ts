@@ -66,6 +66,7 @@ const { personaMock, personaSharesGpuMock } = vi.hoisted(() => ({
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona: personaMock,
   personaSharesGpu: personaSharesGpuMock,
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 
 /* Passthrough mock — persona-gpu-plan.preparePersonaBatch so the pre-pass
@@ -1439,6 +1440,7 @@ describe('cast-design persona pre-pass', () => {
     expect(genSpy).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'hart' }),
       { onCpu: true, keepAlive: 0, signal: expect.any(AbortSignal) },
+      { engine: 'gemini', model: 'test-model' },
     );
 
     // design must still run (pre-pass does not abort the design)

@@ -33,6 +33,7 @@ import { ContainerOllamaHelp } from './container-ollama-help';
 import { useAppInfo } from '../lib/use-app-info';
 import { engineForModelId, type AnalysisEngine } from '../lib/model-id';
 import { ModelPullStatus } from './model-pull-status';
+import { PersonaWriterNote } from './persona-writer-note';
 import { AnalyzerEndpointsSection } from './settings/analyzer-endpoints-section';
 
 /* #3141 step 3 — read-only display for a field whose editing moved to
@@ -135,6 +136,9 @@ export const MODEL_SETTINGS_SECTIONS: SectionNavItem[] = [
 export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  /* Ollama answered, reachable or not, and no model is listed. */
+  const noOllamaModelListed =
+    account.localAnalyzerModelsKnown === true && account.localAnalyzerModels.length === 0;
   const { info: appInfo } = useAppInfo();
   const modelsInstallGroup =
     appInfo?.container === true
@@ -518,7 +522,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <FieldRow
           label="Analyzer engine"
           sublabel={
-            'Default — Local routes analysis through the Ollama daemon on this machine, so nothing leaves the box. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps it strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
+            'Default — Local routes analysis through the Ollama daemon on this machine. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps analysis strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
           }
         >
           <select
@@ -542,6 +546,12 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <GeminiKeyField
           status={account.apiKeyStatus}
           onSave={(key) => dispatch(saveGeminiApiKey(key))}
+        />
+        <PersonaWriterNote
+          writer={account.personaWriter}
+          keySaved={account.apiKeyStatus === 'set'}
+          analysisNotReady={account.personaWriter?.engine === 'local' && noOllamaModelListed}
+          ollamaHasNoModel={account.localAnalyzerReachable === true && noOllamaModelListed}
         />
       </SettingsSection>
 
@@ -665,6 +675,7 @@ function ModelsCardBody() {
           health={health}
           pullableModels={pullableModels}
           onPulled={() => dispatch(fetchAnalyzerModels())}
+          onRefresh={() => void dispatch(fetchAnalyzerModels())}
           inContainer={inContainer}
         />
       </div>
