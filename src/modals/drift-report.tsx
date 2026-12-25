@@ -5,6 +5,7 @@ import { CHAR_COLORS } from '../lib/colors';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
 import { api } from '../lib/api';
 import { useAppSelector } from '../store';
+import { presetSampleSubject, withLinkedSlots } from '../lib/tts-voice-mapping';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { useAbAudition, type AbSide, type AbSideKey } from '../lib/use-ab-audition';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
@@ -1016,7 +1017,15 @@ function DriftListenWidget({
           const effectiveEngine = character?.ttsEngine ?? engineForModelKey(ttsModelKey);
           const sample = await api.getVoiceSample({
             voiceId: voice.id,
-            voice,
+            /* A preset engine speaks the row's own pick, not the merged card's (#6259). */
+            voice:
+              character && effectiveEngine !== 'qwen'
+                ? presetSampleSubject(
+                    voice,
+                    withLinkedSlots(character, voice, bookId),
+                    effectiveEngine,
+                  )
+                : voice,
             modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
             characterHint: character
               ? {

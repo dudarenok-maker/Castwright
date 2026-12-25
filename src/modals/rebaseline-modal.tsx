@@ -51,6 +51,7 @@ import { rebaselineActions, includedProposals, type Proposal } from '../store/re
 import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
+import { presetSampleSubject, resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
@@ -58,7 +59,7 @@ import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
-import type { Character, CharColor, Voice } from '../lib/types';
+import type { Character, CharColor, Voice, TtsModelKey } from '../lib/types';
 
 function isNarrator(c: Character): boolean {
   if (NARRATOR_CHARACTER_IDS.includes(c.id.toLowerCase())) return true;
@@ -576,7 +577,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       await playSampleWithAutoLoad({
         args: {
           voiceId,
-          voice: subject,
+          /* #6259 — on a preset engine send the row, so the server picks what a render picks. */
+          voice:
+            effectiveEngine === 'qwen'
+              ? subject
+              : presetSampleSubject(subject, character, effectiveEngine),
           modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
           characterHint: buildCharacterHint(character),
         },
@@ -691,6 +696,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             ) : (
               <ProposeStep
                 proposals={proposalList}
+                ttsModelKey={ttsModelKey}
                 charById={charById}
                 voices={voices}
                 playbackUrl={playback.currentUrl}
@@ -894,6 +900,7 @@ function ProposeStep({
   proposals,
   charById,
   voices,
+  ttsModelKey,
   playbackUrl,
   playbackPlaying,
   onPlayCurrent,
@@ -907,6 +914,7 @@ function ProposeStep({
   proposals: Proposal[];
   charById: Map<string, Character>;
   voices: Voice[];
+  ttsModelKey: TtsModelKey;
   playbackUrl: string | null;
   playbackPlaying: boolean;
   onPlayCurrent: (c: Character) => void;
@@ -928,7 +936,12 @@ function ProposeStep({
         const character = charById.get(p.characterId);
         if (!character) return null;
         const matched = findVoiceForCharacter(character, voices);
-        const currentVoiceName = matched?.ttsVoice?.name ?? 'Current voice';
+        /* #6259 — a row on a preset engine speaks its own voice, not its card's. */
+        const engine = character.ttsEngine ?? engineForModelKey(ttsModelKey);
+        const currentVoiceName =
+          engine !== 'qwen'
+            ? resolveTtsVoiceForCharacter(character, engine).name
+            : (matched?.ttsVoice?.name ?? 'Current voice');
         const proposedPlaying = playbackPlaying && !!p.previewUrl && playbackUrl === p.previewUrl;
         return (
           <article

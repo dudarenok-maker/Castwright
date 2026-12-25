@@ -393,13 +393,13 @@ describe('DriftReportModal — Listen A/B compare player (bug 8)', () => {
     cleanup();
   });
 
-  function renderModalWithVoices(events: DriftEvent[]) {
+  function renderModalWithVoices(events: DriftEvent[], voices: Voice[] = [elizaVoice]) {
     const store = configureStore({ reducer: { ui: uiSlice.reducer } });
     return render(
       <Provider store={store}>
         <DriftReportModal
           groupsByBook={[group(events, { bookId: 'b-keeper' })]}
-          voices={[elizaVoice]}
+          voices={voices}
           onClose={vi.fn()}
           onRegenerateChapter={vi.fn()}
           onDismiss={vi.fn()}
@@ -528,6 +528,26 @@ describe('DriftReportModal — Listen A/B compare player (bug 8)', () => {
     fireEvent.click(screen.getByTestId('drift-play-voice-drift:book-A:1:eliza:voice'));
     await waitFor(() => expect(getVoiceSampleSpy).toHaveBeenCalledTimes(1));
     expect(getVoiceSampleSpy.mock.calls[0][0]).toMatchObject({ modelKey: 'coqui-xtts-v2' });
+  });
+
+  it("sends a preset character's own row, not the card's pick (#6259)", async () => {
+    /* The card merges rows sharing a voiceId: here it carries another row's
+       name, attributes and pick. Eliza has none of them. */
+    const mergedCard = {
+      id: 'voice-eliza',
+      character: 'Marcus',
+      attributes: ['male', 'deep'],
+      ttsVoice: { provider: 'kokoro', name: 'am_michael' },
+      overrideTtsVoices: { kokoro: { name: 'am_michael' } },
+    } as unknown as Voice;
+    renderModalWithVoices([makeEvent({})], [mergedCard]);
+    fireEvent.click(screen.getByTestId('drift-listen-drift:book-A:1:eliza:voice'));
+    fireEvent.click(screen.getByTestId('drift-play-voice-drift:book-A:1:eliza:voice'));
+    await waitFor(() => expect(getVoiceSampleSpy).toHaveBeenCalledTimes(1));
+    const sent = getVoiceSampleSpy.mock.calls[0][0] as { voice: Voice };
+    expect(sent.voice.character).toBe('Eliza');
+    expect(sent.voice.attributes).toEqual([]);
+    expect(sent.voice.overrideTtsVoices).toBeNull();
   });
 
   it('starting B while A is playing hands the mutex to B (only one side shows Pause)', async () => {

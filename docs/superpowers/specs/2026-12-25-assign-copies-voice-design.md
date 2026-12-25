@@ -31,7 +31,7 @@ Owner decision, final: **copy**. The character gets its own copy of the voice. L
 8. **A target with its own designed voice asks first,** a designed library voice on Coqui included. The server decides (`voice_exists`), so a stale page cannot replace a voice without the question.
 9. **A voice in the wrong language is refused** in exactly the cases where the render would drop it: the target's book is not English, and the voice's file does not record that book's language.
 10. **Emotion variants are copied** if they are still current for the source's base voice. Stale ones may be copied on disk, but the row does not name them, and the sweep at server start removes them.
-11. **Replaced by #6259.** Between preset voices, Assign pins exactly the voice named on the card, for that row only: it writes that engine's slot on the target and moves the target to that engine. A cloned card, a card from My voices and a target that uses a cloned voice are refused, with nothing written.
+11. **Replaced by #6259.** Between preset voices, Assign pins exactly the voice named on the card, for that row only: it writes that engine's slot on the target and moves the target to that engine. A cloned card, a card from My voices, a card whose engine the book's language cannot use and a target that uses a cloned voice are refused, with nothing written. A target that already speaks that voice is not written either.
 12. **The copy is a different person.** See "The copied row".
 13. **An analysis in progress refuses the copy** with the usual `book_busy` answer. A locked row can be assigned, as today, and stays locked.
 

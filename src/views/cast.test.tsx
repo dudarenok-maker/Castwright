@@ -26,6 +26,7 @@ import { api } from '../lib/api';
 import type { Character, Voice, TtsModelKey, Sentence, DriftEvent, TtsEngine } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 import { loadedBookSlice } from '../store/loaded-book-slice';
+import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -246,9 +247,9 @@ describe('CastView voice-column presentation', () => {
   it('shows the prebuilt voice profile line for a generated character', () => {
     renderView();
     /* The TtsVoiceLine renders the underlying actor/profile name + a
-       hyphenated description. For Mr. Marrow that's "Viktor Menelaos". */
+       hyphenated description: the row's own voice, not the card's (#6259). */
     const row = rowFor('Mr. Marrow');
-    expect(within(row).getByText('Viktor Menelaos')).toBeInTheDocument();
+    expect(row).toHaveTextContent(resolveTtsVoiceForCharacter(marrow, 'kokoro').name);
   });
 
   it('shows the prebuilt voice profile line for a reused character — the match info does not replace it', () => {
@@ -258,7 +259,7 @@ describe('CastView voice-column presentation', () => {
        voice profile name was invisible on reused rows. Both must
        coexist now. */
     const row = rowFor('Narrator');
-    expect(within(row).getByText('Aaron Dreschner')).toBeInTheDocument();
+    expect(row).toHaveTextContent(resolveTtsVoiceForCharacter(narrator, 'kokoro').name);
     expect(within(row).getByText(/From the Coalfall Commission · 92%/)).toBeInTheDocument();
   });
 
@@ -547,7 +548,7 @@ describe('CastView Qwen bespoke sample playback (plan 108 fix)', () => {
 
     it('shows "Cloned voice" instead of the raw storage key for a hydrated coqui library voice (M-3)', () => {
       /* Simulates the server's post-Task-16 GET /api/voices response for a
-         coqui library slot: ttsVoice.name is the raw xtts-<uuid> storage
+         row with a coqui library slot: ttsVoice.name is the raw xtts-<uuid> storage
          key (resolveVoiceAssignment), never a human name. */
       const clonedLibrary = library.map((v) =>
         v.id === 'v_marrow'
@@ -557,7 +558,7 @@ describe('CastView Qwen bespoke sample playback (plan 108 fix)', () => {
             }
           : v,
       );
-      renderChars([marrow], clonedLibrary);
+      renderChars([marrowCoquiClone], clonedLibrary);
       const row = rowFor('Mr. Marrow');
       expect(row.textContent).toContain('Cloned voice');
       expect(row.textContent).not.toContain('xtts-lib-uuid-1');
@@ -2912,7 +2913,11 @@ describe('CastView wave-4 tap-to-assign', () => {
         <CastView
           characters={[narrator, marrow]}
           setCharacters={setCharacters}
-          library={library}
+          /* A voice Marrow does not already speak. */
+          library={library.map((v) => ({
+            ...v,
+            ttsVoice: { ...v.ttsVoice!, name: 'Damien Black' },
+          }))}
           title="The Northern Star"
           onOpenProfile={() => {}}
           onShowMatchDetail={() => {}}
@@ -2933,7 +2938,7 @@ describe('CastView wave-4 tap-to-assign', () => {
     });
     expect(api.setVoiceOverride).toHaveBeenCalledWith(
       'marrow',
-      { engine: 'coqui', name: 'Aaron Dreschner' },
+      { engine: 'coqui', name: 'Damien Black' },
       { scope: 'book', bookId: 'b_current' },
     );
     expect(setCharacters).not.toHaveBeenCalled();
@@ -4993,16 +4998,6 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     });
   });
 
-  it('#6259: on Kokoro, a cloned card with no preset voice toasts and writes nothing', async () => {
-    const { setCharacters, toasts } = renderAssign(clonedCard, 'kokoro-v1');
-    await tapAssign();
-    expect(toasts()).toEqual([
-      'Eliza Gray has no designed voice yet. Design one first, then assign it.',
-    ]);
-    expect(api.setVoiceOverride).not.toHaveBeenCalled();
-    expect(setCharacters).not.toHaveBeenCalled();
-  });
-
   const qwenOwnerless = (overrides?: Voice['overrideTtsVoices']) =>
     card({
       voiceOwner: undefined,
@@ -5031,6 +5026,34 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(api.setVoiceOverride).not.toHaveBeenCalled();
   });
 
+  /* A Qwen project's cloned or My voices card: say what it is, not "no designed voice yet". */
+  const cloneMessage = 'This is a cloned voice, or a copy of one. Assign it from My voices instead.';
+  it.each([
+    ['cloned, Kokoro row', { coqui: { name: 'c', provenance: 'cloned' } }, 'kokoro', cloneMessage],
+    ['cloned, Qwen row', { coqui: { name: 'c', provenance: 'cloned' } }, 'qwen', cloneMessage],
+    [
+      'My voices, Kokoro row',
+      { coqui: { name: 'm', libraryUuid: 'u', provenance: 'imported' } },
+      'kokoro',
+      'This voice comes from My voices. Assign it from there instead.',
+    ],
+    [
+      'My voices, Qwen row',
+      { coqui: { name: 'm', libraryUuid: 'u', provenance: 'imported' } },
+      'qwen',
+      'This voice comes from My voices. Assign it from there instead.',
+    ],
+  ] as const)('#6259: a Qwen project card, %s, is named as such', async (_, slots, engine, message) => {
+    const { toasts, setCharacters } = renderAssign(qwenOwnerless(slots), 'qwen3-tts-0.6b', {
+      ...marrow,
+      ttsEngine: engine,
+    });
+    await tapAssign();
+    expect(toasts()).toEqual([message]);
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
+    expect(setCharacters).not.toHaveBeenCalled();
+  });
+
   it('#6259: a second preset Assign during the first shows the info toast', async () => {
     let answer!: () => void;
     vi.mocked(api.setVoiceOverride).mockImplementationOnce(
@@ -5047,5 +5070,213 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     await act(async () => {
       answer();
     });
+  });
+});
+
+/* #6259 — a row's label, its Play and its render name one voice, also when its card was built
+   from another row that shares its voiceId. */
+describe('CastView — preset rows that share a voiceId (#6259)', () => {
+  const eliza: Character = {
+    id: 'eliza',
+    name: 'Eliza',
+    role: 'Lead',
+    color: 'mentor',
+    lines: 3,
+    scenes: 1,
+    attributes: ['dry'],
+    voiceId: 'v_shared',
+    gender: 'female',
+  };
+  const marcus: Character = {
+    ...eliza,
+    id: 'marcus',
+    name: 'Marcus',
+    attributes: ['gruff'],
+    gender: 'male',
+  };
+  const pin = (c: Character, name: string): Character => ({
+    ...c,
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { kokoro: { name } },
+  });
+  const auto = (c: Character) => resolveTtsVoiceForCharacter(c, 'kokoro').name;
+  const sharedCard = (name: string, extra: Partial<Voice> = {}): Voice => ({
+    id: 'v_shared',
+    character: 'Shared card',
+    bookId: 'b_other',
+    bookTitle: 'Another book',
+    attributes: ['from another row'],
+    gradient: ['#000', '#fff'],
+    usedIn: 2,
+    source: 'current',
+    inCurrentSeries: true,
+    ttsVoice: { provider: 'kokoro', name, description: 'card line' },
+    ...extra,
+  });
+  const cardWithPin = (name: string) =>
+    sharedCard(name, { overrideTtsVoices: { kokoro: { name } } });
+
+  function renderRows(
+    characters: Character[],
+    voice: Voice,
+    opts: { modelKey?: TtsModelKey; eligibleTtsEngines?: TtsEngine[] } = {},
+  ) {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        loadedBook: heldBook('b_current'),
+        voices: voicesSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          ttsModelKey: opts.modelKey ?? 'kokoro-v1',
+          stage: {
+            kind: 'ready' as const,
+            bookId: 'b_current',
+            view: 'cast' as const,
+            currentChapterId: 1,
+            openProfileId: null,
+          },
+        },
+        cast: { ...castSlice.getInitialState(), characters },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={characters}
+          setCharacters={() => {}}
+          library={[voice]}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+          eligibleTtsEngines={opts.eligibleTtsEngines}
+        />
+      </Provider>,
+    );
+    return { toasts: () => store.getState().notifications.toasts.map((x) => x.message) };
+  }
+
+  async function play(button: Element) {
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    return vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+  }
+  const playRow = (name: string) =>
+    play(rowFor(name).querySelector('button[aria-label^="Play sample"]')!);
+  const playCard = () =>
+    play(
+      screen
+        .getAllByText('Shared card')
+        .map((el) => el.closest('div[draggable]'))
+        .find((n) => !!n)!
+        .querySelector('button[aria-label^="Play sample"]')!,
+    );
+
+  async function expectRowSpeaks(row: Character, name: string, pinned: boolean) {
+    expect(rowFor(row.name)).toHaveTextContent(name);
+    const args = await playRow(row.name);
+    expect(args.voice).toMatchObject({
+      id: 'v_shared',
+      character: row.name,
+      attributes: row.attributes,
+      ttsVoice: { provider: 'kokoro', name },
+    });
+    expect(args.voice.overrideTtsVoices).toEqual(pinned ? { kokoro: { name } } : null);
+  }
+
+  it('linked series rows: the untouched row reads and plays its own automatic voice', async () => {
+    renderRows([eliza], sharedCard(auto(eliza)));
+    await expectRowSpeaks(eliza, auto(eliza), false);
+  });
+
+  it('the assigned book sorts first: the card pin does not reach this book', async () => {
+    renderRows([eliza], cardWithPin('am_onyx'));
+    expect(rowFor('Eliza')).not.toHaveTextContent('am_onyx');
+    await expectRowSpeaks(eliza, auto(eliza), false);
+  });
+
+  it.each([
+    ['Eliza first', [eliza, pin(marcus, 'am_onyx')], sharedCard(auto(eliza))],
+    ['Marcus first', [pin(marcus, 'am_onyx'), eliza], cardWithPin('am_onyx')],
+  ])('Marcus on the borrowed voiceId, %s: each row speaks its own', async (_, rows, voice) => {
+    renderRows(rows, voice);
+    await expectRowSpeaks(eliza, auto(eliza), false);
+    await expectRowSpeaks(pin(marcus, 'am_onyx'), 'am_onyx', true);
+  });
+
+  it('Eliza with her own pin: Marcus still plays his', async () => {
+    renderRows([pin(eliza, 'bf_emma'), pin(marcus, 'am_onyx')], cardWithPin('bf_emma'));
+    await expectRowSpeaks(pin(eliza, 'bf_emma'), 'bf_emma', true);
+    await expectRowSpeaks(pin(marcus, 'am_onyx'), 'am_onyx', true);
+  });
+
+  it('a linked row reads and plays the pick it hydrates from its source book', async () => {
+    const linked = [
+      {
+        bookId: 'b_current',
+        characterId: 'eliza',
+        ttsEngine: 'kokoro' as const,
+        overrideTtsVoices: { kokoro: { name: 'bf_emma' } },
+      },
+    ];
+    renderRows([eliza], sharedCard(auto(eliza), { linkedRows: linked }));
+    await expectRowSpeaks(eliza, 'bf_emma', true);
+  });
+
+  it('the card reads and plays the same voice, whatever its character is pinned to', async () => {
+    renderRows([pin(eliza, 'am_onyx')], sharedCard('af_heart'));
+    const args = await playCard();
+    expect(args.voice.ttsVoice).toMatchObject({ provider: 'kokoro', name: 'af_heart' });
+    expect(args.voice.overrideTtsVoices).toEqual({ kokoro: { name: 'af_heart' } });
+    expect(args.modelKey).toBe('kokoro-v1');
+  });
+
+  async function tapAssign(target: string) {
+    fireEvent.click(screen.getAllByRole('button', { name: 'Assign Shared card to a character' })[0]);
+    await act(async () => {
+      fireEvent.click(rowFor(target));
+    });
+  }
+
+  it('a row with no pin that already speaks the card voice makes no call', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { toasts } = renderRows([eliza], sharedCard(auto(eliza)));
+    await tapAssign('Eliza');
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('a linked row with no pin is written, since its render may differ', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const linked: Character = {
+      ...eliza,
+      ttsEngine: 'kokoro',
+      matchedFrom: { bookId: 'b_prev', characterId: 'eliza', bookTitle: 'P', confidence: 1 },
+    };
+    renderRows([linked], sharedCard(auto(linked)));
+    await tapAssign('Eliza');
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a card whose engine the book language cannot use', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { toasts } = renderRows([eliza], sharedCard('am_onyx'), {
+      eligibleTtsEngines: ['qwen', 'coqui'],
+    });
+    await tapAssign('Eliza');
+    expect(toasts()).toEqual([
+      "This book's language can't use Kokoro voices. Pick a voice from another engine.",
+    ]);
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
   });
 });

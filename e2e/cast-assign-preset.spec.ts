@@ -36,15 +36,17 @@ test.describe('cast view → Assign pins the preset voice on the card', () => {
     };
 
     const marcus = page.getByTestId('cast-row-marcus');
-    await expect(marcus).toContainText('Iapetus');
+    /* With no pick the row names its own automatic Kokoro voice, not its card's Gemini one. */
+    const autoVoice = /[ab][fm]_[a-z]+/;
+    await expect(marcus).toContainText(autoVoice);
     await assignTo('cast-row-marcus', 'Marcus the Cook');
     await expect(marcus).toContainText(voiceName);
-    await expect(marcus).not.toContainText('Iapetus');
+    await expect(marcus).not.toContainText(autoVoice);
 
     const halloran = page.getByTestId('cast-row-halloran');
-    await expect(halloran).toContainText('Charon');
+    await expect(halloran).toContainText(autoVoice);
     await assignTo('cast-row-halloran', 'Captain Halloran');
     await expect(halloran).toContainText(voiceName);
-    await expect(halloran).not.toContainText('Charon');
+    await expect(halloran).not.toContainText(autoVoice);
   });
 });

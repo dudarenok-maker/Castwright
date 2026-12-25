@@ -29,6 +29,7 @@ import {
 import type { BaseVoice, Character, LibraryBook, Voice } from '../lib/types';
 import type { PromoteQwenVoiceResponse } from '../lib/api';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
+import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { nextVoicesStamp } from '../store/voices-stamp';
 
 vi.mock('../lib/play-sample-with-auto-load', () => ({
@@ -909,7 +910,13 @@ describe('ProfileDrawer model-voice override picker', () => {
     scenes: 5,
     gender: 'male',
     ageRange: 'teen',
+    ttsEngine: 'coqui',
   };
+  /* The row holds its own picks; the drawer reads them there, not on the card (#6259). */
+  const withPicks = (voice: Voice): Character => ({
+    ...brann,
+    overrideTtsVoices: voice.overrideTtsVoices ?? undefined,
+  });
 
   const brannVoice: Voice = {
     id: 'v_brann',
@@ -935,7 +942,9 @@ describe('ProfileDrawer model-voice override picker', () => {
     /* The trigger button shows the Auto label until the user picks an
        explicit override — same content the legacy <select>'s auto
        <option> carried. */
-    expect(trigger).toHaveTextContent(/Auto — currently Coqui · Aaron Dreschner/i);
+    expect(trigger).toHaveTextContent(
+      `Auto — currently Coqui · ${resolveTtsVoiceForCharacter(brann, 'coqui').name}`,
+    );
     expect(screen.getByRole('tab', { name: /Coqui/i })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Gemini/i })).toBeTruthy();
   });
@@ -960,7 +969,7 @@ describe('ProfileDrawer model-voice override picker', () => {
       ...brannVoice,
       overrideTtsVoices: { coqui: { name: 'Asya Anara' } },
     };
-    renderDrawer(brann, { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
+    renderDrawer(withPicks(overridden), { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
     const trigger = await screen.findByRole('button', { name: /Model voice override/i });
     expect(trigger).toHaveTextContent(/Asya Anara/);
     fireEvent.click(trigger);
@@ -1142,7 +1151,7 @@ describe('ProfileDrawer model-voice override picker', () => {
       ...brannVoice,
       overrideTtsVoices: { gemini: { name: 'Charon' } },
     };
-    renderDrawer(brann, { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
+    renderDrawer(withPicks(overridden), { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
     const geminiTab = await screen.findByRole('tab', { name: /Gemini/i });
     /* Filled-slot dot is added inside the tab button when that engine
        has a non-empty slot. */
@@ -4119,5 +4128,130 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
       { engine: 'qwen', name: 'qwen-uuid-src' },
       { scope: 'series', bookId: 'book-1' },
     );
+  });
+});
+
+/* #6259 — the matched card is built from one of the rows that share a voiceId. A preset row's
+   pick, automatic voice and Play come from the row. */
+describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
+  const eliza: Character = {
+    id: 'eliza',
+    name: 'Eliza',
+    role: 'Lead',
+    color: 'eliza',
+    lines: 3,
+    scenes: 1,
+    voiceId: 'v_shared',
+    gender: 'female',
+    attributes: ['dry'],
+  };
+  const card: Voice = {
+    id: 'v_shared',
+    character: 'Marcus',
+    bookTitle: 'Another book',
+    bookId: 'b_other',
+    attributes: ['Male'],
+    gradient: ['#000', '#fff'],
+    usedIn: 2,
+    source: 'current',
+    ttsVoice: { provider: 'kokoro', name: 'am_onyx', description: 'Deep' },
+    overrideTtsVoices: { kokoro: { name: 'am_onyx' } },
+  };
+  const catalog: BaseVoice[] = [
+    { engine: 'kokoro', name: 'am_onyx' },
+    { engine: 'kokoro', name: 'bf_emma' },
+  ];
+  const own = () => resolveTtsVoiceForCharacter(eliza, 'kokoro').name;
+  const open = () =>
+    renderDrawer(eliza, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: 'book-1',
+      live: true,
+    });
+
+  it('shows Auto with the row voice, not the card pick', async () => {
+    open();
+    const trigger = await screen.findByRole('button', { name: /Model voice override/i });
+    expect(trigger).toHaveTextContent(`Auto — currently Kokoro · ${own()}`);
+  });
+
+  it('Play sends the row, not the card', async () => {
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: /Play 12s sample/i }));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+    expect(voice).toMatchObject({
+      character: 'Eliza',
+      attributes: ['dry'],
+      ttsVoice: { provider: 'kokoro', name: own() },
+    });
+    expect(voice.overrideTtsVoices).toBeNull();
+  });
+
+  it('a pick reaches the row, so the picker and Play follow it', async () => {
+    setVoiceOverride.mockClear();
+    const { store } = open();
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /bf_emma/ }));
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices).toEqual({
+        kokoro: { name: 'bf_emma' },
+      }),
+    );
+    expect(screen.getByRole('button', { name: /Model voice override/i })).toHaveTextContent(
+      'bf_emma',
+    );
+  });
+
+  it('names the row voice on the card line, not the card pick', async () => {
+    open();
+    expect(await screen.findByTitle(/^Kokoro voice —/)).toHaveTextContent(own());
+  });
+
+  it('gives the A/B compare the row voice as the current one', async () => {
+    const { store } = open();
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({
+          bookId: 'book-1',
+          characterId: 'eliza',
+          name: 'Eliza',
+          mode: 'redesign',
+          lastTickAt: 1,
+        }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          bookId: 'book-1',
+          characterId: 'eliza',
+          previewVoiceId: 'qwen-eliza-preview',
+          previewUrl: '/audio/voices/eliza-preview.mp3',
+          persona: 'dry',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    expect(await screen.findByTestId('voice-compare-current-name')).toHaveTextContent(own());
+  });
+
+  it('a pick is not mirrored into a cloned row on the same voice id', async () => {
+    const slots = { coqui: { name: 'c', libraryUuid: 'lib-1', provenance: 'cloned' as const } };
+    const twin: Character = { ...eliza, id: 'twin', name: 'Twin', overrideTtsVoices: slots };
+    const { store } = renderDrawer(eliza, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: 'book-1',
+      live: true,
+      castRows: [twin],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /bf_emma/ }));
+    const row = (id: string) => store.getState().cast.characters.find((c) => c.id === id);
+    await waitFor(() => expect(row('eliza')?.overrideTtsVoices?.kokoro?.name).toBe('bf_emma'));
+    expect(row('twin')?.overrideTtsVoices).toEqual(slots);
   });
 });

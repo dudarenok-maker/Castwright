@@ -5,7 +5,13 @@ import { ToneSlider } from './profile-drawer';
 import { AbCompareShell } from '../components/ab-compare-shell';
 import { useAbAudition, type AbSide } from '../lib/use-ab-audition';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
-import { resolveTtsVoiceForCharacter, resolveProfileForCharacter } from '../lib/tts-voice-mapping';
+import {
+  resolveTtsVoiceForCharacter,
+  resolveProfileForCharacter,
+  presetSampleSubject,
+  resolveDisplayTtsVoice,
+  withLinkedSlots,
+} from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { sampleScopeFor, sampleUrlPrefix } from '../lib/sample-scope';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
@@ -312,8 +318,12 @@ function buildSideContext(
      character's sample scope stays namespaced to the book it actually
      belongs to. */
   const sampleVoiceId = sampleScopeFor(c, bookId);
-  const ttsVoice = matched?.ttsVoice ?? resolveTtsVoiceForCharacter(merged, engine);
-  const subject: Voice = matched ?? {
+  /* #6259 — on a preset engine the side speaks its own row's voice, not the card's. */
+  const ttsVoice =
+    engine === 'qwen'
+      ? (matched?.ttsVoice ?? resolveTtsVoiceForCharacter(merged, engine))
+      : resolveDisplayTtsVoice(merged, matched, engine, bookId);
+  const card: Voice = matched ?? {
     id: sampleVoiceId,
     character: c.name,
     bookTitle: '',
@@ -324,6 +334,10 @@ function buildSideContext(
     source: 'current',
     ttsVoice,
   };
+  const subject =
+    engine === 'qwen'
+      ? card
+      : presetSampleSubject(card, withLinkedSlots(merged, matched, bookId), engine);
   return {
     sampleVoiceId,
     samplePrefix: sampleUrlPrefix(sampleVoiceId, modelKey),

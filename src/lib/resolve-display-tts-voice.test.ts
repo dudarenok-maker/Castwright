@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { resolveDisplayTtsVoice, COQUI_PROFILE_VOICES } from './tts-voice-mapping';
+import {
+  inferProfile,
+  resolveDisplayTtsVoice,
+  resolveTtsVoiceForCharacter,
+} from './tts-voice-mapping';
 
 /* Build minimal Character/Voice values off the function's own parameter types
    so this unit test needs no fixture/type imports. */
@@ -52,9 +56,41 @@ describe('resolveDisplayTtsVoice', () => {
     expect(r.name).toBe('');
   });
 
-  it('preset engine still shows the matched library voice', () => {
-    const r = resolveDisplayTtsVoice(ch(), vx(), 'coqui');
-    expect(r).toEqual({ provider: 'coqui', name: 'Damien Black', description: '' });
+  it("a preset row names its own automatic voice, not the card's (#6259)", () => {
+    const own = resolveTtsVoiceForCharacter(ch(), 'coqui');
+    const card = vx({ ttsVoice: { provider: 'coqui', name: 'Not This One', description: '' } });
+    expect(resolveDisplayTtsVoice(ch(), card, 'coqui')).toEqual(own);
+  });
+
+  it('a row on a preset engine of its own names its pick on a Qwen project (#6259)', () => {
+    const row = ch({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_emma' } } });
+    const card = vx({ ttsVoice: { provider: 'qwen', name: 'qwen-x', description: '' } });
+    expect(resolveDisplayTtsVoice(row, card, 'qwen').name).toBe('bf_emma');
+  });
+
+  it('a linked row hydrated onto Qwen names the source design on a preset project (#6259)', () => {
+    const linkedRows = [
+      {
+        bookId: 'b1',
+        characterId: 'c1',
+        ttsEngine: 'qwen' as const,
+        overrideTtsVoices: { qwen: { name: 'qwen-src' } },
+      },
+    ];
+    const r = resolveDisplayTtsVoice(ch(), vx({ linkedRows }), 'kokoro', 'b1');
+    expect(r).toEqual({ provider: 'qwen', name: 'qwen-src', description: 'Designed voice' });
+    /* Another book's row with the same character id takes nothing from it. */
+    expect(resolveDisplayTtsVoice(ch(), vx({ linkedRows }), 'kokoro', 'b2').provider).toBe(
+      'kokoro',
+    );
+  });
+
+  it('matches a narrator id as the server does, without lower-casing it', () => {
+    const upper = ch({ id: 'Narrator', name: 'The voice', gender: undefined });
+    const other = ch({ id: 'Narrator', name: 'The voice', attributes: ['male', 'deep'] });
+    expect(inferProfile({ id: upper.id, name: upper.name, attributes: other.attributes })).toBe(
+      'male-deep',
+    );
   });
 });
 
@@ -62,8 +98,6 @@ describe('resolveDisplayTtsVoice — coqui clone resolution (fs-38 Wave 3c Task 
   /* No matched library Voice in any of these — forces the fallback stub
      (resolveTtsVoiceForCharacter) so the coqui branch under test actually
      runs, mirroring the server's pickVoiceForEngine isCloneEngine branch. */
-  const COQUI_CATALOG_NAMES = new Set(Object.values(COQUI_PROFILE_VOICES).flat());
-
   it('resolves a cloned coqui slot to its storage key, not a human name', () => {
     const r = resolveDisplayTtsVoice(
       ch({
@@ -90,7 +124,7 @@ describe('resolveDisplayTtsVoice — coqui clone resolution (fs-38 Wave 3c Task 
     expect(r.name).toBe('xtts-lib-uuid-2');
   });
 
-  it('does not treat an imported coqui slot as a clone — falls through to a real catalog name', () => {
+  it('does not treat an imported coqui slot as a clone — names the slot, as the server does', () => {
     const r = resolveDisplayTtsVoice(
       ch({
         overrideTtsVoices: {
@@ -100,34 +134,25 @@ describe('resolveDisplayTtsVoice — coqui clone resolution (fs-38 Wave 3c Task 
       undefined,
       'coqui',
     );
-    /* Assert on a real catalog membership, not just "!== the storage key" —
-       an arbitrary placeholder name would also satisfy the weaker
-       inequality without proving the fallthrough actually reached the
-       catalog lookup (Task 16's server-side M-1 finding, mirrored here). */
-    expect(COQUI_CATALOG_NAMES.has(r.name)).toBe(true);
+    expect(r.name).toBe('Imported Name');
   });
 
-  it('a slot with a libraryUuid but no provenance (legacy drift) falls through to the catalog', () => {
+  it('a slot with a libraryUuid but no provenance (legacy drift) names the slot', () => {
     const r = resolveDisplayTtsVoice(
       ch({ overrideTtsVoices: { coqui: { name: 'Legacy Slot', libraryUuid: 'lib-uuid-4' } } }),
       undefined,
       'coqui',
     );
-    expect(COQUI_CATALOG_NAMES.has(r.name)).toBe(true);
+    expect(r.name).toBe('Legacy Slot');
   });
 
-  it('a slot with a name but no libraryUuid falls through to the catalog — the client resolver has no generic name-slot read', () => {
-    /* Unlike the server's pickVoiceForEngine (which reads
-       overrideTtsVoices[engine].name generically for any engine),
-       resolveTtsVoiceForCharacter's non-qwen branch only knows the clone
-       shortcut above; a plain name-only slot with no libraryUuid still
-       falls through to the stableHash catalog pick client-side. */
+  it('a slot with a name but no libraryUuid names the slot', () => {
     const r = resolveDisplayTtsVoice(
       ch({ overrideTtsVoices: { coqui: { name: 'Plain Pick', provenance: 'cloned' } } }),
       undefined,
       'coqui',
     );
-    expect(COQUI_CATALOG_NAMES.has(r.name)).toBe(true);
+    expect(r.name).toBe('Plain Pick');
   });
 });
 

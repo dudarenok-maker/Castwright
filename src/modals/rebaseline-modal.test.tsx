@@ -1586,3 +1586,33 @@ describe('RebaselineModal — the target-cast read is bounded and aborted (#3967
     err.mockRestore();
   });
 });
+
+describe('RebaselineModal — current voice of a preset row (#6259)', () => {
+  it("names the row's voice, not the card's", async () => {
+    const pinned = CHARACTERS.map((c) =>
+      c.id === 'maerin'
+        ? { ...c, overrideTtsVoices: { kokoro: { name: 'bf_emma' } } }
+        : c,
+    );
+    const store = makeStore(pinned, VOICES);
+    store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    const row = await screen.findByTestId('rebaseline-proposal-maerin');
+    expect(row).toHaveTextContent('bf_emma');
+    expect(row).not.toHaveTextContent('af_heart');
+
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    fireEvent.click(screen.getByTestId('rebaseline-play-current-maerin'));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalled());
+    const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
+    expect(voice.overrideTtsVoices).toEqual({ kokoro: { name: 'bf_emma' } });
+  });
+});

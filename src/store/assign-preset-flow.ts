@@ -4,6 +4,7 @@
    voiceId, matchedFrom, attributes or voiceState changes. */
 
 import { api } from '../lib/api';
+import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import type { Character, TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 import {
@@ -12,7 +13,6 @@ import {
   refreshVoiceCards,
   saveCastBeforeAssign,
 } from './assign-voice-shared';
-import { handleCastIdentityBusy } from './cast-gate';
 import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsBook } from './open-book';
@@ -33,13 +33,28 @@ function presetVoiceOnCard(
   return name ? { engine: targetEngine, name } : null;
 }
 
+/** Why a card may not be assigned by name, or null. Every slot, not only the chosen
+    engine's: cloned and My voices slots exist only on the clone-capable engines. */
+export function cardRefusal(card: Voice): string | null {
+  const slots = Object.values(card.overrideTtsVoices ?? {});
+  if (slots.some((s) => s?.provenance === 'cloned')) {
+    return 'This is a cloned voice, or a copy of one. Assign it from My voices instead.';
+  }
+  if (slots.some((s) => s?.libraryUuid)) {
+    return 'This voice comes from My voices. Assign it from there instead.';
+  }
+  return null;
+}
+
 export function assignPresetFlow(args: {
   bookId: string;
   characterId: string;
   card: Voice;
   projectEngine: TtsEngine;
+  /** The engines the book's language allows; all of them when not given. */
+  eligibleTtsEngines?: readonly TtsEngine[];
 }): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
-  const { bookId, characterId, card, projectEngine } = args;
+  const { bookId, characterId, card, projectEngine, eligibleTtsEngines } = args;
   return async (dispatch, getState) => {
     const toast = (message: string): void => {
       dispatch(notificationsActions.pushToast({ kind: 'error', message }));
@@ -49,19 +64,18 @@ export function assignPresetFlow(args: {
 
     const target = findRow();
     if (!target) return;
+    const refusal = cardRefusal(card);
+    if (refusal) return toast(refusal);
     const pick = presetVoiceOnCard(card, projectEngine, target.ttsEngine ?? projectEngine);
     if (!pick) {
       return toast(`${card.character} has no designed voice yet. Design one first, then assign it.`);
     }
     const { engine, name } = pick;
-    /* Every slot, not only `engine`'s: cloned and My voices slots exist only on
-       the clone-capable engines, whatever engine the card names. */
-    const cardSlots = Object.values(card.overrideTtsVoices ?? {});
-    if (cardSlots.some((s) => s?.provenance === 'cloned')) {
-      return toast('This is a cloned voice, or a copy of one. Assign it from My voices instead.');
-    }
-    if (cardSlots.some((s) => s?.libraryUuid)) {
-      return toast('This voice comes from My voices. Assign it from there instead.');
+    if (eligibleTtsEngines && !eligibleTtsEngines.includes(engine)) {
+      const label = engine.charAt(0).toUpperCase() + engine.slice(1);
+      return toast(
+        `This book's language can't use ${label} voices. Pick a voice from another engine.`,
+      );
     }
     /* The route accepts a write beside a clone on the same engine, and the clone
        keeps speaking. */
@@ -70,22 +84,18 @@ export function assignPresetFlow(args: {
         `${target.name} uses a cloned voice. Remove it in the character's profile first, then assign this one.`,
       );
     }
-    /* A linked row with no engine of its own may render on its source's engine,
-       so only its own `ttsEngine` proves nothing would change. */
-    const onEngine = target.ttsEngine
-      ? target.ttsEngine === engine
-      : !target.matchedFrom?.bookId && projectEngine === engine;
-    if (onEngine && target.overrideTtsVoices?.[engine]?.name === name) return;
+    /* Nothing to do when the row already speaks this voice. A linked row may take its
+       engine and picks from its source book, so only its own values prove that. */
+    const linked = !!target.matchedFrom?.bookId;
+    const onEngine = (target.ttsEngine ?? (linked ? undefined : projectEngine)) === engine;
+    const speaks = resolveTtsVoiceForCharacter(target, engine).name === name;
+    if (onEngine && speaks && (!linked || !!target.overrideTtsVoices?.[engine]?.name)) return;
 
     if (!(await dispatch(saveCastBeforeAssign(bookId)))) return toast(SAVE_FAILED_BEFORE_ASSIGN);
 
     try {
       await api.setVoiceOverride(characterId, { engine, name }, { scope: 'book', bookId });
     } catch (err) {
-      /* The override client carries a refusal's `code` on `body`. */
-      const code = (err as { body?: { code?: unknown } }).body?.code;
-      const busy = code ? { code } : err;
-      if (dispatch(handleCastIdentityBusy(bookId, busy))) return;
       return toast((err as Error).message);
     }
 

@@ -245,16 +245,6 @@ describe('assignPresetFlow (#6259)', () => {
     expect(stale(store)).toBeNull();
   });
 
-  it('a book_busy refusal shows the read-only message, not the server text', async () => {
-    setVoiceOverride.mockRejectedValueOnce(
-      Object.assign(new Error('server busy text'), { body: { code: 'book_busy' } }),
-    );
-    const store = makeStore(bob);
-    await run(store);
-    expect(toasts(store)).toHaveLength(1);
-    expect(toasts(store)[0]).not.toBe('server busy text');
-  });
-
   it('raises the stale notice for rendered chapters, and not when nothing changes', async () => {
     const store = makeStore(bob);
     await run(store);
@@ -264,6 +254,40 @@ describe('assignPresetFlow (#6259)', () => {
     await run(store);
     expect(setVoiceOverride).toHaveBeenCalledTimes(1);
     expect(stale(store)).toBeNull();
+  });
+
+  it.each<[string, Character]>([
+    [
+      'its legacy singular pick',
+      { ...bob, overrideTtsVoice: { engine: 'kokoro', name: 'af_heart' } } as Character,
+    ],
+    [
+      'its own pin on a linked row',
+      {
+        ...bob,
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+        matchedFrom: { bookId: 'b0', characterId: 'eliza', bookTitle: 'Prior', confidence: 1 },
+      },
+    ],
+  ])('makes no call when the row already speaks the voice by %s', async (_name, target) => {
+    const store = makeStore(target);
+    await run(store);
+    expect(setVoiceOverride).not.toHaveBeenCalled();
+    expect(stale(store)).toBeNull();
+  });
+
+  it('writes over a designed library slot that only shares the card name', async () => {
+    const store = makeStore({
+      ...bob,
+      ttsEngine: 'coqui',
+      overrideTtsVoices: {
+        coqui: { name: 'Asya Anara', libraryUuid: 'l1', provenance: 'designed' },
+      },
+    });
+    const asya = card({ ttsVoice: { provider: 'coqui', name: 'Asya Anara', description: 'Cool' } });
+    await run(store, asya, 'coqui');
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
   it('does not mirror once another book is held', async () => {
