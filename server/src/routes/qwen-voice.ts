@@ -507,6 +507,50 @@ async function copyVariantFamilies(oldKey: string, newKey: string): Promise<stri
   return copied;
 }
 
+export class VoiceFilesMissingError extends Error {
+  constructor() {
+    super('the voice has no base file');
+    this.name = 'VoiceFilesMissingError';
+  }
+}
+export interface VoiceCopy {
+  voiceUuid: string;
+  key: string;
+  emotions: string[];
+  undo: () => Promise<void>;
+}
+
+/** #6243: copy a voice's files onto a fresh key. `undo` is for a caller whose own write then fails. */
+export async function mintVoiceCopy(sourceKey: string, withVariants: boolean): Promise<VoiceCopy> {
+  const voiceUuid = nanoid();
+  const key = `qwen-${voiceUuid}`;
+  const before = savesOf(sourceKey);
+  let files: string[] = [];
+  const undo = async (): Promise<void> => {
+    await removeFiles(files);
+    await forgetSeparatedVoice(voiceUuid);
+  };
+  try {
+    await recordSeparatedVoice(voiceUuid);
+    files = await copyBaseFamily(sourceKey, key);
+    if (withVariants) files = [...files, ...(await copyVariantFamilies(sourceKey, key))];
+    const after = savesOf(sourceKey);
+    if (before.active > 0 || after.active > 0 || after.begun !== before.begun) {
+      throw new RetryableForkError('That voice is being saved right now; try again.');
+    }
+    if (!files.includes(qwenVoicePtPath(key))) throw new VoiceFilesMissingError();
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return {
+    voiceUuid,
+    key,
+    emotions: VARIANT_EMOTIONS.filter((e) => files.includes(qwenVoicePtPath(`${key}__${e}`))),
+    undo,
+  };
+}
+
 /* #4037 — point a stamped row's stored variant names at the new key. The slot's own
    name follows the same rule (#4067's rule for a separation): a name on the legacy
    key becomes `<to>`, and a library slot's name is kept. Every caller re-keys only
@@ -680,7 +724,7 @@ function withForkedUuid(c: CastCharacter, newUuid: string): CastCharacter {
   };
 }
 
-type MarkedCharacter = CastCharacter & {
+export type MarkedCharacter = CastCharacter & {
   matchedFrom?: { bookId?: string } | null;
   voiceState?: string;
   declinedVoiceFrom?: string[];
@@ -692,7 +736,7 @@ type MarkedCharacter = CastCharacter & {
    linker, the merge and voice-match skip both). The cleared link mirrors the
    reducer's declineMatch: `matchedFrom` goes only when it is the link being
    declined, and a lock/tune is never dropped. */
-function withDeclineMark(row: MarkedCharacter, fromBookId: string | undefined, leftUuid: string | undefined): MarkedCharacter {
+export function withDeclineMark(row: MarkedCharacter, fromBookId: string | undefined, leftUuid: string | undefined): MarkedCharacter {
   const next: MarkedCharacter = { ...row };
   if (fromBookId && !(row.declinedVoiceFrom ?? []).includes(fromBookId)) {
     next.declinedVoiceFrom = [...(row.declinedVoiceFrom ?? []), fromBookId];
@@ -1550,7 +1594,7 @@ function isOwnStalePreview(previewVoiceId: string, bookId: string, characterId: 
 /* #4028 — drop the previews the given rows staged under `oldKey` (base and every
    emotion), after a decline moved them off it. Another row's preview on the same
    key carries another tag and stays. Best-effort. */
-async function dropStagedPreviews(
+export async function dropStagedPreviews(
   oldKey: string,
   rows: Array<{ bookId: string; characterId: string }>,
   /** Review pass 2 — a Keep isolating its row carries this preview to the new key. */
