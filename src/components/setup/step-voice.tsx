@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { VenvBootstrap } from '../venv-bootstrap';
+import { useRereadWhileCardUnknown } from '../venv-runtime';
 import { KokoroInstall } from '../kokoro-install';
 import { QwenInstall } from '../qwen-install';
 import { CoquiInstall } from '../coqui-install';
@@ -156,6 +157,7 @@ export function StepVoice({
   useEffect(() => {
     void refetchModels();
   }, [refetchModels, sidecarCause, ttsCause]);
+  useRereadWhileCardUnknown(models?.runtime.cardUnknown, refetchModels);
 
   const refetchBoth = useCallback(() => {
     onRefetch();

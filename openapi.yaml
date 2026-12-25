@@ -12030,6 +12030,12 @@ components:
           description: |
             The profile the `tts.accelerator` setting or the detected card asks
             for.
+        cardUnknown:
+          type: boolean
+          description: |
+            True while the graphics card could not be checked and nothing else
+            names one; `wantedProfile` is then only a placeholder. Read again
+            for the answer. Absent otherwise.
         needsRebuild:
           type: string
           nullable: true

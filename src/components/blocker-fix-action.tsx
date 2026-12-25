@@ -268,7 +268,11 @@ export function BlockerFixAction({
       {error && <p className="text-xs text-rose-700">{error}</p>}
       <VenvRebuildDialog
         open={rebuildAsk !== null}
-        wantedProfile={rebuildAsk?.status?.runtime?.wantedProfile}
+        wantedProfile={
+          rebuildAsk?.status?.runtime?.cardUnknown
+            ? undefined
+            : rebuildAsk?.status?.runtime?.wantedProfile
+        }
         installed={
           rebuildAsk?.status?.engines ? installedOptionalEngines(rebuildAsk.status.engines) : null
         }

@@ -8318,6 +8318,12 @@ export interface components {
              */
             wantedProfile: "nvidia" | "amd" | "apple" | "cpu";
             /**
+             * @description True while the graphics card could not be checked and nothing else
+             *     names one; `wantedProfile` is then only a placeholder. Read again
+             *     for the answer. Absent otherwise.
+             */
+            cardUnknown?: boolean;
+            /**
              * @description `python`: the runtime was built for another Python, or its
              *     interpreter is gone. `card`: in a container only, the installed
              *     profile differs from `wantedProfile`. Null when neither applies.

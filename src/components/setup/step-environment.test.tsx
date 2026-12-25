@@ -3,7 +3,7 @@
    readiness.info.gpu string passed in via props. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { api } from '../../lib/api';
 
 /* Stub useAppInfo so DevicePanel renders without a Redux store. */
@@ -89,5 +89,42 @@ describe('StepEnvironment detected card (#433)', () => {
     get.mockResolvedValue(status('amd', 'card'));
     fireEvent.change(screen.getByLabelText('GPU accelerator'), { target: { value: 'amd' } });
     expect(await screen.findByText('AMD graphics card')).toBeInTheDocument();
+  });
+});
+
+describe('StepEnvironment card not checked yet (#6264)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const status = (cardUnknown: boolean) =>
+    ({
+      runtime: {
+        wantedProfile: cardUnknown ? 'cpu' : 'nvidia',
+        cardUnknown: cardUnknown || undefined,
+        needsRebuild: null,
+        installedOnDisk: false,
+      },
+    }) as never;
+
+  it('says so instead of naming a card, and reads again until there is an answer', async () => {
+    vi.useFakeTimers();
+    const get = vi.spyOn(api, 'getModelsStatus').mockResolvedValue(status(true));
+    render(<StepEnvironment readiness={makeReadiness()} onRefetch={vi.fn()} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText('Your graphics card could not be checked yet.')).toBeInTheDocument();
+    expect(screen.queryByText('Detected:')).not.toBeInTheDocument();
+    expect(screen.queryByText(/no supported graphics card/i)).not.toBeInTheDocument();
+
+    get.mockResolvedValue(status(false));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(screen.getByText('NVIDIA graphics card')).toBeInTheDocument();
+    expect(screen.queryByText(/could not be checked/i)).not.toBeInTheDocument();
+
+    /* Answered: nothing more to read. */
+    const reads = get.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(get).toHaveBeenCalledTimes(reads);
   });
 });

@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ModelsStatus, type SetupReadiness } from '../../lib/api';
-import { DETECTED_CARD } from '../venv-runtime';
+import { CARD_UNKNOWN_TEXT, DETECTED_CARD, useRereadWhileCardUnknown } from '../venv-runtime';
 import { DevicePanel } from '../device-panel';
 import { AcceleratorPicker } from './accelerator-picker';
 
@@ -25,6 +25,7 @@ export function StepEnvironment({ readiness, onRefetch }: Props) {
   useEffect(() => {
     void refetchRuntime();
   }, [refetchRuntime]);
+  useRereadWhileCardUnknown(runtime?.cardUnknown, refetchRuntime);
 
   return (
     <section className="space-y-4">
@@ -34,10 +35,16 @@ export function StepEnvironment({ readiness, onRefetch }: Props) {
 
       <div className="rounded-2xl border border-ink/10 bg-canvas px-4 py-3 flex items-center justify-between gap-4">
         <p className="text-sm text-ink/70">
-          <span className="text-ink/60">Detected:</span>{' '}
-          <span className="font-medium text-ink">
-            {(runtime && DETECTED_CARD[runtime.wantedProfile]) ?? readiness.info.gpu}
-          </span>
+          {runtime?.cardUnknown ? (
+            CARD_UNKNOWN_TEXT
+          ) : (
+            <>
+              <span className="text-ink/60">Detected:</span>{' '}
+              <span className="font-medium text-ink">
+                {(runtime && DETECTED_CARD[runtime.wantedProfile]) ?? readiness.info.gpu}
+              </span>
+            </>
+          )}
         </p>
         <button
           type="button"

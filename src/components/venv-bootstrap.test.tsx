@@ -276,3 +276,37 @@ describe('VenvBootstrap — a poll that fails', () => {
     expect(screen.getByTestId('venv-bootstrap-job')).toBeInTheDocument();
   });
 });
+
+describe('VenvBootstrap — card not checked yet (#6264)', () => {
+  const unknown = {
+    pythonFound: true,
+    process: 'down' as const,
+    wantedProfile: 'cpu' as const,
+    cardUnknown: true,
+  };
+
+  it('gives no size before setup', () => {
+    render(<VenvBootstrap status={{ ...unknown, installedOnDisk: false }} />);
+    expect(screen.getByTestId('venv-bootstrap-setup')).not.toHaveTextContent(/GB/);
+  });
+
+  it('gives no size while the runtime is being set up', () => {
+    render(
+      <VenvBootstrap
+        status={{
+          ...unknown,
+          installedOnDisk: false,
+          job: { id: '1', status: 'bootstrapping', step: null, error: null } as never,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('venv-bootstrap-job')).not.toHaveTextContent(/GB/);
+  });
+
+  it('does not promise the CPU size in the Rebuild dialog', () => {
+    render(<VenvBootstrap status={{ ...unknown, installedOnDisk: true }} allowRebuild />);
+    fireEvent.click(screen.getByRole('button', { name: /rebuild the runtime/i }));
+    expect(screen.queryByText(/The CPU runtime takes/)).not.toBeInTheDocument();
+    expect(screen.getByText(/8 GB of disk space for NVIDIA/)).toBeInTheDocument();
+  });
+});
