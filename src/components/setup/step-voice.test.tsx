@@ -341,3 +341,40 @@ describe('StepVoice voice engine runtime (#433)', () => {
     });
   });
 });
+
+describe('StepVoice — the engine cards follow the engine as it starts (#433)', () => {
+  const readinessWith = (cause: 'unreachable-transient' | 'pass'): SetupReadiness => ({
+    ...allPassReadiness,
+    blockers: {
+      ...allPassReadiness.blockers,
+      sidecar: {
+        status: cause === 'pass' ? 'pass' : 'fail',
+        cause,
+        message: '',
+        remediation: '',
+      },
+    },
+  });
+
+  it('re-reads models-status when readiness says the engine has finished starting', async () => {
+    const read = vi
+      .spyOn(api, 'getModelsStatus')
+      .mockResolvedValue(modelsStatus())
+      .mockResolvedValueOnce(
+        modelsStatus({ runtime: { ...modelsStatus().runtime, process: 'starting' } }),
+      );
+    const store = configureStore({ reducer: { account: accountSlice.reducer } });
+    const step = (readiness: SetupReadiness) => (
+      <Provider store={store}>
+        <StepVoice readiness={readiness} onRefetch={() => {}} needs={null} onChooseNeeds={() => {}} />
+      </Provider>
+    );
+    const view = render(step(readinessWith('unreachable-transient')));
+    expect(await screen.findByTestId('runtime-liveness-pill')).toHaveAttribute('data-tone', 'neutral');
+
+    view.rerender(step(readinessWith('pass')));
+
+    await waitFor(() => expect(screen.queryByTestId('runtime-liveness-pill')).not.toBeInTheDocument());
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});

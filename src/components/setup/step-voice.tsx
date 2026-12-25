@@ -149,9 +149,13 @@ export function StepVoice({
     }
   }, []);
 
+  /* The badges and cards come from models-status, so re-read it whenever
+     readiness reports the engine in a new state, such as started (#433). */
+  const sidecarCause = readiness.blockers.sidecar.cause;
+  const ttsCause = readiness.blockers.tts.cause;
   useEffect(() => {
     void refetchModels();
-  }, [refetchModels]);
+  }, [refetchModels, sidecarCause, ttsCause]);
 
   const refetchBoth = useCallback(() => {
     onRefetch();
