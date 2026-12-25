@@ -15021,7 +15021,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The target character as it is now. `copied` false means it already uses that voice and did not borrow its link, so nothing changed. */
+            /** @description The target character as it is now. `copied` false means it already uses that voice through a full link to another book, so nothing changed. */
             200: {
                 headers: {
                     [name: string]: unknown;

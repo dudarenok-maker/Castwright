@@ -40,7 +40,10 @@ Owner decision, final: **copy**. The character gets its own copy of the voice. L
 A row **borrows** its link when it has no `matchedFrom.bookId` and either
 
 - it has a `matchedFrom` (title only), or
-- its `voiceId` belongs to another row of the same book.
+- its `voiceId` is another row's id in the same book, or
+- another row of the same book has the same `voiceId`, and that row has a full link, or has a Qwen slot where this one has none, or has a slot and a `voiceUuid` where this one has only a slot.
+
+The server (`borrowed-voice-link.ts`) and the browser (`voice-status.ts`) hold the same rule, and the same table of cases tests both.
 
 A row with a full link never borrows, and neither does the character the id belongs to. Dropping the link removes `voiceId`, `matchedFrom` and `matchFactors`. Before a design it is dropped under the cast lock, ahead of the clone checks and the uuid step, because those match by `voiceId` too:
 
@@ -48,7 +51,13 @@ A row with a full link never borrows, and neither does the character the id belo
 |---|---|
 | No Qwen slot | Drops the link, and the `voiceUuid`: an older design can have put the source's uuid there |
 | Slot and `voiceUuid` | Drops the link. Its voice file is named by the uuid, so it keeps its voice |
-| Slot, no `voiceUuid` | Nothing. Its voice file is named by the shared `voiceId`. See "Known limits" |
+| Slot, no `voiceUuid` | Copies the voice file named by the borrowed `voiceId`, variants included, to a new `voiceUuid`, then drops the link. If there is no such file, drops the slot too: the row has no voice |
+
+Nothing done to one character reaches another through a borrowed link:
+
+- A write by voice id (a designed voice, a preset pick, Auto, an emotion variant, a new `voiceUuid`) passes over a borrowing row, unless it names that row's own id. A designed voice then lands only under a name the row renders from or already has.
+- The profile's Save and preset picker address a borrowing row by its own id. In a standalone book that write goes to that book.
+- A design of the source used to write its slot onto a borrowing row, without the uuid. If that row still has a file under `voiceId`, it renders from it and keeps the slot. If not, opening the book leaves the slot out, so the row reads "Needs voice" and "Design full cast" takes it. `cast.json` is not changed by that.
 
 The profile drawer has the same problem in the browser: it starts from the card's voice and saves it to the row. It now uses the card's voice only for a row that really has it, and saves a new design under the row's own id.
 
@@ -76,7 +85,7 @@ Presets are Kokoro, Coqui and Gemini. A target pinned to a preset engine on a Qw
 
 `POST /api/books/{bookId}/cast/{characterId}/copy-voice`
 
-Body: `{ sourceBookId: string, sourceCharacterId: string, replace?: boolean }`. Answer: `200 { copied: boolean, character: Character }`. `copied: false` means the target already uses that voice and did not borrow its link.
+Body: `{ sourceBookId: string, sourceCharacterId: string, replace?: boolean }`. Answer: `200 { copied: boolean, character: Character }`. `copied: false` means the target already uses that voice through a full link. A target that shares the file without a full link gets its own copy, with no question: it loses nothing, and a variant only it lists comes along.
 
 | Status, code | When. Nothing is changed by any of these |
 |---|---|
@@ -119,7 +128,8 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 ## Known limits, not changed here
 
 - **Preset engines:** Assign writes the source's `voiceId`, which only seeds the choice inside the target's own voice profile. So the target may get a different preset voice from the one on the card. This needs its own decision.
-- **Rows that share a voice file.** If the source was designed again after an old Assign, both rows can hold the same slot and uuid; a very old row can hold a slot with no uuid. Such a row has a voice and is not in "Design full cast", but a new design on either side still changes both, as today. Assigning the voice again gives the row its own copy.
+- **Rows that share a voice file.** Two rows of one book can hold the same slot and uuid from before this change. Such a row has a voice and is not in "Design full cast", but a new design on either side still changes both, as today. Assigning the voice again gives the row its own copy.
+- **The quality tier** is still matched by the borrowed id too: pinning it on one of the two rows pins both. It is a setting, not a voice.
 - **Stale pages.** Any page that still holds the old cast can save `ttsEngine`, `voiceId` and `matchedFrom` back. "Don't reuse" has the same gap. The voice itself is protected, and the next design or Assign drops the link again. A design that runs at that moment fails and must be started again.
 - **A link to a character pinned to a preset.** If that character also has a Qwen voice, the linked row renders in the preset while its pill shows the Qwen state. The page cannot see the source's engine.
 - **A linked copy of a clone** is not marked as a clone in what the page receives, so its pill can say "Designed". The server still refuses to copy it.

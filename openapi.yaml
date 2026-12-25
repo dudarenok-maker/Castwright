@@ -5609,7 +5609,7 @@ paths:
                   description: Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`.
       responses:
         '200':
-          description: The target character as it is now. `copied` false means it already uses that voice and did not borrow its link, so nothing changed.
+          description: The target character as it is now. `copied` false means it already uses that voice through a full link to another book, so nothing changed.
           content:
             application/json:
               schema:

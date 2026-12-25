@@ -28,7 +28,7 @@ Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243). Behavi
 
 ## Invariants to preserve
 
-1. A design for one character never changes the row or the files of the character its link was borrowed from.
+1. No action on one character changes, clears or moves another character's voice through a borrowed link: not a design, a Save, a preset pick, a variant or a uuid.
 2. A cloned voice, or a row linked to one, is never copied. A check that cannot finish refuses.
 3. The source's files and row never change. A refused request leaves no new file, no `voices/separated` record and no changed row.
 4. The browser never saves the copied fields. `mirrorCopiedVoice` has no persist rule.
@@ -331,14 +331,14 @@ The `normaliseCastCharacter` step and the logging in step 5 were not in the prot
 - T3 the `cast.json` write fails: 500, refused. T4 a variant copy fails: the same. T5 no `.pt`: `voice_files_missing`
 - T6 target with a full link: `matchedFrom` gone, `declinedVoiceFrom` names that book, `voiceId` kept
 - T7 target with "Don't reuse" marks and a borrowed link: `voiceId` and `matchedFrom` gone, marks kept
-- T8 same voice, not borrowed: `copied: false`. Borrowed row on the source's own slot and uuid: gets its own copy, no question
+- T8 same voice through a full link: `copied: false`. Any other row on the source's own slot and uuid: gets its own copy, no question
 - T9 a stale source variant is not in the new row
 - T10 source and target in the same book, target saved by an old Assign: `voiceId` gone
 - T11 `cloned_voice`: a cloned source; a source linked to a clone; two links to a clone
 - T12 the source has no `voiceStyle`: the target's old one is gone. T13 a source with no slot but a full link to a designed voice: that voice and its `voiceStyle` are copied
 - T14 a target with only an old-format `overrideTtsVoice` for Qwen: `voice_exists`; a source with only that: copied
 
-**Mutations:** remove `copy.undo()`: T3 fails. Remove `: borrowed ? withoutVoiceLink(target)`: T1, T7 and T10 fail. Remove `&& !borrowed`: T8 fails. Remove the `cloned_voice` line: T11 fails. In the resolver make the clone check `hop === 0 &&`: the linked cases of T11 fail. Replace `dropStaleVariants([source])` with `[source]`: T9 fails. Remove `normaliseCastCharacter`: T14 fails.
+**Mutations:** remove `copy.undo()`: T3 fails. Remove `: borrowed ? withoutVoiceLink(target)`: T1, T7 and T10 fail. Remove `&& linkedTo`: T8 fails. Remove the `cloned_voice` line: T11 fails. In the resolver make the clone check `hop === 0 &&`: the linked cases of T11 fail. Replace `dropStaleVariants([source])` with `[source]`: T9 fails. Remove `normaliseCastCharacter`: T14 fails.
 
 ### Task 6 - `feat(server): refuse a copy the render or another job would lose (#6243)`
 
@@ -421,7 +421,7 @@ Then run `copyVoiceFlow` with `engine: ttsEngine`. If one is already running (a 
 
 Rows with a full link, and rows with their own voice, behave as before.
 
-One exception to the borrowing rule: a row that opened with its own slot and has no `voiceUuid` at Save renders from the file under `voiceId`, so Save keeps its link and addresses the override as for a row that does not borrow.
+One exception to the borrowing rule: a row that opened with its own slot and has no `voiceUuid` at Save renders from the file under `voiceId`, so Save keeps its link. The override still names the row's own id.
 
 **Goes red:** nothing expected; run `src/modals/profile-drawer*.test.tsx`. If a test of a reused voice goes red because its fixture has only a title or a bare `voiceId`, give the fixture a `matchedFrom` with `bookId` and `characterId`, as in Task 3.
 
@@ -441,6 +441,18 @@ Nobody has run either flow. **Mutation:** make the mock return the row unchanged
 - `CLAUDE.md`: the `requestFailureMessage(Fs)` count and list. Count with the command given there; it was 177 before this work. Add `cast-copy-voice`.
 - `docs/testing/onbox-acceptance-register.md`, group A, the id its `next-id` marker gives, plus the live view and `npm run register:build`. Observe: assign a designed voice with an emotion variant on a live book; render a chapter; no Kokoro question; the lines carry the new `qwen-<uuid>` and sound like the source; redesign the source, and the copy sounds the same.
 - Run `npm run check:onbox-register`, `check:plan-numbers`, `check:utf8`, `check:home-path`, `check:register-citations`.
+
+## After review pass 1 (PR #6270)
+
+Where this differs from the task text above, this holds.
+
+- `hydrateCharacterVoice` carries the `voiceUuid` with the slot it follows, on a row with no uuid of its own.
+- The copy route answers `copied: false` only for a full link.
+- `readRowForDesign` lives in `qwen-voice.ts` and drops every borrowed link. A slot with no uuid is first copied to a uuid of the row's own (`mintVoiceCopy`), or removed when its file is gone.
+- `forEachMatchingCastCharacter` tells its callback that a row borrows its link, and also matches such a row by its own id. The override, the variant write and the uuid mints pass over a borrowing row they do not name.
+- `withoutDeadSlots` hides a borrowed slot with no file from the book-state answer, the copy route's question and the persona step of "Design full cast".
+- `borrowsVoiceLink` exists in the browser too (`voice-status.ts`). `borrowed-voice-link.test.ts` and `voice-status.test.ts` hold the same table.
+- `PUT /api/voices/:voiceId/override` with `scope: 'series'` writes a confirmed standalone book instead of answering 404.
 
 ## Test plan
 
