@@ -36,9 +36,10 @@ vi.mock('../tts/persona-gpu-plan.js', () => ({
 /* Mock the generator so the route test never touches Gemini. Default
    echoes a per-character persona; individual tests override via mockImpl. */
 const generateVoiceStylePersona = vi.fn();
+const resolvePersonaSelection = vi.fn(() => ({ engine: 'gemini', model: 'test-model' }));
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona,
-  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
+  resolvePersonaSelection,
 }));
 
 const AUTHOR = 'Della Renwick';
@@ -300,6 +301,30 @@ describe('POST /api/books/:bookId/cast/voice-style/generate-all', () => {
    mockPreparePersonaBatch is already wired at the top. */
 
 describe('voice-style routes apply the persona GPU plan', () => {
+  it('#6222 — /generate-all keeps one writer when a Gemini key is saved after the first description', async () => {
+    const endpoint = { engine: 'openai', endpointId: 'lab', model: 'qwen3:30b' };
+    /* What `auto` would answer: the endpoint until a key is saved, Gemini after. */
+    let keySaved = false;
+    resolvePersonaSelection.mockClear();
+    const fallback = resolvePersonaSelection.getMockImplementation()!;
+    resolvePersonaSelection.mockImplementation(() =>
+      keySaved ? { engine: 'gemini', model: 'test-model' } : endpoint,
+    );
+    generateVoiceStylePersona.mockImplementation(async (c: { id: string }) => {
+      keySaved = true;
+      return `persona-for-${c.id}`;
+    });
+
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/cast/voice-style/generate-all`);
+      expect(res.status).toBe(200);
+      expect(generateVoiceStylePersona.mock.calls.map((c) => c[2])).toEqual([endpoint, endpoint]);
+      expect(resolvePersonaSelection).toHaveBeenCalledTimes(1);
+    } finally {
+      resolvePersonaSelection.mockImplementation(fallback);
+    }
+  });
+
   it('/generate calls preparePersonaBatch and threads prep into generateVoiceStylePersona', async () => {
     const prep = { onCpu: true, keepAlive: 0 };
     mockPreparePersonaBatch.mockResolvedValue(prep);
@@ -310,10 +335,11 @@ describe('voice-style routes apply the persona GPU plan', () => {
     /* preparePersonaBatch called once for this single-character request */
     expect(mockPreparePersonaBatch).toHaveBeenCalledTimes(1);
 
-    /* generateVoiceStylePersona received (character, prep) — not bare character */
+    /* generateVoiceStylePersona received (character, prep, selection) — not bare character */
     expect(generateVoiceStylePersona).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'wren' }),
       prep,
+      { engine: 'gemini', model: 'test-model' },
     );
   });
 

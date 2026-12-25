@@ -118,8 +118,7 @@ function findEndpoint(endpointId: string): AnalyzerEndpoint | undefined {
       - an endpoint: W3d's endpointsSharingDevice against Qwen's pinned `cuda:N` (`any` shares every card); a Qwen device that names no
         single card (`auto`, `cuda`, an unreconciled `cuda-uuid:`) fails closed; `cpu`/`mps` never share;
         `gpu: 'none'` never shares; an endpoint id missing from settings fails closed. */
-export function personaSharesGpu(): boolean {
-  const selection = resolvePersonaSelection();
+export function personaSharesGpu(selection: PersonaSelection): boolean {
   if (selection.engine === 'local') return true;
   if (selection.engine === null || selection.engine === 'gemini') return false;
   const endpoint = findEndpoint(selection.endpointId);
@@ -265,7 +264,8 @@ function personaRunner(selection: Exclude<PersonaSelection, { engine: null }>): 
   }
 }
 
-/** Generate a voice-style persona for ONE character through the selected engine.
+/** Generate a voice-style persona for ONE character through the engine in `selection`, which the
+    caller resolves once per design job or persona request (#6222) — never here.
     `opts` places the LOCAL (Ollama) call only — CPU vs GPU and its keep_alive window, from
     preparePersonaBatch; the Gemini and endpoint transports ignore it.
     - local  → Ollama non-streaming call; LocalUnreachableError when the daemon is down.
@@ -279,9 +279,9 @@ function personaRunner(selection: Exclude<PersonaSelection, { engine: null }>): 
     Never falls back to another engine. */
 export async function generateVoiceStylePersona(
   character: CastCharacter,
-  opts: { onCpu?: boolean; keepAlive?: string | number; signal?: AbortSignal } = {},
+  opts: { onCpu?: boolean; keepAlive?: string | number; signal?: AbortSignal },
+  selection: PersonaSelection,
 ): Promise<string> {
-  const selection = resolvePersonaSelection();
   if (selection.engine === null) throw new Error(selection.problem);
   const runner = personaRunner(selection);
   /* P17 + 5.4-D1 — refuse a stored reasoning level the rules no longer offer, or one this model's own

@@ -199,7 +199,7 @@ describe('the value auto', () => {
 describe('with no writer', () => {
   it('personaSharesGpu is false', async () => {
     await analysisOn('gemini');
-    expect(personaSharesGpu()).toBe(false);
+    expect(personaSharesGpu(resolvePersonaSelection())).toBe(false);
   });
 
   it.each([
@@ -211,7 +211,7 @@ describe('with no writer', () => {
     const ollama = vi.spyOn(OllamaTransport.prototype, 'send');
     const openai = vi.spyOn(OpenAITransport.prototype, 'send');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    await expect(generateVoiceStylePersona({ id: 'miner', name: 'Old Tom' } as CastCharacter)).rejects.toThrow(
+    await expect(generateVoiceStylePersona({ id: 'miner', name: 'Old Tom' } as CastCharacter, {}, resolvePersonaSelection())).rejects.toThrow(
       new Error(problem),
     );
     expect(ollama).not.toHaveBeenCalled();

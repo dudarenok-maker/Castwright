@@ -1440,6 +1440,7 @@ describe('cast-design persona pre-pass', () => {
     expect(genSpy).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'hart' }),
       { onCpu: true, keepAlive: 0, signal: expect.any(AbortSignal) },
+      { engine: 'gemini', model: 'test-model' },
     );
 
     // design must still run (pre-pass does not abort the design)

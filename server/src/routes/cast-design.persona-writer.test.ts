@@ -2,7 +2,7 @@
    described characters are designed, the others fail with the reason. Unlike cast-design.test.ts,
    the persona selection (voice-style.js) and persona-gpu-plan.js are REAL here; only the model
    transports and the sidecar are stubbed, and the settings file is a temporary one. */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,10 +37,17 @@ vi.mock('undici', async (importOriginal) => {
 });
 
 import { NO_PERSONA_WRITER } from '../analyzer/voice-style.js';
+import type { TransportResult } from '../analyzer/runner/transport.js';
 import { OllamaTransport } from '../analyzer/transports/ollama-transport.js';
 import { OpenAITransport } from '../analyzer/transports/openai-transport.js';
 import { GeminiTransport } from '../analyzer/transports/gemini-transport.js';
-import { _resetUserSettingsCache, writeUserSettings } from '../workspace/user-settings.js';
+import {
+  _resetUserSettingsCache,
+  mutateUserSettings,
+  writeGeminiApiKey,
+  writeUserSettings,
+} from '../workspace/user-settings.js';
+import { applyCreate } from '../workspace/analyzer-endpoints.js';
 
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
@@ -164,5 +171,72 @@ describe('POST /api/books/:bookId/cast/design with no persona writer', () => {
       characters: Array<{ id: string; voiceStyle?: string }>;
     };
     expect(cast.characters.find((c) => c.id === 'hart')?.voiceStyle).toBeUndefined();
+  });
+});
+
+describe('POST /api/books/:bookId/cast/design: one writer for the whole job', () => {
+  const LAB = { id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'none', contextTokens: 32768 };
+  const twoUndescribed = [
+    { id: 'hart', name: 'Hart', role: 'supporting', color: 'amber', voiceUuid: 'hart' },
+    { id: 'bram', name: 'Bram', role: 'supporting', color: 'lilac', voiceUuid: 'bram' },
+  ];
+  const reply: TransportResult = { text: 'a low, steady voice for audiobook narration', finish: 'stop', reasoningSeen: false, receivedBytes: 0 };
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    fetchMock.mockClear();
+    await writeGeminiApiKey('');
+  });
+
+  async function design(): Promise<string> {
+    writeFileSync(join(bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: twoUndescribed }));
+    const res = await request(app)
+      .post(`/api/books/${bookId}/cast/design`)
+      .send({ characterIds: ['hart', 'bram'], modelKey: 'qwen3-tts-0.6b' });
+    expect(res.status).toBe(200);
+    return res.text;
+  }
+
+  it('keeps the endpoint writer when a Gemini key is saved after the first description', async () => {
+    await writeUserSettings({ analysisEngine: 'openai', defaultAnalysisModel: 'openai:lab::qwen3:30b' });
+    await mutateUserSettings((s) => applyCreate(s, LAB));
+    vi.spyOn(OpenAITransport.prototype, 'prepare').mockResolvedValue();
+    const gemini = vi.spyOn(GeminiTransport.prototype, 'send').mockResolvedValue(reply);
+    const endpoint = vi.spyOn(OpenAITransport.prototype, 'send').mockImplementation(async () => {
+      await writeGeminiApiKey('saved-mid-job');
+      return reply;
+    });
+
+    const text = await design();
+
+    expect(endpoint).toHaveBeenCalledTimes(2);
+    expect(gemini).not.toHaveBeenCalled();
+    expect(text).toContain('"done":2');
+  });
+
+  it('keeps the local writer when a key is saved in the pre-pass, and writes before any voice design', async () => {
+    await writeUserSettings({ analysisEngine: 'local', defaultAnalysisModel: 'chosen:4b' });
+    const order: string[] = [];
+    const sidecar = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[0]).includes('design-voice')) order.push('design');
+      return sidecar(...args);
+    });
+    vi.spyOn(OllamaTransport.prototype, 'prepare').mockResolvedValue();
+    const gemini = vi.spyOn(GeminiTransport.prototype, 'send').mockResolvedValue(reply);
+    vi.spyOn(OllamaTransport.prototype, 'send').mockImplementation(async () => {
+      order.push('ollama description');
+      await writeGeminiApiKey('saved-mid-job');
+      return reply;
+    });
+
+    try {
+      await design();
+    } finally {
+      fetchMock.mockImplementation(sidecar);
+    }
+
+    expect(order).toEqual(['ollama description', 'ollama description', 'design', 'design']);
+    expect(gemini).not.toHaveBeenCalled();
   });
 });
