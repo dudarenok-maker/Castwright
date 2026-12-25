@@ -80,7 +80,7 @@ Building with the companion APK argument also works. Not checked: a native Linux
 
 `GET /api/ollama/detect` only runs `ollama -v`, so with Ollama in its own container, or on another machine, the wizard offers to install something that is already running.
 
-- In `server/src/ollama/install-bootstrap.ts`, `detect()` keeps the local check first. If that finds nothing, it asks `getResolvedOllamaUrl()` (`server/src/config/ollama-resolved.ts`) for `/api/version`, with a 2-second limit. A 200 with a string `version` gives `{ installed: true, version }`. Anything else gives today's result.
+- In `server/src/ollama/install-bootstrap.ts`, `detect()` keeps the local check first. If that finds nothing, it asks `getResolvedOllamaUrl()` (`server/src/config/ollama-resolved.ts`) for `/api/version`, with a 2-second limit. A 200 with a string `version` gives `{ installed: true, version }`. Anything else gives today's result. (Since #6138, on Linux the local check is skipped and only the server counts.)
 - The probe is an option of the constructor, like `detectOllama`. Its default is wrapped in `refuseUnderVitest` like the neighbouring defaults, and that refusal must escape rather than read as "not installed" (see the comment near line 130). Existing `detect()` tests that inject only `spawnFn` or `detectOllama` (`install-bootstrap.test.ts`, near lines 97 to 116; `ollama-health.test.ts`, near line 715) must inject a probe too.
 - **Tests:** no local binary and a reachable server gives installed with that version; no local binary gives not installed for an unreachable server, for a 500 whose body has a valid `version`, and for a 200 without `version`; with a local binary the probe is never called.
 - **Mutations:** skip the probe; accept a non-200.

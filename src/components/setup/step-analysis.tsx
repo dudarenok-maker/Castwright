@@ -57,9 +57,11 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
   const inContainer = info?.container === true;
   const [health, setHealth] = useState<OllamaHealthEnvelope | null>(null);
 
+  const readHealth = () => void api.getOllamaHealth().then(setHealth).catch(() => {});
+
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
-    void api.getOllamaHealth().then(setHealth).catch(() => {});
+    readHealth();
   }, [dispatch]);
 
   const handleGeminiSave = async (key: string | null) => {
@@ -70,6 +72,11 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
   const handlePulled = () => {
     onRefetch();
     void dispatch(fetchAnalyzerModels());
+  };
+
+  const handleInstalled = () => {
+    readHealth();
+    handlePulled();
   };
 
   // A pulled ANALYZER-CAPABLE local model → show the bridge line to Defaults.
@@ -104,7 +111,7 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
         {/* Nothing until /api/info answers: a container must never see the
             Install button, not even for a moment. */}
         {info &&
-          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onInstalled={onRefetch} />)}
+          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onInstalled={handleInstalled} />)}
         <ModelPullStatus
           health={health}
           pullableModels={account.pullableModels}

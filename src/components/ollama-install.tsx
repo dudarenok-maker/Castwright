@@ -148,6 +148,17 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     void doDetect();
   }, [doDetect]);
 
+  /* Asks detect again; onInstalled lets the host re-read what sits beside the card. */
+  const lookAgain = useCallback(async () => {
+    setError(null);
+    setStillAbsent(false);
+    setBusy(true);
+    const body = await doDetect();
+    setBusy(false);
+    if (body?.installed) onInstalled?.();
+    return body;
+  }, [doDetect, onInstalled]);
+
   const lost = useInstallJobPoll(
     '/api/ollama/install',
     job,
@@ -183,7 +194,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
       if (!res.ok) throw new Error(`recheck failed: HTTP ${res.status}`);
       const body = (await res.json()) as InstallJob;
       setJob(body);
-      void doDetect();
+      void lookAgain();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -191,14 +202,10 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
     }
   };
 
+  /* The manual card's button: only there does "still not answering" make sense. */
   const checkAgain = async () => {
-    setError(null);
-    setStillAbsent(false);
-    setBusy(true);
-    const body = await doDetect();
-    setBusy(false);
-    if (body?.installed) onInstalled?.();
-    else if (body) setStillAbsent(true);
+    const body = await lookAgain();
+    if (body && !body.installed) setStillAbsent(true);
   };
 
   /* Top-level states the UI surfaces:
@@ -225,7 +232,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
           </div>
           <button
             type="button"
-            onClick={doDetect}
+            onClick={lookAgain}
             disabled={busy}
             className="px-3 py-1.5 rounded-full border border-emerald-300 bg-white text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
           >
@@ -247,7 +254,7 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
             <p className="text-rose-700">{error}</p>
             <PrimaryButton
               variant="dark"
-              onClick={checkAgain}
+              onClick={lookAgain}
               disabled={busy}
               icon={false}
               className={TOUCH_TARGET}

@@ -716,6 +716,20 @@ describe('GET /api/ollama/detect', () => {
     });
   });
 
+  it('returns installed:false on linux when the server is stopped (#6138)', async () => {
+    setOllamaBootstraps({
+      install: new InstallBootstrap({
+        getPlatform: () => 'linux',
+        /* What `ollama -v` printed, with exit 0, while no server answered. */
+        detectOllama: () =>
+          Promise.resolve('Warning: could not connect to a running Ollama instance'),
+        probeOllama: () => Promise.resolve(null),
+      }),
+    });
+    const res = await request(makeApp()).get('/api/ollama/detect');
+    expect(res.body).toEqual({ installed: false, version: null, canInstall: false });
+  });
+
   it('returns installed:false when ollama is missing', async () => {
     setOllamaBootstraps({
       install: new InstallBootstrap({

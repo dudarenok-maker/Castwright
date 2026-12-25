@@ -26,7 +26,7 @@
  *
  * Linux is not installed from here (#6138): Ollama's own command needs an
  * administrator password, so detect() answers `canInstall: false` and the
- * install route refuses.
+ * install route refuses. There detect() counts only an answering server.
  *
  * Dependency-injectable. `httpFn` and `spawnFn` are constructor params so
  * the route's vitest harness can run the full state machine offline. The
@@ -91,7 +91,7 @@ export type SpawnFn = (
 export interface InstallBootstrapOptions {
   /* Override the asset URL builder. Tests stub this to point at a local
      mock so no real download happens. */
-  resolveAssetUrl?: (platform: NodeJS.Platform, arch: string) => string;
+  resolveAssetUrl?: (platform: NodeJS.Platform) => string;
   httpFn?: HttpFn;
   spawnFn?: SpawnFn;
   /* Stubbable platform/arch lookup so tests can simulate macOS from a
@@ -102,9 +102,10 @@ export interface InstallBootstrapOptions {
   /* Stubbable Ollama detection. Returns the version string if found,
      or null if `ollama -v` is not on PATH. */
   detectOllama?: () => Promise<string | null>;
-  /* Asks the configured Ollama server for its version. detect() uses it only
-     when the local check finds nothing (#433: Ollama in its own container or on
-     another machine). Returns null when there is no valid answer. */
+  /* Asks the configured Ollama server for its version. detect() uses it when
+     the local check finds nothing (#433: Ollama in its own container or on
+     another machine), and on Linux as the only check (#6138). Returns null when
+     there is no valid answer. */
   probeOllama?: () => Promise<string | null>;
   /* Directory the installer downloads to. Defaults to OS temp.
      Tests pass an isolated dir. */
@@ -112,7 +113,7 @@ export interface InstallBootstrapOptions {
 }
 
 /** Default vendor URL builder. Mirrors https://ollama.com/download. */
-export function defaultResolveAssetUrl(platform: NodeJS.Platform, _arch: string): string {
+export function defaultResolveAssetUrl(platform: NodeJS.Platform): string {
   /* Vendor naming convention as of 2026-05.
      - macOS: Ollama-darwin.zip (universal arm64+x64 in the same archive).
      - Windows: OllamaSetup.exe (GUI installer; user must click).
@@ -191,7 +192,7 @@ export class InstallBootstrap {
   private active: string | null = null;
   private nextId = 1;
 
-  private readonly resolveAssetUrl: (platform: NodeJS.Platform, arch: string) => string;
+  private readonly resolveAssetUrl: (platform: NodeJS.Platform) => string;
   private readonly httpFn: HttpFn;
   private readonly spawnFn: SpawnFn;
   private readonly getPlatform: () => NodeJS.Platform;
@@ -229,9 +230,12 @@ export class InstallBootstrap {
   }
 
   /** Detect Ollama without kicking off a job. Used by GET /detect. A local
-      `ollama` wins; otherwise a reachable configured server counts as installed. */
+      `ollama` wins; otherwise a reachable configured server counts as installed.
+      On Linux only the server counts: `ollama -v` exits 0 with a warning while
+      it is stopped, and the card has to tell the user to start it (#6138). */
   async detect(): Promise<{ installed: boolean; version: string | null; canInstall: boolean }> {
-    const version = (await this.detectOllamaFn()) ?? (await this.probeOllamaFn());
+    const local = this.getPlatform() === 'linux' ? null : await this.detectOllamaFn();
+    const version = local ?? (await this.probeOllamaFn());
     return { installed: version !== null, version, canInstall: this.canInstall() };
   }
 
@@ -302,7 +306,7 @@ export class InstallBootstrap {
     /* Step 2: resolve + download. We refuse to spawn before the bytes
        are on disk so a half-download doesn't leave a corrupt
        installer in the temp dir. */
-    const url = this.resolveAssetUrl(job.platform, job.arch);
+    const url = this.resolveAssetUrl(job.platform);
     this.transition(job, 'downloading');
     const destPath = await this.download(job, url);
 

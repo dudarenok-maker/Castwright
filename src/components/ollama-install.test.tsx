@@ -153,6 +153,34 @@ describe('OllamaInstall — not detected', () => {
     expect(screen.getByTestId('ollama-install-job')).toBeInTheDocument();
   });
 
+  it('calls onInstalled when the Windows re-check finds Ollama (#6138)', async () => {
+    const onInstalled = vi.fn();
+    const job = {
+      id: '7',
+      status: 'installing',
+      platform: 'win32',
+      arch: 'x64',
+      bytesReceived: 0,
+      bytesTotal: 0,
+      manualInstallerPath: 'C:\\tmp\\OllamaSetup.exe',
+      error: null,
+    };
+    let finished = false;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/detect'))
+        return Promise.resolve(jsonResponse({ installed: finished, version: null }));
+      if (url.endsWith('/recheck')) {
+        finished = true;
+        return Promise.resolve(jsonResponse({ ...job, status: 'installed' }));
+      }
+      return Promise.resolve(jsonResponse(job));
+    });
+    render(<OllamaInstall onInstalled={onInstalled} />);
+    fireEvent.click(await screen.findByRole('button', { name: /install ollama/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /re-check/i }));
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1));
+  });
+
   it('renders the error card when the job ends in error state', async () => {
     fetchMock.mockImplementation((url: string, init: RequestInit | undefined) => {
       if (url.endsWith('/detect')) {
@@ -305,6 +333,72 @@ describe('OllamaInstall — manual install (canInstall: false, #6138)', () => {
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
     fireEvent.click(button);
     expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(onInstalled).not.toHaveBeenCalled();
+  });
+
+  const SENTENCE =
+    'Ollama isn\'t answering yet. If the command has finished, start it with "ollama serve", then check again.';
+  const HTTP_502 = 'detect failed: HTTP 502';
+  const failed = () => Promise.resolve(jsonResponse({}, { status: 502 }));
+  const answer = (body: unknown) => () => Promise.resolve(jsonResponse(body));
+  /* One responder per detect call. */
+  const detectSequence = (...responders: Array<() => Promise<Response>>) => {
+    for (const responder of responders) fetchMock.mockImplementationOnce(responder);
+  };
+
+  it('a failed detect shows the error and Check again, and no Install button', async () => {
+    detectSequence(failed);
+    render(<OllamaInstall />);
+    expect(await screen.findByText(HTTP_502)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /install/i })).not.toBeInTheDocument();
+  });
+
+  it('Check again is enabled again after a press that fails too', async () => {
+    detectSequence(failed, failed);
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled(),
+    );
+    expect(screen.getByText(HTTP_502)).toBeInTheDocument();
+  });
+
+  it('the manual card shows the error of a Check again that fails', async () => {
+    detectSequence(answer(absent), failed);
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText(HTTP_502)).toBeInTheDocument();
+    expect(screen.getByTestId('ollama-install-manual')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  });
+
+  it('the manual card first appears without the "not answering yet" sentence', async () => {
+    detectSequence(failed, answer(absent));
+    render(<OllamaInstall />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByTestId('ollama-install-manual')).toBeInTheDocument();
+    expect(screen.queryByText(SENTENCE)).not.toBeInTheDocument();
+  });
+
+  it('Re-check on the installed card calls onInstalled when Ollama is found', async () => {
+    const onInstalled = vi.fn();
+    detectAnswers(present);
+    render(<OllamaInstall onInstalled={onInstalled} />);
+    const button = await screen.findByRole('button', { name: 'Re-check' });
+    expect(onInstalled).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1));
+  });
+
+  it('Re-check that finds Ollama gone shows the command, without onInstalled or the sentence', async () => {
+    const onInstalled = vi.fn();
+    detectAnswers(present, absent);
+    render(<OllamaInstall onInstalled={onInstalled} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check' }));
+    expect(await screen.findByTestId('ollama-install-manual')).toBeInTheDocument();
+    expect(screen.queryByText(SENTENCE)).not.toBeInTheDocument();
     expect(onInstalled).not.toHaveBeenCalled();
   });
 

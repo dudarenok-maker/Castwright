@@ -69,13 +69,13 @@ function makeHttpFn(opts: {
 /* Pure helper for the unit-suite that doesn't poke the state machine. */
 describe('defaultResolveAssetUrl', () => {
   it('returns the macOS zip on darwin', () => {
-    expect(defaultResolveAssetUrl('darwin', 'arm64')).toContain('Ollama-darwin.zip');
+    expect(defaultResolveAssetUrl('darwin')).toContain('Ollama-darwin.zip');
   });
   it('returns the windows .exe on win32', () => {
-    expect(defaultResolveAssetUrl('win32', 'x64')).toContain('OllamaSetup.exe');
+    expect(defaultResolveAssetUrl('win32')).toContain('OllamaSetup.exe');
   });
   it('throws for unknown platforms', () => {
-    expect(() => defaultResolveAssetUrl('freebsd' as NodeJS.Platform, 'x64')).toThrow();
+    expect(() => defaultResolveAssetUrl('freebsd' as NodeJS.Platform)).toThrow();
   });
 });
 
@@ -102,7 +102,7 @@ describe('InstallBootstrap.detect', () => {
     const spawnFn = vi.fn().mockReturnValue(
       makeFakeChild({ stdout: 'ollama version 0.5.4\n', exitCode: 0 }),
     ) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer, getPlatform: () => 'darwin' });
     const r = await boot.detect();
     expect(r.installed).toBe(true);
     expect(r.version).toBe('ollama version 0.5.4');
@@ -112,7 +112,7 @@ describe('InstallBootstrap.detect', () => {
     const spawnFn = vi.fn().mockImplementation(() => {
       throw new Error('ENOENT');
     }) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer, getPlatform: () => 'darwin' });
     const r = await boot.detect();
     expect(r.installed).toBe(false);
     expect(r.version).toBeNull();
@@ -122,9 +122,37 @@ describe('InstallBootstrap.detect', () => {
     const spawnFn = vi
       .fn()
       .mockReturnValue(makeFakeChild({ exitCode: 1 })) as unknown as SpawnFn;
-    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer });
+    const boot = new InstallBootstrap({ spawnFn, probeOllama: noServer, getPlatform: () => 'darwin' });
     const r = await boot.detect();
     expect(r.installed).toBe(false);
+  });
+});
+
+/* Recorded from Ollama client 0.40.26 with no server answering: `ollama -v`
+   still exits 0. */
+const STOPPED_SERVER_OUTPUT =
+  'Warning: could not connect to a running Ollama instance\nWarning: client version is 0.40.26\n';
+
+describe('InstallBootstrap.detect on Linux asks the server only (#6138)', () => {
+  const stoppedCli = () =>
+    vi.fn(() => makeFakeChild({ stdout: STOPPED_SERVER_OUTPUT })) as unknown as SpawnFn;
+
+  it('reports not installed while the server is stopped, though `ollama -v` exits 0', async () => {
+    const boot = new InstallBootstrap({
+      spawnFn: stoppedCli(),
+      probeOllama: noServer,
+      getPlatform: () => 'linux',
+    });
+    expect(await boot.detect()).toEqual({ installed: false, version: null, canInstall: false });
+  });
+
+  it('reports installed with the version the server gives', async () => {
+    const boot = new InstallBootstrap({
+      spawnFn: stoppedCli(),
+      probeOllama: () => Promise.resolve('0.40.26'),
+      getPlatform: () => 'linux',
+    });
+    expect(await boot.detect()).toEqual({ installed: true, version: '0.40.26', canInstall: false });
   });
 });
 
@@ -221,6 +249,44 @@ describe('InstallBootstrap.start — state machine', () => {
     expect(finalJob?.status).toBe('installed');
     /* No network roundtrip — we short-circuited. */
     expect(httpFn).not.toHaveBeenCalled();
+  });
+
+  it('walks detecting → downloading → installing → installed on darwin', async () => {
+    /* First detect call (in run): returns null = not installed.
+       Second detect call (post-install): returns the version. */
+    const detect = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('ollama version 0.5.4');
+    const httpFn = makeHttpFn({ ok: true, body: makeBytes(8 * 1024) });
+    const spawnFn = vi.fn().mockImplementation(() =>
+      makeFakeChild({ exitCode: 0 }),
+    ) as unknown as SpawnFn;
+    const boot = new InstallBootstrap({
+      detectOllama: detect,
+      httpFn,
+      spawnFn,
+      getPlatform: () => 'darwin',
+      getArch: () => 'arm64',
+      downloadDir,
+    });
+    const job = boot.start();
+    expect(job.status).toBe('detecting');
+    /* Bounded so a hung test fails loudly. */
+    for (let i = 0; i < 200; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      const j = boot.getJob(job.id);
+      if (j?.status === 'installed' || j?.status === 'error') break;
+    }
+    const finalJob = boot.getJob(job.id);
+    expect(finalJob?.status).toBe('installed');
+    expect(finalJob?.error).toBeNull();
+    expect(detect).toHaveBeenCalledTimes(2);
+    expect(spawnFn).toHaveBeenCalledWith(
+      'unzip',
+      ['-o', join(downloadDir, 'Ollama-darwin.zip'), '-d', '/Applications/'],
+      { windowsHide: true },
+    );
   });
 
   it('windows path stays in "installing" with manualInstallerPath set after download', async () => {
