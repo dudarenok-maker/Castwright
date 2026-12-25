@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collapseHomePath, expandHomePath, textForClient } from './lan-paths.js';
+import {
+  collapseHomePath,
+  expandHomePath,
+  jobForClient,
+  pathForClient,
+  textForClient,
+} from './lan-paths.js';
 
 const w = (home: string) => ({ home, platform: 'win32' as const });
 const l = (home: string) => ({ home, platform: 'linux' as const });
@@ -341,5 +347,63 @@ describe('separator-insensitive home matching (#4446 review)', () => {
         rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
+  });
+});
+
+const peer = { ip: '172.18.0.1', socket: { remoteAddress: '172.18.0.1' }, headers: {} } as any;
+
+describe('in a container the home folder is the data volume (#433)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('leaves paths unchanged', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('HOME', '/data');
+    const message = 'put ffmpeg in /data/bin, then delete /data/venv';
+    expect(textForClient(peer, message, l('/data'))).toBe(message);
+    expect(collapseHomePath('/data/bin', l('/data'))).toBe('/data/bin');
+    const here = join(homedir(), 'venv');
+    expect(pathForClient(peer, here)).toBe(here);
+    expect(jobForClient(peer, { error: `no space: ${here}` }).error).toBe(`no space: ${here}`);
+  });
+
+  it('still hides the home folder outside a container', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '');
+    expect(textForClient(peer, 'see /data/venv', l('/data'))).toBe('see ~/venv');
+    expect(collapseHomePath('/data/bin', l('/data'))).toBe('~/bin');
+  });
+});
+
+describe('textForClient: a home folder is matched only where a path starts (#433)', () => {
+  it.each([
+    '/srv/data/books',
+    '/srv//data/books',
+    './data/books',
+    'venv/data/books',
+  ])('leaves %s alone', (text) => {
+    expect(textForClient(peer, text, l('/data'))).toBe(text);
+  });
+
+  it('does the same for a rooted home on win32', () => {
+    expect(textForClient(peer, 'D:\\srv\\data\\books', w('\\data'))).toBe('D:\\srv\\data\\books');
+    expect(textForClient(peer, 'see \\data\\books', w('\\data'))).toBe('see ~\\books');
+  });
+
+  it.each([
+    ['/data/books', '~/books'],
+    ['open "/data/books"', 'open "~/books"'],
+    ['--prefix=/data/x', '--prefix=~/x'],
+    ['cwd:/data', 'cwd:~'],
+    ['(/data/x)', '(~/x)'],
+    ['file:///data/x', 'file:~/x'],
+    ['gcc -I/data/include -L/data/lib', 'gcc -I~/include -L~/lib'],
+    ['\x1b[31m/data/x', '\x1b[31m~/x'],
+  ])('still collapses %s', (text, expected) => {
+    expect(textForClient(peer, text, l('/data'))).toBe(expected);
+  });
+
+  it('still collapses a drive-letter home wherever it stands', () => {
+    const o = w('C:\\Users\\ann');
+    expect(textForClient(peer, '-IC:\\Users\\ann\\inc', o)).toBe('-I~\\inc');
+    expect(textForClient(peer, '\\\\.\\C:\\Users\\ann\\x', o)).toBe('\\\\.\\~\\x');
   });
 });

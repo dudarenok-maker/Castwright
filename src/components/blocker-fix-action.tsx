@@ -175,6 +175,7 @@ export function BlockerFixAction({
     try {
       const res = await fetch(`${endpoint}/${id}/recheck`, { method: 'POST' });
       const body = (await res.json()) as Job;
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       if (JOB_DONE_STATUSES.includes(body.status)) {
         setBusy(false);
         setManualInstallerPath(null);

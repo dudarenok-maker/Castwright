@@ -116,6 +116,8 @@ export interface BuildModelsStatusInput {
   runtime: RuntimeStatus;
   engines: Record<VoiceEngineId, EngineProbeResult>;
   info: { gpu: string; vramTotalMb: number | null };
+  /** #433 — the card probe has not answered; see runtime-rebuild.ts. */
+  cardGuessed?: boolean;
 }
 
 export function buildModelsStatus(input: BuildModelsStatusInput): ModelsStatus {
@@ -145,7 +147,8 @@ export function buildModelsStatus(input: BuildModelsStatusInput): ModelsStatus {
   /* #433 — Qwen cannot be installed on the CPU runtime. Before there is a
      runtime, the card the install would be made for decides. */
   const { installedOnDisk, profile, wantedProfile } = input.runtime;
-  const cpuRuntime = profile === 'cpu' || (!installedOnDisk && wantedProfile === 'cpu');
+  const cpuRuntime =
+    profile === 'cpu' || (!installedOnDisk && wantedProfile === 'cpu' && !input.cardGuessed);
   const qwenUnavailable = cpuRuntime && !input.engines.qwen.packageOnDisk;
   return {
     runtime: input.runtime,

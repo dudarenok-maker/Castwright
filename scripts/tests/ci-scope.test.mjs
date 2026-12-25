@@ -267,11 +267,23 @@ for (const path of [
   'server/src/tts/kokoro-install-detect.ts',
   'server/src/tts/spawn-sidecar.ts',
   'server/src/diagnostics/ffmpeg.ts',
+  // The engine the smoke test starts and makes speak, and the boot park.
+  'server/tts-sidecar/main.py',
+  'server/tts-sidecar/parent_watch.py',
+  'server/tts-sidecar/version.py',
+  'server/src/tts/runtime-park.ts',
 ]) {
   test(`computeScopes routes ${path} to the docker leg`, () => {
     const scopes = computeScopes([path], { eventName: 'pull_request' });
     assert.equal(scopes.shared, false);
     assert.equal(scopes.docker, true, `${path} must build and smoke-test the image`);
+  });
+}
+
+for (const path of ['server/tts-sidecar/tests/test_smoke.py', 'server/tts-sidecar/conftest.py']) {
+  test(`computeScopes leaves docker false for ${path} alone`, () => {
+    const scopes = computeScopes([path], { eventName: 'pull_request' });
+    assert.equal(scopes.docker, false);
   });
 }
 

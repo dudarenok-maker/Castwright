@@ -920,6 +920,25 @@ describe('boot updates the runtime after an image update (#433)', () => {
     },
   );
 
+  it('a card that does not match the runtime releases the park and starts the engine as it is', async () => {
+    const made = makeRoot();
+    writeFileSync(
+      join(made.dir, '.venv-stamp.json'),
+      JSON.stringify(resolveRequired(join(made.root, 'server', 'tts-sidecar'), 'nvidia')),
+    );
+    made.changeRequirements();
+    const { sup, order, run, bootstrap } = makeBoot(made.root);
+    const done = run();
+    /* The card is not known yet, so the park is already in place. */
+    expect(sup.parked()).toBe(UPDATING);
+    await done;
+    expect(order).toEqual(['coqui', 'start']);
+    expect(sup.parked()).toBeNull();
+    expect(sup.current()).not.toBeNull();
+    expect(bootstrap.getActiveJob()).toBeNull();
+    await sup.stop();
+  });
+
   it('unchanged requirements start no update', async () => {
     const { root } = makeRoot();
     const { sup, order, run, bootstrap } = makeBoot(root);

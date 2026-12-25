@@ -83,6 +83,8 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
     };
   }
 
+  const { cardGuessed, ...rebuild } = await readRuntimeRebuildInfo(repoRoot);
+
   // GPU string + total from the SINGLE probe (no second buildDiagnostics probe).
   const bootTotalMb = getDeviceTotalVramMb();
 
@@ -97,11 +99,12 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
         supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
         supervisorParked: supervisor?.parked?.() != null,
       }),
-      ...readRuntimeRebuildInfo(repoRoot),
+      ...rebuild,
       job: getRunningVenvBootstrapJob(),
     },
     engines,
     info: { gpu: gpuDetail(health, bootTotalMb), vramTotalMb: bootTotalMb },
+    cardGuessed,
   });
 }
 

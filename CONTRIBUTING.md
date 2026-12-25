@@ -736,6 +736,8 @@ git merge-base --is-ancestor "vX.Y.Z^{commit}" origin/main && echo ok
 git push origin vX.Y.Z
 
 # 6. Watch:  gh run watch   (or the Actions tab in the browser)
+#    Once only, after the FIRST release that publishes the Docker image: make the
+#    GHCR package public (its settings on GitHub), or nobody can pull it.
 
 # 7. Once the release is published, refresh the wiki's Release Notes section
 #    (fs-68) with the new version's body, then publish docs/wiki -> the wiki repo.

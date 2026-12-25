@@ -9454,8 +9454,8 @@ export type BlockerAction = ApiComponents['schemas']['BlockerAction'];
 export type BlockerDiagnosis = ApiComponents['schemas']['BlockerDiagnosis'];
 export type SetupReadiness = ApiComponents['schemas']['SetupReadiness'];
 
-async function realGetSetupReadiness(): Promise<SetupReadiness> {
-  const res = await fetch('/api/setup/readiness');
+async function realGetSetupReadiness(signal?: AbortSignal): Promise<SetupReadiness> {
+  const res = await fetch('/api/setup/readiness', { signal });
   if (!res.ok) throw new Error(`readiness ${res.status}`);
   return (await res.json()) as SetupReadiness;
 }

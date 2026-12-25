@@ -113,6 +113,7 @@ import { ChapterExclusionList } from '../components/chapter-exclusion-list';
 import { AnalyzerModelOverrideBadge } from '../components/analyzer-model-override-badge';
 import { chapterSlug, FRONT_MATTER_WORD_THRESHOLD } from '../lib/chapter-heuristics';
 import { parseChapterParam } from '../lib/chapter-param';
+import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
 import type { Character, Stage, View } from '../lib/types';
 
 const VALID_VIEWS: View[] = [
@@ -510,7 +511,7 @@ export function SetupRoute() {
 
   /* One read at a time. A request made during a read runs after it, so the
      answer to a finished fix action is never dropped. A failed read keeps the
-     last answer. */
+     last answer; a read that gets no answer in time is a failed one. */
   const refetch = useCallback(async () => {
     if (reading.current) {
       readAgain.current = true;
@@ -520,7 +521,7 @@ export function SetupRoute() {
     do {
       readAgain.current = false;
       try {
-        const r = await api.getSetupReadiness();
+        const r = await api.getSetupReadiness(AbortSignal.timeout(POLL_TIMEOUT_MS));
         if (mounted.current) setReadiness(r);
       } catch {
         /* keep the last answer */
