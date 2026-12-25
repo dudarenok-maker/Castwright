@@ -992,9 +992,10 @@ export interface KnobValue {
   overridden: boolean;
   /** Set when `effective` is degraded/unresolved — see StaleReason. */
   staleReason?: StaleReason;
-  /** #3084 P30 — only on analyzer.fallback.target: display labels for the static options, the
-      Ollama model `local` resolves to, and a note when the value comes from the legacy
-      allowCloudFallback step. */
+  /** Display labels for static options, on two knobs. On analyzer.fallback.target (#3084 P30) it
+      also carries the Ollama model `local` resolves to and a note when the value comes from the
+      legacy allowCloudFallback step; on analyzer.personaGeneration.engine (#6222) only the `auto`
+      label. */
   analyzerEngine?: { localModel?: string; optionLabels: Record<string, string>; sourceNote?: string };
 }
 
