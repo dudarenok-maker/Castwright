@@ -20,7 +20,7 @@ export function VenvRebuildDialog({
   onClose: () => void;
 }) {
   if (!open) return null;
-  const reinstall = reinstallSentence(installed);
+  const reinstall = reinstallSentence(installed, wantedProfile);
   return createPortal(
     <ConfirmDialog
       open

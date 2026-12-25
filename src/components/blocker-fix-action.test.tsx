@@ -322,7 +322,7 @@ describe('BlockerFixAction voice engine runtime actions (#433)', () => {
               runtime: { wantedProfile: 'amd' },
               engines: {
                 qwen: { state: 'ready', packageFault: 'ok' },
-                coqui: { state: 'not-installed', packageFault: 'ok' },
+                coqui: { state: 'ready', packageFault: 'ok' },
               },
             })
           : json({ id: '9', status: 'bootstrapping', step: null, error: null }),
@@ -332,7 +332,9 @@ describe('BlockerFixAction voice engine runtime actions (#433)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('about 16 GB');
-    expect(dialog).toHaveTextContent('Qwen must be installed again');
+    /* AMD brings Qwen with the runtime, so only Coqui is named. */
+    expect(dialog).toHaveTextContent('Coqui must be installed again');
+    expect(dialog).not.toHaveTextContent('Qwen');
     expect(posts()).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild runtime' }));
     await waitFor(() => expect(posts()).toHaveLength(1));

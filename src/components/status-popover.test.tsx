@@ -508,3 +508,30 @@ describe('StatusPopover Rebuild confirmation (#433)', () => {
     }
   });
 });
+
+describe('StatusPopover remediation without a fix button (#433)', () => {
+  const ADVICE =
+    'Set COMPOSE_PROFILES=ollama in .env for the bundled Ollama, or OLLAMA_URL for your own, then run docker compose up -d.';
+  const unreachable: BlockerDiagnosis = {
+    status: 'fail',
+    cause: 'ollama-unreachable',
+    message: 'The Ollama analyzer is not reachable.',
+    remediation: ADVICE,
+  };
+
+  it('shows the .env advice a container diagnosis carries', () => {
+    render(<StatusPopover {...makeProps({ readiness: readinessWith({ analyzer: unreachable }) })} />);
+    const advice = screen.getByText(ADVICE);
+    expect(advice).toHaveClass('text-ink/60');
+  });
+
+  it('adds no second line when there is a button', () => {
+    const analyzer: BlockerDiagnosis = {
+      ...unreachable,
+      action: { kind: 'ollama-install', label: 'Install Ollama' },
+    };
+    render(<StatusPopover {...makeProps({ readiness: readinessWith({ analyzer }) })} />);
+    expect(screen.getByRole('button', { name: 'Install Ollama' })).toBeInTheDocument();
+    expect(screen.queryByText(ADVICE)).not.toBeInTheDocument();
+  });
+});

@@ -199,6 +199,10 @@ function DiagnosisBlock({ diagnosis, onDone }: { diagnosis: BlockerDiagnosis; on
   return (
     <div className="mt-2 space-y-1.5">
       <p className="text-sm text-ink/70">{diagnosis.message}</p>
+      {/* With no button, the remediation is the only way out. */}
+      {!diagnosis.action && diagnosis.remediation && (
+        <p className="text-sm text-ink/60">{diagnosis.remediation}</p>
+      )}
       <BlockerFixAction diagnosis={diagnosis} onDone={onDone} />
     </div>
   );
