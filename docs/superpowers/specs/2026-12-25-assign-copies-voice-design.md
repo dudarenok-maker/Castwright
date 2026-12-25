@@ -143,6 +143,6 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 - **A linked copy of a clone** is not marked as a clone in what the page receives, so its pill can say "Designed". The server still refuses to copy it.
 - **Series rebaseline.** It gives characters a shared voice without a link that names a book. Assigning such a character that same voice makes a separate copy.
 - **Later books.** A row in a later book that has a full link to the target and no voice of its own follows the target's new voice: it takes the slot and the `voiceUuid` that names its file. A row that already has a `voiceUuid` keeps it, so a linked row with a uuid and no slot still asks for the file of its own uuid.
-- **"Don't reuse"** on another book can later move rows that stayed on the target's old voice.
+- **"Don't reuse"** on another book can later move rows that stayed on the target's old voice. It (`separateVoiceLocked`) also takes along a borrowing row that renders from the same file.
 - A target with a real link keeps `voiceId`, so it stays on the earlier book's card.
 - Replaced base voice files stay on disk, and nothing in Castwright brings them back.
