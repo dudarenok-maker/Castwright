@@ -110,6 +110,16 @@ function findEndpoint(endpointId: string): AnalyzerEndpoint | undefined {
   return getCachedUserSettings().analyzerEndpoints.find((e) => e.id === endpointId);
 }
 
+/** The writer's display name: 'Gemini', 'Ollama, <model>' or '<endpoint name>, <model>'; null when
+    there is none. An endpoint that is not saved any more is named by its id. */
+export function personaSelectionLabel(selection: PersonaSelection): string | null {
+  if (selection.engine === null) return null;
+  if (selection.engine === 'gemini') return 'Gemini';
+  if (selection.engine === 'local') return `Ollama, ${selection.model}`;
+  const endpoint = findEndpoint(selection.endpointId);
+  return endpoint ? `${endpoint.name}, ${selection.model}` : selection.endpointId;
+}
+
 /** True when the persona call can land on the card the Qwen VoiceDesign model uses — the condition
     under which cast design must generate personas BEFORE VoiceDesign loads (plan 108) and
     preparePersonaBatch must plan the GPU:

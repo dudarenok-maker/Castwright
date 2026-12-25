@@ -8348,12 +8348,38 @@ const MOCK_AUTOMATIC_ANALYSIS_MODEL: Partial<Record<UserSettings['analysisEngine
   gemini: 'gemini-3.5-flash-lite',
 };
 
+/* #6222 — the mock's personaWriter for the Automatic setting: Gemini with a key, else the saved
+   default analysis model. Like the map above, it does not follow a mock config override. */
+function mockPersonaWriter(): NonNullable<UserSettings['personaWriter']> {
+  const { apiKeyStatus, analysisEngine, defaultAnalysisModel, analyzerEndpoints } = MOCK_USER_SETTINGS;
+  const writer = (engine: string | null, label: string | null) => ({
+    engine,
+    label,
+    problem:
+      engine === null
+        ? 'No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager.'
+        : null,
+    choice: 'automatic' as const,
+    lockedByEnv: false,
+    sendsChapterTextOnFallback: apiKeyStatus === 'set' && analysisEngine !== 'gemini',
+  });
+  if (apiKeyStatus === 'set') return writer('gemini', 'Gemini');
+  if (analysisEngine === 'local') {
+    return writer('local', `Ollama, ${defaultAnalysisModel ?? MOCK_AUTOMATIC_ANALYSIS_MODEL.local}`);
+  }
+  const match = analysisEngine === 'openai' ? /^openai:([^:]+)::(.+)$/.exec(defaultAnalysisModel ?? '') : null;
+  const endpoint = match && (analyzerEndpoints ?? []).find((e) => e.id === match[1]);
+  return match && endpoint ? writer(match[0], `${endpoint.name}, ${match[2]}`) : writer(null, null);
+}
+
 /** A copy of the mock settings as the server would answer: automaticAnalysisModel is computed from
-    the stored engine at read time, and the key is absent where that engine has none. */
+    the stored engine at read time, and the key is absent where that engine has none. personaWriter
+    is computed the same way. */
 function mockSettingsResponse(): UserSettings {
   const { automaticAnalysisModel: _stale, ...stored } = MOCK_USER_SETTINGS;
   const automatic = MOCK_AUTOMATIC_ANALYSIS_MODEL[stored.analysisEngine];
-  return automatic ? { ...stored, automaticAnalysisModel: automatic } : stored;
+  const answer = { ...stored, personaWriter: mockPersonaWriter() };
+  return automatic ? { ...answer, automaticAnalysisModel: automatic } : answer;
 }
 
 async function mockGetUserSettings(): Promise<UserSettings> {
@@ -10307,13 +10333,24 @@ export async function mockGetAnalyzerGpuSplit(): Promise<AnalyzerGpuSplitRespons
   };
 }
 
+/** The mock config values as the server sends them: the persona engine's `auto` option carries the
+    server-made label (#6222). */
+function mockConfigValues(): ConfigValues {
+  const key = 'analyzer.personaGeneration.engine';
+  const auto = `Automatic: ${mockPersonaWriter().label ?? 'no model set up'}`;
+  return {
+    ...MOCK_CONFIG_VALUES,
+    [key]: { ...MOCK_CONFIG_VALUES[key], analyzerEngine: { optionLabels: { auto } } },
+  };
+}
+
 export async function mockGetConfig(): Promise<ConfigResponse> {
   await wait(40);
   return {
     groups: MOCK_CONFIG_GROUPS,
     descriptors: MOCK_CONFIG_DESCRIPTORS,
     values: {
-      ...MOCK_CONFIG_VALUES,
+      ...mockConfigValues(),
       ...((globalThis as unknown as { __SEED_CONFIG_VALUES__?: ConfigValues }).__SEED_CONFIG_VALUES__ ?? {}),
     },
     restartPending: false,
@@ -10448,7 +10485,7 @@ export async function mockPutConfig(
       applied.push(key);
     }
   }
-  return { ok: true, applied, values: { ...MOCK_CONFIG_VALUES } };
+  return { ok: true, applied, values: mockConfigValues() };
 }
 
 export async function mockResetConfig(body: {
@@ -10492,7 +10529,7 @@ export async function mockResetConfig(body: {
       };
     }
   }
-  return { ok: true, values: { ...MOCK_CONFIG_VALUES } };
+  return { ok: true, values: mockConfigValues() };
 }
 
 export async function mockGetPrompt(id: string): Promise<PromptState> {

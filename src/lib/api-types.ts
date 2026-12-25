@@ -4498,6 +4498,41 @@ export interface components {
              */
             sidecarUrl: string | null;
             /**
+             * @description #6222 — READ-ONLY: which model writes the short description behind
+             *     each designed voice. Resolved by the server and always sent, also
+             *     when there is none; never stored, not required, and ignored when a
+             *     PUT sends it.
+             */
+            readonly personaWriter?: {
+                /**
+                 * @description `local`, `gemini` or `openai:<endpointId>::<model>`; `null` when
+                 *     no model can write.
+                 */
+                engine: string | null;
+                /**
+                 * @description `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>` (the
+                 *     endpoint id when that endpoint is not saved any more); `null`
+                 *     when no model can write.
+                 */
+                label: string | null;
+                /** @description Why no model can write, when `engine` is `null`; else `null`. */
+                problem: string | null;
+                /**
+                 * @description `automatic` when the effective setting is `auto`, or `gemini`
+                 *     from outside Advanced settings with no Gemini key.
+                 * @enum {string}
+                 */
+                choice: "automatic" | "chosen";
+                /** @description The setting's value comes from the environment. */
+                lockedByEnv: boolean;
+                /**
+                 * @description A Gemini key exists, the analysis fallback target is `gemini`
+                 *     and the default analysis model is local or an endpoint, so
+                 *     chapter text goes to Google when that model cannot be reached.
+                 */
+                sendsChapterTextOnFallback: boolean;
+            };
+            /**
              * @description READ-ONLY effective voice engine URL for the server that answered:
              *     the stored `sidecarUrl` when it holds a private http(s) URL, else
              *     `LOCAL_TTS_URL` when set, private and not the factory address, else the per-checkout

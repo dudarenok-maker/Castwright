@@ -995,7 +995,7 @@ export interface KnobValue {
   /** #3084 P30 — only on analyzer.fallback.target: display labels for the static options, the
       Ollama model `local` resolves to, and a note when the value comes from the legacy
       allowCloudFallback step. */
-  analyzerEngine?: { localModel: string; optionLabels: Record<string, string>; sourceNote?: string };
+  analyzerEngine?: { localModel?: string; optionLabels: Record<string, string>; sourceNote?: string };
 }
 
 /** Map of key → KnobValue returned by the config endpoints. */

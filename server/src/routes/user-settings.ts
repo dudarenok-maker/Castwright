@@ -34,11 +34,15 @@ import {
   type DroppedEndpointEntrySummary,
   type UserSettings,
 } from '../workspace/user-settings.js';
-import { configValue } from '../config/resolver.js';
+import { configValue, resolveKnob } from '../config/resolver.js';
+import { getKnob } from '../config/registry.js';
 import { getAutomaticAnalysisModel, getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { WORKSPACE_ROOT, WORKSPACE_SOURCE } from '../workspace/paths.js';
 import { endpointKeyStatus, type EndpointKeyStatus } from '../workspace/analyzer-endpoints.js';
-import { fallbackTargetSaveError } from '../analyzer/fallback-target.js';
+import { fallbackTargetSaveError, resolveAnalyzerFallbackTarget } from '../analyzer/fallback-target.js';
+import { personaSelectionLabel, resolvePersonaSelection } from '../analyzer/voice-style.js';
+import { resolveDefaultAnalysisTarget } from '../analyzer/default-analysis-target.js';
+import { endpointModelId } from '../analyzer/model-id.js';
 import {
   analyzerRequestControlsPatchSchemaFor,
   changedRequestControls,
@@ -84,6 +88,8 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* #5127 — what an unchosen analysis model resolves to for the saved engine.
      Read-only, never stored; absent under the OpenAI-compatible engine. */
   automaticAnalysisModel?: string;
+  /* #6222 — who writes voice descriptions. Read-only, never stored, always sent. */
+  personaWriter: PersonaWriter;
   /* Read-only, resolver-derived (#3141 step 2) — see RETIRED_ANALYZER_FIELDS. */
   ollamaUrl: string;
   analyzerPhase0Model: string | null;
@@ -96,6 +102,36 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* True while the settings file can't be read (EPERM/EBUSY): writes are refused
      and the values shown may be defaults. See isUserSettingsFileUnreadable(). */
   settingsFileUnreadable: boolean;
+}
+
+interface PersonaWriter {
+  /* The setting's own grammar: 'local' | 'gemini' | 'openai:<endpointId>::<model>'; null = none. */
+  engine: string | null;
+  label: string | null;
+  problem: string | null;
+  choice: 'automatic' | 'chosen';
+  lockedByEnv: boolean;
+  /* A saved key also makes Gemini the analysis fallback, so chapter text can go to Google. */
+  sendsChapterTextOnFallback: boolean;
+}
+
+function personaWriter(): PersonaWriter {
+  const selection = resolvePersonaSelection();
+  const { effective, source } = resolveKnob(getKnob('analyzer.personaGeneration.engine')!);
+  const hasKey = Boolean(getResolvedGeminiApiKey());
+  /* `gemini` from the environment with no key is the line old installers wrote, not a choice. */
+  const automatic = effective === 'auto' || (effective === 'gemini' && !hasKey && source !== 'override');
+  const primary = resolveDefaultAnalysisTarget().engine;
+  return {
+    engine:
+      selection.engine === 'openai' ? endpointModelId(selection.endpointId, selection.model) : selection.engine,
+    label: personaSelectionLabel(selection),
+    problem: selection.engine === null ? selection.problem : null,
+    choice: automatic ? 'automatic' : 'chosen',
+    lockedByEnv: source === 'env',
+    sendsChapterTextOnFallback:
+      hasKey && resolveAnalyzerFallbackTarget() === 'gemini' && (primary === 'local' || primary === 'openai'),
+  };
 }
 
 export function envDerived(settings: UserSettings, req: Request): UserSettingsResponse {
@@ -125,6 +161,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
     resolvedTtsModelKey: getResolvedTtsModelKey(),
     resolvedSidecarUrl: getResolvedSidecarUrl(),
     ...(automatic !== null ? { automaticAnalysisModel: automatic } : {}),
+    personaWriter: personaWriter(),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */
