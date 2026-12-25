@@ -3039,3 +3039,17 @@ describe('persistenceMiddleware — the cast gate (plan 291, #4031)', () => {
     err.mockRestore();
   });
 });
+
+describe('persistenceMiddleware — a copied voice (#6243)', () => {
+  it('saves nothing for cast/mirrorCopiedVoice', async () => {
+    const next = vi.fn((x) => x);
+    const action = castActions.mirrorCopiedVoice({
+      characterId: 'halloran',
+      row: { id: 'halloran' } as Character,
+    });
+    persistenceMiddleware(makeStore(baseState()))(next)(action);
+    await advance(5000);
+    expect(putBookState).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+});

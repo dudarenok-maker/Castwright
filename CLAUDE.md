@@ -728,7 +728,7 @@ Design rationale:
   `chapters-restructure`, `cover`, `voice-library`, `voices`, `import`, `import-cover`,
   `samples`, `qwen-voice`, `single-design`, `cast-decline-voice-link`,
   `cast-merge` and `cast-merge-suggestions` (its dismiss and accept) and
-  `voice-match` (and `voice-style`'s single generate and the per-item reason in
+  `cast-copy-voice` and `voice-match` (and `voice-style`'s single generate and the per-item reason in
   `cast-design`'s job, and the catch-alls of `chapter-splice` and
   `chapter-qa-repair`, and the `unknown` fallback of `classifyFailure` in
   `failure-taxonomy`, which generation's `chapter_failed` reason goes through,
@@ -745,11 +745,11 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and seventy-seven call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
-  `chapters-restructure` ×6, `cast-design` ×9
+  one hundred and seventy-nine call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
+  `chapters-restructure` ×6, `cast-design` ×10
   (the two could-not-start 500s, the job's three terminal `error` frames, and four per-item
   reasons: the design failure's, the cloned-voice gate's, the persona fallback's and the
-  shared-GPU pre-pass's, #4236; its sidecar-down terminal message is
+  shared-GPU pre-pass's, #4236; plus the reason when dropping a borrowed voice link fails, #6243; its sidecar-down terminal message is
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
   `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
   catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
@@ -775,7 +775,7 @@ Design rationale:
   overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
   Reject's, restore-unrecorded's and exclude's take-journal record step) (#4320),
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
-  `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
+  `cast-merge`, `cast-copy-voice`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),
   `failure-taxonomy` ×5 (the persist-failure
   sentence of `AnalysisPersistError`, `classifyFailure`'s unmapped-error

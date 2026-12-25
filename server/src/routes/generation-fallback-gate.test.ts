@@ -16,10 +16,10 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import type { QwenInstallState } from '../workspace/user-settings.js';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 
 let synthCalled = false;
@@ -330,6 +330,37 @@ describe('per-chapter loud Qwen→Kokoro fallback gate', () => {
     await vi.waitFor(async () => {
       expect(await readEntry()).toBeUndefined();
     });
+  }, 10_000);
+
+  /* #6243 — a design of the source wrote its slot onto the row that borrowed its link, and the
+     row has no file for it: it needs a voice, so the listener is asked. */
+  it('parks a chapter whose row only names a voice it has no file for', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const original = readFileSync(castPath, 'utf8');
+    mkdirSync(dirname(qwenVoicePtPath('x')), { recursive: true });
+    const cast = JSON.stringify({
+      characters: [
+        { id: 'wren', name: 'Wren', ttsEngine: 'qwen', voiceId: 'sol', overrideTtsVoices: { qwen: { name: 'qwen-u-sol' } } },
+        { id: 'sol', name: 'Sol', ttsEngine: 'qwen', voiceUuid: 'u-sol', overrideTtsVoices: { qwen: { name: 'qwen-u-sol' } } },
+      ],
+    });
+    writeFileSync(castPath, cast);
+    try {
+      expect(await runStream()).toContain('chapter_awaiting_fallback_confirm');
+      expect(synthCalled).toBe(false);
+      expect((await readEntry())?.fallbackCharacters?.map((c) => c.id)).toEqual(['wren']);
+      expect(readFileSync(castPath, 'utf8')).toBe(cast);
+
+      /* With its file on disk the row is ready. */
+      writeFileSync(qwenVoicePtPath('qwen-sol'), 'pt');
+      expect(await runStream()).not.toContain('chapter_awaiting_fallback_confirm');
+      expect(synthCalled).toBe(true);
+    } finally {
+      rmSync(qwenVoicePtPath('qwen-sol'), { force: true });
+      writeFileSync(castPath, original);
+    }
   }, 10_000);
 
   it('does NOT gate a back-compat run with no queueEntryId', async () => {

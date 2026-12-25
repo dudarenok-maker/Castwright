@@ -68,6 +68,19 @@ beforeAll(async () => {
   const b2Id = 'kell__ninth-house__two';
   const b3Id = 'kell__ninth-house__three';
 
+  /* #6243 — an old Assign in the second book took the voice id of a character of the first. */
+  writeBook('Kell', 'Low Tide', 'Ebb', 1, [
+    c('marrow', 'Marrow', 'marrow'),
+    c('edda', 'Edda', 'edda'),
+    c('vale', 'Vale', 'vale'),
+  ]);
+  writeBook('Kell', 'Low Tide', 'Flow', 2, [
+    { ...c('bob', 'Bob', 'marrow'), matchedFrom: { bookTitle: 'One' } },
+    c('edda', 'Edda', 'edda'),
+    c('vale', 'Vale', 'vale'),
+  ]);
+  writeBook('Kell', 'Low Tide', 'Neap', 3, [c('cole', 'Cole', 'cole')]);
+
   writeBook('Kell', 'Ninth House', 'One', 1, [
     c('marrow', 'Marrow', 'vqm'),
     c('edda', 'Edda', 'vqe'),
@@ -103,6 +116,13 @@ afterAll(() => {
 });
 
 describe('scanLibrary + series-memory', () => {
+  it('does not carry a character into one that only borrowed its voice id', async () => {
+    const lib = await scanLibrary();
+    const series = lib.authors.flatMap((a) => a.series).find((s) => s.name === 'Low Tide');
+    /* Edda and Vale are carried; a memory needs three. */
+    expect(series!.seriesMemory).toBeNull();
+  });
+
   it('attaches a seriesMemory summary built from CONFIRMED books only', async () => {
     const lib = await scanLibrary();
     const series = lib.authors

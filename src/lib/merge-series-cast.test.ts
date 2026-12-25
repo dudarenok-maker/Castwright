@@ -261,3 +261,55 @@ describe('mergeSeriesCast', () => {
     });
   });
 });
+
+describe('mergeSeriesCast - borrowed voice links (#6243)', () => {
+  const assigned = { voiceId: 'wren', matchedFrom: { bookTitle: 'One' } };
+
+  it('keeps a row that only borrowed the id apart from its lender, both ways round', () => {
+    const wren = char({ id: 'wren', name: 'Wren', lines: 10 });
+    const bob = char({ id: 'bob', name: 'Bob', lines: 4, ...assigned });
+    const cal = char({ id: 'cal', name: 'Cal', lines: 3, voiceId: 'wren' });
+    const dee = char({ id: 'dee', name: 'Dee', lines: 2, sourceBookId: 'b2', ...assigned });
+    for (const anchor of [[wren, bob, cal], [bob, cal, wren]]) {
+      const out = mergeSeriesCast(anchor, [dee], 'b1');
+      expect(out.map((c) => [c.id, c.lines]).sort()).toEqual([
+        ['bob', 4],
+        ['cal', 3],
+        ['dee', 2],
+        ['wren', 10],
+      ]);
+    }
+  });
+
+  it('judges a sibling row among its own book, not the anchor', () => {
+    const wren = char({ id: 'wren', name: 'Wren', lines: 10 });
+    const owner = char({ id: 'wren', name: 'Wren', lines: 1, sourceBookId: 'b2' });
+    /* Borrows in b2, where the id's owner is; shares the key in b3, where it is not. */
+    const inB2 = char({ id: 'cal', name: 'Cal', lines: 3, voiceId: 'wren', sourceBookId: 'b2' });
+    const inB3 = char({ id: 'bird', name: 'Bird', lines: 2, voiceId: 'wren', sourceBookId: 'b3' });
+    const out = mergeSeriesCast([wren], [owner, inB2, inB3], 'b1');
+    expect(out.map((c) => [c.id, c.lines])).toEqual([
+      ['wren', 13],
+      ['cal', 3],
+    ]);
+  });
+
+  it('still merges the books of a character linked in full, and a borrower with its namesake', () => {
+    const wren = char({ id: 'wren', name: 'Wren', lines: 10 });
+    const bird = char({
+      id: 'the-bird',
+      name: 'The Bird',
+      lines: 5,
+      sourceBookId: 'b2',
+      voiceId: 'wren',
+      matchedFrom: { bookId: 'b1', characterId: 'wren' } as Character['matchedFrom'],
+    });
+    const bob = char({ id: 'bob', name: 'Bob', lines: 4, ...assigned });
+    const bob2 = char({ id: 'bob', name: 'Bob', lines: 1, sourceBookId: 'b2' });
+    const out = mergeSeriesCast([wren, bob], [bird, bob2], 'b1');
+    expect(out.map((c) => [c.id, c.lines])).toEqual([
+      ['wren', 15],
+      ['bob', 5],
+    ]);
+  });
+});

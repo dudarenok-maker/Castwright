@@ -16,6 +16,7 @@
    keep the two byte-for-byte in sync. */
 
 import type { Character, Voice } from './types';
+import { findCharacterForVoice } from './voice-character-link';
 
 /* Normalisation: lowercase + strip everything except a-z0-9. Matches
    `server/src/workspace/series-prior-dedup.ts:normaliseToken`. */
@@ -269,9 +270,7 @@ export function detectIgnoredDuplicatePairs(
 
 function resolveCharacter(v: Voice, characters: Character[] | undefined): Character | null {
   if (!characters) return null;
-  const explicit = characters.find((c) => c.voiceId === v.id);
-  if (explicit) return explicit;
-  return characters.find((c) => c.id === v.id) ?? null;
+  return findCharacterForVoice(v, characters) ?? null;
 }
 
 /* The minimal shape the suppression filters read. A resolved Character

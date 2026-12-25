@@ -136,6 +136,19 @@ describe('detectDuplicateCandidates', () => {
     expect(result[0].b.voice.bookId).toBe('sb');
   });
 
+  it("resolves a card to its character, not to a row that only borrowed the voice id (#6243)", () => {
+    const cast = [
+      { id: 'bob', name: 'Bob', role: '', color: 'narrator', voiceId: 'v_eliza' },
+      { id: 'v_eliza', name: 'Eliza Gray', role: '', color: 'narrator' },
+    ] as Character[];
+    const [pair] = detectDuplicateCandidates({
+      library: [elizaNs, elizaSb],
+      seriesByBookId,
+      charactersByBookId: new Map([['ns', cast]]),
+    });
+    expect(pair.a.character?.name).toBe('Eliza Gray');
+  });
+
   it('does not flag a cross-series pair', () => {
     const otherSeriesMap = new Map(seriesByBookId);
     otherSeriesMap.set('sb', SERIES_OTHER);

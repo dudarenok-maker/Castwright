@@ -18,8 +18,10 @@
 
    Targets = the union of, across the source book + every confirmed series-mate:
      - the source character itself,
-     - every character whose `voiceId ?? id` already equals the canonical key
-       (preserves the old voiceId-keyed propagation), and
+     - every character whose own key already equals the canonical key
+       (preserves the old voiceId-keyed propagation). The key is `voiceId ?? id`,
+       except for a row that only borrowed its link (#6243), whose key is its id;
+       such a row loses the link when this route writes it, and
      - every character that name/alias-matches the source — UNLESS the pair is
        marked `notLinkedTo` (the user's "intentionally different" escape hatch).
    Fold buckets (`unknown-male`/`unknown-female`/`narrator`) never match by name.
@@ -41,6 +43,12 @@ import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { isDeclineSeparatedVoiceSync } from '../workspace/separated-voices.js';
+import {
+  borrowsVoiceLink,
+  hasSlot,
+  voiceLinkId,
+  withoutVoiceLink,
+} from '../workspace/borrowed-voice-link.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import {
@@ -64,10 +72,12 @@ type PersistedCharacter = CharacterOutput & {
   voiceId?: string;
   /** srv-43 — immutable per-voice identity (nanoid) minted at design time. */
   voiceUuid?: string;
+  /* A full link names a book; the analyzer schema declares only the title and confidence. */
+  matchedFrom?: { bookId?: string } | null;
   overrideTtsVoices?: Partial<
     Record<Engine, { name: string; libraryUuid?: string; provenance?: 'designed' | 'cloned' | 'imported' }>
   >;
-  overrideTtsVoice?: unknown; // legacy singular field — dropped on write
+  overrideTtsVoice?: { engine: string; name?: string } | null; // legacy singular field — dropped on write
   ttsEngine?: Engine | null;
   notLinkedTo?: Array<{ bookId: string; characterId: string }>;
   /** #3992 "Don't reuse" marker (store/declined-voice.ts). */
@@ -85,8 +95,8 @@ class CloneProtectedError extends Error {}
 
 /* Does a targeted row still belong to the group? The route's whole group decision (inGroup:
    the "Don't reuse" rules, the shared key, the name/alias match and `notLinkedTo`), re-run on
-   the row as read inside its book's cast lock. */
-type KeepRow = (c: PersistedCharacter) => boolean;
+   the row as read inside its book's cast lock, among that read's rows. */
+type KeepRow = (c: PersistedCharacter, rows: PersistedCharacter[]) => boolean;
 
 function parseOverride(value: unknown): { engine: Engine; name: string } | null | 'invalid' {
   if (value === null) return null;
@@ -161,7 +171,13 @@ voiceOverrideLinkedRouter.post(
           .json({ error: `Character "${characterId}" not found in book "${bookId}".` });
       }
 
-      const canonicalVoiceId = source.voiceId ?? source.id;
+      /* #6243 -- a borrowing source is written under its own id, and with no slot of its own its
+         uuid may be the lender's, so it is not spread. */
+      const canonicalVoiceId = voiceLinkId(source, sourceCast.characters);
+      const canonicalVoiceUuid =
+        borrowsVoiceLink(source, sourceCast.characters) && !hasSlot(source)
+          ? undefined
+          : source.voiceUuid;
       const sourceTokens = tokensFor(source);
 
       /* Series-mates (confirmed, same author+series, source book excluded). */
@@ -198,9 +214,13 @@ voiceOverrideLinkedRouter.post(
 
       /* Decide whether a candidate (in `candBookId`) is in the source's group. The scan below
          calls it on the lock-free read, and each book's write calls it again on its in-lock row. */
-      const inGroup = (cand: PersistedCharacter, candBookId: string): boolean => {
+      const inGroup = (
+        cand: PersistedCharacter,
+        candBookId: string,
+        rows: PersistedCharacter[],
+      ): boolean => {
         if (declineApart(cand, candBookId)) return false;
-        if ((cand.voiceId ?? cand.id) === canonicalVoiceId) return true; // shared write key
+        if (voiceLinkId(cand, rows) === canonicalVoiceId) return true; // shared write key
         if (BUCKET_IDS.has(cand.id)) return false;
         if (!intersects(tokensFor(cand), sourceTokens)) return false;
         if (notLinkedToPair(source, candBookId, cand.id)) return false;
@@ -216,17 +236,26 @@ voiceOverrideLinkedRouter.post(
          own edge is enough) and skips a row that no longer belongs. */
       const stillInGroup =
         (candBookId: string): KeepRow =>
-        (cand) =>
-          inGroup(cand, candBookId);
+        (cand, rows) =>
+          inGroup(cand, candBookId, rows);
 
       /* Source book: the source char + any in-group sibling rows in the same book. */
-      const sourceIds = sourceCast.characters.filter((c) => inGroup(c, bookId)).map((c) => c.id);
+      const sourceIds = sourceCast.characters
+        .filter((c) => inGroup(c, bookId, sourceCast.characters))
+        .map((c) => c.id);
       if (!sourceIds.includes(source.id)) sourceIds.push(source.id);
 
       const byBook = new Map<string, { bookTitle: string; ids: string[] }>();
+      /* #6243 -- whether a row borrowed its link is decided among its own book's rows. */
+      const bookRows = new Map<string, PersistedCharacter[]>();
+      for (const rec of siblings) {
+        const rows = bookRows.get(rec.bookId) ?? [];
+        rows.push(rec.character as PersistedCharacter);
+        bookRows.set(rec.bookId, rows);
+      }
       for (const rec of siblings) {
         const cand = rec.character as PersistedCharacter;
-        if (!inGroup(cand, rec.bookId)) continue;
+        if (!inGroup(cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
         const entry = byBook.get(rec.bookId) ?? { bookTitle: rec.bookTitle, ids: [] };
         if (!entry.ids.includes(cand.id)) entry.ids.push(cand.id);
         byBook.set(rec.bookId, entry);
@@ -240,12 +269,12 @@ voiceOverrideLinkedRouter.post(
         sourceLocated.bookDir,
         { bookId, bookTitle: sourceLocated.state.title, ids: sourceIds },
         canonicalVoiceId,
-        source.voiceUuid,
+        canonicalVoiceUuid,
         stillInGroup(bookId),
       );
       return {
         canonicalVoiceId,
-        canonicalVoiceUuid: source.voiceUuid,
+        canonicalVoiceUuid,
         stillInGroup,
         byBook,
         series: { author: sourceLocated.state.author, series: sourceLocated.state.series },
@@ -382,7 +411,7 @@ async function applyToBookLocked(
   const want = new Set(
     ids.filter((id) => {
       const c = cast.characters.find((r) => r.id === id);
-      if (!c || !keep || keep(c)) return true;
+      if (!c || !keep || keep(c, cast.characters)) return true;
       console.log(`[voice-override-linked] ${bookDir}/${id}: skipped, it left the group since the group was read`);
       return false;
     }),
@@ -493,7 +522,14 @@ async function applyToBookLocked(
   let dirty = false;
   cast.characters = cast.characters.map((c) => {
     if (!want.has(c.id)) return c;
-    const next: PersistedCharacter = { ...c, voiceId: canonicalVoiceId };
+    /* #6243 -- a written row that only borrowed its link loses it, as before a design
+       (readRowForDesign): with no slot of its own, its uuid may be the lender's. */
+    let own = c;
+    if (borrowsVoiceLink(c, cast.characters)) {
+      own = withoutVoiceLink(c);
+      if (!hasSlot(c)) delete own.voiceUuid;
+    }
+    const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
     if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;
     if (override === null) {
       delete next.overrideTtsVoices;

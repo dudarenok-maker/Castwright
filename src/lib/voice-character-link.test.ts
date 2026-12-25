@@ -124,8 +124,30 @@ describe('findCharacterForVoice', () => {
        to equal v_shared. The voiceId mapping must win — otherwise reused
        library voices would open the wrong drawer in the cast view. */
     const v = makeVoice('v_shared', 'Shared');
-    const characters = [makeChar('different-char', 'v_shared'), makeChar('v_shared')];
+    const linked = {
+      ...makeChar('different-char', 'v_shared'),
+      matchedFrom: { bookId: 'b0', characterId: 'x', bookTitle: 'B0', confidence: 1 },
+    };
+    const characters = [linked, makeChar('v_shared')];
     expect(findCharacterForVoice(v, characters)?.id).toBe('different-char');
+  });
+
+  describe('a row that only borrowed the voiceId (#6243)', () => {
+    const v = makeVoice('v_src', 'Source');
+    const slot = { overrideTtsVoices: { qwen: { name: 'qwen-v_src' } } };
+    const bob = makeChar('bob', 'v_src');
+
+    it.each([
+      ['the row with that id', makeChar('v_src')],
+      ['the row with that voiceId and a voice', { ...makeChar('src', 'v_src'), ...slot }],
+    ])('is not taken for the character of the card: %s is', (_label, source) => {
+      expect(findCharacterForVoice(v, [bob, source])).toBe(source);
+    });
+
+    it('is still found when the card has no other row here', () => {
+      const other = { ...bob, matchedFrom: { bookTitle: 'One' } as never };
+      expect(findCharacterForVoice(v, [other])).toBe(other);
+    });
   });
 
   it('returns undefined when no character claims the voice', () => {

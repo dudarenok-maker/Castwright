@@ -31,7 +31,13 @@ import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
-import { designQwenVoiceForCharacter, CharacterGoneError, SeriesCloneRefusedError, hasDeclineMarker } from './qwen-voice.js';
+import {
+  designQwenVoiceForCharacter,
+  CharacterGoneError,
+  SeriesCloneRefusedError,
+  hasDeclineMarker,
+  readRowForDesign,
+} from './qwen-voice.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
@@ -340,8 +346,9 @@ singleDesignRouter.post(
     const modelKey = body.modelKey;
     const preview = body.preview === true;
 
-    const cast = await readJson<CastFile>(castJsonPath(bookDir));
-    const character = cast?.characters?.find((c) => c.id === characterId);
+    /* #6243 -- before the clone check: a borrowed voice link would be checked, and designed, as
+       the other character's voice. */
+    const character = await readRowForDesign(bookDir, characterId);
     if (!character) return res.status(404).json({ error: `Character "${characterId}" not found.` });
 
     const isStandalone = located.state?.isStandalone === true;

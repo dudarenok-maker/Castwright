@@ -1221,6 +1221,29 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
     expect(screen.getByRole('heading', { name: 'Narrator of b1' })).toBeInTheDocument();
   });
 
+  /* #6243 — an old Assign left Bob holding Eliza's voice id, so Bob finds Eliza's card. */
+  it.each([
+    ['eliza', true],
+    ['bob', false],
+  ])('offers the duplicate review of a card on the profile of its character only (%s: %s)', async (id, shown) => {
+    const store = makeStore();
+    profileDrawerStub.on = true;
+    hold(store, 'b1');
+    open(store, 'b1');
+    act(() => {
+      store.dispatch(
+        castActions.hydrateCharacters([
+          ...castOf('b1'),
+          { id: 'bob', name: 'Bob', role: '', color: 'narrator', voiceId: 'v-eliza', matchedFrom: { bookTitle: 'Book b1' } } as never,
+        ]),
+      );
+    });
+    await renderApp(store);
+    act(() => { store.dispatch(uiActions.setOpenProfileId(id)); });
+    fireEvent.click(await screen.findByTestId('mock-profile-review-duplicate'));
+    expect(!!screen.queryByText('Same person across books?')).toBe(shown);
+  });
+
   /* Surfaces whose open state is in the store, which a book switch leaves set. */
   const storeSurfaces: [string, (store: Store) => void, () => HTMLElement | null][] = [
     [
@@ -2780,6 +2803,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       lines: 8,
       ttsEngine: 'qwen',
       voiceId: 'vid-linh',
+      matchedFrom: { bookId: 'b0', characterId: 'linh-prior' },
     } as Character,
     {
       id: 'undesigned',
@@ -2797,6 +2821,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       name: 'Linh',
       gradient: ['#111111', '#222222'],
       ttsVoice: { provider: 'qwen', name: 'linh-v1' },
+      overrideTtsVoices: { qwen: { name: 'linh-v1' } },
     } as unknown as Voice,
   ];
 

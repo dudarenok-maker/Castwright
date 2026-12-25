@@ -1040,13 +1040,13 @@ const layoutRows: Row[] = [
   },
 ];
 
-const castView = (h: H, book: string) =>
+const castView = (h: H, book: string, library: never[] = []) =>
   mount(
     h,
     createElement(CastView, {
       characters: bookCast(book),
       setCharacters: () => {},
-      library: [],
+      library,
       sentences: bookSentences(book),
       title: `Book ${book}`,
       onOpenProfile: () => {},
@@ -1109,6 +1109,31 @@ const castViewRows: Row[] = [
       expect(h.store.getState().cast.orphanedCharacterFallbacks?.ghost.resolvedCharacterId).toBe(
         'moss',
       ),
+  },
+  {
+    writer: '[view] views/cast.tsx assign a voice card, copying its voice (cast)',
+    start: async (h, book) => {
+      const answer = pend('copyVoice');
+      castView(h, book, [
+        {
+          ...(voiceOf(book, 'v-eliza') as object),
+          character: 'Eliza',
+          voiceOwner: { bookId: 'prior', characterId: 'eliza', character: 'Eliza' },
+        } as never,
+      ]);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Assign Eliza to a character' })[0]);
+      /* Wren's table row: the orphan banner names them too. */
+      fireEvent.click(
+        screen
+          .getAllByText(`Wren of ${book}`)
+          .map((el) => el.closest('div[class*="grid-cols-[40px"]'))
+          .find((el) => el !== null)!,
+      );
+      await called('copyVoice');
+      return () =>
+        answer({ copied: true, character: { ...bookCast(book)[1], voiceUuid: 'uuid-copy' } });
+    },
+    lands: (h) => expect(row(h, 'wren').voiceUuid).toBe('uuid-copy'),
   },
   {
     writer: '[view] views/cast.tsx pin the higher tier (cast)',

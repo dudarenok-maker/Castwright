@@ -6,7 +6,8 @@
 
    Two characters collapse into one row when EITHER:
      1. they share the series-override write key `voiceId ?? id` (the SAME key
-        the server's `applyOverrideToCastFiles` uses), OR
+        the server's `applyOverrideToCastFiles` uses; the id alone for a row that
+        only borrowed its link, #6243), OR
      2. they look like the same person by name/alias — `sameCharacterByNameAlias`
         (plan 122): normalised name/alias token match, respecting the user's
         `notLinkedTo` "intentionally different" markers and never matching a
@@ -33,9 +34,11 @@
 
 import type { Character } from './types';
 import { sameCharacterByNameAlias, type CharacterIdentity } from './cross-book-duplicates';
+import { borrowsVoiceLink } from './voice-status';
 
-function writeKey(c: Character): string {
-  return c.voiceId ?? c.id;
+/* #6243: whether a row borrowed its link is decided among its own book's rows. */
+function writeKey(c: Character, bookCast: Character[]): string {
+  return borrowsVoiceLink(c, bookCast) ? c.id : (c.voiceId ?? c.id);
 }
 
 interface Node {
@@ -101,11 +104,18 @@ export function mergeSeriesCast(
     members[lo].push(...members[hi]);
   };
 
-  /* Pass 1 — union by write key (voiceId ?? id). Every earlier holder of the key is tried,
+  /* Pass 1 — union by write key. Every earlier holder of the key is tried,
      since a kept-apart pair can leave the key's rows in more than one component. */
+  const siblingCasts = new Map<string, Character[]>();
+  for (const c of siblings) {
+    const id = c.sourceBookId ?? '';
+    siblingCasts.set(id, [...(siblingCasts.get(id) ?? []), c]);
+  }
+  const castOf = (i: number) =>
+    i < anchor.length ? anchor : siblingCasts.get(nodes[i].bookId)!;
   const keyHolders = new Map<string, number[]>();
   for (let i = 0; i < n; i += 1) {
-    const k = writeKey(nodes[i].c);
+    const k = writeKey(nodes[i].c, castOf(i));
     const prev = keyHolders.get(k) ?? [];
     for (const j of prev) union(j, i);
     keyHolders.set(k, [...prev, i]);

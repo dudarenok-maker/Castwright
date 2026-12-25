@@ -15,13 +15,15 @@
         linked row), so a shared, non-empty voiceId means "same person, already
         in this cast" even when `matchedFrom` happens to point at a different
         volume of the same identity. This is what collapses ALL of a person's
-        prior-book copies once any one of them is linked. */
+        prior-book copies once any one of them is linked. A local row that only
+        BORROWED the voiceId (#6243) is another person, and suppresses nothing. */
 
 import type { SeriesRosterEntry } from './api';
 import type { Character } from './types';
+import { borrowsVoiceLink } from './voice-status';
 
 export function filterLinkablePriorCandidates(
-  localCharacters: ReadonlyArray<Pick<Character, 'matchedFrom' | 'voiceId'>>,
+  localCharacters: Character[],
   priorRoster: ReadonlyArray<SeriesRosterEntry>,
 ): SeriesRosterEntry[] {
   const linkedKeys = new Set<string>();
@@ -29,7 +31,7 @@ export function filterLinkablePriorCandidates(
   for (const c of localCharacters) {
     const mf = c.matchedFrom;
     if (mf?.bookId && mf?.characterId) linkedKeys.add(`${mf.bookId}::${mf.characterId}`);
-    if (c.voiceId) localVoiceIds.add(c.voiceId);
+    if (c.voiceId && !borrowsVoiceLink(c, localCharacters)) localVoiceIds.add(c.voiceId);
   }
   return priorRoster.filter((p) => {
     if (linkedKeys.has(`${p.bookId}::${p.id}`)) return false;

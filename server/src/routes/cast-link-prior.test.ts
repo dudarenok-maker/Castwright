@@ -293,6 +293,32 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     expect(afterSecond).toEqual(beforeSecond);
   });
 
+  /* #6243 — an old Assign left Hart holding Wren's voice id. */
+  it('links to a row that only borrowed its voice id by that row, not by the borrowed id', async () => {
+    const wren = {
+      ...initialKeeperCast[2],
+      id: 'wren',
+      voiceId: 'wren',
+      voiceUuid: 'u-wren',
+      overrideTtsVoices: { qwen: { name: 'qwen-u-wren' } },
+    };
+    const hart = { ...initialKeeperCast[1], voiceId: 'wren' };
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [hart, wren]);
+    const res = await callLink(newBookId, {
+      sourceCharacterId: 'hartwell-brennan-vale',
+      targetBookId: keeperBookId,
+      targetCharacterId: 'hart',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.voiceId).toBe('hart');
+    const linked = readCast(workspaceRoot, AUTHOR, SERIES, NEW_BOOK).characters[1];
+    expect(linked.voiceId).toBe('hart');
+    /* The target itself only learns the name: the link does not repair it. */
+    const target = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[0];
+    expect(target.voiceId).toBe('wren');
+    expect(target.aliases).toContain('Hartwell Brennan Vale');
+  });
+
   it("unifies the source character's voiceId to the target's key (plan 122)", async () => {
     const before = readCast(workspaceRoot, AUTHOR, SERIES, NEW_BOOK).characters.find(
       (c) => c.id === 'hartwell-brennan-vale',

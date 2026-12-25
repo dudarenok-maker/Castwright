@@ -32,6 +32,7 @@
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { BOOK_GONE, peekBook, withBookOps } from '../workspace/book-op-lock.js';
+import { asLinkTarget } from '../workspace/borrowed-voice-link.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLocks } from '../workspace/cast-lock.js';
@@ -51,7 +52,8 @@ export const castLinkPriorRouter = Router();
    CharacterOutput schema doesn't declare them. Widen the read shape here so
    the link-prior response can echo the target's voiceId back to the frontend
    AND so the link can denormalise the designed qwen voice onto the source. */
-type PersistedCharacter = CharacterOutput & {
+type PersistedCharacter = Omit<CharacterOutput, 'matchedFrom'> & {
+  matchedFrom?: (CharacterOutput['matchedFrom'] & { bookId?: string }) | null;
   voiceId?: string;
   /** srv-43 — immutable per-voice identity (nanoid) minted at design time. */
   voiceUuid?: string;
@@ -150,8 +152,9 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       return res
         .status(404)
         .json({ error: `Source character "${sourceCharacterId}" not found.` });
-    const target = targetCast.characters.find((c) => c.id === targetCharacterId);
-    if (!target)
+    const targetRow = targetCast.characters.find((c) => c.id === targetCharacterId);
+    const target = targetRow && asLinkTarget(targetRow, targetCast.characters); // #6243
+    if (!targetRow || !target)
       return res
         .status(404)
         .json({ error: `Target character "${targetCharacterId}" not found.` });
@@ -348,7 +351,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     }
 
     if (aliasesChanged) {
-      const mergedTarget: CharacterOutput = { ...target, aliases: nextAliases };
+      const mergedTarget: CharacterOutput = { ...targetRow, aliases: nextAliases };
       const nextTargetCharacters = targetCast.characters.map((c) =>
         c.id === targetCharacterId ? mergedTarget : c,
       );

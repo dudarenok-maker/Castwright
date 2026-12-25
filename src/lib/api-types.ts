@@ -2272,6 +2272,11 @@ export interface paths {
          *     per-character Qwen design flow so a bespoke voice propagates across
          *     that series only.
          *
+         *     Both of those scopes pass over a row that only borrowed its `voiceId`
+         *     from another character (#6243: an old Assign), in every book. Such a
+         *     row is written with `scope: 'book'` + `bookId`: the path parameter is
+         *     then a character id, and only that row of that book is written.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -3371,6 +3376,32 @@ export interface paths {
          *     only after this succeeds.
          */
         post: operations["declineVoiceLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/copy-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a voice by giving the character its own copy of it —
+         * @description Copies the source character's designed Qwen voice onto the target, all
+         *     or nothing: the voice files (with the emotion variants still current for
+         *     their base) go to a fresh `voiceUuid`, the target moves to Qwen and takes
+         *     the source's `voiceStyle`, and a link it only borrowed is dropped. A real
+         *     series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
+         *     source's files and row never change, and later changes on either side
+         *     stay separate. A cloned voice, or a row linked to one, is never copied.
+         */
+        post: operations["copyVoiceToCharacter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6344,6 +6375,12 @@ export interface components {
             sampled?: boolean;
             /** @description BCP-47 code of a designed Qwen voice's baked manifest language (e.g. 'ru' for Russian). Derived from the sidecar manifest `{ language }` word via the registry reverse-lookup. Absent for preset/catalog voices and voices whose manifest is missing or has no language field. */
             languageCode?: string;
+            /** @description The character whose cast row holds the Qwen voice of this card. A card merges every row with the same voiceId, so `character` and `bookId` can come from a row that only borrowed the id. A row that did not borrow it is named before one that did. Absent when no row on the card has a Qwen voice. */
+            voiceOwner?: {
+                bookId: string;
+                characterId: string;
+                character: string;
+            };
             ttsVoice: components["schemas"]["TtsVoiceAssignment"];
             /**
              * @description User-set TTS voice overrides per engine. Each entry pins a
@@ -11161,6 +11198,13 @@ export interface operations {
                 "application/json": {
                     voiceId: string;
                     ttsModelKey: "qwen3-tts-1.7b" | null;
+                    /**
+                     * @description `book` (#6243): `voiceId` is a character id, and only that row of this
+                     *     book is written. For a row that only borrowed its `voiceId`, which a
+                     *     write by voice id passes over.
+                     * @enum {string}
+                     */
+                    scope?: "book";
                 };
             };
         };
@@ -11176,7 +11220,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description voiceId missing or ttsModelKey invalid */
+            /** @description voiceId missing, or ttsModelKey or scope invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12695,12 +12739,15 @@ export interface operations {
                      *     every confirmed cast.json sharing the voiceId.
                      *     `series` limits the write to the `(author, series)` of
                      *     `bookId` (required when `scope: 'series'`).
+                     *     `book` writes one row: the character of `bookId`
+                     *     (required) whose own id is the path parameter.
                      * @enum {string}
                      */
-                    scope?: "series" | "workspace";
+                    scope?: "series" | "workspace" | "book";
                     /**
                      * @description Anchor book whose `(author, series)` defines the series
-                     *     scope. Required when `scope: 'series'`; ignored otherwise.
+                     *     scope, or the one book of `scope: 'book'`. Required for
+                     *     both; ignored otherwise.
                      */
                     bookId?: string;
                 };
@@ -14996,6 +15043,84 @@ export interface operations {
              *     was unreadable, moved or changed during the step and a retry can work.
              */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    copyVoiceToCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceBookId: string;
+                    sourceCharacterId: string;
+                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. */
+                    replace?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The target character as it is now. `copied` false means it already uses that voice through a full link to another book, so nothing changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        copied: boolean;
+                        character: components["schemas"]["Character"];
+                    };
+                };
+            };
+            /** @description A field is missing, or source and target are the same character */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A book, the target or the source is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description Nothing changed. `code` is one of `book_busy` (an analysis holds the
+             *     target book), `book_repaired_reload` (either book was repaired; reload),
+             *     `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
+             *     `voice_exists` or `voice_files_missing`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The voice is being saved at that moment, a disk error, or a lock
+             *     timeout. Nothing changed; the `error` sentence holds no path.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A cast, a linked book or a library entry could not be read. Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

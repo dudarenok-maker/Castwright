@@ -296,6 +296,40 @@ describe('hydrateCharacterVoice', () => {
     expect(out.voiceStyle).toBe('hand-edited persona');
   });
 
+  /* #6243 -- the render reads `qwen-<voiceUuid>`: the slot without its uuid names no file. */
+  const linked = { id: 'maerin', voiceId: 'maerin', matchedFrom: { bookId: 'A', characterId: 'maerin' } };
+  const sourceWith = (extra: Partial<ReuseHydratable>) =>
+    loaderFrom({ A: [{ ...designed('maerin', 'qwen-u_new'), voiceUuid: 'u_new', ...extra }] });
+
+  it('carries the voiceUuid with the slot it belongs to (#6243)', async () => {
+    const out = await hydrateCharacterVoice(linked, sourceWith({}));
+    expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
+    expect(out.voiceUuid).toBe('u_new');
+  });
+
+  it('leaves a uuid of the row\'s own alone (#6243)', async () => {
+    const out = await hydrateCharacterVoice({ ...linked, voiceUuid: 'u_own' }, sourceWith({}));
+    expect(out.voiceUuid).toBe('u_own');
+  });
+
+  it('carries no uuid with a library slot, which is named by its libraryUuid (#6243)', async () => {
+    const out = await hydrateCharacterVoice(
+      linked,
+      sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } } }),
+    );
+    expect(out.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib');
+    expect(out).not.toHaveProperty('voiceUuid');
+  });
+
+  it('carries nothing from a clone, and nothing to a declined row or one with a voice (#6243)', async () => {
+    const cloned = sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-c', provenance: 'cloned' } } });
+    expect(await hydrateCharacterVoice(linked, cloned)).toBe(linked);
+    const declined = { id: 'maerin', voiceId: 'maerin', declinedVoiceFrom: ['A'] };
+    expect(await hydrateCharacterVoice(declined, sourceWith({}))).toBe(declined);
+    const own = { ...linked, overrideTtsVoices: { qwen: { name: 'qwen-maerin' } } };
+    expect(await hydrateCharacterVoice(own, sourceWith({}))).toBe(own);
+  });
+
   it('[ADV-C3][EX-10] never reroutes a coqui-cloned character onto qwen or merges the source\'s foreign qwen slot', async () => {
     /* Same laundering bug, exercised through the public hydrateCharacterVoice
        entry point (the hot-path caller, generation.ts:775) rather than the

@@ -40,6 +40,7 @@ import { sidecarLanguageName } from '../tts/language.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   isLockAcquisitionTimeout,
@@ -57,6 +58,7 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
+  readRowForDesign,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
 } from './qwen-voice.js';
@@ -359,7 +361,8 @@ async function runPersonaPrePass(
       if (job.controller.signal.aborted) return;
 
       const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-      const character = cast?.characters?.find((c) => c.id === characterId);
+      const rows = await withoutDeadSlots(cast?.characters ?? []);
+      const character = rows.find((c) => c.id === characterId);
       if (!character) continue; // deleted mid-run — silently skip
 
       // Idempotent: already has a persona or is already designed.
@@ -495,9 +498,17 @@ async function runDesignJob(
 
     /* Re-read fresh each iteration so a concurrent edit (rename, a manual
        design) is reflected, and the override write below races the smallest
-       possible window. */
-    const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-    const character = cast?.characters?.find((c) => c.id === characterId);
+       possible window. #6243 -- a borrowed voice link is dropped here, which can
+       wait for the cast lock: a throw fails this character, not the run. */
+    let character: CastCharacter | undefined;
+    try {
+      character = await readRowForDesign(job.bookDir, characterId);
+    } catch (e) {
+      const reason = itemFailureReason(e, requestFailureMessageFs(e, (e as Error).message));
+      job.failures.push({ characterId, name: characterId, error: reason });
+      broadcast(job, { type: 'character_failed', characterId, name: characterId, errorReason: reason });
+      continue;
+    }
     if (!character) {
       /* Deleted/merged mid-run — silently skip (not a failure). */
       job.skipped += 1;

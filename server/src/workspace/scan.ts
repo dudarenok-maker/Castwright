@@ -19,6 +19,7 @@ import {
 } from './paths.js';
 import { coverImageUrlFor, type CoverImageSource } from '../cover/cover-url.js';
 import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
+import { borrowsVoiceLink, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
@@ -524,7 +525,7 @@ const MANUSCRIPT_EXTS = ['.epub', '.md', '.markdown', '.txt', '.pdf'];
 /* Cast.json shape — only the fields scanBook reads. Kept minimal here; the
    authoritative shape lives in server/src/tts/synthesise-chapter.ts. */
 interface CastJsonForScan {
-  characters?: Array<{ id?: string; voiceId?: string }>;
+  characters?: BorrowableRow[];
 }
 
 /* Segments file shape — durationSec for runtime totals; the take fields the heal derives (modelKey +
@@ -648,7 +649,7 @@ export async function buildInputsFromBooks(books: LibraryBook[]): Promise<Series
           characterId: ch.id,
           name: ch.name ?? ch.id,
           aliases: ch.aliases ?? [],
-          voiceId: ch.voiceId ?? null,
+          voiceId: borrowsVoiceLink(ch, cast) ? null : (ch.voiceId ?? null),
           // Per-engine voice file — the SECOND voice-identity facet. Stable in the
           // debut book where `voiceId` (the reuse key) is still null. Empty → null.
           voiceName: voiceName || null,
@@ -794,7 +795,7 @@ async function scanBook(
       castCharacterCount = characters.length;
       const voiceIds = new Set<string>();
       for (const c of characters) {
-        const vid = c.voiceId ?? c.id;
+        const vid = voiceLinkId(c, characters);
         if (vid) voiceIds.add(vid);
       }
       castVoiceCount = voiceIds.size;

@@ -47,6 +47,11 @@ describe('filterLinkablePriorCandidates', () => {
     expect(out.map((p) => p.bookId)).toEqual(['the Hollow Tide__exile']);
   });
 
+  it('does not take a row that only borrowed the voiceId for that person (#6243)', () => {
+    const local = [char({ id: 'bob', name: 'Bob', voiceId: 'dame-linnet', matchedFrom: { bookTitle: 'The Ebb' } as never })];
+    expect(filterLinkablePriorCandidates(local, linnetRoster)).toHaveLength(4);
+  });
+
   it('does not suppress a different person who happens to be unlinked', () => {
     const local = [char({ id: 'wren', name: 'Wren', voiceId: 'wren' })];
     expect(filterLinkablePriorCandidates(local, linnetRoster)).toHaveLength(4);

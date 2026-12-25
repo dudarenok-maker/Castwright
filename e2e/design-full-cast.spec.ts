@@ -83,4 +83,56 @@ test.describe('cast view → Design full cast', () => {
       timeout: 5_000,
     });
   });
+
+  /* #6243 — a preset Assign writes only a borrowed link (voiceId + a title-only
+     matchedFrom). On Qwen that is not a voice: the row must need one, be
+     designed, and leave the character it borrowed from alone. */
+  test('designs a character that was assigned the old way', async ({ page }) => {
+    /* No persist:ui seed — the project starts on Kokoro. */
+    await goToConfirm(page);
+    await waitForConfirmViewReady(page);
+    await page.getByRole('button', { name: /Confirm cast and design voices/i }).click();
+    await expect(page).toHaveURL(/#\/books\/.+\/(manuscript|cast|generate|listen)$/, {
+      timeout: 10_000,
+    });
+    const bookId = page.url().match(/#\/books\/([^/]+)\//)?.[1];
+    expect(bookId).toBeTruthy();
+
+    /* Hash changes only from here on: a reload would drop the unsaved state. */
+    const goTo = async (hash: string) => {
+      await page.evaluate((h) => {
+        window.location.hash = h;
+      }, hash);
+      await waitForRouteReady(page);
+    };
+
+    await goTo(`#/books/${bookId}/cast`);
+
+    const marcus = page.getByTestId('cast-row-marcus');
+    const eliza = page.getByTestId('cast-row-eliza');
+    /* A series book opens the library on "Series"; Eliza is this book's own. */
+    await page.getByRole('button', { name: 'This book', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Assign Eliza Gray to a character', exact: true })
+      .click();
+    await marcus.getByText('Marcus the Cook', { exact: true }).first().click();
+    await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
+    /* The preset write landed: Marcus now shows the card he borrowed. */
+    await expect(marcus.getByText('Eliza Gray', { exact: true })).toBeVisible();
+
+    await goTo('#/voices');
+    await page.getByRole('combobox', { name: 'Model', exact: true }).selectOption('qwen3-tts-0.6b');
+    await goTo(`#/books/${bookId}/cast`);
+
+    await expect(marcus.getByText('Needs voice', { exact: true })).toBeVisible();
+    /* Narrator, Halloran and Marcus. */
+    const designBtn = page.getByTestId('design-full-cast');
+    await expect(designBtn).toContainText('(3)');
+
+    await designBtn.click();
+    await page.getByTestId('scope-bases').click();
+
+    await expect(marcus.getByText('Designed', { exact: true })).toBeVisible();
+    await expect(eliza.getByText('Designed', { exact: true })).toBeVisible();
+  });
 });

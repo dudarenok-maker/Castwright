@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A147 -->
+<!-- next-id: A148 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -720,6 +720,22 @@ The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/
 **Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
 
 **Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
+
+### A147 · A voice assigned on the Cast page renders as a separate copy of the source voice ([#6243](https://github.com/dudarenok-maker/Castwright/issues/6243)) · **the GPU box, a real Qwen sidecar, a real Qwen book with a designed voice that has an emotion variant**
+
+Assign now copies the voice: a new route writes new voice files for the target character and names them `qwen-<uuid>`. The automated tests prove the route, the row and the file copy with fixtures and no engine. Only the real box shows that the copied files load, that a chapter renders with them without a fallback question, that they sound like the source, and that a later design of the source leaves the copy alone.
+
+**Owed:**
+
+- **The assigned voice renders without a fallback question.** On a live book, assign a designed voice that has an emotion variant to a character with no voice, then render a chapter where that character speaks, with at least one line in the variant's emotion. No Kokoro fallback question may appear.
+- **The rendered lines use the copy and sound like the source.** Check that the character's rendered lines carry the new `qwen-<uuid>` name, not the source's, and listen: the plain and the emotion lines must sound like the source character.
+- **A redesign of the source leaves the copy unchanged.** Design a new voice for the source character, render the target character's lines again, and listen: the copy must sound the same as before.
+
+**Proven so far:** `server/src/routes/cast-copy-voice.test.ts` proves the route, the copied row and the refusals, and `e2e/cast-assign-copies-voice.spec.ts` proves the Assign flow against the mock. Nothing on the box.
+
+**Setup:** The GPU box with the real Qwen sidecar, a real Qwen book with a designed voice that has an emotion variant and a second speaking character without a voice, on a build that contains the #6243 change.
+
+**Criteria:** This row. Clears when the three bullets are recorded with the voice names and what was heard. Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243).
 
 ## Group B — local Ollama analyzer only
 

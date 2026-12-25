@@ -47,6 +47,7 @@
      POST   /api/queue/:entryId/{start,retry,confirm-fallback,complete,skip-fallback} and DELETE /api/queue/:entryId
                                                                   (the entry's own bookId; an id naming no entry is a no-op)
      POST   /api/queue/clear                                      (the bookIds of the entries it would drop)
+     POST   /api/books/:bookId/cast/:characterId/copy-voice       (body sourceBookId; the path book by the mount)
    Confirmed safe, not gated: POST /api/voice-library/promote (reads the origin book, writes only the voice
    library); voice-library revoke and DELETE /:uuid; the queue routes that write no book and drop no entry (pause flips a flag; reorder only reorders the ids it is given, keeps EVERY in_progress entry, drops nothing, starts no render); POST /api/books and /api/import (mint a new book); library-sync-manifest (a query bookId only selects a manifest). See plan 288, "Every other write".
 

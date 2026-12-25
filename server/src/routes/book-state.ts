@@ -178,6 +178,7 @@ import {
   preserveNotLinkedToOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
+import { voiceLinkId, withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   collectOrphanedCharacterFallbacks,
@@ -554,7 +555,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
     /* #4040 — serve no emotion variant whose base was redesigned since (after the
        tokens above, which describe the bytes on disk). */
     if (cast?.characters && Array.isArray(cast.characters)) {
-      cast.characters = await dropStaleVariants(cast.characters);
+      /* #6243 — nor a borrowed slot whose voice file is gone: the row needs a voice. */
+      cast.characters = await withoutDeadSlots(
+        (await dropStaleVariants(cast.characters)) as BorrowableRow[],
+      );
     }
 
     /* #2040 Wave 3 review round 1 IMPORTANT — loaded as its OWN statement
@@ -812,10 +816,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
         })
       : new Set<string>();
     if (cast?.characters && Array.isArray(cast.characters)) {
+      const rows = (cast.characters as unknown as BorrowableRow[]).filter((c) => c && typeof c === 'object');
       for (const c of cast.characters as Array<{ id?: unknown; voiceId?: unknown } & Record<string, unknown>>) {
         if (!c || typeof c !== 'object') continue;
-        const linkId = (typeof c.voiceId === 'string' ? c.voiceId : undefined)
-          ?? (typeof c.id === 'string' ? c.id : undefined);
+        const linkId = typeof c.id === 'string' ? voiceLinkId(c as unknown as BorrowableRow, rows) : undefined;
         c.clonedElsewhereInSeries = linkId ? clonedVoiceIds.has(linkId) : false;
       }
     }

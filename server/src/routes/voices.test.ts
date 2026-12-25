@@ -3668,3 +3668,130 @@ describe('a book folder renamed between the listing and the read fails the stric
     await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).resolves.toBe(true);
   });
 });
+
+/* #6243 — `voiceOwner` names the character whose row holds the card's Qwen
+   voice. Each card here scans its borrower first, so a card that keeps the first
+   row's answer fails. */
+describe('GET /api/voices — voiceOwner (#6243)', () => {
+  const OWNER_AUTHOR = 'Card Owner Author';
+  const qwen = (name: string) => ({ qwen: { name } });
+
+  const book = (title: string, characters: object[]) =>
+    writeBookOnDisk(workspaceRoot, OWNER_AUTHOR, 'Card Owner Series', title, `owner_${title}`, characters);
+  const ownerOf = (bookTitle: string, characterId: string, character: string) => ({
+    bookId: `owner_${bookTitle}`,
+    characterId,
+    character,
+  });
+
+  beforeAll(() => {
+    /* Borrower without a slot. */
+    book('A1', [
+      { id: 'bob', name: 'Bob', voiceId: 'own-a' },
+      { id: 'own-a', name: 'Ana', voiceId: 'own-a', overrideTtsVoices: qwen('qwen-own-a') },
+    ]);
+    /* Borrower with its own slot, in another book: an old Assign left a title-only matchedFrom. */
+    book('B1', [
+      {
+        id: 'bea',
+        name: 'Bea',
+        voiceId: 'own-b',
+        matchedFrom: { bookTitle: 'B2' },
+        overrideTtsVoices: qwen('qwen-bea'),
+      },
+    ]);
+    book('B2', [{ id: 'own-b', name: 'Ben', voiceId: 'own-b', overrideTtsVoices: qwen('qwen-own-b') }]);
+    /* The same in the owner's book. */
+    book('C1', [
+      { id: 'cal', name: 'Cal', voiceId: 'own-c', overrideTtsVoices: qwen('qwen-cal') },
+      { id: 'own-c', name: 'Cyn', voiceId: 'own-c', overrideTtsVoices: qwen('qwen-own-c') },
+    ]);
+    /* A borrower with a slot against a row with a full link. */
+    book('D1', [
+      {
+        id: 'dot',
+        name: 'Dot',
+        voiceId: 'own-d',
+        matchedFrom: { bookTitle: 'D2' },
+        overrideTtsVoices: qwen('qwen-dot'),
+      },
+    ]);
+    book('D2', [
+      {
+        id: 'dee',
+        name: 'Dee',
+        voiceId: 'own-d',
+        matchedFrom: { bookId: 'owner_gone', characterId: 'dee' },
+        overrideTtsVoices: qwen('qwen-own-d'),
+      },
+    ]);
+    /* No Qwen slot anywhere on the card. */
+    book('E1', [{ id: 'eve', name: 'Eve', voiceId: 'own-e', overrideTtsVoices: { kokoro: { name: 'af_bella' } } }]);
+  });
+
+  /* A full link that is scanned before the row it links to: it shares that row's voice. */
+  it.each([
+    ['its slot saved', { overrideTtsVoices: qwen('qwen-own-f') }],
+    ['no slot on disk', {}],
+  ])('names the row a link points at, not the linked row with %s', async (_, slot) => {
+    const link = { bookId: 'owner_F2', characterId: 'own-f' };
+    book('F1', [{ id: 'fay', name: 'Fay', voiceId: 'own-f', matchedFrom: link, ...slot }]);
+    book('F2', [{ id: 'own-f', name: 'Fern', voiceId: 'own-f', overrideTtsVoices: qwen('qwen-own-f') }]);
+    expect((await card('own-f')).voiceOwner).toEqual(ownerOf('F2', 'own-f', 'Fern'));
+  });
+
+  /* The book a link names can be gone: then a row that holds the slot itself is the better owner. */
+  it('names a linked row with a slot on disk over one that only takes it from its link', async () => {
+    const chain = { bookId: 'owner_G2', characterId: 'gus' };
+    book('G1', [{ id: 'gil', name: 'Gil', voiceId: 'own-g', matchedFrom: chain }]);
+    book('G2', [
+      {
+        id: 'gus',
+        name: 'Gus',
+        voiceId: 'own-g',
+        matchedFrom: { bookId: 'owner_gone', characterId: 'gus' },
+        overrideTtsVoices: qwen('qwen-own-g'),
+      },
+    ]);
+    expect((await card('own-g')).voiceOwner).toEqual(ownerOf('G2', 'gus', 'Gus'));
+  });
+
+  async function card(voiceId: string, engine = 'qwen') {
+    const res = await request(app).get(`/api/voices?engine=${engine}`);
+    expect(res.status).toBe(200);
+    const found = (res.body.voices as Array<Record<string, unknown>>).filter((v) => v.id === voiceId);
+    expect(found).toHaveLength(1);
+    return found[0];
+  }
+
+  it('names the row with the voice, not a borrower without a slot', async () => {
+    const v = await card('own-a');
+    expect(v.character).toBe('Bob');
+    expect(v.voiceOwner).toEqual(ownerOf('A1', 'own-a', 'Ana'));
+  });
+
+  it('names the owner over a borrower with its own slot, in another book', async () => {
+    expect((await card('own-b')).voiceOwner).toEqual(ownerOf('B2', 'own-b', 'Ben'));
+  });
+
+  it("names the owner over a borrower with its own slot, in the owner's book", async () => {
+    expect((await card('own-c')).voiceOwner).toEqual(ownerOf('C1', 'own-c', 'Cyn'));
+  });
+
+  it('names a row with a full link over a borrower with a slot', async () => {
+    expect((await card('own-d')).voiceOwner).toEqual(ownerOf('D2', 'dee', 'Dee'));
+  });
+
+  it('has no voiceOwner when no row has a Qwen slot', async () => {
+    expect(await card('own-e')).not.toHaveProperty('voiceOwner');
+  });
+
+  it('keeps voiceOwner under another engine', async () => {
+    expect((await card('own-a', 'kokoro')).voiceOwner).toEqual(ownerOf('A1', 'own-a', 'Ana'));
+  });
+
+  it('does not send the internal ownerRank', async () => {
+    expect(await card('own-a')).not.toHaveProperty('ownerRank');
+    expect(await card('own-e')).not.toHaveProperty('ownerRank');
+  });
+});

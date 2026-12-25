@@ -2193,3 +2193,49 @@ describe('castSlice — matchFactors belong to the current link only (A120 F5 re
     expect(next.characters[0].matchFactors).toBeUndefined();
   });
 });
+
+describe('castSlice — mirrorCopiedVoice (#6243)', () => {
+  const borrowed = makeChar('bob', {
+    attributes: ['Male'],
+    voiceUuid: 'old-uuid',
+    voiceId: 'v_narrator',
+    voiceStyle: 'old style',
+    matchedFrom: { bookId: 'b0', characterId: 'n', bookTitle: 'Zero', confidence: 1 },
+    matchFactors: [],
+    declinedVoiceFrom: ['b9'],
+    declinedVoiceUuids: ['u9'],
+  });
+
+  const run = (row: Character) =>
+    castSlice.reducer(
+      baseState([borrowed, makeChar('other')]) as never,
+      castActions.mirrorCopiedVoice({ characterId: 'bob', row }),
+    ).characters;
+
+  it('copies the voice keys from the row and keeps everything else', () => {
+    const row = makeChar('bob', {
+      name: 'Server name',
+      attributes: ['Female'],
+      voiceUuid: 'new-uuid',
+      voiceState: 'tuned',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-new-uuid' } },
+      voiceStyle: 'new style',
+      voiceId: 'v_new',
+      matchedFrom: { bookId: 'b1', characterId: 'm', bookTitle: 'One', confidence: 1 },
+      matchFactors: [],
+      declinedVoiceFrom: ['b2'],
+      declinedVoiceUuids: ['u2'],
+    });
+    const [bob, other] = run(row);
+    expect(bob).toEqual({ ...row, name: 'bob', attributes: ['Male'] });
+    expect(other).toEqual(makeChar('other'));
+  });
+
+  it('deletes a voice key the row lacks', () => {
+    const [bob] = run(makeChar('bob', { voiceUuid: 'new-uuid' }));
+    expect(Object.keys(bob).sort()).toEqual(
+      ['attributes', 'color', 'id', 'name', 'role', 'voiceState', 'voiceUuid'].sort(),
+    );
+  });
+});
