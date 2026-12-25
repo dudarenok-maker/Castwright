@@ -421,6 +421,8 @@ Then run `copyVoiceFlow` with `engine: ttsEngine`. If one is already running (a 
 
 Rows with a full link, and rows with their own voice, behave as before.
 
+One exception to the borrowing rule: a row that opened with its own slot and has no `voiceUuid` at Save renders from the file under `voiceId`, so Save keeps its link and addresses the override as for a row that does not borrow.
+
 **Goes red:** nothing expected; run `src/modals/profile-drawer*.test.tsx`. If a test of a reused voice goes red because its fixture has only a title or a bare `voiceId`, give the fixture a `matchedFrom` with `bookId` and `characterId`, as in Task 3.
 
 **New tests**, `profile-drawer.test.tsx`, a row on Qwen: an old Assign row with a title-only `matchedFrom`, and one with only a borrowed `voiceId`, saved without a design: no Qwen slot, no `voiceUuid`, no override call, and the drawer reads "No voice designed yet". Each of them designed, then saved: the override call has the row's own id, and the saved row has no `voiceId`. A row with a full link: slot, uuid and override call as before. **Mutations:** remove the `hasDesignedVoice` condition from a seed: a "without a design" test fails. Put back `voice?.id` in `voiceIdForApi`: the "designed" tests fail.

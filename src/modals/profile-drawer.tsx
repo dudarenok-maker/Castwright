@@ -27,7 +27,7 @@ import {
   CarriedBadge,
   VariantsBadge,
 } from '../components/primitives';
-import { hasDesignedVoice, resolveVoiceStatus } from '../lib/voice-status';
+import { hasDesignedVoice, hasOwnDesign, resolveVoiceStatus } from '../lib/voice-status';
 import { CHAR_COLORS } from '../lib/colors';
 import { sampleScopeFor } from '../lib/sample-scope';
 import type { Character, Voice, CharColor } from '../lib/types';
@@ -406,6 +406,10 @@ export function ProfileDrawer({
           !!character.voiceId &&
           character.voiceId !== character.id)),
   );
+  /* A row with its own slot and no `voiceUuid` renders from the file under `voiceId`, so
+     until it has a uuid its link holds its voice (as the server's `readRowForDesign`).
+     Read on open: a design mirrors a slot into a row that had none. */
+  const [openedWithSlot] = useState(() => hasOwnDesign(character));
   /* The matched card, only when its voice really is this row's: what the Qwen
      voice and `voiceUuid` below may fall back to. */
   const ownCardVoice = !borrowsLink && hasDesignedVoice(character, voice) ? voice : undefined;
@@ -2323,7 +2327,8 @@ export function ProfileDrawer({
                  an age-bucket mismatch.
                  #6243 — a borrowed link goes the same way once the row has a
                  voice to save under its own id. */
-              const dropsBorrowedLink = borrowsLink && !!qwenVoiceId;
+              const dropsBorrowedLink =
+                borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
               if (hasConflict || dropsBorrowedLink) {
                 next.voiceId = undefined;
                 next.matchedFrom = undefined;
@@ -2334,7 +2339,7 @@ export function ProfileDrawer({
                  if the disk write is slow. Only when we actually designed a
                  Qwen voice and have a book to anchor the series. */
               if (engineChoice === 'qwen' && qwenVoiceId && bookId) {
-                const voiceIdForApi = borrowsLink
+                const voiceIdForApi = dropsBorrowedLink
                   ? character.id
                   : (voice?.id ?? character.voiceId ?? character.id);
                 void api

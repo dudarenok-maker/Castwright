@@ -3913,6 +3913,61 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     },
   );
 
+  /* A title-only row with its own slot and no uuid renders from the file under `voiceId`. */
+  const ownSlotRow: Character = {
+    ...row,
+    matchedFrom: { bookTitle: 'Book' } as never,
+    overrideTtsVoices: { qwen: { name: 'qwen-v_src' } },
+  };
+
+  it('saved without a design, a row with its own slot and no uuid keeps its link', () => {
+    const { save } = open(ownSlotRow);
+
+    const next = save();
+    expect(next.voiceId).toBe('v_src');
+    expect(next.matchedFrom).toEqual({ bookTitle: 'Book' });
+    expect(next.overrideTtsVoices?.qwen?.name).toBe('qwen-v_src');
+    expect(next.voiceUuid).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'v_src',
+      { engine: 'qwen', name: 'qwen-v_src' },
+      { scope: 'series', bookId: 'book-1' },
+    );
+  });
+
+  it('designed with a uuid of its own, that row drops the link', async () => {
+    const { store, save } = open(ownSlotRow);
+    await design(store);
+    act(() => {
+      store.dispatch(
+        castActions.setCharacterVoiceUuid({ characterId: 'halloran', voiceUuid: 'uuid-halloran' }),
+      );
+    });
+
+    const next = save();
+    expect(next.voiceUuid).toBe('uuid-halloran');
+    expect(next.voiceId).toBeUndefined();
+    expect(next.matchedFrom).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'halloran',
+      { engine: 'qwen', name: 'qwen-halloran' },
+      { scope: 'series', bookId: 'book-1' },
+    );
+  });
+
+  it('designed but with no uuid known, that row keeps its link', async () => {
+    const { store, save } = open(ownSlotRow);
+    await design(store);
+
+    const next = save();
+    expect(next.voiceId).toBe('v_src');
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'v_src',
+      { engine: 'qwen', name: 'qwen-halloran' },
+      { scope: 'series', bookId: 'book-1' },
+    );
+  });
+
   it('a row with a full link keeps the card voice, uuid and override write', () => {
     const { save } = open({
       ...row,
