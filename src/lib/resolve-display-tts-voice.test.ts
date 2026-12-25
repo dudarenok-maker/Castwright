@@ -25,8 +25,14 @@ describe('resolveDisplayTtsVoice', () => {
        library Voice (override empty). The row must show that voice, not the
        "No voice designed yet" stub. */
     const r = resolveDisplayTtsVoice(
-      ch({ ttsEngine: 'qwen' }),
-      vx({ ttsVoice: { provider: 'qwen', name: 'qwen-lord-vane', description: 'Designed voice' } }),
+      ch({
+        ttsEngine: 'qwen',
+        matchedFrom: { bookId: 'b0', characterId: 'c0', bookTitle: 'Prior Book' },
+      }),
+      vx({
+        ttsVoice: { provider: 'qwen', name: 'qwen-lord-vane', description: 'Designed voice' },
+        overrideTtsVoices: { qwen: { name: 'qwen-lord-vane' } },
+      }),
       'kokoro',
     );
     expect(r).toEqual({ provider: 'qwen', name: 'qwen-lord-vane', description: 'Designed voice' });
@@ -122,5 +128,19 @@ describe('resolveDisplayTtsVoice — coqui clone resolution (fs-38 Wave 3c Task 
       'coqui',
     );
     expect(COQUI_CATALOG_NAMES.has(r.name)).toBe(true);
+  });
+});
+
+describe('resolveDisplayTtsVoice — an old Assign row (#6243)', () => {
+  it('reads "No voice designed yet" when matchedFrom carries only the title', () => {
+    const r = resolveDisplayTtsVoice(
+      ch({ voiceId: 'v1', matchedFrom: { bookTitle: 'Prior Book' } }),
+      vx({
+        ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed voice' },
+        overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+      }),
+      'qwen',
+    );
+    expect(r).toEqual({ provider: 'qwen', name: '', description: 'No voice designed yet' });
   });
 });

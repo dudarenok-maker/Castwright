@@ -188,7 +188,7 @@ describe('resolveVoiceStatus — Qwen lifecycle', () => {
        read "Needs voice", matching the row's "No voice designed yet" sub-line. */
     const c = char({ voiceState: 'reused', matchedFrom });
     const v = voice({ ttsVoice: { provider: 'qwen', name: '', description: '' } });
-    expect(resolveVoiceStatus(c, v, KOKORO).lifecycle).toEqual({
+    expect(resolveVoiceStatus(c, v, QWEN).lifecycle).toEqual({
       label: 'Needs voice',
       color: 'warning',
     });
@@ -202,6 +202,7 @@ describe('resolveVoiceStatus — Qwen lifecycle', () => {
     const v = voice({
       generated: true,
       ttsVoice: { provider: 'qwen', name: 'qwen-narrator', description: 'Designed voice' },
+      overrideTtsVoices: { qwen: { name: 'qwen-narrator' } },
     });
     expect(resolveVoiceStatus(c, v, KOKORO).lifecycle).toEqual({
       label: 'Generated',
@@ -235,6 +236,7 @@ describe('resolveVoiceStatus — Reused badge (provenance)', () => {
     const v = voice({
       generated: true,
       ttsVoice: { provider: 'qwen', name: 'qwen-narrator', description: 'Designed voice' },
+      overrideTtsVoices: { qwen: { name: 'qwen-narrator' } },
     });
     const status = resolveVoiceStatus(c, v, QWEN);
     expect(status.lifecycle).toEqual({ label: 'Generated', color: 'success' });
@@ -391,5 +393,49 @@ describe('fs-34 — usedEmotionsByCharacter + countMissingVariants', () => {
       overrideTtsVoices: { qwen: { name: 'q', variants: { angry: { name: 'a' } } } },
     });
     expect(countMissingVariants(allDesigned, new Set(['angry']))).toBe(0);
+  });
+});
+
+describe('resolveVoiceStatus — a linked voice needs the link the render follows (#6243)', () => {
+  const designedCard = voice({
+    ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed voice' },
+    overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+  });
+  const linked = char({ voiceState: 'reused', voiceId: 'v1', matchedFrom });
+
+  it('reads "Needs voice" for an old Assign row whose matchedFrom carries only the title', () => {
+    const c = char({ voiceId: 'v1', matchedFrom: { bookTitle: 'Prior Book' } });
+    expect(resolveVoiceStatus(c, designedCard, QWEN).lifecycle?.label).toBe('Needs voice');
+  });
+
+  it('reads "Needs voice" for a row that carries only the voiceId', () => {
+    const c = char({ voiceId: 'v1' });
+    expect(resolveVoiceStatus(c, designedCard, QWEN).lifecycle?.label).toBe('Needs voice');
+  });
+
+  it('reads "Designed" for a full link to a designed voice, also on a preset project', () => {
+    expect(resolveVoiceStatus(linked, designedCard, QWEN).lifecycle?.label).toBe('Designed');
+    expect(resolveVoiceStatus(linked, designedCard, KOKORO).lifecycle?.label).toBe('Designed');
+  });
+
+  it('reads "Designed" for a full link to a card with an empty name and a voiceOwner', () => {
+    const owned = voice({
+      ttsVoice: { provider: 'qwen', name: '', description: '' },
+      voiceOwner: { bookId: 'b0', characterId: 'c0', character: 'Source' },
+    });
+    expect(resolveVoiceStatus(linked, owned, QWEN).lifecycle?.label).toBe('Designed');
+  });
+
+  it('keeps the preset label for a linked row pinned to Kokoro', () => {
+    const pinned = { ...linked, ttsEngine: 'kokoro' as const };
+    expect(resolveVoiceStatus(pinned, designedCard, KOKORO).lifecycle?.label).toBe('Matched');
+  });
+
+  it('reads "Needs voice" for a full link to a card with a cloned slot', () => {
+    const cloned = voice({
+      ttsVoice: { provider: 'qwen', name: 'qwen-clone', description: '' },
+      overrideTtsVoices: { qwen: { name: 'qwen-clone', provenance: 'cloned' } },
+    });
+    expect(resolveVoiceStatus(linked, cloned, QWEN).lifecycle?.label).toBe('Needs voice');
   });
 });

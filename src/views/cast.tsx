@@ -23,6 +23,7 @@ import { VariantGlyphStrip } from '../components/variant-glyph-strip';
 import {
   resolveVoiceStatus,
   statusFilterKeys,
+  rendersInQwen,
   usedEmotionsByCharacter,
   countMissingVariants,
   type StatusPillColor,
@@ -939,9 +940,8 @@ export function CastView({
   const effectiveEngineFor = (c: Character): TtsEngine => c.ttsEngine ?? ttsEngine;
 
   /* fe-32 — demand-driven variant work-list for the scope picker, scoped the
-     SAME way the cast rows' "Needs variants" chip is (effective project engine
-     OR a matched Qwen library voice) so the picker count can't disagree with
-     the rows. Counts every emotion character's missing variants; `hasBase`
+     SAME way the cast rows' "Needs variants" chip is (`rendersInQwen`) so the
+     picker count can't disagree with the rows. Counts every emotion character's missing variants; `hasBase`
      splits the actionable-now total (`readyTasks`) from the work blocked behind
      a missing base voice (`blockedTasks`/`blockedChars`). */
   /* Every findVoiceForCharacter call in this view passes preferCurrentBook:
@@ -949,7 +949,7 @@ export function CastView({
      roster, so preferring a same-id `source: 'current'` match is safe (see
      the function's doc comment for why that's NOT true everywhere). */
   const isQwenForVariants = (c: Character): boolean =>
-    effectiveEngineFor(c) === 'qwen' || findVoiceForCharacter(c, library, true)?.ttsVoice?.provider === 'qwen';
+    rendersInQwen(c, findVoiceForCharacter(c, library, true), effectiveEngineFor(c));
   const variantTasks = useMemo(
     () => buildVariantTasks(characters, usedEmotions, isQwenForVariants),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -984,9 +984,8 @@ export function CastView({
   const designRunningHere = designActive?.state === 'running' && designActive.bookId === bookId;
   const designRunningElsewhere =
     designActive?.state === 'running' && designActive.bookId !== bookId;
-  /* A "Qwen book" = any character that resolves to Qwen — a per-character engine
-     override OR a matched Qwen library voice — independent of the global
-     `ttsModelKey`. Design full cast designs Qwen voices, so its visibility tracks
+  /* A "Qwen book" = any character that renders in Qwen (`rendersInQwen`) —
+     independent of the global `ttsModelKey`. Design full cast designs Qwen voices, so its visibility tracks
      the CAST, not the global playback engine: a book with a Qwen cast (Kokoro as
      per-character backup) still surfaces the control even when the user's global
      model is Kokoro. This is why a fully-Qwen-designed sample shows it in the tour. */
@@ -1106,7 +1105,7 @@ export function CastView({
       if (hasEmotionVariants) {
         tally.set('Variants', { color: 'library', count: (tally.get('Variants')?.count ?? 0) + 1 });
       }
-      const isQwen = effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen';
+      const isQwen = rendersInQwen(c, voice, effectiveEngine);
       if (isQwen && countMissingVariants(c, usedEmotions.get(c.id)) > 0) {
         tally.set('Needs variants', {
           color: 'warning',
@@ -2559,7 +2558,7 @@ function StatusPill({
     effectiveEngine,
     renderedFallbackEngine,
   );
-  const isQwen = effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen';
+  const isQwen = rendersInQwen(c, voice, effectiveEngine);
   const usedEmotions = usedEmotionsForChar ?? new Set<string>();
   const designed = new Set(Object.keys(c.overrideTtsVoices?.qwen?.variants ?? {}));
   const hasVariants = designed.size > 0;

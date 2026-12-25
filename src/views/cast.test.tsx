@@ -2540,6 +2540,7 @@ describe('CastView Qwen status pill (plan 117)', () => {
         source: 'library',
         generated: true,
         ttsVoice: { provider: 'qwen', name: 'qwen-narrator-abc', description: 'Designed voice' },
+        overrideTtsVoices: { qwen: { name: 'qwen-narrator-abc' } },
       },
     ];
     renderWithLibrary([reusedQwen], qwenLib);
@@ -3975,6 +3976,49 @@ describe('CastView — variant glyph strip in the Status column', () => {
     );
     expect(within(row).queryByTestId('variants-badge')).not.toBeInTheDocument();
     expect(within(row).queryByTestId('missing-variants-hint')).not.toBeInTheDocument();
+  });
+});
+
+describe('CastView — a linked row pinned to a preset on a Qwen project (#6243)', () => {
+  it('is not in the "Needs variants" count and shows no variant strip', () => {
+    const pinned: Character = {
+      ...marrow,
+      ttsEngine: 'kokoro',
+      matchedFrom: { bookId: 'b_prev', characterId: 'marrow_prev', bookTitle: 'Prior Book' },
+    };
+    const linkedLib: Voice[] = library.map((v) =>
+      v.id === 'v_marrow'
+        ? {
+            ...v,
+            ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed voice' },
+            overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+          }
+        : v,
+    );
+    const store = configureStore({
+      reducer: { ui: uiSlice.reducer, cast: castSlice.reducer, castDesign: castDesignSlice.reducer },
+    });
+    store.dispatch(uiSlice.actions.setTtsModelKey('qwen3-tts-0.6b'));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[pinned]}
+          setCharacters={() => {}}
+          library={linkedLib}
+          sentences={[
+            { id: 1, chapterId: 1, text: 'No!', characterId: 'marrow', emotion: 'angry' },
+          ]}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    expect(screen.queryByRole('button', { name: /^Needs variants/ })).toBeNull();
+    expect(within(rowFor('Mr. Marrow')).queryByTestId('variant-glyph-angry')).toBeNull();
   });
 });
 

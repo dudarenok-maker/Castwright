@@ -19,9 +19,10 @@
    bespoke design → sample → generate lifecycle (Needs voice → Designed →
    Sampled → Generated), not the preset `voiceState` pill — without the effective engine the resolver
    can't tell a Qwen project's undesigned character ("Needs voice") from an
-   auto-assigned preset one ("Matched"). The Qwen branch also fires when the
-   matched library `voice` itself resolves to Qwen (a reused character carries
-   its bespoke voice on the matched `Voice`, not its own fields). */
+   auto-assigned preset one ("Matched"). The Qwen branch also fires for a row
+   with no engine of its own that has a full link to a designed voice (a reused
+   character carries its bespoke voice on the matched `Voice`, not its own
+   fields) — see `rendersInQwen`. */
 
 import type { Character, Voice, TtsEngine, Sentence } from './types';
 
@@ -82,16 +83,42 @@ export function countMissingVariants(
   return n;
 }
 
+const hasOwnDesign = (c: Character): boolean =>
+  !!(c.overrideTtsVoices?.qwen?.name || c.overrideTtsVoices?.qwen?.libraryUuid);
+
+/** A full link to a designed voice. A bare voiceId is not one, and the card's ttsVoice comes from the first row scanned. */
+function followsDesignedVoice(c: Character, voice: Voice | undefined): boolean {
+  const card = voice?.overrideTtsVoices?.qwen;
+  return (
+    !!c.matchedFrom?.bookId &&
+    !!c.matchedFrom.characterId &&
+    !!(voice?.voiceOwner || card?.name || card?.libraryUuid) &&
+    card?.provenance !== 'cloned' // the render follows no link to a clone
+  );
+}
+
+/** True when the render would find a Qwen voice for this row: its own design or a followed link. */
+export const hasDesignedVoice = (c: Character, voice: Voice | undefined): boolean =>
+  hasOwnDesign(c) || followsDesignedVoice(c, voice);
+
+/** The render gives a linked row with no engine of its own the engine of its source, on a preset project too. */
+export const rendersInQwen = (
+  c: Character,
+  voice: Voice | undefined,
+  effectiveEngine: TtsEngine,
+): boolean =>
+  effectiveEngine === 'qwen' ||
+  (!c.ttsEngine && !hasOwnDesign(c) && followsDesignedVoice(c, voice));
+
 function resolveLifecyclePill(
   c: Character,
   voice: Voice | undefined,
   effectiveEngine: TtsEngine,
   renderedFallbackEngine?: string | null,
 ): { label: string; color: StatusPillColor } | null {
-  /* Qwen lifecycle when the character synthesises via Qwen (its own override
-     OR the project default — both folded into `effectiveEngine`), OR when the
-     matched library voice itself resolves to Qwen. */
-  if (effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen') {
+  /* Qwen lifecycle when the render uses Qwen for this row: its effective engine
+     (own override OR project default), or a followed link to a designed voice. */
+  if (rendersInQwen(c, voice, effectiveEngine)) {
     /* Render-time fact wins: if this character's last render actually fell back
        to Kokoro or Coqui (no designed voice, or Qwen was unavailable), say so —
        it outranks the design-lifecycle labels because it's what the listener
@@ -102,30 +129,11 @@ function resolveLifecyclePill(
     if (renderedFallbackEngine === 'coqui') {
       return { label: 'Fallback (Coqui)', color: 'warning' };
     }
-    /* "Has a voice" means a real designed voiceId resolves — the character's own
-       qwen override OR a matched library Voice that actually carries a name. A
-       reused voice whose matched Voice resolves to the qwen provider but has an
-       EMPTY name (the designed voiceId was never linked or was lost to a
-       persistence bug) is NOT designed → "Needs voice", matching the row's
-       "No voice designed yet" sub-line. Checking only the provider let that
-       broken-link state mislabel itself "Designed".
-
-       fe-48 (#1359): the matched-Voice-derived signal is only trustworthy when
-       the match is corroborated by the character's OWN link to it — an explicit
-       `voiceId` that the matched Voice's `id` actually satisfies, or reuse
-       provenance (`matchedFrom`). Without either, `findVoiceForCharacter`'s
-       id-fallback (Voice.id === Character.id, used for a character with no
-       explicit voiceId) can only have found this Voice by id-coincidence, which
-       is not necessarily CURRENT — e.g. if this exact character's own design
-       fields were later reset/cleared without the Voice record being retired.
-       In that case the character's own (now-empty) `overrideTtsVoices.qwen.name`
-       must be the only source of truth. */
-    const linkedViaVoiceId = !!c.voiceId && voice?.id === c.voiceId;
-    const hasVoice =
-      !!c.overrideTtsVoices?.qwen?.name ||
-      ((linkedViaVoiceId || !!c.matchedFrom) &&
-        voice?.ttsVoice?.provider === 'qwen' &&
-        !!voice.ttsVoice.name);
+    /* "Has a voice" means the render would find one: the row's own design, or a
+       full link (`matchedFrom` book + character) to a designed voice that is not
+       a clone. A bare `voiceId` match is not a link (fe-48 #1359, #6243), so it
+       reads "Needs voice", matching the row's "No voice designed yet" sub-line. */
+    const hasVoice = hasDesignedVoice(c, voice);
     if (!hasVoice) return { label: 'Needs voice', color: 'warning' };
     if (voice?.generated) return { label: 'Generated', color: 'success' };
     /* A synthesised 12s audition sits between bare design and rendered
@@ -189,7 +197,7 @@ export function statusFilterKeys(
   const keys = [lifecycle?.label ?? 'Unset'];
   if (reused) keys.push('Reused');
   if (hasEmotionVariants) keys.push('Variants');
-  const isQwen = effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen';
+  const isQwen = rendersInQwen(c, voice, effectiveEngine);
   if (isQwen && countMissingVariants(c, usedEmotions) > 0) keys.push('Needs variants');
   return keys;
 }

@@ -3086,6 +3086,7 @@ describe('ProfileDrawer reused Qwen voice (drawer/table parity)', () => {
     source: 'library',
     generated: true,
     ttsVoice: { provider: 'qwen', name: 'qwen-narrator-abc', description: 'Designed voice' },
+    overrideTtsVoices: { qwen: { name: 'qwen-narrator-abc' } },
   };
 
   function renderReused() {

@@ -2780,6 +2780,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       lines: 8,
       ttsEngine: 'qwen',
       voiceId: 'vid-linh',
+      matchedFrom: { bookId: 'b0', characterId: 'linh-prior' },
     } as Character,
     {
       id: 'undesigned',
@@ -2797,6 +2798,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       name: 'Linh',
       gradient: ['#111111', '#222222'],
       ttsVoice: { provider: 'qwen', name: 'linh-v1' },
+      overrideTtsVoices: { qwen: { name: 'linh-v1' } },
     } as unknown as Voice,
   ];
 

@@ -11,6 +11,7 @@
 
 import type { Character, Voice, TtsEngine } from './types';
 import { NARRATOR_CHARACTER_IDS } from './narrator-ids';
+import { hasDesignedVoice } from './voice-status';
 
 /* Single source of truth for the engine union: the OpenAPI-derived type in
    ./types (BaseVoice.engine). Re-exported here so the many
@@ -380,6 +381,8 @@ export function resolveDisplayTtsVoice(
   voice: Voice | undefined,
   projectEngine: TtsEngine,
 ): TtsVoiceAssignment {
+  if (voice?.ttsVoice?.provider === 'qwen' && !hasDesignedVoice(c, voice))
+    return resolveTtsVoiceForCharacter(c, c.ttsEngine ?? projectEngine);
   if (c.ttsEngine === 'qwen') {
     const own = resolveTtsVoiceForCharacter(c, 'qwen');
     if (own.name) return own;
