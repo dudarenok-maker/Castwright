@@ -68,7 +68,7 @@ Problem texts, verbatim. The first three are exported once from `voice-style.ts`
 - `NO_PERSONA_WRITER`: "No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager."
 - `PERSONA_GEMINI_NEEDS_KEY`: "Voice descriptions are set to Gemini, but there is no Gemini key. Add one in Model Manager, or change Persona generation engine in Advanced settings."
 - `PERSONA_ENDPOINT_UNREADABLE`: "Persona generation engine is set to an endpoint model that cannot be read. Pick the model again in Advanced settings."
-- A chosen endpoint that is not saved any more: "Voice descriptions are set to the endpoint "<id>", which no longer exists. Pick a model again in Advanced settings."
+- A chosen endpoint that is not saved any more: "Voice descriptions are set to the endpoint "<id>", which no longer exists. Pick a model again in Advanced settings." Locked by the environment: the second sentence is "Change or remove the PERSONA_GEN_ENGINE line in server/.env, then restart Castwright."
 
 ## Tasks
 
@@ -172,7 +172,7 @@ New `src/components/persona-writer-note.tsx`. Props: `writer` (the reported fiel
 
 1. `writer.engine === null && writer.choice === 'chosen'`: `writer.problem`.
 2. key saved and `writer.engine === 'gemini'`: the "Key saved" text. Its Clean up sentence shows only when `lockedByEnv`, and ends "with Clean up, then restart Castwright".
-3. key saved: "Voice descriptions are written by <label>, not Gemini." With no writer at all, `writer.problem`.
+3. key saved: "Voice descriptions are written by <label>, not Gemini." With no writer at all, `writer.problem`. A chosen Ollama writer with no installed model (reachable and empty) shows the design's "has no model installed" text instead, with or without a key.
 4. no key, and `writer.engine === null` or `analysisNotReady`: the "not set up yet" text.
 5. no key: the "also writes" text with the label.
 

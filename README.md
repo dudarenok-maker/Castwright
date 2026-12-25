@@ -10,8 +10,8 @@ Turn a manuscript into a finished, **full-cast** audiobook on your own machine �
 every character in their own voice, consistent across a whole series. Castwright
 runs locally end-to-end: by default your books, audio and voices stay on your
 computer. Importing a book with no cover of its own looks up its title and author
-at public book catalogues, and a remote endpoint or a saved Gemini key sends text
-there.
+at public book catalogues. Separately, if you set up a remote endpoint or save a
+Gemini key, text from your books is sent to that endpoint or to Google.
 
 Upload `.md` / `.txt` / `.epub` / `.pdf` / `.mobi` / `.azw3` → an analyzer
 extracts characters, chapters, and per-sentence speaker tags → assign a voice to
