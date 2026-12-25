@@ -56,6 +56,7 @@ A row with a full link never borrows, and neither does the character the id belo
 Nothing done to one character reaches another through a borrowed link:
 
 - A write by voice id (a designed voice, a preset pick, Auto, an emotion variant, a new `voiceUuid`) passes over a borrowing row, unless it names that row's own id. A designed voice then lands only under a name the row renders from or already has.
+- The series rebaseline groups a borrowing row under its own id, not the borrowed one, so it is not written with its source, nor its source with it. A name or alias match still groups it. A borrowing row the rebaseline writes loses the link, and its `voiceUuid` when it has no slot of its own. The Rebaseline window groups rows the same way.
 - The profile's Save and preset picker address a borrowing row by its own id. In a standalone book that write goes to that book.
 - A design of the source used to write its slot onto a borrowing row, without the uuid. If that row still has a file under `voiceId`, it renders from it and keeps the slot. If not, opening the book leaves the slot out, so the row reads "Needs voice" and "Design full cast" takes it. `cast.json` is not changed by that.
 

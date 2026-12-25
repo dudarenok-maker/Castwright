@@ -23,6 +23,17 @@ const BOOK_C = 'The Tidewatcher’s Oath';
 const OTHER_BOOK = 'A Different Saga';
 const STANDALONE = 'A Standalone';
 
+/* Runs between the route's series scan and its first write (the repaired-book gate sits there). */
+const gate = vi.hoisted(() => ({ betweenScanAndWrite: undefined as (() => void) | undefined }));
+vi.mock('../workspace/repaired-book-gate.js', async (importActual) => ({
+  ...(await importActual<typeof import('../workspace/repaired-book-gate.js')>()),
+  refuseUnreadRepairedBooks: async () => {
+    gate.betweenScanAndWrite?.();
+    gate.betweenScanAndWrite = undefined;
+    return false;
+  },
+}));
+
 let workspaceRoot: string;
 let app: Express;
 let bookA: string;
@@ -649,6 +660,138 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
         'Damien Black',
       );
     });
+  });
+});
+
+/* #6243 — an old Assign put another character's voiceId on a row. A rebaseline of one must not
+   write the other, in either direction. */
+describe('voice-override-linked — borrowed voice links (#6243)', () => {
+  const assigned = { voiceId: 'wren', matchedFrom: { bookTitle: 'The Hollow Tide' } };
+  const row = (id: string, name: string, extra: object = {}) => ({
+    id,
+    name,
+    role: 'character',
+    color: 'unset',
+    ...extra,
+  });
+  const qwen = (title: string, id: string) =>
+    (findChar(title, id)?.overrideTtsVoices as Record<string, { name: string }> | undefined)?.qwen
+      ?.name;
+  const written = (body: { updated: Array<{ bookId: string; characterId: string }> }) =>
+    body.updated.map((u) => `${u.bookId === bookA ? 'A' : u.bookId === bookB ? 'B' : 'C'}/${u.characterId}`).sort();
+
+  function seed() {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [
+      row('wren', 'Wren', { voiceUuid: 'U-WREN' }),
+      row('bob', 'Bob', { ...assigned, voiceUuid: 'U-WREN' }),
+      row('cal', 'Cal', { voiceId: 'wren' }),
+    ]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [row('dee', 'Dee', assigned)]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_C, bookC, [row('bob', 'Bob')]);
+  }
+
+  it('rebaselining the source writes no row that only borrowed its link', async () => {
+    seed();
+    const before = [BOOK_A, BOOK_B, BOOK_C].map(readCharacters);
+    const res = await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-new' } });
+    expect(res.status).toBe(200);
+    expect(written(res.body)).toEqual(['A/wren']);
+    expect(readCharacters(BOOK_A).slice(1)).toEqual(before[0].slice(1));
+    expect(readCharacters(BOOK_B)).toEqual(before[1]);
+    expect(readCharacters(BOOK_C)).toEqual(before[2]);
+  });
+
+  it('rebaselining a borrowing row writes it under its own id, not the source', async () => {
+    seed();
+    const wren = findChar(BOOK_A, 'wren');
+    const res = await callLinked(bookA, 'bob', { override: { engine: 'qwen', name: 'bob-new' } });
+    expect(res.status).toBe(200);
+    expect(res.body.canonicalVoiceId).toBe('bob');
+    /* Its namesake in another book is the same character and comes along. */
+    expect(written(res.body)).toEqual(['A/bob', 'C/bob']);
+    expect(findChar(BOOK_A, 'wren')).toEqual(wren);
+    expect(findChar(BOOK_A, 'cal')?.overrideTtsVoices).toBeUndefined();
+    expect(findChar(BOOK_B, 'dee')?.overrideTtsVoices).toBeUndefined();
+    /* The borrowed link is gone, and so is the source's uuid an older design stamped. */
+    for (const title of [BOOK_A, BOOK_C]) {
+      expect(findChar(title, 'bob')?.voiceId).toBe('bob');
+      expect(findChar(title, 'bob')?.matchedFrom).toBeUndefined();
+      expect(findChar(title, 'bob')?.voiceUuid).toBeUndefined();
+      expect(qwen(title, 'bob')).toBe('bob-new');
+    }
+  });
+
+  it('a borrowing namesake in a series-mate is written and loses the link, its lender is not', async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [row('bob', 'Bob', { voiceUuid: 'U-BOB' })]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [
+      row('wren', 'Wren'),
+      row('bob', 'Bob', assigned),
+    ]);
+    const res = await callLinked(bookA, 'bob', { override: { engine: 'qwen', name: 'bob-new' } });
+    expect(written(res.body)).toEqual(['A/bob', 'B/bob']);
+    expect(findChar(BOOK_B, 'bob')).toMatchObject({ voiceId: 'bob', voiceUuid: 'U-BOB' });
+    expect(findChar(BOOK_B, 'bob')?.matchedFrom).toBeUndefined();
+    expect(findChar(BOOK_B, 'wren')?.overrideTtsVoices).toBeUndefined();
+  });
+
+  it('a borrowing row with its own slot and uuid keeps them as its identity', async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [
+      row('wren', 'Wren'),
+      row('bob', 'Bob', {
+        ...assigned,
+        voiceUuid: 'U-BOB',
+        overrideTtsVoices: { qwen: { name: 'qwen-U-BOB' } },
+      }),
+    ]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_C, bookC, [row('bob', 'Bob'), row('wren', 'Wren')]);
+    await callLinked(bookA, 'bob', { override: { engine: 'qwen', name: 'bob-new' } });
+    expect(findChar(BOOK_A, 'bob')?.voiceUuid).toBe('U-BOB');
+    expect(findChar(BOOK_C, 'bob')?.voiceUuid).toBe('U-BOB');
+    expect(findChar(BOOK_C, 'wren')?.voiceUuid).toBeUndefined();
+  });
+
+  it('a borrowing row with its own slot keeps its uuid when the source has none to give', async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [row('bob', 'Bob')]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [
+      row('wren', 'Wren'),
+      row('bob', 'Bob', {
+        ...assigned,
+        voiceUuid: 'U-BOB',
+        overrideTtsVoices: { qwen: { name: 'qwen-U-BOB' } },
+      }),
+    ]);
+    await callLinked(bookA, 'bob', { override: { engine: 'qwen', name: 'bob-new' } });
+    expect(findChar(BOOK_B, 'bob')?.voiceUuid).toBe('U-BOB');
+    expect(qwen(BOOK_B, 'bob')).toBe('bob-new');
+  });
+
+  it('rows of different books with a full link to the source are still rebaselined together', async () => {
+    const linked = { voiceId: 'wren', matchedFrom: { bookId: bookA, characterId: 'wren' } };
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [row('wren', 'Wren')]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [row('the-bird', 'The Bird', linked)]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_C, bookC, [row('lady-w', 'Lady W', linked)]);
+    const res = await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-new' } });
+    expect(written(res.body)).toEqual(['A/wren', 'B/the-bird', 'C/lady-w']);
+    expect(findChar(BOOK_B, 'the-bird')?.matchedFrom).toEqual(linked.matchedFrom);
+
+    /* And from the linked end: its link names a book, so it is not borrowed. */
+    const back = await callLinked(bookB, 'the-bird', { override: { engine: 'qwen', name: 'wren-2' } });
+    expect(written(back.body)).toEqual(['A/wren', 'B/the-bird', 'C/lady-w']);
+  });
+
+  it('decides inside the lock: a row whose link became borrowed after the scan is skipped', async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [row('wren', 'Wren')]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [row('dee', 'Dee', { voiceId: 'wren' })]);
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_C, bookC, [row('wren', 'Wren')]);
+    /* The book gains the id's owner: Dee's link now reads as borrowed. */
+    gate.betweenScanAndWrite = () =>
+      writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [
+        row('dee', 'Dee', { voiceId: 'wren' }),
+        row('wren', 'Someone Else', { notLinkedTo: [{ bookId: bookA, characterId: 'wren' }] }),
+      ]);
+    const res = await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-new' } });
+    expect(written(res.body)).toEqual(['A/wren', 'C/wren']);
+    expect(findChar(BOOK_B, 'dee')?.overrideTtsVoices).toBeUndefined();
   });
 });
 

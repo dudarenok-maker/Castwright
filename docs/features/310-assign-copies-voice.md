@@ -28,7 +28,7 @@ Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243). Behavi
 
 ## Invariants to preserve
 
-1. No action on one character changes, clears or moves another character's voice through a borrowed link: not a design, a Save, a preset pick, a variant or a uuid.
+1. No action on one character changes, clears or moves another character's voice through a borrowed link: not a design, a Save, a preset pick, a variant, a uuid or a series rebaseline.
 2. A cloned voice, or a row linked to one, is never copied. A check that cannot finish refuses.
 3. The source's files and row never change. A refused request leaves no new file, no `voices/separated` record and no changed row.
 4. The browser never saves the copied fields. `mirrorCopiedVoice` has no persist rule.
@@ -452,6 +452,7 @@ Where this differs from the task text above, this holds.
 - `forEachMatchingCastCharacter` tells its callback that a row borrows its link, and also matches such a row by its own id. The override, the variant write and the uuid mints pass over a borrowing row they do not name.
 - `withoutDeadSlots` hides a borrowed slot with no file from the book-state answer, the copy route's question and the persona step of "Design full cast".
 - `borrowsVoiceLink` exists in the browser too (`voice-status.ts`). `borrowed-voice-link.test.ts` and `voice-status.test.ts` hold the same table.
+- The series rebaseline (`voice-override-linked.ts`, and `merge-series-cast.ts` in the browser) takes a borrowing row's key as its own id, decided among its own book's rows and again inside the cast lock. A borrowing row it writes loses the link.
 - `PUT /api/voices/:voiceId/override` with `scope: 'series'` writes a confirmed standalone book instead of answering 404.
 
 ## Test plan

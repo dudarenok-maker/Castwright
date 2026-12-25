@@ -52,6 +52,7 @@ import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
+import { borrowsVoiceLink, hasOwnDesign } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -190,7 +191,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   );
 
   /* The cast the modal works from: the anchor merged with every series-mate,
-     deduped by the override write key (voiceId ?? id) with line counts summed
+     deduped by the override write key (see mergeSeriesCast) with line counts summed
      series-wide. Falls back to the anchor alone while siblings load. */
   const characters = useMemo(
     () => mergeSeriesCast(anchorCharacters, siblingCharacters ?? [], bookId),
@@ -482,12 +483,18 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         const mirrorIds = new Set<string>();
         if (homeBookId === loadedBookId) mirrorIds.add(character.id);
         for (const u of linked.updated) if (u.bookId === loadedBookId) mirrorIds.add(u.characterId);
+        /* Read once: mirroring one row changes what another row's link reads as. */
+        const castBefore = store.getState().cast.characters;
         for (const id of mirrorIds) {
           const cur = store.getState().cast.characters.find((c) => c.id === id);
           if (!cur) continue;
+          /* #6243: the server drops a borrowed link from a row it writes. */
+          const borrowed = borrowsVoiceLink(cur, castBefore);
           dispatch(
             castActions.updateCharacter({
               ...cur,
+              ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
+              ...(borrowed && !hasOwnDesign(cur) ? { voiceUuid: undefined } : {}),
               voiceId: linked.canonicalVoiceId ?? cur.voiceId,
               ttsEngine: 'qwen',
               ...(id === character.id && homeBookId === loadedBookId ? { voiceStyle: p.persona } : {}),
