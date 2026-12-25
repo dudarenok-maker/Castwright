@@ -1,6 +1,7 @@
 /* #433 — what the pages say about the voice engine runtime: the card it is built
    for, its size on disk, and what a Rebuild costs. */
 
+import { useEffect } from 'react';
 import type { ModelsStatus } from '../lib/api';
 
 export type RuntimeProfile = ModelsStatus['runtime']['wantedProfile'];
@@ -25,6 +26,20 @@ export const DETECTED_CARD: Record<RuntimeProfile, string> = {
   apple: 'Apple Silicon',
   cpu: 'No supported graphics card (CPU)',
 };
+
+export const CARD_UNKNOWN_TEXT = 'Your graphics card could not be checked yet.';
+
+const CARD_REREAD_MS = 10_000;
+
+/** Reads again while the card could not be checked, for a page that does not
+    poll on its own. The server asks the card again by itself. */
+export function useRereadWhileCardUnknown(unknown: boolean | undefined, reread: () => void) {
+  useEffect(() => {
+    if (!unknown) return;
+    const timer = setInterval(reread, CARD_REREAD_MS);
+    return () => clearInterval(timer);
+  }, [unknown, reread]);
+}
 
 /** Every size when the card is unknown. */
 export function runtimeSizeSentence(profile: RuntimeProfile | undefined): string {

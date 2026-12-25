@@ -43,9 +43,15 @@ function resolveExisting(p: string): string {
   }
 }
 
-const normKey = (p: string) => p.split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
+/* Letter case is folded on win32 only: elsewhere the match is case-sensitive, so a
+   spelling that differs only in case is another spelling to match. */
+const normKey = (p: string, win: boolean) => {
+  const key = p.split(/[\\/]+/).filter(Boolean).join('/');
+  return win ? key.toLowerCase() : key;
+};
 
-/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home, and every
+/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home (on every
+   platform: Node resolves links in its own paths), and every
    hint prefix (`os.tmpdir()`, TEMP, ... which the OS writes in short form) that resolves
    to it, cut at the depth the RESOLVED hint sits below the resolved home. Windows' short-name algorithm is not modelled
    (non-ASCII letters, hash forms and `~N` collisions all break a model); the filesystem
@@ -61,17 +67,18 @@ const spellingCache = new Map<string, string[]>();
 function homeSpellings(
   home: string,
   hints: string[],
+  win: boolean,
   resolve?: (p: string) => string,
 ): string[] {
-  const cacheKey = `${home}|${hints.join('|')}`;
+  const cacheKey = `${win}|${home}|${hints.join('|')}`;
   const cached = resolve ? undefined : spellingCache.get(cacheKey);
   if (cached) return cached;
   const out: string[] = [];
   const res = resolve ?? resolveExisting;
   try {
     const realHome = res(home);
-    const realKey = normKey(realHome);
-    const seen = new Set([normKey(home)]);
+    const realKey = normKey(realHome, win);
+    const seen = new Set([normKey(home, win)]);
     if (!seen.has(realKey)) {
       out.push(realHome);
       seen.add(realKey);
@@ -86,9 +93,9 @@ function homeSpellings(
         const cut = hs.length - (segs(res(hs.join('\\'))) - segs(realHome));
         if (cut < 1 || cut > hs.length) continue;
         const prefix = hs.slice(0, cut).join('\\');
-        const key = normKey(prefix);
+        const key = normKey(prefix, win);
         if (seen.has(key)) continue;
-        if (normKey(res(prefix)) === realKey) {
+        if (normKey(res(prefix), win) === realKey) {
           out.push(prefix);
           seen.add(key);
         }
@@ -110,15 +117,17 @@ function defaultShortPaths(): string[] {
 
 /* Regex source matching the home dir however a path spells it: any run of
    separators between segments (`C:\Users\a`, `C:/Users/a`, the doubled
-   `C:\\Users\\a` of a Python repr), plus, on win32, each verified alternative spelling of
-   the whole path (resolved home, 8.3 hint prefix). Callers append their own boundary
+   `C:\\Users\\a` of a Python repr), plus each verified alternative spelling of
+   the whole path (resolved home; on win32 also an 8.3 hint prefix), longest first. Callers append their own boundary
    lookahead. */
 function homeRegexSource(home: string, win: boolean, shortPaths?: string[], resolve?: (p: string) => string): string {
   const sepRe = win ? '[\\\\/]+' : '/+';
   const split = win ? /[\\/]+/ : /\/+/;
   const spell = (p: string) => p.split(split).map(escRe).join(sepRe);
-  const alts = win ? homeSpellings(home, shortPaths ?? defaultShortPaths(), resolve) : [];
-  return `(?:${[home, ...alts].map(spell).join('|')})`;
+  const hints = win ? (shortPaths ?? defaultShortPaths()) : [];
+  const alts = homeSpellings(home, hints, win, resolve);
+  const longestFirst = [home, ...alts].sort((a, b) => b.length - a.length);
+  return `(?:${longestFirst.map(spell).join('|')})`;
 }
 
 function trimHome(home: string, win: boolean): string {

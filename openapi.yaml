@@ -6481,7 +6481,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VenvBootstrapJob' }
         '409':
-          description: A rebuild or update was refused because a generation, voice-design or analysis job is running.
+          description: |
+            The request was refused. Any request, a plain install included, is
+            refused while the app adds packages to the runtime at start. A
+            rebuild or update is also refused while a generation, voice-design
+            or analysis job is running. `error` says which.
           content:
             application/json:
               schema:
@@ -12100,6 +12104,12 @@ components:
           description: |
             The profile the `tts.accelerator` setting or the detected card asks
             for.
+        cardUnknown:
+          type: boolean
+          description: |
+            True while the graphics card could not be checked and nothing else
+            names one; `wantedProfile` is then only a placeholder. Read again
+            for the answer. Absent otherwise.
         needsRebuild:
           type: string
           nullable: true

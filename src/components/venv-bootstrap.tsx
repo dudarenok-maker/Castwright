@@ -54,7 +54,12 @@ export function VenvBootstrap({
     installedOnDisk: boolean;
     pythonFound: boolean;
     process: RuntimeProcessState;
-  } & Partial<Pick<ModelsStatus['runtime'], 'wantedProfile' | 'needsRebuild' | 'fallback' | 'job'>>;
+  } & Partial<
+    Pick<
+      ModelsStatus['runtime'],
+      'wantedProfile' | 'cardUnknown' | 'needsRebuild' | 'fallback' | 'job'
+    >
+  >;
   /** Install states, so a Rebuild can name what it removes. */
   engines?: ModelsStatus['engines'];
   /** The running job is the automatic update. */
@@ -174,7 +179,7 @@ export function VenvBootstrap({
         </div>
         {job.step && <p className="text-xs text-ink/60">{job.step}</p>}
         <p className="text-xs text-ink/60">
-          {updating ? '' : `${runtimeSizeSentence(status.wantedProfile)} `}
+          {updating || status.cardUnknown ? '' : `${runtimeSizeSentence(status.wantedProfile)} `}
           This can take several minutes.
         </p>
         {missed > 0 && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
@@ -257,7 +262,7 @@ export function VenvBootstrap({
         {(error ?? jobError) && <p className="text-xs text-rose-700">{error ?? jobError}</p>}
         <VenvRebuildDialog
           open={confirming}
-          wantedProfile={status.wantedProfile}
+          wantedProfile={status.cardUnknown ? undefined : status.wantedProfile}
           installed={engines ? installedOptionalEngines(engines) : null}
           onClose={() => setConfirming(false)}
           onConfirm={() => {
@@ -324,7 +329,8 @@ export function VenvBootstrap({
         <p className="text-sm font-semibold text-ink">Voice engine runtime not set up</p>
         <p className="mt-1 text-xs text-ink/60">
           Voice engines need a Python runtime with their dependencies installed.
-          This is a one-time setup. {runtimeSizeSentence(status.wantedProfile)}
+          This is a one-time setup.{' '}
+          {!status.cardUnknown && runtimeSizeSentence(status.wantedProfile)}
         </p>
       </div>
       <PrimaryButton

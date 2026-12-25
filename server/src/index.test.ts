@@ -24,7 +24,11 @@ import {
   createSidecarSupervisor,
   registerActiveSupervisor,
 } from './tts/sidecar-supervisor.js';
-import { VenvBootstrap } from './tts/venv-bootstrap.js';
+import {
+  isBootInRuntime,
+  registerVenvBootstrap,
+  VenvBootstrap,
+} from './tts/venv-bootstrap.js';
 import { KokoroInstallBootstrap } from './tts/kokoro-install-bootstrap.js';
 import { runtimeState } from './diagnostics/venv.js';
 import { needsPythonRebuild } from './tts/runtime-rebuild.js';
@@ -823,6 +827,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
   afterEach(() => {
     _resetDetectedVendorForTests();
     vi.unstubAllEnvs();
+    registerVenvBootstrap(new VenvBootstrap({ repoRoot: '/r' }));
     for (const d of roots.splice(0))
       rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
@@ -855,7 +860,13 @@ describe('boot updates the runtime after an image update (#433)', () => {
 
   function makeBoot(
     root: string,
-    opts: { exitCode?: number; onBootstrap?: () => void; isShuttingDown?: () => boolean } = {},
+    opts: {
+      exitCode?: number;
+      onBootstrap?: () => void;
+      isShuttingDown?: () => boolean;
+      noPython?: boolean;
+      log?: (message: string) => void;
+    } = {},
   ) {
     const order: string[] = [];
     const sup = createSidecarSupervisor({
@@ -869,7 +880,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
     });
     const bootstrap = new VenvBootstrap({
       repoRoot: root,
-      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      findPythonFn: () => (opts.noPython ? null : { cmd: 'python3.12', args: [] }),
       spawnFn: () => {
         order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
         opts.onBootstrap?.();
@@ -882,11 +893,13 @@ describe('boot updates the runtime after an image update (#433)', () => {
       },
       getSupervisorFn: () => sup,
     });
+    /* As the routes do, so boot can see a job that one of them started. */
+    registerVenvBootstrap(bootstrap);
     const run = () =>
       bootStartSidecarAfterCoquiExtras(
         sup,
         afterRuntimeUpdate(
-          () => bootUpdateRuntime(sup, bootstrap, root, () => {}),
+          () => bootUpdateRuntime(sup, bootstrap, root, opts.log ?? (() => {})),
           async () => void order.push('coqui'),
         ),
         opts.isShuttingDown,
@@ -1088,6 +1101,148 @@ describe('boot updates the runtime after an image update (#433)', () => {
     expect(order).toEqual(['update (parked)']);
   });
 
+  /* #6264 — the card probe takes a while, and a runtime job asked for in that
+     time takes the engine over. */
+  describe('a runtime job asked for during the card check', () => {
+    function rebuildSpawn(dir: string, { core = true } = {}) {
+      return () => {
+        mkdirSync(join(dir, 'bin'), { recursive: true });
+        mkdirSync(join(dir, 'Scripts'), { recursive: true });
+        writeFileSync(join(dir, 'bin', 'python'), '');
+        writeFileSync(join(dir, 'Scripts', 'python.exe'), '');
+        if (core) mkdirSync(join(dir, 'Lib', 'site-packages', 'fastapi'), { recursive: true });
+        writeFileSync(join(dir, '.venv-stamp.json'), '{"profile":"cpu"}');
+      };
+    }
+
+    it('a rebuild still running: boot updates and starts nothing, the rebuild starts the engine', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run, bootstrap } = makeBoot(made.root, {
+        onBootstrap: rebuildSpawn(made.dir),
+      });
+      const done = run();
+      const job = bootstrap.start({ mode: 'rebuild' });
+      await done;
+      expect(order).not.toContain('start');
+      expect(order).not.toContain('coqui');
+      expect(sup.parked()).toBe(UPDATING);
+      await bootstrap.waitFor(job.id);
+      /* One bootstrap run (the rebuild's) and one start. */
+      expect(order).toEqual(['update (parked)', 'start']);
+      expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+
+    it('a job that already started the engine: boot does not update or start it again', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run, bootstrap } = makeBoot(made.root);
+      const done = run();
+      const job = bootstrap.start();
+      await done;
+      await bootstrap.waitFor(job.id);
+      expect(order).toEqual(['start']);
+      expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+
+    it('a rebuild that fails and keeps a runtime that can run releases the engine', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run, bootstrap } = makeBoot(made.root, {
+        exitCode: 1,
+        onBootstrap: rebuildSpawn(made.dir),
+      });
+      await quietly(async () => {
+        const done = run();
+        const job = bootstrap.start({ mode: 'rebuild' });
+        await done;
+        await bootstrap.waitFor(job.id);
+      });
+      expect(order).toEqual(['update (parked)', 'start']);
+      expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+
+    it('a rebuild that fails and leaves no core package parks as missing', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run, bootstrap } = makeBoot(made.root, {
+        exitCode: 1,
+        onBootstrap: rebuildSpawn(made.dir, { core: false }),
+      });
+      await quietly(async () => {
+        const done = run();
+        const job = bootstrap.start({ mode: 'rebuild' });
+        await done;
+        await bootstrap.waitFor(job.id);
+      });
+      expect(order).toEqual(['update (parked)']);
+      expect(sup.parked()).toBe(PARKED_RUNTIME_MISSING);
+      await sup.stop();
+    });
+
+    it('a rebuild that fails before the check answers releases the engine once', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run, bootstrap } = makeBoot(made.root, { noPython: true });
+      await quietly(async () => {
+        const done = run();
+        const job = bootstrap.start({ mode: 'rebuild' });
+        await done;
+        await bootstrap.waitFor(job.id);
+      });
+      expect(order).toEqual(['start']);
+      expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+
+    it('stepping aside is logged: the update waits for the next start', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const lines: string[] = [];
+      const { sup, run, bootstrap } = makeBoot(made.root, { log: (m) => lines.push(m) });
+      const done = run();
+      const job = bootstrap.start();
+      await done;
+      await bootstrap.waitFor(job.id);
+      expect(lines).toEqual([
+        '[sidecar] another job has the voice engine; a pending runtime update waits for the next start.',
+      ]);
+      await sup.stop();
+    });
+
+    /* With no profile in the stamp the park comes before the requirement files
+       are read, so a file that is gone fails the check itself. */
+    it('a check that fails after a job took over still steps aside', async () => {
+      const made = makeRoot();
+      writeFileSync(join(made.dir, '.venv-stamp.json'), '{}');
+      const { sup, order, run, bootstrap } = makeBoot(made.root);
+      await quietly(async () => {
+        const done = run();
+        rmSync(join(made.root, 'server', 'tts-sidecar', 'requirements', 'base.txt'));
+        const job = bootstrap.start();
+        await done;
+        await bootstrap.waitFor(job.id);
+      });
+      expect(order).toEqual(['start']);
+      await sup.stop();
+    });
+
+    it('auto-start turned off during the check: boot still updates and releases the park', async () => {
+      const made = makeRoot();
+      made.changeRequirements();
+      const { sup, order, run } = makeBoot(made.root);
+      const done = run();
+      vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+      await done;
+      expect(order.slice(0, 2)).toEqual(['update (parked)', 'coqui']);
+      expect(sup.parked()).toBeNull();
+      await sup.stop();
+    });
+  });
+
   it('main() runs the update through bootStartSidecarAfterCoquiExtras', () => {
     const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
     const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
@@ -1095,5 +1250,26 @@ describe('boot updates the runtime after an image update (#433)', () => {
     expect(block).toContain(
       'bootUpdateRuntime(sidecarSupervisor!, getVenvBootstrap(), bootRepoRoot)',
     );
+  });
+});
+
+/* #6264 — a Rebuild or install must not remove the runtime under boot's pip run;
+   the route refuses on this flag (routes/venv-bootstrap.route.test.ts). */
+describe('boot marks the runtime as in use while the extras run (#6264)', () => {
+  const supervisor = () => ({ start: vi.fn(async () => {}), parked: () => null });
+
+  it.each(['succeed', 'throw'])('set during the extras, clear after they %s', async (outcome) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen: boolean[] = [isBootInRuntime()];
+    try {
+      await bootStartSidecarAfterCoquiExtras(supervisor(), async () => {
+        seen.push(isBootInRuntime());
+        if (outcome === 'throw') throw new Error('pip exploded');
+      });
+    } finally {
+      warn.mockRestore();
+    }
+    seen.push(isBootInRuntime());
+    expect(seen).toEqual([false, true, false]);
   });
 });

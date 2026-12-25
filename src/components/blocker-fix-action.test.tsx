@@ -363,6 +363,23 @@ describe('BlockerFixAction voice engine runtime actions (#433)', () => {
     expect(JSON.parse(posts()[0][1].body)).toEqual({ rebuild: true });
   });
 
+  it('does not name the CPU size while the card could not be checked (#6264)', async () => {
+    fetchMock.mockResolvedValue(
+      json({
+        runtime: { wantedProfile: 'cpu', cardUnknown: true },
+        engines: {
+          qwen: { state: 'not-installed', packageFault: 'ok' },
+          coqui: { state: 'not-installed', packageFault: 'ok' },
+        },
+      }),
+    );
+    render(<BlockerFixAction diagnosis={REBUILD} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('about 8 GB of disk space for NVIDIA');
+    expect(dialog).not.toHaveTextContent('The CPU runtime takes');
+  });
+
   it("shows a 409's own sentence", async () => {
     fetchMock.mockResolvedValue(json({ error: 'A generation job is running.' }, 409));
     render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
