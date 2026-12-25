@@ -64,6 +64,14 @@ export function slotOnLinkFile(row: BorrowableRow): boolean {
   );
 }
 
+/** The row as a later book may link to it: a link takes its voice id and uuid from the row, and a
+    borrowed one would tie the later book to the other character. A row that renders from the file
+    under the borrowed id keeps it, as only that id names its voice. */
+export function asLinkTarget<T extends BorrowableRow>(row: T, rows: BorrowableRow[]): T {
+  if (!borrowsVoiceLink(row, rows) || slotOnLinkFile(row)) return row;
+  return { ...row, voiceId: row.id, voiceUuid: hasSlot(row) ? row.voiceUuid : undefined };
+}
+
 /** The row with no Qwen slot, in the old format or the new one. */
 export function withoutQwenSlot<T extends BorrowableRow>(row: T): T {
   const next = { ...row };
