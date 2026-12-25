@@ -3,6 +3,8 @@
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
          --group <pilot|en|other|all> --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts sample
+     npx tsx server/scripts/stage2-format-matrix.ts pilot
+     npx tsx server/scripts/stage2-format-matrix.ts rosters --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
@@ -31,7 +33,7 @@
    run needs its own Ollama already listening (OLLAMA_URL, default port 11435).
    `--corpus` and `--lists` move the corpus folder and the manifest folder. */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -41,6 +43,8 @@ const GPU_NAME = '5070 Ti';
 const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
   '       stage2-format-matrix.ts sample\n' +
+  '       stage2-format-matrix.ts pilot\n' +
+  '       stage2-format-matrix.ts rosters --max-minutes <m>\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
   '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
@@ -77,6 +81,7 @@ delete process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT;
 process.env.OLLAMA_URL ||= 'http://127.0.0.1:11435';
 
 const runner = await import('../src/analyzer/attribution-eval/format-matrix/runner.js');
+const handoff = await import('../src/handoff/protocol.js');
 type Engine = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Engine;
 type Passage = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Passage;
 
@@ -394,8 +399,101 @@ async function makeSample(): Promise<number> {
   return 0;
 }
 
+async function makePilot(): Promise<number> {
+  const { writePilot } = await import('../src/analyzer/attribution-eval/format-matrix/pilot.js');
+  const { SAMPLE_SEED } = await import('../src/analyzer/attribution-eval/format-matrix/sample.js');
+  const books = join(corpus, '..', 'books');
+  const pilot = writePilot(corpus, books, values.lists, lists.manifest, SAMPLE_SEED);
+  console.log(`[format-matrix] wrote ${pilot.length} pilot passages: ${pilot.map((p) => p.id).join(' ')}`);
+  return 0;
+}
+
+/* Production's stage 1 on the local model, chapter by sampled passage. */
+async function makeRosterFiles(): Promise<number> {
+  const maxMinutes = Number(values['max-minutes']);
+  if (!(maxMinutes > 0)) {
+    console.error(USAGE);
+    return 1;
+  }
+  if (!gpuOk()) {
+    console.error(`[format-matrix] stopped: gpu-lost (nvidia-smi does not list the ${GPU_NAME})`);
+    return 2;
+  }
+  const [{ makeRosters }, analysis, chunk, capacity, { OllamaAnalyzer }] = await Promise.all([
+    import('../src/analyzer/attribution-eval/format-matrix/pilot.js'),
+    import('../src/routes/analysis.js'),
+    import('../src/analyzer/stage1-chunk.js'),
+    import('../src/analyzer/capacity.js'),
+    import('../src/analyzer/ollama.js'),
+  ]);
+  const url = process.env.OLLAMA_URL!.replace(/\/+$/, '');
+  const analyzer = new OllamaAnalyzer({ url, model: LOCAL_MODEL });
+  const target = { engine: 'local' as const, model: LOCAL_MODEL };
+  await capacity.warmCapacityFor(target);
+  const { made, left } = await makeRosters({
+    dir: join(corpus, 'rosters'),
+    passages: [...lists.pilot, ...lists.manifest],
+    maxMinutes,
+    detect: async (passages) => {
+      const roster = new Map<string, import('../src/handoff/schemas.js').CharacterOutput>();
+      for (const [i, p] of passages.entries()) {
+        const chapter = { id: i + 1, title: `Chapter ${i + 1}`, body: readPassage(p) };
+        const manuscriptId = `fmt6180-roster-${p.id}`;
+        const call = async () => {
+          const found = await chunk.runStage1ChapterChunked({
+            body: chapter.body,
+            charBudget: chunk.resolveStage1ChunkCharBudget(
+              capacity.resolveCapacity(target),
+              chapter.body,
+              [...roster.values()],
+              'stage-1',
+            ),
+            mergeRosters: analysis.mergeRosterChapter,
+            callForBody: (body) =>
+              analyzer.runStage1Chapter(
+                manuscriptId,
+                chapter.id,
+                analysis.buildStage1ChapterInbox(manuscriptId, 'Untitled', { ...chapter, body }, [...roster.values()]),
+                { language: p.language, inputBody: body },
+              ),
+          });
+          return { characters: found.characters };
+        };
+        try {
+          const result = await analysis.runStage1Guarded({
+            body: chapter.body,
+            runningRoster: [...roster.values()],
+            chapterId: chapter.id,
+            language: p.language,
+            log: (_phase, message) => console.log(message),
+            call,
+          });
+          analysis.mergeRosterChapter(roster, result.characters);
+        } finally {
+          removeStage1Files(manuscriptId);
+        }
+      }
+      return [...roster.values()];
+    },
+  });
+  console.log(`[format-matrix] rosters: ${made} made, ${left} left`);
+  return 0;
+}
+
+/* The app's handoff files hold the passage, and they sit inside the checkout. */
+function removeStage1Files(manuscriptId: string): void {
+  for (const dir of [handoff.INBOX, handoff.OUTBOX]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(`${manuscriptId}-stage`)) rmSync(join(dir, name), { force: true });
+    }
+  }
+}
+
 const COMMANDS: Record<string, () => Promise<number>> = {
   sample: makeSample,
+  pilot: makePilot,
+  rosters: makeRosterFiles,
   cards: makeCards,
   score: scoreAnswers,
   report: printReport,

@@ -268,7 +268,7 @@ interface Source extends Candidate {
 }
 
 /* The candidates of one labelled or unlabelled text, cut at both lengths. */
-function cut(
+export function cut(
   bookId: string,
   unit: string,
   text: string,
@@ -323,7 +323,7 @@ function labelledBucket(c: Source): string {
 }
 
 /* Kept: passages the app would give the short format, with something to score. */
-const usable = (c: Source) =>
+export const usable = (c: Source) =>
   !hasWrappedLines(c.text) && c.lines!.filter((l) => !UNSCORED.has(l.speakerId)).length >= 3;
 
 interface LabelledBook {
@@ -334,7 +334,7 @@ interface LabelledBook {
   person?: Person;
 }
 
-function pdncBooks(corpus: string): LabelledBook[] {
+export function pdncBooks(corpus: string): LabelledBook[] {
   return PDNC_NOVELS.map((novel) => {
     const dir = join(corpus, 'pdnc');
     const { chapter } = loadPdncNovel(dir, novel);

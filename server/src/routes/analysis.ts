@@ -1060,7 +1060,7 @@ function makeRecoveredCharacter(miss: MissingSpeaker): CharacterOutput {
    tagged speaker. `runningRoster` supplies the names/aliases of characters
    already on the book's roster so a returning speaker isn't re-flagged. Shared
    by the main Phase-0a loop and the subset-retry route. */
-async function runStage1Guarded(opts: {
+export async function runStage1Guarded(opts: {
   body: string;
   runningRoster: CharacterOutput[];
   call: () => Promise<Stage1ChapterOutput>;
