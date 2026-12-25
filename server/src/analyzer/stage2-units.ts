@@ -314,9 +314,20 @@ const LEADING_UNIT_TAG_RE = new RegExp(
   'iu',
 );
 
+/** zh/ja only: whether `echo`, two characters or more and holding a word, is
+    literally how `text` starts. The model's two characters for `「且说` are
+    `「且`, which `normaliseEcho` cuts to one. */
+function startsUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (!unspaced || normaliseEcho(echo, unspaced) === null) return false;
+  const start = cutTags(echo).trim();
+  return [...start].length >= 2 && cutTags(text).trim().startsWith(start);
+}
+
 /** Whether `echo` names the unit `text`: its first word, whole or cut at its
-    apostrophe, or (for an echo with no word) the tag it opens with. */
+    apostrophe, or (for an echo with no word) the tag it opens with, or in zh/ja
+    the unit's own start (see `startsUnit`). */
 function echoesUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (startsUnit(text, echo, unspaced)) return true;
   const word = normaliseEcho(echo, unspaced);
   if (word === null) {
     const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
@@ -344,7 +355,11 @@ export function classifyEchoes(
     if (echoesUnit(text, echoes[i], units[i].unspaced)) return 'own';
     const echo = normaliseEcho(echoes[i], units[i].unspaced);
     if (echo === null) return 'stray';
-    return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
+    const names = (j: number): boolean =>
+      j >= 0 &&
+      j < units.length &&
+      (echo === firstWords[j] || startsUnit(texts[j], echoes[i], units[i].unspaced));
+    return names(i - 1) || names(i + 1) ? 'neighbour' : 'stray';
   });
 }
 

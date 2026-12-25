@@ -416,6 +416,90 @@ describe('normaliseEcho in unspaced text', () => {
   });
 });
 
+/* #6180: a zh/ja echo is asked for as two characters, so for a unit that opens
+   with a quote mark the model sends the mark and one character. */
+describe('classifyEchoes on a zh/ja echo that is the start of its unit', () => {
+  const unspaced = (lines: string[]) => {
+    const { body, units } = lineUnits(lines);
+    return { body, units: units.map((u) => ({ ...u, unspaced: true as const })) };
+  };
+  const zhClasses = (lines: string[], echoes: string[]) => {
+    const { body, units } = unspaced(lines);
+    return classifyEchoes(body, units, echoes);
+  };
+
+  it.each([
+    ['「且说那日天晴。」', '「且'],
+    ['『原来是客人。』', '『原'],
+    ['“却说次日清晨。”', '“却'],
+    ['「レンが帰った。」', '「レ'],
+    ['『灯はまだ消えない。』', '『灯'],
+    ['“もう行こう。”', '“も'],
+    ['[excited] 「且说那日天晴。」', ' 「且 '],
+    ['「[excited] 且说那日天晴。」', '「且'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['zh', ['「且说那日天晴。」', '『原来是客人。』', '“却说次日清晨。”']],
+    ['ja', ['「レンが帰った。」', '『灯はまだ消えない。』', '“もう行こう。”']],
+  ])('counts the %s echo of the unit before or after as neighbour', (_, lines) => {
+    const [first, second, third] = lines.map((line) => [...line].slice(0, 2).join(''));
+    expect(zhClasses(lines, [second, first, second])).toEqual([
+      'neighbour',
+      'neighbour',
+      'neighbour',
+    ]);
+    expect(zhClasses(lines, [first, third, third])).toEqual(['own', 'neighbour', 'own']);
+  });
+
+  it.each([
+    ['one bare character behind a mark', '「且说那日天晴。」', '且'],
+    ['one bare character the unit starts with', '且说那日天晴。', '且'],
+    ['a mark alone', '「且说那日天晴。」', '「'],
+    ["a mark and a character that is not the unit's", '「且说那日天晴。」', '「却'],
+    ['two punctuation marks alone', '「『且说那日天晴。』」', '「『'],
+  ])('counts %s as stray', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['stray']);
+  });
+
+  it('counts two punctuation marks a neighbour starts with as stray', () => {
+    expect(zhClasses(['「『且说那日天晴。』」', '原来是客人。'], ['「『', '「『'])).toEqual([
+      'stray',
+      'stray',
+    ]);
+  });
+
+  const starts = [...'且原却忽只次众遂正方那这先后今昔或若虽既'];
+  const lines = starts.map((c) => `「${c}说那日天晴。」`);
+  const echoes = starts.map((c) => `「${c}`);
+  const rebuild = (sent: string[]) => {
+    const { body, units } = unspaced(lines);
+    const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, sent[i], 'narrator']) };
+    return rehydrateUnitsStage2(body, 1, units, reply, new Set(['narrator']));
+  };
+
+  it('accepts a whole reply of such echoes', () => {
+    expect(rebuild(echoes)).toMatchObject({
+      ok: true,
+      echo: { own: lines.length, neighbour: 0, stray: 0 },
+    });
+  });
+
+  it('still rejects that reply with its echoes moved along by one unit', () => {
+    expect(rebuild([echoes.at(-1)!, ...echoes.slice(0, -1)])).toMatchObject({
+      ok: false,
+      reason: 'shifted',
+      echo: { own: 0, neighbour: lines.length - 1, stray: 1 },
+    });
+  });
+
+  it('leaves an English mark and one letter stray', () => {
+    expect(classes(['“No,” she said.'], ['“N'])).toEqual(['stray']);
+  });
+});
+
 describe('echoStrayLimit', () => {
   it('is 5% of the units, rounded down, and never below 1', () => {
     expect(echoStrayLimit(40)).toBe(2);
