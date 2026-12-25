@@ -53,6 +53,7 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
+import { readRowForDesign } from '../workspace/borrowed-voice-link.js';
 import {
   forgetSeparatedVoice,
   isSeparatedVoice,
@@ -1492,6 +1493,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
       }
       let dirty = false;
       for (let i = 0; i < freshCast.characters.length; i++) {
+        if (freshCast.characters[i].voiceUuid) continue;
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
           freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
@@ -2531,7 +2533,8 @@ qwenVoiceRouter.post(
         error: 'Book has no cast on disk yet. Run analysis before designing voices.',
       });
     }
-    const character = cast.characters.find((c) => c.id === characterId);
+    /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice. */
+    const character = await readRowForDesign<CastCharacter>(bookDir, characterId);
     if (!character) {
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }

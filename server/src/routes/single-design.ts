@@ -29,6 +29,7 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { sidecarLanguageName } from '../tts/language.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
+import { readRowForDesign } from '../workspace/borrowed-voice-link.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { designQwenVoiceForCharacter, CharacterGoneError, SeriesCloneRefusedError, hasDeclineMarker } from './qwen-voice.js';
@@ -340,8 +341,9 @@ singleDesignRouter.post(
     const modelKey = body.modelKey;
     const preview = body.preview === true;
 
-    const cast = await readJson<CastFile>(castJsonPath(bookDir));
-    const character = cast?.characters?.find((c) => c.id === characterId);
+    /* #6243 -- before the clone check: a borrowed voice link would be checked, and designed, as
+       the other character's voice. */
+    const character = await readRowForDesign<CastCharacter>(bookDir, characterId);
     if (!character) return res.status(404).json({ error: `Character "${characterId}" not found.` });
 
     const isStandalone = located.state?.isStandalone === true;
