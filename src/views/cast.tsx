@@ -28,6 +28,7 @@ import {
   countMissingVariants,
   type StatusPillColor,
 } from '../lib/voice-status';
+import { setTierForCast } from '../lib/cast-tier';
 import { VoiceLibraryPanel } from '../components/voice-library-panel';
 import type {
   Character,
@@ -1033,9 +1034,8 @@ export function CastView({
 
   async function onConfirmPin() {
     if (!bookId) return;
-    const voiceIds = [...new Set(qwenMembers.map((c) => c.voiceId ?? c.id))];
     try {
-      await Promise.all(voiceIds.map((vid) => api.setCastTier(bookId, vid, 'qwen3-tts-1.7b')));
+      await setTierForCast(bookId, qwenMembers, characters, 'qwen3-tts-1.7b');
       setPinDialogOpen(false);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       qwenMembers.forEach((c) =>
@@ -1048,9 +1048,8 @@ export function CastView({
 
   async function onConfirmReset() {
     if (!bookId) return;
-    const voiceIds = [...new Set(qwenMembers.map((c) => c.voiceId ?? c.id))];
     try {
-      await Promise.all(voiceIds.map((vid) => api.setCastTier(bookId, vid, null)));
+      await setTierForCast(bookId, qwenMembers, characters, null);
       setResetDialogOpen(false);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       qwenMembers.forEach((c) =>

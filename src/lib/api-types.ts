@@ -2272,6 +2272,11 @@ export interface paths {
          *     per-character Qwen design flow so a bespoke voice propagates across
          *     that series only.
          *
+         *     Both of those scopes pass over a row that only borrowed its `voiceId`
+         *     from another character (#6243: an old Assign), in every book. Such a
+         *     row is written with `scope: 'book'` + `bookId`: the path parameter is
+         *     then a character id, and only that row of that book is written.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -11193,6 +11198,13 @@ export interface operations {
                 "application/json": {
                     voiceId: string;
                     ttsModelKey: "qwen3-tts-1.7b" | null;
+                    /**
+                     * @description `book` (#6243): `voiceId` is a character id, and only that row of this
+                     *     book is written. For a row that only borrowed its `voiceId`, which a
+                     *     write by voice id passes over.
+                     * @enum {string}
+                     */
+                    scope?: "book";
                 };
             };
         };
@@ -11208,7 +11220,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description voiceId missing or ttsModelKey invalid */
+            /** @description voiceId missing, or ttsModelKey or scope invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12727,12 +12739,15 @@ export interface operations {
                      *     every confirmed cast.json sharing the voiceId.
                      *     `series` limits the write to the `(author, series)` of
                      *     `bookId` (required when `scope: 'series'`).
+                     *     `book` writes one row: the character of `bookId`
+                     *     (required) whose own id is the path parameter.
                      * @enum {string}
                      */
-                    scope?: "series" | "workspace";
+                    scope?: "series" | "workspace" | "book";
                     /**
                      * @description Anchor book whose `(author, series)` defines the series
-                     *     scope. Required when `scope: 'series'`; ignored otherwise.
+                     *     scope, or the one book of `scope: 'book'`. Required for
+                     *     both; ignored otherwise.
                      */
                     bookId?: string;
                 };

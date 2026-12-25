@@ -260,8 +260,7 @@ export async function persistEmotionVariant(
     let residualSkip = false;
     const scopedUuid = await separatedUuidOf(character);
     const linkId = voiceLinkId(character, cast.characters);
-    const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c, _dir, borrowed) => {
-      if (borrowed && c.id !== linkId) return c; // #6243 — the source's variant is not this row's
+    const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c) => {
       /* A separated row's variant lands only on rows holding its uuid (the scan above
          counted only their clones), so a clone on any other row is not a race. */
       if (scopedUuid && c.voiceUuid !== scopedUuid) return c;
@@ -1506,8 +1505,8 @@ async function mintSeriesVoiceUuid(
        same book that throws, leaves the copies with no book naming them. */
     let stampedAny = false;
     let stampedInBook = false;
-    const stamp = (c: CastCharacter, _dir: string, borrowed: boolean): CastCharacter => {
-      if (c.voiceUuid || borrowed) return c; // #6243 — a borrowing row is not on this voice
+    const stamp = (c: CastCharacter): CastCharacter => {
+      if (c.voiceUuid) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
       return withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`);

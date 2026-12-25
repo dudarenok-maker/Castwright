@@ -632,9 +632,10 @@ export interface PromoteQwenVoiceResponse {
 
 /** Optional scope for a voice-override write (plan 108). Default
     'workspace' (back-compat); 'series' limits the write to the
-    (author, series) of `bookId`. */
+    (author, series) of `bookId`; with 'book' (#6243) the id is a character
+    id, and only that row of `bookId` is written. */
 export interface VoiceOverrideScope {
-  scope?: 'series' | 'workspace';
+  scope?: 'series' | 'workspace' | 'book';
   bookId?: string;
 }
 export interface StreamArgs {
@@ -2407,11 +2408,13 @@ async function realSetCastTier(
   bookId: string,
   voiceId: string,
   ttsModelKey: 'qwen3-tts-1.7b' | null,
+  /** 'book' (#6243): `voiceId` is a character id, and only that row of the book is written. */
+  scope?: 'book',
 ): Promise<{ updated: number }> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/tier`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ voiceId, ttsModelKey }),
+    body: JSON.stringify({ voiceId, ttsModelKey, scope }),
   });
   if (!res.ok) throw new Error(`setCastTier failed: ${res.status}`);
   return (await res.json()) as { updated: number };
@@ -2421,6 +2424,7 @@ async function mockSetCastTier(
   _bookId: string,
   _voiceId: string,
   _ttsModelKey: 'qwen3-tts-1.7b' | null,
+  _scope?: 'book',
 ): Promise<{ updated: number }> {
   // mock mode: PR4's local redux updateCharacter is the source of truth
   return { updated: 0 };

@@ -175,6 +175,7 @@ beforeAll(async () => {
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
   const { voicesRouter } = await import('./voices.js');
   const { bookStateRouter } = await import('./book-state.js');
+  const { castTierRouter } = await import('./cast-tier.js');
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   ({ readRowForDesign } = await import('./qwen-voice.js'));
   app = express();
@@ -183,6 +184,7 @@ beforeAll(async () => {
   app.use('/api/books', singleDesignRouter);
   app.use('/api/books', qwenVoiceRouter);
   app.use('/api/books', bookStateRouter);
+  app.use('/api/books', castTierRouter);
   app.use('/api/voices', voicesRouter);
 });
 
@@ -362,10 +364,12 @@ const borrowedSlot = (extra: Row = {}): Row => ({
   overrideTtsVoices: { qwen: { name: `qwen-${NARRATOR_UUID}` } },
   ...extra,
 });
-const override = (id: string, value: unknown) =>
+const override = (id: string, value: unknown, scope = 'series') =>
   request(app)
     .put(`/api/voices/${id}/override`)
-    .send({ override: value, scope: 'series', bookId: bookId('Book One') });
+    .send({ override: value, scope, bookId: bookId('Book One') });
+/** A write to one row, by its own id, in its own book. */
+const overrideRow = (id: string, value: unknown) => override(id, value, 'book');
 
 describe('an action on the source leaves a borrowing row alone (#6243)', () => {
   it.each(ENTRY_NAMES.flatMap((entry) => [true, false].map((isStandalone) => ({ entry, isStandalone }))))(
@@ -440,7 +444,7 @@ describe('an action on the source leaves a borrowing row alone (#6243)', () => {
     writeBook('Book One', 1, [n.row, row('bob', { voiceId: 'narrator', overrideTtsVoices: { coqui } })]);
     const before = readRow('Book One', 'bob');
     expect((await override('narrator', null)).status).toBe(204);
-    expect((await override('bob', null)).status).toBe(409);
+    expect((await overrideRow('bob', null)).status).toBe(409);
     expect(readRow('Book One', 'bob')).toEqual(before);
   });
 
@@ -472,6 +476,15 @@ describe('an action on the source leaves a borrowing row alone (#6243)', () => {
   });
 });
 
+describe('a row under its own id with a title-only matchedFrom (#6243)', () => {
+  it.each([{ voiceId: 'mara' }, {}])('still follows the series (%o)', async (link) => {
+    writeBook('Book One', 1, [row('mara', { voiceId: 'mara' })]);
+    writeBook('Book Two', 2, [row('mara', { ...link, matchedFrom: { bookTitle: 'Book One' } })]);
+    expect((await override('mara', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect(readRow('Book Two', 'mara').overrideTtsVoices).toEqual({ kokoro: { name: 'af_heart' } });
+  });
+});
+
 describe("a write that names a borrowing row's own id (#6243)", () => {
   const libraryNarrator = () =>
     row('narrator', {
@@ -486,13 +499,13 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
     writeBook('Book One', 1, [libraryNarrator(), row('bob', borrowedSlot())]);
     const before = readRow('Book One', 'narrator');
 
-    expect((await override('bob', { engine: 'qwen', name: `qwen-${NARRATOR_UUID}` })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'qwen', name: `qwen-${NARRATOR_UUID}` })).status).toBe(204);
     expect(readRow('Book One', 'bob')).toMatchObject(borrowedSlot());
 
-    expect((await override('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
     expect(readRow('Book One', 'bob').ttsEngine).toBe('kokoro');
 
-    expect((await override('bob', null)).status).toBe(204);
+    expect((await overrideRow('bob', null)).status).toBe(204);
     expect(readRow('Book One', 'bob').overrideTtsVoices).toBeUndefined();
     expect(readRow('Book One', 'narrator')).toEqual(before);
   });
@@ -507,9 +520,86 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
       row('bob', { voiceId: 'narrator' }),
     ]);
     const before = readRow('Book One', 'bob');
-    expect((await override('bob', { engine: 'qwen', name: 'qwen-other' })).status).toBe(404);
+    expect((await overrideRow('bob', { engine: 'qwen', name: 'qwen-other' })).status).toBe(404);
     expect(readRow('Book One', 'bob')).toEqual(before);
-    expect((await override('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+  });
+
+  /* A character's own id is not unique: every book has a "narrator". */
+  describe('with a row of the same id in another book', () => {
+    const own = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bm_george' } } };
+    const kokoro = { engine: 'kokoro', name: 'af_heart' };
+    const lead = () => row('lead', { voiceId: 'lead', overrideTtsVoices: { qwen: { name: 'qwen-lead' } } });
+    const writeBoth = (extra: Row = own) => {
+      writeBook('Book One', 1, [row('narrator', own)]);
+      writeBook('Book Two', 2, [lead(), row('narrator', { voiceId: 'lead', ...extra })]);
+      return readRows('Book Two');
+    };
+
+    it.each(
+      ['workspace', 'series', 'book'].flatMap((scope) => [
+        { scope, label: 'Auto', value: null },
+        { scope, label: 'a Kokoro pick', value: kokoro },
+      ]),
+    )('$label with scope $scope passes over the borrowing one', async ({ scope, value }) => {
+      const before = writeBoth();
+      expect((await override('narrator', value, scope)).status).toBe(204);
+      expect(readRow('Book One', 'narrator').overrideTtsVoices).toEqual(
+        value ? { kokoro: { name: 'af_heart' } } : undefined,
+      );
+      expect(readRows('Book Two')).toEqual(before);
+    });
+
+    it.each(['workspace', 'series', 'book'])('its clone refuses no write with scope %s', async (scope) => {
+      const coqui = { name: 'xtts-c', libraryUuid: 'c', provenance: 'cloned' };
+      const before = writeBoth({ overrideTtsVoices: { coqui } });
+      expect((await override('narrator', kokoro, scope)).status).toBe(204);
+      expect((await override('narrator', null, scope)).status).toBe(204);
+      expect(readRows('Book Two')).toEqual(before);
+    });
+
+    it('a quality tier pin passes over the borrowing one', async () => {
+      const before = writeBoth();
+      const res = await post('Book One', 'tier', { voiceId: 'narrator', ttsModelKey: 'qwen3-tts-1.7b' });
+      expect(res.body).toEqual({ updated: 1 });
+      expect(readRow('Book One', 'narrator').ttsModelKey).toBe('qwen3-tts-1.7b');
+      expect(readRows('Book Two')).toEqual(before);
+    });
+
+    it.each([
+      ['a pick', (id: string) => overrideRow(id, kokoro)],
+      ['a tier pin', (id: string) => post('Book One', 'tier', { voiceId: id, ttsModelKey: 'qwen3-tts-1.7b', scope: 'book' })],
+    ])('%s for a borrowing row changes that row and nothing else', async (_label, write) => {
+      writeBook('Book One', 1, [lead(), row('bob', { voiceId: 'lead' })]);
+      writeBook('Book Two', 2, [row('bob', own)]);
+      const before = { lead: readRow('Book One', 'lead'), bob: readRow('Book One', 'bob'), two: readRows('Book Two') };
+
+      expect((await write('bob')).ok).toBe(true);
+
+      expect(readRow('Book One', 'bob')).not.toEqual(before.bob);
+      expect(readRow('Book One', 'lead')).toEqual(before.lead);
+      expect(readRows('Book Two')).toEqual(before.two);
+    });
+
+    it('a tier pin of the source leaves the borrowing row alone', async () => {
+      writeBook('Book One', 1, [lead(), row('bob', { voiceId: 'lead' })]);
+      const before = readRow('Book One', 'bob');
+      const res = await post('Book One', 'tier', { voiceId: 'lead', ttsModelKey: 'qwen3-tts-1.7b' });
+      expect(res.body).toEqual({ updated: 1 });
+      expect(readRow('Book One', 'bob')).toEqual(before);
+    });
+
+    it('scope "book" needs a book that exists', async () => {
+      writeBoth();
+      const put = (body: Row) => request(app).put('/api/voices/narrator/override').send({ override: kokoro, ...body });
+      expect((await put({ scope: 'book' })).status).toBe(400);
+      expect((await put({ scope: 'book', bookId: 'gone' })).status).toBe(404);
+      const res = await request(app)
+        .post('/api/books/gone/cast/tier')
+        .send({ voiceId: 'narrator', ttsModelKey: null, scope: 'book' });
+      expect(res.status).toBe(404);
+      expect((await post('Book One', 'tier', { voiceId: 'narrator', ttsModelKey: null, scope: 'x' })).status).toBe(400);
+    });
   });
 
   it.each(['single design', 'JSON route'] as const)(
@@ -558,6 +648,13 @@ describe('a borrowed slot whose voice file is gone (#6243)', () => {
     expect((await served()).overrideTtsVoices.qwen.name).toBe(`qwen-${NARRATOR_UUID}`);
   });
 
+  it('is served while the folder of the voices is missing', async () => {
+    const n = narrator(NARRATOR_UUID);
+    writeBook('Book One', 1, [n.row, row('bob', borrowedSlot())]);
+    rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    expect((await served()).overrideTtsVoices?.qwen?.name).toBe(`qwen-${NARRATOR_UUID}`);
+  });
+
   it('full-cast job: the row is designed, its persona written first', async () => {
     /* A persona model on the design's GPU: only the step before the designs may write one. */
     const { personaSharesGpu } = await import('../analyzer/voice-style.js');
@@ -575,7 +672,39 @@ describe('a borrowed slot whose voice file is gone (#6243)', () => {
   });
 });
 
+describe('clonedElsewhereInSeries of a borrowing row (#6243)', () => {
+  const coqui = { name: 'xtts-c', libraryUuid: 'c', provenance: 'cloned' };
+  const flags = async () => {
+    const res = await request(app).get(`/api/books/${bookId('Book One')}/state`);
+    expect(res.status).toBe(200);
+    return Object.fromEntries((res.body.cast.characters as Row[]).map((c) => [c.id, c.clonedElsewhereInSeries]));
+  };
+
+  it('is not raised by a clone on the character it borrowed from', async () => {
+    writeBook('Book One', 1, [row('narrator', { voiceId: 'narrator' }), row('bob', { voiceId: 'narrator' })]);
+    writeBook('Book Two', 2, [row('narrator', { overrideTtsVoices: { coqui } })]);
+    expect(await flags()).toEqual({ narrator: true, bob: false });
+  });
+
+  it('nor does a cloned borrowing row raise it on that character or on a row with its id', async () => {
+    writeBook('Book One', 1, [row('narrator', { voiceId: 'narrator' }), row('bob')]);
+    writeBook('Book Two', 2, [row('narrator'), row('bob', { voiceId: 'narrator', overrideTtsVoices: { coqui } })]);
+    expect(await flags()).toEqual({ narrator: false, bob: false });
+  });
+});
+
 describe('readRowForDesign on a slot with no uuid (#6243)', () => {
+  it.each([undefined, ''])('leaves a cloned slot with a damaged library id (%s) alone', async (libraryUuid) => {
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writeBook('Book One', 1, [
+      row('narrator', { voiceId: 'narrator' }),
+      row('bob', borrowedSlot({ overrideTtsVoices: { qwen: { name: 'qwen-c', provenance: 'cloned', libraryUuid } } })),
+    ]);
+    const before = readRow('Book One', 'bob');
+    expect(await readRowForDesign(bookDir('Book One'), 'bob')).toEqual(before);
+    expect(readRow('Book One', 'bob')).toEqual(before);
+  });
+
   it('gives the row a copy of the voice it renders from, variants included', async () => {
     writePt('qwen-narrator', 'OLD-VOICE');
     writePt('qwen-narrator__sad', 'OLD-SAD');

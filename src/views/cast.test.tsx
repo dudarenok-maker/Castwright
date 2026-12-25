@@ -4150,6 +4150,28 @@ describe('CastView — bulk 1.7B tier pin + reset', () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    ['pin', 'pin-higher-quality', /Pin to all cast/i, 'qwen3-tts-1.7b'],
+    ['reset', 'reset-tier', /Reset to 0\.6B/i, null],
+  ])(
+    'a row that only borrowed its voiceId is written by its own id, in this book (%s, #6243)',
+    async (_label, button, confirm, tier) => {
+      const source = { ...qwenA, ttsModelKey: 'qwen3-tts-1.7b' as const, overrideTtsVoices: { qwen: { name: 'qwen-a' } } };
+      const borrower: Character = { ...qwenB, id: 'bob', voiceId: qwenA.voiceId, overrideTtsVoices: undefined };
+      const store = setupTierTest([source, borrower]);
+      fireEvent.click(screen.getByTestId(button));
+      fireEvent.click(screen.getByRole('button', { name: confirm }));
+      await waitFor(() => expect(vi.mocked(api.setCastTier)).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.setCastTier).mock.calls).toEqual([
+        ['bTier', 'vid-wren', tier],
+        ['bTier', 'bob', tier, 'book'],
+      ]);
+      await waitFor(() =>
+        expect(store.getState().cast.characters.map((c) => c.ttsModelKey)).toEqual([tier, tier]),
+      );
+    },
+  );
+
   it('shows the 1.7B badge on pinned Qwen rows and hides it on non-pinned / kokoro rows', async () => {
     const store = setupTierTest();
     /* no badge before pin */

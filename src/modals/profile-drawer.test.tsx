@@ -3869,6 +3869,8 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     voiceId: 'v_src',
     voiceStyle: 'a steady adult voice',
   };
+  /* The row whose voice id it is: without it, a bare `voiceId` is the row's own. */
+  const sourceRow: Character = { ...baseChar, id: 'v_src', name: 'Narrator' };
   const borrowedRows: [string, Character][] = [
     ['a title-only matchedFrom', { ...row, matchedFrom: { bookTitle: 'Book' } as never }],
     ['only a borrowed voiceId', row],
@@ -3903,7 +3905,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
   }
 
   it.each(borrowedRows)('saved without a design, a row with %s takes nothing', (_, character) => {
-    const { save } = open(character);
+    const { save } = open(character, [sourceRow]);
     expect(screen.getByText(/No voice designed yet/)).toBeTruthy();
 
     const next = save();
@@ -3915,14 +3917,14 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
   it.each(borrowedRows)(
     'designed then saved, a row with %s saves under its own id',
     async (_, character) => {
-      const { store, save } = open(character);
+      const { store, save } = open(character, [sourceRow]);
       await design(store);
 
       const next = save();
       expect(setVoiceOverride).toHaveBeenCalledWith(
         'halloran',
         { engine: 'qwen', name: 'qwen-halloran' },
-        { scope: 'series', bookId: 'book-1' },
+        { scope: 'book', bookId: 'book-1' },
       );
       expect(next.overrideTtsVoices?.qwen?.name).toBe('qwen-halloran');
       expect(next.voiceUuid).toBeUndefined();
@@ -3950,7 +3952,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'halloran',
       { engine: 'qwen', name: 'qwen-v_src' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'book', bookId: 'book-1' },
     );
   });
 
@@ -3970,7 +3972,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'halloran',
       { engine: 'qwen', name: 'qwen-halloran' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'book', bookId: 'book-1' },
     );
   });
 
@@ -3983,7 +3985,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'halloran',
       { engine: 'qwen', name: 'qwen-halloran' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'book', bookId: 'book-1' },
     );
   });
 
@@ -4012,7 +4014,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'halloran',
       { engine: 'qwen', name: 'qwen-v_src' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'book', bookId: 'book-1' },
     );
   });
 
@@ -4075,7 +4077,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
 
       await waitFor(() =>
         expect(setVoiceOverride).toHaveBeenCalledWith('halloran', override, {
-          scope: 'series',
+          scope: 'book',
           bookId: 'book-1',
         }),
       );
@@ -4090,6 +4092,16 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
       );
     },
   );
+
+  it('a failed write of such a row says nothing about the rest of the series', async () => {
+    const { store, save } = open(bareSlotRow, [narratorRow]);
+    setVoiceOverride.mockRejectedValueOnce(new Error('offline'));
+    save();
+    await waitFor(() => expect(store.getState().notifications.toasts).toHaveLength(1));
+    const { message } = store.getState().notifications.toasts[0];
+    expect(message).toMatch(/Captain Halloran/);
+    expect(message).not.toMatch(/series/);
+  });
 
   it('a row with a full link keeps the card voice, uuid and override write', () => {
     const { save } = open({

@@ -74,6 +74,9 @@ import { computeReanalyseProgress } from '../lib/reanalyse-progress';
 import { shouldSurfaceColdBootAnalysisPill } from '../lib/analysis-pill-gate';
 import { isNotAFailureHaltCode } from '../lib/analysis-phase-state';
 import { filterLinkablePriorCandidates } from '../lib/prior-link-candidates';
+import { setTierForCast } from '../lib/cast-tier';
+import { borrowsVoiceLink } from '../lib/voice-status';
+import { findCharacterForVoice } from '../lib/voice-character-link';
 import { parseDuration } from '../lib/time';
 import { stageToHash } from '../lib/router';
 import {
@@ -435,7 +438,9 @@ export function Layout() {
     });
     /* Pick the candidate whose open-book side is the open-profile character.
        The open-book voice resolves via the character's voiceId (or its id). */
-    const openVoiceId = profileVoice?.id ?? profileCharacter.voiceId ?? profileCharacter.id;
+    const openVoiceId = borrowsVoiceLink(profileCharacter, characters)
+      ? profileCharacter.id // #6243: the card is another character's
+      : (profileVoice?.id ?? profileCharacter.voiceId ?? profileCharacter.id);
     return (
       candidates.find(
         (c) =>
@@ -493,10 +498,7 @@ export function Layout() {
     const { near, far } = profileDuplicateOriented;
     let farCharacter = far.character;
     if (!farCharacter && foreignCast?.bookId === far.voice.bookId) {
-      farCharacter =
-        foreignCast.characters.find(
-          (c) => c.voiceId === far.voice.id || c.id === far.voice.id,
-        ) ?? null;
+      farCharacter = findCharacterForVoice(far.voice, foreignCast.characters) ?? null;
     }
     return { a: near, b: { voice: far.voice, character: farCharacter } };
   }, [profileDuplicateOriented, foreignCast]);
@@ -2676,14 +2678,8 @@ export function Layout() {
                  the guard above, but for a 0.6B pick the existing pin-clearing
                  still has to touch every Qwen member regardless of design
                  state so an old 1.7B pin from a prior session is cleared. */
-              if (bookId) {
-                const targetIds =
-                  tier === 'qwen3-tts-1.7b'
-                    ? [...new Set(eligibleQwenMembers.map((c) => c.voiceId ?? c.id))]
-                    : [...new Set(qwenMembers.map((c) => c.voiceId ?? c.id))];
-                await Promise.all(targetIds.map((id) => api.setCastTier(bookId, id, pin)));
-              }
               const targetChars = tier === 'qwen3-tts-1.7b' ? eligibleQwenMembers : qwenMembers;
+              if (bookId) await setTierForCast(bookId, targetChars, characters, pin);
               /* #3519 — saved on the server; mirrored only into the slices that hold this book. */
               if (!bookId || selectHoldsBook(store.getState(), bookId))
                 targetChars.forEach((c) =>

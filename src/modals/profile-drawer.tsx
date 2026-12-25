@@ -398,20 +398,12 @@ export function ProfileDrawer({
      no voice of their own, or only a title-only `matchedFrom`. Worked out once,
      on open: the row changes while the drawer is open (a design mirrors its slot
      into it), and it still borrows its link afterwards. */
-  const [borrowsInCast] = useState(() =>
+  const [borrowsLink] = useState(() =>
     borrowsVoiceLink(character, store.getState().cast?.characters ?? []),
   );
-  const [borrowsLink] = useState(
-    () =>
-      borrowsInCast ||
-      (!character.matchedFrom?.bookId &&
-        (!character.overrideTtsVoices?.qwen?.name &&
-          !character.overrideTtsVoices?.qwen?.libraryUuid &&
-          !!character.voiceId &&
-          character.voiceId !== character.id)),
-  );
   /* A row with its own slot and no `voiceUuid` renders from the file under `voiceId`, so
-     until it has a uuid its link holds its voice (as the server's `readRowForDesign`).
+     until it has a uuid its link holds its voice. (A design first moves such a row onto a file of its
+     own and drops the link: `readRowForDesign` in server/src/routes/qwen-voice.ts.)
      Read on open: a design mirrors a slot into a row that had none. */
   const [openedWithSlot] = useState(() => hasOwnDesign(character));
   /* The matched card, only when its voice really is this row's: what the Qwen
@@ -1667,8 +1659,8 @@ export function ProfileDrawer({
                 voiceId={voice?.id ?? character.voiceId ?? character.id}
                 /* #6243 — a borrowed card holds the source's picks, not this row's. */
                 currentOverrides={mapOverridesToBaseVoiceMap(
-                  (borrowsInCast ? character : voice)?.overrideTtsVoices ?? null,
-                  borrowsInCast ? null : (voice?.overrideTtsVoice ?? null),
+                  (borrowsLink ? character : voice)?.overrideTtsVoices ?? null,
+                  borrowsLink ? null : (voice?.overrideTtsVoice ?? null),
                 )}
                 autoVoiceName={sampleSubject.ttsVoice.name}
                 autoVoiceEngine={sampleSubject.ttsVoice.provider as TtsEngine}
@@ -1699,20 +1691,17 @@ export function ProfileDrawer({
                      knows which tab a "next === null" (Auto) pick came from.
                      A next?.engine check here couldn't cover Auto at all. */
                   setOverrideError(null);
-                  if (borrowsInCast) {
+                  if (borrowsLink) {
                     /* #6243 — the card and its id belong to the source: write to this
                        row by its own id, and mirror the result into the cast. */
                     try {
-                      await api.setVoiceOverride(
-                        character.id,
-                        next,
-                        bookId ? { scope: 'series', bookId } : undefined,
-                      );
+                      if (!bookId) throw new Error('Open the book of this character to change its voice.');
+                      await api.setVoiceOverride(character.id, next, { scope: 'book', bookId });
                     } catch (err) {
                       setOverrideError((err as Error).message);
                       return;
                     }
-                    if (!bookId || !selectHoldsBook(store.getState(), bookId)) return; // #3519
+                    if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                     const saved: Character = next
                       ? {
                           ...character,
@@ -2378,17 +2367,26 @@ export function ProfileDrawer({
                  if the disk write is slow. Only when we actually designed a
                  Qwen voice and have a book to anchor the series. */
               if (engineChoice === 'qwen' && qwenVoiceId && bookId) {
-                const voiceIdForApi =
-                  dropsBorrowedLink || borrowsInCast
-                    ? character.id
-                    : (voice?.id ?? character.voiceId ?? character.id);
+                /* #6243 — its own id may name another character in another book, so a row
+                   that borrowed its link is written here and nowhere else. */
+                const ownRowOnly = borrowsLink;
                 void api
                   .setVoiceOverride(
-                    voiceIdForApi,
+                    ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
                     { engine: 'qwen', name: qwenVoiceId },
-                    { scope: 'series', bookId },
+                    { scope: ownRowOnly ? 'book' : 'series', bookId },
                   )
                   .catch((err: unknown) => {
+                    if (ownRowOnly) {
+                      dispatch(
+                        notificationsActions.pushToast({
+                          kind: 'error',
+                          message: `The voice of ${character.name} may not have been saved. Open the character again to check.`,
+                          dedupeKey: `series-voice-override-${character.id}`,
+                        }),
+                      );
+                      return;
+                    }
                     /* The open book's own save (onSave below) stands either
                        way. A 409 is either a consented-clone refusal (#4104)
                        or the transient scan_blind refusal (#5426: a library

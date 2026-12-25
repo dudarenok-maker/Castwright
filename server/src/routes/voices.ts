@@ -74,7 +74,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink, voiceLinkId } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -712,6 +712,22 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
   }
 });
 
+/* #6243 — the one book a write is limited to: its folder, or one ROW of it, for a write that
+   names a character id (scope `book`). */
+type OnlyBook = string | { rowOf: string };
+const onlyBookPath = (only: OnlyBook | undefined): string | undefined =>
+  typeof only === 'object' ? only.rowOf : only;
+
+/* Does a write to `voiceId` address this row? By voice id it passes over every row that only
+   borrowed its link (borrowed-voice-link.ts), in every book: the borrowed id is another
+   character's, and the row's own id ("narrator") can be another character's in another book. */
+const addressedBy =
+  (voiceId: string, only: OnlyBook | undefined) =>
+  (c: CastCharacter, rows: CastCharacter[]): boolean =>
+    typeof only === 'object'
+      ? c.id === voiceId
+      : (c.voiceId ?? c.id) === voiceId && !borrowsVoiceLink(c, rows);
+
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
    consented cloned voice? Exported — reused by:
@@ -736,7 +752,7 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
    other caller passes it as `undefined`, meaning "any clone-capable engine
    counts".
 
-   `onlyBookDir` scopes the scan to exactly one book when `seriesFilter` is
+   `onlyBook` scopes the scan to one book (or one row of it) when `seriesFilter` is
    absent — mirrors forEachMatchingCastCharacter's own special case
    (voices.ts:809) so a caller with no series context (a standalone book)
    gets a book-scoped check instead of an accidental workspace-wide one on a
@@ -746,7 +762,7 @@ export async function hasClonedSlotAmongMatches(
   voiceId: string,
   seriesFilter?: { author: string; series: string },
   otherThanEngine?: TtsEngine,
-  onlyBookDir?: string,
+  onlyBook?: OnlyBook,
   /* #4067 -- when set, only rows that carry this voiceUuid count: a SET of a
      "Don't reuse"-separated designed voice writes only those rows, so a clone on a row
      that stayed on the earlier voice is not one the write could retarget. */
@@ -758,6 +774,8 @@ export async function hasClonedSlotAmongMatches(
       : otherThanEngine
         ? CLONE_ENGINE_LIST.some((e) => e !== otherThanEngine && hasClonedProvenance(c, e))
         : characterHasClonedSlot(c);
+  const addressed = addressedBy(voiceId, onlyBook);
+  const onlyBookDir = onlyBookPath(onlyBook);
 
   /* Mirrors forEachMatchingCastCharacter's own onlyBookDir special case
      (voices.ts:809) exactly: a caller with no series context must not fall
@@ -768,7 +786,7 @@ export async function hasClonedSlotAmongMatches(
     const cast = await readJson<CastJson>(castJsonPath(onlyBookDir));
     if (!cast?.characters?.length) return false;
     for (const c of cast.characters) {
-      if (voiceLinkId(c, cast.characters) !== voiceId) continue;
+      if (!addressed(c, cast.characters)) continue;
       if (cloned(c)) return true;
     }
     return false;
@@ -789,7 +807,7 @@ export async function hasClonedSlotAmongMatches(
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
-          if (voiceLinkId(c, cast.characters) !== voiceId) continue;
+          if (!addressed(c, cast.characters)) continue;
           if (cloned(c)) return true;
         }
       }
@@ -842,7 +860,7 @@ export async function findClonedVoiceIdsAmongMatches(
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
-          if (characterHasClonedSlot(c)) cloned.add(voiceLinkId(c, cast.characters));
+          if (characterHasClonedSlot(c) && !borrowsVoiceLink(c, cast.characters)) cloned.add(c.voiceId ?? c.id);
         }
       }
     }
@@ -897,16 +915,17 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       : typeof req.query.bookId === 'string'
         ? req.query.bookId
         : undefined;
-  if (scopeRaw !== undefined && scopeRaw !== 'series' && scopeRaw !== 'workspace') {
-    return res.status(400).json({ error: "`scope` must be 'series' or 'workspace'." });
+  if (scopeRaw !== undefined && scopeRaw !== 'series' && scopeRaw !== 'workspace' && scopeRaw !== 'book') {
+    return res.status(400).json({ error: "`scope` must be 'series', 'workspace' or 'book'." });
   }
-  const scope: 'series' | 'workspace' = scopeRaw === 'series' ? 'series' : 'workspace';
-  if (scope === 'series' && !bookId) {
-    return res.status(400).json({ error: "`scope: 'series'` requires `bookId`." });
+  /* #6243 -- scope 'book': `voiceId` is a character id, and only that row of `bookId` is written. */
+  const scope = scopeRaw ?? 'workspace';
+  if (scope !== 'workspace' && !bookId) {
+    return res.status(400).json({ error: `\`scope: '${scope}'\` requires \`bookId\`.` });
   }
-  /* #3713 -- a series-scoped write names its book in the body/query, and resolves the series (hence every
-     cast.json it writes) from it, so the path gate cannot see it. The workspace scope names no book. */
-  if (scope === 'series' && (await refuseUnreadRepairedBooks([bookId], req, res))) return;
+  /* #3713 -- a series- or book-scoped write names its book in the body/query, and resolves every
+     cast.json it writes from it, so the path gate cannot see it. The workspace scope names no book. */
+  if (scope !== 'workspace' && (await refuseUnreadRepairedBooks([bookId], req, res))) return;
   try {
     ensureWorkspace();
     let seriesFilter: { author: string; series: string } | undefined;
@@ -923,9 +942,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
        workspace, or one book). */
     const apply = async (
       filter: { author: string; series: string } | undefined,
-      onlyBookDir: string | undefined,
+      onlyBook: OnlyBook | undefined,
     ): Promise<{ status: number; body?: unknown }> => {
-      if (parsed === null && (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBookDir))) {
+      if (parsed === null && (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook))) {
         return {
           status: 409,
           body: {
@@ -941,7 +960,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
          marker and stop rendering it. Fail loud instead. */
       if (
         parsed !== null &&
-        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBookDir, await separatedDesignedUuid(parsed)))
+        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBook, await separatedDesignedUuid(parsed)))
       ) {
         return {
           status: 409,
@@ -953,7 +972,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
-      const { updated, skipped } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBookDir);
+      const { updated, skipped } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook);
       if (updated === 0 && skipped.length === 0) {
         const where = filter
           ? `in series "${filter.author} / ${filter.series}"`
@@ -978,6 +997,10 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     };
     const respond = (out: { status: number; body?: unknown }) =>
       out.body === undefined ? res.status(out.status).end() : res.status(out.status).json(out.body);
+    if (scope === 'book') {
+      const out = await withBookOp(bookId!, (b) => apply(undefined, { rowOf: b.bookDir }));
+      return out === BOOK_GONE ? res.status(404).json({ error: `Book "${bookId}" not found.` }) : respond(out);
+    }
     if (scope === 'series') {
       /* Review pass 3 (E) -- a design (or Keep) in a book whose cast is not confirmed
          is not shared with the series (F8), so the drawer's Save that follows names
@@ -1073,8 +1096,8 @@ function assertBooksTreeListable(): void {
 export async function forEachMatchingCastCharacter(
   voiceId: string,
   seriesFilter: { author: string; series: string } | undefined,
-  /* #6243 — `borrowed`: the row only borrowed its link (borrowed-voice-link.ts). It is matched
-     by the borrowed id AND by its own; a mutate that writes a voice must take only the latter. */
+  /* #6243 — `borrowed`: the row only borrowed its link (borrowed-voice-link.ts). Only a write
+     that names the row itself reaches such a row (`addressedBy`). */
   mutate: (character: CastCharacter, bookDir: string, borrowed: boolean) => CastCharacter,
   /* fs-61 — when `seriesFilter` is absent, restrict the write to exactly this
      book's directory instead of the whole workspace. Every standalone book
@@ -1086,8 +1109,8 @@ export async function forEachMatchingCastCharacter(
      the directory (not just a bookId) lets this skip the workspace walk
      entirely — the caller already has it in hand (job.bookDir) for every
      real call site. Omit only for the genuinely-global
-     PUT /:voiceId/override 'workspace' scope. */
-  onlyBookDir?: string,
+     PUT /:voiceId/override 'workspace' scope. #6243 — or one row of it, by its own id. */
+  onlyBook?: OnlyBook,
   /* #4062 — called with each book's directory once that book's cast.json write
      has landed (never for a book whose write failed), so a caller can tell the
      books it changed on disk from the ones its `mutate` only ran on. */
@@ -1106,6 +1129,8 @@ export async function forEachMatchingCastCharacter(
      based on). Per cast-lock.ts rule 1, this makes the function a locked
      leaf: no caller may hold a cast lock for a book this call will also
      lock. */
+  const addressed = addressedBy(voiceId, onlyBook);
+  const onlyBookDir = onlyBookPath(onlyBook);
   if (!seriesFilter && onlyBookDir) {
     return withCastLock(onlyBookDir, async () => {
       const cast = await readJson<CastJson>(castJsonPath(onlyBookDir));
@@ -1115,10 +1140,8 @@ export async function forEachMatchingCastCharacter(
       const before = [...cast.characters];
       for (let i = 0; i < cast.characters.length; i++) {
         const original = cast.characters[i];
-        const borrowed = borrowsVoiceLink(original, before);
-        const id = original.voiceId ?? original.id;
-        if (id !== voiceId && !(borrowed && original.id === voiceId)) continue;
-        const next = mutate(original, onlyBookDir, borrowed);
+        if (!addressed(original, before)) continue;
+        const next = mutate(original, onlyBookDir, borrowsVoiceLink(original, before));
         cast.characters[i] = next;
         dirty = true;
         /* A `mutate` that deliberately declines a character (a clone-consent
@@ -1183,10 +1206,8 @@ export async function forEachMatchingCastCharacter(
             const before = [...cast.characters];
             for (let i = 0; i < cast.characters.length; i++) {
               const original = cast.characters[i];
-              const borrowed = borrowsVoiceLink(original, before);
-              const id = original.voiceId ?? original.id;
-              if (id !== voiceId && !(borrowed && original.id === voiceId)) continue;
-              const next = mutate(original, dir, borrowed);
+              if (!addressed(original, before)) continue;
+              const next = mutate(original, dir, borrowsVoiceLink(original, before));
               cast.characters[i] = next;
               dirty = true;
               /* See the onlyBookDir branch above — a declined (same-reference)
@@ -1271,8 +1292,9 @@ export async function applyOverrideToCastFiles(
      because the book has no series (e.g. a standalone design action), so
      the write stays book-scoped instead of sweeping every book in the
      workspace sharing the same bare character id. Only the genuinely-global
-     PUT /:voiceId/override 'workspace' scope should omit both. */
-  onlyBookDir?: string,
+     PUT /:voiceId/override 'workspace' scope should omit both. #6243 — or one row of that
+     book, by its own id. */
+  onlyBook?: OnlyBook,
   /* #4031 -- the bulk design job's own row: a qwen slot already on it (picked
      while the render ran) that is not the just-landed name is kept, decided here
      under the book's lock. Siblings keep the series propagation. */
@@ -1295,7 +1317,7 @@ export async function applyOverrideToCastFiles(
      clone could be on any matched sibling). Only compute a real single-book
      label when seriesFilter is absent, matching forEachMatchingCastCharacter's
      own condition exactly. */
-  const singleBookDir = !seriesFilter ? onlyBookDir : undefined;
+  const singleBookDir = !seriesFilter ? onlyBookPath(onlyBook) : undefined;
   /* v2 — fresh, series-wide re-check immediately before any write, replacing
      the caller's stale pre-scan. A HIT ON THIS UPFRONT CHECK refuses the
      WHOLE propagation — no book is written — rather than the v1
@@ -1316,7 +1338,7 @@ export async function applyOverrideToCastFiles(
      because the walk's callback is synchronous. */
   const separatedUuid = await separatedDesignedUuid(override);
   const designedUuid = override?.engine === 'qwen' ? /^qwen-(.+)$/.exec(override.name)?.[1] : undefined;
-  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBookDir, separatedUuid)) {
+  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid)) {
     return {
       updated: 0,
       skipped: [{
@@ -1331,12 +1353,11 @@ export async function applyOverrideToCastFiles(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      /* #6243 — a borrowing row takes only a write that names its own id, and a designed voice
-         only under a name it renders from or already has. */
-      if (borrowed) {
-        if (original.id !== voiceId) return original;
+      /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
+         already has. */
+      if (borrowed && override?.engine === 'qwen') {
         const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
-        if (override?.engine === 'qwen' && !ownNames.includes(override.name)) return original;
+        if (!ownNames.includes(override.name)) return original;
       }
       if (
         keepOwnSlot &&
@@ -1436,7 +1457,7 @@ export async function applyOverrideToCastFiles(
       delete replacement.overrideTtsVoice;
       return replacement;
     },
-    onlyBookDir,
+    onlyBook,
   );
   /* Override changes don't affect the base-voice catalog itself, but call
      this anyway so a future invocation refreshes /speakers cleanly if the
@@ -1454,8 +1475,9 @@ export async function applyTierToCastFiles(
   ttsModelKey: 'qwen3-tts-1.7b' | null,
   seriesFilter?: { author: string; series: string },
   /* #3711 -- a standalone book: no filter, write exactly this directory. The
-     caller holds the book's book-op (forEachMatchingCastCharacter's precondition). */
-  onlyBookDir?: string,
+     caller holds the book's book-op (forEachMatchingCastCharacter's precondition).
+     #6243 — or one row of it, by its own id. */
+  onlyBook?: OnlyBook,
 ): Promise<number> {
   return forEachMatchingCastCharacter(
     voiceId,
@@ -1469,6 +1491,6 @@ export async function applyTierToCastFiles(
       else replacement.ttsModelKey = ttsModelKey;
       return replacement;
     },
-    onlyBookDir,
+    onlyBook,
   );
 }
