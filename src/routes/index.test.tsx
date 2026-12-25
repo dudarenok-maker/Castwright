@@ -2629,4 +2629,35 @@ describe('SetupRoute — re-reads readiness while the voice engine is starting (
     expect(read).toHaveBeenCalledTimes(3);
     expect(shown()).toBe('pass / pass');
   });
+
+  it('gives up on a read that never answers and runs the one asked for meanwhile', async () => {
+    /* AbortSignal.timeout runs on a clock the fake timers do not drive. */
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    const read = vi
+      .spyOn(api, 'getSetupReadiness')
+      .mockResolvedValue(answer('pass'))
+      /* A cause that does not poll, so only the clicks ask for reads. */
+      .mockResolvedValueOnce(answer('venv-missing'))
+      /* Like fetch: settles only when its signal aborts it. */
+      .mockImplementationOnce(
+        (signal?: AbortSignal) =>
+          new Promise<Readiness>((_, reject) =>
+            signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+      );
+    await renderSetup();
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+
+    await tick(14_999);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shown()).toBe('venv-missing / pass');
+    await tick(1);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(shown()).toBe('pass / pass');
+  });
 });
