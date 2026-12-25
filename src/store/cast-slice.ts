@@ -7,6 +7,20 @@ import type { Character, AnalyseResponse, TtsEngine, VoiceMatchResponse } from '
    schema (mirrors voices-slice.ts's OverrideSlot for the Voice-side map). */
 type OverrideVoiceSlot = NonNullable<Character['overrideTtsVoices']>[string];
 
+/* #6243 — the fields POST .../copy-voice decides on the target row. */
+const COPIED_VOICE_KEYS = [
+  'voiceUuid',
+  'voiceState',
+  'ttsEngine',
+  'overrideTtsVoices',
+  'voiceStyle',
+  'voiceId',
+  'matchedFrom',
+  'matchFactors',
+  'declinedVoiceFrom',
+  'declinedVoiceUuids',
+] as const satisfies readonly (keyof Character)[];
+
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
    order). Mirrors the server's union (merge-analysis-cast.ts) so a manually-
    added or reuse-unioned alias isn't dropped when an analyser snapshot or a
@@ -265,6 +279,17 @@ export const castSlice = createSlice({
       if (!c) return;
       c.declinedVoiceFrom = a.payload.declinedVoiceFrom;
       c.declinedVoiceUuids = a.payload.declinedVoiceUuids;
+    },
+    /* #6243 — mirror the row the copy-voice route returned. The server has
+       already written it, so there is no persist rule: only the voice keys move,
+       and a key the row lacks is dropped. */
+    mirrorCopiedVoice: (s, a: PayloadAction<{ characterId: string; row: Character }>) => {
+      const c = s.characters.find((x) => x.id === a.payload.characterId);
+      if (!c) return;
+      for (const key of COPIED_VOICE_KEYS) {
+        if (a.payload.row[key] === undefined) delete c[key];
+        else Object.assign(c, { [key]: a.payload.row[key] });
+      }
     },
     /* Pin a character's voice so subsequent regenerates preserve it. The
        Profile Drawer's Lock button dispatches this; the change-log slice

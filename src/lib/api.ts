@@ -5424,6 +5424,77 @@ async function mockDeclineVoiceLink(args: DeclineVoiceLinkArgs): Promise<Decline
   return { declinedVoiceFrom: [args.fromBookId], declinedVoiceUuids: [], voiceUuid: null, separated: false, movedCharacterIds: [] };
 }
 
+/* #6243 — give a character its own copy of another character's designed voice.
+   `code` carries the server's refusal (`voice_exists`, `book_busy`, ...). */
+export interface CopyVoiceArgs {
+  bookId: string;
+  characterId: string;
+  sourceBookId: string;
+  sourceCharacterId: string;
+  replace?: boolean;
+}
+export interface CopyVoiceResponse {
+  copied: boolean;
+  character: Character;
+}
+
+async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
+  const { bookId, characterId, sourceBookId, sourceCharacterId, replace } = args;
+  const res = await fetch(
+    `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/copy-voice`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceBookId, sourceCharacterId, replace }),
+    },
+  ).catch(() => {
+    throw new Error(DECLINE_UNREACHABLE);
+  });
+  if (!res.ok) {
+    let detail = '';
+    let code: string | undefined;
+    try {
+      const body = (await res.json()) as { error?: string; code?: string };
+      detail = body.error ?? '';
+      code = body.code;
+    } catch {
+      /* not json */
+    }
+    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code });
+  }
+  return res.json();
+}
+
+async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
+  await wait(80);
+  const prev = MOCK_BOOK_STATES.get(args.bookId);
+  const target = prev?.cast?.characters.find((c) => c.id === args.characterId);
+  if (!prev?.cast || !target) throw new Error('That character is no longer in this book.');
+  if (target.overrideTtsVoices?.qwen?.name && !args.replace) {
+    throw Object.assign(new Error('This character already has a designed voice.'), {
+      code: 'voice_exists',
+    });
+  }
+  const voiceUuid = makeSecureUuid();
+  const character: Character = {
+    ...target,
+    voiceUuid,
+    ttsEngine: 'qwen',
+    voiceState: 'tuned',
+    overrideTtsVoices: { ...target.overrideTtsVoices, qwen: { name: `qwen-${voiceUuid}` } },
+  };
+  delete character.voiceId;
+  delete character.matchedFrom;
+  MOCK_BOOK_STATES.set(args.bookId, {
+    ...prev,
+    cast: {
+      ...prev.cast,
+      characters: prev.cast.characters.map((c) => (c.id === character.id ? character : c)),
+    },
+  });
+  return { copied: true, character };
+}
+
 /* POST /api/books/:bookId/cast/:characterId/reject-orphan-match  (#2040 Task
    17) — the orphaned-character-fallback banner's "not the same character"
    action. `characterId` is the LIVE character the orphaned id resolved onto
@@ -11689,6 +11760,7 @@ const real = {
   notLinkedTo: realNotLinkedTo,
   removeNotLinkedTo: realRemoveNotLinkedTo,
   declineVoiceLink: realDeclineVoiceLink,
+  copyVoice: realCopyVoice,
   rejectOrphanMatch: realRejectOrphanMatch,
   undoRejectOrphanMatch: realUndoRejectOrphanMatch,
   linkOrphanMatch: realLinkOrphanMatch,
@@ -12044,6 +12116,7 @@ const mock = {
   notLinkedTo: mockNotLinkedTo,
   removeNotLinkedTo: mockRemoveNotLinkedTo,
   declineVoiceLink: mockDeclineVoiceLink,
+  copyVoice: mockCopyVoice,
   rejectOrphanMatch: mockRejectOrphanMatch,
   undoRejectOrphanMatch: mockUndoRejectOrphanMatch,
   linkOrphanMatch: mockLinkOrphanMatch,
