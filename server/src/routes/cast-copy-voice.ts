@@ -128,7 +128,9 @@ castCopyVoiceRouter.post(
           const borrowed =
             !linkedTo && (borrowsVoiceLink(target, cast.characters) || target.voiceId === (src.voiceId ?? src.id));
           const sameVoice = own.kind === 'voice' && qwenVariantBaseKey(own.row) === sourceKey;
-          if (sameVoice && !borrowed) return { status: 200, body: { copied: false, character: target } };
+          /* Only a full link shares a voice on purpose. Without one the two rows write to one
+             file, so the target gets a file of its own. */
+          if (sameVoice && linkedTo) return { status: 200, body: { copied: false, character: target } };
 
           const language = bookStateLanguageOrNull(targetBook.state);
           if (
@@ -153,8 +155,9 @@ castCopyVoiceRouter.post(
             return refuse(409, `${target.name} already has a designed voice.`, 'voice_exists');
           }
 
-          const [current] = await dropStaleVariants([source]);
-          const wanted = Object.keys(current.overrideTtsVoices?.qwen?.variants ?? {});
+          /* On one shared voice the target can list a variant the source does not: it comes along. */
+          const current = await dropStaleVariants(sameVoice ? [source, own.row] : [source]);
+          const wanted = current.flatMap((r) => Object.keys(r.overrideTtsVoices?.qwen?.variants ?? {}));
           const copy = await mintVoiceCopy(sourceKey, wanted.length > 0);
           const emotions = copy.emotions.filter((e) => wanted.includes(e));
           const base: Row = linkedTo

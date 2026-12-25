@@ -39,6 +39,7 @@ let oneId: string;
 let twoId: string;
 let threeId: string;
 let hydrateCastReusedVoices: typeof import('../tts/hydrate-reused-voice-workspace.js').hydrateCastReusedVoices;
+let previewVoiceIdFor: typeof import('./qwen-voice.js').previewVoiceIdFor;
 let pickVoiceForEngine: typeof import('../tts/voice-mapping.js').pickVoiceForEngine;
 let runBookJob: typeof import('../workspace/book-jobs.js').runBookJob;
 
@@ -130,6 +131,7 @@ beforeAll(async () => {
   const { bookStateRouter } = await import('./book-state.js');
   const { castDesignRouter } = await import('./cast-design.js');
   ({ hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js'));
+  ({ previewVoiceIdFor } = await import('./qwen-voice.js'));
   ({ pickVoiceForEngine } = await import('../tts/voice-mapping.js'));
   const { makeBookId } = await import('../workspace/paths.js');
   oneId = makeBookId(AUTHOR, SERIES, 'Book One');
@@ -578,5 +580,49 @@ describe('POST copy-voice', () => {
       .send({ characterIds: ['maerin'], modelKey: 'qwen3-tts-0.6b' });
     expect(design.text).toContain('character_skipped');
     expect(await rendersAs()).toBe(key);
+  });
+
+  it('S2 separates two rows that share one voice file with no link, and leaves the file to the other', async () => {
+    voice(`${SRC_KEY}__sad.pt`);
+    voice(`${SRC_KEY}__sad.json`, '{"baseRev":"r1"}');
+    const shared = { voiceUuid: 'u_src', overrideTtsVoices: slot(SRC_KEY, { variants: { sad: { name: `${SRC_KEY}__sad` } } }) };
+    books([wren(), bob(shared)], [character('other', 'Other')]);
+    const before = snapshot();
+    const res = await copy({}, oneId);
+    expect(res.status).toBe(200);
+    expect(res.body.copied).toBe(true);
+    const after = row('Book One', 'bob');
+    expect(after.voiceUuid).not.toBe('u_src');
+    /* The voice is the same one, so nothing Bob had is lost: his own variant comes along. */
+    expect(after.overrideTtsVoices).toEqual(
+      slot(`qwen-${after.voiceUuid}`, { variants: { sad: { name: `qwen-${after.voiceUuid}__sad` } } }),
+    );
+    expect(row('Book One', 'wren')).toEqual(wren());
+    expect(snapshot().files.filter(([n]) => n.startsWith(SRC_KEY))).toEqual(before.files);
+  });
+
+  it('drops a bare voiceId of the source in another book', async () => {
+    books([wren()], [bob({ voiceId: 'v_wren' })]);
+    expect((await copy()).status).toBe(200);
+    expect(row('Book Two', 'bob')).not.toHaveProperty('voiceId');
+  });
+
+  it('drops a link borrowed from a character that is not the source', async () => {
+    books([wren()], [bob({ voiceId: 'v_else', matchedFrom: { bookTitle: 'Book One' } })]);
+    expect((await copy()).status).toBe(200);
+    expect(row('Book Two', 'bob')).not.toHaveProperty('voiceId');
+    expect(row('Book Two', 'bob')).not.toHaveProperty('matchedFrom');
+  });
+
+  it("removes the target's staged preview of the voice it leaves, and no other row's", async () => {
+    books([wren()], [designedBob()]);
+    voice(`${BOB_KEY}.pt`);
+    const mine = `${previewVoiceIdFor(BOB_KEY, twoId, 'bob')}.pt`;
+    const theirs = `${previewVoiceIdFor(BOB_KEY, twoId, 'cal')}.pt`;
+    voice(mine);
+    voice(theirs);
+    expect((await copy({ replace: true })).status).toBe(200);
+    expect(existsSync(join(qwenDir(), mine))).toBe(false);
+    expect(existsSync(join(qwenDir(), theirs))).toBe(true);
   });
 });
