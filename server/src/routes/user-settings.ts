@@ -117,8 +117,19 @@ interface PersonaWriter {
   sendsChapterTextOnFallback: boolean;
 }
 
-function personaWriter(): PersonaWriter {
-  const selection = resolvePersonaSelection();
+function personaWriter(endpoints: UserSettings['analyzerEndpoints']): PersonaWriter {
+  let selection = resolvePersonaSelection();
+  /* A chosen endpoint that is no longer saved cannot write. Only the report says so here: a
+     design job stops with its own single error. */
+  if (selection.engine === 'openai') {
+    const { endpointId } = selection;
+    if (!endpoints.some((e) => e.id === endpointId)) {
+      selection = {
+        engine: null,
+        problem: `Voice descriptions are set to the endpoint "${endpointId}", which no longer exists. Pick a model again in Advanced settings.`,
+      };
+    }
+  }
   const { effective, source } = resolveKnob(getKnob('analyzer.personaGeneration.engine')!);
   const hasKey = Boolean(getResolvedGeminiApiKey());
   /* `gemini` from the environment with no key is the line old installers wrote, not a choice. */
@@ -163,7 +174,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
     resolvedTtsModelKey: getResolvedTtsModelKey(),
     resolvedSidecarUrl: getResolvedSidecarUrl(),
     ...(automatic !== null ? { automaticAnalysisModel: automatic } : {}),
-    personaWriter: personaWriter(),
+    personaWriter: personaWriter(settings.analyzerEndpoints),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */

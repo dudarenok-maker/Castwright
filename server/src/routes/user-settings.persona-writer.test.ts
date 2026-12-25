@@ -190,11 +190,17 @@ describe('personaWriter in the settings response', () => {
     expect(await getWriter()).toMatchObject({ engine: 'gemini', choice: 'chosen', lockedByEnv: true });
   });
 
-  it('labels an endpoint that is gone with its id and no problem', async () => {
+  it('reports no writer for a chosen endpoint that is gone, naming its id', async () => {
     await saveLabEndpoint();
     await saveConfig({ [KNOB]: 'openai:lab::qwen3' });
     await us.mutateUserSettings(() => ({ analyzerEndpoints: [] }));
-    expect(await getWriter()).toMatchObject({ engine: 'openai:lab::qwen3', label: 'lab', problem: null });
+    expect(await getWriter()).toMatchObject({
+      engine: null,
+      label: null,
+      problem:
+        'Voice descriptions are set to the endpoint "lab", which no longer exists. Pick a model again in Advanced settings.',
+      choice: 'chosen',
+    });
   });
 
   it('sendsChapterTextOnFallback is true with a key, the Gemini fallback and a local or endpoint primary', async () => {
