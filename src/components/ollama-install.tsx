@@ -356,7 +356,13 @@ export function OllamaInstall({ onInstalled }: { onInstalled?: () => void } = {}
           engine to Gemini above.
         </p>
       </div>
-      <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
+      <PrimaryButton
+        variant="dark"
+        onClick={startInstall}
+        disabled={busy}
+        icon={false}
+        className={TOUCH_TARGET}
+      >
         {busy ? 'Starting…' : 'Install Ollama'}
       </PrimaryButton>
       {error && <p className="text-xs text-rose-700">{error}</p>}

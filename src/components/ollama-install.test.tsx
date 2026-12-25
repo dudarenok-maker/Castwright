@@ -295,6 +295,14 @@ describe('OllamaInstall — touch targets', () => {
     fireEvent.click(await screen.findByRole('button', { name: /install ollama/i }));
   };
 
+  it('Install Ollama on the not-detected card', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse({ installed: false, version: null })),
+    );
+    render(<OllamaInstall />);
+    expectTouchTarget(await screen.findByRole('button', { name: 'Install Ollama' }));
+  });
+
   it('Re-check on the installed card', async () => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(jsonResponse({ installed: true, version: 'ollama version 0.5.4' })),
