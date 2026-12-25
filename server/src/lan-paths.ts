@@ -1,12 +1,15 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, sep } from 'node:path';
+import { isContainer } from './container.js';
 import type { Request } from './http.js';
 import { isLoopbackRequest } from './loopback.js';
 
 /* #4446 — host paths in route bodies leak the OS username (the home dir) to
    LAN peers. Loopback keeps full paths; everyone else gets the home prefix
-   collapsed to `~`. A path not under home is passed through unchanged. */
+   collapsed to `~`. A path not under home is passed through unchanged. In a
+   container (#433) home is the data volume, not a person's folder, and messages
+   name the real path so it can be found. */
 
 /* `shortPaths`: paths the OS wrote in 8.3 form, the alias is learned from them (win32
    only; default `os.tmpdir()` and the TEMP/TMP/APPDATA/LOCALAPPDATA env paths).
@@ -125,6 +128,7 @@ function trimHome(home: string, win: boolean): string {
 }
 
 export function collapseHomePath(p: string, opts: PathOpts = {}): string {
+  if (isContainer()) return p;
   const win = (opts.platform ?? process.platform) === 'win32';
   const home = trimHome(opts.home ?? homedir(), win);
   if (!home) return p;
@@ -152,10 +156,17 @@ export function pathForClient(req: Request, p: string): string {
   return isLoopbackRequest(req) ? p : collapseHomePath(p);
 }
 
+/* A home written as a rooted path (`/data`, `\\nas\ann`) can also be the tail of a
+   longer one (`/srv/data`), so it must not follow a path-name character. A
+   compiler flag (`-I/home/ann`) or a colour code glued to the path does not count.
+   A drive-letter home needs no such check. */
+const notInsideAPath = (win: boolean) =>
+  `(?<![\\p{L}\\p{N}_.~-](?<!(?:^|[\\s'"=])-[A-Za-z])(?<!\\x1b\\[[\\d;]*m)${win ? '[\\\\/]' : '/'}*)`;
+
 /* Free-text variant: collapse every `<home>` occurrence inside a message
    (error strings that embed an absolute path). Loopback keeps the text. */
 export function textForClient(req: Request, text: string, opts: PathOpts = {}): string {
-  if (isLoopbackRequest(req)) return text;
+  if (isLoopbackRequest(req) || isContainer()) return text;
   const win = (opts.platform ?? process.platform) === 'win32';
   const home = trimHome(opts.home ?? homedir(), win);
   if (!home) return text;
@@ -165,7 +176,9 @@ export function textForClient(req: Request, text: string, opts: PathOpts = {}): 
      the end (`ann.` collapses, `ann.old` does not) and is left in the output. */
   const stop = `$|[\\s'"\`)\\]}>:,;]`;
   const end = `(?=${win ? '[\\\\/]' : '/'}|${stop}|[.!?]+(?:${stop}))`;
-  return text.replace(new RegExp(`${homeRegexSource(home, win, opts.shortPaths, opts.resolve)}${end}`, win ? 'gi' : 'g'), '~');
+  const start = (win ? /^[\\/]/ : /^\//).test(home) ? notInsideAPath(win) : '';
+  const source = `${start}${homeRegexSource(home, win, opts.shortPaths, opts.resolve)}${end}`;
+  return text.replace(new RegExp(source, win ? 'giu' : 'gu'), '~');
 }
 
 /* Install/bootstrap/pull job snapshots: `step` / `error` are free text that can

@@ -799,6 +799,12 @@ sidecarHealthRouter.post('/restart', async (_req: Request, res: Response) => {
       error: 'No active supervisor — sidecar auto-start is disabled or the server is still booting.',
     });
   }
+  /* #433 — parked: nothing may be restarted until the runtime is installed.
+     Optional call: tests register partial supervisor stubs. */
+  const parkedReason = supervisor.parked?.();
+  if (parkedReason) {
+    return res.status(409).json({ ok: false, error: parkedReason });
+  }
   const handle = supervisor.current();
   if (!handle) {
     /* A code-43 streak trip (Wave 2 §W2.5) also leaves current()===null, but

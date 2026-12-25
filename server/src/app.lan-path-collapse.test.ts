@@ -507,11 +507,17 @@ describe('install job routes collapse step/error on the real app (#4446/#4498, r
   });
   const stub = () => ({ getJob: () => job(), recheck: async () => job(), start: () => job(), detect: async () => ({}) }) as any;
 
-  it('venv bootstrap, kokoro and ollama job GETs: loopback full, LAN ~', async () => {
+  it('venv bootstrap, kokoro, ollama and ffmpeg job GETs: loopback full, LAN ~', async () => {
     (await import('./routes/venv-bootstrap.js')).setVenvBootstrap(stub());
     (await import('./routes/kokoro-install.js')).setKokoroInstallBootstrap(stub());
     (await import('./routes/ollama-health.js')).setOllamaBootstraps({ install: stub() });
-    for (const p of ['/api/setup/venv/bootstrap/jx', '/api/kokoro/install/jx', '/api/ollama/install/jx']) {
+    (await import('./routes/ffmpeg-install.js')).setFfmpegInstallBootstrap(stub());
+    for (const p of [
+      '/api/setup/venv/bootstrap/jx',
+      '/api/kokoro/install/jx',
+      '/api/ollama/install/jx',
+      '/api/ffmpeg/install/jx',
+    ]) {
       const lo = await getJson('127.0.0.1', p);
       expect(lo.body.step, p).toContain(home);
       if (lanIp) {

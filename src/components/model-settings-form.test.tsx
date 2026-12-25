@@ -24,6 +24,7 @@ vi.mock('../lib/api', () => ({
     putGeminiKey: vi.fn(),
     getGpuDevices: vi.fn().mockResolvedValue({ devices: [], cpu: true }),
     previewAnalyzerEndpointModels: vi.fn(),
+    getAppInfo: vi.fn().mockResolvedValue({ container: false }),
   },
 }));
 
@@ -33,7 +34,9 @@ vi.mock('./ollama-install', () => ({
   OllamaInstall: () => <div data-testid="mock-ollama-install" />,
 }));
 vi.mock('./model-pull-status', () => ({
-  ModelPullStatus: () => <div data-testid="mock-model-pull-status" />,
+  ModelPullStatus: ({ inContainer }: { inContainer?: boolean }) => (
+    <div data-testid="mock-model-pull-status" data-in-container={String(inContainer)} />
+  ),
 }));
 
 const PASS: BlockerDiagnosis = { status: 'pass', cause: 'pass', message: '', remediation: '' };
@@ -524,5 +527,70 @@ describe('ModelSettingsForm — Automatic analysis model (#5127, plan 301 Task 3
     renderAutomatic({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' });
     expect(modelSelect().value).toBe('qwen3.5:4b');
     expect(engineSelect().value).toBe('gemini');
+  });
+});
+
+/* Plan 307 (#433) — inside a container "Install Ollama" cannot work, in Model
+   Manager just as in the setup wizard. */
+describe('ModelSettingsForm and the container', () => {
+  type Info = Awaited<ReturnType<typeof api.getAppInfo>>;
+  const appInfo = (container: boolean) => ({ container }) as unknown as Info;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(false));
+  });
+
+  it('outside a container offers Install Ollama and no compose instructions', async () => {
+    renderForm();
+    expect(await screen.findByTestId('mock-ollama-install')).toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute(
+      'data-in-container',
+      'false',
+    );
+  });
+
+  it('in a container never offers Install Ollama and says how to get one', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    renderForm();
+    const help = await screen.findByTestId('analysis-container-ollama');
+    expect(help).toHaveTextContent('COMPOSE_PROFILES=ollama');
+    expect(screen.queryByTestId('mock-ollama-install')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute('data-in-container', 'true');
+  });
+
+  const LAST_SENTENCE =
+    'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
+
+  it('outside a container says it installs the Ollama daemon', async () => {
+    renderForm();
+    await screen.findByTestId('mock-ollama-install');
+    expect(
+      screen.getByText(
+        `Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('in a container says Ollama is set up in the .env file', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    renderForm();
+    expect(
+      await screen.findByText(
+        `Pull analyzer model weights without dropping to a terminal. Ollama runs next to this container and is set up in the .env file. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Install the Ollama daemon/)).not.toBeInTheDocument();
+  });
+
+  it('offers neither before /api/info answers', async () => {
+    vi.mocked(api.getAppInfo).mockReturnValue(new Promise<Info>(() => {}));
+    renderForm();
+    /* Wait for the card's other async content, so the absence is not just "too early". */
+    await screen.findByTestId('admin-analyzer-readiness');
+    expect(screen.queryByTestId('mock-ollama-install')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { selectBindHost } from './bind-host.js';
+import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 
 describe('selectBindHost (srv-19)', () => {
   it('binds loopback (127.0.0.1) by default in plain-HTTP mode', () => {
@@ -24,5 +24,22 @@ describe('selectBindHost (srv-19)', () => {
 
   it('BIND_HOST takes precedence over HOST', () => {
     expect(selectBindHost(false, { BIND_HOST: '0.0.0.0', HOST: '10.0.0.1' })).toBe('0.0.0.0');
+  });
+});
+
+describe('describeCertlessHttpBind (#433)', () => {
+  const unreachable = " Phones/tablets can't reach this until certs exist.";
+
+  it.each(['127.0.0.1', '127.0.0.2', '::1', 'localhost'])('calls %s loopback', (host) => {
+    expect(describeCertlessHttpBind(host, 8080)).toBe(`on loopback :8080 instead.${unreachable}`);
+  });
+
+  it.each([
+    ['0.0.0.0', 'on 0.0.0.0:8080 instead.'],
+    ['192.168.1.50', 'on 192.168.1.50:8080 instead.'],
+    ['::', 'on [::]:8080 instead.'],
+    ['', 'on all interfaces :8080 instead.'],
+  ])('names the wider bind %j and does not claim phones are shut out', (host, expected) => {
+    expect(describeCertlessHttpBind(host, 8080)).toBe(expected);
   });
 });

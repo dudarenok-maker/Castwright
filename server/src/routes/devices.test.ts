@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import type { Express } from 'express';
+import { CONTAINER_LAN_OFF_HINT } from '../container-lan-hint.js';
 
 vi.mock('./export-lan.js', async (orig) => ({
   ...(await orig<typeof import('./export-lan.js')>()),
@@ -675,5 +676,59 @@ describe('devices route (srv-33)', () => {
         expect(Object.prototype.hasOwnProperty.call(d, key)).toBe(true);
       }
     }
+  });
+});
+
+// ops-2 (#433) -- in a container with LAN off, Docker's bridge makes every
+// browser look remote, so the origin check would send the user to the computer
+// they are already on. The LAN compose instruction has to come first.
+describe('POST /api/devices/pair-session in a container (#433)', () => {
+  // `bridged` gives the request the peer address Docker's bridge hands it.
+  const post = (bridged: boolean, selfBind = false) => {
+    const a = express();
+    a.use(express.json());
+    if (bridged)
+      a.use((req, _res, next) => {
+        Object.defineProperty(req, 'ip', { value: '172.18.0.1' });
+        next();
+      });
+    a.use('/api', devicesRouter);
+    return request(a).post('/api/devices/pair-session').send({ label: 'Phone', selfBind });
+  };
+
+  afterEach(() => {
+    delete process.env.CASTWRIGHT_CONTAINER;
+  });
+
+  it.each([
+    ['a bridged browser', true, false],
+    ['a bridged "Authorize this browser"', true, true],
+    ['a loopback caller', false, false],
+  ])('with LAN off answers %s with the LAN compose instruction', async (_n, bridged, selfBind) => {
+    process.env.CASTWRIGHT_CONTAINER = '1';
+    process.env.LAN_HTTPS = '0';
+    const res = await post(bridged, selfBind);
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: CONTAINER_LAN_OFF_HINT });
+    expect(res.body.error).toContain('docker-compose.lan.yml');
+  });
+
+  it.each([
+    ['outside a container with LAN off', undefined, '0'],
+    ['outside a container with LAN on', undefined, '1'],
+    ['in a container with LAN on', '1', '1'],
+  ])('keeps the origin refusal %s', async (_n, container, lanHttps) => {
+    if (container) process.env.CASTWRIGHT_CONTAINER = container;
+    process.env.LAN_HTTPS = lanHttps;
+    const res = await post(true);
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: lanAuth.pairingOriginHint() });
+  });
+
+  it('in a container with LAN on still issues a session to a loopback caller', async () => {
+    process.env.CASTWRIGHT_CONTAINER = '1';
+    const res = await post(false);
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBeTruthy();
   });
 });

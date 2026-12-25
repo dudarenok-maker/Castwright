@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { BlockerFixAction } from './blocker-fix-action';
 import { api, type BlockerDiagnosis } from '../lib/api';
 
@@ -175,6 +175,28 @@ describe('BlockerFixAction', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
+  it('a Recheck the restarted server no longer knows shows its error (#433)', async () => {
+    const onDone = vi.fn();
+    const job = { id: '5', status: 'installing', step: null, error: null };
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/recheck')
+          ? jsonResponse({ error: 'Unknown install job.' }, { status: 404 })
+          : jsonResponse({ ...job, manualInstallerPath: 'C:\\tmp\\OllamaSetup.exe' }),
+      ),
+    );
+    render(
+      <BlockerFixAction
+        diagnosis={{ status: 'fail', cause: 'ollama-unreachable', message: 'x', remediation: 'y', action: { kind: 'ollama-install', label: 'Install Ollama' } }}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /install ollama/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /recheck/i }));
+    expect(await screen.findByText('Unknown install job.')).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   describe('#2344 — sidecar-restart routed through api.restartSidecar(), not a raw fetch', () => {
     const SIDECAR_RESTART_ACTION: BlockerDiagnosis = {
       status: 'fail',
@@ -232,5 +254,218 @@ describe('BlockerFixAction', () => {
       expect(screen.queryByText(/sidecar restart failed/i)).toBeNull();
       expect(screen.queryByText(/\{"ok"/)).toBeNull();
     });
+  });
+});
+
+describe('BlockerFixAction ffmpeg-install (#433)', () => {
+  it('POSTs the ffmpeg install job, polls it, and calls onDone', async () => {
+    const onDone = vi.fn();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(
+          init?.method === 'POST'
+            ? { id: '1', status: 'detecting', step: null, error: null }
+            : { id: '1', status: 'installed', step: null, error: null },
+        ),
+      ),
+    );
+    render(
+      <BlockerFixAction
+        diagnosis={{
+          status: 'fail',
+          cause: 'both-missing',
+          message: 'x',
+          remediation: 'y',
+          action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
+        }}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /install ffmpeg/i }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/ffmpeg/install',
+      '/api/ffmpeg/install/1',
+    ]);
+  });
+});
+
+describe('BlockerFixAction voice engine runtime actions (#433)', () => {
+  const fetchMock = vi.fn();
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const posts = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
+
+  const RETRY: BlockerDiagnosis = {
+    status: 'warn',
+    cause: 'venv-update-failed',
+    message: 'The voice engine runtime could not be updated.',
+    remediation: 'Retry the update.',
+    action: { kind: 'venv-update', label: 'Retry the update' },
+  };
+  const REBUILD: BlockerDiagnosis = {
+    status: 'fail',
+    cause: 'venv-broken',
+    message: 'The voice engine runtime looks incomplete.',
+    remediation: 'Rebuild it.',
+    action: { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+  };
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the Retry button for a failed update and posts { update: true }', async () => {
+    fetchMock.mockResolvedValue(json({ id: '9', status: 'bootstrapping', step: null, error: null }));
+    render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the update' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe('/api/setup/venv/bootstrap');
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ update: true });
+    expect(posts()[0][1].headers).toEqual({ 'Content-Type': 'application/json' });
+  });
+
+  it('still shows no button for another warn', () => {
+    render(
+      <BlockerFixAction diagnosis={{ ...RETRY, cause: 'weights-missing' }} onDone={() => {}} />,
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('posts { rebuild: true } only after the confirmation', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/api/setup/models-status'
+          ? json({
+              runtime: { wantedProfile: 'amd' },
+              engines: {
+                qwen: { state: 'ready', packageFault: 'ok' },
+                coqui: { state: 'ready', packageFault: 'ok' },
+              },
+            })
+          : json({ id: '9', status: 'bootstrapping', step: null, error: null }),
+      ),
+    );
+    render(<BlockerFixAction diagnosis={REBUILD} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('about 16 GB');
+    /* AMD brings Qwen with the runtime, so only Coqui is named. */
+    expect(dialog).toHaveTextContent('Coqui must be installed again');
+    expect(dialog).not.toHaveTextContent('Qwen');
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild runtime' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ rebuild: true });
+  });
+
+  it("shows a 409's own sentence", async () => {
+    fetchMock.mockResolvedValue(json({ error: 'A generation job is running.' }, 409));
+    render(<BlockerFixAction diagnosis={RETRY} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the update' }));
+    expect(await screen.findByText('A generation job is running.')).toBeInTheDocument();
+  });
+});
+
+/* #433 review — a restarted server answers 404 for the job: stop waiting. */
+describe('BlockerFixAction — the job is gone', () => {
+  it('stops polling and asks the parent to re-read', async () => {
+    vi.useFakeTimers();
+    try {
+      const onDone = vi.fn();
+      const polls = vi.fn();
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          return Promise.resolve(
+            jsonResponse({ id: '1', status: 'bootstrapping', step: null, error: null }),
+          );
+        }
+        polls();
+        return Promise.resolve(jsonResponse({ error: 'no such job' }, { status: 404 }));
+      });
+      render(<BlockerFixAction diagnosis={VENV_MISSING} onDone={onDone} />);
+      fireEvent.click(screen.getByRole('button', { name: /set up the voice engine runtime/i }));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(polls).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole('button', { name: /set up the voice engine runtime/i }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/* #433 review — one failed or hung poll must not end the fix button's loop. */
+describe('BlockerFixAction — a missed poll', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const running = { id: '1', status: 'bootstrapping', step: null, error: null };
+  const installed = () => Promise.resolve(jsonResponse({ ...running, status: 'installed' }));
+
+  async function start(failure: () => Promise<Response>) {
+    const onDone = vi.fn();
+    const polls = vi.fn<(init?: RequestInit) => void>();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(jsonResponse(running, { status: 202 }));
+      polls(init);
+      return polls.mock.calls.length === 1 ? failure() : installed();
+    });
+    render(<BlockerFixAction diagnosis={VENV_MISSING} onDone={onDone} />);
+    fireEvent.click(screen.getByRole('button', { name: /set up the voice engine runtime/i }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    return { onDone, polls };
+  }
+
+  it.each([
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    [
+      'a 502 with an HTML body',
+      () => Promise.resolve(new Response('<html>Bad Gateway</html>', { status: 502 })),
+    ],
+    [
+      'a 500 with a JSON body',
+      () => Promise.resolve(jsonResponse({ error: 'boom' }, { status: 500 })),
+    ],
+    ['an aborted request', () => Promise.reject(new DOMException('aborted', 'AbortError'))],
+  ])('keeps polling after %s, says so, and finishes', async (_label, failure) => {
+    const { onDone, polls } = await start(failure);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.getByText(/connection lost.*retrying/i)).toBeInTheDocument();
+    expect(screen.getByRole('button')).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(polls).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403])('stops polling on a %s and says to pair again', async (status) => {
+    const { onDone, polls } = await start(() =>
+      Promise.resolve(jsonResponse({ error: 'no' }, { status })),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(polls).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer authorized.*paired again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/connection lost/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /set up the voice engine runtime/i }),
+    ).toBeEnabled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('gives each poll a timeout signal', async () => {
+    const { polls } = await start(installed);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(polls.mock.calls[0]?.[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 });

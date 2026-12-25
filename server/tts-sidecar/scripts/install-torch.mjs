@@ -11,11 +11,12 @@
 // install-index also needs the profile overlay (requirements/<profile>.txt) to keep its torch== and
 // torchaudio== pins as TOP-LEVEL lines: older releases read those lines to pre-install from the index,
 // and refuse the upgrade at load-planner when there are none (a pin inside an -r include is not read).
-// install-torch.mjs — pre-install the ROCm torch wheels for the AMD profile
-// BEFORE the engine packages, so coqui-tts / qwen-tts see torch already
-// satisfied (the amd-rocm.txt overlay deliberately pins no torch — the alpha
-// ROCm local-version tags can't be matched by a `torch==` spec). No-op for
-// nvidia / cpu / apple, where torch is pulled from PyPI via the overlay.
+// The one exception is amd on linux in a container, whose recipe carries its own `specs`; the in-app
+// upgrade is off there, so no older release plans it.
+// install-torch.mjs — pre-install torch BEFORE the engine packages, so
+// coqui-tts / qwen-tts see it already satisfied: ROCm wheels for amd on win32,
+// a dedicated index for nvidia (cu128), cpu on linux, and amd in a container
+// (ROCm). No-op otherwise, where torch is pulled from PyPI via the overlay.
 // Pure planner (planTorchPreinstall) + guarded CLI, mirroring install-qwen3.mjs.
 //
 // Usage (Phase 2 bootstrap wires this; manual form for testing):
@@ -25,6 +26,7 @@
 // exercise planTorchPreinstall without a venv.
 
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { installRecipe } from './accelerator-profile.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
@@ -32,14 +34,16 @@ import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
  * Decide whether torch must be pre-installed BEFORE the requirements overlay for
  * this (profile, platform), and how:
  *   - AMD: from explicit `{wheels:[…]}` (alpha ROCm previews) → `install`.
- *   - NVIDIA: from a torch-only `{source:'index', url}` (cu128) → `install-index`,
- *     because PyPI's default torch wheel is CPU-only on Windows. The exact specs
- *     are read from the overlay by the caller (single source of truth).
- *   - cpu/apple: torch comes from PyPI via the overlay → `skip`.
+ *   - from a torch-only `{source:'index', url}` → `install-index`: nvidia (cu128,
+ *     because PyPI's default torch wheel is CPU-only on Windows), cpu on linux,
+ *     and amd in a container. The specs are the plan's `specs` when it has them,
+ *     else read from the overlay by the caller.
+ *   - otherwise torch comes from PyPI via the overlay (or, amd on native linux,
+ *     there is no wheel) → `skip`.
  * Pure — no I/O.
  * @returns {{action:'skip', reason:string}
  *   | {action:'install', wheels:string[]}
- *   | {action:'install-index', url:string}}
+ *   | {action:'install-index', url:string, specs?:string[]}}
  */
 export function planTorchPreinstall(profile, platform) {
   const recipe = installRecipe(profile, platform);
@@ -48,9 +52,22 @@ export function planTorchPreinstall(profile, platform) {
     return { action: 'install', wheels: pre.wheels };
   }
   if (pre && pre.source === 'index' && pre.url) {
-    return { action: 'install-index', url: pre.url };
+    return { action: 'install-index', url: pre.url, ...(pre.specs ? { specs: pre.specs } : {}) };
   }
   return { action: 'skip', reason: 'torch comes from the overlay / PyPI for this profile' };
+}
+
+/**
+ * The `pip` arguments that carry out a non-skip plan, for the standalone CLI.
+ * @param {{action:string, wheels?:string[], url?:string, specs?:string[]}} plan
+ * @param {string[]} overlaySpecs the overlay's torch pins, used when the plan has none
+ * @returns {string[]}
+ */
+export function torchPreinstallPipArgs(plan, overlaySpecs) {
+  if (plan.action === 'install-index') {
+    return ['install', '--no-cache-dir', ...(plan.specs ?? overlaySpecs), '--index-url', plan.url];
+  }
+  return ['install', '--no-cache-dir', ...plan.wheels];
 }
 
 // See scripts/lib/is-main-module.mjs — an un-realpathed comparison misses
@@ -67,10 +84,24 @@ if (isDirectlyInvoked(import.meta.url)) {
     process.stderr.write('[install-torch] FAIL: pass the venv python path as the first arg.\n');
     process.exit(1);
   }
-  process.stdout.write(`[install-torch] pre-installing ${plan.wheels.length} ROCm wheel(s):\n`);
-  for (const w of plan.wheels) process.stdout.write(`  ${w}\n`);
+  const overlaySpecs =
+    plan.action === 'install-index' && !plan.specs
+      ? readFileSync(
+          // Only nvidia and cpu plans lack `specs` (amd's carries its own).
+          new URL(
+            `../requirements/${profile === 'cpu' ? 'cpu.txt' : 'nvidia-cuda.txt'}`,
+            import.meta.url,
+          ),
+          'utf8',
+        )
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => /^(torch|torchaudio)==/.test(l))
+      : [];
+  const pipArgs = torchPreinstallPipArgs(plan, overlaySpecs);
+  process.stdout.write(`[install-torch] pip ${pipArgs.join(' ')}\n`);
   const code =
-    spawnSync(python, ['-m', 'pip', 'install', '--no-cache-dir', ...plan.wheels], {
+    spawnSync(python, ['-m', 'pip', ...pipArgs], {
       stdio: 'inherit',
       windowsHide: true,
     }).status ?? 1;

@@ -21,7 +21,7 @@ import { useAppInfo } from '../lib/use-app-info';
 import { api } from '../lib/api';
 import type { UpdateStatus } from '../lib/types';
 
-function Card({ children }: { children: React.ReactNode }) {
+function Card({ inContainer, children }: { inContainer: boolean; children: React.ReactNode }) {
   return (
     <section
       data-testid="upgrade-card"
@@ -29,8 +29,9 @@ function Card({ children }: { children: React.ReactNode }) {
     >
       <h2 className="text-base font-semibold text-ink">Application updates</h2>
       <p className="mt-1 text-xs text-ink/60">
-        Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are
-        preserved, and every book is backed up before any data migration.
+        {inContainer
+          ? 'Castwright is running in a container. To update, run docker compose pull, then docker compose up -d. Your library, settings and voices are kept.'
+          : 'Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are preserved, and every book is backed up before any data migration.'}
       </p>
       <div className="mt-4">{children}</div>
     </section>
@@ -43,6 +44,7 @@ export function UpgradeCard() {
   const { info } = useAppInfo();
   const fileRef = useRef<HTMLInputElement>(null);
   const runningVersion = info?.appVersion ?? '…';
+  const inContainer = info?.container === true;
 
   /* Best-effort "is a newer release out?" check. Fail-open: on an unreachable
      source (private repo / offline) `update` stays null OR carries
@@ -72,7 +74,7 @@ export function UpgradeCard() {
   };
 
   return (
-    <Card>
+    <Card inContainer={inContainer}>
       <p className="text-sm text-ink/80">
         You&apos;re running <span className="font-semibold">v{runningVersion}</span>
         {info?.sidecarVersion ? ` · sidecar v${info.sidecarVersion}` : ''}.
@@ -108,23 +110,27 @@ export function UpgradeCard() {
         </Link>
       </p>
 
-      <input ref={fileRef} type="file" accept=".zip" onChange={onPick} className="hidden" />
-      <button
-        type="button"
-        onClick={() => fileRef.current?.click()}
-        disabled={upgrade.status === 'staging' || upgrade.status === 'applying'}
-        className={
-          updateAvailable
-            ? 'mt-3 min-h-[44px] fine-pointer:min-h-0 rounded-xl bg-magenta px-4 py-2 text-sm font-medium text-white hover:bg-magenta/90 disabled:opacity-50'
-            : 'mt-3 min-h-[44px] fine-pointer:min-h-0 rounded-xl border border-ink/15 px-4 py-2 text-sm font-medium text-ink/70 hover:bg-ink/5 disabled:opacity-50'
-        }
-      >
-        {upgrade.status === 'staging'
-          ? 'Validating…'
-          : updateAvailable
-            ? 'Apply update package…'
-            : 'Apply a package manually…'}
-      </button>
+      {!inContainer && (
+        <>
+          <input ref={fileRef} type="file" accept=".zip" onChange={onPick} className="hidden" />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={upgrade.status === 'staging' || upgrade.status === 'applying'}
+            className={
+              updateAvailable
+                ? 'mt-3 min-h-[44px] fine-pointer:min-h-0 rounded-xl bg-magenta px-4 py-2 text-sm font-medium text-white hover:bg-magenta/90 disabled:opacity-50'
+                : 'mt-3 min-h-[44px] fine-pointer:min-h-0 rounded-xl border border-ink/15 px-4 py-2 text-sm font-medium text-ink/70 hover:bg-ink/5 disabled:opacity-50'
+            }
+          >
+            {upgrade.status === 'staging'
+              ? 'Validating…'
+              : updateAvailable
+                ? 'Apply update package…'
+                : 'Apply a package manually…'}
+          </button>
+        </>
+      )}
 
       {upgrade.status === 'error' && upgrade.error && (
         <p role="alert" className="mt-3 text-sm text-red-600">

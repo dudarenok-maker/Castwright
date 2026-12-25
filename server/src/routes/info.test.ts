@@ -44,6 +44,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -97,6 +98,16 @@ describe('GET /api/info', () => {
     vi.mocked(currentRepairEpoch).mockReturnValueOnce('epoch-1');
     const res = await request(app).get('/api/info');
     expect(res.body.repairEpoch).toBe('epoch-1');
+  });
+
+  it.each([
+    ['1', true],
+    ['0', false],
+    [undefined, false],
+  ])('reports container when CASTWRIGHT_CONTAINER is %s (#433)', async (value, expected) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', value);
+    const res = await request(app).get('/api/info');
+    expect(res.body.container).toBe(expected);
   });
 
   it('reports host hardware for the device panel (fs-43)', async () => {

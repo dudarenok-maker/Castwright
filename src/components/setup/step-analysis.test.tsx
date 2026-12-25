@@ -18,6 +18,8 @@ import type { SetupReadiness } from '../../lib/api';
 
 const getOllamaHealthMock = vi.fn();
 
+const getAppInfoMock = vi.fn();
+
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api');
   return {
@@ -25,6 +27,7 @@ vi.mock('../../lib/api', async () => {
     api: {
       ...actual.api,
       getOllamaHealth: () => getOllamaHealthMock(),
+      getAppInfo: () => getAppInfoMock(),
     },
   };
 });
@@ -44,6 +47,8 @@ function jsonResponse(body: unknown, init: { status?: number } = {}) {
 }
 
 beforeEach(() => {
+  getAppInfoMock.mockReset();
+  getAppInfoMock.mockResolvedValue({ container: false });
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockImplementation((url: string) => {
@@ -118,5 +123,61 @@ describe('StepAnalysis', () => {
     const local = screen.getByText(/local via ollama/i);
     const gemini = screen.getByText(/online via gemini/i);
     expect(local.compareDocumentPosition(gemini) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+/* Plan 307 task 8 (#433) — inside a container "Install Ollama" cannot work. */
+describe('StepAnalysis and the container', () => {
+  const show = () =>
+    render(
+      <Provider store={makeStore()}>
+        <StepAnalysis readiness={readiness} onRefetch={() => {}} />
+      </Provider>,
+    );
+  const ollamaMissing = () =>
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        jsonResponse(url.includes('/detect') ? { installed: false, version: null } : {}),
+      ),
+    );
+
+  it('outside a container offers Install Ollama and no compose instructions', async () => {
+    ollamaMissing();
+    show();
+    expect(await screen.findByRole('button', { name: /install ollama/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
+  });
+
+  it('in a container never offers Install Ollama and says how to get one', async () => {
+    getAppInfoMock.mockResolvedValue({ container: true });
+    ollamaMissing();
+    show();
+    const help = await screen.findByTestId('analysis-container-ollama');
+    expect(help).toHaveTextContent('COMPOSE_PROFILES=ollama');
+    expect(help).toHaveTextContent('OLLAMA_URL');
+    expect(help).toHaveTextContent('docker compose up -d');
+    expect(help).toHaveTextContent(/can’t be changed here/i);
+    expect(help).toHaveTextContent(/recreates the container/i);
+    expect(help).toHaveTextContent(/install in progress finish first/i);
+    expect(screen.queryByRole('button', { name: /install ollama/i })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain('/api/ollama/detect');
+  });
+
+  it('in a container the unreachable notice does not tell the user to install Ollama', async () => {
+    getAppInfoMock.mockResolvedValue({ container: true });
+    getOllamaHealthMock.mockResolvedValue({ status: 'unreachable', url: 'http://ollama:11434' });
+    show();
+    await screen.findByTestId('analysis-container-ollama');
+    expect(await screen.findByText(/ollama is unreachable/i)).toBeInTheDocument();
+    expect(screen.queryByText(/install Ollama in the section above/i)).not.toBeInTheDocument();
+  });
+
+  it('offers nothing before /api/info answers', () => {
+    getAppInfoMock.mockReturnValue(new Promise(() => {}));
+    ollamaMissing();
+    show();
+    expect(screen.queryByTestId('ollama-install-not-detected')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain('/api/ollama/detect');
   });
 });

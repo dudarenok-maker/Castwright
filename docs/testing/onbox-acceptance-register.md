@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 15 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 7 |
+| — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -900,7 +900,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E129 -->
+<!-- next-id: E130 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1142,6 +1142,26 @@ CI proves layout and rendering on ubuntu, macOS and Windows from committed font 
 
 **Criteria:** The bullets above; plan [302, section "On-box acceptance"](../features/302-cover-before-analysis.md); issue [#4013](https://github.com/dudarenok-maker/Castwright/issues/4013).
 
+### E129 · The published Docker image runs on a native Linux host with an NVIDIA GPU ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone**
+
+The plan's checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app's user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them.
+
+**Owed:**
+
+- **Start.** With the compose files downloaded from the release, and `PUID`, `PGID` (`PUID` other than 0) and `COMPOSE_PROFILES=ollama` in `.env` before the first start, `docker compose up -d` pulls the published image, both services come up and the setup wizard is served.
+- **First load.** From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.
+- **GPU devices.** Record the output of `ls -l /dev/nvidia*`. Where a device belongs to a group other than 0 and is closed to others, the app's user still opens it, because the entrypoint keeps that group.
+- **Qwen.** Qwen installed through the app reports the GPU, and a chapter of the sample book renders.
+- **Ownership.** The files in the workspace folder belong to `PUID`.
+- **Persistence.** After `docker compose down`, then `up -d`, the runtime, ffmpeg and models are still there and nothing is downloaded again.
+- **Phone.** With `docker-compose.lan.yml`, a phone pairs and plays.
+
+**Proven so far:** Not yet run on a native Linux host.
+
+**Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
+
+**Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
 ## Group G — GitHub Actions itself
 
 <!-- next-id: G101 -->
@@ -1177,7 +1197,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK109 -->
+<!-- next-id: BLK110 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1265,6 +1285,24 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on a driver and OS combination where `nvidia-smi` reports numeric per-process `used_memory` (for example a non-WDDM or Linux box, or a future driver). Not attemptable from this box: the Windows WDDM driver here reports per-process GPU memory as `[N/A]`, so the `nvidia-smi` input the warning needs cannot be produced. Also needs two NVIDIA GPUs of different sizes and a local Ollama daemon.
 
 **Criteria:** Castwright#2734 checklist item 6 (closed) and the four task briefs under [#2367](https://github.com/dudarenok-maker/Castwright/issues/2367) (closed). PR [#2753](https://github.com/dudarenok-maker/Castwright/pull/2753) (merged).
+
+### BLK109 · The Docker image installs ROCm on an AMD card on Linux, and Qwen and Ollama use the card ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with a ROCm-supported AMD card**
+
+`docker-compose.amd.yml` is marked experimental: the image has never run on an AMD card, so neither detection nor speech on the card is known to work.
+
+**Owed:**
+
+- **Detection.** With `docker-compose.amd.yml` and `ACCELERATOR` unset, the setup wizard detects the AMD card.
+- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.11.0+rocm7.2`. A `cpu` stamp is a failure, not a pass.
+- **Device access.** Record the output of `ls -l /dev/kfd /dev/dri`. The app's user opens the card's devices.
+- **Qwen.** Qwen installed through the app speaks on the GPU, seen in `rocm-smi`.
+- **Ollama.** With `COMPOSE_PROFILES=ollama`, an analysis run on the `ollama/ollama:rocm` service uses the card.
+
+**Proven so far:** On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, "Measured"); it has not run on an AMD card.
+
+**Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
+
+**Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
 ---
 

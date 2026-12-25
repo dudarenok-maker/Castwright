@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
+import { CONTAINER_LAN_OFF_HINT } from '../container-lan-hint.js';
 import request from 'supertest';
 
 // supertest's loopback socket surfaces as the IPv4-mapped IPv6 address; the
@@ -452,5 +453,49 @@ describe('pairing body-size cap — parser-order regression', () => {
       .send({ code: 'x'.repeat(2000) });
     // Anything but 413 — the 1KB route-level parser is a no-op when body already parsed.
     expect(res.status).not.toBe(413);
+  });
+});
+
+// ops-2 (#433) -- in a container with LAN off the LAN compose instruction is
+// answered before the origin check (see devices.test.ts for the paired route).
+describe('POST /api/pair/session in a container (#433)', () => {
+  const post = () => request(appWith(pairSessionRouter)).post('/api/pair/session').send({});
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.mocked(mayStartPairingSession).mockReturnValue(true);
+  });
+
+  it.each([
+    ['a bridged browser', false],
+    ['a caller that passes the origin check', true],
+  ])('with LAN off answers %s with the LAN compose instruction', async (_n, mayStart) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('LAN_HTTPS', '0');
+    vi.mocked(mayStartPairingSession).mockReturnValue(mayStart);
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: CONTAINER_LAN_OFF_HINT });
+  });
+
+  it.each([
+    ['outside a container with LAN off', '', '0'],
+    ['outside a container with LAN on', '', '1'],
+    ['in a container with LAN on', '1', '1'],
+  ])('keeps the origin refusal %s', async (_n, container, lanHttps) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', container);
+    vi.stubEnv('LAN_HTTPS', lanHttps);
+    vi.mocked(mayStartPairingSession).mockReturnValue(false);
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/^Start pairing from https:\/\/localhost:9443 /);
+  });
+
+  it('in a container with LAN on still issues a session', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('LAN_HTTPS', '1');
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBeTruthy();
   });
 });

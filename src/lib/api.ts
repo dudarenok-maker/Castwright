@@ -8234,6 +8234,8 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     lastSeenAppVersion: buildInfo.version,
     showWhatsNew: false,
     releaseNotes,
+    /* e2e-only: see mockGetSetupReadiness's container hatch. */
+    container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
@@ -9523,8 +9525,8 @@ export type BlockerAction = ApiComponents['schemas']['BlockerAction'];
 export type BlockerDiagnosis = ApiComponents['schemas']['BlockerDiagnosis'];
 export type SetupReadiness = ApiComponents['schemas']['SetupReadiness'];
 
-async function realGetSetupReadiness(): Promise<SetupReadiness> {
-  const res = await fetch('/api/setup/readiness');
+async function realGetSetupReadiness(signal?: AbortSignal): Promise<SetupReadiness> {
+  const res = await fetch('/api/setup/readiness', { signal });
   if (!res.ok) throw new Error(`readiness ${res.status}`);
   return (await res.json()) as SetupReadiness;
 }
@@ -9579,8 +9581,18 @@ const mockSidecarVenvMissing: BlockerDiagnosis = {
   status: 'fail',
   cause: 'venv-missing',
   message: 'Voice engine runtime not set up.',
-  remediation: 'Set up the voice engine runtime — this is a one-time, ~2 GB download.',
+  remediation:
+    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
   action: { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
+};
+
+/* Copied from the server's diagnoseFfmpeg() in a container. */
+const mockFfmpegMissingInContainer: BlockerDiagnosis = {
+  status: 'fail',
+  cause: 'both-missing',
+  message: 'ffmpeg and ffprobe are not on PATH.',
+  remediation: 'Install ffmpeg with the button.',
+  action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
 };
 
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
@@ -9595,13 +9607,19 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
      reaches 'installed', so the resulting onDone -> onRefetch actually
      observes the fix instead of replaying the same failure forever. */
   const sidecarFixed = sessionStorage.getItem('mock-venv-fixed') === 'true';
+  /* Same e2e hatch for a container without ffmpeg (setup-ffmpeg-container spec):
+     `mock-container` is seeded before load, `mock-ffmpeg-fixed` once the stubbed
+     install job reaches 'installed'. */
+  const ffmpegMissing =
+    sessionStorage.getItem('mock-container') === 'true' &&
+    sessionStorage.getItem('mock-ffmpeg-fixed') !== 'true';
   return notReady
     ? {
         ready: false,
         completedAt: null,
         blockers: {
           sidecar: sidecarFixed ? mockBlocker('pass') : mockSidecarVenvMissing,
-          ffmpeg: mockBlocker('pass'),
+          ffmpeg: ffmpegMissing ? mockFfmpegMissingInContainer : mockBlocker('pass'),
           tts: mockBlocker('fail'),
           analyzer: mockBlocker('fail'),
         },
@@ -9617,7 +9635,7 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
 
 export async function mockGetModelsStatus(): Promise<ModelsStatus> {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
     engines: {
       // Consistent with mockGetModelInventory (all three present + installState
       // 'ready'): a real backend derives both from the same disk state, so
