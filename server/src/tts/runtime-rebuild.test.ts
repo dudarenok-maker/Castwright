@@ -213,6 +213,83 @@ describe('the card probe does not block, and a timeout is not an answer (#433)',
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
+  /* #6264 — a child stuck in a driver cannot be killed, so the exec limit alone
+     never ends the wait. Each caller below is read only after the clock moved, so
+     a wait that never ends fails the assertion instead of the test timing out. */
+  describe('a probe that cannot be ended', () => {
+    afterEach(() => vi.useRealTimers());
+
+    function hungProbe() {
+      vi.useFakeTimers();
+      const child = {
+        answer: (_text: string): void => {},
+        fail: (_err: Error): void => {},
+      };
+      const probe = vi.fn(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            child.answer = resolve;
+            child.fail = reject;
+          }),
+      );
+      /* No runtime, so no stamp stands in for the card. */
+      const root = mkdtempSync(join(tmpdir(), 'rebuild-'));
+      tmpDirs.push(root);
+      const ask = () => {
+        const seen: { info?: Awaited<ReturnType<typeof readRuntimeRebuildInfo>> } = {};
+        void readRuntimeRebuildInfo(root, linux(probe)).then((info) => (seen.info = info));
+        return seen;
+      };
+      return { child, probe, ask };
+    }
+
+    it('is waited for only just past the exec limit, and is not started again', async () => {
+      const { probe, ask } = hungProbe();
+      const first = ask();
+      const second = ask();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(first.info).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(first.info).toMatchObject({ cardGuessed: true });
+      expect(second.info).toMatchObject({ cardGuessed: true });
+
+      await vi.advanceTimersByTimeAsync(600_000);
+      const later = ask();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(later.info).toMatchObject({ cardGuessed: true });
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('its late answer is used', async () => {
+      const { child, probe, ask } = hungProbe();
+      ask();
+      await vi.advanceTimersByTimeAsync(11_000);
+      child.answer('VGA: NVIDIA');
+      await vi.advanceTimersByTimeAsync(0);
+      const later = ask();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(later.info?.wantedProfile).toBe('nvidia');
+      expect(later.info).not.toHaveProperty('cardGuessed');
+      expect(probe).toHaveBeenCalledTimes(1);
+    });
+
+    it('once it does end without an answer, it is asked again a minute later', async () => {
+      const { child, probe, ask } = hungProbe();
+      ask();
+      await vi.advanceTimersByTimeAsync(11_000);
+      child.fail(timedOut());
+      await vi.advanceTimersByTimeAsync(59_999);
+      ask();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probe).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      ask();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probe).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('a probe command that fails or is absent has answered: no card, asked once', async () => {
     const probe = vi.fn(async (): Promise<string> => {
       throw Object.assign(new Error('lspci: not found'), { code: 127, killed: false });

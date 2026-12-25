@@ -361,8 +361,10 @@ docker run --rm -v castwright_castwright-data:/data -v "$PWD":/backup ubuntu:24.
 docker compose up -d
 ```
 
-Use your `-f` options with `docker compose`, as before. The backup leaves the
-voice engine runtime out, so the setup wizard installs it again afterwards.
+Use your `-f` options with `docker compose`, as before. The backup leaves out
+the voice engine runtime and the bundled Ollama's models, so the setup wizard
+installs the runtime again. The analysis model is downloaded again only if the
+bundled Ollama's own volume is gone too, for example on a new computer.
 
 ### Security
 

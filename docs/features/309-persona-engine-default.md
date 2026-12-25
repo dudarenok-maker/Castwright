@@ -6,7 +6,7 @@ owner: null
 
 # Voice design without a Gemini key: the persona engine default (#6222, srv-101)
 
-> Status: active (built on the branch; not merged, on-box check owed as register row A147)
+> Status: active (on-box check and comparison done 2026-12-25, see Ship notes)
 > Design: `docs/superpowers/specs/2026-12-25-persona-engine-default-design.md` (binding; this plan says how)
 > Key files: `server/src/analyzer/default-analysis-target.ts` (new), `server/src/analyzer/voice-style.ts`, `server/src/config/registry.ts`, `server/src/config/resolver.ts`, `server/src/routes/cast-design.ts`, `server/src/routes/user-settings.ts`, `src/components/persona-writer-note.tsx` (new), `src/components/persona-writer-line.tsx` (new)
 > URL surface: first-run setup (Analysis), Admin → Model Manager, Advanced settings, the cast page, the profile drawer
@@ -204,7 +204,7 @@ Everything in the design's section 7 that is not done yet: in-app Help (`src/dat
 
 No text may say that a key is needed to design voices, that Gemini is always the default, or that nothing leaves the computer when a key is saved. New app and release-note sentences are plain and concrete, without hype.
 
-Add a row to `docs/testing/onbox-acceptance-register.md` and its live view for the keyless on-box check, by the rules in that file; run `npm run register:build` and `npm run check:onbox-register`. The row stays until the check has been run and recorded.
+Add a row to `docs/testing/onbox-acceptance-register.md` and its live view for the keyless on-box check, by the rules in that file; run `npm run register:build` and `npm run check:onbox-register`. The row stays until the check has been run and recorded. (Done before the merge, so the row was removed on the branch and never reached `main`.)
 
 ### Words that are fixed
 
@@ -216,7 +216,7 @@ A verify child checks the whole branch and opens a **draft** PR that says it dep
 
 1. waits until #6153 has merged and merges `main` in;
 2. runs the comparison of the design's section 6 (both sets of descriptions, designed voices for three characters) and gives it to the owner; adds a quality sentence only if it is supported;
-3. runs the on-box check: a keyless install with only Ollama designs a full cast, and the same install with an old `PERSONA_GEN_ENGINE=gemini` line does too. The outcome is recorded in the acceptance register either way;
+3. runs the on-box check: a keyless install with only Ollama designs a full cast, and the same install with an old `PERSONA_GEN_ENGINE=gemini` line does too. The outcome is recorded in the ship notes;
 4. runs the review gate, and merges.
 
 ## Test plan
@@ -241,4 +241,12 @@ The tests named in each task. Full runs: `npm run typecheck`, `npm run lint`, `n
 
 ## Ship notes
 
-(to be filled)
+Merged through PR #6274.
+
+**On-box check, 2026-12-25, passed.** Docker image built from `e5e0c6742`, no Gemini key, Ollama `qwen3.5:4b` and the Qwen engine sharing one 8 GB RTX 4070 Laptop GPU, a five-character book without descriptions or voices, Persona generation engine never chosen:
+
+- Design full cast: 5 of 5 characters described and designed, no failures, about 5.5 minutes.
+- The same with `PERSONA_GEN_ENGINE=gemini` in the environment: 5 of 5, no failures, the same model.
+- Setup, Model Manager and the scope picker each named "Ollama, qwen3.5:4b".
+
+**Comparison, 2026-12-25.** The 13 characters of _The Coalfall Commission_ were described by `gemini-3.1-flash-lite` and by `qwen3.5:4b`, and three of them designed from both. The local descriptions matched age, gender, pitch, pace and texture in every case, but were more generic: "authority" recurs, and one of the twins lost the questioning tone in his profile. Four of the first 13 Gemini calls failed (three timeouts, one dropped connection) and worked when repeated. No sentence about quality was added to the note.

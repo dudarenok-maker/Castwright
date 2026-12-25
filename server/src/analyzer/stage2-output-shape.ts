@@ -6,6 +6,7 @@
 import { readPrompt } from '../config/prompts.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
+import type { AnalysisEngine } from './model-id.js';
 import { UNIT_LANGUAGES } from './stage2-units.js';
 
 declare const latchBrand: unique symbol;
@@ -65,13 +66,19 @@ export function hasWrappedLines(body: string): boolean {
   );
 }
 
+/** `engine` picks the language list; with none named the answer is full text.
+    `override: 'units'` is for measurement only: it skips the knob and the
+    language list, never the quote-rules, structure-engine or forked-prompt
+    conditions. */
 export async function resolveStage2Shape(
   knob: string,
   language: string | undefined,
+  engine: AnalysisEngine | undefined,
   structureEnabled: boolean,
   latch: Stage2ShapeLatch,
+  override?: 'units',
 ): Promise<'full' | 'units' | 'shadow'> {
-  if (knob !== 'compact' && knob !== 'shadow') return 'full';
+  if (!override && knob !== 'compact' && knob !== 'shadow') return 'full';
 
   const state = latch as unknown as LatchState;
   const skip = (reason: string): 'full' => {
@@ -83,13 +90,14 @@ export async function resolveStage2Shape(
   };
 
   const base = language?.toLowerCase().split(/[-_]/u)[0];
-  if (!conventionsFor(language) || !base || !UNIT_LANGUAGES.includes(base)) {
-    return skip(`language=${language ?? 'unknown'}`);
+  const listed = (name: string) => !!engine && UNIT_LANGUAGES[engine].includes(name);
+  if (!conventionsFor(language) || !base || !(override || listed(base))) {
+    return skip(`language=${language ?? 'unknown'} engine=${engine ?? 'none'}`);
   }
   if (!structureEnabled) return skip('analyzer.structure.enabled is off');
 
   state.forked ??= readPrompt('prompt.sentenceAttribution').then((prompt) => prompt.isForked);
   if (await state.forked) return skip('prompt.sentenceAttribution is forked');
 
-  return knob === 'compact' ? 'units' : 'shadow';
+  return override ?? (knob === 'compact' ? 'units' : 'shadow');
 }

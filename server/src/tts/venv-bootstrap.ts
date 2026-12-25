@@ -101,6 +101,24 @@ export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
   return registered?.getRunningJob() ?? null;
 }
 
+/* #6264 — true while boot itself runs pip in the runtime (the Coqui extras),
+   which is not a job of this class. A runtime job would remove or reinstall
+   the files under it, so the route refuses one. */
+let bootInRuntime = false;
+
+export async function withBootInRuntime<T>(fn: () => Promise<T>): Promise<T> {
+  bootInRuntime = true;
+  try {
+    return await fn();
+  } finally {
+    bootInRuntime = false;
+  }
+}
+
+export function isBootInRuntime(): boolean {
+  return bootInRuntime;
+}
+
 /** The parked reason while boot updates the runtime to a new image. */
 export const PARKED_RUNTIME_UPDATING = 'The voice engine runtime is being updated.';
 
@@ -253,16 +271,28 @@ export class VenvBootstrap {
     return job;
   }
 
-  /** A failed job does not unpark. With auto-start off the person runs their own
-      engine, so a parked one would hold the queue for good: release it, as
-      turning auto-start off does. Every way a job fails ends here. */
+  /** A failed job does not unpark, with two exceptions. With auto-start off the
+      person runs their own engine, so a parked one would hold the queue for
+      good: release it, as turning auto-start off does. And an install or rebuild
+      asked for while boot still held the "updating" park has taken the engine
+      over from boot, so it releases that park, by boot's own rule. Every way a
+      job fails ends here. */
   private async releaseAfterFailure(job: VenvBootstrapJob): Promise<void> {
     if (job.status !== 'error') return;
     try {
-      if (getResolvedAutoStartSidecar()) return;
       const supervisor = this.getSupervisorFn();
       /* Optional call: route tests register partial supervisor stubs. */
-      if (supervisor?.parked?.() != null) await supervisor.unparkAndStart();
+      const parked = supervisor?.parked?.() ?? null;
+      if (!supervisor || parked === null) return;
+      if (getResolvedAutoStartSidecar()) {
+        /* An update leaves the park to boot, which asked for it. */
+        if (parked !== PARKED_RUNTIME_UPDATING || this.updates.has(job.id)) return;
+        if (!venvCorePackageInstalled(this.repoRoot)) {
+          supervisor.park(PARKED_RUNTIME_MISSING);
+          return;
+        }
+      }
+      await supervisor.unparkAndStart();
     } catch (err) {
       console.warn('[venv-bootstrap] could not release the voice engine after the failed runtime job', err);
     }

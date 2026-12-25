@@ -3926,9 +3926,16 @@ export async function attributeChapterStage2(opts: {
   /* #2366 — fired once before a units call's full-text fallback starts: the
      reply streamed so far is discarded, so a live sentence count must restart. */
   onStreamReset?: () => void;
-  /* #2366 — a measurement caller (the attribution eval) pins full text: the
-     units gate is not consulted, whatever the knob says. */
-  outputShapeOverride?: 'full';
+  /* #6180 — the engine in use when the chapter starts, which picks the units
+     language list. A chapter already running when the run moves to the fallback
+     engine keeps its format. Omitted: the knob alone never selects units. */
+  analyzerEngine?: AnalysisEngine;
+  /* #2366 — a measurement caller pins the shape. 'full' (the attribution eval):
+     the units gate is not consulted, whatever the knob says. 'units' (#6180, no
+     app caller): skips the knob and the language list only. */
+  outputShapeOverride?: 'full' | 'units';
+  /* #6180 — told why a units reply was rejected, with the fallback log line. */
+  onUnitsFallback?: (reason: string) => void;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
      key, no env var, no route reads it. Passed to parseChapterStructure. */
   structureOptions?: ParseChapterOptions;
@@ -4040,13 +4047,16 @@ export async function attributeChapterStage2(opts: {
 
     /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
     const shape =
-      opts.outputShapeOverride ??
-      (await resolveStage2Shape(
-        configValue<string>('analyzer.stage2.outputShape'),
-        opts.stageCall.language,
-        structureEnabled,
-        shapeLatch,
-      ));
+      opts.outputShapeOverride === 'full'
+        ? 'full'
+        : await resolveStage2Shape(
+            configValue<string>('analyzer.stage2.outputShape'),
+            opts.stageCall.language,
+            opts.analyzerEngine,
+            structureEnabled,
+            shapeLatch,
+            opts.outputShapeOverride,
+          );
     if (
       (shape !== 'units' && shape !== 'shadow') ||
       !fpConventions ||
@@ -4086,11 +4096,13 @@ export async function attributeChapterStage2(opts: {
     }
 
     /* The reject screen counts these lines. */
-    const logFallback = (reason: string) =>
+    const logFallback = (reason: string) => {
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+      opts.onUnitsFallback?.(reason);
+    };
     const fallBack = (reason: string) => {
       logFallback(reason);
       opts.onStreamReset?.();
@@ -4741,6 +4753,16 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
     return engineLabel(fallbackEngine, fallbackModel);
   }
   return engineLabel(engine, modelId);
+}
+
+/* #6180, #6263 — the engine and model a chapter starting now is sent to: they pick its size and its stage-2
+   format. The run switch covers the same gap as in `servingLabel`. */
+function servingTarget(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, model: string): { engine: AnalysisEngine; model: string } {
+  const { fallbackEngine, fallbackModel } = selection;
+  if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
+    return { engine: fallbackEngine, model: fallbackModel };
+  }
+  return { engine, model };
 }
 
 /* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
@@ -7614,8 +7636,10 @@ async function runMainAnalyzerJobBody(
                 language: bookLanguage,
                 call: async () => {
                   // #5801 — learn the served context before this chapter's first section is sized.
-                  await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
-                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId }, Array.from(rebuildRoster().values()), ch.body, {
+                  await warmCapacityFor(servingTarget(job, selection, activeEngine, activeModelId), abortController.signal);
+                  /* Read again: the switch can land during the warm call. */
+                  const serving = servingTarget(job, selection, activeEngine, activeModelId);
+                  warnIfWindowTooSmall(windowWarned, send, serving, Array.from(rebuildRoster().values()), ch.body, {
                     seriesPrior,
                     recency: stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
                   });
@@ -7624,7 +7648,7 @@ async function runMainAnalyzerJobBody(
                     charBudget: resolveStage1ChunkCharBudget(
                       // #3084 P30 — read inside the per-chapter closure, from the active
                       // selection: a chapter dispatched after a switch is sized for the target.
-                      resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                      resolveCapacity(serving),
                       ch.body,
                       // #1691 — roster-aware reservation: the running roster
                       // grows with the whole book's cast, so the body budget must
@@ -7655,7 +7679,7 @@ async function runMainAnalyzerJobBody(
                     callForBody: (subBody) => {
                       const fullRoster = Array.from(rebuildRoster().values());
                       const sent = sendCast(
-                        resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                        resolveCapacity(servingTarget(job, selection, activeEngine, activeModelId)),
                         fullRoster,
                         ch.body,
                         seriesPrior,
@@ -8641,7 +8665,9 @@ async function runMainAnalyzerJobBody(
          result stands in, and every success step below still runs. */
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${i + 1}/${totalChapters} — no words to attribute.`);
-      if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+      if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+      /* Read again: the switch can land during the warm call. */
+      const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
       const {
         sentences: stage2Sentences,
         coverage: coverageVerdict,
@@ -8658,7 +8684,8 @@ async function runMainAnalyzerJobBody(
            predates the plan; every other chapter reads the plan-applied roster. */
         dedupConstraints: phase1Stage1 === stage1 ? planConstraints : undefined,
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-        capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
+        capacity: resolveCapacity(serving),
+        analyzerEngine: serving.engine,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11254,7 +11281,9 @@ async function runSubsetAnalyzerJobBody(
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${ch.id} — no words to attribute.`);
       try {
-        if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+        if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+        /* Read again: the switch can land during the warm call. */
+        const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
         ({
           sentences: chapterSentences,
           coverage: subsetCoverageVerdict,
@@ -11269,7 +11298,8 @@ async function runSubsetAnalyzerJobBody(
           dedupConstraints: planConstraints,
           chapter: ch,
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-          capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
+          capacity: resolveCapacity(serving),
+          analyzerEngine: serving.engine,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,

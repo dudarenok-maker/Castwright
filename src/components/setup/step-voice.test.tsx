@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
@@ -376,5 +376,28 @@ describe('StepVoice — the engine cards follow the engine as it starts (#433)',
 
     await waitFor(() => expect(screen.queryByTestId('runtime-liveness-pill')).not.toBeInTheDocument());
     expect(read).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('StepVoice — card not checked yet (#6264)', () => {
+  it('reads models-status again until the card has been checked', async () => {
+    vi.useFakeTimers();
+    try {
+      const absent = { ...modelsStatus().runtime, installedOnDisk: false, profile: null };
+      const read = vi
+        .spyOn(api, 'getModelsStatus')
+        .mockResolvedValue(
+          modelsStatus({ runtime: { ...absent, wantedProfile: 'cpu', cardUnknown: true } }),
+        );
+      renderStepVoice();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByTestId('venv-bootstrap-setup')).not.toHaveTextContent(/GB/);
+
+      read.mockResolvedValue(modelsStatus({ runtime: absent }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByTestId('venv-bootstrap-setup')).toHaveTextContent(/about 8 GB/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -459,6 +459,27 @@ describe('VenvBootstrap: a failed job with auto-start off', () => {
     expect(spawnFn).not.toHaveBeenCalled();
   });
 
+  /* #6264 — only the "updating" park is released by a failed rebuild. Boot parks
+     a runtime built for another Python as "not installed", and it must stay so
+     although its core package is there. */
+  it('auto-start on: a failed rebuild of a runtime parked for its Python stays parked', async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const root = makeUnfinishedRuntime();
+    mkdirSync(join(root, 'server', 'tts-sidecar', '.venv', 'Lib', 'site-packages', 'fastapi'), {
+      recursive: true,
+    });
+    const { sup, spawnFn } = await parkedEngine(REASON);
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      detectVenvFn: () => 'complete',
+      findPythonFn: () => null,
+      getSupervisorFn: () => sup,
+    });
+    expect((await b.waitFor(b.start({ mode: 'rebuild' }).id)).status).toBe('error');
+    expect(sup.parked()).toBe(REASON);
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
   it('a release that fails is logged and keeps the job result', async () => {
     turnOff();
     const { sup } = await parkedEngine(REASON);

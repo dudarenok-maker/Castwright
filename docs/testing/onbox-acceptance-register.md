@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A148 -->
+<!-- next-id: A147 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -721,21 +721,6 @@ The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/
 
 **Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
 
-### A147 · A keyless install designs a full cast with a local model ([#6222](https://github.com/dudarenok-maker/Castwright/issues/6222)) · **a GPU box with the Qwen sidecar and a local Ollama; no Gemini key**
-
-The automated tests and the mock end-to-end spec prove which model is selected and what the screens say. They do not show a real local model writing the descriptions and VoiceDesign then loading on the same card.
-
-**Owed:**
-
-- **A keyless install designs a full cast.** With no Gemini key, Ollama running with the default analysis model and no Persona generation engine chosen, Design full cast gives every character a voice. Setup and the scope picker name the Ollama model.
-- **The old installer line does the same.** With `PERSONA_GEN_ENGINE=gemini` in `server/.env` and no key, Design full cast gives every character a voice written by the same Ollama model.
-
-**Proven so far:** Not yet run.
-
-**Setup:** A GPU box with the Qwen sidecar (VoiceDesign) and a local Ollama daemon, no Gemini key in settings or environment, a scratch workspace with a book whose characters have no persona yet, on a build of the #6222 branch or later.
-
-**Criteria:** The bullets above; plan [309, section "Verification"](../features/309-persona-engine-default.md). Clears when the outcome of each bullet is recorded, pass or fail; issue [#6222](https://github.com/dudarenok-maker/Castwright/issues/6222).
-
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B114 -->
@@ -842,7 +827,7 @@ The dialogue parser no longer emits a quoted fragment inside a narration sentenc
 
 ### B112 · Stage-2 numbered units on a real local model ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **the eGPU box, local analyzer at its usual context size, no TTS sidecar**
 
-The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `compact` since 2026-12-24, by owner decision ahead of this re-run) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs, token saving and lost speakers clear the go bars. **Run 1 (2026-12-23/24, build `0fc681f8`) failed** on the old shape; the reply now carries the unit number (`[number, firstWord, speaker]`), and no line below has been run on it. `shadow` makes a units call, today's full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task. Both are still owed and now check a live default instead of gating a flip; the numbered shape has only been measured by an offline replay harness on the local model, never on Gemini.
+The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `compact` since 2026-12-24, by owner decision ahead of this re-run) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs, token saving and lost speakers clear the go bars. **Run 1 (2026-12-23/24, build `0fc681f8`) failed** on the old shape; the reply now carries the unit number (`[number, firstWord, speaker]`), and no line below has been run on it. `shadow` makes a units call, today's full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task. Both are still owed. This row checks a live default instead of gating a flip; the Gemini engine does not use the shape since 2026-12-25 (see E125). On the local model the numbered shape has only been measured by an offline replay harness.
 
 **Owed:**
 
@@ -852,7 +837,7 @@ The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `co
 - `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against a run with the knob at `full`. Run the walkthrough's steps 2 to 4.
 - Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 - Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).
-- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all four; the fourth, for the wrapped-lines gate, is new and has not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id>` once and writes no `stagec2-ch*` file.
+- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all four; the fourth, for the wrapped-lines gate, is new and has not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id>` once and writes no `stagec2-ch*` file.
 - Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
 
 **Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
@@ -1079,14 +1064,14 @@ The tests drive the shell with a simulated window-size change and call the Andro
 
 ### E125 · Stage-2 numbered units on Gemini ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **any machine with a Gemini API key; no GPU**
 
-The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in `schema` mode. English only; it cannot be run by an agent task. The default is `compact` for Gemini too since 2026-12-24, so this row now checks a live default; the numbered shape has never been sent to Gemini. **Run 1 (2026-12-23/24) failed** on the old shape in both modes; run this leg on the numbered shape only after every B112 bar holds.
+The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in `schema` mode. English only; it cannot be run by an agent task. Since 2026-12-25 (owner decision after the #6180 pilot) the app does not use the shape on Gemini: `compact` and `shadow` both run full text there, so the `shadow` and `compact` steps below cannot be run through the app. This row is to be settled by the #6180 test, which forces the shape. **Run 1 (2026-12-23/24) failed** on the old shape in both modes; run this leg on the numbered shape only after every B112 bar holds.
 
 **Owed:**
 
 - Schema probe (`json` and `schema`; numbers exactly 1..N), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 - Pass: the same go bars; no new block reason.
 
-**Setup:** Any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book.
+**Setup:** Any machine, a Gemini key, the #6180 test with the shape forced on Gemini. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** As the Group B row (B112); run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 5); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 

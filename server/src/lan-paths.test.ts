@@ -407,3 +407,60 @@ describe('textForClient: a home folder is matched only where a path starts (#433
     expect(textForClient(peer, '\\\\.\\C:\\Users\\ann\\x', o)).toBe('\\\\.\\~\\x');
   });
 });
+
+describe('a home folder reached through a link is matched resolved too (#6264)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /* Node resolves links in its own paths, so messages name the real folder. */
+  const linked = (platform: 'linux' | 'darwin', real: string) => ({
+    home: '/home/ann',
+    platform,
+    resolve: (p: string) => (p === '/home/ann' ? real : p),
+  });
+
+  it.each([
+    ['linux', '/mnt/data/home/ann'],
+    ['linux', '/var/home/ann'],
+    ['darwin', '/Volumes/disk/ann'],
+  ] as const)('%s: hides %s', (platform, real) => {
+    const o = linked(platform, real);
+    expect(textForClient(peer, `pip failed at ${real}/castwright/x`, o)).toBe(
+      'pip failed at ~/castwright/x',
+    );
+    expect(collapseHomePath(`${real}/castwright/x`, o)).toBe('~/castwright/x');
+    expect(textForClient(peer, 'see /home/ann/x', o)).toBe('see ~/x');
+    expect(collapseHomePath('/home/ann/x', o)).toBe('~/x');
+  });
+
+  it.each([
+    ['linux', '/home/Ann', '/home/ann'],
+    ['darwin', '/Users/Ann', '/Users/ann'],
+  ] as const)('%s: matches a resolved home that differs only in letter case', (platform, home, real) => {
+    const o = { home, platform, resolve: (p: string) => (p === home ? real : p) };
+    expect(textForClient(peer, `pip failed at ${real}/castwright/x`, o)).toBe(
+      'pip failed at ~/castwright/x',
+    );
+    expect(collapseHomePath(`${real}/castwright/x`, o)).toBe('~/castwright/x');
+    expect(textForClient(peer, `see ${home}/x`, o)).toBe('see ~/x');
+    expect(collapseHomePath(`${home}/x`, o)).toBe('~/x');
+  });
+
+  it('tries the longest spelling first', () => {
+    /* The real home sits below the written one, which would otherwise match first. */
+    const o = linked('linux', '/home/ann/home');
+    expect(textForClient(peer, 'see /home/ann/home/x', o)).toBe('see ~/x');
+    expect(collapseHomePath('/home/ann/home/x', o)).toBe('~/x');
+  });
+
+  it('keeps the leading boundary for the resolved home', () => {
+    const o = linked('linux', '/data/ann');
+    expect(textForClient(peer, 'see /srv/data/ann/x', o)).toBe('see /srv/data/ann/x');
+  });
+
+  it('leaves it alone in a container', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const o = linked('linux', '/mnt/data/home/ann');
+    expect(textForClient(peer, '/mnt/data/home/ann/x', o)).toBe('/mnt/data/home/ann/x');
+    expect(collapseHomePath('/mnt/data/home/ann/x', o)).toBe('/mnt/data/home/ann/x');
+  });
+});
