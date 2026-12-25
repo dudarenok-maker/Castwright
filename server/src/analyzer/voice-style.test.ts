@@ -384,6 +384,15 @@ describe('generateVoiceStylePersona — gemini', () => {
     mockApiKey = 'test-key';
   });
 
+  it('fails without a request when the key is deleted after the selection was made', async () => {
+    const selection = resolvePersonaSelection();
+    mockApiKey = null;
+    await expect(generateVoiceStylePersona(MAERIN, {}, selection)).rejects.toThrow(
+      /GEMINI_API_KEY is required/,
+    );
+    expect(generateContentStream).not.toHaveBeenCalled();
+  });
+
   it('throws when the model returns an empty persona', async () => {
     generateContentStream.mockImplementation(async () => STOP('   '));
     await expect(generateVoiceStylePersona(MAERIN, {}, resolvePersonaSelection())).rejects.toThrow(/empty persona/);

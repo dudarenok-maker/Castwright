@@ -1176,7 +1176,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'PERSONA_GEN_ENGINE',
     group: 'analyzer-models',
     label: 'Persona generation engine',
-    help: 'Which model writes the short voice description behind each designed voice. "auto" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. "gemini" always uses the Gemini API (Voice-style model). "local" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused.',
+    help: 'Which model writes the short voice description behind each designed voice. "auto" (default) uses Gemini when a Gemini key is saved, otherwise your default analysis model. "gemini" uses the Gemini API (Voice-style model); the exception is PERSONA_GEN_ENGINE=gemini in server/.env or the environment with no Gemini key, which counts as "auto". "local" uses Ollama (Persona local model). An OpenAI-compatible endpoint model (openai:<endpoint>::<model>, picked from the list) uses that endpoint, with its rate limits, concurrency and GPU card. If the chosen model fails, no other one is tried: you get a clear message. Saving an endpoint model whose endpoint is not configured is refused.',
     type: 'analyzer-engine',
     options: ['auto', 'local', 'gemini'],
     /* auto | local | gemini | an endpoint model id — the grammar of analyzer/model-id.ts, repeated as a literal
