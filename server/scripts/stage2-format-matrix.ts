@@ -4,7 +4,7 @@
          --group <pilot|en|other|all> --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts sample
      npx tsx server/scripts/stage2-format-matrix.ts pilot
-     npx tsx server/scripts/stage2-format-matrix.ts rosters --max-minutes <m>
+     npx tsx server/scripts/stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
@@ -44,7 +44,7 @@ const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
   '       stage2-format-matrix.ts sample\n' +
   '       stage2-format-matrix.ts pilot\n' +
-  '       stage2-format-matrix.ts rosters --max-minutes <m>\n' +
+  '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
   '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
@@ -432,7 +432,7 @@ async function makeRosterFiles(): Promise<number> {
   await capacity.warmCapacityFor(target);
   const { made, left } = await makeRosters({
     dir: join(corpus, 'rosters'),
-    passages: [...lists.pilot, ...lists.manifest],
+    passages: values.group === 'pilot' ? lists.pilot : [...lists.pilot, ...lists.manifest],
     maxMinutes,
     detect: async (passages) => {
       const roster = new Map<string, import('../src/handoff/schemas.js').CharacterOutput>();
