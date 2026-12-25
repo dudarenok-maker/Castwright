@@ -1263,7 +1263,7 @@ describe('AdvancedView — persona engine row (analyzer-engine picker)', () => {
     );
     const select = (await screen.findByRole('combobox', { name: 'Persona generation engine' })) as HTMLSelectElement;
     await waitFor(() =>
-      expect([...select.options].map((o) => o.value)).toEqual(['local', 'gemini', 'openai:lab::qwen3-30b']),
+      expect([...select.options].map((o) => o.value)).toEqual(['auto', 'local', 'gemini', 'openai:lab::qwen3-30b']),
     );
   });
 });

@@ -24,6 +24,7 @@ import {
   resolvePersonaLocalModel,
   personaSharesGpu,
   generateVoiceStylePersona,
+  PERSONA_GEMINI_NEEDS_KEY,
 } from './voice-style.js';
 
 const generateContentStream = vi.fn();
@@ -43,12 +44,14 @@ const STOP = (text: string) => stream([{ text, candidates: [{ finishReason: 'STO
 
 let mockApiKey: string | null = 'test-key';
 let mockSettingsPatch: Record<string, unknown> = {};
+/* Hoisted: the resolver reads overrides while this file's imports are still resolving. */
+const overrides = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 vi.mock('../workspace/user-settings.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/user-settings.js')>();
   return {
     ...actual,
     getResolvedGeminiApiKey: () => mockApiKey,
-    readConfigOverrides: () => ({}),
+    readConfigOverrides: () => overrides.current,
     getCachedUserSettings: () => ({ ...actual.DEFAULT_USER_SETTINGS, ...mockSettingsPatch }),
   };
 });
@@ -146,6 +149,7 @@ beforeEach(() => {
   analyzerRateLimiter._reset();
   mockApiKey = 'test-key';
   mockSettingsPatch = {};
+  overrides.current = {};
   delete process.env.VOICE_STYLE_MODEL;
   generateContentStream.mockImplementation(async () =>
     STOP('a poised, confident teenage girl, warm and a little playful, mid-paced'),
@@ -373,7 +377,9 @@ describe('generateVoiceStylePersona — gemini', () => {
 
   it('throws a clear message when no Gemini API key resolves (no network call)', async () => {
     mockApiKey = null;
-    await expect(generateVoiceStylePersona(MAERIN)).rejects.toThrow(/GEMINI_API_KEY is required/);
+    /* #6222 — only a Gemini engine saved in Advanced settings still insists on a key. */
+    overrides.current = { 'analyzer.personaGeneration.engine': 'gemini' };
+    await expect(generateVoiceStylePersona(MAERIN)).rejects.toThrow(PERSONA_GEMINI_NEEDS_KEY);
     expect(generateContentStream).not.toHaveBeenCalled();
     mockApiKey = 'test-key';
   });
