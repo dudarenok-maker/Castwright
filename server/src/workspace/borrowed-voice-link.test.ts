@@ -6,6 +6,7 @@ import { borrowsVoiceLink, type BorrowableRow } from './borrowed-voice-link.js';
 type Row = BorrowableRow;
 const slot = { overrideTtsVoices: { qwen: { name: 'qwen-u' } } };
 const full = { matchedFrom: { bookId: 'b0', characterId: 'x', confidence: 1 } };
+const old = { overrideTtsVoice: { engine: 'qwen', name: 'qwen-u' } };
 /** [what, the row, another row of the same book, does the row only borrow its link] */
 const CASES: [string, Row, Row, boolean][] = [
   ['a full link', { id: 'bob', voiceId: 'v', ...full }, { id: 'v' }, false],
@@ -27,6 +28,25 @@ const CASES: [string, Row, Row, boolean][] = [
     'a slot and a uuid, and the voiceId of a row with both',
     { id: 'bob', voiceId: 'v', voiceUuid: 'w', ...slot },
     { id: 'x', voiceId: 'v', voiceUuid: 'u', ...slot },
+    false,
+  ],
+  [
+    'no slot, and the voiceId of a row with an old-format one',
+    { id: 'bob', voiceId: 'v' },
+    { id: 'x', voiceId: 'v', ...old },
+    true,
+  ],
+  ['an old-format slot, and the voiceId of a row with a slot', { id: 'bob', voiceId: 'v', ...old }, { id: 'x', voiceId: 'v', ...slot }, false],
+  [
+    'an old-format slot with no uuid, and the voiceId of a row with a slot and a uuid',
+    { id: 'bob', voiceId: 'v', ...old },
+    { id: 'x', voiceId: 'v', voiceUuid: 'u', ...slot },
+    true,
+  ],
+  [
+    'no slot, and the voiceId of a row with an old-format one for another engine',
+    { id: 'bob', voiceId: 'v' },
+    { id: 'x', voiceId: 'v', overrideTtsVoice: { engine: 'coqui', name: 'n' } },
     false,
   ],
 ];

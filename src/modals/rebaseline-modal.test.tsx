@@ -696,6 +696,33 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(row.voiceUuid).toBeUndefined();
   });
 
+  it('keeps the uuid of a borrowing row whose own slot is in the old format', async () => {
+    targetCast();
+    setVoiceOverrideLinked.mockImplementation(async () => ({
+      canonicalVoiceId: 'det-marlow',
+      updated: [{ bookId: 'book-1', bookTitle: 'Book One', characterId: 'det-marlow' }],
+      failed: [],
+    }));
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        {
+          ...char('det-marlow', 'Marlow', 60),
+          voiceId: 'narrator',
+          voiceUuid: 'u-own',
+          matchedFrom: { bookTitle: 'Book One' },
+          overrideTtsVoice: { engine: 'qwen', name: 'qwen-u-own' },
+        } as unknown as Character,
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-1' },
+    );
+    await approve(store, 'book-2');
+    const row = store.getState().cast.characters.find((c) => c.id === 'det-marlow')!;
+    expect(row.matchedFrom).toBeUndefined();
+    expect(row.voiceUuid).toBe('u-own');
+  });
+
   /* The loaded book is re-read at each write: a book switch while a server call is
      in flight must not land the old book's rebaseline on the new book's same-id row
      (series books share character ids). */

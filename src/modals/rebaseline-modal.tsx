@@ -52,7 +52,7 @@ import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
-import { borrowsVoiceLink, hasOwnDesign } from '../lib/voice-status';
+import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -494,7 +494,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             castActions.updateCharacter({
               ...cur,
               ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
-              ...(borrowed && !hasOwnDesign(cur) ? { voiceUuid: undefined } : {}),
+              ...(borrowed && !hasSlot(cur) ? { voiceUuid: undefined } : {}),
               voiceId: linked.canonicalVoiceId ?? cur.voiceId,
               ttsEngine: 'qwen',
               ...(id === character.id && homeBookId === loadedBookId ? { voiceStyle: p.persona } : {}),
