@@ -19,7 +19,7 @@ One **passage** is about 5,000 characters of one chapter (about 2,500 for zh and
 
 Each passage goes through production's own `attributeChapterStage2`, structure engine on, once per format. The order alternates between passages. A rejected short reply falls back to full text inside its arm, as in production.
 
-Ten English passages per engine are also run a second time in both formats. That shows how much a format disagrees with itself. It is reported, not scored: at temperature 0.2 a second pass is close to a repeat.
+Ten English passages are also run a second time in both formats, on the local model only. That shows how much a format disagrees with itself. It is reported, not scored: at temperature 0.2 a second pass is close to a repeat.
 
 Roster, model, context size and reasoning (`off`, or the model's lowest) are the same in both arms. Escalation is off: it would hide what stage 2 did. The app leg runs with production settings.
 
@@ -38,7 +38,7 @@ All book text, rosters, raw replies and results stay in `C:\Claude\castwright-co
 
 **Books come from a named list only**, checked by reading their catalogue entry, never picked by a script that favours dialogue. The list excludes erotic texts and anything sexual about minors. Gutenberg ids 31284, 52200, 52205, 25286 and 24156 are in the local corpus and must never be used, opened for sampling, or sent to a model.
 
-### English: 120 passages, with human labels
+### English: 120 passages, with human labels (Gemini runs 60 first)
 
 Main source: the [Project Dialogism Novel Corpus](https://github.com/Priya22/project-dialogism-novel-corpus) (PDNC), CC-BY 4.0 per its README, pinned at `e507a27b89a85c1e9710a897ad0b3f5a9ad73dc4`. Each novel has `novel_text.txt`, `quotation_info.csv` (speaker and span of every quotation) and `character_info.csv` (names and aliases).
 
@@ -54,7 +54,7 @@ Tags, reported for each passage: first or third person; quote style; dialogue sh
 
 PDNC ends in 1934. Four or more novels published after 2000 under a licence that allows this use (for example Creative Commons releases by their authors) cover present-day genre fiction. Scored by blind reading, reported beside English, and not part of its rule.
 
-### Other languages: 60 passages each, no labels
+### Other languages: 60 passages each, 30 of them first, no labels
 
 German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\Claude\castwright-corpus\books\<lang>\`: at least 10 fiction books per language, at most 6 passages each, covering each language's real dialogue marks. The Chinese texts there are Ming, Qing and early vernacular, and the Japanese about 1910 to 1940. The report says so: a pass covers those, not modern books.
 
@@ -63,7 +63,7 @@ German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\C
 - **Russian.** Plan 298 already found that the parser misses 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words. None of the 9 Russian texts here is usable fiction. It needs the parser fix first, then its own run with this tooling. It stays on `full`.
 - **Dutch, Italian, Portuguese, Finnish.** They have no dialogue table, so the short format cannot run. They stay on `full`.
 
-**Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats.
+**Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats. A book has one roster, and every book has a passage in the first half, so it is made from the book's first-half chapters and its other passages use it as it is.
 
 ## Scoring
 
@@ -73,7 +73,7 @@ The model's `full` reply retypes the text; about 0.4% (local) and 2.4% (Gemini) 
 
 **English:** accuracy = speech words given the labelled speaker ÷ labelled speech words. Score = compact − full, in points.
 
-**No labels:** where the formats name different speakers, a script writes a card: the passage in context and the two answers in random order, with no hint of the format. Two readers (separate Claude sessions) answer *A*, *B*, *neither* or *unclear*; a third settles a split. Up to 80 cards per language and engine, drawn at random; the score scales up when there are more. Score = (words where compact was right − words where full was right) ÷ all speech words.
+**No labels:** where the formats name different speakers, a script writes a card: the passage in context and the two answers in random order, with no hint of the format. Two readers (separate Claude sessions) answer *A*, *B*, *neither* or *unclear*; a third settles a split. Up to 80 cards per language and engine for each half that is run, drawn at random; the score scales up when there are more. Score = (words where compact was right − words where full was right) ÷ all speech words.
 
 **Interval:** 95%, bootstrap over books, then passages; 10,000 draws, fixed seed.
 
@@ -82,6 +82,16 @@ The model's `full` reply retypes the text; about 0.4% (local) and 2.4% (Gemini) 
 **The readers are tested before the other languages use any GPU time.** They read 100 cards: real disagreements from the English run, plus cards made from the committed labelled German Coalfall chapter. They must agree with the labels on at least 90%, with at most 15% *unclear*. If they fail, the chain stops and asks the owner, because no other language can be decided. If the owner says to go on with English alone, the English Gemini run, outcome, app leg and pull request still follow. Before this test the other languages use the GPU only for the short pilot. Reading errors pull a score towards 0, so the measured error rate is printed beside every reader-based result.
 
 **Also reported:** fallback rate by reason, wall time, output tokens, text loss, lost speakers in each direction, every figure by tag and book.
+
+## Halfway check (owner decision 2026-12-25)
+
+Test less where the evidence is already clear: run half of each sample, check, and run the other half only where the answer is still open. When this was decided no accuracy figure of any scored run had been looked at.
+
+- Each engine and language runs its **first half** (30 of 60; for Gemini English 60 of 120), is scored, and gets the rule. **on** or **off** settles it. **undecided** runs the rest, and the rule is then applied to the whole sample. Local English is not halved: it had already run in full. The 20 contemporary passages all belong to the first half and still decide nothing.
+- At the halfway check only, row 7's bar is stricter if the simulation needs it: the loosest of −1.5, −1.25, −1.0, −0.75 and −0.5 for which, over both checks together, a format 2 points worse ends **on** in at most 2% of runs and an equal one ends **off** in at most 2%, at every simulated swap rate. The figure is fixed before any halved sample is scored. All other bars stay.
+- Rows 3 to 6 need no reading. If one of them already says **off** at halfway, no cards are made for that language.
+- The second pass over ten English passages is dropped for Gemini. It was reported, never scored.
+- The outcomes of the halfway check are kept in `halfway.json` beside the manifest and are not looked at again.
 
 ## Decision rule
 
@@ -113,7 +123,7 @@ Lost speakers and weak styles do not decide anything on their own: a good format
 
 So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
 
-The bars may be changed until the first scored run, with the owner's agreement; not after.
+The bars may be changed until the first scored run, with the owner's agreement; not after. The one exception is row 7's bar at the halfway check, fixed before any halved sample is scored.
 
 ## How the default is stored
 
@@ -145,22 +155,23 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 6. **Scorer and `decide()`.** *Tests:* each row of the rule alone and their order; a reproducible bootstrap; the simulation. *Mutations:* each row removed; resample passages instead of books.
 7. **Cards and report.** *Tests:* a card never names a format; the key is a separate file; the scaling. *Mutation:* always put compact first.
 8. **Sample.** Choose the books, tag, cut, commit the manifest. No passage may trip `hasWrappedLines` (`stage2-output-shape.ts`): the app would give it `full` in both arms. Two tickets: English and contemporary English, then the other languages. Over all labelled English passages together, the parser's speech share must be within 5 points of the labels' share.
-9. **Rosters** for the passages without labels: three tickets, after the reader test.
+9. **Rosters** for the passages without labels: three tickets, after the reader test, of the first half.
 10. **Pilot.** Two passages per language on both engines, never scored, with rosters made for those chapters only. Swapping two characters' lines must lower accuracy by the expected amount; `full` against itself must score 0. Prints the time estimate and the rule's simulated error rates.
 11. **Local English:** three tickets.
 12. **Reader test.**
-13. **Local, other languages and contemporary English:** eight tickets.
-14. **Gemini:** three tickets, spread between the local ones about four apart, so that each falls on its own quota day.
+13. **Local, other languages and contemporary English:** eight tickets, of the first half.
+14. **Gemini:** three tickets, of the first half, spread between the local ones about four apart, so that each falls on its own quota day.
 15. **Blind reading:** three tickets (de and es; fr and contemporary English; zh and ja).
-16. **Outcome.** Run `decide()`, commit the report (`docs/testing/6180-stage2-format-matrix.md`), set the table and knob default with tests that pin them. Update plan 298, `INDEX.md`, both release notes, and rows B112 and E125 on all three surfaces: settle what this proves, keep what it does not (such as llama-swap).
+16. **Halfway check and outcome.** The simulation of both checks, cards for each half and the `halfway` command; the rest is run and read only for what is undecided. Then run `decide()`, commit the report (`docs/testing/6180-stage2-format-matrix.md`), set the table and knob default with tests that pin them. Update plan 298, `INDEX.md`, both release notes, and rows B112 and E125 on all three surfaces: settle what this proves, keep what it does not (such as llama-swap).
 17. **App leg.**
 18. **Verify and open the PR.**
 
 ## Running it
 
 - **A measuring ticket is "take the next 60 minutes of work"** (the lane kills a run after 90), not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on. A ticket that did no work never files another: it reports why, with the quota reset time if that is the reason, and blocks.
-- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours, plus fallbacks, plus 5 to 7 hours for the rosters. The pilot replaces this figure.
-- **Gemini** allows 500 requests a day on the default model. The run needs about 1,200 to 1,400, so three quota days. A daily limit ends the ticket cleanly.
+- **Halves.** `run` and `rosters` take `--half first|rest`; without it they take everything. The halves come from the manifest alone: in each of en, de, es, fr, zh and ja, books in a seeded order, one passage from each in turn, until half is reached, with the share of long passages within 10 points of the group's. Each passage keeps the order of formats it has in the whole manifest. `rest` takes only the languages `halfway.json` lists as undecided for that engine (`rosters`: for either), and stops if the file is missing.
+- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours if every half runs, and about 18 if every language settles at halfway, plus fallbacks, plus the rosters (5 to 7 hours for all passages, less for the first half). The pilot replaces this figure.
+- **Gemini** allows 500 requests a day on the default model. The first halves need about 600 to 700, so two quota days. The rest of every language left undecided adds at most about as many again. A daily limit ends the ticket cleanly.
 - **Graphics card.** Local runs start their own Ollama on `127.0.0.1:11435`, pinned to the 5070 Ti, and stop it by process id. If the card is in use, wait up to 30 minutes, then report. If `nvidia-smi` says the GPU is lost, block the ticket at once: only a reboot brings it back. It dropped out twice on 2026-12-24.
 - Nothing reads or writes the owner's workspace or `~/.castwright`: set `USER_SETTINGS_FILE` and `WORKSPACE_DIR` to scratch paths.
 

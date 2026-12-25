@@ -32,7 +32,7 @@ export type Group = 'pilot' | 'en' | 'other' | 'all';
 export const GROUPS: readonly Group[] = ['pilot', 'en', 'other', 'all'];
 export type Arm = 'full' | 'units';
 
-/* How many English passages per engine are run a second time in both formats. */
+/* How many English passages the local model runs a second time in both formats. */
 const REPEATED_PASSAGES = 10;
 /* A first try, and one more on a later start. */
 export const MAX_TRIES = 2;
@@ -68,6 +68,111 @@ export interface Lists {
   pilot: Passage[];
 }
 
+/* The halves of the sample (plan 308, "Halfway check"). */
+export type Half = 'first' | 'rest';
+const HALF_SEED = 6180;
+
+const Outcomes = z.record(z.string(), z.enum(['on', 'off', 'undecided']));
+/** `halfway.json`: what the halfway check answered, by engine and language. */
+export const HalfwaySchema = z.strictObject({ local: Outcomes.optional(), gemini: Outcomes.optional() });
+export type Halfway = z.infer<typeof HalfwaySchema>;
+
+export function readHalfway(path: string): Halfway | undefined {
+  return existsSync(path) ? HalfwaySchema.parse(JSON.parse(readFileSync(path, 'utf8'))) : undefined;
+}
+
+export function requireHalfway(halfway: Halfway | undefined): Halfway {
+  if (halfway) return halfway;
+  throw new SetupError(
+    'halfway.json is missing beside the manifest: the rest is run only after the halfway check',
+  );
+}
+
+const seededOrder = <T>(items: T[], name: (item: T) => string): T[] =>
+  items
+    .map((item) => ({ item, key: sha256(`${HALF_SEED} ${name(item)}`) }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map((x) => x.item);
+
+/* The ids of the first half. In each group, one passage from each book in turn,
+   the long or the standard one as the group's share of long passages asks. */
+function firstHalf(manifest: Passage[]): Set<string> {
+  const groups = new Map<string, Passage[]>();
+  const first = new Set<string>();
+  for (const p of manifest) {
+    /* The contemporary passages are few and decide nothing: all of them. */
+    if (p.group === 'contemporary') {
+      first.add(p.id);
+      continue;
+    }
+    const name = p.group === 'en' ? 'en' : p.language;
+    groups.set(name, [...(groups.get(name) ?? []), p]);
+  }
+  for (const [name, members] of groups) {
+    const places = Math.ceil(members.length / 2);
+    const long = members.filter((p) => p.long === true).length;
+    const share = long / members.length;
+    const books = seededOrder([...new Set(members.map((p) => p.bookId))], (id) => id).map((id) =>
+      seededOrder(
+        members.filter((p) => p.bookId === id),
+        (p) => p.id,
+      ),
+    );
+    let picked = 0;
+    let pickedLong = 0;
+    while (picked < places) {
+      for (const open of books) {
+        if (picked === places) break;
+        if (!open.length) continue;
+        const wantLong = pickedLong < Math.round(share * (picked + 1));
+        const at = open.findIndex((p) => (p.long === true) === wantLong);
+        const [choice] = open.splice(Math.max(at, 0), 1);
+        first.add(choice.id);
+        picked++;
+        if (choice.long === true) pickedLong++;
+      }
+    }
+    /* In whole numbers: exactly 10 points is within. */
+    if (10 * Math.abs(pickedLong * members.length - long * places) > places * members.length) {
+      throw new SetupError(
+        `the first half of ${name} cannot be cut: ${books.length} books, ${pickedLong} long of ` +
+          `${places} passages against ${long} of ${members.length} in the group`,
+      );
+    }
+  }
+  return first;
+}
+
+/** The half a passage of the manifest belongs to, from the manifest alone. */
+export function halfOf(manifest: Passage[], passage: Passage): Half {
+  return firstHalf(manifest).has(passage.id) ? 'first' : 'rest';
+}
+
+/* Whether a passage is run for one half on one engine. The local model had run
+   all of English before the halves, so that is not halved. With no `halfway`
+   the rest is every language's, which only `status` asks for. */
+function inHalf(manifest: Passage[], engine: Engine, half: Half, halfway?: Halfway) {
+  const cut = firstHalf(manifest);
+  return (p: Passage): boolean => {
+    const first = (engine === 'local' && p.group === 'en') || cut.has(p.id);
+    if (half === 'first') return first;
+    return !first && (!halfway || halfway[engine]?.[p.language] === 'undecided');
+  };
+}
+
+/** What `rosters --half` makes rosters from: for the rest, the languages either
+    engine left undecided. */
+export function rosterPassages(manifest: Passage[], half: Half, halfway?: Halfway): Passage[] {
+  const cut = firstHalf(manifest);
+  if (half === 'first') return manifest.filter((p) => cut.has(p.id));
+  const outcomes = requireHalfway(halfway);
+  return manifest.filter(
+    (p) =>
+      !cut.has(p.id) &&
+      [outcomes.local, outcomes.gemini].some((o) => o?.[p.language] === 'undecided'),
+  );
+}
+
 export function selectPassages(lists: Lists, group: Group): Passage[] {
   if (group === 'pilot') return lists.pilot;
   if (group === 'all') return lists.manifest;
@@ -82,15 +187,27 @@ export interface WorkItem {
 
 /** The arms of a group in the order they run. Which format goes first alternates
     with the passage's place in its own list, so it is the same for every group
-    and every restart. The repeats come last. */
-export function workList(lists: Lists, group: Group): WorkItem[] {
+    and every restart and either half. The repeats, the local model's only, come
+    last. */
+export function workList(
+  lists: Lists,
+  group: Group,
+  engine: Engine,
+  half?: Half,
+  halfway?: Halfway,
+): WorkItem[] {
   const list = group === 'pilot' ? lists.pilot : lists.manifest;
-  const selected = selectPassages(lists, group);
+  let selected = selectPassages(lists, group);
+  if (half) {
+    if (group === 'pilot') throw new SetupError('the pilot is not halved');
+    selected = selected.filter(inHalf(lists.manifest, engine, half, halfway));
+  }
   const arms = (passage: Passage, pass: 1 | 2): WorkItem[] => {
     const order: Arm[] = list.indexOf(passage) % 2 === 0 ? ['full', 'units'] : ['units', 'full'];
     return order.map((arm) => ({ passage, arm, pass }));
   };
-  const english = group === 'pilot' ? [] : lists.manifest.filter((p) => p.group === 'en');
+  const english =
+    group === 'pilot' || engine !== 'local' ? [] : lists.manifest.filter((p) => p.group === 'en');
   const count = Math.min(REPEATED_PASSAGES, english.length);
   const repeated = Array.from(
     { length: count },
@@ -236,7 +353,7 @@ function tally(lines: ResultLine[]): Map<string, { ok: boolean; failed: number }
 }
 
 export interface GroupStatus {
-  group: Group;
+  group: Group | 'first half' | 'rest';
   passages: number;
   arms: number;
   ok: number;
@@ -247,13 +364,27 @@ export interface GroupStatus {
   retrying: number;
 }
 
-export function statusOf(dir: string, engine: Engine, lists: Lists): GroupStatus[] {
-  return GROUPS.map((group) => {
+/** A row for each group, then one for each half of the sample. Once the halfway
+    check is in, the rest is only what it left undecided. */
+export function statusOf(
+  dir: string,
+  engine: Engine,
+  lists: Lists,
+  halfway?: Halfway,
+): GroupStatus[] {
+  const rows = [
+    ...GROUPS.map((group) => ({ name: group, group, work: workList(lists, group, engine) })),
+    ...(['first', 'rest'] as const).map((half) => ({
+      name: half === 'first' ? ('first half' as const) : half,
+      group: 'all' as const,
+      work: workList(lists, 'all', engine, half, halfway),
+    })),
+  ];
+  return rows.map(({ name, group, work }) => {
     const done = tally(readJsonl<ResultLine>(resultsPath(dir, engine, group)));
-    const work = workList(lists, group);
     const status: GroupStatus = {
-      group,
-      passages: selectPassages(lists, group).length,
+      group: name,
+      passages: new Set(work.map((w) => w.passage.id)).size,
       arms: work.length,
       ok: 0,
       failed: 0,
@@ -277,6 +408,9 @@ export interface RunOptions {
   engine: Engine;
   group: Group;
   lists: Lists;
+  /** Without it, the whole group. */
+  half?: Half;
+  halfway?: Halfway;
   resultsDir: string;
   maxMinutes: number;
   analyzer: Analyzer;
@@ -451,7 +585,8 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
   const path = resultsPath(opts.resultsDir, opts.engine, opts.group);
   mkdirSync(join(opts.resultsDir, opts.engine), { recursive: true });
 
-  const work = workList(opts.lists, opts.group);
+  if (opts.half === 'rest') requireHalfway(opts.halfway);
+  const work = workList(opts.lists, opts.group, opts.engine, opts.half, opts.halfway);
   const loaded = new Map<string, Loaded>();
   for (const { passage } of work) {
     if (!loaded.has(passage.id)) loaded.set(passage.id, load(passage, opts));

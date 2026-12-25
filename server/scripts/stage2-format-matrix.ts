@@ -1,10 +1,11 @@
 /* The stage-2 format test runner (#6180, plan 308, "Running it").
 
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
-         --group <pilot|en|other|all> --max-minutes <m>
+         --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts sample
      npx tsx server/scripts/stage2-format-matrix.ts pilot
      npx tsx server/scripts/stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>
+         [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
@@ -28,6 +29,8 @@
    `split-batch-N.md`. `report` prints markdown; the labels of an English passage
    are `<corpus>/labels/<id>.json`, a list of {speakerId, start, end}.
    `run` stops starting new arms at the time limit; running it again continues.
+   `--half first` takes the first half of the sample, `--half rest` the rest of
+   what `halfway.json`, beside the manifest, lists as undecided.
    Passage texts, rosters, raw replies and results stay under the corpus folder.
    The Gemini key is read from GEMINI_API_KEY only and is never printed. A local
    run needs its own Ollama already listening (OLLAMA_URL, default port 11435).
@@ -41,10 +44,10 @@ import { parseArgs } from 'node:util';
 const LOCAL_MODEL = 'qwen38-cw-iq3-80k';
 const GPU_NAME = '5070 Ti';
 const USAGE =
-  'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m>\n' +
+  'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]\n' +
   '       stage2-format-matrix.ts sample\n' +
   '       stage2-format-matrix.ts pilot\n' +
-  '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>\n' +
+  '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m> [--half first|rest]\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
   '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
@@ -59,6 +62,7 @@ const { values, positionals } = parseArgs({
     engine: { type: 'string' },
     group: { type: 'string' },
     'max-minutes': { type: 'string' },
+    half: { type: 'string' },
     lang: { type: 'string' },
     'reader-test': { type: 'boolean' },
     answers: { type: 'string' },
@@ -107,9 +111,13 @@ function readList(name: string): Passage[] {
 }
 
 const lists = { manifest: readList('manifest.json'), pilot: readList('pilot.json') };
+const readHalfway = () => runner.readHalfway(join(values.lists, 'halfway.json'));
+const HALF = values.half === 'first' || values.half === 'rest' ? values.half : undefined;
+/* A `--half` that is not one of the two, or one asked of the pilot. */
+const badHalf = values.half !== undefined && (!HALF || values.group === 'pilot');
 
 function printStatus(engine: Engine): void {
-  for (const s of runner.statusOf(runs, engine, lists)) {
+  for (const s of runner.statusOf(runs, engine, lists, readHalfway())) {
     console.log(
       `${engine} ${s.group}: ${s.passages} passages, ${s.arms} arms: ${s.ok} done, ` +
         `${s.failed} given up, ${s.left} left (${s.retrying} to retry)`,
@@ -133,10 +141,12 @@ async function run(): Promise<number> {
   const engine = values.engine;
   const group = runner.GROUPS.find((g) => g === values.group);
   const maxMinutes = Number(values['max-minutes']);
-  if ((engine !== 'local' && engine !== 'gemini') || !group || !(maxMinutes > 0)) {
+  if ((engine !== 'local' && engine !== 'gemini') || !group || !(maxMinutes > 0) || badHalf) {
     console.error(USAGE);
     return 1;
   }
+  /* Before the engine is looked at: the rest has nothing to do without it. */
+  const halfway = HALF === 'rest' ? runner.requireHalfway(readHalfway()) : readHalfway();
   if (runner.selectPassages(lists, group).length === 0) {
     console.error(`[format-matrix] the ${group} group has no passages`);
     return 1;
@@ -198,6 +208,8 @@ async function run(): Promise<number> {
     engine,
     group,
     lists,
+    half: HALF,
+    halfway,
     resultsDir: runs,
     maxMinutes,
     analyzer,
@@ -411,10 +423,15 @@ async function makePilot(): Promise<number> {
 /* Production's stage 1 on the local model, chapter by sampled passage. */
 async function makeRosterFiles(): Promise<number> {
   const maxMinutes = Number(values['max-minutes']);
-  if (!(maxMinutes > 0)) {
+  if (!(maxMinutes > 0) || badHalf) {
     console.error(USAGE);
     return 1;
   }
+  const passages = HALF
+    ? runner.rosterPassages(lists.manifest, HALF, readHalfway())
+    : values.group === 'pilot'
+      ? lists.pilot
+      : [...lists.pilot, ...lists.manifest];
   if (!gpuOk()) {
     console.error(`[format-matrix] stopped: gpu-lost (nvidia-smi does not list the ${GPU_NAME})`);
     return 2;
@@ -432,7 +449,7 @@ async function makeRosterFiles(): Promise<number> {
   await capacity.warmCapacityFor(target);
   const { made, left } = await makeRosters({
     dir: join(corpus, 'rosters'),
-    passages: values.group === 'pilot' ? lists.pilot : [...lists.pilot, ...lists.manifest],
+    passages,
     maxMinutes,
     detect: async (passages) => {
       const roster = new Map<string, import('../src/handoff/schemas.js').CharacterOutput>();

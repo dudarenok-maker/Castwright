@@ -15,7 +15,10 @@ import { DailyQuotaExhaustedError } from '../../rate-limit.js';
 import type { Analyzer, StageCall } from '../../types.js';
 import {
   buildHash,
+  halfOf,
   HeaderMismatchError,
+  readHalfway,
+  rosterPassages,
   ManifestSchema,
   readJsonl,
   repliesPath,
@@ -24,6 +27,7 @@ import {
   sha256,
   statusOf,
   workList,
+  type Halfway,
   type Lists,
   type Passage,
   type ResultLine,
@@ -360,29 +364,160 @@ describe('workList and statusOf', () => {
   };
 
   it('puts the labelled English in `en` and the rest, contemporary English too, in `other`', () => {
-    const ids = (group: Parameters<typeof workList>[1]) => [...new Set(workList(sample, group).map((w) => w.passage.id))];
+    const ids = (group: Parameters<typeof workList>[1]) => [...new Set(workList(sample, group, 'local').map((w) => w.passage.id))];
     expect(ids('en')).toEqual(english.map((p) => p.id));
     expect(ids('other')).toEqual(['c', 'd']);
     expect(ids('all')).toEqual([...english.map((p) => p.id), 'c', 'd']);
     expect(ids('pilot')).toEqual(['p']);
   });
 
-  it('runs ten English passages spread over the sample a second time, last', () => {
-    const repeats = workList(sample, 'en').filter((w) => w.pass === 2);
+  it('runs ten English passages spread over the sample a second time, last, on the local model only', () => {
+    const repeats = workList(sample, 'en', 'local').filter((w) => w.pass === 2);
     expect(repeats).toHaveLength(20);
     expect([...new Set(repeats.map((w) => w.passage.id))]).toEqual(
       [0, 2, 4, 6, 8, 10, 12, 14, 16, 18].map((i) => `e${i}`),
     );
-    expect(workList(sample, 'en').slice(40)).toEqual(repeats);
+    expect(workList(sample, 'en', 'local').slice(40)).toEqual(repeats);
+    expect(workList(sample, 'en', 'gemini').filter((w) => w.pass === 2)).toEqual([]);
+    expect(workList(sample, 'en', 'gemini')).toHaveLength(40);
   });
 
   it('counts what is left for each group', () => {
     expect(statusOf(dir, 'gemini', sample).map((s) => [s.group, s.passages, s.arms, s.left])).toEqual([
       ['pilot', 1, 2, 2],
-      ['en', 20, 60, 60],
+      ['en', 20, 40, 40],
       ['other', 2, 4, 4],
-      ['all', 22, 64, 64],
+      ['all', 22, 44, 44],
+      ['first half', 12, 24, 24],
+      ['rest', 10, 20, 20],
     ]);
+  });
+});
+
+/* Six books of German, five passages each, and in each the last two are long by
+   turns, so that 9 of 30 are long; 12 labelled English passages of three books;
+   two contemporary ones. */
+const german = Array.from({ length: 30 }, (_, i) => ({
+  ...passage(`de${i}`, 'other', 'de'),
+  bookId: `de-book-${Math.floor(i / 5)}`,
+  long: i % 5 === 4 || (i % 5 === 3 && i < 15),
+}));
+const labelled = Array.from({ length: 12 }, (_, i) => ({
+  ...passage(`en${i}`),
+  bookId: `en-book-${i % 3}`,
+  long: i < 3,
+}));
+const halved = [...labelled, passage('c1', 'contemporary'), passage('c2', 'contemporary'), ...german];
+const halvedLists: Lists = { manifest: halved, pilot: [passage('p')] };
+const idsOf = (work: ReturnType<typeof workList>) => [...new Set(work.map((w) => w.passage.id))];
+const firstOf = (list: Passage[]) => list.filter((p) => halfOf(halved, p) === 'first');
+
+describe('halfOf', () => {
+  it('takes one passage from each book in turn until half the group is reached', () => {
+    const first = firstOf(german);
+    expect(first).toHaveLength(15);
+    const perBook = new Map<string, number>();
+    for (const p of first) perBook.set(p.bookId, (perBook.get(p.bookId) ?? 0) + 1);
+    expect([...perBook.values()].sort()).toEqual([2, 2, 2, 3, 3, 3]);
+    expect(firstOf(labelled)).toHaveLength(6);
+    expect(new Set(firstOf(labelled).map((p) => p.bookId)).size).toBe(3);
+  });
+
+  it('keeps the share of long passages within 10 points of the group', () => {
+    const long = firstOf(german).filter((p) => p.long).length;
+    /* 10 points of 15 passages is 1.5. */
+    expect(Math.abs(long - (15 * 9) / 30)).toBeLessThanOrEqual(1.5);
+  });
+
+  it('puts every contemporary passage in the first half and answers the same every time', () => {
+    expect(halfOf(halved, halved[12])).toBe('first');
+    expect(halfOf(halved, halved[13])).toBe('first');
+    const answers = halved.map((p) => halfOf(halved, p));
+    expect(halved.map((p) => halfOf(structuredClone(halved), p))).toEqual(answers);
+  });
+
+  it('refuses a group whose half cannot hold both rules, with the counts', () => {
+    const lopsided = Array.from({ length: 8 }, (_, i) => ({
+      ...passage(`x${i}`, 'other', 'de'),
+      bookId: i === 0 ? 'only-long' : 'standard',
+      long: i === 0,
+    }));
+    expect(() => halfOf(lopsided, lopsided[0])).toThrow(/2 books, 1 long of 4 passages against 1 of 8/);
+  });
+});
+
+describe('the halves of a run', () => {
+  const halfway: Halfway = { local: { de: 'on' }, gemini: { de: 'undecided', en: 'undecided' } };
+
+  it('runs only the first half, each passage in the order it has in the whole manifest', () => {
+    const whole = workList(halvedLists, 'all', 'gemini');
+    const first = workList(halvedLists, 'all', 'gemini', 'first');
+    expect(idsOf(first)).toEqual(firstOf(halved).map((p) => p.id));
+    const ids = new Set(idsOf(first));
+    expect(first).toEqual(whole.filter((w) => ids.has(w.passage.id)));
+  });
+
+  it('does not halve local English, which keeps its repeats', () => {
+    const first = workList(halvedLists, 'en', 'local', 'first');
+    expect(first).toEqual(workList(halvedLists, 'en', 'local'));
+    expect(first.some((w) => w.pass === 2)).toBe(true);
+    expect(workList(halvedLists, 'en', 'local', 'rest', { local: { en: 'undecided' } })).toEqual([]);
+  });
+
+  it('runs the rest only of what the check left undecided on that engine', () => {
+    const rest = (engine: 'local' | 'gemini') => idsOf(workList(halvedLists, 'all', engine, 'rest', halfway));
+    const otherHalf = halved.filter((p) => halfOf(halved, p) === 'rest');
+    expect(rest('gemini')).toEqual(otherHalf.map((p) => p.id));
+    expect(rest('local')).toEqual([]);
+    expect(idsOf(workList(halvedLists, 'all', 'gemini', 'rest', { gemini: { de: 'off' } }))).toEqual([]);
+  });
+
+  it('counts each half in the status, the rest as the check leaves it', () => {
+    const halves = (over?: Halfway) =>
+      statusOf(dir, 'local', halvedLists, over)
+        .slice(4)
+        .map((s) => [s.group, s.passages, s.arms]);
+    /* 12 English, 2 contemporary, 15 German; 10 English repeats, two arms each. */
+    expect(halves()).toEqual([
+      ['first half', 29, 78],
+      ['rest', 15, 30],
+    ]);
+    expect(halves(halfway)[1]).toEqual(['rest', 0, 0]);
+  });
+
+  it('refuses the rest before the halfway check, and halves of the pilot', async () => {
+    const over = { lists: halvedLists, engine: 'gemini' as const };
+    await expect(runMatrix(options({ ...over, half: 'rest' }))).rejects.toThrow(/halfway\.json is missing/);
+    await expect(runMatrix(options({ ...over, half: 'first', group: 'pilot' }))).rejects.toThrow(/not halved/);
+    expect(log).toEqual([]);
+  });
+
+  it('passes the half on to the run', async () => {
+    const list = lists(...german);
+    await runMatrix(options({ lists: list, half: 'first' }));
+    expect(new Set(log.map((e) => e.split(' ')[0]))).toEqual(
+      new Set(german.filter((p) => halfOf(german, p) === 'first').map((p) => p.id)),
+    );
+  });
+
+  it('makes rosters for a half, the rest where either engine is undecided', () => {
+    const ids = (list: Passage[]) => list.map((p) => p.id);
+    const otherHalf = ids(halved.filter((p) => halfOf(halved, p) === 'rest' && p.language === 'de'));
+    expect(ids(rosterPassages(halved, 'first'))).toEqual(ids(firstOf(halved)));
+    expect(ids(rosterPassages(halved, 'rest', { local: { de: 'undecided' }, gemini: { de: 'on' } }))).toEqual(otherHalf);
+    expect(ids(rosterPassages(halved, 'rest', { local: { de: 'on' } }))).toEqual([]);
+    expect(() => rosterPassages(halved, 'rest')).toThrow(/halfway\.json is missing/);
+  });
+
+  it('reads halfway.json, and refuses another shape', () => {
+    const path = join(dir, 'halfway.json');
+    expect(readHalfway(path)).toBeUndefined();
+    writeFileSync(path, JSON.stringify(halfway));
+    expect(readHalfway(path)).toEqual(halfway);
+    for (const bad of [{ openai: { de: 'on' } }, { local: { de: 'maybe' } }]) {
+      writeFileSync(path, JSON.stringify(bad));
+      expect(() => readHalfway(path)).toThrow();
+    }
   });
 });
 
