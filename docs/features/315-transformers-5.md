@@ -56,14 +56,13 @@ The leftover is not harmless. A later `pip install qwen-tts==0.1.1` (going back 
 
 ## Landing, and the on-box gate before the merge
 
-Tasks 1 to 4 land in **one PR**. The new pins without the stand-in break Coqui on `main`. Inside the branch the stand-in comes first, together with the changed Qwen pin test. The branch's worktree has the new packages installed, and its pre-push hook runs the sidecar suite there, so the first commit holds the stand-in, all its calls, the two calls before `importorskip`, and the changed pin test. If the order-dependent test from Task 4 fails on that first push, its fix goes in as a commit before it.
+Tasks 1 to 4 land in **one PR**. The new pins without the stand-in break Coqui on `main`. Inside the branch the stand-in comes first, together with the changed Qwen pin test. The branch's worktree has the new packages installed, and its pre-push hook runs the sidecar suite there, so the first commit holds the stand-in, all its calls, the two calls before `importorskip`, and the changed pin test. The one-line test fix from Task 4 goes in as a commit before it, because that test fails in the normal order too when no graphics card is visible.
 
 CI has no full voice engine runtime, so there the tests that need torch, Coqui or the runtime's Python skip, and a green CI run does not prove them. The same goes for an agent in any other checkout. The worktree `wt-1228-transformers5` has a runtime with the new packages (`server/tts-sidecar/.venv`); nobody reinstalls or repairs it. **The PR does not merge until these have run in that worktree, or on another machine with the new packages, and the results are in the PR:**
 
 - [ ] The full sidecar suite (`npm run test:sidecar`), Coqui included. Look at the skip list: `test_qwen3.py`, `test_xtts_audio_io.py`, `test_xtts_clone_voice.py` and `test_qwen_design_base17_exclusion.py` must have run.
 - [ ] The script suite (`npm run test:scripts`), including the "Coqui found" test for `run-golden-tests.ps1`.
 - [ ] The golden sidecar suite with Coqui (`GOLDEN_COQUI=1`), and the Qwen duration golden.
-- [ ] The order-dependent test from Task 4: reproduce it, find the test that leaves the state behind, fix it.
 
 ## Task 1: Packages
 
@@ -164,7 +163,7 @@ export function removeStaleQwenDist(venvDir, log = () => {}, { rm = rmSync, rena
 - [ ] Both release notes: the security fix, that the update downloads new voice engine packages, and that if the update is held back, users should update again and not use Repair on v1.18. For v1.16 users: if the update fails, stop the voice engine and try again. For source installs: run the bootstrap again to get the new packages.
 - [ ] Register rows: manual acceptance 1 to 4, worded as **must pass before the v1.19.0 tag**; an AMD card and a Mac (Blocked: no machine).
 - [ ] Troubleshooting text in `INSTALL.md` and the wiki page: if a model download stalls, set `HF_HUB_DISABLE_XET=1`, which turns off the new download path. And for the one state Repair cannot fix, someone having run `pip uninstall qwen-tts` by hand: `pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1`.
-- [ ] Found in passing, in its own commit, and only where torch is installed (on-box gate): `test_design_voice_evicts_base17_outside_kokoro_design_block` (`tests/test_qwen_design_base17_exclusion.py`) fails when the sidecar test files run in some other orders, on the old packages too. An earlier test leaves state behind. Find it and restore the state there. File an issue for it and name it in the PR body.
+- [ ] Found in passing, in its own commit, before the stand-in (#6343): `test_design_voice_evicts_base17_outside_kokoro_design_block` (`tests/test_qwen_design_base17_exclusion.py`) fails after any test that starts the app, when Qwen and Kokoro do not share a graphics card. Starting the app sets `_VD_KOKORO._shares_device` from the real machine. Set it to `True` with `monkeypatch` in that test. Two files reproduce it: `tests/test_smoke.py`, then this one.
 - [ ] Comment on #893: its Transformers and `huggingface_hub` parts are done.
 
 ## Review focus
@@ -192,7 +191,7 @@ Run on 2026-12-26 on the RTX 4070 Laptop (8 GB), torch 2.11.0+cu128 in both runt
 - **The old updater's pip command:** `pip install -r requirements/nvidia-cuda.txt`, as v1.18 runs it, on a second copy of a v1.18 runtime while another process held the old libraries open: exit 0, only the packages named here changed, both records present, and Qwen loads. pip replaced only pure-Python packages here, so this does not show what happens when a compiled file it must replace is in use. The work on #6319 reported that this set also runs on torch 2.14.1+cu132 (Kokoro, Qwen 0.6B and Coqui all generate); its record is with that issue.
 - **Both engines in one process:** Qwen then Coqui, and Coqui then Qwen, give identical audio.
 - **Not covered:** AMD, macOS, an install from `cpu.txt` (the CPU runs used the NVIDIA build with the card hidden), both engines in one process on the graphics card, a real updater run (manual acceptance), Coqui speed, and any other torch version. #6319 repeats the check on its own torch.
-- **Existing sidecar tests on the new packages:** four failures. Three are covered above (the Qwen pin test and the two tests that import Coqui). The fourth is the order-dependent test in Task 4, which fails on the old packages too.
+- **Existing sidecar tests on the new packages:** four failures. Three are covered above (the Qwen pin test and the two tests that import Coqui). The fourth is the test in Task 4 (#6343), which fails on the old packages too. A full run in the normal order, without a graphics card, gave the same four.
 
 ## Manual acceptance
 
