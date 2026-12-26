@@ -1234,7 +1234,7 @@ In such a chapter the parser reads the pair as well as the table's pairs:
 - A run ends before the next opening mark. Inside that window a mark behind punctuation closes it; without one, the first bare mark does. So `the dogs' boat,'` closes at the comma.
 - A lost space (`said.'He`, `guy.''At`) and an added one (`perhaps… ' he`) are read.
 
-The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test. This is the first way in the ticket.
+The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test, read off the whole chapter, so every part of a long one agrees. This is the first way in the ticket.
 
 **The fallback tier** (the ticket's second way), for chapters and lines the first way does not read. It only stops the narrator overwrite; it never makes a line speech and never names a speaker.
 
@@ -1242,7 +1242,10 @@ The structure engine, the short reply's units, script-review notes, the line joi
 - A line in it is doubtful when it holds such a mark outside a double quotation and outside every quotation that was read.
 - A sentence with no speech span on a doubtful line keeps the model's speaker, flagged (`single-unproven:<id>`, confidence below the review threshold). Script review does not note it as narration, and the narrator default with the engine off leaves it.
 
-**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 9; books pinned to 1-8 keep their text). On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically; the other 8 print speech in straight single marks.
+**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 9; books pinned to 1-8 keep their text). As in the parser, whichever quotation opens first wins, so a single one inside a double one is not read, and a dropped letter's mark behind an inserted tag (`'[excited] 'Tis`) does not open.
+
+- This is not limited to English: the importer does not know the language, as for double marks. On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically at versions 8 and 9. The other 8 print speech in straight single marks: 6 Chinese, 1 Spanish, 1 English.
+- On 9,015 converted chapters (7,504 of them read in single marks), no tag the double-quoted original gets and version 8 wrote is lost, and none is doubled. 511 tags do not follow an opening mark (619 at version 8); 9 of those are new at version 9, and the ones sampled are source typos.
 
 **Evidence is converted text.** Real books' `"…"` were turned into `'…'`, nested `‘…’` into `"…"` and `’` into `'`. `.txt` files went through the product's importer; the others are imported chapter bodies converted afterwards. Replies name every speaker correctly, taken from the units of the original. Chapters of 2,000 characters or more; books split in half by name; the rule was fixed on the develop half.
 
@@ -1260,7 +1263,7 @@ The structure engine, the short reply's units, script-review notes, the line joi
 
 **What the tier costs.** A line it keeps also keeps a wrong speaker the model gave to its narration. With every narration piece of the develop half deliberately answered with a character, the pieces left uncorrected rose from 467,631 to 527,799 of 1,652,597 (3.6 points).
 
-**Other chapters do not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read.
+**Other real chapters did not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read. That is a measurement, not a rule: a chapter with two quoted phrases in single marks and no more double marks than that gets the tier, and keeps a speaker the model wrongly gave to such a line.
 
 In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never close. The other PDF cannot be joined, and reads 3.2% against 14.5%.
 
@@ -1271,7 +1274,7 @@ In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. I
 - A chapter with one quotation gets neither.
 - A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is not read, and neither is a single quotation nested in a single one. The tier keeps its speaker only where a closing mark behind punctuation shows.
 - A possessive at a word's end closes a quotation that has no punctuation before its closing mark.
-- The short reply decides per call, not per chapter, so a short part of a long chapter can fail the test.
+- A dropped letter that is not on the list also breaks a speech from the inside: `'I seen 'im in 'is 'ouse,'` reads as narration plus `'ouse,'`, two pieces in the short reply. The tier keeps the speaker of the narration part.
 - A quotation that runs over a hard line end gets no emotion tag.
 
 Books analysed before need a new analysis. Emotion tags need a new import.
