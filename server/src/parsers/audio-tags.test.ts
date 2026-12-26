@@ -689,6 +689,22 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
     expect(after(line)).toBe(expected);
   });
 
+  it('is not hidden by a stray double mark on an earlier line', () => {
+    const text = [
+      "'Good night,' said Bliss.",
+      "'Is it?' said Marlow.",
+      "'It is,' said Keiko.",
+      'The pipe was 6" wide.',
+      "'Stop!' said Bliss.",
+      `'No!' said Marlow, and "Hush!" said Keiko.`,
+    ].join('\n');
+    expect(tag(text, 10).split('\n').slice(3)).toEqual([
+      'The pipe was 6" wide.',
+      "'[excited] Stop!' said Bliss.",
+      `'[excited] No!' said Marlow, and "[excited] Hush!" said Keiko.`,
+    ]);
+  });
+
   it('is the current extraction', () => {
     expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(10);
   });

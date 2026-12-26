@@ -74,8 +74,9 @@ function denormaliseShouting(s: string): string {
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
    nested punctuation). `extractorVersion` is the book's (`version.ts`).
    From version 10 (#6321) a text that prints its speech in `'…'`, by the structure
-   engine's own test, has those quotations transformed too. As in the parser, the mark
-   that opens first wins, so nothing nested is read twice. */
+   engine's own test, has those quotations transformed too. The mark that opens first
+   wins, so nothing nested is read twice. The parser reads one line at a time, so a
+   double mark that is not closed on its own line hides no single quotation. */
 function rewriteQuoteSpans(
   text: string,
   transform: (inner: string) => string,
@@ -123,8 +124,8 @@ function rewriteQuoteSpans(
     }
     const inner = text.slice(i + 1, j);
     const closer = j < text.length && QUOTE_CLOSES.includes(text[j]) ? text[j] : '';
-    // A mark that is never closed quotes nothing, so it does not hide what follows.
-    if (!closer && opensSingleIn(i, j)) {
+    // A mark not closed on its own line must not hide what a later line quotes.
+    if ((!closer || inner.includes('\n')) && opensSingleIn(i, j)) {
       out += ch;
       i++;
       continue;
