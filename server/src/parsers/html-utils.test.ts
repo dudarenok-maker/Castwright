@@ -14,6 +14,7 @@ import {
   decodeNamedEntities,
   decodeNumericEntities,
   GENERIC_NCX_RE,
+  stripRubyReadings,
 } from './html-utils.js';
 import { APOS, tagHtmlEmphasis } from './audio-tags.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
@@ -314,9 +315,9 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
   });
 
   /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION back to 1 or 2, or make the
-     default version 2, and this goes red. (7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
-  it('exports version 8, and the default version is the legacy extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(8);
+     default version 2, and this goes red. (8 since #6118; 7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
+  it('exports version 9, and the default version is the legacy extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
     const html =
       '<section>\r\n  <article>\r\n    <div><p>A</p></div>\r\n  </article>\r\n</section>\r\n<div>&#160;</div>\r\n<blockquote><p>B</p>\n  <p>C</p></blockquote>';
     expect(stripHtml(html, 1)).toBe(stripHtml(html, 1));
@@ -723,5 +724,54 @@ describe('html-utils equals the original regexes (#5708)', () => {
       expect(changed).toBeGreaterThan(3000);
       expect(spacers).toBeGreaterThan(1000); // the generators must reach real spacers
     });
+  });
+});
+
+/* #6245 — Japanese ruby readings are dropped (applied by the parsers from extractor version 9). */
+describe('stripRubyReadings (#6245)', () => {
+  const read = (html: string): string => stripHtml(stripRubyReadings(html), 9);
+
+  it.each([
+    ['a reading', '彼は<ruby>漢字<rt>かんじ</rt></ruby>を読んだ。'],
+    ['<rp> parentheses', '彼は<ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby>を読んだ。'],
+    ['one reading per kanji', '彼は<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>を読んだ。'],
+    ['<rb>', '彼は<ruby><rb>漢</rb><rt>かん</rt><rb>字</rb><rt>じ</rt></ruby>を読んだ。'],
+    ['<rtc>', '彼は<ruby><rb>漢字</rb><rtc><rt>かんじ</rt>よみ</rtc></ruby>を読んだ。'],
+    ['missing closing tags', '彼は<ruby><rb>漢<rp>(<rt>かん<rp>)<rb>字<rt>じ</ruby>を読んだ。'],
+    ['a missing </rtc>', '彼は<ruby><rtc><rt>かんじ</rt><rb>漢字</ruby>を読んだ。'],
+    ['line breaks inside the <ruby>', '彼は<ruby>\r\n  漢字\n  <rp>(</rp>\n  <rt>かんじ</rt>\n  <rp>)</rp>\n</ruby>を読んだ。'],
+    ['attributes and upper-case tags', '彼は<RUBY class="a"><RB>漢字</RB><RT lang="ja">かんじ</RT></Ruby >を読んだ。'],
+    ['an emphasis dot as reading', '彼は<ruby>漢字<rt>・</rt></ruby>を読んだ。'],
+  ])('keeps only the base text with %s', (_name, html) => {
+    expect(read(html)).toBe('彼は漢字を読んだ。');
+  });
+
+  it('keeps inline markup and its spaces in the base text', () => {
+    expect(stripRubyReadings('<ruby><em>New</em> <em>York</em><rt>ニュー</rt></ruby>')).toBe(
+      '<em>New</em> <em>York</em>',
+    );
+  });
+
+  it.each([
+    ['a Chinese chapter with pinyin and a title in 《…》', '<h1>《红楼梦》</h1><p><ruby>漢<rt>hàn</rt></ruby>字</p>'],
+    ['an unclosed <ruby>', '<p>彼は<ruby>漢字<rt>かんじ</rt>を読んだ。</p>'],
+    ['an <rt> outside <ruby>', '<p>かな<rt>かんじ</rt></p>'],
+  ])('leaves %s unchanged', (_name, html) => {
+    expect(stripRubyReadings(html)).toBe(html);
+  });
+
+  it('processes a closed <ruby> that follows an unclosed one', () => {
+    expect(stripRubyReadings('<ruby>甲<rt>こう</rt><ruby>乙<rt>おつ</rt></ruby>')).toBe('<ruby>甲<rt>こう</rt>乙');
+  });
+
+  it.each([
+    ['unclosed `<ruby><rt>`', 'か' + '<ruby><rt>'.repeat(20000)],
+    ['unterminated `<rt`', 'か<ruby></ruby>' + '<rt '.repeat(40000)],
+    ['closed ruby with a long whitespace run', `か<ruby>a${' '.repeat(80000)}b<rt>c</rt></ruby>`],
+    ['many <rtc> with no closer', `か<ruby>${'<rtc>'.repeat(20000)}</ruby>`],
+  ])('stays linear on %s', (_name, html) => {
+    const t0 = performance.now();
+    stripRubyReadings(html);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });

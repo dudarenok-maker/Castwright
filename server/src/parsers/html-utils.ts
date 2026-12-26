@@ -237,6 +237,119 @@ export function stripHtml(html: string, extractorVersion: number): string {
     .trim();
 }
 
+/* #6245 — Japanese ruby (furigana). The parsers apply this from extractor
+   version 9, before the title is read, so the narrator gets the base text once.
+   Kana is the test for "Japanese": a Chinese chapter's pinyin ruby is left
+   alone. One forward pass over the ruby tags, so hostile input stays linear
+   (#5708): no regex here scans ahead for a closer. */
+const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const RUBY_TAG_RE = /<(\/?)(ruby|rtc|rt|rp|rb)(?=[\s/>])/giy;
+
+interface RubyTag {
+  name: string;
+  closing: boolean;
+  selfClosed: boolean;
+  start: number;
+  end: number;
+}
+
+function findRubyTags(html: string): RubyTag[] {
+  const tags: RubyTag[] = [];
+  let gt = -1; // first `>` at or after the current tag's name
+  for (let lt = html.indexOf('<'); lt >= 0; lt = html.indexOf('<', lt + 1)) {
+    RUBY_TAG_RE.lastIndex = lt;
+    const m = RUBY_TAG_RE.exec(html);
+    if (!m) continue;
+    const nameEnd = lt + m[0].length;
+    if (gt < nameEnd) gt = html.indexOf('>', nameEnd);
+    if (gt < 0) break;
+    tags.push({
+      name: m[2].toLowerCase(),
+      closing: m[1] === '/',
+      selfClosed: html[gt - 1] === '/',
+      start: lt,
+      end: gt + 1,
+    });
+  }
+  return tags;
+}
+
+/* HTML's own whitespace only: an ideographic space is text. */
+function trimHtmlSpace(s: string): string {
+  const isSpace = (c: string): boolean => ' \t\r\n\f'.includes(c);
+  let from = 0;
+  let to = s.length;
+  while (from < to && isSpace(s[from])) from++;
+  while (to > from && isSpace(s[to - 1])) to--;
+  return s.slice(from, to);
+}
+
+/* One `<ruby>…</ruby>`, `tags[first]` to `tags[last]`, without its readings. The
+   `ruby` and `rb` tags go too: `extractFirstHeading` turns a tag into a space,
+   which would split the word in a title. */
+function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number): string {
+  /* An `<rtc>` with its own `</rtc>` swallows the `<rt>`s inside it. Without
+     one it ends at the next part, like `<rt>`. Read backwards, once. */
+  const closedRtc = new Set<number>();
+  let closerAhead = false;
+  for (let i = last; i >= first; i--) {
+    const { name, closing } = tags[i];
+    if (name === 'rtc') {
+      if (!closing && closerAhead) closedRtc.add(i);
+      closerAhead = closing;
+    } else if (name === 'rb' || name === 'ruby') {
+      closerAhead = false;
+    }
+  }
+
+  let out = '';
+  let inReading = false;
+  let inRtc = false;
+  for (let i = first; i < last; i++) {
+    const tag = tags[i];
+    if (tag.name === 'rtc') {
+      inRtc = closedRtc.has(i);
+      inReading = !tag.closing && !tag.selfClosed;
+    } else if (tag.name === 'rt' || tag.name === 'rp') {
+      inReading = inRtc || (!tag.closing && !tag.selfClosed);
+    } else {
+      inRtc = false;
+      inReading = false;
+    }
+    if (!inReading) out += trimHtmlSpace(html.slice(tag.end, tags[i + 1].start));
+  }
+  return out;
+}
+
+/* Returns the chapter HTML without the `<rt>`, `<rp>` and `<rtc>` of its
+   `<ruby>` elements. A `<ruby>` without `</ruby>`, and everything outside a
+   `<ruby>`, stays as it is. */
+export function stripRubyReadings(html: string): string {
+  if (!KANA_RE.test(html)) return html;
+  const tags = findRubyTags(html);
+  const openers: number[] = [];
+  const pairs: [number, number][] = [];
+  tags.forEach((tag, i) => {
+    if (tag.name !== 'ruby' || tag.selfClosed) return;
+    if (!tag.closing) {
+      openers.push(i);
+      return;
+    }
+    const first = openers.pop();
+    if (first === undefined) return;
+    // A pair around earlier pairs replaces them.
+    while (pairs.length && pairs[pairs.length - 1][0] > first) pairs.pop();
+    pairs.push([first, i]);
+  });
+  let out = '';
+  let copied = 0;
+  for (const [first, last] of pairs) {
+    out += html.slice(copied, tags[first].start) + rubyBaseText(html, tags, first, last);
+    copied = tags[last].end;
+  }
+  return out + html.slice(copied);
+}
+
 /* The first heading is what `/<h[1-3][^>]*>([\s\S]{0,400}?)<\/h[1-3]>/i` matched:
    an opener `<h1`..`<h3`, the first `>` after it, then the nearest closer within
    400 characters of that `>`. That depends on the `>` and not on the opener, so

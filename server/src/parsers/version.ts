@@ -80,9 +80,15 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         the page are read (`detectAnywhereHeadings`). The last two replace the
         version-7 result only when they add more than `bandChapters` (2)
         chapters. Only PDF output changes at 8; books pinned to 1-7 keep their
-        text. */
+        text.
+   - 9: #6245: Japanese reading notes are dropped. HTML (EPUB, MOBI): the `<rt>`,
+        `<rp>` and `<rtc>` of a `<ruby>` in a chapter that contains kana
+        (`stripRubyReadings` in html-utils.ts), in body and title. Text (#6314,
+        also Markdown and PDF text, which goes through `parseText`): the
+        `《kana》` readings, their `｜`, and the `［＃…］` notes. Books pinned to
+        1-8 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 8;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 9;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
