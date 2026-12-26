@@ -131,6 +131,11 @@ describe('the apostrophe inside straight single marks (#6321)', () => {
       ['She said "come back," and left,'],
     ],
     ['a speech without punctuation', "Marlow said 'yes' to that.", ['yes']],
+    [
+      'a dropped letter behind an inserted tag',
+      "'[excited] 'Tis late!' said Marlow.",
+      ["[excited] 'Tis late!"],
+    ],
   ])('reads %s', (_name, line, expected) => {
     expect(spokenAfterLead(line)).toEqual(expected);
   });

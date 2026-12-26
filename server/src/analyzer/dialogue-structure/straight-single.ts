@@ -16,9 +16,14 @@ const OPENS_HERE_RE = new RegExp(AFTER_OPENER + ELIDED, 'uy');
 /* A closing mark with punctuation before it is never a possessive or a dropped letter. */
 const PUNCTUATED_RE = /[,.!?…:;—–\-)\]*_"]/u;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+/* The importer puts an emotion tag and a space inside a quotation. A dropped letter's mark
+   behind them (`'[excited] 'Tis`) stays an apostrophe. */
+const BEHIND_TAG_RE = /(?<='\[[a-z]+\] )/y;
 
 export function opensStraightSingle(text: string, i: number): boolean {
   if (text[i] !== "'" || !(i === 0 || BEFORE_OPENER_RE.test(text[i - 1]))) return false;
+  BEHIND_TAG_RE.lastIndex = i;
+  if (BEHIND_TAG_RE.test(text)) return false;
   OPENS_HERE_RE.lastIndex = i + 1;
   return OPENS_HERE_RE.test(text);
 }

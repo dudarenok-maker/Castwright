@@ -74,37 +74,26 @@ function denormaliseShouting(s: string): string {
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
    nested punctuation). `extractorVersion` is the book's (`version.ts`).
    From version 9 (#6321) a text that prints its speech in `'…'`, by the structure
-   engine's own test, has those quotations transformed too, one line at a time; the
-   double scan then runs between them, so nothing nested is tagged twice. */
+   engine's own test, has those quotations transformed too. As in the parser, the mark
+   that opens first wins, so nothing nested is read twice. */
 function rewriteQuoteSpans(
   text: string,
   transform: (inner: string) => string,
   extractorVersion: number,
 ): string {
-  if (extractorVersion < 9 || !usesStraightSingleQuotes(text)) {
-    return rewriteDoubleSpans(text, transform, extractorVersion);
-  }
-  let out = '';
-  let copied = 0;
-  let lineStart = 0;
-  for (const line of text.split('\n')) {
-    for (const run of straightSingleRuns(line)) {
-      const open = lineStart + run.start;
-      const close = lineStart + run.end - 1;
-      out += rewriteDoubleSpans(text.slice(copied, open), transform, extractorVersion);
-      out += text[open] + transform(text.slice(open + 1, close)) + text[close];
-      copied = close + 1;
+  // Where each straight single quotation opens, and where it closes.
+  const singles = new Map<number, number>();
+  if (extractorVersion >= 9 && usesStraightSingleQuotes(text)) {
+    let lineStart = 0;
+    for (const line of text.split('\n')) {
+      for (const run of straightSingleRuns(line)) {
+        singles.set(lineStart + run.start, lineStart + run.end - 1);
+      }
+      lineStart += line.length + 1;
     }
-    lineStart += line.length + 1;
   }
-  return out + rewriteDoubleSpans(text.slice(copied), transform, extractorVersion);
-}
-
-function rewriteDoubleSpans(
-  text: string,
-  transform: (inner: string) => string,
-  extractorVersion: number,
-): string {
+  const opensSingleIn = (from: number, to: number) =>
+    [...singles.keys()].some((open) => open > from && open < to);
   // Version 3+ (#5564): a paragraph break ends the scan. An ASCII `"` opens AND
   // closes, so one stray quote would otherwise invert pairing for the rest of
   // the chapter.
@@ -113,6 +102,12 @@ function rewriteDoubleSpans(
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
+    const singleClose = singles.get(i);
+    if (singleClose !== undefined) {
+      out += ch + transform(text.slice(i + 1, singleClose)) + text[singleClose];
+      i = singleClose + 1;
+      continue;
+    }
     if (!QUOTE_OPENS.includes(ch)) {
       out += ch;
       i++;
@@ -128,6 +123,12 @@ function rewriteDoubleSpans(
     }
     const inner = text.slice(i + 1, j);
     const closer = j < text.length && QUOTE_CLOSES.includes(text[j]) ? text[j] : '';
+    // A mark that is never closed quotes nothing, so it does not hide what follows.
+    if (!closer && opensSingleIn(i, j)) {
+      out += ch;
+      i++;
+      continue;
+    }
     out += ch + (inner ? transform(inner) : inner) + closer;
     i = closer ? j + 1 : j;
   }

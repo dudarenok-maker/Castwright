@@ -648,6 +648,47 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
     expect(tag(text, 9)).toBe(tag(text, 8));
   });
 
+  /* Three lines, so that the text prints its speech in single marks; then the line under test. */
+  const after = (line: string) =>
+    tag(
+      ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko.", line].join(
+        '\n\n',
+      ),
+      9,
+    )
+      .split('\n\n')
+      .at(-1);
+
+  it.each([
+    [
+      'a single phrase inside a double quotation that is followed by narration',
+      `He read "the 'Gazette' aloud" to them all. What a day it was! 'Go,' said Bliss.`,
+      `He read "the 'Gazette' aloud" to them all. What a day it was! 'Go,' said Bliss.`,
+    ],
+    [
+      'a single quotation inside a double one',
+      `Marlow read out "I said 'no' to him!" and sat down.`,
+      `Marlow read out "[excited] I said 'no' to him!" and sat down.`,
+    ],
+    [
+      'a speech that opens with a dropped letter',
+      "''Tis he!' cried Marlow.",
+      "'[excited] 'Tis he!' cried Marlow.",
+    ],
+    [
+      'one that both of the later detectors would take',
+      "''Tis a shame! I thought...' said Marlow.",
+      "'[excited] 'Tis a shame! I thought...' said Marlow.",
+    ],
+    [
+      'speech after a double mark that is never closed',
+      `He wrote 6" on the lid. 'Stop!' said Bliss.`,
+      `He wrote 6" on the lid. '[excited] Stop!' said Bliss.`,
+    ],
+  ])('tags %s as the parser reads it', (_name, line, expected) => {
+    expect(after(line)).toBe(expected);
+  });
+
   it('is the current extraction', () => {
     expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
   });
