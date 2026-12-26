@@ -29,7 +29,7 @@ import {
   type WhisperInstallState,
 } from './whisper-install-detect.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
-import { restoreOrtRuntime, type OrtRestoreOutcome } from './ort-restore.js';
+import { restoreOrtRuntime, ORT_LOAD_CHECK_ARGS, type OrtRestoreOutcome } from './ort-restore.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { configValue } from '../config/resolver.js';
 import { isAnyGenerationActive } from '../gpu/active-generation-gate.js';
@@ -243,10 +243,12 @@ export class WhisperInstallBootstrap {
           `${ort.installerError.message} ` +
           (ort.restoreError
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
-              'The CPU Whisper may run until it is repaired — with the app closed, run ' +
+              'Kokoro cannot load until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
               'Then retry the install (downloads resume).'
-            : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+            : ort.restoreOutcome === 'cpu-fallback'
+              ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).'
+              : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
       });
       return;
     }
@@ -256,7 +258,7 @@ export class WhisperInstallBootstrap {
       this.transition(job, 'error', {
         error:
           `Whisper ASR installed, but restoring the GPU ONNX runtime afterwards failed: ${ort.restoreError.message} ` +
-          'The CPU Whisper may run until it is repaired — with the app closed, run ' +
+          'Kokoro cannot load until it is repaired — with the app closed, run ' +
           'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python.',
       });
       return;
@@ -342,6 +344,20 @@ export class WhisperInstallBootstrap {
             failure: (code, detail) => `pip ${args.join(' ')} exited with code ${code}.${detail ? ` ${detail}` : ''}`,
           },
           { engineLabel: 'pip-restore', childIdleTimeoutMs: this.childIdleTimeoutMs },
+        ),
+      ortLoads: () =>
+        runChild(
+          this.spawnFn,
+          this.repoRoot,
+          python,
+          ORT_LOAD_CHECK_ARGS,
+          {
+            failure: (code, detail) => `The ONNX Runtime load check exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+          },
+          { engineLabel: 'ort-load-check', childIdleTimeoutMs: this.childIdleTimeoutMs },
+        ).then(
+          () => true,
+          () => false,
         ),
       log: (m) => console.log(`[whisper-install] ${m}`),
     });
