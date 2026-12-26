@@ -387,17 +387,19 @@ export function copyVoiceFlow(args: { bookId: string; characterId: string; owner
 
 ### Task 8 - `fix(frontend): make Assign copy the voice (#6243)`
 
-In `src/views/cast.tsx` rename `applyVoiceToCharacter` to `applyPresetVoice` (body unchanged) and add `assignVoice(charId: string, voice: Voice, replace = false)`. `handleDrop` and `handleTapAssignTarget` both call it, and still clear their mode at once. `toast` pushes an error toast; `target` is the row with id `charId`.
+Changed by #6259: between preset voices, Assign now pins exactly the voice on the card, for that row only (`assignPresetFlow` in `src/store/assign-preset-flow.ts`, reached through `assignPreset`).
+
+In `src/views/cast.tsx` replace `applyVoiceToCharacter` with `assignPreset` and add `assignVoice(charId: string, voice: Voice, replace = false)`. `handleDrop` and `handleTapAssignTarget` both call it, and still clear their mode at once. `toast` pushes an error toast; `target` is the row with id `charId`.
 
 ```ts
 const effective = effectiveEngineFor(target);
-if (effective !== 'qwen' && ttsEngine !== 'qwen') return applyPresetVoice(charId, voice);
+if (effective !== 'qwen' && ttsEngine !== 'qwen') return assignPreset(charId, voice);
 const cloned = [effective, ttsEngine].some((e) => voice.overrideTtsVoices?.[e]?.provenance === 'cloned');
 if (cloned) return toast('This is a cloned voice, or a copy of one. Assign it from My voices instead.');
 const owner = voice.voiceOwner;
 if (!owner) {
   if (effective === 'qwen') return toast(`${voice.character} has no designed voice yet. Design one first, then assign it.`);
-  return applyPresetVoice(charId, voice);
+  return assignPreset(charId, voice);
 }
 if (!bookId || (owner.bookId === bookId && owner.characterId === charId)) return;
 ```
@@ -409,7 +411,7 @@ Then run `copyVoiceFlow` with `engine: ttsEngine`. If one is already running (a 
 
 **Existing tests.** The Assign tests in `cast.test.tsx` ("CastView wave-4 tap-to-assign" and the paused banner group), `cast.replay.test.tsx`, `src/test/a11y.test.tsx` and `e2e/cast-analysis-lock.spec.ts` use the Kokoro default, so they should stay green on the preset path. Nobody has run them with this change. Update the comment above the wave-4 group: it names `applyVoiceToCharacter`. The `vi.mock('../lib/api')` factory in `cast.test.tsx` lacks `copyVoice` and `getVoices`; add both. New tests also need the `loadedBook`, `voices` and `notifications` reducers in their store.
 
-**New tests**, `cast.test.tsx`, Qwen project: tap and drag each call `copyVoice` with the owner's ids and never call `setCharacters`; `voice_exists` opens the dialog and confirming sends `replace: true`; Cancel sends nothing; a cloned card and a card with no owner toast and send nothing; a second Assign during the first shows the info toast and sends nothing; on Kokoro the old write is unchanged, for a cloned card too. Add a row for this writer to `src/store/book-identity.harness.test.ts` (its header asks for one per writer). **Mutations:** remove the `cloned` line: the cloned test fails. Make `handleDrop` call `applyPresetVoice`: the drag test fails.
+**New tests**, `cast.test.tsx`, Qwen project: tap and drag each call `copyVoice` with the owner's ids and never call `setCharacters`; `voice_exists` opens the dialog and confirming sends `replace: true`; Cancel sends nothing; a cloned card and a card with no owner toast and send nothing; a second Assign during the first shows the info toast and sends nothing; on Kokoro the card's voice is pinned, and a cloned card with no preset voice writes nothing (#6259). Add a row for this writer to `src/store/book-identity.harness.test.ts` (its header asks for one per writer). **Mutations:** remove the `cloned` line: the cloned test fails. Make `handleDrop` call `assignPreset`: the drag test fails.
 
 ### Task 9 - `fix(frontend): keep a borrowed voice out of the profile drawer's Save (#6243)`
 
@@ -430,7 +432,7 @@ One exception to the borrowing rule: a row that opened with its own slot and has
 ### Task 10 - `test(e2e): cover Assign copying a voice (#6243)`
 
 - New `e2e/cast-assign-copies-voice.spec.ts`. Set the Qwen project engine with the `persist:ui` block from `e2e/cast-variant-design.spec.ts`, open `#/books/ns/cast`, pick a character with no Qwen voice. It reads "Needs voice". Tap **Assign** on Eliza's card, tap the row: it reads "Designed". Assign again: the dialog opens; **Keep current voice** closes it; repeat and choose **Replace voice**; the row stays "Designed". If `ns` does not open directly, reach it as that spec does and adjust the mock's owner ids.
-- `e2e/design-full-cast.spec.ts`, a second test with an old Assign row: leave the project on Kokoro, assign Eliza's card to Marcus (today's preset write), switch the model to Qwen with the picker on the Voices page (no reload), go back to the cast. Marcus reads "Needs voice" and is counted by "Design full cast"; run "Base voices"; he reads "Designed", and so does Eliza.
+- `e2e/design-full-cast.spec.ts`, a second test with an old Assign row: leave the project on Kokoro, write the old-style row for Marcus and Eliza's card into the store (Assign no longer makes one since #6259), switch the model to Qwen with the picker on the Voices page (no reload), go back to the cast. Marcus reads "Needs voice" and is counted by "Design full cast"; run "Base voices"; he reads "Designed", and so does Eliza.
 
 Nobody has run either flow. **Mutation:** make the mock return the row unchanged: the first "Designed" check fails.
 
@@ -482,7 +484,7 @@ Named per task. The key locks: `borrowed-link-design.test.ts`, `cast-copy-voice.
 
 ## Out of scope
 
-- Which preset voice Assign gives on Kokoro, Coqui and Gemini, and the other known limits in the spec.
+- The known limits in the spec. Which preset voice Assign gives on Kokoro, Coqui and Gemini was settled later by #6259: the one on the card.
 - Migrating old rows in bulk; deleting replaced voice files; undoing a replacement.
 
 ## Ship notes

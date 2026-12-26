@@ -101,10 +101,7 @@ def test_coqui_sanity():
     if os.environ.get("GOLDEN_COQUI") not in ("1", "true", "TRUE"):
         pytest.skip("Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).")
     engine = main.CoquiEngine()
-    try:
-        res = engine.synthesize("xtts_v2", engine.FALLBACK_SPEAKER, SANITY_TEXT)
-    except Exception as e:  # pragma: no cover - environment-dependent
-        pytest.skip(f"Coqui engine unavailable: {e}")
+    res = synthesise_or_skip(engine, "xtts_v2", engine.FALLBACK_SPEAKER, SANITY_TEXT)
     _assert_sane(res, engine.FALLBACK_SPEAKER)
 
 
@@ -115,12 +112,9 @@ def test_coqui_sanity_ru():
     if os.environ.get("GOLDEN_COQUI") not in ("1", "true", "TRUE"):
         pytest.skip("Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).")
     engine = main.CoquiEngine()
-    try:
-        res = engine.synthesize(
-            "xtts_v2", engine.FALLBACK_SPEAKER, RUSSIAN_SANITY_TEXT, language="ru"
-        )
-    except Exception as e:  # pragma: no cover - environment-dependent
-        pytest.skip(f"Coqui engine unavailable: {e}")
+    res = synthesise_or_skip(
+        engine, "xtts_v2", engine.FALLBACK_SPEAKER, RUSSIAN_SANITY_TEXT, language="ru"
+    )
     _assert_sane(res, engine.FALLBACK_SPEAKER)
 
 
@@ -132,10 +126,7 @@ def test_qwen_sanity():
             "voices/qwen/) to run the Qwen sanity check."
         )
     engine = main.QwenEngine()
-    try:
-        res = engine.synthesize("0.6b", voice, SANITY_TEXT)
-    except Exception as e:  # pragma: no cover - environment-dependent
-        pytest.skip(f"Qwen engine/voice unavailable: {e}")
+    res = synthesise_or_skip(engine, "0.6b", voice, SANITY_TEXT)
     _assert_sane(res, voice)
 
 

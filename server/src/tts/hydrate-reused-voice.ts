@@ -48,6 +48,8 @@ export interface ReuseHydratable {
   ttsEngine?: TtsEngine | null;
   /** srv-43 — immutable per-voice identity (nanoid) minted at design time. */
   voiceUuid?: string;
+  /** With no voiceUuid, the render reads `qwen-<voiceId ?? id>`. */
+  voiceId?: string;
   overrideTtsVoices?: OverrideMap | null;
   /** The Qwen voice-design persona (plan 108). Like the override, it lives on
       the SOURCE book's character; reuse paths denormalise it onto the reused
@@ -108,6 +110,8 @@ export interface ResolvedReusedVoice {
   ttsEngine?: TtsEngine | null;
   /** srv-43 — immutable per-voice identity (nanoid) minted at design time. */
   voiceUuid?: string;
+  /** The source's `voiceId ?? id`. */
+  linkId: string;
   overrideTtsVoices: OverrideMap;
   voiceStyle?: string;
 }
@@ -188,6 +192,7 @@ export async function resolveReusedVoiceFields(
         overrideTtsVoices: source.overrideTtsVoices ?? {},
         voiceStyle: source.voiceStyle,
         voiceUuid: source.voiceUuid,
+        linkId: source.voiceId ?? source.id,
       };
     }
 
@@ -206,6 +211,8 @@ export async function resolveReusedVoiceFields(
 export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   character: T,
   load: CastLoader,
+  /** #6304 — the row's voiceUuid names a voice of its own, so it is not a leftover. */
+  ownsUuid = false,
 ): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle' | 'voiceUuid'>> {
   const resolved = await resolveReusedVoiceFields(character, load);
   if (!resolved) return character;
@@ -224,17 +231,24 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
     ...(character.overrideTtsVoices ?? {}),
   };
 
-  /* #6243 — the render reads a designed voice from `qwen-<voiceUuid>`, not from the slot's
-     name, so the uuid travels with the slot. A library slot is named by its libraryUuid. */
-  const voiceUuid =
-    character.voiceUuid ??
-    (resolved.overrideTtsVoices.qwen?.libraryUuid ? undefined : resolved.voiceUuid);
+  /* #6243, #6304 — the render reads a designed voice from `qwen-<voiceUuid>`, not from the
+     slot's name, so a row that takes the source's slot takes its uuid too, over a leftover
+     one of its own (never over one that names a voice: `ownsUuid`). A library slot is named by its libraryUuid. A source with no uuid renders
+     `qwen-<linkId>`: a leftover goes when the row is on that id (on another id no change
+     here gives the two one file). */
+  let voiceUuid = character.voiceUuid;
+  if (!ownsUuid && !resolved.overrideTtsVoices.qwen?.libraryUuid) {
+    if (resolved.voiceUuid) voiceUuid = resolved.voiceUuid;
+    else if ((character.voiceId ?? character.id) === resolved.linkId) voiceUuid = undefined;
+  }
 
-  return {
+  const hydrated = {
     ...character,
     ttsEngine: character.ttsEngine ?? resolved.ttsEngine ?? null,
     overrideTtsVoices: mergedOverrides,
     voiceStyle: character.voiceStyle ?? resolved.voiceStyle,
-    ...(voiceUuid ? { voiceUuid } : {}),
+    voiceUuid,
   };
+  if (!voiceUuid) delete hydrated.voiceUuid;
+  return hydrated;
 }

@@ -254,6 +254,9 @@ export const STEPS = [
         '.dockerignore',
         'docker-compose*.yml',
         'docker/**',
+        /* docker-files.test.mjs compares docker/constraints.txt with the Qwen pin
+           in these files, read as TEXT at RUNTIME (#1228). */
+        'server/tts-sidecar/requirements/**',
         'server/tts-sidecar/python-tag.txt',
         /* python-version-text.test.mjs (#433) reads both as TEXT at RUNTIME. */
         'server/tts-sidecar/start.sh',
@@ -716,12 +719,15 @@ export const STEPS = [
       // run-golden-tests.ps1 (#5007 review): golden-bless-pytest-args.Tests.ps1
       // reads it at RUNTIME as a source pin and run-golden-tests.Tests.ps1 runs
       // it; same no-module-graph-edge shape as the two entries above.
+      // coqui_compat.py (#1228): the runner's Coqui probe imports it, so
+      // run-golden-tests.Tests.ps1 runs it too.
       extraFiles: [
         'scripts/tests/run.ps1',
         'scripts/run-powershell.mjs',
         'scripts/start-app.ps1',
         'scripts/stop-app.ps1',
         'server/tts-sidecar/run-golden-tests.ps1',
+        'server/tts-sidecar/coqui_compat.py',
       ],
       includeLockfiles: ['root'],
     },

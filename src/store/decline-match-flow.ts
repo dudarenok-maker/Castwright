@@ -25,6 +25,8 @@
 import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
 import { api } from '../lib/api';
+import { withSavedVoices } from '../lib/saved-voices';
+import type { CastVoice } from '../lib/types';
 import { selectIsOpenBook } from './open-book';
 import { selectLoadedBook } from './loaded-book-slice';
 import type { AppDispatch, RootState } from './index';
@@ -35,10 +37,11 @@ export function declineMatchFlow(characterId: string) {
     const stage = state.ui.stage;
     const bookId = stage.kind === 'ready' || stage.kind === 'confirm' ? stage.bookId : null;
     const fromBookId = state.cast.characters.find((c) => c.id === characterId)?.matchedFrom?.bookId;
+    const before = state.cast.characters;
     const openBook = { manuscriptId: selectLoadedBook(state).loadedManuscriptId as string };
 
     let marker:
-      | { declinedVoiceFrom: string[]; declinedVoiceUuids: string[]; voiceUuid?: string | null; separated?: boolean; movedCharacterIds?: string[] }
+      | { declinedVoiceFrom: string[]; declinedVoiceUuids: string[]; voiceUuid?: string | null; separated?: boolean; movedCharacterIds?: string[]; castVoices?: CastVoice[] }
       | undefined;
     if (bookId && fromBookId) {
       try {
@@ -56,6 +59,12 @@ export function declineMatchFlow(characterId: string) {
       }
     }
     if (!selectIsOpenBook(getState(), openBook)) return;
+    /* #6259 — before the reducer, whose save carries the whole roster: a voice the row only had
+       through the link is gone, and must not be saved as its own. */
+    if (marker) {
+      const rows = withSavedVoices(getState().cast.characters, before, marker.castVoices);
+      dispatch(castActions.hydrateCharacters(rows));
+    }
     /* Plan 291 (R31) — the route already saved it: a read-only cast toasts
        nothing for it. With no source book only the reducer runs, unsaved. */
     dispatch(castActions.declineMatch(characterId, marker ? { routeBacked: true } : undefined));

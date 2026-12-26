@@ -26,6 +26,8 @@ import { api } from '../lib/api';
 import type { Character, Voice, TtsModelKey, Sentence, DriftEvent, TtsEngine } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 import { loadedBookSlice } from '../store/loaded-book-slice';
+import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import { sampleScopeFor } from '../lib/sample-scope';
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -74,6 +76,8 @@ vi.mock('../lib/api', () => ({
     putBookState: vi.fn().mockResolvedValue(undefined),
     /* #6243 — Assign on a Qwen character, and the card refresh after it. */
     copyVoice: vi.fn(),
+    /* #6259 — Assign between preset voices pins the card's voice on the row. */
+    setVoiceOverride: vi.fn().mockResolvedValue({}),
     getVoices: vi.fn().mockResolvedValue({ voices: [] }),
   },
 }));
@@ -82,10 +86,11 @@ vi.mock('../lib/play-sample-with-auto-load', () => ({
   playSampleWithAutoLoad: vi.fn().mockResolvedValue({ analyzerEvicted: false }),
 }));
 
+const playing = vi.hoisted(() => ({ url: null as string | null }));
 vi.mock('../lib/use-sample-playback', () => ({
   useSamplePlayback: () => ({
-    isPlaying: false,
-    currentUrl: null,
+    isPlaying: !!playing.url,
+    currentUrl: playing.url,
     play: vi.fn(),
     stop: vi.fn(),
     pause: vi.fn(),
@@ -244,9 +249,9 @@ describe('CastView voice-column presentation', () => {
   it('shows the prebuilt voice profile line for a generated character', () => {
     renderView();
     /* The TtsVoiceLine renders the underlying actor/profile name + a
-       hyphenated description. For Mr. Marrow that's "Viktor Menelaos". */
+       hyphenated description: the row's own voice, not the card's (#6259). */
     const row = rowFor('Mr. Marrow');
-    expect(within(row).getByText('Viktor Menelaos')).toBeInTheDocument();
+    expect(row).toHaveTextContent(resolveTtsVoiceForCharacter(marrow, 'kokoro').name);
   });
 
   it('shows the prebuilt voice profile line for a reused character — the match info does not replace it', () => {
@@ -256,7 +261,7 @@ describe('CastView voice-column presentation', () => {
        voice profile name was invisible on reused rows. Both must
        coexist now. */
     const row = rowFor('Narrator');
-    expect(within(row).getByText('Aaron Dreschner')).toBeInTheDocument();
+    expect(row).toHaveTextContent(resolveTtsVoiceForCharacter(narrator, 'kokoro').name);
     expect(within(row).getByText(/From the Coalfall Commission · 92%/)).toBeInTheDocument();
   });
 
@@ -545,7 +550,7 @@ describe('CastView Qwen bespoke sample playback (plan 108 fix)', () => {
 
     it('shows "Cloned voice" instead of the raw storage key for a hydrated coqui library voice (M-3)', () => {
       /* Simulates the server's post-Task-16 GET /api/voices response for a
-         coqui library slot: ttsVoice.name is the raw xtts-<uuid> storage
+         row with a coqui library slot: ttsVoice.name is the raw xtts-<uuid> storage
          key (resolveVoiceAssignment), never a human name. */
       const clonedLibrary = library.map((v) =>
         v.id === 'v_marrow'
@@ -555,7 +560,7 @@ describe('CastView Qwen bespoke sample playback (plan 108 fix)', () => {
             }
           : v,
       );
-      renderChars([marrow], clonedLibrary);
+      renderChars([marrowCoquiClone], clonedLibrary);
       const row = rowFor('Mr. Marrow');
       expect(row.textContent).toContain('Cloned voice');
       expect(row.textContent).not.toContain('xtts-lib-uuid-1');
@@ -2708,29 +2713,45 @@ describe('CastView responsive touch-target sizing', () => {
   });
 });
 
+/* #6259 — Assign writes through the route, so its store needs an open book and the rows. */
+function openBookStore(characters: Character[]) {
+  return configureStore({
+    reducer: {
+      ui: uiSlice.reducer,
+      cast: castSlice.reducer,
+      castDesign: castDesignSlice.reducer,
+      loadedBook: heldBook('b_current'),
+    },
+    preloadedState: {
+      ui: {
+        ...uiSlice.getInitialState(),
+        stage: {
+          kind: 'ready' as const,
+          bookId: 'b_current',
+          view: 'cast' as const,
+          currentChapterId: 1,
+          openProfileId: null,
+        },
+      },
+      cast: { ...castSlice.getInitialState(), characters },
+    },
+  });
+}
+
 describe('CastView desktop drag-drop is intact', () => {
   /* Plan 81 wave 3 invariant: the cast.tsx onDragOver/onDragLeave/onDrop
      handlers on the desktop grid rows remain functional. Wave 4 will add
      tap-to-assign as a parallel path — this test pins that the drag-drop
      path was not removed in the responsive refactor. */
 
-  it('a voice drag-and-drop onto a character row still rewrites the cast', () => {
-    const store = configureStore({
-      reducer: {
-        ui: uiSlice.reducer,
-        cast: castSlice.reducer,
-        castDesign: castDesignSlice.reducer,
-      },
-    });
-    let castRef: Character[] = [narrator, marrow];
-    const setCharacters = vi.fn((next: Character[] | ((prev: Character[]) => Character[])) => {
-      castRef = typeof next === 'function' ? next(castRef) : next;
-    });
+  it('a voice drag-and-drop onto a character row still writes the voice', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const store = openBookStore([narrator, marrow]);
     render(
       <Provider store={store}>
         <CastView
-          characters={castRef}
-          setCharacters={setCharacters}
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
           library={library}
           title="The Northern Star"
           onOpenProfile={() => {}}
@@ -2756,14 +2777,18 @@ describe('CastView desktop drag-drop is intact', () => {
       });
     });
     const marrowRow = rowFor('Mr. Marrow');
-    act(() => {
+    await act(async () => {
       fireEvent.dragOver(marrowRow);
       fireEvent.drop(marrowRow);
     });
-    expect(setCharacters).toHaveBeenCalled();
+    expect(api.setVoiceOverride).toHaveBeenCalledWith(
+      'marrow',
+      { engine: 'coqui', name: 'Aaron Dreschner' },
+      { scope: 'book', bookId: 'b_current' },
+    );
   });
 
-  it("resolves a drag-and-drop to this book's own voice, not an unrelated book's same-id voice", () => {
+  it("resolves a drag-and-drop to this book's own voice, not an unrelated book's same-id voice", async () => {
     /* Regression: two unrelated books' voiceId-less characters (e.g. both
        named-generically 'narrator') can share a bare Voice.id in the
        aggregated library array now that the server no longer merges them
@@ -2787,23 +2812,15 @@ describe('CastView desktop drag-drop is intact', () => {
       bookId: 'b_other',
       bookTitle: 'Some Other Book',
       source: 'library',
+      ttsVoice: { provider: 'coqui', name: 'Viktor Menelaos', description: 'Other' },
     };
-    const store = configureStore({
-      reducer: {
-        ui: uiSlice.reducer,
-        cast: castSlice.reducer,
-        castDesign: castDesignSlice.reducer,
-      },
-    });
-    let castRef: Character[] = [marrow];
-    const setCharacters = vi.fn((next: Character[] | ((prev: Character[]) => Character[])) => {
-      castRef = typeof next === 'function' ? next(castRef) : next;
-    });
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const store = openBookStore([marrow]);
     render(
       <Provider store={store}>
         <CastView
-          characters={castRef}
-          setCharacters={setCharacters}
+          characters={[marrow]}
+          setCharacters={() => {}}
           library={[foreignNarratorVoice, ownNarratorVoice]}
           title="The Northern Star"
           onOpenProfile={() => {}}
@@ -2829,22 +2846,23 @@ describe('CastView desktop drag-drop is intact', () => {
       });
     });
     const marrowRow = rowFor('Mr. Marrow');
-    act(() => {
+    await act(async () => {
       fireEvent.dragOver(marrowRow);
       fireEvent.drop(marrowRow);
     });
-    const updated = castRef.find((c) => c.id === 'marrow');
-    expect(updated?.voiceId).toBe('narrator');
-    /* matchedFrom is only stamped for a source:'library' voice — its absence
-       proves the own-book (source:'current') entry was applied. */
-    expect(updated?.matchedFrom).toBeUndefined();
+    /* The voice name proves which of the two same-id cards was applied. */
+    expect(api.setVoiceOverride).toHaveBeenCalledWith(
+      'marrow',
+      { engine: 'coqui', name: 'Aaron Dreschner' },
+      { scope: 'book', bookId: 'b_current' },
+    );
   });
 });
 
 /* Plan 81 wave 4 — tap-to-assign is the touch-friendly parallel path
    to drag-and-drop. Tapping the "Assign" pill on a voice card captures
    that voice; tapping any character row applies it via the same
-   `assignVoice` path (#6243; on a preset engine, `applyPresetVoice`). Sticky banner at the top surfaces
+   `assignVoice` path (#6243; between presets, `assignPresetFlow`). Sticky banner at the top surfaces
    the in-flight state; Cancel button + "Assign" pill tap toggles
    exit the mode. Desktop drag-drop stays intact (tested above). */
 describe('CastView wave-4 tap-to-assign', () => {
@@ -2867,24 +2885,41 @@ describe('CastView wave-4 tap-to-assign', () => {
     expect(banner.textContent).toContain('Narrator');
   });
 
-  it('tapping a character row in assignment mode applies the voice', () => {
+  it('tapping a character row in assignment mode applies the voice', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
     const store = configureStore({
       reducer: {
         ui: uiSlice.reducer,
         cast: castSlice.reducer,
         castDesign: castDesignSlice.reducer,
+        loadedBook: heldBook('b_current'),
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          ttsModelKey: 'coqui-xtts-v2' as TtsModelKey,
+          stage: {
+            kind: 'ready' as const,
+            bookId: 'b_current',
+            view: 'cast' as const,
+            currentChapterId: 1,
+            openProfileId: null,
+          },
+        },
+        cast: { ...castSlice.getInitialState(), characters: [narrator, marrow] },
       },
     });
-    let castRef: Character[] = [narrator, marrow];
-    const setCharacters = vi.fn((next: Character[] | ((prev: Character[]) => Character[])) => {
-      castRef = typeof next === 'function' ? next(castRef) : next;
-    });
+    const setCharacters = vi.fn();
     render(
       <Provider store={store}>
         <CastView
-          characters={castRef}
+          characters={[narrator, marrow]}
           setCharacters={setCharacters}
-          library={library}
+          /* A voice Marrow does not already speak. */
+          library={library.map((v) => ({
+            ...v,
+            ttsVoice: { ...v.ttsVoice!, name: 'Damien Black' },
+          }))}
           title="The Northern Star"
           onOpenProfile={() => {}}
           onShowMatchDetail={() => {}}
@@ -2899,10 +2934,16 @@ describe('CastView wave-4 tap-to-assign', () => {
       name: /^Assign Narrator to a character$/,
     });
     fireEvent.click(assignPills[0]);
-    /* Tap Marrow's row — applyPresetVoice fires through the same
-       code path as handleDrop. setCharacters should be called. */
-    fireEvent.click(rowFor('Mr. Marrow'));
-    expect(setCharacters).toHaveBeenCalled();
+    /* Tap Marrow's row — the same code path as handleDrop. */
+    await act(async () => {
+      fireEvent.click(rowFor('Mr. Marrow'));
+    });
+    expect(api.setVoiceOverride).toHaveBeenCalledWith(
+      'marrow',
+      { engine: 'coqui', name: 'Damien Black' },
+      { scope: 'book', bookId: 'b_current' },
+    );
+    expect(setCharacters).not.toHaveBeenCalled();
     /* Banner clears after assignment. */
     expect(screen.queryByTestId('tap-assign-banner')).toBeNull();
   });
@@ -4287,9 +4328,12 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
         cast: castSlice.reducer,
         castDesign: castDesignSlice.reducer,
         analysis: analysisSlice.reducer,
+        loadedBook: heldBook('bPaused'),
       },
     });
+    vi.mocked(api.setVoiceOverride).mockClear();
     store.dispatch(uiSlice.actions.openBook({ id: 'bPaused', status: 'complete' }));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow, qwenWren]));
     if (readOnly) {
       store.dispatch(castSlice.actions.latchAnalysisEra({ bookId: 'bPaused' }));
       /* a run is live: the banner shows */
@@ -4347,6 +4391,7 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
       fireEvent.drop(marrowRow);
     });
     expect(setCharacters).not.toHaveBeenCalled();
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
     /* the compare modal: Compare is aria-disabled with a tooltip and opens nothing */
     fireEvent.click(checkboxIn(rowFor('Narrator')));
     fireEvent.click(checkboxIn(rowFor('Mr. Marrow')));
@@ -4369,20 +4414,20 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
       .find((n): n is HTMLElement => !!n)!;
   const drag = { dataTransfer: { effectAllowed: 'copy', setData: () => {} } };
 
-  it('M4 control: a drop on an editable cast reaches handleDrop and writes', () => {
-    const { setCharacters } = renderPaused(false);
+  it('M4 control: a drop on an editable cast reaches handleDrop and writes', async () => {
+    renderPaused(false);
     act(() => {
       fireEvent.dragStart(dragCard(), drag);
     });
     const row = rowFor('Mr. Marrow');
-    act(() => {
+    await act(async () => {
       fireEvent.dragOver(row);
       fireEvent.drop(row);
     });
-    expect(setCharacters).toHaveBeenCalledTimes(1);
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
-  it("M4: a drag started while editable and dropped after the gate rose writes nothing (handleDrop's own guard)", () => {
+  it("M4: a drag started while editable and dropped after the gate rose writes nothing (handleDrop's own guard)", async () => {
     const { setCharacters, store } = renderPaused(false);
     act(() => {
       fireEvent.dragStart(dragCard(), drag);
@@ -4391,11 +4436,12 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
       store.dispatch(castSlice.actions.latchAnalysisEra({ bookId: 'bPaused' }));
     });
     const row = rowFor('Mr. Marrow');
-    act(() => {
+    await act(async () => {
       fireEvent.dragOver(row);
       fireEvent.drop(row);
     });
     expect(setCharacters).not.toHaveBeenCalled();
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
   });
 
   it('the same controls are live when the cast is editable', () => {
@@ -4736,9 +4782,14 @@ describe('CastView — Assign copies the voice (#6243)', () => {
 
   beforeEach(() => {
     vi.mocked(api.copyVoice).mockReset().mockResolvedValue({ copied: true, character: copiedRow });
+    vi.mocked(api.setVoiceOverride).mockReset().mockResolvedValue({});
   });
 
-  function renderAssign(voice: Voice = card(), modelKey: TtsModelKey = 'qwen3-tts-0.6b') {
+  function renderAssign(
+    voice: Voice = card(),
+    modelKey: TtsModelKey = 'qwen3-tts-0.6b',
+    target: Character = marrow,
+  ) {
     const store = configureStore({
       reducer: {
         ui: uiSlice.reducer,
@@ -4760,13 +4811,14 @@ describe('CastView — Assign copies the voice (#6243)', () => {
             openProfileId: null,
           },
         },
+        cast: { ...castSlice.getInitialState(), characters: [narrator, target] },
       },
     });
     const setCharacters = vi.fn();
     render(
       <Provider store={store}>
         <CastView
-          characters={[narrator, marrow]}
+          characters={[narrator, target]}
           setCharacters={setCharacters}
           library={[voice]}
           title="The Northern Star"
@@ -4921,18 +4973,301 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(api.copyVoice).toHaveBeenCalledTimes(2);
   });
 
-  it('on Kokoro the old write is unchanged, for a cloned card too', async () => {
-    const { setCharacters } = renderAssign(clonedCard, 'kokoro-v1');
-    await tapAssign();
+  const kokoroCard = card({
+    ttsVoice: { provider: 'kokoro', name: 'af_heart', description: 'Warm' },
+  });
+  const pinned = [
+    'marrow',
+    { engine: 'kokoro', name: 'af_heart' },
+    { scope: 'book', bookId: 'b_current' },
+  ];
+  const marrowRow = (store: ReturnType<typeof renderAssign>['store']) =>
+    store.getState().cast.characters.find((c) => c.id === 'marrow')!;
+
+  it.each([
+    ['tap', () => tapAssign()],
+    ['drag', () => dragAssign()],
+  ])('#6259: on Kokoro, %s pins the voice on the card and nothing else', async (_how, assign) => {
+    const saved = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } } as const;
+    vi.mocked(api.setVoiceOverride).mockResolvedValue({ castVoices: [{ id: 'marrow', ...saved }] });
+    const { store, setCharacters } = renderAssign(kokoroCard, 'kokoro-v1');
+    await assign();
+    expect(api.setVoiceOverride).toHaveBeenCalledWith(...pinned);
     expect(api.copyVoice).not.toHaveBeenCalled();
-    expect(setCharacters).toHaveBeenCalledTimes(1);
-    const update = setCharacters.mock.calls[0][0] as (prev: Character[]) => Character[];
-    expect(update([marrow])[0]).toEqual({
-      ...marrow,
-      voiceId: 'v_eliza',
-      voiceState: 'reused',
-      attributes: ['warm'],
-      matchedFrom: { bookTitle: 'the Coalfall Commission', confidence: 0.92 },
+    expect(setCharacters).not.toHaveBeenCalled();
+    expect(marrowRow(store)).toEqual({ ...marrow, ...saved });
+  });
+
+  const qwenOwnerless = (overrides?: Voice['overrideTtsVoices']) =>
+    card({
+      voiceOwner: undefined,
+      ttsVoice: { provider: 'qwen', name: 'qwen-eliza', description: 'Designed voice' },
+      overrideTtsVoices: overrides,
     });
+
+  it('#6259: a Kokoro-pinned row on a Qwen project takes the card Kokoro slot', async () => {
+    renderAssign(qwenOwnerless({ kokoro: { name: 'af_heart' } }), 'qwen3-tts-0.6b', {
+      ...marrow,
+      ttsEngine: 'kokoro',
+    });
+    await tapAssign();
+    expect(api.setVoiceOverride).toHaveBeenCalledWith(...pinned);
+  });
+
+  it('#6259: the same row toasts when the card has no Kokoro slot', async () => {
+    const { toasts } = renderAssign(qwenOwnerless(), 'qwen3-tts-0.6b', {
+      ...marrow,
+      ttsEngine: 'kokoro',
+    });
+    await tapAssign();
+    expect(toasts()).toEqual([
+      'Eliza Gray has no designed voice yet. Design one first, then assign it.',
+    ]);
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
+  });
+
+  /* A Qwen project's cloned or My voices card: say what it is, not "no designed voice yet". */
+  const cloneMessage = 'This is a cloned voice, or a copy of one. Assign it from My voices instead.';
+  it.each([
+    ['cloned, Kokoro row', { coqui: { name: 'c', provenance: 'cloned' } }, 'kokoro', cloneMessage],
+    ['cloned, Qwen row', { coqui: { name: 'c', provenance: 'cloned' } }, 'qwen', cloneMessage],
+    [
+      'My voices, Kokoro row',
+      { coqui: { name: 'm', libraryUuid: 'u', provenance: 'imported' } },
+      'kokoro',
+      'This voice comes from My voices. Assign it from there instead.',
+    ],
+    [
+      'My voices, Qwen row',
+      { coqui: { name: 'm', libraryUuid: 'u', provenance: 'imported' } },
+      'qwen',
+      'This voice comes from My voices. Assign it from there instead.',
+    ],
+  ] as const)('#6259: a Qwen project card, %s, is named as such', async (_, slots, engine, message) => {
+    const { toasts, setCharacters } = renderAssign(qwenOwnerless(slots), 'qwen3-tts-0.6b', {
+      ...marrow,
+      ttsEngine: engine,
+    });
+    await tapAssign();
+    expect(toasts()).toEqual([message]);
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
+    expect(setCharacters).not.toHaveBeenCalled();
+  });
+
+  it('#6259: a second preset Assign during the first shows the info toast', async () => {
+    let answer!: () => void;
+    vi.mocked(api.setVoiceOverride).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          answer = () => r({});
+        }),
+    );
+    const { toasts } = renderAssign(kokoroCard, 'kokoro-v1');
+    await tapAssign();
+    await tapAssign('Narrator');
+    expect(toasts()).toEqual(['Still assigning the last voice. Try again in a moment.']);
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      answer();
+    });
+  });
+});
+
+/* #6259 — a row's label, its Play and its render name one voice, also when its card was built
+   from another row that shares its voiceId. */
+describe('CastView — preset rows that share a voiceId (#6259)', () => {
+  const eliza: Character = {
+    id: 'eliza',
+    name: 'Eliza',
+    role: 'Lead',
+    color: 'mentor',
+    lines: 3,
+    scenes: 1,
+    attributes: ['dry'],
+    voiceId: 'v_shared',
+    gender: 'female',
+  };
+  const marcus: Character = {
+    ...eliza,
+    id: 'marcus',
+    name: 'Marcus',
+    attributes: ['gruff'],
+    gender: 'male',
+  };
+  const pin = (c: Character, name: string): Character => ({
+    ...c,
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { kokoro: { name } },
+  });
+  const auto = (c: Character) => resolveTtsVoiceForCharacter(c, 'kokoro').name;
+  const sharedCard = (name: string, extra: Partial<Voice> = {}): Voice => ({
+    id: 'v_shared',
+    character: 'Shared card',
+    bookId: 'b_other',
+    bookTitle: 'Another book',
+    attributes: ['from another row'],
+    gradient: ['#000', '#fff'],
+    usedIn: 2,
+    source: 'current',
+    inCurrentSeries: true,
+    ttsVoice: { provider: 'kokoro', name, description: 'card line' },
+    ...extra,
+  });
+  const cardWithPin = (name: string) =>
+    sharedCard(name, { overrideTtsVoices: { kokoro: { name } } });
+
+  function renderRows(
+    characters: Character[],
+    voice: Voice,
+    opts: { modelKey?: TtsModelKey; eligibleTtsEngines?: TtsEngine[] } = {},
+  ) {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        loadedBook: heldBook('b_current'),
+        voices: voicesSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          ttsModelKey: opts.modelKey ?? 'kokoro-v1',
+          stage: {
+            kind: 'ready' as const,
+            bookId: 'b_current',
+            view: 'cast' as const,
+            currentChapterId: 1,
+            openProfileId: null,
+          },
+        },
+        cast: { ...castSlice.getInitialState(), characters },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={characters}
+          setCharacters={() => {}}
+          library={[voice]}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+          eligibleTtsEngines={opts.eligibleTtsEngines}
+        />
+      </Provider>,
+    );
+    return { toasts: () => store.getState().notifications.toasts.map((x) => x.message) };
+  }
+
+  async function play(button: Element) {
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    return vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+  }
+  const playRow = (name: string) =>
+    play(rowFor(name).querySelector('button[aria-label^="Play sample"]')!);
+  const playCard = () =>
+    play(
+      screen
+        .getAllByText('Shared card')
+        .map((el) => el.closest('div[draggable]'))
+        .find((n) => !!n)!
+        .querySelector('button[aria-label^="Play sample"]')!,
+    );
+
+  /* The engine of the row, not the project's: a row can take it from a linked book. */
+  it('a row on another engine than the project shows Stop while its sample plays', () => {
+    const row: Character = {
+      ...eliza,
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { coqui: { name: 'Ana Florence' } },
+    };
+    playing.url = `/audio/voices/${encodeURIComponent(sampleScopeFor(row, 'b_current'))}-coqui-xtts-v2-x.mp3`;
+    try {
+      renderRows([row], cardWithPin('am_onyx'));
+      expect(rowFor('Eliza')).toHaveTextContent('Stop');
+    } finally {
+      playing.url = null;
+    }
+  });
+
+  async function expectRowSpeaks(row: Character, name: string, pinned: boolean) {
+    expect(rowFor(row.name)).toHaveTextContent(name);
+    const args = await playRow(row.name);
+    expect(args.voice).toMatchObject({
+      id: 'v_shared',
+      character: row.name,
+      attributes: row.attributes,
+      ttsVoice: { provider: 'kokoro', name },
+    });
+    expect(args.voice.overrideTtsVoices).toEqual(pinned ? { kokoro: { name } } : null);
+  }
+
+  it('linked series rows: the untouched row reads and plays its own automatic voice', async () => {
+    renderRows([eliza], sharedCard(auto(eliza)));
+    await expectRowSpeaks(eliza, auto(eliza), false);
+  });
+
+  it('the assigned book sorts first: the card pin does not reach this book', async () => {
+    renderRows([eliza], cardWithPin('am_onyx'));
+    expect(rowFor('Eliza')).not.toHaveTextContent('am_onyx');
+    await expectRowSpeaks(eliza, auto(eliza), false);
+  });
+
+  it.each([
+    ['Eliza first', [eliza, pin(marcus, 'am_onyx')], sharedCard(auto(eliza))],
+    ['Marcus first', [pin(marcus, 'am_onyx'), eliza], cardWithPin('am_onyx')],
+  ])('Marcus on the borrowed voiceId, %s: each row speaks its own', async (_, rows, voice) => {
+    renderRows(rows, voice);
+    await expectRowSpeaks(eliza, auto(eliza), false);
+    await expectRowSpeaks(pin(marcus, 'am_onyx'), 'am_onyx', true);
+  });
+
+  it('Eliza with her own pin: Marcus still plays his', async () => {
+    renderRows([pin(eliza, 'bf_emma'), pin(marcus, 'am_onyx')], cardWithPin('bf_emma'));
+    await expectRowSpeaks(pin(eliza, 'bf_emma'), 'bf_emma', true);
+    await expectRowSpeaks(pin(marcus, 'am_onyx'), 'am_onyx', true);
+  });
+
+  it('the card reads and plays the same voice, whatever its character is pinned to', async () => {
+    renderRows([pin(eliza, 'am_onyx')], sharedCard('af_heart'));
+    const args = await playCard();
+    expect(args.voice.ttsVoice).toMatchObject({ provider: 'kokoro', name: 'af_heart' });
+    expect(args.voice.overrideTtsVoices).toEqual({ kokoro: { name: 'af_heart' } });
+    expect(args.modelKey).toBe('kokoro-v1');
+  });
+
+  async function tapAssign(target: string) {
+    fireEvent.click(screen.getAllByRole('button', { name: 'Assign Shared card to a character' })[0]);
+    await act(async () => {
+      fireEvent.click(rowFor(target));
+    });
+  }
+
+  it('a row with no pin that already speaks the card voice makes no call', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { toasts } = renderRows([eliza], sharedCard(auto(eliza)));
+    await tapAssign('Eliza');
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('refuses a card whose engine the book language cannot use', async () => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { toasts } = renderRows([eliza], sharedCard('am_onyx'), {
+      eligibleTtsEngines: ['qwen', 'coqui'],
+    });
+    await tapAssign('Eliza');
+    expect(toasts()).toEqual([
+      "This book's language can't use Kokoro voices. Pick a voice from another engine.",
+    ]);
+    expect(api.setVoiceOverride).not.toHaveBeenCalled();
   });
 });

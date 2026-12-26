@@ -439,3 +439,29 @@ test('a manual run of verify.yml smoke-tests the NVIDIA runtime, a pull request 
     /ACCELERATOR: \$\{\{ github\.event_name == 'workflow_dispatch' && 'nvidia' \|\| '' \}\}/,
   );
 });
+
+test('the version list holds the Transformers 5 set, with the Qwen version the app installs', () => {
+  const list = lines('docker/constraints.txt').map((l) => l.trim());
+  const qwen = lines('server/tts-sidecar/requirements/nvidia-cuda.txt')
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('qwen-tts-hf=='));
+  assert.equal(qwen, 'qwen-tts-hf==0.1.1.post1');
+  for (const line of ['transformers==5.15.1', 'huggingface_hub==1.33.0', qwen]) {
+    assert.ok(list.includes(line), `docker/constraints.txt has no line "${line}"`);
+  }
+  assert.ok(!list.some((l) => /^qwen[-_]tts(?![-_]hf)/.test(l)), 'docker/constraints.txt names qwen-tts');
+});
+
+/* Both packages own the qwen_tts folder: uninstalling the old one once the new one
+   is installed deletes the new one's files (#1228). The install scripts are
+   checked in server/src/tts/install-qwen3-helpers.test.ts. */
+test('no Docker file uninstalls qwen-tts', () => {
+  const uninstallsQwen = /\buninstall\b[^;\n]*(?:\n\s*)?[^;\n]*\bqwen[-_]tts(?![-_]hf)/;
+  const files = readdirSync(join(ROOT, 'docker'), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name));
+  assert.ok(files.length > 0);
+  for (const file of [join(ROOT, 'Dockerfile'), ...files]) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), uninstallsQwen, file);
+  }
+});

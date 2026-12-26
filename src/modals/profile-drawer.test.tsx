@@ -27,8 +27,9 @@ import {
   playBaseVoiceSampleWithAutoLoad,
 } from '../lib/play-sample-with-auto-load';
 import type { BaseVoice, Character, LibraryBook, Voice } from '../lib/types';
-import type { PromoteQwenVoiceResponse } from '../lib/api';
+import type { PromoteQwenVoiceResponse, SetVoiceOverrideResponse } from '../lib/api';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
+import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { nextVoicesStamp } from '../store/voices-stamp';
 
 vi.mock('../lib/play-sample-with-auto-load', () => ({
@@ -53,8 +54,11 @@ vi.mock('../lib/use-sample-playback', () => ({
 }));
 
 const setVoiceOverride = vi.fn(
-  (_voiceId: string, _override: BaseVoice | null, _opts?: { scope?: string; bookId?: string }) =>
-    Promise.resolve(),
+  (
+    _voiceId: string,
+    _override: BaseVoice | null,
+    _opts?: { scope?: string; bookId?: string },
+  ): Promise<SetVoiceOverrideResponse> => Promise.resolve({}),
 );
 const generateVoiceStyle = vi.fn((_bookId: string, _characterId: string) =>
   Promise.resolve({ voiceStyle: 'a bright, confident teenage voice' }),
@@ -909,7 +913,13 @@ describe('ProfileDrawer model-voice override picker', () => {
     scenes: 5,
     gender: 'male',
     ageRange: 'teen',
+    ttsEngine: 'coqui',
   };
+  /* The row holds its own picks; the drawer reads them there, not on the card (#6259). */
+  const withPicks = (voice: Voice): Character => ({
+    ...brann,
+    overrideTtsVoices: voice.overrideTtsVoices ?? undefined,
+  });
 
   const brannVoice: Voice = {
     id: 'v_brann',
@@ -935,7 +945,9 @@ describe('ProfileDrawer model-voice override picker', () => {
     /* The trigger button shows the Auto label until the user picks an
        explicit override — same content the legacy <select>'s auto
        <option> carried. */
-    expect(trigger).toHaveTextContent(/Auto — currently Coqui · Aaron Dreschner/i);
+    expect(trigger).toHaveTextContent(
+      `Auto — currently Coqui · ${resolveTtsVoiceForCharacter(brann, 'coqui').name}`,
+    );
     expect(screen.getByRole('tab', { name: /Coqui/i })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Gemini/i })).toBeTruthy();
   });
@@ -960,7 +972,7 @@ describe('ProfileDrawer model-voice override picker', () => {
       ...brannVoice,
       overrideTtsVoices: { coqui: { name: 'Asya Anara' } },
     };
-    renderDrawer(brann, { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
+    renderDrawer(withPicks(overridden), { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
     const trigger = await screen.findByRole('button', { name: /Model voice override/i });
     expect(trigger).toHaveTextContent(/Asya Anara/);
     fireEvent.click(trigger);
@@ -1142,7 +1154,7 @@ describe('ProfileDrawer model-voice override picker', () => {
       ...brannVoice,
       overrideTtsVoices: { gemini: { name: 'Charon' } },
     };
-    renderDrawer(brann, { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
+    renderDrawer(withPicks(overridden), { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
     const geminiTab = await screen.findByRole('tab', { name: /Gemini/i });
     /* Filled-slot dot is added inside the tab button when that engine
        has a non-empty slot. */
@@ -4050,6 +4062,9 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     'the preset picker writes %s to the row itself, not to the source',
     async (_label, own, option, override, saved) => {
       setVoiceOverride.mockClear();
+      setVoiceOverride.mockResolvedValueOnce({
+        castVoices: [{ id: 'halloran', ttsEngine: 'kokoro', overrideTtsVoices: saved }],
+      });
       const card: Voice = { ...sourceCard, overrideTtsVoices: { kokoro: { name: 'am_adam' } } };
       const { store } = renderDrawer(
         {
@@ -4119,5 +4134,302 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
       { engine: 'qwen', name: 'qwen-uuid-src' },
       { scope: 'series', bookId: 'book-1' },
     );
+  });
+});
+
+/* #6259 — the matched card is built from one of the rows that share a voiceId. A preset row's
+   pick, automatic voice and Play come from the row. */
+describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
+  const eliza: Character = {
+    id: 'eliza',
+    name: 'Eliza',
+    role: 'Lead',
+    color: 'eliza',
+    lines: 3,
+    scenes: 1,
+    voiceId: 'v_shared',
+    gender: 'female',
+    attributes: ['dry'],
+  };
+  const card: Voice = {
+    id: 'v_shared',
+    character: 'Marcus',
+    bookTitle: 'Another book',
+    bookId: 'b_other',
+    attributes: ['Male'],
+    gradient: ['#000', '#fff'],
+    usedIn: 2,
+    source: 'current',
+    ttsVoice: { provider: 'kokoro', name: 'am_onyx', description: 'Deep' },
+    overrideTtsVoices: { kokoro: { name: 'am_onyx' } },
+  };
+  const catalog: BaseVoice[] = [
+    { engine: 'kokoro', name: 'am_onyx' },
+    { engine: 'kokoro', name: 'bf_emma' },
+  ];
+  const own = () => resolveTtsVoiceForCharacter(eliza, 'kokoro').name;
+  const open = () =>
+    renderDrawer(eliza, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: 'book-1',
+      live: true,
+    });
+
+  it('shows Auto with the row voice, not the card pick', async () => {
+    open();
+    const trigger = await screen.findByRole('button', { name: /Model voice override/i });
+    expect(trigger).toHaveTextContent(`Auto — currently Kokoro · ${own()}`);
+  });
+
+  it('Play sends the row, not the card', async () => {
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: /Play 12s sample/i }));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+    expect(voice).toMatchObject({
+      character: 'Eliza',
+      attributes: ['dry'],
+      ttsVoice: { provider: 'kokoro', name: own() },
+    });
+    expect(voice.overrideTtsVoices).toBeNull();
+  });
+
+  /* The write goes by voice id, and the route decides row by row: a row that only borrowed the id
+     keeps its own pick, a second holder of it takes the new one. */
+  const george = { ttsEngine: 'kokoro' as const, overrideTtsVoices: { kokoro: { name: 'bm_george' } } };
+  const marcus: Character = { ...eliza, id: 'marcus', name: 'Marcus', ...george };
+  const twin: Character = { ...eliza, id: 'twin', name: 'Twin' };
+  const emma = { ttsEngine: 'kokoro' as const, overrideTtsVoices: { kokoro: { name: 'bf_emma' } } };
+  const answer = {
+    castVoices: [
+      { id: 'marcus', ...george },
+      { id: 'twin', ...emma },
+      { id: 'eliza', ...emma },
+    ],
+  };
+  const pickEmma = async (answered: Promise<SetVoiceOverrideResponse>) => {
+    setVoiceOverride.mockClear();
+    setVoiceOverride.mockReturnValueOnce(answered);
+    const { store } = renderDrawer(eliza, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: 'book-1',
+      live: true,
+      castRows: [marcus, twin],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /bf_emma/ }));
+    await waitFor(() => expect(setVoiceOverride).toHaveBeenCalledTimes(1));
+    return store;
+  };
+
+  it('a pick changes the rows the route changed, and the picker follows', async () => {
+    const store = await pickEmma(Promise.resolve(answer));
+    await waitFor(() =>
+      expect(store.getState().cast.characters).toEqual([
+        marcus,
+        { ...twin, ...emma },
+        { ...eliza, ...emma },
+      ]),
+    );
+    expect(setVoiceOverride.mock.calls[0]).toEqual([
+      'v_shared',
+      { engine: 'kokoro', name: 'bf_emma' },
+      { bookId: 'book-1' },
+    ]);
+    expect(screen.getByRole('button', { name: /Model voice override/i })).toHaveTextContent(
+      'bf_emma',
+    );
+  });
+
+  it('a pick answered after another book was loaded changes no row', async () => {
+    let settle!: (r: SetVoiceOverrideResponse) => void;
+    const store = await pickEmma(new Promise((r) => (settle = r)));
+    act(() => {
+      store.dispatch(manuscriptActions.resetForBook('book-2'));
+    });
+    const rows = store.getState().cast.characters;
+    await act(async () => settle(answer));
+    expect(store.getState().cast.characters).toEqual(rows);
+  });
+
+  /* F8: the automatic voice of a mid-pitch man moves with Tone. */
+  it('an unsaved Tone edit changes the label and Play alike', async () => {
+    const man: Character = { ...eliza, gender: 'male', attributes: [], tone: undefined };
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    renderDrawer(man, { voice: card, voices: [card], baseVoices: catalog, bookId: 'book-1' });
+    const before = resolveTtsVoiceForCharacter(man, 'kokoro').name;
+    const tone = { warmth: 50, pace: 60, authority: 0, emotion: 80 };
+    const after = resolveTtsVoiceForCharacter({ ...man, tone }, 'kokoro').name;
+    expect(after).not.toBe(before);
+    for (const [label, value] of [
+      ['Pace', 60],
+      ['Authority', 0],
+      ['Emotion', 80],
+    ] as const) {
+      fireEvent.change(screen.getByRole('slider', { name: new RegExp(label, 'i') }), {
+        target: { value: String(value) },
+      });
+    }
+    expect(await screen.findByTitle(/^Kokoro voice —/)).toHaveTextContent(after);
+    fireEvent.click(screen.getByRole('button', { name: /Play 12s sample/i }));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { voice, characterHint } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+    expect(voice.ttsVoice?.name).toBe(after);
+    expect(characterHint?.tone).toEqual(tone);
+  });
+
+  it('names the row voice on the card line, not the card pick', async () => {
+    open();
+    expect(await screen.findByTitle(/^Kokoro voice —/)).toHaveTextContent(own());
+  });
+
+  it('gives the A/B compare the row voice as the current one', async () => {
+    const { store } = open();
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({
+          bookId: 'book-1',
+          characterId: 'eliza',
+          name: 'Eliza',
+          mode: 'redesign',
+          lastTickAt: 1,
+        }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          bookId: 'book-1',
+          characterId: 'eliza',
+          previewVoiceId: 'qwen-eliza-preview',
+          previewUrl: '/audio/voices/eliza-preview.mp3',
+          persona: 'dry',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    expect(await screen.findByTestId('voice-compare-current-name')).toHaveTextContent(own());
+  });
+});
+
+/* #6259 — the row shows the linked book's voice, and holds none itself. */
+describe('ProfileDrawer over a voice borrowed from a linked book (#6259)', () => {
+  const lent = {
+    ttsEngine: 'qwen' as const,
+    voiceUuid: 'u-src',
+    voiceStyle: 'a calm alto',
+    overrideTtsVoices: {
+      qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+      coqui: { name: 'xtts-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+    },
+  };
+  const linked: Character = {
+    ...baseChar,
+    voiceId: 'v_hal',
+    matchedFrom: { bookId: 'book-0', characterId: 'halloran', confidence: 1 },
+    ...lent,
+    borrowedVoice: lent,
+  };
+  const open = (character: Character) => {
+    setVoiceOverride.mockClear();
+    const onSave = vi.fn();
+    const utils = renderDrawer(character, { bookId: 'book-1', onSave, live: true });
+    const save = () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+      return onSave.mock.calls[0][0] as Character;
+    };
+    return { ...utils, save };
+  };
+
+  it('a save that picks no voice writes none, here or in the series', () => {
+    const next = open(linked).save();
+    expect(next).toMatchObject({ ...lent, borrowedVoice: lent, voiceState: 'tuned' });
+    expect(setVoiceOverride).not.toHaveBeenCalled();
+  });
+
+  it('picking Qwen over a borrowed Kokoro engine makes that voice the row own', () => {
+    const onKokoro = { ...lent, ttsEngine: 'kokoro' as const };
+    const { save } = open({ ...linked, ...onKokoro, borrowedVoice: onKokoro });
+    fireEvent.change(screen.getByLabelText('Voice engine for this character'), {
+      target: { value: 'qwen' },
+    });
+    const next = save();
+    expect(next).toMatchObject({
+      ttsEngine: 'qwen',
+      voiceUuid: 'u-src',
+      overrideTtsVoices: { qwen: { name: 'qwen-lib' } },
+    });
+    /* No My voices marker of the linked book: this row was never assigned that entry. */
+    expect(next.overrideTtsVoices).toEqual({ qwen: { name: 'qwen-lib' } });
+    expect(next.borrowedVoice).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('an approved redesign is saved, even under the name of the borrowed voice', async () => {
+    promoteQwenVoice.mockClear();
+    promoteQwenVoice.mockResolvedValueOnce({ voiceId: 'qwen-lib', url: '/p.mp3', voiceUuid: 'u-new' });
+    const { store, save } = open(linked);
+    const job = { bookId: 'book-1', characterId: 'halloran' };
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({ ...job, name: 'Captain Halloran', mode: 'redesign', lastTickAt: 1 }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          ...job,
+          previewVoiceId: 'qwen-halloran-preview',
+          previewUrl: '/preview.mp3',
+          persona: 'a calm alto',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+    await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+    const next = save();
+    expect(next).toMatchObject({ voiceUuid: 'u-new', overrideTtsVoices: { qwen: { name: 'qwen-lib' } } });
+    expect(next.borrowedVoice).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('an assign from My voices is judged without the borrowed engine and takes the rows from the answer', async () => {
+    const own = {
+      id: 'halloran',
+      overrideTtsVoices: { qwen: { name: 'qwen-mine', libraryUuid: 'mine', provenance: 'designed' as const } },
+    };
+    assignLibraryVoice.mockClear();
+    assignLibraryVoice.mockResolvedValueOnce({ updated: 1, written: ['qwen'], castVoices: [own] } as never);
+    const mine: VoiceLibraryEntry = {
+      voiceUuid: 'mine',
+      name: 'Mine',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: '2026-06-01T09:00:00.000Z',
+      updatedAt: '2026-06-01T09:00:00.000Z',
+    };
+    const { store } = renderDrawer(linked, { bookId: 'book-1', live: true, myVoices: [mine] });
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-mine'));
+    await waitFor(() => expect(store.getState().cast.characters[0].borrowedVoice).toBeUndefined());
+    expect(assignLibraryVoice).toHaveBeenCalledWith('mine', {
+      bookId: 'book-1',
+      characterId: 'halloran',
+      modelKey: store.getState().ui.ttsModelKey,
+    });
+    expect(store.getState().ui.ttsModelKey).not.toMatch(/^qwen/);
+    expect(store.getState().cast.characters[0]).toMatchObject(own);
+    expect(store.getState().cast.characters[0].ttsEngine).toBeUndefined();
+  });
+
+  it('offers Remove for a My voices voice of its own, not for a borrowed one', () => {
+    const { unmount } = open(linked);
+    expect(screen.queryByTestId('profile-drawer-remove-my-voice')).toBeNull();
+    unmount();
+    open({ ...linked, borrowedVoice: undefined });
+    expect(screen.getByTestId('profile-drawer-remove-my-voice')).toBeTruthy();
   });
 });

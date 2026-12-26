@@ -120,6 +120,9 @@ export type CharColor = string;
 /* The OpenAPI generator widens `gradient` to `string[]`, but our render code
    relies on the tuple shape `[string, string]`. Override that one field so
    the type matches reality. */
+/** #6259 — the voice of one cast row as a render sees it (lib/saved-voices.ts). */
+export type CastVoice = components['schemas']['CastVoice'];
+
 export type Voice = Omit<components['schemas']['Voice'], 'gradient'> & {
   gradient: [string, string];
 };
@@ -290,6 +293,8 @@ export interface AppInfo {
      configured/requested but did not land in the real Kokoro session. */
   cudaVerified?: boolean | null;
   cudaVerificationDetail?: string | null;
+  /* #6170 — why Kokoro runs on the CPU; null when it does not, absent on an older server. */
+  kokoroCpuReason?: 'no-build' | 'not-installed' | null;
   /* fe-27 — in-app update notifier. Server-sourced (cached GitHub-Releases
      check, non-blocking). updateAvailable is null while the check is cold or
      the source is unreachable; absent on an older server. */
@@ -678,6 +683,8 @@ export interface PutStateRequest {
 /** Plan 289 — PUT /state success body: the slice's tokens after the write. */
 export interface PutStateResponse {
   revision: SliceRevision;
+  /** #6259 — `cast` slice only: the voices of the rows as saved. */
+  castVoices?: CastVoice[];
 }
 
 /* ── Library (on-disk workspace) ──────────────────────────────────────── */

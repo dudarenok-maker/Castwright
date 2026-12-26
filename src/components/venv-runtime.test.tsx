@@ -29,6 +29,7 @@ const runtime = (over: Partial<Runtime> = {}): Runtime => ({
   needsRebuild: null,
   fallback: null,
   job: null,
+  kokoroCpuReason: null,
   ...over,
 });
 

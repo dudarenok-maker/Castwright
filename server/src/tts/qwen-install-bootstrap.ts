@@ -5,7 +5,7 @@
  * terminal. Differences from the Ollama flow:
  *
  *   - There is no vendor binary to download. `server/tts-sidecar/scripts/
- *     install-qwen3.mjs` already does pip-install qwen-tts + prefetch the Base
+ *     install-qwen3.mjs` already does pip-install qwen-tts-hf + prefetch the Base
  *     and VoiceDesign weights itself; we just spawn it and surface its
  *     `[install-qwen3]` step lines. Progress is therefore STEP-based (no byte
  *     total — the multi-GB HF download has no single content-length).
@@ -36,7 +36,7 @@ import { join } from 'node:path';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { detectQwenInstallStateOnDisk } from './qwen-install-detect.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
-import { restoreOrtRuntime, type OrtRestoreOutcome } from './ort-restore.js';
+import { restoreOrtRuntime, ORT_LOAD_CHECK_ARGS, type OrtRestoreOutcome } from './ort-restore.js';
 import { isAnyGenerationActive } from '../gpu/active-generation-gate.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { runChild, defaultHoldSidecar, DEFAULT_CHILD_IDLE_TIMEOUT_MS } from './install-bootstrap-shared.js';
@@ -255,10 +255,12 @@ export class QwenInstallBootstrap {
           `${ort.installerError.message} ` +
           (ort.restoreError
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
-              'Kokoro may run on the CPU until it is repaired — with the app closed, run ' +
+              'Kokoro cannot load until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
-              'Then retry the install (downloads resume).'
-            : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+              'Then retry the install.'
+            : ort.restoreOutcome === 'cpu-fallback'
+              ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.'
+              : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
       });
       return;
     }
@@ -268,7 +270,7 @@ export class QwenInstallBootstrap {
       this.transition(job, 'error', {
         error:
           `Qwen3-TTS installed, but restoring the GPU ONNX runtime afterwards failed: ${ort.restoreError.message} ` +
-          'Kokoro may run on the CPU until it is repaired — with the app closed, run ' +
+          'Kokoro cannot load until it is repaired — with the app closed, run ' +
           'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python.',
       });
       return;
@@ -284,8 +286,8 @@ export class QwenInstallBootstrap {
       this.transition(job, 'error', {
         error:
           after === 'weights-missing'
-            ? 'Installer finished but the Base weights are still missing — the download may have been interrupted. Retry (downloads resume).'
-            : 'Installer finished but qwen-tts is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
+            ? 'Installer finished but the Base weights are still missing — the download may have been interrupted. Retry.'
+            : 'Installer finished but qwen-tts-hf is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
       });
     }
   }
@@ -343,6 +345,20 @@ export class QwenInstallBootstrap {
         runChild(this.spawnFn, this.repoRoot, python, ['-m', 'pip', ...args], {
           failure: (code, detail) => `pip ${args.join(' ')} exited with code ${code}.${detail ? ` ${detail}` : ''}`,
         }, { engineLabel: 'install-qwen3', childIdleTimeoutMs: this.childIdleTimeoutMs }),
+      ortLoads: () =>
+        runChild(
+          this.spawnFn,
+          this.repoRoot,
+          python,
+          ORT_LOAD_CHECK_ARGS,
+          {
+            failure: (code, detail) => `The ONNX Runtime load check exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+          },
+          { engineLabel: 'ort-load-check', childIdleTimeoutMs: this.childIdleTimeoutMs },
+        ).then(
+          () => true,
+          () => false,
+        ),
       log: (m) => console.log(`[qwen-install] ${m}`),
     });
   }

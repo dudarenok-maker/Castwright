@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CoquiInstallBootstrap, type CoquiInstallOptions } from './coqui-install-bootstrap.js';
 import type { CoquiInstallState } from './coqui-install-detect.js';
+// @ts-expect-error — plain-JS install script, no .d.ts.
+import { ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap. */
@@ -17,6 +19,9 @@ const OFFLINE: Pick<CoquiInstallOptions, 'holdSidecarFn' | 'restoreOrtFn' | 'gen
   holdSidecarFn: (fn) => fn(),
   restoreOrtFn: async () => 'not-needed',
 };
+
+/* The `-c` argument of the ONNX Runtime load check (install-ort.mjs). */
+const LOAD_CHECK_CODE = ORT_LOAD_CHECK[1];
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -514,7 +519,7 @@ describe('CoquiInstallBootstrap', () => {
       expect(spawned).toEqual(['node']);
     });
 
-    it('a failing pip step surfaces its stderr in the job error (async close path, not spawnSync)', async () => {
+    it('a failing pip step whose load check also fails surfaces its stderr in the job error (async close path, not spawnSync)', async () => {
       vi.stubEnv('ACCELERATOR', undefined);
       vi.stubEnv('SIDECAR_VENV_DIR', undefined);
       const { repoRoot } = tempRepo('nvidia');
@@ -526,14 +531,40 @@ describe('CoquiInstallBootstrap', () => {
         spawnFn: (_cmd, args) =>
           (args.includes('uninstall')
             ? makeFakeChild(1, { stderr: 'ERROR: pip uninstall blew up\n[notice] A new release of pip is available\n' })
-            : makeFakeChild(0)) as never,
+            : makeFakeChild(args.includes(LOAD_CHECK_CODE) ? 1 : 0)) as never,
         holdSidecarFn: (fn) => fn(),
       });
       const job = b.start();
       await until(() => b.getJob(job.id)?.status === 'error');
       expect(b.getJob(job.id)?.error).toMatch(/Coqui XTTS v2 installed, but restoring/);
+      expect(b.getJob(job.id)?.error).toMatch(/Kokoro cannot load until it is repaired/);
       expect(b.getJob(job.id)?.error).toMatch(/pip uninstall blew up/);
       expect(b.getJob(job.id)?.error).not.toMatch(/A new release/);
+    });
+
+    it('a failing pip step while ONNX Runtime still loads: the job ends installed, checked with the venv python (#6170)', async () => {
+      vi.stubEnv('ACCELERATOR', undefined);
+      vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+      const { repoRoot } = tempRepo('nvidia');
+      const { fn: detectFn } = detectSequence(['not-installed', 'ready']);
+      const spawned: { cmd: string; args: string[] }[] = [];
+      const b = new CoquiInstallBootstrap({
+        generationActiveFn: () => false,
+        repoRoot,
+        detectFn,
+        spawnFn: (cmd, args) => {
+          spawned.push({ cmd, args: [...args] });
+          return (args.includes('uninstall') ? makeFakeChild(1) : makeFakeChild(0)) as never;
+        },
+        holdSidecarFn: (fn) => fn(),
+      });
+      const job = b.start();
+      await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+      expect(b.getJob(job.id)?.error).toBeNull();
+      expect(b.getJob(job.id)?.status).toBe('installed');
+      const check = spawned.find((c) => c.args.includes(LOAD_CHECK_CODE));
+      const venvPython = process.platform === 'win32' ? join('Scripts', 'python.exe') : join('bin', 'python');
+      expect(check?.cmd.endsWith(venvPython)).toBe(true);
     });
   });
 
@@ -620,6 +651,23 @@ describe('CoquiInstallBootstrap', () => {
       expect(error).not.toMatch(/resume/i);
     });
 
+    it('installer FAILS + cpu-fallback: says Kokoro will run on the CPU, not that the GPU runtime is intact (#6170)', async () => {
+      const b = new CoquiInstallBootstrap({
+        generationActiveFn: () => false,
+        repoRoot: '/repo',
+        detectFn: () => 'not-installed',
+        spawnFn: () => failingInstaller() as never,
+        holdSidecarFn: (fn) => fn(),
+        restoreOrtFn: async () => 'cpu-fallback',
+      });
+      const job = b.start();
+      await until(() => b.getJob(job.id)?.status === 'error');
+      const error = b.getJob(job.id)?.error ?? '';
+      expect(error).toMatch(/XTTS v2 pre-fetch failed/);
+      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.');
+      expect(error).not.toMatch(/is intact/);
+    });
+
     it('installer FAILS + restore FAILS: reports the installer failure AND names the runtime repair', async () => {
       const b = new CoquiInstallBootstrap({
         generationActiveFn: () => false,
@@ -642,6 +690,7 @@ describe('CoquiInstallBootstrap', () => {
       expect(error).toMatch(/install-ort\.mjs/);
       expect(error).not.toMatch(/resume/i);
       expect(error.indexOf('XTTS v2 pre-fetch')).toBeLessThan(error.indexOf('pip uninstall'));
+      expect(error).toContain('Kokoro cannot load until it is repaired');
     });
 
     it('installer SUCCEEDS + restore FAILS: reports that Coqui DID land and only the runtime needs repair', async () => {
@@ -663,6 +712,7 @@ describe('CoquiInstallBootstrap', () => {
       expect(error).toMatch(/install-ort\.mjs/);
       // Nothing from an installer failure — there wasn't one.
       expect(error).not.toMatch(/XTTS v2 pre-fetch failed/);
+      expect(error).toContain('Kokoro cannot load until it is repaired');
     });
 
     it('when a chapter is being generated, the installer refuses immediately without holding the sidecar', async () => {

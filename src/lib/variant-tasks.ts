@@ -5,7 +5,8 @@
    still represents real variant demand. `hasBase` records whether the task is
    actionable on its own (the "Emotion variants" scope can only synthesise a
    variant on top of an existing base — mirroring the server's design gate in
-   cast-design.ts, which skips a variant when the character has no qwen name). */
+   cast-design.ts, which skips a variant when the character has no qwen name; a
+   base that the row only borrows from a linked book, #6259, is not on it). */
 import type { Character, Emotion } from './types';
 
 export interface VariantTask {
@@ -34,7 +35,9 @@ export function buildVariantTasks(
     const designed = new Set(Object.keys(c.overrideTtsVoices?.qwen?.variants ?? {}));
     const emotions = [...used].filter((e) => !designed.has(e)) as Emotion[];
     if (emotions.length > 0) {
-      tasks.push({ characterId: c.id, emotions, hasBase: !!c.overrideTtsVoices?.qwen?.name });
+      const hasBase =
+        !!c.overrideTtsVoices?.qwen?.name && !c.borrowedVoice?.overrideTtsVoices?.qwen;
+      tasks.push({ characterId: c.id, emotions, hasBase });
     }
   }
   return tasks;

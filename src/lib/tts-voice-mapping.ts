@@ -11,7 +11,7 @@
 
 import type { Character, Voice, TtsEngine } from './types';
 import { NARRATOR_CHARACTER_IDS } from './narrator-ids';
-import { hasDesignedVoice } from './voice-status';
+import { hasDesignedVoice, hasOwnDesign, rendersInQwen } from './voice-status';
 
 /* Single source of truth for the engine union: the OpenAPI-derived type in
    ./types (BaseVoice.engine). Re-exported here so the many
@@ -270,9 +270,8 @@ export interface PickInput {
 }
 
 export function inferProfile(input: PickInput): VoiceProfile {
-  const lid = input.id.toLowerCase();
   const isNarrator =
-    NARRATOR_CHARACTER_IDS.includes(lid) || (input.name ?? '').toLowerCase() === 'narrator';
+    NARRATOR_CHARACTER_IDS.includes(input.id) || (input.name ?? '').toLowerCase() === 'narrator';
   /* Narrator only short-circuits to the warm/cool buckets when the user
      hasn't explicitly chosen a gender. Once Male or Female is set, fall
      through to the regular gender×register pipeline so the dropdown
@@ -357,6 +356,9 @@ export function resolveTtsVoiceForCharacter(
       };
     }
   }
+  /* #6259 — then the row's own pick, as the server reads it. */
+  const pick = c.overrideTtsVoices?.[engine]?.name;
+  if (pick) return { provider: engine, name: pick, description: describeVoice(engine, pick) };
   const profile = resolveProfileForCharacter(c);
   const id = c.voiceId ?? c.id;
   const options = catalogForEngine(engine)[profile];
@@ -368,9 +370,28 @@ export function resolveTtsVoiceForCharacter(
   };
 }
 
-/* Row-label resolver for the cast view. A library voice's preset descriptor
-   normally wins, but a character pinned to the bespoke Qwen engine (plan 108)
-   must show its designed/Qwen line, not a Coqui/Kokoro preset. For a REUSED qwen
+/** #6259 — what Play sends for a row: the row itself, so the server picks the voice a render
+    picks. `base` may be a card built from another row; it speaks only for a Qwen row with no
+    design of its own. */
+export function rowSampleSubject(base: Voice, c: Character, engine: TtsEngine): Voice {
+  if (engine === 'qwen' && !hasOwnDesign(c)) return base;
+  const slot = c.overrideTtsVoices?.[engine];
+  return {
+    ...base,
+    id: c.voiceId ?? c.id,
+    voiceUuid: c.voiceUuid,
+    character: c.name,
+    attributes: c.attributes ?? [],
+    ttsVoice: resolveTtsVoiceForCharacter(c, engine),
+    overrideTtsVoices: slot ? { [engine]: slot } : null,
+    overrideTtsVoice: null,
+  };
+}
+
+/* Row-label resolver for the cast view. A row on a preset engine names its own pick, or its
+   own automatic voice (#6259): never the card's line, which is computed from one of the rows
+   that share a voiceId. A character pinned to the bespoke Qwen engine (plan 108)
+   shows its designed/Qwen line. For a REUSED qwen
    voice the character's own override is empty and the bespoke voice rides on the
    matched library Voice (itself a qwen voice) — so fall back to it, otherwise the
    row reads "No voice designed yet" despite a real designed voice existing on the
@@ -381,9 +402,12 @@ export function resolveDisplayTtsVoice(
   voice: Voice | undefined,
   projectEngine: TtsEngine,
 ): TtsVoiceAssignment {
+  const engine = c.ttsEngine ?? projectEngine;
+  if (engine !== 'qwen' && !rendersInQwen(c, voice, engine))
+    return resolveTtsVoiceForCharacter(c, engine);
   if (voice?.ttsVoice?.provider === 'qwen' && !hasDesignedVoice(c, voice))
-    return resolveTtsVoiceForCharacter(c, c.ttsEngine ?? projectEngine);
-  if (c.ttsEngine === 'qwen') {
+    return resolveTtsVoiceForCharacter(c, engine);
+  if (engine === 'qwen') {
     const own = resolveTtsVoiceForCharacter(c, 'qwen');
     if (own.name) return own;
     if (voice?.ttsVoice?.provider === 'qwen' && voice.ttsVoice.name) return voice.ttsVoice;
