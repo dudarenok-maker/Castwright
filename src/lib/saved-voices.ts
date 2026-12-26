@@ -6,14 +6,15 @@
 
 import type { CastVoice, Character } from './types';
 
-/* The last is the pick of an old cast.json, which `Character` does not declare. The server folds it
-   into the map, so no answer carries it, and taking one drops it. */
+/* The last is the pick of an old cast.json, which `Character` does not declare. The map shows it as a
+   borrowed slot, and it stays on the row until the user picks another. */
 const VOICE_KEYS = [
   'ttsEngine',
   'overrideTtsVoices',
   'voiceUuid',
   'voiceStyle',
   'overrideTtsVoice',
+  'borrowedVoice',
 ] as const;
 /* A link changed meanwhile decides the voice too, so it also keeps the answer off the row. */
 const EDIT_KEYS = [...VOICE_KEYS, 'voiceId', 'matchedFrom'] as const;
@@ -41,4 +42,23 @@ export function withSavedVoices(
     return { ...row, ...Object.fromEntries(VOICE_KEYS.map((k) => [k, voice[k] ?? undefined])) };
   });
   return changed ? rows : now;
+}
+
+/** The row with its own voice alone: no value that `borrowedVoice` still names. For a write that
+    makes what it sends the row's own. A dropped field stays as `undefined`, so that spreading the
+    result over the row clears it there too. */
+export function withoutBorrowedVoice(row: Character): Character {
+  const lent = row.borrowedVoice;
+  if (!lent) return row;
+  const next: Character = { ...row, borrowedVoice: undefined };
+  if (next.ttsEngine === lent.ttsEngine) next.ttsEngine = undefined;
+  if (next.voiceUuid === lent.voiceUuid) next.voiceUuid = undefined;
+  if (next.voiceStyle === lent.voiceStyle) next.voiceStyle = undefined;
+  if (next.overrideTtsVoices && lent.overrideTtsVoices) {
+    const own = Object.entries(next.overrideTtsVoices).filter(
+      ([engine, slot]) => slot?.name !== lent.overrideTtsVoices?.[engine]?.name,
+    );
+    next.overrideTtsVoices = own.length > 0 || lent.ownMap ? Object.fromEntries(own) : undefined;
+  }
+  return next;
 }

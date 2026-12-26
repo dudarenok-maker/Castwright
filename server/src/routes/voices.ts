@@ -66,7 +66,7 @@ import {
   createWorkspaceCastLoader,
   hydrateCastReusedVoices,
 } from '../tts/hydrate-reused-voice-workspace.js';
-import { castVoicesOf, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
+import { castVoicesAfterWrite, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import type { TtsEngine } from '../tts/index.js';
 import {
   listBaseVoices,
@@ -996,13 +996,10 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     /* #6259 — which rows a write by voice id reached is decided above, row by row: a caller that
        names the open book gets its rows' voices as they now are. */
     const withCastVoices = async (out: { status: number; body?: unknown }) => {
-      const book = out.status < 300 && bookId ? await peekBook(bookId) : null;
-      if (!book) return out;
-      const cast = await readJson<CastJson>(castJsonPath(book.bookDir));
-      return {
-        status: 200,
-        body: { ...(out.body as object | undefined), castVoices: await castVoicesOf(cast?.characters) },
-      };
+      /* The write has landed: a book that cannot be read back only leaves the voices out. */
+      const book = out.status < 300 && bookId ? await peekBook(bookId).catch(() => null) : null;
+      const castVoices = book ? await castVoicesAfterWrite(book.bookDir) : undefined;
+      return castVoices ? { status: 200, body: { ...(out.body as object | undefined), castVoices } } : out;
     };
     const respond = (out: { status: number; body?: unknown }) =>
       out.body === undefined ? res.status(out.status).end() : res.status(out.status).json(out.body);

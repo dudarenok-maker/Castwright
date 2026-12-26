@@ -12,7 +12,7 @@ const { setVoiceOverride, getVoices, putBookState } = vi.hoisted(() => ({
 vi.mock('../lib/api', () => ({ api: { setVoiceOverride, getVoices, putBookState } }));
 
 import { assignPresetFlow } from './assign-preset-flow';
-import { persistenceMiddleware } from './persistence-middleware';
+import { flushBookPersistence, persistenceMiddleware } from './persistence-middleware';
 import { castSlice } from './cast-slice';
 import { chaptersSlice } from './chapters-slice';
 import { uiSlice } from './ui-slice';
@@ -307,6 +307,26 @@ describe('assignPresetFlow (#6259)', () => {
     const asya = card({ ttsVoice: { provider: 'coqui', name: 'Asya Anara', description: 'Cool' } });
     await run(store, asya, 'coqui');
     expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  /* The lock queues a cast save that still holds the voice from before the write. */
+  it('a cast save queued while the write ran takes the new voice with it', async () => {
+    const store = makeStore({ ...bob, ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'am_adam' } } });
+    setVoiceOverride.mockImplementationOnce(async () => {
+      store.dispatch(castSlice.actions.lockVoice('bob'));
+      return {
+        castVoices: [
+          { id: 'bob', ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } },
+        ],
+      };
+    });
+    await run(store);
+    await store.dispatch(flushBookPersistence('b1') as never);
+    const saved = putBookState.mock.lastCall![1].patch.characters[0];
+    expect(saved).toMatchObject({
+      voiceState: 'locked',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+    });
   });
 
   it('takes nothing from the answer once another book is held', async () => {

@@ -4314,3 +4314,92 @@ describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
     expect(await screen.findByTestId('voice-compare-current-name')).toHaveTextContent(own());
   });
 });
+
+/* #6259 — the row shows the linked book's voice, and holds none itself. */
+describe('ProfileDrawer over a voice borrowed from a linked book (#6259)', () => {
+  const lent = {
+    ttsEngine: 'qwen' as const,
+    voiceUuid: 'u-src',
+    voiceStyle: 'a calm alto',
+    overrideTtsVoices: {
+      qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+      coqui: { name: 'xtts-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+    },
+  };
+  const linked: Character = {
+    ...baseChar,
+    voiceId: 'v_hal',
+    matchedFrom: { bookId: 'book-0', characterId: 'halloran', confidence: 1 },
+    ...lent,
+    borrowedVoice: lent,
+  };
+  const open = (character: Character) => {
+    setVoiceOverride.mockClear();
+    const onSave = vi.fn();
+    const utils = renderDrawer(character, { bookId: 'book-1', onSave, live: true });
+    const save = () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+      return onSave.mock.calls[0][0] as Character;
+    };
+    return { ...utils, save };
+  };
+
+  it('a save that picks no voice writes none, here or in the series', () => {
+    const next = open(linked).save();
+    expect(next).toMatchObject({ ...lent, borrowedVoice: lent, voiceState: 'tuned' });
+    expect(setVoiceOverride).not.toHaveBeenCalled();
+  });
+
+  it('picking Qwen over a borrowed Kokoro engine makes that voice the row own', () => {
+    const onKokoro = { ...lent, ttsEngine: 'kokoro' as const };
+    const { save } = open({ ...linked, ...onKokoro, borrowedVoice: onKokoro });
+    fireEvent.change(screen.getByLabelText('Voice engine for this character'), {
+      target: { value: 'qwen' },
+    });
+    const next = save();
+    expect(next).toMatchObject({
+      ttsEngine: 'qwen',
+      voiceUuid: 'u-src',
+      overrideTtsVoices: { qwen: { name: 'qwen-lib' } },
+    });
+    /* No My voices marker of the linked book: this row was never assigned that entry. */
+    expect(next.overrideTtsVoices).toEqual({ qwen: { name: 'qwen-lib' } });
+    expect(next.borrowedVoice).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('an approved redesign is saved, even under the name of the borrowed voice', async () => {
+    promoteQwenVoice.mockClear();
+    promoteQwenVoice.mockResolvedValueOnce({ voiceId: 'qwen-lib', url: '/p.mp3', voiceUuid: 'u-new' });
+    const { store, save } = open(linked);
+    const job = { bookId: 'book-1', characterId: 'halloran' };
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({ ...job, name: 'Captain Halloran', mode: 'redesign', lastTickAt: 1 }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          ...job,
+          previewVoiceId: 'qwen-halloran-preview',
+          previewUrl: '/preview.mp3',
+          persona: 'a calm alto',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+    await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+    const next = save();
+    expect(next).toMatchObject({ voiceUuid: 'u-new', overrideTtsVoices: { qwen: { name: 'qwen-lib' } } });
+    expect(next.borrowedVoice).toBeUndefined();
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Remove for a My voices voice of its own, not for a borrowed one', () => {
+    const { unmount } = open(linked);
+    expect(screen.queryByTestId('profile-drawer-remove-my-voice')).toBeNull();
+    unmount();
+    open({ ...linked, borrowedVoice: undefined });
+    expect(screen.getByTestId('profile-drawer-remove-my-voice')).toBeTruthy();
+  });
+});

@@ -100,6 +100,13 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     expect(src).toContain('load: CastLoader = createWorkspaceCastLoader({ failClosed: true }),');
   });
 
+  it('qwen-voice.ts (removing a borrowed variant writes the row, #6259): one hydration through the FAIL-CLOSED loader', () => {
+    const src = readFileSync(join(__dirname, 'qwen-voice.ts'), 'utf8');
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
+      ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
+    ]);
+  });
+
   it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {
     const src = readFileSync(join(__dirname, 'series-cast.ts'), 'utf8');
     expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);

@@ -86,6 +86,8 @@ import {
   voiceSamplePublicUrl,
 } from '../tts/voice-sample-cache.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
+import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
 import {
   legacyKeyHolderBookIds,
@@ -3167,7 +3169,9 @@ qwenVoiceRouter.post(
    linked book, a declined one, a same-book sibling) may still name them, and a
    lock-free "does anyone else name it" check here kept racing writers that add a
    holder. The startup sweep (sweepOrphanVariantFiles) removes the files no cast
-   row names. */
+   row names.
+   #6259 — a variant that the row only has through its link is removed from this
+   row alone: the row gets its own copy of the linked voice without it. */
 qwenVoiceRouter.delete(
   '/:bookId/cast/:characterId/emotion-variant/:emotion',
   async (req: Request, res: Response) => {
@@ -3184,14 +3188,18 @@ qwenVoiceRouter.delete(
     const outcome = await withBookOp(bookId, async (located) => {
     const found = await withCastLock(located.bookDir, async (): Promise<boolean> => {
       const cast = await readJson<CastFile>(castJsonPath(located.bookDir));
-      const character = cast?.characters?.find((c) => c.id === characterId);
-      if (!character || !cast) return false;
+      const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
+      if (!cast || at < 0) return false;
 
       /* Drop the slot from cast.json (preserving base + sibling variants). */
+      const [character] = structuredClone(
+        await hydrateCastReusedVoices([cast.characters[at]], createWorkspaceCastLoader({ failClosed: true })),
+      );
       const qwenSlot = character.overrideTtsVoices?.qwen;
       if (qwenSlot?.variants && emotion in qwenSlot.variants) {
         delete qwenSlot.variants[emotion as Exclude<Emotion, 'neutral'>];
         if (Object.keys(qwenSlot.variants).length === 0) delete qwenSlot.variants;
+        cast.characters[at] = character;
         await writeJsonAtomic(castJsonPath(located.bookDir), cast);
       }
       return true;
@@ -3201,7 +3209,8 @@ qwenVoiceRouter.delete(
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
 
-    return res.status(200).json({ ok: true, removed: emotion });
+    const castVoices = await castVoicesAfterWrite(located.bookDir);
+    return res.status(200).json({ ok: true, removed: emotion, castVoices });
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     return outcome;

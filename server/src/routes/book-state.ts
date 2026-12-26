@@ -191,7 +191,7 @@ import {
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
-import { castAsRendered, castVoicesOf } from '../tts/cast-as-rendered.js';
+import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
 
 export const bookStateRouter = Router();
@@ -1241,7 +1241,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     const baseRevision = body?.baseRevision as SliceRevision | undefined;
     let revision: SliceRevision | undefined;
     /* #6259 — a cast save can give a row a voice (a new link): the client takes it from here. */
-    let castVoices: Awaited<ReturnType<typeof castVoicesOf>>;
+    let castVoices: Awaited<ReturnType<typeof castVoicesAfterWrite>>;
 
     /* #3711 — the whole slice runs under the book's `book-op` lock, resolved
        UNDER it: a folder-renaming PUT queued behind another quick operation on
@@ -1285,21 +1285,27 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
              a stale write answers stale_revision, not the consent 409. */
           const salt = await readRevisionSalt(bookDir, book.state);
           const existing = await readJson<Record<string, unknown>>(castJsonPath(bookDir));
+          /* #6259 — the rows came out of the GET with borrowed voices filled in. Dropped before
+             any guard reads them: a borrowed My voices slot is not the client's write, and the row
+             takes its voice from the link it has now. */
+          const patch = dropBorrowedVoices(body.patch, existing);
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
-            const guarded = await preserveDesignedVoices(bookDir, body.patch);
+            const guarded = await preserveDesignedVoices(bookDir, patch);
             const denormalised = await denormaliseCastReusedVoices(guarded);
             toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(denormalised));
           } catch (err) {
             if (err instanceof CastVoiceConsentError) {
-              assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, body.patch, salt);
+              assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, patch, salt);
             }
             throw err;
           }
           assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, toWrite, salt);
           await writeJsonAtomic(castJsonPath(bookDir), toWrite);
           revision = sliceRevision('cast', toWrite as unknown as Record<string, unknown>, salt);
-          castVoices = await castVoicesOf((toWrite as { characters?: unknown } | null)?.characters);
+          /* Measured against what the client sent, which is what it holds: a value that this save
+             copied from the linked book is still borrowed there, so a later link replaces it. */
+          castVoices = await castVoicesAfterWrite(bookDir, (patch as { characters?: unknown } | null)?.characters);
         });
         break;
       }

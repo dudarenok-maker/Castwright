@@ -53,6 +53,7 @@ import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
 import { resolveDisplayTtsVoice, rowSampleSubject } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
@@ -487,8 +488,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         /* Read once: mirroring one row changes what another row's link reads as. */
         const castBefore = store.getState().cast.characters;
         for (const id of mirrorIds) {
-          const cur = store.getState().cast.characters.find((c) => c.id === id);
-          if (!cur) continue;
+          const row = store.getState().cast.characters.find((c) => c.id === id);
+          if (!row) continue;
+          /* #6259: the server wrote the row, not what it borrows from a linked book. */
+          const cur = withoutBorrowedVoice(row);
           /* #6243: the server drops a borrowed link from a row it writes. */
           const borrowed = borrowsVoiceLink(cur, castBefore);
           dispatch(

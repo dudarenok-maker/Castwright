@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withSavedVoices } from './saved-voices';
+import { withSavedVoices, withoutBorrowedVoice } from './saved-voices';
 import type { Character } from './types';
 
 const row = (id: string, extra: object = {}) =>
@@ -43,5 +43,38 @@ describe('withSavedVoices (#6259)', () => {
     const rows = [row('a', { ...design, overrideTtsVoice: null })];
     expect(withSavedVoices(rows, rows, [{ id: 'a', ...design }])).toBe(rows);
     expect(withSavedVoices(rows, rows, undefined)).toBe(rows);
+  });
+});
+
+describe('withoutBorrowedVoice (#6259)', () => {
+  const lent = { ...design, overrideTtsVoices: { qwen: { name: 'qwen-u1' }, coqui: { name: 'Ana' } } };
+
+  it('clears every field that still holds the borrowed value, and the mark', () => {
+    const cleared = withoutBorrowedVoice(row('a', { ...lent, borrowedVoice: lent }));
+    expect(cleared).toEqual(row('a'));
+    /* Named, so that spreading it over the row clears the row too. */
+    expect(Object.keys(cleared)).toEqual(
+      expect.arrayContaining(['ttsEngine', 'voiceUuid', 'voiceStyle', 'overrideTtsVoices', 'borrowedVoice']),
+    );
+  });
+
+  it('keeps what the row has itself', () => {
+    const own = {
+      ttsEngine: 'coqui',
+      voiceUuid: 'u2',
+      voiceStyle: 'cold',
+      overrideTtsVoices: { qwen: { name: 'qwen-u2' }, kokoro: { name: 'bf_emma' } },
+    };
+    expect(withoutBorrowedVoice(row('a', { ...own, borrowedVoice: lent }))).toEqual(row('a', own));
+  });
+
+  it('keeps an empty map of its own', () => {
+    const cleared = withoutBorrowedVoice(row('a', { ...lent, borrowedVoice: { ...lent, ownMap: true } }));
+    expect(cleared.overrideTtsVoices).toEqual({});
+  });
+
+  it('returns a row that borrows nothing as it is', () => {
+    const own = row('a', design);
+    expect(withoutBorrowedVoice(own)).toBe(own);
   });
 });

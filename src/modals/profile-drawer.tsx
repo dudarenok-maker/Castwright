@@ -37,6 +37,7 @@ import {
   resolveTtsVoiceForCharacter,
   rowSampleSubject,
 } from '../lib/tts-voice-mapping';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
@@ -433,6 +434,8 @@ export function ProfileDrawer({
       (ownCardVoice?.ttsVoice?.provider === 'qwen' ? ownCardVoice.ttsVoice.name : null) ??
       null,
   );
+  /* #6259 — a redesign was approved in this drawer: its voice can have the name of a borrowed one. */
+  const redesignApprovedRef = useRef(false);
   /* srv-43: voiceUuid of the just-designed or just-approved voice, seeded
      before the cast refetch so "Play 12s" can resolve the uuid-keyed cache
      entry immediately. Starts from the persisted value (if any). */
@@ -905,7 +908,10 @@ export function ProfileDrawer({
      have been deleted or revoked out from under the assignment, and that is
      exactly when the user most needs to be able to clear it. The library
      lookup only supplies a display name, and falls back when it misses. */
-  const assignedLibraryUuid = character.overrideTtsVoices?.[effectiveEngine]?.libraryUuid;
+  /* #6259 — not when the row only borrows it from a linked book: there is nothing on it to remove. */
+  const assignedLibraryUuid = character.borrowedVoice?.overrideTtsVoices?.[effectiveEngine]
+    ? undefined
+    : character.overrideTtsVoices?.[effectiveEngine]?.libraryUuid;
   const assignedLibraryName =
     myVoices.find((e) => e.voiceUuid === assignedLibraryUuid)?.name ?? 'This voice';
   const effectiveSampleModelKey = modelKeyForEngineChoice(effectiveEngine, ttsModelKey);
@@ -1609,6 +1615,7 @@ export function ProfileDrawer({
                        persists it series-scoped exactly as before. */
                     setPersona(approvedPersona);
                     setDesignedVoiceId(voiceId);
+                    redesignApprovedRef.current = true;
                     designPreviewUrlRef.current = previewUrl;
                     /* srv-43: seed the uuid so "Play 12s" can resolve the
                        uuid-keyed cache entry before the next cast refetch. */
@@ -2299,8 +2306,27 @@ export function ProfileDrawer({
                  field (use the project default); a real engine pins it. */
               const nextEngine = engineChoice === 'default' ? undefined : engineChoice;
               const personaTrimmed = persona.trim();
+              /* When Qwen is selected with a designed voice, pin it into
+                 the character's per-engine override map so the cast view +
+                 synth resolve it. The series-scoped write below propagates
+                 it to disk across the series.
+                 #6259 — not when the drawer still shows the Qwen voice that the row
+                 borrows from a linked book: the link brings it, and nobody picked it. */
+              const lent = character.borrowedVoice;
+              const keepsBorrowedVoice =
+                !lockedToQwen &&
+                !redesignApprovedRef.current &&
+                lent?.ttsEngine === 'qwen' &&
+                !!designedVoiceId &&
+                lent.overrideTtsVoices?.qwen?.name === designedVoiceId;
+              const qwenVoiceId =
+                engineChoice === 'qwen' && !keepsBorrowedVoice
+                  ? (designedVoiceId ?? undefined)
+                  : undefined;
+              /* A picked voice is the row's own, so nothing borrowed stays beside it. */
+              const base = qwenVoiceId ? withoutBorrowedVoice(character) : character;
               const next: Character = {
-                ...character,
+                ...base,
                 tone,
                 gender: gender || undefined,
                 ageRange: ageRange || undefined,
@@ -2312,21 +2338,15 @@ export function ProfileDrawer({
                 ttsModelKey:
                   (engineChoice === 'qwen' || lockedToQwen) ? (charModelKey ?? null) : null,
               };
-              /* When Qwen is selected with a designed voice, pin it into
-                 the character's per-engine override map so the cast view +
-                 synth resolve it. The series-scoped write below propagates
-                 it to disk across the series. */
-              const qwenVoiceId =
-                engineChoice === 'qwen' ? (designedVoiceId ?? undefined) : undefined;
               if (engineChoice === 'qwen' && qwenVoiceId) {
                 next.overrideTtsVoices = {
-                  ...(character.overrideTtsVoices ?? {}),
+                  ...(base.overrideTtsVoices ?? {}),
                   /* Preserve the existing qwen slot (esp. designed emotion
                      `variants`, fs-25/fs-34) when re-pinning the base name —
                      a bare `{ name: qwenVoiceId }` dropped variants, and the
                      onSave → setCharacters persist then erased them from
                      cast.json (the server-written variant clobbered on Save). */
-                  qwen: { ...(character.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
+                  qwen: { ...(base.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
                 };
                 /* srv-43 — stagedVoiceUuid (seeded on design/tune approve,
                    line ~1105) was previously ONLY read by the in-drawer

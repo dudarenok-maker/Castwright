@@ -4753,7 +4753,7 @@ async function realRemoveQwenVariant(
   bookId: string,
   characterId: string,
   emotion: string,
-): Promise<void> {
+): Promise<{ castVoices?: CastVoice[] }> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(
       characterId,
@@ -4769,10 +4769,12 @@ async function realRemoveQwenVariant(
     }
     throw new Error(detail || `Remove-variant failed (${res.status}).`);
   }
+  return res.json();
 }
 
-async function mockRemoveQwenVariant(): Promise<void> {
+async function mockRemoveQwenVariant(): Promise<{ castVoices?: CastVoice[] }> {
   await wait(50);
+  return {};
 }
 
 async function realMatchVoices({ bookId, characters }: MatchArgs): Promise<VoiceMatchResponse> {

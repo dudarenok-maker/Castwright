@@ -53,7 +53,7 @@ import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { CharacterGoneError, separationPlan, separateVoiceLocked } from './qwen-voice.js';
-import { castVoicesOf } from '../tts/cast-as-rendered.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 
 export const castDeclineVoiceLinkRouter = Router();
 
@@ -125,7 +125,7 @@ castDeclineVoiceLinkRouter.post(
             /* Other rows of this book that moved with it, for the client to mirror. */
             movedCharacterIds: out.movedSameBook,
             /* #6259 — the rows' voices now: a voice a row only had through the link is gone. */
-            castVoices: await castVoicesOf((await readJson<CastFile>(castJsonPath(bookDir)))?.characters),
+            castVoices: await castVoicesAfterWrite(bookDir),
           },
         };
       })();

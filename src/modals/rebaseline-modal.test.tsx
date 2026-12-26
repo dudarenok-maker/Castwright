@@ -639,6 +639,32 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(marlow.overrideTtsVoices?.qwen).toMatchObject(SLOT_EXTRAS);
   });
 
+  /* The server wrote a new slot on a row that had none: the linked book's My voices markers on
+     the mirrored one would make every later cast save a refused one. */
+  it('takes nothing a linked row only borrows into the mirrored slot (#6259)', async () => {
+    targetCast();
+    const lent = {
+      ttsEngine: 'qwen',
+      voiceUuid: 'u-src',
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-old', ...SLOT_EXTRAS },
+        coqui: { name: 'xtts-lib-1', libraryUuid: 'lib-1', provenance: 'designed' },
+      },
+    };
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        { ...char('marlow', 'Marlow', 60), ...lent, borrowedVoice: lent } as unknown as Character,
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-2' },
+    );
+    const marlow = await approve(store, 'book-2');
+    expect(marlow.overrideTtsVoices).toEqual({ qwen: { name: 'qwen-marlow' } });
+    expect(marlow.voiceUuid).toBeUndefined();
+    expect(marlow.borrowedVoice).toBeUndefined();
+  });
+
   it('keeps the slot extras (and other engines) on a linked row of the loaded book', async () => {
     targetCast();
     setVoiceOverrideLinked.mockImplementation(async () => ({
