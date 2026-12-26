@@ -89,6 +89,19 @@ export type DesignKind = 'bulk' | 'single';
    An entry exists only while at least one of the two holds. */
 const designBusy = new Map<string, { bulk: boolean; single: number }>();
 
+/* #6304 — the rows a design is running for right now. Designs of one row queue on the
+   book's design lock, so a set is enough. */
+const designingRows = new Set<string>();
+export function markRowDesigning(bookId: string, characterId: string): void {
+  designingRows.add(`${bookId}|${characterId}`);
+}
+export function clearRowDesigning(bookId: string, characterId: string): void {
+  designingRows.delete(`${bookId}|${characterId}`);
+}
+export function isRowDesigning(bookId: string, characterId: string): boolean {
+  return designingRows.has(`${bookId}|${characterId}`);
+}
+
 export function markAnalysisBusy(bookDir: string): void {
   analysisBusy.set(bookDir, (analysisBusy.get(bookDir) ?? 0) + 1);
 }

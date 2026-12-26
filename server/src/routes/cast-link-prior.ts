@@ -317,6 +317,8 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       !targetIsCloned &&
       sourceUuid !== (targetUuid ?? undefined);
     const targetQwenSlot = target.overrideTtsVoices?.qwen;
+    /* #6304 — a library slot is named by its libraryUuid, so it leaves the row's uuid as it is. */
+    const takesTargetUuid = shouldDenormaliseVoice && !targetQwenSlot?.libraryUuid;
     const adoptVoice = <C extends PersistedCharacter>(c: C): C => {
       const next: C = { ...c };
       if (targetUuid) next.voiceUuid = targetUuid;
@@ -326,6 +328,12 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       next.overrideTtsVoices = targetQwenSlot ? { ...otherSlots, qwen: targetQwenSlot } : otherSlots;
       return next;
     };
+    /* #6304 — the slots besides qwen that the copy below puts on the row: the client
+       mirrors them too, or its next cast save drops them. */
+    const { qwen: _qwen, ...targetOtherSlots } = target.overrideTtsVoices ?? {};
+    void _qwen;
+    const copiedOtherSlots =
+      shouldDenormaliseVoice && Object.keys(targetOtherSlots).length ? targetOtherSlots : undefined;
     let followers: LinkFollower[] = [];
     /* Decided inside the locks, on a fresh scan that leaves the target book out. */
     let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
@@ -392,6 +400,13 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
           ...(source.overrideTtsVoices ?? {}),
         };
         mergedSource.voiceStyle = source.voiceStyle ?? target.voiceStyle;
+        /* #6304 — the render reads `qwen-<voiceUuid>`, so the copied slot's identity wins:
+           the row takes the target's uuid, or none (a uuid on a row with no slot is a
+           leftover). `hydrateCharacterVoice` follows the same rule for a leftover. */
+        if (takesTargetUuid) {
+          if (targetUuid) mergedSource.voiceUuid = targetUuid;
+          else delete mergedSource.voiceUuid;
+        }
       }
       const landedSource = adopt ? adoptVoice(mergedSource) : mergedSource;
       const movedSet = new Set(movedCharacterIds);
@@ -445,9 +460,18 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       },
       /* The voice the row KEEPS: a locked/tuned source keeps its own. */
       voiceId: keepSourceVoice ? source.voiceId : canonicalVoiceId,
-      /* F7 — present when the relink moved the row back onto the declined book's
-         voice: the uuid (null: the target has none) and qwen slot to mirror. */
-      voice: adopt ? { voiceUuid: targetUuid ?? null, qwen: targetQwenSlot ?? null, movedCharacterIds } : undefined,
+      /* F7, #6304 — present when the link moved the row onto the target's voice: the
+         uuid (null: the target has none) and qwen slot to mirror. A cast save keeps a
+         client's leftover uuid if the row on disk no longer has one. */
+      voice:
+        adopt || (takesTargetUuid && sourceUuid !== (targetUuid ?? undefined))
+          ? {
+              voiceUuid: targetUuid ?? null,
+              qwen: targetQwenSlot ?? null,
+              otherSlots: copiedOtherSlots,
+              movedCharacterIds,
+            }
+          : undefined,
       /* Echo the merged profile so the frontend updates the open drawer +
          redux without a reload. Only present when something changed. */
       profile: profileChanged

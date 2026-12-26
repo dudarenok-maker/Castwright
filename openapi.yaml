@@ -5688,6 +5688,11 @@ paths:
         is locked or tuned), the target's designed qwen voice is copied onto a
         source with none, and the target's profile fills the source's gaps.
 
+        A first link of a source with no qwen voice moves it onto the target's voice
+        with that copy: it takes the target's `voiceUuid` (none when the target has
+        none, so a leftover one is removed), except with a My voices slot, and the
+        target's slots for other engines under its own.
+
         A link to a book the character had declined ("Don't reuse") clears that
         decline. #4095 / review passes 1-3 — when it clears a decline, or links a
         character to the book it already links to (the same character, or another
@@ -5748,7 +5753,7 @@ paths:
                       ageRange: { $ref: '#/components/schemas/Character/properties/ageRange' }
                   voice:
                     type: object
-                    description: Present only when the link moved the character onto the target's voice (#4095). The client mirrors it onto the character and onto `movedCharacterIds`.
+                    description: "Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`."
                     required: [voiceUuid, qwen, movedCharacterIds]
                     properties:
                       voiceUuid:
@@ -5771,6 +5776,16 @@ paths:
                               required: [name]
                               properties:
                                 name: { type: string }
+                      otherSlots:
+                        type: object
+                        description: The target's `overrideTtsVoices` slots for engines other than qwen, when the link copied them onto the character. The client merges them under the character's own slots, not onto `movedCharacterIds`.
+                        additionalProperties:
+                          type: object
+                          required: [name]
+                          properties:
+                            name: { type: string }
+                            libraryUuid: { type: string }
+                            provenance: { type: string, enum: [designed, cloned, imported] }
                       movedCharacterIds:
                         type: array
                         items: { type: string }
