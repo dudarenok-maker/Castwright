@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, AnalyzerHttpError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -257,6 +257,7 @@ import {
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
+import { namesContextOrTokenLimit } from '../analyzer/limit-400-patterns.js';
 import {
   buildStage2Units,
   renderUnitLines,
@@ -4120,9 +4121,13 @@ export async function attributeChapterStage2(opts: {
         stageCall(unitLines),
       );
     } catch (err) {
-      /* #6294 — the units prompt carries the text twice, so a tokens-per-minute limit
-         the full-text prompt fits can refuse it. Nothing was sent. */
+      /* #6294 — the units prompt carries the text twice, so a limit the full-text prompt
+         fits can refuse it: our tokens-per-minute limiter, or the provider's own 400
+         naming a size limit (`status` is the Gemini SDK's field, on a fallback target).
+         After a schema retry the first reply has already been paid for. */
       if (err instanceof RequestExceedsTpmError) return fallBack('over-tpm');
+      const status = err instanceof AnalyzerHttpError ? err.httpStatus : (err as { status?: unknown } | null)?.status;
+      if (status === 400 && namesContextOrTokenLimit(String(err))) return fallBack('over-limit');
       /* Only an unusable reply falls back. Truncation in particular must reach
          the chunker's re-split; it is still a rejected reply, so it is logged.
          TargetInputOverBudgetError is a refusal before any reply was made. */

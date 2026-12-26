@@ -5,6 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, stage2Schema, type SentenceOutput, type Stage1Output } from '../handoff/schemas.js';
@@ -24,6 +27,8 @@ import { parseText } from '../parsers/text.js';
 import { createStage2ShapeLatch } from '../analyzer/stage2-output-shape.js';
 import { captureChapterStages } from '../analyzer/attribution-eval/run-eval.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
+import { OpenAIAnalyzer } from '../analyzer/openai.js';
+import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { attributeChapterStage2 } from './analysis.js';
 
 vi.mock('../config/prompts.js', async (importOriginal) => {
@@ -523,6 +528,17 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
         throw new RequestExceedsTpmError('openai:e1/m', 8500, 8000);
       }) as UnitsFn,
     ],
+    /* A local run that fell back to Gemini: its SDK error carries `status`, not `httpStatus`. */
+    [
+      'a Gemini 400 naming the input limit',
+      'over-limit',
+      (async () => {
+        throw Object.assign(
+          new Error('The input token count (9000) exceeds the maximum number of tokens allowed (8000).'),
+          { status: 400 },
+        );
+      }) as UnitsFn,
+    ],
   ])('falls back to one full-text call on %s', async (_name, reason, units) => {
     const expected = await fullTextRun();
     const double = unitsDouble(units);
@@ -537,6 +553,94 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(double.full.mock.calls).toEqual([expected.call]);
     expect(result.sentences).toEqual(expected.sentences);
     expect(fallbackLines()).toEqual([`[analysis:stage2-units] ch=1 seq=0 fallback reason=${reason}`]);
+  });
+
+  /* #6294 — the real endpoint analyzer against a server that refuses the units prompt. */
+  describe('when the endpoint refuses the units call', () => {
+    const MANUSCRIPT = 'm_6294_endpoint';
+    let server: Server;
+    let posts: string[];
+
+    async function endpointRefusingUnits(status: number, message: string) {
+      posts = [];
+      server = createServer((req, res) => {
+        let raw = '';
+        req.on('data', (d) => (raw += d));
+        req.on('end', () => {
+          /* The analyzer lists the models before its first chat request. */
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ object: 'list', data: [] }));
+            return;
+          }
+          posts.push(raw);
+          if (raw.includes('split into the numbered lines')) {
+            res.writeHead(status, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: { message, code: status } }));
+            return;
+          }
+          const content = JSON.stringify({ sentences: paragraphSentences(BODY) });
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+          res.end('data: [DONE]\n\n');
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+      const { port } = server.address() as AddressInfo;
+      const endpoint = analyzerEndpointSchema.parse({
+        id: 'lab',
+        name: 'Lab',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        gpu: 'any',
+        contextTokens: 32768,
+      });
+      return new OpenAIAnalyzer({ endpoint, apiKey: null, model: 'qwen3-30b' });
+    }
+
+    const runOn = (analyzer: Analyzer) =>
+      run(analyzer, CHAPTER, { manuscriptId: MANUSCRIPT, analyzerEngine: 'openai' });
+
+    afterEach(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      for (const sub of ['inbox', 'outbox']) {
+        const dir = fileURLToPath(new URL(`../../handoff/${sub}`, import.meta.url));
+        const names = await readdir(dir).catch(() => [] as string[]);
+        await Promise.all(
+          names.filter((n) => n.startsWith(MANUSCRIPT)).map((n) => rm(join(dir, n), { force: true })),
+        );
+      }
+    });
+
+    it('stores the full-text reply when the refusal names a size limit', async () => {
+      const analyzer = await endpointRefusingUnits(
+        400,
+        "This model's maximum context length is 16384 tokens. However, you requested 8192 output tokens and your prompt contains at least 8998 input tokens.",
+      );
+      const result = await runOn(analyzer);
+
+      /* The units call and the full-text call. A later structure-engine escalation
+         window is a different prompt. */
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(2);
+      expect(result.sentences.map((s) => s.text)).toEqual(
+        paragraphSentences(BODY).map((s) => s.text),
+      );
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=over-limit',
+      ]);
+    });
+
+    it.each([
+      ['a 400 about something else', 400, "'response_format.type' must be 'json_schema' or 'text'"],
+      ['a 404 whose text names a size limit', 404, 'exceeds the available context size'],
+    ])('still throws on %s', async (_name, status, message) => {
+      const analyzer = await endpointRefusingUnits(status, message);
+
+      await expect(runOn(analyzer)).rejects.toMatchObject({ httpStatus: status });
+      expect(posts).toHaveLength(1);
+      expect(fallbackLines()).toEqual([]);
+    });
   });
 
   it('runs the units call on the `units` override, whatever the knob and language list say', async () => {
