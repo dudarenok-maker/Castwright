@@ -31,7 +31,7 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 
 - [ ] A build of this branch (or its merge) on the box, server restarted.
 - [ ] Two English books the operator owns, plus *The Coalfall Commission* (`server/src/__fixtures__/the-coalfall-commission.md`, imported as a book).
-- [ ] The two measured books have no line breaks inside their paragraphs (an EPUB, not a PDF or a hard-wrapped `.txt`): a wrapped chapter runs full text, or since #6301 with its lines joined, and is not measured.
+- [ ] The two measured books have no line breaks inside their paragraphs (an EPUB, not a PDF or a hard-wrapped `.txt`): a wrapped chapter whose lines are not joined runs full text and is not measured. Since #6301 one whose lines are joined (`joined wrapped lines ch=<id>` in the log) makes a units call; in `shadow` it writes a record, and the aggregate script counts every record in the directories it is given.
 - [ ] The structure engine on (`analyzer.structure.enabled`), `allowCloudFallback` off for the Group B row.
 - [ ] A model and context size recorded for the run (name, `numCtx`).
 

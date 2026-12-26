@@ -12,10 +12,11 @@ import { JOINED_LAYOUTS, joinForUnits } from './stage2-wrapped.js';
 import { hasWrappedLines, joinWrappedLines } from './wrapped-lines.js';
 
 const en = conventionsFor('en')!;
-const COALFALL = parseText(
+const CHAPTERS = parseText(
   readFileSync(new URL('../__fixtures__/the-coalfall-commission.md', import.meta.url), 'utf8'),
   { format: 'markdown', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION },
-).chapters.find((c) => c.title.startsWith('Chapter One'))!.body;
+).chapters;
+const COALFALL = CHAPTERS.find((c) => c.title.startsWith('Chapter One'))!.body;
 
 const WRAPPED = wrapLines(COALFALL);
 const NO_BLANKS = wrapLines(COALFALL, [72], '\n');
@@ -51,6 +52,24 @@ describe('joinForUnits', () => {
       expect(joinForUnits(WRAPPED, en, 'pdf')).toHaveProperty('text');
       expect(joinForUnits(NO_BLANKS, en, 'pdf')).toHaveProperty('text');
     });
+  });
+
+  /* 20 paragraphs whose last line is short, so each stays one paragraph when joined. */
+  it.each([
+    [12, 'joins'],
+    [11, 'does not join'],
+  ])('with %i of 20 paragraphs set apart by blank lines, %s the chapter', (blocks, outcome) => {
+    const paragraphs = CHAPTERS.flatMap((c) => c.body.split(/\n+/))
+      .map((p) => wrapLines(p))
+      .filter((p) => p.includes('\n') && p.split('\n').at(-1)!.length < 50)
+      .slice(0, 20);
+    expect(paragraphs).toHaveLength(20);
+    const chapter = paragraphs.map((p, i) => (i === 0 ? '' : i < blocks ? '\n\n' : '\n') + p).join('');
+    const joined = joinWrappedLines(chapter, en);
+    expect('text' in joined && joined.text.split('\n\n')).toHaveLength(20);
+    expect(joinForUnits(chapter, en, 'plaintext')).toEqual(
+      outcome === 'joins' ? joined : { reason: 'no-blank-lines' },
+    );
   });
 
   it('passes on why the rule refused a chapter', () => {

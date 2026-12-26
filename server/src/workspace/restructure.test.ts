@@ -420,8 +420,27 @@ describe('computeBodySplitIndex', () => {
       expect(twice.slice(0, idx).split('\n\n')).toHaveLength(3);
     });
 
-    it('does not take a sentence without letters for a match', () => {
-      computeBodySplitIndex(body, [s(1, 1, 'n', '- -')], 4);
+    it('does not take the later copy of a sentence for one broken over a line end', () => {
+      const repeated =
+        'It was late when\nthe bell rang.\n\nMarta opened the door.\n\nIt was late when the bell rang. Nobody came.\n\nThe end.';
+      const idx = computeBodySplitIndex(repeated, [s(1, 1, 'n', 'It was late when the bell rang.')], 5);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(repeated.slice(0, idx)).toBe('It was late when\nthe bell rang.');
+    });
+
+    it.each([
+      ['a hyphen', '-'],
+      ['U+2010', '\u2010'],
+      ['a soft hyphen', '\u00AD'],
+    ])('finds a word broken with %s', (_name, hyphen) => {
+      const broken = body.replace('har-', `har${hyphen}`);
+      const idx = computeBodySplitIndex(broken, prefix, 4);
+      expect(broken.slice(0, idx)).toBe(broken.split('\n\n').slice(0, 2).join('\n\n'));
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([body, '---'])('does not take a sentence without letters for a match (%#)', (text) => {
+      expect(computeBodySplitIndex(text, [s(1, 1, 'n', '- -')], 4)).toBeGreaterThan(0);
       expect(warnSpy).toHaveBeenCalled();
     });
   });

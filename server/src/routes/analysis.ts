@@ -4012,27 +4012,29 @@ export async function attributeChapterStage2(opts: {
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
   /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
-  const resolveShape = async () => {
-    const shape =
-      opts.outputShapeOverride === 'full'
-        ? 'full'
-        : await resolveStage2Shape(
-            configValue<string>('analyzer.stage2.outputShape'),
-            opts.stageCall.language,
-            opts.analyzerEngine,
-            structureEnabled,
-            shapeLatch,
-            opts.outputShapeOverride,
-          );
-    return opts.analyzer.runStage2ChapterUnits ? shape : 'full';
-  };
+  const resolveShape = () =>
+    opts.outputShapeOverride === 'full'
+      ? 'full'
+      : resolveStage2Shape(
+          configValue<string>('analyzer.stage2.outputShape'),
+          opts.stageCall.language,
+          opts.analyzerEngine,
+          structureEnabled,
+          shapeLatch,
+          opts.outputShapeOverride,
+        );
   /* Read off the whole body, so every chunk of the chapter agrees. */
   let wrapped = hasWrappedLines(opts.chapter.body);
   /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
      its body again: with its lines joined when it gets the short format, else as stored.
      A later full-text call of the chapter (fallback, knob change) reads the same text. */
   let chapter = opts.chapter;
-  if (wrapped && fpConventions && (await resolveShape()) !== 'full') {
+  if (
+    wrapped &&
+    fpConventions &&
+    opts.analyzer.runStage2ChapterUnits &&
+    (await resolveShape()) !== 'full'
+  ) {
     const joined = joinForUnits(chapter.body, fpConventions, opts.manuscriptFormat);
     if ('text' in joined) {
       chapter = { ...chapter, body: joined.text };

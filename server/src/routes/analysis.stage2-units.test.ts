@@ -1035,6 +1035,18 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     expect(lines('skipped:')).toEqual([]);
   });
 
+  it('puts the scene break after a sentence with a word broken at a line end', async () => {
+    const body = [
+      WRAPPED,
+      'The harbour lamps had been burning since four that morning, and the har-\nbour master had not come to put them out.',
+      '* * *',
+      'Morning came slowly.',
+    ].join('\n\n');
+    const { sentences } = await run(unitsDouble().analyzer, chapter(body), TXT);
+
+    expect(sentences.filter((s) => s.sceneBreakBefore).at(-1)!.text).toBe('Morning came slowly.');
+  });
+
   it('keeps the speaker of a quotation that ran over a line end', async () => {
     const roster = ROSTER;
     const joinedUnits = buildStage2Units(JOINED, roster, en);

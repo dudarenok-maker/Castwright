@@ -1074,17 +1074,14 @@ export function applyMerge(
 const LAYOUT_CHAR_RE = /[\s\-\u2010\u00AD]/;
 
 /** Where the one occurrence of `locator` in `body` ends, or -1 when there is none or more
-    than one. The exact text is tried first, then the text without `LAYOUT_CHAR_RE`. */
+    than one, both read without `LAYOUT_CHAR_RE`. */
 function endOfUniqueMatch(body: string, locator: string): number {
-  const exact = body.indexOf(locator);
-  if (exact !== -1) return exact === body.lastIndexOf(locator) ? exact + locator.length : -1;
-
   const kept: number[] = [];
   for (let i = 0; i < body.length; i++) if (!LAYOUT_CHAR_RE.test(body[i])) kept.push(i);
   const bare = kept.map((i) => body[i]).join('');
   const wanted = [...locator].filter((c) => !LAYOUT_CHAR_RE.test(c)).join('');
   const at = bare.indexOf(wanted);
-  if (at === -1 || at !== bare.lastIndexOf(wanted)) return -1;
+  if (!wanted || at === -1 || at !== bare.lastIndexOf(wanted)) return -1;
   return kept[at + wanted.length - 1] + 1;
 }
 
