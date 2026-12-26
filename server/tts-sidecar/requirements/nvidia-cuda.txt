@@ -27,8 +27,8 @@
 # the cu128 index (installRecipe('nvidia').torchPreinstall) BEFORE this overlay,
 # so the +cu128 build is already present and these `==2.11.0` lines just confirm
 # it. To pin a specific CUDA build by hand, pre-install before the requirements:
-#   pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-torch==2.11.0
+#   pip install torch==2.13.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+torch==2.13.0
 torchaudio==2.11.0
 
 # NOTE on DeepSpeed: not in requirements because its setup.py needs the
