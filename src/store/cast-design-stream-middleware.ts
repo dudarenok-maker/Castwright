@@ -28,6 +28,8 @@ import { api, type CastDesignCallbacks } from '../lib/api';
 import { castDesignActions, type DesignAllRequestedPayload } from './cast-design-slice';
 import { castActions } from './cast-slice';
 import { selectHoldsBook } from './open-book';
+import { takeCastVoices } from './take-cast-voices';
+import type { AppDispatch, RootState } from '.';
 import { notificationsActions } from './notifications-slice';
 import { emitLanguageGuard } from '../lib/language-guard-bus';
 
@@ -96,7 +98,14 @@ export function createCastDesignMiddleware(): Middleware {
       );
     };
 
-    const buildCallbacks = (bookId: string, controller: AbortController): CastDesignCallbacks => ({
+    const castRows = () => (store.getState() as RootState).cast?.characters ?? [];
+
+    const buildCallbacks = (
+      bookId: string,
+      controller: AbortController,
+      /* #6259 — the rows as of the last answer taken: one changed since then keeps its voice. */
+      before = castRows(),
+    ): CastDesignCallbacks => ({
       signal: controller.signal,
       /* Cold-boot re-subscribe: seed the snapshot from the server's replay so
          the pill resumes at the right percentage. (On the start path the
@@ -118,9 +127,14 @@ export function createCastDesignMiddleware(): Middleware {
         }
         dispatch(castDesignActions.charDone({ bookId, lastTickAt: Date.now() }));
       },
-      onVariantDesigned: ({ characterId, emotion, voiceId, viaFallback }) => {
+      onVariantDesigned: ({ characterId, emotion, voiceId, viaFallback, castVoices }) => {
         if (holdsBook(bookId)) {
-          dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId }));
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () =>
+              dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId })),
+            ),
+          );
+          before = castRows();
         }
         if (viaFallback) {
           dispatch(castDesignActions.variantFellBack({ bookId, characterId, emotion, lastTickAt: Date.now() }));

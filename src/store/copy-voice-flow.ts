@@ -3,23 +3,20 @@
    copy, and mirrors the answer into whatever this tab still holds. */
 
 import { api } from '../lib/api';
-import { renderedChaptersForCharacter } from '../lib/stale-chapters';
 import type { TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
-import { stageBookId } from './book-busy-slice';
+import {
+  SAVE_FAILED_BEFORE_ASSIGN,
+  markRenderedChaptersStale,
+  refreshVoiceCards,
+  saveCastBeforeAssign,
+} from './assign-voice-shared';
 import { handleCastIdentityBusy } from './cast-gate';
 import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsBook } from './open-book';
-import { flushBookPersistence, type BookFlushOutcome } from './persistence-middleware';
-import { uiActions } from './ui-slice';
-import { voicesActions } from './voices-slice';
-import { nextVoicesStamp } from './voices-stamp';
 
 export type CopyVoiceOutcome = 'done' | 'voice_exists' | 'failed';
-
-const SAVE_FAILED_BEFORE_COPY =
-  "Couldn't save your latest cast changes, so the voice wasn't assigned. Try again.";
 
 export function copyVoiceFlow(args: {
   bookId: string;
@@ -35,12 +32,7 @@ export function copyVoiceFlow(args: {
       return 'failed';
     };
 
-    /* A save still queued would land after the copy and undo part of it. */
-    const writes = dispatch(flushBookPersistence(bookId)) as unknown;
-    if (writes instanceof Promise) {
-      const outcome = (await writes) as BookFlushOutcome;
-      if (outcome.failedSlices.includes('cast')) return fail(SAVE_FAILED_BEFORE_COPY);
-    }
+    if (!(await dispatch(saveCastBeforeAssign(bookId)))) return fail(SAVE_FAILED_BEFORE_ASSIGN);
 
     let answer;
     try {
@@ -62,29 +54,10 @@ export function copyVoiceFlow(args: {
 
     dispatch(castActions.mirrorCopiedVoice({ characterId, row: answer.character }));
     if (answer.copied) {
-      const chapterIds = renderedChaptersForCharacter(
-        characterId,
-        getState().chapters?.chapters ?? [],
-      );
-      if (chapterIds.length > 0) {
-        dispatch(
-          uiActions.setStaleAudio({
-            characterId,
-            characterName: answer.character.name,
-            chapterIds,
-          }),
-        );
-      }
+      dispatch(markRenderedChaptersStale(characterId, answer.character.name));
     }
 
-    try {
-      const issuedAt = nextVoicesStamp();
-      const res = await api.getVoices({ currentBookId: bookId, engine });
-      /* The page, not the cast slice: the cards belong to the book on screen. */
-      if (stageBookId(getState()) === bookId) dispatch(voicesActions.hydrate(res, issuedAt));
-    } catch (err) {
-      console.error('[voices] refresh after copy failed', err);
-    }
+    await dispatch(refreshVoiceCards(bookId, engine));
     return 'done';
   };
 }

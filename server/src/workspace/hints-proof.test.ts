@@ -266,6 +266,17 @@ describe('model re-splitting (M6)', () => {
   });
 });
 
+describe('sentences joined across the line ends of the body (#6301)', () => {
+  it('pairs, though a word broken at a line end is saved whole', () => {
+    const pieces = [1, 2].map((c) => body(ownLines(c, 5).map((line) => line.replace(' sentence ', '\nsentence '))));
+    pieces[0] = pieces[0].replace('evidence\nsentence number 3', 'evi-\ndence sentence number 3');
+    const saved = [...says(1, ownLines(1, 5)), ...says(2, ownLines(2, 5))];
+    expect(checkParseHintsPairing(input(pieces, saved))).toEqual({ paired: true, evidenceChapters: 2 });
+    /* The sentence of the broken word is the one not found, and is no more than that. */
+    expect(checkParseHintsPairing(input([pieces[0], 'Other.'], says(1, [own(1, 3)])))).toMatchObject({ own: 0, evidence: 1 });
+  });
+});
+
 describe('vocalizations and orphans', () => {
   it('vocalization sentences are not evidence (M7)', () => {
     const vocal: Sentence[] = range(6).map((k) => ({
