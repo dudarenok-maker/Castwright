@@ -12,6 +12,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import type { CastDesignCallbacks } from '../lib/api';
+import type { CastVoice, Character } from '../lib/types';
 
 interface StartCall {
   bookId: string;
@@ -821,6 +822,52 @@ describe('castDesignMiddleware', () => {
     expect(
       store.getState().cast.characters.find((c) => c.id === 'a')?.overrideTtsVoices?.qwen?.variants?.angry,
     ).toEqual({ name: 'qwen-a__angry' });
+  });
+
+  it('onVariantDesigned takes the rows from each event, but not over a row changed meanwhile (#6259)', () => {
+    const recorded: { type: string }[] = [];
+    const store = makeStore(recorded);
+    openBook(store, 'b');
+    const lent = { ttsEngine: 'coqui' as const, overrideTtsVoices: { qwen: { name: 'qwen-src' } } };
+    const linked = (id: string) => ({ id, name: id, ...lent, borrowedVoice: lent }) as never;
+    store.dispatch(castSlice.actions.setCharacters([linked('a'), linked('b'), linked('c')]));
+    store.dispatch(
+      castDesignActions.designAllRequested({
+        bookId: 'b',
+        characterIds: [],
+        modelKey: 'qwen3-tts-0.6b',
+        scope: 'variants',
+        variantTasks: ['a', 'b', 'c'].map((characterId) => ({ characterId, emotions: ['angry'] })),
+      }),
+    );
+    const { cb } = startCalls[0];
+    const row = (id: string) => store.getState().cast.characters.find((c) => c.id === id);
+    const own = (id: string) => ({
+      id,
+      overrideTtsVoices: { qwen: { name: 'qwen-src', variants: { angry: { name: `qwen-${id}__angry` } } } },
+    });
+    const designed = (characterId: string, ...others: CastVoice[]) =>
+      cb.onVariantDesigned?.({
+        characterId,
+        emotion: 'angry',
+        voiceId: `qwen-${characterId}__angry`,
+        castVoices: [own(characterId), ...others],
+      });
+    designed('a');
+    expect(row('a')).toEqual({ name: 'a', ...own('a') });
+    designed('b');
+    expect(row('b')).toEqual({ name: 'b', ...own('b') });
+    store.dispatch(castSlice.actions.setVoiceStyle({ characterId: 'c', voiceStyle: 'edited' }));
+    recorded.length = 0;
+    designed('c', { ...own('a'), voiceStyle: 'x' });
+    expect(row('a')).toMatchObject({ voiceStyle: 'x' });
+    const variants = { angry: { name: 'qwen-c__angry' } };
+    expect(row('c')).toMatchObject({ voiceStyle: 'edited', borrowedVoice: lent, overrideTtsVoices: { qwen: { variants } } });
+    /* The save this action makes is built from its rows, so the variant must be in them. */
+    const saved = recorded.find((a) => a.type === castSlice.actions.setCharacters.type) as unknown as {
+      payload: Character[];
+    };
+    expect(saved.payload.find((c) => c.id === 'c')?.overrideTtsVoices?.qwen?.variants).toEqual(variants);
   });
 
   it('onVariantDesigned with viaFallback dispatches variantFellBack', () => {

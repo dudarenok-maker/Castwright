@@ -180,7 +180,7 @@ describe('PUT /voices/:id/override (series scope) with a repaired bookId (#3713)
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('book_repaired_reload');
     expect(read(kept)).toBe(before);
-    expect((await put().set('X-Repair-Epoch', gate.currentRepairEpoch()!).send({ ...body, scope: 'book' })).status).toBe(204);
+    expect((await put().set('X-Repair-Epoch', gate.currentRepairEpoch()!).send({ ...body, scope: 'book' })).status).toBe(200);
     expect(read(kept)).toContain('af_heart');
   });
 

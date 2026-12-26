@@ -14,7 +14,7 @@ import { useAppSelector } from '../store';
 import { selectCastIdentityPaused, stageBookId } from '../store/book-busy-slice';
 import { librarySyncPausedReason, THIS_BOOK_FALLBACK_TITLE } from '../lib/library-sync-busy';
 import { engineForModelKey } from '../lib/tts-models';
-import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import { resolveDisplayTtsVoice } from '../lib/tts-voice-mapping';
 import { QwenStatusNotice } from '../components/qwen-status-notice';
 import { CastEditsPausedBanner } from '../components/cast-edits-paused-banner';
 
@@ -450,7 +450,7 @@ function ConfirmCharacterCard({
   /* Engine-aware prebuilt-voice pick — shown alongside identity so the user
      can sanity-check before confirming the cast. If the analyzer's gender /
      age guess is wrong, the user can open the profile drawer and edit. */
-  const ttsVoice = voice?.ttsVoice ?? resolveTtsVoiceForCharacter(character, ttsEngine);
+  const ttsVoice = resolveDisplayTtsVoice(character, voice, ttsEngine);
   return (
     <article
       role="button"

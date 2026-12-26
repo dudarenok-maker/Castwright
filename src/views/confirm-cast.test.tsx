@@ -933,3 +933,29 @@ describe('ConfirmCastView — Sync profile while a book analyses', () => {
     expect(onOverrideLibrary).not.toHaveBeenCalled();
   });
 });
+
+describe('ConfirmCastView — a preset row behind a shared card (#6259)', () => {
+  it('names the row voice, not the pick on the card', () => {
+    const card: Voice = {
+      ...library[0],
+      ttsVoice: { provider: 'kokoro', name: 'bf_emma', description: 'card' },
+      overrideTtsVoices: { kokoro: { name: 'bf_emma' } },
+    };
+    const store = configureStore({ reducer: { ui: uiSlice.reducer } });
+    render(
+      <Provider store={store}>
+        <ConfirmCastView
+          characters={[{ ...wren, voiceId: card.id }]}
+          library={[card]}
+          title="Book Two"
+          onOpenProfile={() => {}}
+          onConfirm={() => {}}
+          onReanalyse={() => {}}
+        />
+      </Provider>,
+    );
+    expect(screen.getByRole('heading', { name: 'Wren' }).closest('article')!).not.toHaveTextContent(
+      'bf_emma',
+    );
+  });
+});

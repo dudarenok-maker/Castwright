@@ -639,6 +639,32 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(marlow.overrideTtsVoices?.qwen).toMatchObject(SLOT_EXTRAS);
   });
 
+  /* The server wrote a new slot on a row that had none: the linked book's My voices markers on
+     the mirrored one would make every later cast save a refused one. */
+  it('takes nothing a linked row only borrows into the mirrored slot (#6259)', async () => {
+    targetCast();
+    const lent = {
+      ttsEngine: 'qwen',
+      voiceUuid: 'u-src',
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-old', ...SLOT_EXTRAS },
+        coqui: { name: 'xtts-lib-1', libraryUuid: 'lib-1', provenance: 'designed' },
+      },
+    };
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        { ...char('marlow', 'Marlow', 60), ...lent, borrowedVoice: lent } as unknown as Character,
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-2' },
+    );
+    const marlow = await approve(store, 'book-2');
+    expect(marlow.overrideTtsVoices).toEqual({ qwen: { name: 'qwen-marlow' } });
+    expect(marlow.voiceUuid).toBeUndefined();
+    expect(marlow.borrowedVoice).toBeUndefined();
+  });
+
   it('keeps the slot extras (and other engines) on a linked row of the loaded book', async () => {
     targetCast();
     setVoiceOverrideLinked.mockImplementation(async () => ({
@@ -1584,5 +1610,67 @@ describe('RebaselineModal — the target-cast read is bounded and aborted (#3967
     expect(signal.aborted).toBe(true);
     expect(err).not.toHaveBeenCalled();
     err.mockRestore();
+  });
+});
+
+describe('RebaselineModal — current voice of a preset row (#6259)', () => {
+  it("names the row's voice, not the card's", async () => {
+    const pinned = CHARACTERS.map((c) =>
+      c.id === 'maerin'
+        ? { ...c, overrideTtsVoices: { kokoro: { name: 'bf_emma' } } }
+        : c,
+    );
+    const store = makeStore(pinned, VOICES);
+    store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    const row = await screen.findByTestId('rebaseline-proposal-maerin');
+    expect(row).toHaveTextContent('bf_emma');
+    expect(row).not.toHaveTextContent('af_heart');
+
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    fireEvent.click(screen.getByTestId('rebaseline-play-current-maerin'));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalled());
+    const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
+    expect(voice.overrideTtsVoices).toEqual({ kokoro: { name: 'bf_emma' } });
+  });
+
+  it('reads and plays the Qwen design of a row on a Kokoro project', async () => {
+    const design = {
+      ttsEngine: 'qwen' as const,
+      voiceUuid: 'u-row',
+      overrideTtsVoices: { qwen: { name: 'qwen-u-row' } },
+    };
+    const designed = CHARACTERS.map((c) => (c.id === 'maerin' ? { ...c, ...design } : c));
+    const store = makeStore(designed, VOICES);
+    store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    const row = await screen.findByTestId('rebaseline-proposal-maerin');
+    expect(row).toHaveTextContent('qwen-u-row');
+
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    fireEvent.click(screen.getByTestId('rebaseline-play-current-maerin'));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalled());
+    const { modelKey, voice } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
+    expect(modelKey).toMatch(/^qwen/);
+    expect(voice).toMatchObject({
+      voiceUuid: 'u-row',
+      overrideTtsVoices: design.overrideTtsVoices,
+    });
   });
 });
