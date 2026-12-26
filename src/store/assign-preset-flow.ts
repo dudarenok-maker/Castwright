@@ -1,9 +1,8 @@
 /* #6259 — Assign between preset voices pins exactly the voice named on the card.
-   The override route writes that one slot on the target row; this flow mirrors
-   it into whatever this tab still holds. The row stays its own character: no
+   The override route writes that one slot on the target row, and the cast takes
+   the result from its answer. The row stays its own character: no
    voiceId, matchedFrom, attributes or voiceState changes. */
 
-import { api } from '../lib/api';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import type { Character, TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
@@ -12,10 +11,9 @@ import {
   markRenderedChaptersStale,
   refreshVoiceCards,
   saveCastBeforeAssign,
+  saveVoiceOverride,
 } from './assign-voice-shared';
-import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
-import { selectHoldsBook } from './open-book';
 
 /** The preset voice the card names. On a Qwen project the card's `ttsVoice` is a
     designed one, so its own slot for the target's preset engine is used. */
@@ -84,36 +82,27 @@ export function assignPresetFlow(args: {
         `${target.name} uses a cloned voice. Remove it in the character's profile first, then assign this one.`,
       );
     }
-    /* Nothing to do when the row already speaks this voice. A linked row may take its
-       engine and picks from its source book, so only its own values prove that. */
-    const linked = !!target.matchedFrom?.bookId;
-    const onEngine = (target.ttsEngine ?? (linked ? undefined : projectEngine)) === engine;
-    const speaks = resolveTtsVoiceForCharacter(target, engine).name === name;
-    if (onEngine && speaks && (!linked || !!target.overrideTtsVoices?.[engine]?.name)) return;
-
+    /* Nothing to do when the row already speaks this voice. Asked after the save: a row just
+       linked to an earlier book learns its engine and voice from the save's answer. */
     if (!(await dispatch(saveCastBeforeAssign(bookId)))) return toast(SAVE_FAILED_BEFORE_ASSIGN);
+    const saved = findRow() ?? target;
+    if (
+      (saved.ttsEngine ?? projectEngine) === engine &&
+      resolveTtsVoiceForCharacter(saved, engine).name === name
+    ) {
+      return;
+    }
 
     try {
-      await api.setVoiceOverride(characterId, { engine, name }, { scope: 'book', bookId });
+      const held = await dispatch(
+        saveVoiceOverride(characterId, { engine, name }, { scope: 'book', bookId }),
+      );
+      /* Another book was loaded while the request ran: its slices are not ours. */
+      if (!held) return;
     } catch (err) {
       return toast((err as Error).message);
     }
-
-    /* Another book was loaded while the request ran: its slices are not ours. */
-    if (!selectHoldsBook(getState(), bookId)) return;
-    const row = findRow();
-    if (!row) return;
-    dispatch(
-      castActions.updateCharacter(
-        {
-          ...row,
-          ttsEngine: engine,
-          overrideTtsVoices: { ...row.overrideTtsVoices, [engine]: { name } },
-        },
-        { routeBacked: true },
-      ),
-    );
-    dispatch(markRenderedChaptersStale(characterId, row.name));
+    dispatch(markRenderedChaptersStale(characterId, target.name));
     await dispatch(refreshVoiceCards(bookId, projectEngine));
   };
 }

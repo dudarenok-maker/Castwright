@@ -1616,20 +1616,14 @@ describe('RebaselineModal — current voice of a preset row (#6259)', () => {
     expect(voice.overrideTtsVoices).toEqual({ kokoro: { name: 'bf_emma' } });
   });
 
-  it('reads and plays the Qwen voice a linked row takes from its source book', async () => {
-    const linked = {
-      ...VOICES[0],
-      ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed' },
-      linkedRows: [
-        {
-          bookId: 'book-1',
-          characterId: 'maerin',
-          ttsEngine: 'qwen',
-          overrideTtsVoices: { qwen: { name: 'qwen-source' } },
-        },
-      ],
-    } as (typeof VOICES)[number];
-    const store = makeStore(CHARACTERS, [linked, VOICES[1]]);
+  it('reads and plays the Qwen design of a row on a Kokoro project', async () => {
+    const design = {
+      ttsEngine: 'qwen' as const,
+      voiceUuid: 'u-row',
+      overrideTtsVoices: { qwen: { name: 'qwen-u-row' } },
+    };
+    const designed = CHARACTERS.map((c) => (c.id === 'maerin' ? { ...c, ...design } : c));
+    const store = makeStore(designed, VOICES);
     store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
     render(
       <Provider store={store}>
@@ -1641,12 +1635,16 @@ describe('RebaselineModal — current voice of a preset row (#6259)', () => {
       fireEvent.click(screen.getByTestId('rebaseline-propose'));
     });
     const row = await screen.findByTestId('rebaseline-proposal-maerin');
-    expect(row).toHaveTextContent('qwen-source');
+    expect(row).toHaveTextContent('qwen-u-row');
 
     vi.mocked(playSampleWithAutoLoad).mockClear();
     fireEvent.click(screen.getByTestId('rebaseline-play-current-maerin'));
     await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalled());
-    const { modelKey } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
+    const { modelKey, voice } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0].args;
     expect(modelKey).toMatch(/^qwen/);
+    expect(voice).toMatchObject({
+      voiceUuid: 'u-row',
+      overrideTtsVoices: design.overrideTtsVoices,
+    });
   });
 });

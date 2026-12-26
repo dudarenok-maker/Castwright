@@ -3,6 +3,7 @@ import {
   inferProfile,
   resolveDisplayTtsVoice,
   resolveTtsVoiceForCharacter,
+  rowSampleSubject,
 } from './tts-voice-mapping';
 
 /* Build minimal Character/Voice values off the function's own parameter types
@@ -68,21 +69,10 @@ describe('resolveDisplayTtsVoice', () => {
     expect(resolveDisplayTtsVoice(row, card, 'qwen').name).toBe('bf_emma');
   });
 
-  it('a linked row hydrated onto Qwen names the source design on a preset project (#6259)', () => {
-    const linkedRows = [
-      {
-        bookId: 'b1',
-        characterId: 'c1',
-        ttsEngine: 'qwen' as const,
-        overrideTtsVoices: { qwen: { name: 'qwen-src' } },
-      },
-    ];
-    const r = resolveDisplayTtsVoice(ch(), vx({ linkedRows }), 'kokoro', 'b1');
-    expect(r).toEqual({ provider: 'qwen', name: 'qwen-src', description: 'Designed voice' });
-    /* Another book's row with the same character id takes nothing from it. */
-    expect(resolveDisplayTtsVoice(ch(), vx({ linkedRows }), 'kokoro', 'b2').provider).toBe(
-      'kokoro',
-    );
+  it('a Qwen row with a design of its own names it, not the design on the shared card (#6259)', () => {
+    const row = ch({ overrideTtsVoices: { qwen: { name: 'qwen-own' } } });
+    const card = vx({ ttsVoice: { provider: 'qwen', name: 'qwen-card', description: '' } });
+    expect(resolveDisplayTtsVoice(row, card, 'qwen').name).toBe('qwen-own');
   });
 
   it('matches a narrator id as the server does, without lower-casing it', () => {
@@ -167,5 +157,13 @@ describe('resolveDisplayTtsVoice — an old Assign row (#6243)', () => {
       'qwen',
     );
     expect(r).toEqual({ provider: 'qwen', name: '', description: 'No voice designed yet' });
+  });
+});
+
+/* A row whose own card is not in the library gets the card under its bare id. */
+describe('rowSampleSubject (#6259)', () => {
+  it('asks for the row by its own voice id: the automatic voice is seeded from it', () => {
+    const card = vx({ ttsVoice: { provider: 'kokoro', name: 'am_onyx', description: '' } });
+    expect(rowSampleSubject(card, ch({ voiceId: 'v_own' }), 'kokoro').id).toBe('v_own');
   });
 });

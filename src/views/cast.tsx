@@ -58,10 +58,9 @@ import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { sampleScopeFor } from '../lib/sample-scope';
 import {
-  presetSampleSubject,
   resolveDisplayTtsVoice,
+  rowSampleSubject,
   resolveTtsVoiceForCharacter,
-  withLinkedSlots,
 } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import {
@@ -1150,9 +1149,8 @@ export function CastView({
      Play speaks what the row renders with. */
   async function playSampleFor(c: Character, voice: Voice | undefined, fromCard = false) {
     const sampleVoiceId = sampleScopeFor(c, bookId ?? undefined);
-    const row = withLinkedSlots(c, voice, bookId);
     const card = fromCard && voice?.ttsVoice?.name ? voice : undefined;
-    const effectiveEngine = (card?.ttsVoice?.provider as TtsEngine) ?? effectiveEngineFor(row);
+    const effectiveEngine = (card?.ttsVoice?.provider as TtsEngine) ?? effectiveEngineFor(c);
     const effectiveModelKey = modelKeyForEngineChoice(effectiveEngine, ttsModelKey);
     /* Server appends a hash of (text, voiceName) to the cached filename so
        attribute edits don't return stale audio. Match by prefix (keyed on the
@@ -1167,7 +1165,7 @@ export function CastView({
        (its voiceId pinned in overrideTtsVoices.qwen). The cast row has no
        in-place design affordance, so point the user at the profile. */
     const designedQwenVoiceId =
-      card?.overrideTtsVoices?.qwen?.name ?? row.overrideTtsVoices?.qwen?.name;
+      card?.overrideTtsVoices?.qwen?.name ?? c.overrideTtsVoices?.qwen?.name;
     if (effectiveEngine === 'qwen' && !designedQwenVoiceId) {
       setRow(c.id, {
         loading: false,
@@ -1175,7 +1173,7 @@ export function CastView({
       });
       return;
     }
-    const stubTtsVoice = resolveTtsVoiceForCharacter(row, effectiveEngine);
+    const stubTtsVoice = resolveTtsVoiceForCharacter(c, effectiveEngine);
     const subject: Voice = voice ?? {
       id: sampleVoiceId,
       character: c.name,
@@ -1216,7 +1214,7 @@ export function CastView({
             ? cardSampleSubject(card, effectiveEngine)
             : /* fs-38 Wave 3c Task 25 [EX-14][ADV-H1] — a cloned/designed coqui slot travels
                  on the row's own slot, so Play samples the clone the chapter renders. */
-              presetSampleSubject(subject, row, effectiveEngine);
+              rowSampleSubject(subject, c, effectiveEngine);
     const characterHint = buildCharacterHint(c);
     setRow(c.id, { loading: true, error: undefined });
     try {
@@ -1963,7 +1961,7 @@ export function CastView({
           </div>
           {filtered.map((c, i) => {
             const voice = findVoiceForCharacter(c, library, true);
-            const ttsVoice = resolveDisplayTtsVoice(c, voice, ttsEngine, bookId);
+            const ttsVoice = resolveDisplayTtsVoice(c, voice, ttsEngine);
             const isDropTarget = dropTargetCharId === c.id;
             const sampleVoiceId = sampleScopeFor(c, bookId ?? undefined);
             const samplePrefix = `/audio/voices/${encodeURIComponent(sampleVoiceId)}-${modelKeyForEngineChoice(
@@ -2168,7 +2166,7 @@ export function CastView({
         <div className="md:hidden flex flex-col gap-3">
           {filtered.map((c) => {
             const voice = findVoiceForCharacter(c, library, true);
-            const ttsVoice = resolveDisplayTtsVoice(c, voice, ttsEngine, bookId);
+            const ttsVoice = resolveDisplayTtsVoice(c, voice, ttsEngine);
             const isDropTarget = dropTargetCharId === c.id;
             const sampleVoiceId = sampleScopeFor(c, bookId ?? undefined);
             const samplePrefix = `/audio/voices/${encodeURIComponent(sampleVoiceId)}-${modelKeyForEngineChoice(

@@ -21,8 +21,9 @@ import { selectHeldBookId, type LoadedBookState } from './loaded-book-slice';
 import type { UiState } from './ui-slice';
 import type { ChangeLogState } from './change-log-slice';
 import type { BookMetaState } from './book-meta-slice';
-import type { PutStateResponse, SliceRevision, StateSlice } from '../lib/types';
+import type { CastVoice, Character, PutStateResponse, SliceRevision, StateSlice } from '../lib/types';
 import { api } from '../lib/api';
+import { withSavedVoices } from '../lib/saved-voices';
 import { libraryActions } from './library-slice';
 import { notificationsActions } from './notifications-slice';
 import { bookMetaActions, type EditableBookMeta, type EditableBookMetaField } from './book-meta-slice';
@@ -614,6 +615,16 @@ export const persistenceMiddleware: Middleware = (store) => {
     }
   };
 
+  /* #6259 — a save can give a row a voice: a new link takes the earlier book's. The screens read
+     the rows, so take the saved voices, unless another book was loaded meanwhile. */
+  const applySavedVoices = (bookId: string, patch: unknown, saved?: CastVoice[]) => {
+    const s = store.getState() as PersistableRootState;
+    const sent = (patch as { characters?: Character[] } | undefined)?.characters;
+    if (!saved || !sent || (selectHeldBookId(s) ?? bookIdFromState(s)) !== bookId) return;
+    const next = withSavedVoices(s.cast.characters, sent, saved);
+    if (next !== s.cast.characters) store.dispatch(castActions.hydrateCharacters(next));
+  };
+
   /* C2 / C5 / C6 — one key's send loop. Each attempt re-snapshots the outbox,
      so a value built meanwhile rides it; after a server answer, what is left
      goes at once unless a debounce timer is pending (that timer sends it, so
@@ -671,6 +682,7 @@ export const persistenceMiddleware: Middleware = (store) => {
         }
         known.set(key, kn);
         landedAt.set(key, la);
+        if (slice === 'cast') applySavedVoices(bookId, patch, res?.castVoices);
         for (const [h, l] of landed) store.dispatch(h.onLanded!(bookId, l.values, l.settled));
         if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {

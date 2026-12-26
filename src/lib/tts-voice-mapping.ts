@@ -11,7 +11,7 @@
 
 import type { Character, Voice, TtsEngine } from './types';
 import { NARRATOR_CHARACTER_IDS } from './narrator-ids';
-import { hasDesignedVoice, rendersInQwen } from './voice-status';
+import { hasDesignedVoice, hasOwnDesign, rendersInQwen } from './voice-status';
 
 /* Single source of truth for the engine union: the OpenAPI-derived type in
    ./types (BaseVoice.engine). Re-exported here so the many
@@ -357,8 +357,7 @@ export function resolveTtsVoiceForCharacter(
     }
   }
   /* #6259 — then the row's own pick, as the server reads it. */
-  const old = legacyPick(c);
-  const pick = c.overrideTtsVoices?.[engine]?.name || (old?.engine === engine ? old.name : '');
+  const pick = c.overrideTtsVoices?.[engine]?.name;
   if (pick) return { provider: engine, name: pick, description: describeVoice(engine, pick) };
   const profile = resolveProfileForCharacter(c);
   const id = c.voiceId ?? c.id;
@@ -371,38 +370,21 @@ export function resolveTtsVoiceForCharacter(
   };
 }
 
-/* The singular pick of an old cast.json; `Character` does not declare it. */
-const legacyPick = (c: Character) =>
-  (c as { overrideTtsVoice?: Voice['overrideTtsVoice'] }).overrideTtsVoice;
-
-/** The row as the render sees it. A linked row takes its source book's engine and slots,
-    which only the card carries (`linkedRows`); the row's own values win. */
-export function withLinkedSlots(
-  c: Character,
-  voice: Voice | undefined,
-  bookId: string | null | undefined,
-): Character {
-  const linked = voice?.linkedRows?.find((r) => r.bookId === bookId && r.characterId === c.id);
-  if (!linked) return c;
-  return {
-    ...c,
-    ttsEngine: c.ttsEngine ?? linked.ttsEngine,
-    overrideTtsVoices: { ...linked.overrideTtsVoices, ...c.overrideTtsVoices },
-  };
-}
-
-/** #6259 — what Play sends for a row on a preset engine: the row itself, so the server picks
-    the voice a render picks. `base` may be a card built from another row. */
-export function presetSampleSubject(base: Voice, c: Character, engine: TtsEngine): Voice {
+/** #6259 — what Play sends for a row: the row itself, so the server picks the voice a render
+    picks. `base` may be a card built from another row; it speaks only for a Qwen row with no
+    design of its own. */
+export function rowSampleSubject(base: Voice, c: Character, engine: TtsEngine): Voice {
+  if (engine === 'qwen' && !hasOwnDesign(c)) return base;
   const slot = c.overrideTtsVoices?.[engine];
   return {
     ...base,
     id: c.voiceId ?? c.id,
+    voiceUuid: c.voiceUuid,
     character: c.name,
     attributes: c.attributes ?? [],
     ttsVoice: resolveTtsVoiceForCharacter(c, engine),
     overrideTtsVoices: slot ? { [engine]: slot } : null,
-    overrideTtsVoice: legacyPick(c) ?? null,
+    overrideTtsVoice: null,
   };
 }
 
@@ -419,21 +401,19 @@ export function resolveDisplayTtsVoice(
   c: Character,
   voice: Voice | undefined,
   projectEngine: TtsEngine,
-  bookId?: string | null,
 ): TtsVoiceAssignment {
-  const row = withLinkedSlots(c, voice, bookId);
-  const engine = row.ttsEngine ?? projectEngine;
-  if (engine !== 'qwen' && !rendersInQwen(row, voice, engine))
-    return resolveTtsVoiceForCharacter(row, engine);
-  if (voice?.ttsVoice?.provider === 'qwen' && !hasDesignedVoice(row, voice))
-    return resolveTtsVoiceForCharacter(row, engine);
-  if (row.ttsEngine === 'qwen') {
-    const own = resolveTtsVoiceForCharacter(row, 'qwen');
+  const engine = c.ttsEngine ?? projectEngine;
+  if (engine !== 'qwen' && !rendersInQwen(c, voice, engine))
+    return resolveTtsVoiceForCharacter(c, engine);
+  if (voice?.ttsVoice?.provider === 'qwen' && !hasDesignedVoice(c, voice))
+    return resolveTtsVoiceForCharacter(c, engine);
+  if (engine === 'qwen') {
+    const own = resolveTtsVoiceForCharacter(c, 'qwen');
     if (own.name) return own;
     if (voice?.ttsVoice?.provider === 'qwen' && voice.ttsVoice.name) return voice.ttsVoice;
     return own;
   }
-  return voice?.ttsVoice ?? resolveTtsVoiceForCharacter(row, projectEngine);
+  return voice?.ttsVoice ?? resolveTtsVoiceForCharacter(c, projectEngine);
 }
 
 /* Profile-only resolver — same mapping as resolveTtsVoiceForCharacter,

@@ -27,7 +27,7 @@ import {
   playBaseVoiceSampleWithAutoLoad,
 } from '../lib/play-sample-with-auto-load';
 import type { BaseVoice, Character, LibraryBook, Voice } from '../lib/types';
-import type { PromoteQwenVoiceResponse } from '../lib/api';
+import type { PromoteQwenVoiceResponse, SetVoiceOverrideResponse } from '../lib/api';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { nextVoicesStamp } from '../store/voices-stamp';
@@ -54,8 +54,11 @@ vi.mock('../lib/use-sample-playback', () => ({
 }));
 
 const setVoiceOverride = vi.fn(
-  (_voiceId: string, _override: BaseVoice | null, _opts?: { scope?: string; bookId?: string }) =>
-    Promise.resolve(),
+  (
+    _voiceId: string,
+    _override: BaseVoice | null,
+    _opts?: { scope?: string; bookId?: string },
+  ): Promise<SetVoiceOverrideResponse> => Promise.resolve({}),
 );
 const generateVoiceStyle = vi.fn((_bookId: string, _characterId: string) =>
   Promise.resolve({ voiceStyle: 'a bright, confident teenage voice' }),
@@ -4059,6 +4062,9 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     'the preset picker writes %s to the row itself, not to the source',
     async (_label, own, option, override, saved) => {
       setVoiceOverride.mockClear();
+      setVoiceOverride.mockResolvedValueOnce({
+        castVoices: [{ id: 'halloran', ttsEngine: 'kokoro', overrideTtsVoices: saved }],
+      });
       const card: Voice = { ...sourceCard, overrideTtsVoices: { kokoro: { name: 'am_adam' } } };
       const { store } = renderDrawer(
         {
@@ -4191,19 +4197,90 @@ describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
     expect(voice.overrideTtsVoices).toBeNull();
   });
 
-  it('a pick reaches the row, so the picker and Play follow it', async () => {
+  /* The write goes by voice id, and the route decides row by row: a row that only borrowed the id
+     keeps its own pick, a second holder of it takes the new one. */
+  const george = { ttsEngine: 'kokoro' as const, overrideTtsVoices: { kokoro: { name: 'bm_george' } } };
+  const marcus: Character = { ...eliza, id: 'marcus', name: 'Marcus', ...george };
+  const twin: Character = { ...eliza, id: 'twin', name: 'Twin' };
+  const emma = { ttsEngine: 'kokoro' as const, overrideTtsVoices: { kokoro: { name: 'bf_emma' } } };
+  const answer = {
+    castVoices: [
+      { id: 'marcus', ...george },
+      { id: 'twin', ...emma },
+      { id: 'eliza', ...emma },
+    ],
+  };
+  const pickEmma = async (answered: Promise<SetVoiceOverrideResponse>) => {
     setVoiceOverride.mockClear();
-    const { store } = open();
+    setVoiceOverride.mockReturnValueOnce(answered);
+    const { store } = renderDrawer(eliza, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: 'book-1',
+      live: true,
+      castRows: [marcus, twin],
+    });
     fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
     fireEvent.click(screen.getByRole('option', { name: /bf_emma/ }));
+    await waitFor(() => expect(setVoiceOverride).toHaveBeenCalledTimes(1));
+    return store;
+  };
+
+  it('a pick changes the rows the route changed, and the picker follows', async () => {
+    const store = await pickEmma(Promise.resolve(answer));
     await waitFor(() =>
-      expect(store.getState().cast.characters[0].overrideTtsVoices).toEqual({
-        kokoro: { name: 'bf_emma' },
-      }),
+      expect(store.getState().cast.characters).toEqual([
+        marcus,
+        { ...twin, ...emma },
+        { ...eliza, ...emma },
+      ]),
     );
+    expect(setVoiceOverride.mock.calls[0]).toEqual([
+      'v_shared',
+      { engine: 'kokoro', name: 'bf_emma' },
+      { bookId: 'book-1' },
+    ]);
     expect(screen.getByRole('button', { name: /Model voice override/i })).toHaveTextContent(
       'bf_emma',
     );
+  });
+
+  it('a pick answered after another book was loaded changes no row', async () => {
+    let settle!: (r: SetVoiceOverrideResponse) => void;
+    const store = await pickEmma(new Promise((r) => (settle = r)));
+    act(() => {
+      store.dispatch(manuscriptActions.resetForBook('book-2'));
+    });
+    const rows = store.getState().cast.characters;
+    await act(async () => settle(answer));
+    expect(store.getState().cast.characters).toEqual(rows);
+  });
+
+  /* F8: the automatic voice of a mid-pitch man moves with Tone. */
+  it('an unsaved Tone edit changes the label and Play alike', async () => {
+    const man: Character = { ...eliza, gender: 'male', attributes: [], tone: undefined };
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    renderDrawer(man, { voice: card, voices: [card], baseVoices: catalog, bookId: 'book-1' });
+    const before = resolveTtsVoiceForCharacter(man, 'kokoro').name;
+    const tone = { warmth: 50, pace: 60, authority: 0, emotion: 80 };
+    const after = resolveTtsVoiceForCharacter({ ...man, tone }, 'kokoro').name;
+    expect(after).not.toBe(before);
+    for (const [label, value] of [
+      ['Pace', 60],
+      ['Authority', 0],
+      ['Emotion', 80],
+    ] as const) {
+      fireEvent.change(screen.getByRole('slider', { name: new RegExp(label, 'i') }), {
+        target: { value: String(value) },
+      });
+    }
+    expect(await screen.findByTitle(/^Kokoro voice —/)).toHaveTextContent(after);
+    fireEvent.click(screen.getByRole('button', { name: /Play 12s sample/i }));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { voice, characterHint } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+    expect(voice.ttsVoice?.name).toBe(after);
+    expect(characterHint?.tone).toEqual(tone);
   });
 
   it('names the row voice on the card line, not the card pick', async () => {
@@ -4235,23 +4312,5 @@ describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
       );
     });
     expect(await screen.findByTestId('voice-compare-current-name')).toHaveTextContent(own());
-  });
-
-  it('a pick is not mirrored into a cloned row on the same voice id', async () => {
-    const slots = { coqui: { name: 'c', libraryUuid: 'lib-1', provenance: 'cloned' as const } };
-    const twin: Character = { ...eliza, id: 'twin', name: 'Twin', overrideTtsVoices: slots };
-    const { store } = renderDrawer(eliza, {
-      voice: card,
-      voices: [card],
-      baseVoices: catalog,
-      bookId: 'book-1',
-      live: true,
-      castRows: [twin],
-    });
-    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
-    fireEvent.click(screen.getByRole('option', { name: /bf_emma/ }));
-    const row = (id: string) => store.getState().cast.characters.find((c) => c.id === id);
-    await waitFor(() => expect(row('eliza')?.overrideTtsVoices?.kokoro?.name).toBe('bf_emma'));
-    expect(row('twin')?.overrideTtsVoices).toEqual(slots);
   });
 });

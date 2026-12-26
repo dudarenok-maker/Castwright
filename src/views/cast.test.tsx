@@ -27,6 +27,7 @@ import type { Character, Voice, TtsModelKey, Sentence, DriftEvent, TtsEngine } f
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 import { loadedBookSlice } from '../store/loaded-book-slice';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import { sampleScopeFor } from '../lib/sample-scope';
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -76,7 +77,7 @@ vi.mock('../lib/api', () => ({
     /* #6243 — Assign on a Qwen character, and the card refresh after it. */
     copyVoice: vi.fn(),
     /* #6259 — Assign between preset voices pins the card's voice on the row. */
-    setVoiceOverride: vi.fn().mockResolvedValue(undefined),
+    setVoiceOverride: vi.fn().mockResolvedValue({}),
     getVoices: vi.fn().mockResolvedValue({ voices: [] }),
   },
 }));
@@ -85,10 +86,11 @@ vi.mock('../lib/play-sample-with-auto-load', () => ({
   playSampleWithAutoLoad: vi.fn().mockResolvedValue({ analyzerEvicted: false }),
 }));
 
+const playing = vi.hoisted(() => ({ url: null as string | null }));
 vi.mock('../lib/use-sample-playback', () => ({
   useSamplePlayback: () => ({
-    isPlaying: false,
-    currentUrl: null,
+    isPlaying: !!playing.url,
+    currentUrl: playing.url,
     play: vi.fn(),
     stop: vi.fn(),
     pause: vi.fn(),
@@ -4780,7 +4782,7 @@ describe('CastView — Assign copies the voice (#6243)', () => {
 
   beforeEach(() => {
     vi.mocked(api.copyVoice).mockReset().mockResolvedValue({ copied: true, character: copiedRow });
-    vi.mocked(api.setVoiceOverride).mockReset().mockResolvedValue(undefined);
+    vi.mocked(api.setVoiceOverride).mockReset().mockResolvedValue({});
   });
 
   function renderAssign(
@@ -4986,16 +4988,14 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     ['tap', () => tapAssign()],
     ['drag', () => dragAssign()],
   ])('#6259: on Kokoro, %s pins the voice on the card and nothing else', async (_how, assign) => {
+    const saved = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } } as const;
+    vi.mocked(api.setVoiceOverride).mockResolvedValue({ castVoices: [{ id: 'marrow', ...saved }] });
     const { store, setCharacters } = renderAssign(kokoroCard, 'kokoro-v1');
     await assign();
     expect(api.setVoiceOverride).toHaveBeenCalledWith(...pinned);
     expect(api.copyVoice).not.toHaveBeenCalled();
     expect(setCharacters).not.toHaveBeenCalled();
-    expect(marrowRow(store)).toEqual({
-      ...marrow,
-      ttsEngine: 'kokoro',
-      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
-    });
+    expect(marrowRow(store)).toEqual({ ...marrow, ...saved });
   });
 
   const qwenOwnerless = (overrides?: Voice['overrideTtsVoices']) =>
@@ -5058,8 +5058,8 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     let answer!: () => void;
     vi.mocked(api.setVoiceOverride).mockImplementationOnce(
       () =>
-        new Promise<void>((r) => {
-          answer = r;
+        new Promise((r) => {
+          answer = () => r({});
         }),
     );
     const { toasts } = renderAssign(kokoroCard, 'kokoro-v1');
@@ -5182,6 +5182,22 @@ describe('CastView — preset rows that share a voiceId (#6259)', () => {
         .querySelector('button[aria-label^="Play sample"]')!,
     );
 
+  /* The engine of the row, not the project's: a row can take it from a linked book. */
+  it('a row on another engine than the project shows Stop while its sample plays', () => {
+    const row: Character = {
+      ...eliza,
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { coqui: { name: 'Ana Florence' } },
+    };
+    playing.url = `/audio/voices/${encodeURIComponent(sampleScopeFor(row, 'b_current'))}-coqui-xtts-v2-x.mp3`;
+    try {
+      renderRows([row], cardWithPin('am_onyx'));
+      expect(rowFor('Eliza')).toHaveTextContent('Stop');
+    } finally {
+      playing.url = null;
+    }
+  });
+
   async function expectRowSpeaks(row: Character, name: string, pinned: boolean) {
     expect(rowFor(row.name)).toHaveTextContent(name);
     const args = await playRow(row.name);
@@ -5220,19 +5236,6 @@ describe('CastView — preset rows that share a voiceId (#6259)', () => {
     await expectRowSpeaks(pin(marcus, 'am_onyx'), 'am_onyx', true);
   });
 
-  it('a linked row reads and plays the pick it hydrates from its source book', async () => {
-    const linked = [
-      {
-        bookId: 'b_current',
-        characterId: 'eliza',
-        ttsEngine: 'kokoro' as const,
-        overrideTtsVoices: { kokoro: { name: 'bf_emma' } },
-      },
-    ];
-    renderRows([eliza], sharedCard(auto(eliza), { linkedRows: linked }));
-    await expectRowSpeaks(eliza, 'bf_emma', true);
-  });
-
   it('the card reads and plays the same voice, whatever its character is pinned to', async () => {
     renderRows([pin(eliza, 'am_onyx')], sharedCard('af_heart'));
     const args = await playCard();
@@ -5254,18 +5257,6 @@ describe('CastView — preset rows that share a voiceId (#6259)', () => {
     await tapAssign('Eliza');
     expect(api.setVoiceOverride).not.toHaveBeenCalled();
     expect(toasts()).toEqual([]);
-  });
-
-  it('a linked row with no pin is written, since its render may differ', async () => {
-    vi.mocked(api.setVoiceOverride).mockClear();
-    const linked: Character = {
-      ...eliza,
-      ttsEngine: 'kokoro',
-      matchedFrom: { bookId: 'b_prev', characterId: 'eliza', bookTitle: 'P', confidence: 1 },
-    };
-    renderRows([linked], sharedCard(auto(linked)));
-    await tapAssign('Eliza');
-    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a card whose engine the book language cannot use', async () => {

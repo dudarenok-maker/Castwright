@@ -35,13 +35,13 @@ import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad, type SampleStatus } from '../lib/play-sample-with-auto-load';
 import {
   resolveTtsVoiceForCharacter,
-  presetSampleSubject,
-  withLinkedSlots,
+  rowSampleSubject,
 } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
+import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -852,6 +852,7 @@ export function ProfileDrawer({
     ...character,
     gender: gender || undefined,
     ageRange: ageRange || undefined,
+    tone,
     /* Stage the effective Qwen voice (designed this session OR inherited from
        a reused match) onto the character so `resolveTtsVoiceForCharacter(…,
        'qwen')` resolves it for the card line + sample, instead of reading the
@@ -868,9 +869,6 @@ export function ProfileDrawer({
       : character.overrideTtsVoices,
   };
   const stubTtsVoice = resolveTtsVoiceForCharacter(editedCharacter, ttsEngine);
-  /* #6259 — a preset engine's pick, automatic voice and Play come from the row: the card is
-     built from one of the rows that share a voiceId. */
-  const renderRow = withLinkedSlots(editedCharacter, voice, bookId);
   const sampleSubject = voice ?? {
     id: sampleVoiceId,
     character: character.name,
@@ -933,14 +931,7 @@ export function ProfileDrawer({
     source: 'current' as const,
     ttsVoice: currentTtsVoice,
   };
-  const currentSubject: Voice =
-    currentEngine === 'qwen'
-      ? currentCard
-      : presetSampleSubject(
-          currentCard,
-          withLinkedSlots(character, voice, bookId),
-          currentEngine,
-        );
+  const currentSubject = rowSampleSubject(currentCard, character, currentEngine);
 
   /* Card-line voice descriptor — resolved against the CHARACTER's engine
      (live `engineChoice`, falling back to the project default) rather than
@@ -951,10 +942,7 @@ export function ProfileDrawer({
      line and we use it even when a library voice is matched (Qwen overrides
      any preset). Preset engines name the row's own voice (#6259).
      (`effectiveEngine` is derived above.) */
-  const cardTtsVoice = resolveTtsVoiceForCharacter(
-    effectiveEngine === 'qwen' ? editedCharacter : renderRow,
-    effectiveEngine,
-  );
+  const cardTtsVoice = resolveTtsVoiceForCharacter(editedCharacter, effectiveEngine);
 
   /* Conflict detection: a matched library voice carries its own gender +
      age attributes. When the user's edits disagree, keeping the match
@@ -1034,9 +1022,9 @@ export function ProfileDrawer({
               qwen: { name: designedVoiceId },
             },
           }
-        : effectiveEngine === 'qwen'
-          ? sampleSubject
-          : presetSampleSubject(sampleSubject, renderRow, effectiveEngine);
+        : /* #6259 — the row, not the card: a card is built from one of the rows that share a
+             voiceId. */
+          rowSampleSubject(sampleSubject, editedCharacter, effectiveEngine);
 
     console.log('[sample] requesting', {
       voiceId: sampleVoiceId,
@@ -1675,10 +1663,7 @@ export function ProfileDrawer({
               <ModelVoiceOverridePicker
                 voiceId={voice?.id ?? character.voiceId ?? character.id}
                 /* #6259 — the row's picks: a card can hold another row's. */
-                currentOverrides={mapOverridesToBaseVoiceMap(
-                  renderRow.overrideTtsVoices ?? null,
-                  (renderRow as { overrideTtsVoice?: BaseVoice | null }).overrideTtsVoice ?? null,
-                )}
+                currentOverrides={mapOverridesToBaseVoiceMap(editedCharacter.overrideTtsVoices)}
                 autoVoiceName={
                   resolveTtsVoiceForCharacter(
                     { ...editedCharacter, overrideTtsVoices: undefined },
@@ -1715,18 +1700,14 @@ export function ProfileDrawer({
                   setOverrideError(null);
                   if (borrowsLink) {
                     /* #6243 — the card and its id belong to the source: write to this
-                       row by its own id, and mirror the result into the cast. */
+                       row by its own id. */
                     try {
                       if (!bookId) throw new Error('Open the book of this character to change its voice.');
-                      await api.setVoiceOverride(character.id, next, { scope: 'book', bookId });
+                      await dispatch(saveVoiceOverride(character.id, next, { scope: 'book', bookId }));
+                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
                     } catch (err) {
                       setOverrideError((err as Error).message);
-                      return;
                     }
-                    if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-                    dispatch(
-                      castActions.updateCharacter(withPick(character, next), { routeBacked: true }),
-                    );
                     return;
                   }
                   const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
@@ -1738,19 +1719,11 @@ export function ProfileDrawer({
                     dispatch(voicesActions.setOverride({ voiceId: voiceIdForApi, override: next }));
                   }
                   try {
-                    await api.setVoiceOverride(voiceIdForApi, next);
-                    /* #6259 — the write reached every row on this id, and labels and Play
-                       read the row: mirror it. The route leaves a cloned row alone. */
-                    if (bookId && selectHoldsBook(store.getState(), bookId)) {
-                      for (const r of store.getState().cast.characters) {
-                        const cloned = Object.values(r.overrideTtsVoices ?? {}).some(
-                          (slot) => slot?.provenance === 'cloned',
-                        );
-                        if ((r.voiceId ?? r.id) !== voiceIdForApi || cloned) continue;
-                        dispatch(
-                          castActions.updateCharacter(withPick(r, next), { routeBacked: true }),
-                        );
-                      }
+                    if (bookId) {
+                      await dispatch(saveVoiceOverride(voiceIdForApi, next, { bookId }));
+                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                    } else {
+                      await api.setVoiceOverride(voiceIdForApi, next);
                     }
                   } catch (err) {
                     setOverrideError((err as Error).message);
@@ -2550,24 +2523,10 @@ function voiceAgeFromAttributes(attrs: string[] | undefined): CharAgeRange | nul
    specific base voice from any engine. Sits inside the Voice profile
    section of the drawer so the swap and the resulting preview live
    next to each other. Persists via PUT /api/voices/:id/override. */
-/* Normalise the on-Voice override fields into the picker's expected
-   shape. Prefers the new per-engine map; falls back to projecting the
-   legacy singular field into a single-slot map so older Voice payloads
-   (from a not-yet-rolled-out server) still render correctly. */
-/* The row after the override route's write: one engine's pick, or none. */
-function withPick(row: Character, next: BaseVoice | null): Character {
-  return next
-    ? {
-        ...row,
-        ttsEngine: next.engine,
-        overrideTtsVoices: { ...row.overrideTtsVoices, [next.engine]: { name: next.name } },
-      }
-    : { ...row, overrideTtsVoices: undefined };
-}
-
+/* Normalise the row's per-engine override map into the picker's expected
+   shape. */
 function mapOverridesToBaseVoiceMap(
-  map: Partial<Record<TtsEngine, { name: string }>> | null,
-  legacy: BaseVoice | null,
+  map: Partial<Record<TtsEngine, { name: string }>> | null | undefined,
 ): Partial<Record<TtsEngine, BaseVoice>> {
   const out: Partial<Record<TtsEngine, BaseVoice>> = {};
   if (map) {
@@ -2576,9 +2535,6 @@ function mapOverridesToBaseVoiceMap(
         out[engine as TtsEngine] = { engine: engine as TtsEngine, name: slot.name };
       }
     }
-  }
-  if (legacy?.engine && legacy.name && !out[legacy.engine]) {
-    out[legacy.engine] = legacy;
   }
   return out;
 }

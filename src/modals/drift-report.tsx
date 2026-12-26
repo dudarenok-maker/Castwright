@@ -5,7 +5,8 @@ import { CHAR_COLORS } from '../lib/colors';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
 import { api } from '../lib/api';
 import { useAppSelector } from '../store';
-import { presetSampleSubject, withLinkedSlots } from '../lib/tts-voice-mapping';
+import { rowSampleSubject } from '../lib/tts-voice-mapping';
+import { buildCharacterHint } from '../lib/build-character-hint';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { useAbAudition, type AbSide, type AbSideKey } from '../lib/use-ab-audition';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
@@ -1014,28 +1015,13 @@ function DriftListenWidget({
              book's default (#1839) — mirrors cast.tsx's effectiveEngineFor /
              profile-drawer.tsx's currentEngine: the character's own ttsEngine
              override wins, else the session default. */
-          const row = character && withLinkedSlots(character, voice, bookId);
-          const effectiveEngine = row?.ttsEngine ?? engineForModelKey(ttsModelKey);
+          const effectiveEngine = character?.ttsEngine ?? engineForModelKey(ttsModelKey);
           const sample = await api.getVoiceSample({
             voiceId: voice.id,
-            /* A preset engine speaks the row's own pick, not the merged card's (#6259). */
-            voice:
-              row && effectiveEngine !== 'qwen'
-                ? presetSampleSubject(voice, row, effectiveEngine)
-                : voice,
+            /* The row's own voice, not the merged card's (#6259). */
+            voice: character ? rowSampleSubject(voice, character, effectiveEngine) : voice,
             modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
-            characterHint: character
-              ? {
-                  description: character.description,
-                  gender: character.gender as 'male' | 'female' | 'neutral' | undefined,
-                  ageRange: character.ageRange as
-                    | 'child'
-                    | 'teen'
-                    | 'adult'
-                    | 'elderly'
-                    | undefined,
-                }
-              : undefined,
+            characterHint: character ? buildCharacterHint(character) : undefined,
           });
           url = sample.url;
           if (!mountedRef.current) return;

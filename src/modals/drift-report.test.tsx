@@ -550,24 +550,34 @@ describe('DriftReportModal — Listen A/B compare player (bug 8)', () => {
     expect(sent.voice.overrideTtsVoices).toBeNull();
   });
 
-  it('auditions a linked row in the engine it takes from its source book (#6259)', async () => {
-    const linked = {
-      ...elizaVoice,
-      linkedRows: [
-        {
-          bookId: 'b-keeper',
-          characterId: 'eliza',
-          ttsEngine: 'qwen',
-          overrideTtsVoices: { qwen: { name: 'qwen-source' } },
-        },
-      ],
-    } as Voice;
-    renderModalWithVoices([makeEvent({})], [linked]);
+  it('sends the tone and a Qwen design of the row itself, whatever the card holds (#6259)', async () => {
+    const tone = { warmth: 50, pace: 60, authority: 0, emotion: 80 };
+    const designed = {
+      ...characters[0],
+      tone,
+      ttsEngine: 'qwen',
+      voiceUuid: 'u-row',
+      overrideTtsVoices: { qwen: { name: 'qwen-u-row' } },
+    } as Character;
+    const store = configureStore({ reducer: { ui: uiSlice.reducer } });
+    render(
+      <Provider store={store}>
+        <DriftReportModal
+          groupsByBook={[group([makeEvent({})], { characters: [designed] })]}
+          voices={[{ ...elizaVoice, voiceUuid: 'u-card' } as Voice]}
+          onClose={vi.fn()}
+          onRegenerateChapter={vi.fn()}
+          onDismiss={vi.fn()}
+        />
+      </Provider>,
+    );
     fireEvent.click(screen.getByTestId('drift-listen-drift:book-A:1:eliza:voice'));
     fireEvent.click(screen.getByTestId('drift-play-voice-drift:book-A:1:eliza:voice'));
     await waitFor(() => expect(getVoiceSampleSpy).toHaveBeenCalledTimes(1));
     expect(getVoiceSampleSpy.mock.calls[0][0]).toMatchObject({
       modelKey: expect.stringMatching(/^qwen/),
+      voice: { voiceUuid: 'u-row', overrideTtsVoices: { qwen: { name: 'qwen-u-row' } } },
+      characterHint: { tone },
     });
   });
 

@@ -1,5 +1,5 @@
 /* #6259 — assignPresetFlow pins exactly the voice named on the card: one
-   book-scoped override write for the target row, mirrored into the cast. */
+   book-scoped override write for the target row; the cast takes the answer. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { combineReducers, configureStore } from '@reduxjs/toolkit';
@@ -25,7 +25,7 @@ import { bookMetaSlice } from './book-meta-slice';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { resolveDisplayTtsVoice } from '../lib/tts-voice-mapping';
 import { resolveVoiceStatus } from '../lib/voice-status';
-import type { Character, Chapter, TtsEngine, Voice } from '../lib/types';
+import type { BaseVoice, Character, Chapter, TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 
 const bob: Character = {
@@ -97,7 +97,11 @@ const toasts = (store: Store) => store.getState().notifications.toasts.map((t) =
 const stale = (store: Store) => store.getState().ui.staleAudio;
 
 beforeEach(() => {
-  setVoiceOverride.mockReset().mockResolvedValue(undefined);
+  setVoiceOverride.mockReset().mockImplementation(async (id: string, pick: BaseVoice) => ({
+    castVoices: [
+      { id, ttsEngine: pick.engine, overrideTtsVoices: { [pick.engine]: { name: pick.name } } },
+    ],
+  }));
   getVoices.mockReset().mockResolvedValue({ voices: [] });
   putBookState.mockReset().mockResolvedValue(undefined);
 });
@@ -121,20 +125,44 @@ describe('assignPresetFlow (#6259)', () => {
     expect(getVoices).toHaveBeenCalledWith({ currentBookId: 'b1', engine: 'kokoro' });
   });
 
-  it('moves a Coqui-pinned target to the card engine and keeps its other slots', async () => {
+  it('takes the row from the answer, for a target pinned to another engine', async () => {
     const store = makeStore({
       ...bob,
       ttsEngine: 'coqui',
-      overrideTtsVoices: { coqui: { name: 'Asya Anara' }, qwen: { name: 'qwen-bob' } },
+      overrideTtsVoices: { coqui: { name: 'Asya Anara' } },
+    });
+    const overrideTtsVoices = { coqui: { name: 'Asya Anara' }, kokoro: { name: 'af_heart' } };
+    setVoiceOverride.mockResolvedValueOnce({
+      castVoices: [{ id: 'bob', ttsEngine: 'kokoro', overrideTtsVoices }],
     });
     await run(store);
     expect(setVoiceOverride.mock.calls[0][1]).toEqual({ engine: 'kokoro', name: 'af_heart' });
-    expect(row(store).ttsEngine).toBe('kokoro');
-    expect(row(store).overrideTtsVoices).toEqual({
-      coqui: { name: 'Asya Anara' },
-      qwen: { name: 'qwen-bob' },
-      kokoro: { name: 'af_heart' },
+    expect(row(store)).toMatchObject({ ttsEngine: 'kokoro', overrideTtsVoices });
+  });
+
+  /* The link is not saved yet, so the row still reads as one on the project's engine. */
+  it('writes a row whose waiting save links it to a Qwen voice', async () => {
+    const target: Character = { ...bob, overrideTtsVoices: { kokoro: { name: 'af_heart' } } };
+    const store = makeStore(target);
+    putBookState.mockResolvedValue({
+      revision: {},
+      castVoices: [
+        {
+          id: 'bob',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { ...target.overrideTtsVoices, qwen: { name: 'qwen-u1' } },
+        },
+      ],
     });
+    store.dispatch(
+      castSlice.actions.updateCharacter({
+        ...target,
+        matchedFrom: { bookId: 'b0', characterId: 'eliza', bookTitle: 'Prior', confidence: 1 },
+      }),
+    );
+    await run(store);
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
   const qwenCard = (overrides?: Voice['overrideTtsVoices']) =>
@@ -256,22 +284,13 @@ describe('assignPresetFlow (#6259)', () => {
     expect(stale(store)).toBeNull();
   });
 
-  it.each<[string, Character]>([
-    [
-      'its legacy singular pick',
-      { ...bob, overrideTtsVoice: { engine: 'kokoro', name: 'af_heart' } } as Character,
-    ],
-    [
-      'its own pin on a linked row',
-      {
-        ...bob,
-        ttsEngine: 'kokoro',
-        overrideTtsVoices: { kokoro: { name: 'af_heart' } },
-        matchedFrom: { bookId: 'b0', characterId: 'eliza', bookTitle: 'Prior', confidence: 1 },
-      },
-    ],
-  ])('makes no call when the row already speaks the voice by %s', async (_name, target) => {
-    const store = makeStore(target);
+  it('makes no call when a linked row already speaks the voice', async () => {
+    const store = makeStore({
+      ...bob,
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+      matchedFrom: { bookId: 'b0', characterId: 'eliza', bookTitle: 'Prior', confidence: 1 },
+    });
     await run(store);
     expect(setVoiceOverride).not.toHaveBeenCalled();
     expect(stale(store)).toBeNull();
@@ -290,10 +309,11 @@ describe('assignPresetFlow (#6259)', () => {
     expect(setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
-  it('does not mirror once another book is held', async () => {
+  it('takes nothing from the answer once another book is held', async () => {
     const store = makeStore(bob);
     setVoiceOverride.mockImplementationOnce(async () => {
       store.dispatch(manuscriptActions.resetForBook('b2'));
+      return { castVoices: [{ id: 'bob', ttsEngine: 'kokoro' }] };
     });
     await run(store);
     expect(row(store)).toEqual(bob);
