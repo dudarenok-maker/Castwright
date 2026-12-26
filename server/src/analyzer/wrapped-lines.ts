@@ -1,0 +1,292 @@
+/* Line breaks inside a chapter's paragraphs (PDF, hard-wrapped text): finding them
+   (`hasWrappedLines`) and joining them (`joinWrappedLines`). Pure. Rule, limits and
+   figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
+
+import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { isRealCloser } from './dialogue-structure/parser.js';
+import type { LanguageConventions } from './dialogue-structure/types.js';
+
+const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
+/* A line whose last mark ends a sentence or a quotation. */
+const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
+/* A line whose first letter, behind any marks, is lowercase. */
+const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
+
+/** Whether a chapter body has line breaks inside its paragraphs (PDF,
+    hard-wrapped text). A unit would end at each, so such a chapter runs
+    full text. Two signs, either is enough, both only after an unended line: the
+    next one starts lowercase, or (with no blank line between) most lines do
+    this whatever follows. Calibrated in plan 298, "Wrapped text". */
+export function hasWrappedLines(body: string): boolean {
+  let pairs = 0;
+  let lowercase = 0;
+  let adjacent = 0;
+  let previous = '';
+  let blank = false;
+  for (const raw of body.split('\n')) {
+    const line = raw.replace(TAG_RE, '').trim();
+    if (!line) {
+      blank = true;
+      continue;
+    }
+    if (previous) {
+      pairs++;
+      if (!ENDED_RE.test(previous)) {
+        if (CARRIES_ON_RE.test(line)) lowercase++;
+        if (!blank) adjacent++;
+      }
+    }
+    previous = line;
+    blank = false;
+  }
+  return (
+    (lowercase >= 3 && lowercase >= 0.02 * pairs) || (adjacent >= 8 && adjacent >= 0.2 * pairs)
+  );
+}
+
+/** A line counts as full when the next line's first word would have taken it past
+    this share of the column, so the break may be a wrap. */
+const FULL = 0.8;
+/** Below this share of full lines among the certain wraps, width says nothing. */
+const MIN_EVEN = 0.95;
+const MIN_CERTAIN_WRAPS = 3;
+/** A line at a page end that comes back this often is a header or a footer. */
+const FURNITURE_REPEATS = 3;
+
+/* The mark that ends a sentence, or a dash cut off by a closing quote, behind any closers. */
+const SENTENCE_END_RE = /(?:[.!?…]|[—–-](?=[”"’']))[”"’'»)\]*_\s]*$/u;
+const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
+const OPENS_DOUBLE_RE = /^[\s\p{Ps}\p{Pd}*_….]*[“"«„]/u;
+const OPENS_SINGLE_RE = /^[\s\p{Ps}\p{Pd}*_….]*‘/u;
+const LEADS_IN_RE = /[:—–-]$/u;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
+
+interface Line {
+  text: string;
+  /** `text` without parser tags: what the page printed. */
+  bare: string;
+  indent: number;
+  blankBefore: boolean;
+}
+
+function linesOf(body: string): Line[] {
+  const out: Line[] = [];
+  let blankBefore = false;
+  for (const raw of body.split('\n')) {
+    const text = raw.trim();
+    if (!text) {
+      blankBefore = true;
+      continue;
+    }
+    out.push({
+      text,
+      bare: text.replace(TAG_RE, '').replace(/\s+/g, ' '),
+      indent: raw.length - raw.trimStart().length,
+      blankBefore,
+    });
+    blankBefore = false;
+  }
+  return out;
+}
+
+function endsSentence(line: string, abbreviations: readonly string[]): boolean {
+  if (!SENTENCE_END_RE.test(line)) return false;
+  const word = LAST_WORD_RE.exec(line)?.[1];
+  return !word || !(abbreviations.includes(word) || /^\p{Lu}$/u.test(word));
+}
+
+type Quote = 'double' | 'single';
+const QUOTE_OPENERS = new Set(['“', '"', '‘']);
+/* What a `‘` stands behind when it opens a quotation. Elsewhere it is a misprint (`it‘s`). */
+const BEFORE_OPENER_RE = /[\s\p{Ps}\p{Pi}\p{Pd}"]/u;
+
+/** The quotations still open after `line`, outermost first. Closing one closes what
+    was left open inside it. `’` closes only where the parser takes it for a closing
+    mark. A straight `'` counts for nothing: the parser does not read it as a mark. */
+function quotesOpenAfter(open: Quote[], line: string): Quote[] {
+  const without = (q: Quote) => open.slice(0, open.indexOf(q));
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '“' || c === '"') {
+      if (!open.includes('double')) open = [...open, 'double'];
+      else if (c === '"') open = without('double');
+    } else if (c === '”') {
+      if (open.includes('double')) open = without('double');
+    } else if (c === '‘') {
+      const opens = i === 0 || BEFORE_OPENER_RE.test(line[i - 1]);
+      if (opens && !open.includes('single')) open = [...open, 'single'];
+    } else if (c === '’' && open.includes('single') && isRealCloser(line, i, c, QUOTE_OPENERS)) {
+      open = without('single');
+    }
+  }
+  return open;
+}
+
+/** Per line: is it a page header, a footer or a page number? Only a line next to a
+    blank line, or first or last in the chapter, can be. */
+function findFurniture(lines: Line[]): boolean[] {
+  const atPageEdge = lines.map(
+    (l, i) => i === 0 || i === lines.length - 1 || l.blankBefore || lines[i + 1].blankBefore,
+  );
+  const face = (l: Line) => l.bare.replace(/[\d\s]+/g, '');
+  const seen = new Map<string, number>();
+  lines.forEach((l, i) => {
+    if (atPageEdge[i]) seen.set(face(l), (seen.get(face(l)) ?? 0) + 1);
+  });
+  return lines.map(
+    (l, i) => atPageEdge[i] && (face(l) === '' || seen.get(face(l))! >= FURNITURE_REPEATS),
+  );
+}
+
+interface WordBook {
+  words: Set<string>;
+  /** The chapter breaks words at line ends, rather than only after a real hyphen. */
+  breaksWords: boolean;
+}
+
+function wordsOf(body: string): WordBook {
+  const words = new Set<string>();
+  const text = body.toLowerCase();
+  for (const line of text.split('\n')) {
+    for (const w of line.match(/[\p{L}\p{M}]+(?:[-‐][\p{L}\p{M}]+)*[-\u00ad‐]?/gu) ?? []) {
+      if (/[-\u00ad‐]$/u.test(w)) continue;
+      words.add(w.replaceAll('‐', '-'));
+      for (const part of w.split(/[-‐]/)) words.add(part);
+    }
+  }
+  let whole = 0;
+  let hyphenated = 0;
+  for (const m of text.matchAll(/([\p{L}\p{M}]+)[-‐][ \t]*\n\s*([\p{L}\p{M}]+)/gu)) {
+    if (words.has(m[1] + m[2])) whole++;
+    else if (words.has(`${m[1]}-${m[2]}`)) hyphenated++;
+  }
+  return { words, breaksWords: whole > hyphenated };
+}
+
+/** What two joined lines have between them: the end of `a` as it stays, and a space
+    unless a hyphen broke a word there. */
+function seam(a: string, b: string, { words, breaksWords }: WordBook): string {
+  if (!/[\p{L}\p{N}][-‐\u00ad]$/u.test(a) || !/^[\p{L}\p{N}]/u.test(b)) return `${a} `;
+  if (a.endsWith('\u00ad')) return a.slice(0, -1);
+  const left = /([\p{L}\p{M}]+)[-‐]$/u.exec(a)?.[1].toLowerCase();
+  const right = /^[\p{L}\p{M}]+/u.exec(b)?.[0].toLowerCase();
+  if (!left || !right) return a;
+  const drop =
+    words.has(left + right) ||
+    (breaksWords && !/^\p{Lu}/u.test(b) && !(words.has(left) && words.has(right)));
+  return drop ? a.slice(0, -1) : a;
+}
+
+export type JoinRefusal = 'no-evidence' | 'uneven-width' | 'verse' | 'still-wrapped';
+
+/** The chapter with its wrapped lines joined and one blank line between its
+    paragraphs, or why its breaks cannot be told apart. A doubtful break is kept: a
+    lost paragraph end can put two speakers in one paragraph. Calibrated on English. */
+export function joinWrappedLines(
+  body: string,
+  conventions: LanguageConventions,
+): { text: string } | { reason: JoinRefusal } {
+  const lines = linesOf(body);
+  const abbreviations = conventions.abbreviations ?? [];
+  const lengths = lines.map((l) => l.bare.length).sort((a, b) => a - b);
+  const column = lengths[Math.floor(0.95 * (lengths.length - 1))] ?? 0;
+
+  const breaks = lines.slice(1).map((next, i) => {
+    const line = lines[i];
+    return {
+      line,
+      next,
+      full: line.bare.length + 1 + next.bare.split(' ', 1)[0].length >= FULL * column,
+      ended: endsSentence(line.bare, abbreviations),
+      lowercase: CARRIES_ON_RE.test(next.bare),
+    };
+  });
+
+  const certain = breaks.filter((b) => !b.ended && b.lowercase && !b.next.blankBefore);
+  if (certain.length < MIN_CERTAIN_WRAPS) return { reason: 'no-evidence' };
+  if (certain.filter((b) => b.full).length < MIN_EVEN * certain.length) {
+    return { reason: 'uneven-width' };
+  }
+  const runOn = breaks.filter((b) => !b.next.blankBefore && !ENDED_RE.test(b.line.bare));
+  if (runOn.filter((b) => CAPITAL_START_RE.test(b.next.bare)).length >= 0.5 * runOn.length) {
+    return { reason: 'verse' };
+  }
+
+  /* Do blank lines separate the paragraphs, or only the pages? A short line that ends
+     a sentence ends its paragraph, so ask those. */
+  const paragraphEnds = breaks.filter((b) => b.ended && !b.lowercase && !b.full);
+  const blankBetween = paragraphEnds.length
+    ? paragraphEnds.filter((b) => b.next.blankBefore).length >= 0.5 * paragraphEnds.length
+    : breaks.filter((b) => b.next.blankBefore).length >= 0.1 * lines.length;
+
+  const furniture = findFurniture(lines);
+  const book = wordsOf(body);
+  let open: Quote[] = [];
+  const parts: string[] = [];
+  breaks.forEach((b, i) => {
+    open = quotesOpenAfter(open, b.line.bare);
+    const join = ((): boolean => {
+      if (furniture[i] || furniture[i + 1]) return false;
+      if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
+      if (!b.full) return false;
+      if (blankBetween && b.next.blankBefore) return !b.ended && b.lowercase;
+      if (b.next.indent > b.line.indent + 1) return false;
+      if (!b.ended && b.lowercase) return true;
+      if (blankBetween) return true;
+      const leadsIn = LEADS_IN_RE.test(b.line.bare);
+      if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || open.includes('double') || leadsIn)) return false;
+      const reopens = b.ended && open[0] === 'single';
+      if (OPENS_SINGLE_RE.test(b.next.bare) && (reopens || leadsIn)) return false;
+      /* A full line that ends a sentence before a capital, outside a quotation: the
+         page does not say which it is. */
+      return !b.ended || b.lowercase || open.length > 0;
+    })();
+    if (!join) open = [];
+    parts.push(join ? seam(b.line.text, b.next.text, book) : `${b.line.text}\n\n`);
+  });
+  const text = parts.join('') + lines[lines.length - 1].text;
+  /* Single newlines, so that the detector's second sign counts as well. */
+  return hasWrappedLines(text.replaceAll('\n\n', '\n')) ? { reason: 'still-wrapped' } : { text };
+}
+
+/* `ENDED_RE` and the full stops and closing marks of Chinese and Japanese. */
+const ENDED_ANY_RE = /[.!?…”"'’»)\]。！？」』）］】][*_]*$/u;
+const MIN_UNENDED = 8;
+const MIN_AT_COLUMN = 0.6;
+
+/** Whether the unended lines of a chapter stop because the column was full, so that
+    their breaks are wraps. `hasWrappedLines` alone does not say so: it is also true for
+    many chapters with whole paragraphs, whose unended lines have every length. */
+export function breaksAreWraps(body: string): boolean {
+  const lines = linesOf(body);
+  const lengths = lines.map((l) => l.bare.length).sort((a, b) => a - b);
+  const column = lengths[Math.floor(0.95 * (lengths.length - 1))] ?? 0;
+  const unended = lines.filter(
+    (l, i) => i + 1 < lines.length && !lines[i + 1].blankBefore && !ENDED_ANY_RE.test(l.bare),
+  );
+  return (
+    unended.length >= MIN_UNENDED &&
+    unended.filter((l) => l.bare.length >= FULL * column).length >= MIN_AT_COLUMN * unended.length
+  );
+}
+
+/** The one text a chapter's dialogue structure is read from. Every offset taken from it
+    belongs to `body` here, never to the stored body.
+
+    `wrapped` means that lines still break inside paragraphs. A quotation that runs over
+    a line end has no closing mark on its line and is not found, so finding none does not
+    make a line narration (#6303). Only English is joined: the rule was measured on it.
+    A chapter that is not joined counts as wrapped only when `breaksAreWraps` agrees, so
+    that whole paragraphs keep every correction. */
+export function structureText(
+  body: string,
+  conventions: LanguageConventions,
+): { body: string; wrapped: boolean } {
+  if (!hasWrappedLines(body)) return { body, wrapped: false };
+  if (conventions.language === 'en') {
+    const joined = joinWrappedLines(body, conventions);
+    if ('text' in joined) return { body: joined.text, wrapped: false };
+  }
+  return { body, wrapped: breaksAreWraps(body) };
+}

@@ -1,6 +1,6 @@
 import type { SentenceOutput } from '../../handoff/schemas.js';
 import type { AlignedSentence, AlignmentResult } from './aligner.js';
-import type { DecisionBucket, EngineReport, SpanEvidence } from './types.js';
+import type { DecisionBucket, EngineReport, LanguageConventions, SpanEvidence } from './types.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -62,6 +62,15 @@ export interface CrossExamineOpts {
       entirely. MUST NOT carry the `g` flag: `.test()` on a global regex is
       stateful via `lastIndex` and would alternate true/false across calls. */
   dialogueOpen?: RegExp | null;
+  /** #6303 — set when lines still break inside this chapter's paragraphs. */
+  wrapped?: WrappedLines;
+}
+
+/** #6303 — what `provesNarrator` needs in a chapter whose lines break inside
+    paragraphs: the text the spans were cut from, and its quotation marks. */
+export interface WrappedLines {
+  body: string;
+  conventions: LanguageConventions;
 }
 
 type Bucket = 'confirmed' | 'corrected' | 'flagged' | 'unresolved' | 'lumped';
@@ -251,6 +260,52 @@ function decideConventionDialogue(modelId: string): Decision {
   };
 }
 
+/* An apostrophe is no quotation mark: `’` counts only where no letter follows. */
+function holdsQuoteMark(text: string, conv: LanguageConventions): boolean {
+  const marks = [...conv.quotePairs, ...conv.secondaryQuotePairs].flat();
+  return marks.some((mark) => {
+    for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1)) {
+      if (mark !== '’' || !/\p{L}/u.test(text[at + 1] ?? '')) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether a sentence without a speech span is the narrator's by the structure.
+
+    #6303 — in a chapter with wrapped lines it is not by default: a quotation that runs
+    over a line end never closes on its line, so its text reads as narration, or joins
+    the tag beside it (`was quite dark,” said Marlow.`). There only a tag that holds no
+    stray quotation mark still proves it, because it stands beside a closed quotation. */
+export function provesNarrator(as: AlignedSentence, wrapped: WrappedLines | undefined): boolean {
+  if (!wrapped) return true;
+  return as.spans.some(
+    (s) => s.kind === 'tag' && !holdsQuoteMark(wrapped.body.slice(s.start, s.end), wrapped.conventions),
+  );
+}
+
+/** #6303 — unproven, and there is a speaker to keep. An id outside the roster is
+    demoted downstream anyway (see `isConventionRescue`). */
+function isWrappedUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
+  const id = as.sentence.characterId;
+  return (
+    !provesNarrator(as, opts.wrapped) &&
+    id !== NARRATOR_ID &&
+    (opts.rosterIds.has(id) || opts.unknownBucketIds.has(id))
+  );
+}
+
+/** Same standing as unanchored speech: the model named someone, nothing confirms it. */
+function decideWrappedUnproven(modelId: string): Decision {
+  return {
+    characterId: modelId,
+    confidence: CONFIDENCE.UNANCH_NAMED_FLAG,
+    reason: `wrapped-unproven:${modelId}`,
+    bucket: 'unresolved',
+    flagged: true,
+  };
+}
+
 /** A sentence whose only aligned spans are `tag` (a beat/tag clause itself,
     e.g. "сказал Антон") — never `speech`. The tag/beat text is narrator
     voice, not the character's: demote (Wave A rule, kept), no block-clamp
@@ -327,6 +382,11 @@ function decideSentence(as: AlignedSentence, opts: CrossExamineOpts, block: { ac
     return decideConventionDialogue(modelId);
   }
 
+  if (isWrappedUnproven(as, opts)) {
+    block.active = false;
+    return decideWrappedUnproven(modelId);
+  }
+
   if (as.spans.some((s) => s.kind === 'tag')) {
     block.active = false;
     return decideTagSpanOnly();
@@ -378,7 +438,8 @@ export function crossExamine(alignment: AlignmentResult, opts: CrossExamineOpts)
       if (
         isPureNarrationAligned(as) &&
         as.sentence.characterId !== NARRATOR_ID &&
-        !isConventionRescue(as, opts)
+        !isConventionRescue(as, opts) &&
+        !isWrappedUnproven(as, opts)
       ) {
         decision = decideNarrationOnly(as.sentence.characterId, block);
       } else {
