@@ -199,6 +199,9 @@ def test_design_voice_evicts_base17_outside_kokoro_design_block(monkeypatch):
     be True at that moment."""
     qeng = main.QwenEngine()
     _quiet_kokoro()
+    # A test that starts the app sets this switch from the real machine, and
+    # without two engines on one card it is off.
+    monkeypatch.setattr(main._VD_KOKORO, "_shares_device", True)
 
     # Pretend the 1.7B-Base is resident (left over from a prior mint).
     qeng._base17 = object()
