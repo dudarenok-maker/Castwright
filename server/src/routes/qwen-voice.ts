@@ -55,6 +55,7 @@ import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../wor
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
+  type BorrowableRow,
   withOwnVoice,
   hasSlot,
   slotOnLinkFile,
@@ -589,6 +590,9 @@ export async function readRowForDesign(bookDir: string, characterId: string): Pr
     const { cast, row, repair } = await read();
     if (!cast || !row || !repair) return row;
     let next = withoutVoiceLink(row);
+    /* #6283 — a link to an earlier book stays; only the shared id goes. */
+    const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
+    if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     let copy: VoiceCopy | undefined;
     if (!hasSlot(row)) delete next.voiceUuid;
     else if (slotOnLinkFile(row)) {

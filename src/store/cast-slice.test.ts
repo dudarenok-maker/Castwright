@@ -2411,41 +2411,36 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   const named = makeChar('sparrow', { name: 'Wren Sparrow', voiceId: 'v', sharedVoiceId: 'v' });
   const unnamed = makeChar('ashby', { name: 'Ashby', voiceId: 'v', sharedVoiceId: 'v' });
 
+  /* Which rows leave the share is the route's answer (cast-aliases.ts): it reads the whole
+     series, the browser only one book. */
   it.each([
     [
       'unlinking',
-      castActions.applyUnlinkAlias({
-        sourceCharacterId: 'v',
-        aliasName: 'wren sparrow',
-        newCharacter: makeChar('new', { name: 'Wren Sparrow' }),
-      }),
+      (leftShare?: string[]) =>
+        castActions.applyUnlinkAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          newCharacter: makeChar('new', { name: 'Wren Sparrow' }),
+          leftShare,
+        }),
     ],
     [
       'repointing',
-      castActions.applyRepointAlias({
-        sourceCharacterId: 'v',
-        aliasName: 'wren sparrow',
-        targetCharacterId: 'sparrow',
-      }),
+      (leftShare?: string[]) =>
+        castActions.applyRepointAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          targetCharacterId: 'new',
+          leftShare,
+        }),
     ],
-  ])('%s an alias ends the share of the row it names, and no other', (_what, action) => {
-    const next = run([source, named, unnamed], action);
-    expect(next[1]).toMatchObject(left);
-    expect(next[1].sharedVoiceId).toBeUndefined();
-    expect(next[2]).toEqual(unnamed);
-  });
-
-  it('repointing an alias leaves a target it did not name on the shared voice', () => {
-    const next = run(
-      [source, named, unnamed],
-      castActions.applyRepointAlias({
-        sourceCharacterId: 'v',
-        aliasName: 'wren sparrow',
-        targetCharacterId: 'ashby',
-      }),
-    );
-    expect(next[2]).toEqual({ ...unnamed, aliases: ['wren sparrow'] });
-    expect(next[1]).toMatchObject(left);
+  ])('%s an alias ends the share of the rows the route names, and no other', (_what, action) => {
+    const rows = [source, named, unnamed, makeChar('new')];
+    const next = run(rows, action(['ashby']));
+    expect(next[2]).toMatchObject(left);
+    expect(next[2].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual(named);
+    expect(run(rows, action(undefined))[1]).toEqual(named);
   });
 
   it('a copied voice takes ownVoiceId from the answered row', () => {

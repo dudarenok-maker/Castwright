@@ -20,10 +20,11 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
+import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import { castJsonPath, manuscriptEditsJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { withCastLock } from '../workspace/cast-lock.js';
+import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
 import { loadCastMerges } from '../store/cast-merges.js';
 import { slug } from '../workspace/paths.js';
@@ -68,23 +69,96 @@ interface UnlinkResponse {
       source character — the candidates the user reviews + reattributes in
       the Reattribute Lines modal. */
   impactedChapters: ImpactedChapter[];
+  /** #6283: rows of this book that left a shared voice, for the browser to mirror. */
+  leftShare: string[];
 }
 
-/* #6283 — an alias taken off a character says that name is not that character. A row of that name
-   on a shared voice with it leaves the share: its voice stays, and later changes of the
-   character's voice no longer reach it. Takes the rows from before the edit, so a row the
-   alias is only now moved onto does not count as named by it. */
-function endSharedVoice(rows: CharacterOutput[], source: CharacterOutput, aliasKey: string): CharacterOutput[] {
-  /* The voice fields are on disk but not in the analyzer's row type. */
-  const linkIdOf = (c: CharacterOutput) => (c as BorrowableRow).voiceId ?? c.id;
+/* The voice fields are on disk but not in the analyzer's row type. */
+const voiceFields = (c: CharacterOutput) => c as CharacterOutput & BorrowableRow;
+const linkIdOf = (c: CharacterOutput) => voiceFields(c).voiceId ?? c.id;
+const namesOf = (c: CharacterOutput) =>
+  new Set([c.name, ...(c.aliases ?? [])].map((n) => n.trim().toLowerCase()));
+
+/* #6283 — the rows that leave a shared voice because `aliasKey` is taken off `source`: a row on
+   the share that the alias tied to it, with no name tying it after. The alias ties the source to a
+   row that carries it too. `rows` are all the rows of the series, from before the edit, so a row
+   the alias is only now moved onto does not count as named by it. */
+function rowsLeavingShare(
+  rows: CharacterOutput[],
+  source: CharacterOutput,
+  aliasKey: string,
+): Set<CharacterOutput> {
   const linkId = linkIdOf(source);
-  const named = (c: CharacterOutput) =>
-    [c.name, ...(c.aliases ?? [])].some((n) => n.trim().toLowerCase() === aliasKey);
-  return rows.map((c) =>
-    c.id !== source.id && linkIdOf(c) === linkId && named(c)
-      ? (withOwnVoice(c as BorrowableRow) as CharacterOutput)
-      : c,
+  const onShare = (c: CharacterOutput) => voiceFields(c).sharedVoiceId === linkId;
+  const members = rows.filter((c) => linkIdOf(c) === linkId && (c.id === linkId || onShare(c)));
+  if (!members.includes(source)) members.push(source);
+  const namesAfter = (c: CharacterOutput) => {
+    const names = namesOf(c);
+    if (c === source) names.delete(aliasKey);
+    return names;
+  };
+
+  return new Set(
+    members.filter((row) => {
+      if (!onShare(row) || linkIdOf(row) !== linkId || !namesOf(row).has(aliasKey)) return false;
+      const others = members.filter((m) => m !== row);
+      if (row === source && !others.some((m) => namesOf(m).has(aliasKey))) return false;
+      /* A row other than the source is tied through the source or the row with the id, if there
+         is one: two rows that only name each other do not hold each other on the voice. */
+      const withId = others.filter((m) => m.id === linkId);
+      const anchors = row !== source && withId.length ? [source, ...withId] : others;
+      const names = [...namesAfter(row)];
+      return !anchors.some((m) => m !== row && names.some((n) => namesAfter(m).has(n)));
+    }),
   );
+}
+
+/* The other books of the series with a row on the voice id of `characterId`. A lock-free read
+   inside the book's own operation: it only says which books to lock. */
+async function booksSharingWith(bookId: string, characterId: string): Promise<string[]> {
+  const found = await withBookOp(bookId, async ({ bookDir }) => {
+    const cast = await readJson<CastFile>(castJsonPath(bookDir));
+    const source = cast?.characters?.find((c) => c.id === characterId);
+    if (!source) return [];
+    const linkId = linkIdOf(source);
+    const siblings = await scanSeriesFullCharactersForBookId(bookId);
+    return siblings.filter((s) => linkIdOf(s.character as CharacterOutput) === linkId).map((s) => s.bookId);
+  });
+  return found === BOOK_GONE ? [] : [...new Set(found)];
+}
+
+/* The series-mates' casts among the locked books. Call it inside their locks. */
+async function readMateCasts(held: BookHandle[], bookId: string) {
+  const mates: { bookDir: string; cast: CastFile }[] = [];
+  for (const h of held) {
+    if (h.bookId === bookId) continue;
+    const cast = await readJson<CastFile>(castJsonPath(h.bookDir));
+    if (cast?.characters?.length) mates.push({ bookDir: h.bookDir, cast });
+  }
+  return mates;
+}
+
+/* `rowsLeavingShare` applied: the book's own rows after it, the ids of those that left, and the
+   series-mate casts to write. */
+function leaveShare(
+  cast: CastFile,
+  mates: Awaited<ReturnType<typeof readMateCasts>>,
+  source: CharacterOutput,
+  aliasKey: string,
+) {
+  const all = [...cast.characters, ...mates.flatMap((m) => m.cast.characters)];
+  const leaving = rowsLeavingShare(all, source, aliasKey);
+  const apply = (c: CharacterOutput) => (leaving.has(c) ? withOwnVoice(voiceFields(c)) : c);
+  return {
+    rows: cast.characters.map(apply),
+    leftShare: cast.characters.filter((c) => leaving.has(c)).map((c) => c.id),
+    changedMates: mates
+      .filter((m) => m.cast.characters.some((c) => leaving.has(c)))
+      .map(({ bookDir, cast }) => ({
+        bookDir,
+        cast: { ...cast, characters: cast.characters.map(apply) },
+      })),
+  };
 }
 
 function normaliseAlias(s: unknown): string {
@@ -119,12 +193,14 @@ castAliasesRouter.post(
 
     /* #3711 — book-op outermost: a rename queued behind this edit lands after
        it, so every cast.json write below hits the folder it resolved. */
-    const outcome = await withBookOp(bookId, ({ bookDir, state }) =>
     /* #1981 — the read is inside the lock, not just the write: every
        decision below (404s, the new character's minted id, the trimmed
        alias list) is derived from `cast`, so wrapping only the write would
        leave those decisions racing a concurrent writer on the same book. */
-    withCastLock(bookDir, async () => {
+    const mates = await booksSharingWith(bookId, sourceCharacterId);
+    const outcome = await withBookOps([bookId, ...mates], (held) =>
+    withCastLocks(held.map((h) => h.bookDir), async () => {
+      const { bookDir, state } = held.find((h) => h.bookId === bookId)!;
       /* R55 — the unlinked alias becomes a new row, which changes the id set: refused while
          an analysis runs, inside this book-op span. */
       const busy = castIdentityBusyRefusal(bookId);
@@ -181,11 +257,14 @@ castAliasesRouter.post(
       /* Build the updated character list: source with the trimmed aliases,
          new character appended at the end (consistent with mergeCharacters'
          append-on-new convention in cast-slice.ts). */
-      const nextCharacters: CharacterOutput[] = endSharedVoice(cast.characters, source, aliasKey).map(
-        (c, i) => (i === sourceIdx ? { ...c, aliases: nextSourceAliases } : c),
+      const mateCasts = await readMateCasts(held, bookId);
+      const { rows, leftShare, changedMates } = leaveShare(cast, mateCasts, source, aliasKey);
+      const nextCharacters: CharacterOutput[] = rows.map((c, i) =>
+        i === sourceIdx ? { ...c, aliases: nextSourceAliases } : c,
       );
       nextCharacters.push(newCharacter);
 
+      for (const m of changedMates) await writeJsonAtomic(castJsonPath(m.bookDir), m.cast);
       await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
 
       /* srv-1 — prefer the deterministic merge journal. A journal entry that
@@ -217,7 +296,7 @@ castAliasesRouter.post(
           ` → ${newCharacterId} (${impactedChapters.length} impacted chapters, ${lineageSource})`,
       );
 
-      return res.json({ newCharacter, impactedChapters });
+      return res.json({ newCharacter, impactedChapters, leftShare });
     }));
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     return outcome;
@@ -236,6 +315,8 @@ interface RepointResponse {
       target's own name) — the append was a no-op, but the source strip
       still happened. Mirrors add-alias' idempotency flag. */
   alreadyPresent: boolean;
+  /** See `UnlinkResponse.leftShare`. */
+  leftShare: string[];
 }
 
 castAliasesRouter.post(
@@ -256,10 +337,11 @@ castAliasesRouter.post(
       return res.status(400).json({ error: 'Source and target must differ.' });
     }
 
-    /* #3711 — book-op outermost; see unlink-alias above. */
-    const outcome = await withBookOp(bookId, ({ bookDir, state }) =>
-    /* #1981 — read inside the lock; see unlink-alias above for the rule. */
-    withCastLock(bookDir, async () => {
+    /* #3711 — book-op outermost; #1981 — read inside the lock; see unlink-alias above. */
+    const mates = await booksSharingWith(bookId, sourceCharacterId);
+    const outcome = await withBookOps([bookId, ...mates], (held) =>
+    withCastLocks(held.map((h) => h.bookDir), async () => {
+      const { bookDir, state } = held.find((h) => h.bookId === bookId)!;
       const cast = await readJson<CastFile>(castJsonPath(bookDir));
       if (!cast?.characters?.length) {
         return res.status(409).json({
@@ -290,12 +372,15 @@ castAliasesRouter.post(
         targetAliases.some((a) => a.trim().toLowerCase() === aliasKey);
       const nextTargetAliases = alreadyPresent ? targetAliases : [...targetAliases, displayName];
 
-      const nextCharacters: CharacterOutput[] = endSharedVoice(cast.characters, source, aliasKey).map((c) => {
+      const mateCasts = await readMateCasts(held, bookId);
+      const { rows, leftShare, changedMates } = leaveShare(cast, mateCasts, source, aliasKey);
+      const nextCharacters: CharacterOutput[] = rows.map((c) => {
         if (c.id === sourceCharacterId) return { ...c, aliases: nextSourceAliases };
         if (c.id === targetCharacterId) return { ...c, aliases: nextTargetAliases };
         return c;
       });
 
+      for (const m of changedMates) await writeJsonAtomic(castJsonPath(m.bookDir), m.cast);
       await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
 
       /* Lineage is identical to unlink — same source-attributed candidate lines.
@@ -316,7 +401,7 @@ castAliasesRouter.post(
           ` → ${targetCharacterId} (${impactedChapters.length} impacted chapters, alreadyPresent=${alreadyPresent})`,
       );
 
-      return res.json({ impactedChapters, alreadyPresent });
+      return res.json({ impactedChapters, alreadyPresent, leftShare });
     }));
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     return outcome;

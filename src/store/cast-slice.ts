@@ -78,17 +78,10 @@ function giveOwnVoice(c: Character): void {
   delete c.sharedVoiceId;
 }
 
-/* #6283 — the client half of the route's `endSharedVoice` (cast-aliases.ts): a row the removed
-   alias names leaves the voice it shares with `source`. Call it before the aliases are edited:
-   a row the alias is only now moved onto was not named by it. Runs on Immer drafts. */
-function endSharedVoice(rows: Character[], source: Character, aliasKey: string): void {
-  const linkId = source.voiceId ?? source.id;
-  for (const c of rows) {
-    if (c.id === source.id || (c.voiceId ?? c.id) !== linkId) continue;
-    if ([c.name, ...(c.aliases ?? [])].some((n) => n.trim().toLowerCase() === aliasKey)) {
-      giveOwnVoice(c);
-    }
-  }
+/* #6283 — the rows the alias routes took off a shared voice (their `leftShare`). The route
+   decides: it reads the whole series, the browser only one book. Runs on Immer drafts. */
+function leaveShare(rows: Character[], ids: string[] | undefined): void {
+  for (const c of rows) if (ids?.includes(c.id)) giveOwnVoice(c);
 }
 
 /* Overlay locally-known voice / design fields onto a fresh analyser-snapshot
@@ -720,15 +713,16 @@ export const castSlice = createSlice({
         sourceCharacterId: string;
         aliasName: string;
         newCharacter: Character;
+        leftShare?: string[];
       }>,
     ) => {
-      const { sourceCharacterId, aliasName, newCharacter } = a.payload;
+      const { sourceCharacterId, aliasName, newCharacter, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       if (source) {
-        endSharedVoice(s.characters, source, key); // #6283
         source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       }
+      leaveShare(s.characters, leftShare); // #6283
       /* Append the new standalone character. Idempotent on id (double-
          dispatch under network retry leaves the existing entry in place,
          mirroring addCharacter). Default voiceState to 'generated' so the
@@ -764,16 +758,21 @@ export const castSlice = createSlice({
        modal, exactly as in the unlink flow. */
     applyRepointAlias: (
       s,
-      a: PayloadAction<{ sourceCharacterId: string; aliasName: string; targetCharacterId: string }>,
+      a: PayloadAction<{
+        sourceCharacterId: string;
+        aliasName: string;
+        targetCharacterId: string;
+        leftShare?: string[];
+      }>,
     ) => {
-      const { sourceCharacterId, aliasName, targetCharacterId } = a.payload;
+      const { sourceCharacterId, aliasName, targetCharacterId, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       if (!key) return;
       if (sourceCharacterId === targetCharacterId) return;
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       const target = s.characters.find((c) => c.id === targetCharacterId);
       if (!source || !target) return;
-      endSharedVoice(s.characters, source, key); // #6283
+      leaveShare(s.characters, leftShare); // #6283
       source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       const existing = target.aliases ?? [];
       if (

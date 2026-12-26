@@ -2402,8 +2402,9 @@ export function ProfileDrawer({
                  voice to save under its own id. */
               const dropsBorrowedLink =
                 borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
-              if (hasConflict || dropsBorrowedLink) {
-                next.voiceId = undefined;
+              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+              /* #6283 — a link to an earlier book stays; only the shared id goes. */
+              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
                 next.matchedFrom = undefined;
                 next.matchFactors = undefined;
               }

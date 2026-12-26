@@ -4672,3 +4672,49 @@ describe('ProfileDrawer — a row on a shared voice (#6283)', () => {
     expect(setVoiceOverride.mock.calls[0]?.[0]).toBe('v_src');
   });
 });
+
+/* #6283 -- Save with nothing changed, over each row shape. The link to an earlier book stays, as on
+   main; a row that counts its shared id as borrowed saves without it. */
+describe('ProfileDrawer - an unchanged Save on a row with a shared-voice mark (#6283)', () => {
+  const link = {
+    matchedFrom: { bookId: 'book-0', characterId: 'old', bookTitle: 'Book Zero', confidence: 1 },
+    matchFactors: [],
+    voiceState: 'reused' as const,
+  };
+  const shapes = [true, false].flatMap((linked) =>
+    (['ownVoiceId', 'sharedVoiceId'] as const).flatMap((mark) =>
+      [true, false].map((slot) => ({ linked, mark, slot })),
+    ),
+  );
+
+  it.each(shapes)('linked $linked, $mark, own slot $slot', ({ linked, mark, slot }) => {
+    setVoiceOverride.mockClear();
+    const onSave = vi.fn();
+    const character: Character = {
+      ...baseChar,
+      voiceId: 'v_hal',
+      [mark]: 'v_hal',
+      ...(linked ? link : { voiceState: 'tuned' as const }),
+      ...(slot
+        ? {
+            ttsEngine: 'qwen' as const,
+            voiceUuid: 'uuid-hal',
+            overrideTtsVoices: { qwen: { name: 'qwen-uuid-hal' } },
+          }
+        : {}),
+    };
+    renderDrawer(character, {
+      bookId: 'book-1',
+      onSave,
+      live: true,
+      castRows: [{ ...baseChar, id: 'v_hal', name: 'Hal' }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    const next = onSave.mock.calls[0][0] as Character;
+
+    expect(next.matchedFrom).toEqual(linked ? link.matchedFrom : undefined);
+    expect(next.matchFactors).toEqual(linked ? [] : undefined);
+    expect(next.voiceState).toBe('tuned'); // every Save writes it, as on main
+    expect(next.voiceId).toBe(mark === 'ownVoiceId' && slot ? undefined : 'v_hal');
+  });
+});

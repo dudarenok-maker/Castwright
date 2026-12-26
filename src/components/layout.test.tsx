@@ -7225,6 +7225,32 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
       getBookBusyMock.mockImplementation(async () => []);
     }
   });
+
+  it('a split alias takes the rows the route names off their shared voice (#6283)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    const eliza = () => store.getState().cast.characters.find((c) => c.id === 'eliza')!;
+    act(() => {
+      store.dispatch(
+        castActions.updateCharacter(
+          { ...eliza(), voiceId: 'v', sharedVoiceId: 'v' },
+          { routeBacked: true },
+        ),
+      );
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    unlinkAliasMock.mockResolvedValueOnce({
+      newCharacter: { id: 'liza', name: 'Liza', role: '', color: 'narrator' },
+      impactedChapters: [],
+      leftShare: ['eliza'],
+    });
+    fireEvent.click(await screen.findByTestId('mock-profile-unlink'));
+    await waitFor(() => expect(eliza().ownVoiceId).toBe('v'));
+    expect(eliza().sharedVoiceId).toBeUndefined();
+  });
 });
 
 describe('Layout — a full read issued before the gate cleared never lands stale (plan 291, #4031 rounds 2-3)', () => {

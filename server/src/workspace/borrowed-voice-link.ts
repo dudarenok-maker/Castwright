@@ -61,6 +61,12 @@ export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   return next;
 }
 
+/** #6283: the row as a series rebaseline reads it. The rebaseline puts a row with a voice of its
+    own back on the shared voice, so its own-voice mark does not count there. */
+export function asRejoining<T extends BorrowableRow>(row: T): T {
+  return row.ownVoiceId ? { ...row, ownVoiceId: undefined } : row;
+}
+
 /** #6283: the user gave this row a voice of its own. A row on a shared voice (its mark counts)
     leaves the share; `voiceId` stays, as a row with no `voiceUuid` renders from the file under it.
     Any other row is returned as it is. The browser has the same function. */
