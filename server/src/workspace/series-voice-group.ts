@@ -9,7 +9,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { normaliseNameKey } from '../util/safe-id.js';
-import { hasSlot, type BorrowableRow } from './borrowed-voice-link.js';
+import { hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
@@ -114,12 +114,12 @@ export interface WriteOrigin {
   characterId: string;
 }
 
-type ChainRow = GroupRow & BorrowableRow & { matchedFrom?: { bookId?: string; characterId?: string } | null };
+export type ChainRow = GroupRow & BorrowableRow & { matchedFrom?: { bookId?: string; characterId?: string } | null };
 
 /** Is this row (as just read, in `bookDir`) apart from the origin? */
 export type ApartTest = (row: object, bookDir: string) => boolean;
 
-interface Snapshot {
+export interface GroupBook {
   dir: string;
   bookId?: string;
   rows: ChainRow[];
@@ -128,8 +128,8 @@ interface Snapshot {
 /* Every book's rows, lock-free: what a link chain and the decliner uuids are read from.
    A folder that cannot be listed throws ScanBlindError (fail closed, as the walk does);
    a cast that cannot be read is left out, and the walk fails on it if it is in scope. */
-async function snapshotBooks(): Promise<Snapshot[]> {
-  const out: Snapshot[] = [];
+async function snapshotBooks(): Promise<GroupBook[]> {
+  const out: GroupBook[] = [];
   for (const author of listDirsStrict(BOOKS_ROOT)) {
     for (const series of listDirsStrict(join(BOOKS_ROOT, author))) {
       for (const title of listDirsStrict(join(BOOKS_ROOT, author, series))) {
@@ -145,6 +145,23 @@ async function snapshotBooks(): Promise<Snapshot[]> {
     }
   }
   return out;
+}
+
+/* One step up a row's `matchedFrom` chain: the row it names, retired ids resolved as
+   `chainFollowers` does. Undefined at the end of the chain. */
+async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row: ChainRow; book: GroupBook } | undefined> {
+  const byBookId = new Map<string, GroupBook>();
+  for (const b of books) if (b.bookId) byBookId.set(b.bookId, b);
+  const resolvers = new Map<string, ReturnType<typeof buildCastResolver<ChainRow>>>();
+  for (const b of books) resolvers.set(b.dir, buildCastResolver<ChainRow>(b.rows, await loadCastIdHistory(b.dir)));
+  return (cursor) => {
+    const from = cursor.matchedFrom;
+    const book = from?.bookId ? byBookId.get(from.bookId) : undefined;
+    if (!book) return undefined;
+    const wanted = from?.characterId ?? cursor.id;
+    const row = book.rows.find((r) => r.id === wanted) ?? resolvers.get(book.dir)?.resolve(wanted)?.character;
+    return row ? { row, book } : undefined;
+  };
 }
 
 /* The test a series voice write applies to each row before it reads or writes it: the
@@ -173,10 +190,7 @@ export async function apartFromOrigin(origin: WriteOrigin | undefined): Promise<
     declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
   };
   const byDir = new Map(books.map((b) => [b.dir, b]));
-  const byBookId = new Map<string, Snapshot>();
-  for (const b of books) if (b.bookId) byBookId.set(b.bookId, b);
-  const resolvers = new Map<string, ReturnType<typeof buildCastResolver<ChainRow>>>();
-  for (const b of books) resolvers.set(b.dir, buildCastResolver<ChainRow>(b.rows, await loadCastIdHistory(b.dir)));
+  const step = await linkStepper(books);
 
   const isOrigin = (c: ChainRow, dir: string): boolean => dir === originDir && c.id === origin.characterId;
   const direct = (c: ChainRow, dir: string): boolean => {
@@ -192,17 +206,71 @@ export async function apartFromOrigin(origin: WriteOrigin | undefined): Promise<
     const seen = new Set<ChainRow>();
     let cursor = c;
     while (!hasSlot(cursor)) {
-      const from = cursor.matchedFrom;
-      const book = from?.bookId ? byBookId.get(from.bookId) : undefined;
-      if (!book) return false;
-      const wanted = from?.characterId ?? cursor.id;
-      const next =
-        book.rows.find((r) => r.id === wanted) ?? resolvers.get(book.dir)?.resolve(wanted)?.character;
-      if (!next || seen.has(next) || isOrigin(next, book.dir)) return false;
-      seen.add(next);
-      if (direct(next, book.dir)) return true;
-      cursor = next;
+      const next = step(cursor);
+      if (!next || seen.has(next.row) || isOrigin(next.row, next.book.dir)) return false;
+      seen.add(next.row);
+      if (direct(next.row, next.book.dir)) return true;
+      cursor = next.row;
     }
     return false;
+  };
+}
+
+/* #4948 — who is the same person as the row Assign was made on. `books` holds that
+   row's series, its own book (`pickedDir`, resolved like every `dir`) included. */
+export async function assignGroup(books: GroupBook[], pickedDir: string, pickedId: string) {
+  const home = books.find((b) => b.dir === pickedDir);
+  const picked = home?.rows.find((r) => r.id === pickedId);
+  if (!home?.bookId || !picked) throw new Error('The picked character is not among the books of its series.');
+  const source: GroupSource<ChainRow> = {
+    row: picked,
+    bookId: home.bookId,
+    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+  };
+  const pickedKey = voiceLinkId(picked, home.rows);
+  const step = await linkStepper(books);
+  const leadsTo = (from: ChainRow, to: ChainRow): boolean => {
+    const seen = new Set<ChainRow>([from]);
+    for (let next = step(from); next && !seen.has(next.row); next = step(next.row)) {
+      if (next.row === to) return true;
+      seen.add(next.row);
+    }
+    return false;
+  };
+
+  return {
+    /** `no`: somebody else. `apart`: the same person, kept apart by "Don't reuse". */
+    membership(cand: ChainRow, book: GroupBook): 'in' | 'apart' | 'no' {
+      const candBookId = book.bookId as string;
+      if (notLinkedToPair(picked, candBookId, cand.id) || notLinkedToPair(cand, source.bookId, picked.id)) return 'no';
+      const same =
+        voiceLinkId(cand, book.rows) === pickedKey ||
+        (!BUCKET_IDS.has(cand.id) && intersects(tokensFor(cand), tokensFor(picked))) ||
+        leadsTo(cand, picked) ||
+        leadsTo(picked, cand);
+      if (!same) return 'no';
+      return declineApart(source, cand, candBookId) ? 'apart' : 'in';
+    },
+    /** The OTHER row keeps itself apart from the picked one (also when both do). */
+    keepsItselfApart(cand: ChainRow): boolean {
+      if (declinesVoice(cand, { bookId: source.bookId, voiceUuid: picked.voiceUuid })) return true;
+      const own = cand.voiceUuid;
+      if (!own || own === picked.voiceUuid) return false;
+      if (declinesVoice(picked, { voiceUuid: own })) return false;
+      return isDeclineSeparatedVoiceSync(own, source.declinerUuids.has(own));
+    },
+    /** No Qwen slot of its own, and its `matchedFrom` chain leads to the picked row. */
+    borrows(cand: ChainRow): boolean {
+      const seen = new Set<ChainRow>();
+      let cursor = cand;
+      while (!cursor.overrideTtsVoices?.qwen?.name && !cursor.overrideTtsVoices?.qwen?.libraryUuid) {
+        const next = step(cursor);
+        if (!next || seen.has(next.row)) return false;
+        if (next.row === picked) return true;
+        seen.add(next.row);
+        cursor = next.row;
+      }
+      return false;
+    },
   };
 }

@@ -13449,7 +13449,8 @@ export interface operations {
                         switchEngine?: boolean;
                         /**
                          * @description Answers `series` - only this book, or all books in the series.
-                         *     Not built yet: either value answers 400.
+                         *     `book` separates this character from the same person in the other
+                         *     books ("Don't reuse"). `all` is not built yet and answers 400.
                          * @enum {string}
                          */
                         series?: "book" | "all";
@@ -13528,7 +13529,7 @@ export interface operations {
             };
             /**
              * @description `bookId` or `characterId` missing, `confirm` not an object, or
-             *     `confirm.series` sent (not built yet).
+             *     `confirm.series` other than `book` (`all` is not built yet).
              */
             400: {
                 headers: {
@@ -13547,8 +13548,9 @@ export interface operations {
              * @description With `confirm` only: `code: confirm_needed` (an answer is missing;
              *     `needs`, `engine` and `seriesBooks` say which; nothing was written),
              *     `code: voice_files_missing` (a designed or imported voice's Qwen file
-             *     is gone) or `code: book_busy` (an analysis or voice design is running
-             *     for the book). The engine refusal below then does not apply: the server
+             *     is gone), `code: book_busy` (an analysis or voice design is running
+             *     for the book) or `code: scan_blind` (the other books could not be read
+             *     in full; safe to repeat). The engine refusal below then does not apply: the server
              *     asks to switch instead.
              *
              *     The entry's consent has been revoked, or (cloned entries only) the
@@ -13572,14 +13574,14 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "confirm_needed" | "voice_files_missing" | "book_busy";
+                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind";
                         needs?: ("replace" | "switch_engine" | "series")[];
                         /**
                          * @description The engine the character renders on now.
                          * @enum {string}
                          */
                         engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
-                        /** @description The other books of the series that hold the same person. Empty until built. */
+                        /** @description The other books of the series that hold the same person, one entry per book. */
                         seriesBooks?: {
                             bookId: string;
                             title: string;

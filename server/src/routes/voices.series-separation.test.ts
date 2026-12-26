@@ -493,3 +493,96 @@ describe('a later book that borrows from a separated row', () => {
     expect(await keyOf(borrower as Record<string, any>)).toBe(await keyOf(readRow('Book One')));
   });
 });
+
+/* #4948 Task 3 — the separation the assign route's "Only this book" writes, through later writes. */
+describe('after "Only this book" from My voices', () => {
+  let picked: Record<string, any>;
+
+  async function assignOnlyInBookOne(extraBooks: () => void = () => {}, positionOfOne = 1) {
+    const vl = await import('../workspace/voice-library.js');
+    const { voiceLibraryRouter } = await import('./voice-library.js');
+    await vl.writeEntry({
+      voiceUuid: 'lib-new',
+      name: 'Card',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-lib-new.pt'), Buffer.from('PT'));
+    const own = seriesRow({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-u_old' } } });
+    writeBook('Book One', positionOfOne, one, own);
+    writeBook('Book Two', 2, two, own);
+    extraBooks();
+    const library = express();
+    library.use(express.json());
+    library.use('/api/voice-library', voiceLibraryRouter);
+    const res = await request(library)
+      .post('/api/voice-library/lib-new/assign')
+      .send({ bookId: one, characterId: 'wren', modelKey: QWEN_KEY, confirm: { replace: true, series: 'book' } });
+    expect(res.status).toBe(200);
+    picked = readRow('Book One');
+  }
+
+  it('a design in the other book leaves this row alone', async () => {
+    await assignOnlyInBookOne();
+    designed(await design(two));
+    expect(readRow('Book One')).toEqual(picked);
+  });
+
+  it('a later book that borrows follows a new design made here', async () => {
+    await assignOnlyInBookOne(() =>
+      writeBook('Book Three', 3, three, wren({ voiceUuid: 'u_old', ...linkedTo(one) })),
+    );
+    designed(await design(one));
+    const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
+    const [borrower] = await hydrateCastReusedVoices([readRow('Book Three') as any]);
+    expect(await keyOf(borrower as Record<string, any>)).toBe(await keyOf(readRow('Book One')));
+    expect(readRow('Book One').voiceUuid).toBe(picked.voiceUuid);
+  });
+
+  const kept = (row: Record<string, any>) => ({
+    voiceUuid: row.voiceUuid,
+    declinedVoiceUuids: row.declinedVoiceUuids,
+    declinedVoiceFrom: row.declinedVoiceFrom,
+  });
+
+  /* Book One is the later book here, so Book Two is marked on it. */
+  it('a cast save keeps the separation', async () => {
+    await assignOnlyInBookOne(undefined, 3);
+    expect(picked.declinedVoiceFrom).toEqual([two]);
+    const { bookStateRouter } = await import('./book-state.js');
+    const state = express();
+    state.use(express.json());
+    state.use('/api/books', bookStateRouter);
+    /* What a browser holds: the row without the server-owned separation fields. */
+    const stale = { ...picked };
+    for (const key of Object.keys(kept(picked))) delete stale[key];
+    const res = await request(state)
+      .put(`/api/books/${one}/state`)
+      .send({ slice: 'cast', patch: { characters: [stale] } });
+    expect(res.status).toBe(200);
+    expect(kept(readRow('Book One'))).toEqual(kept(picked));
+  });
+
+  it('a re-analysis keeps the separation', async () => {
+    await assignOnlyInBookOne(undefined, 3);
+    const { persistPlannedCast } = await import('../workspace/analysis-cast-io.js');
+    await persistPlannedCast({
+      bookDir: bookDir('Book One'),
+      bookId: one,
+      plan: { version: 1, runToken: 'run', decisions: {} },
+      roster: [{ id: 'wren', name: 'Wren', role: 'supporting', color: 'sky' } as any],
+      sentences: [],
+      ledger: {},
+      runSuggestions: [],
+      runAddedPairs: [],
+      driftRefused: false,
+    });
+    expect(kept(readRow('Book One'))).toEqual(kept(picked));
+    expect(picked.declinedVoiceFrom).toEqual([two]);
+  });
+});

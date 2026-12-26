@@ -45,7 +45,7 @@ import { runVoiceDesign } from '../tts/design-voice-core.js';
 import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
-import { markBaseRedesigned, qwenVoicePtPath } from './qwen-voice.js';
+import { markBaseRedesigned, qwenVoicePtPath, withDeclineMark, type MarkedCharacter } from './qwen-voice.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
@@ -76,6 +76,8 @@ import { withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voic
 import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
+import { findSeriesBooks, type SeriesBooks } from './assign-series-books.js';
+import { forgetSeparatedVoice, recordSeparatedVoice } from '../workspace/separated-voices.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -1691,9 +1693,9 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    3c, ALSO the `coqui` slot when the voice is clone-capable there too (see
    the both-slots gate below) — into that one character's
    `overrideTtsVoices` (sibling engine slots + the rest of each merged slot
-   survive), and writes back atomically. `character.voiceUuid` is never
+   survive), and writes back atomically. `character.voiceUuid` is not
    touched — that field is the srv-43 identity key, not something an assign
-   should alias.
+   should alias — except by "Only this book", which mints a fresh one.
 
    #1981 — the cast.json read-modify-write window (`readJson` ->
    `nextCharacters` -> `writeJsonAtomic`) is wrapped in `withCastLock`, and
@@ -1718,7 +1720,9 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    #4948 (plan 312) — a `confirm` object opts into the asking mode: a voice is
    replaced, or the character moved to Qwen, only with the matching answer
    (else 409 `confirm_needed`), and `ttsEngine` and `voiceState` are written
-   with the voice. Without `confirm` the answers and writes are unchanged. */
+   with the voice. Without `confirm` the answers and writes are unchanged.
+   The asking mode also names the other books of the series that hold the same
+   person, and `series: 'book'` separates this row from them ("Don't reuse"). */
 voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response) => {
   try {
     const { voiceUuid } = req.params;
@@ -1794,7 +1798,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           return res.status(400).json({ error: '`confirm` must be an object.' });
         }
         confirm = body.confirm;
-        if (confirm.series !== undefined) {
+        if (confirm.series !== undefined && confirm.series !== 'book') {
           return res.status(400).json({ error: "Assigning across a series isn't available yet." });
         }
       }
@@ -2087,6 +2091,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            the previous base and don't carry over (both slots, when both are
            written). */
         let base: AssignRow = character;
+        let series: SeriesBooks | undefined;
         if (confirm) {
           if (entry.provenance !== 'cloned' && !existsSync(qwenVoicePtPath(cloneStorageKey('qwen', voiceUuid)))) {
             return res.status(409).json({
@@ -2100,9 +2105,21 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           const hasVoice =
             (slots?.qwen?.libraryUuid !== voiceUuid && (await resolveVoiceForCopy(base)).kind !== 'none') ||
             (shouldWriteCoquiSlot && !!coquiUuid && coquiUuid !== voiceUuid);
+          series = await findSeriesBooks({
+            bookDir: located.bookDir,
+            bookId,
+            state: located.state,
+            rows: characters,
+            characterId,
+            voiceUuid,
+            writesCoqui: shouldWriteCoquiSlot,
+            defaultEngine: engineForModelKey(isTtsModelKey(body.modelKey) ? body.modelKey : getResolvedTtsModelKey()),
+          });
+          const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
           const needs = [
             ...(hasVoice && confirm.replace !== true ? ['replace'] : []),
             ...(needsSwitch && confirm.switchEngine !== true ? ['switch_engine'] : []),
+            ...(asksSeries && confirm.series === undefined ? ['series'] : []),
           ];
           if (needs.length > 0) {
             return res.status(409).json({
@@ -2110,17 +2127,29 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               code: 'confirm_needed',
               needs,
               engine: routed,
-              seriesBooks: [],
+              seriesBooks: series.seriesBooks,
             });
           }
         }
 
+        /* "Only this book": a fresh uuid recorded as a "Don't reuse" voice, the old one and
+           the earlier books that differ marked as declined. Later books are kept apart by
+           the uuid alone: a mark on one would split the voice again at its next design. */
+        const separatedUuid = confirm?.series === 'book' ? nanoid() : undefined;
+        let row: AssignRow = base;
+        if (separatedUuid) {
+          let marked = withDeclineMark(base as MarkedCharacter, undefined, base.voiceUuid);
+          for (const id of series?.declineBooks ?? []) marked = withDeclineMark(marked, id, undefined);
+          row = { ...(marked as AssignRow), voiceUuid: separatedUuid };
+        }
+
         const nextCharacters: AssignRow[] = [...characters];
         const next: AssignRow = {
-          ...base,
+          ...row,
           /* Written with the voice: the Drift Report compares a chapter's engine
              with this one, and the re-analysis clean-up would delete a designed
-             My voice from a `reused` row. */
+             My voice from a `reused` row. Set after the marks above, which can write
+             `generated`. */
           ...(confirm
             ? { ttsEngine: engine, voiceState: base.voiceState === 'locked' ? 'locked' : 'tuned' }
             : {}),
@@ -2147,9 +2176,16 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           },
         };
         if (confirm) delete next.matchFactors;
+
         nextCharacters[charIndex] = next;
 
-        await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
+        if (separatedUuid) await recordSeparatedVoice(separatedUuid);
+        try {
+          await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
+        } catch (e) {
+          if (separatedUuid) await forgetSeparatedVoice(separatedUuid);
+          throw e;
+        }
 
         /* GATE 1 [F1] — report WHICH engine slots were actually persisted. The
            response used to be a bare `{ updated: 1 }`, which told the caller
@@ -2182,6 +2218,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       return assignOutcome;
     });
   } catch (e) {
+    if (refuseIfScanBlind(e, res)) return;
     console.error('[voice-library] assign failed', e);
     /* #2260 FINAL ROUND (B2) — this route is TWO locks deep
        (`library-voice:<uuid>` → `withCastLock(bookDir)`), and since #2260 either

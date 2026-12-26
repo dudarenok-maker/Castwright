@@ -22,6 +22,8 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
+import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
+import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { findAuthorSeriesForBookId } from './series-cast-scan.js';
@@ -95,4 +97,41 @@ export async function scanSeriesFullCharactersForBookId(
   const resolved = await findAuthorSeriesForBookId(bookId);
   if (!resolved) return [];
   return scanSeriesFullCharacters(resolved.author, resolved.series, { excludeBookId: bookId });
+}
+
+export interface SeriesBook {
+  bookDir: string;
+  state: BookStateJson;
+  characters: FullCastCharacter[];
+}
+
+/* #4948 — every book of a series with its whole cast, unconfirmed ones included, for a
+   walk whose answer decides a write: a folder that cannot be listed, or a cast that
+   cannot be read, throws `ScanBlindError` (never "nobody there"). */
+export async function scanSeriesBooksStrict(author: string, series: string): Promise<SeriesBook[]> {
+  ensureWorkspace();
+  const assertNoMove = beginMoveGuard();
+  const out: SeriesBook[] = [];
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
+        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) {
+          assertBookDirStillThere(bookDir);
+          continue;
+        }
+        if (state.isStandalone === true || state.author !== author || state.series !== series) continue;
+        let cast: CastJson | null;
+        try {
+          cast = await readJson<CastJson>(castJsonPath(bookDir));
+        } catch (e) {
+          throw new ScanBlindError(`cannot read the cast in ${bookDir}`, { cause: e });
+        }
+        out.push({ bookDir, state, characters: (cast?.characters ?? []).filter((c) => !!c.id) });
+      }
+    }
+  }
+  assertNoMove();
+  return out;
 }
