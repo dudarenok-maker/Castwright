@@ -5728,7 +5728,7 @@ paths:
                       ageRange: { $ref: '#/components/schemas/Character/properties/ageRange' }
                   voice:
                     type: object
-                    description: Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`.
+                    description: "Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`."
                     required: [voiceUuid, qwen, movedCharacterIds]
                     properties:
                       voiceUuid:

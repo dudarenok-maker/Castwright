@@ -766,6 +766,8 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
         bareHartwell(link(middleBookId, 'harl')),
       ]);
       const four = bareHartwell(link(newBookId, 'hartwell-brennan-vale'));
+      /* A leftover uuid gives way only in a voices folder that can be read. */
+      mkdirSync(join(workspaceRoot, 'voices', 'qwen'), { recursive: true });
       extra.push(writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, 'Later Book', laterBookId, [four]));
       const declined = await request(app)
         .post(`/api/books/${newBookId}/cast/hartwell-brennan-vale/decline-voice-link`)

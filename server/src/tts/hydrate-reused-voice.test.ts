@@ -321,6 +321,12 @@ describe('hydrateCharacterVoice', () => {
     expect(out.voiceUuid).toBe('u_own');
   });
 
+  it('keeps a uuid that names a voice of the row, and still takes the source slot (#6304)', async () => {
+    const out = await hydrateCharacterVoice({ ...linked, voiceUuid: 'u_own' }, sourceWith({}), true);
+    expect(out.voiceUuid).toBe('u_own');
+    expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
+  });
+
   it('keeps the uuid of a row with a slot of its own (#6304)', async () => {
     const own = { ...linked, voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
     expect(await hydrateCharacterVoice(own, sourceWith({}))).toBe(own);

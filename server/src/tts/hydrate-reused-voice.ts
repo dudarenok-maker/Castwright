@@ -211,6 +211,8 @@ export async function resolveReusedVoiceFields(
 export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   character: T,
   load: CastLoader,
+  /** #6304 — the row's voiceUuid names a voice of its own, so it is not a leftover. */
+  ownsUuid = false,
 ): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle' | 'voiceUuid'>> {
   const resolved = await resolveReusedVoiceFields(character, load);
   if (!resolved) return character;
@@ -231,11 +233,11 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
 
   /* #6243, #6304 — the render reads a designed voice from `qwen-<voiceUuid>`, not from the
      slot's name, so a row that takes the source's slot takes its uuid too, over a leftover
-     one of its own. A library slot is named by its libraryUuid. A source with no uuid renders
+     one of its own (never over one that names a voice: `ownsUuid`). A library slot is named by its libraryUuid. A source with no uuid renders
      `qwen-<linkId>`: a leftover goes when the row is on that id (on another id no change
      here gives the two one file). */
   let voiceUuid = character.voiceUuid;
-  if (!resolved.overrideTtsVoices.qwen?.libraryUuid) {
+  if (!ownsUuid && !resolved.overrideTtsVoices.qwen?.libraryUuid) {
     if (resolved.voiceUuid) voiceUuid = resolved.voiceUuid;
     else if ((character.voiceId ?? character.id) === resolved.linkId) voiceUuid = undefined;
   }

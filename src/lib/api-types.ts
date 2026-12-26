@@ -15176,7 +15176,7 @@ export interface operations {
                             gender?: components["schemas"]["Character"]["gender"];
                             ageRange?: components["schemas"]["Character"]["ageRange"];
                         };
-                        /** @description Present only when the link moved the character onto the target's voice (#4095, */
+                        /** @description Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`. */
                         voice?: {
                             /** @description The target's voiceUuid; null when it has none (the character then renders the target's legacy key). */
                             voiceUuid: string | null;

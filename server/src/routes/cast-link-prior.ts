@@ -402,7 +402,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
         mergedSource.voiceStyle = source.voiceStyle ?? target.voiceStyle;
         /* #6304 — the render reads `qwen-<voiceUuid>`, so the copied slot's identity wins:
            the row takes the target's uuid, or none (a uuid on a row with no slot is a
-           leftover). `hydrateCharacterVoice` follows the same rule. */
+           leftover). `hydrateCharacterVoice` follows the same rule for a leftover. */
         if (takesTargetUuid) {
           if (targetUuid) mergedSource.voiceUuid = targetUuid;
           else delete mergedSource.voiceUuid;
