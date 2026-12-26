@@ -466,6 +466,16 @@ describe('bootWarnWorkspaceOverride (#2347)', () => {
   });
 });
 
+describe('main() removes the leftover Qwen package record (#1228)', () => {
+  it('calls it after the ORT marker, so deleting the call goes red', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    /* From the marker call on: bootUpdateRuntime's own call comes earlier in the file. */
+    const marker = source.indexOf('ensureOrtMarker(');
+    expect(marker, 'ensureOrtMarker( not found').toBeGreaterThan(-1);
+    expect(source.indexOf('removeStaleQwenDist(', marker)).toBeGreaterThan(marker);
+  });
+});
+
 describe('main() boot order (#3713, PR #4004)', () => {
   /* main() cannot run here (it binds a port), so pin the order in its source: the
      sweep rewrites state.json, so it must follow the upgrade coordinator's backup,
@@ -949,6 +959,49 @@ describe('boot updates the runtime after an image update (#433)', () => {
     expect(sup.parked()).toBeNull();
     expect(sup.current()).not.toBeNull();
     expect(bootstrap.getActiveJob()).toBeNull();
+    await sup.stop();
+  });
+
+  /** Both Qwen package records in the fake runtime, the files being the new package's. */
+  function addBothQwenRecords(dir: string) {
+    const sp = join(dir, 'Lib', 'site-packages');
+    const models = join(sp, 'qwen_tts', 'core', 'models');
+    mkdirSync(models, { recursive: true });
+    writeFileSync(join(models, 'modeling_qwen3_tts.py'), 'hello\n');
+    const record = (name: string, hash: string) => {
+      mkdirSync(join(sp, name));
+      writeFileSync(
+        join(sp, name, 'RECORD'),
+        `qwen_tts/core/models/modeling_qwen3_tts.py,sha256=${hash},6\n`,
+      );
+    };
+    const old = 'qwen_tts-0.1.1.dist-info';
+    record(old, 'AAAA');
+    record('qwen_tts_hf-0.1.1.post1.dist-info', 'WJG1tSLV3whtD_CxEPvZ0hu0_HFjrzTQgoai6Eb2vgM');
+    return join(sp, old);
+  }
+
+  it('an update removes the leftover Qwen package record (#1228)', async () => {
+    const made = makeRoot();
+    made.changeRequirements();
+    const oldRecord = addBothQwenRecords(made.dir);
+    const { sup, order, run } = makeBoot(made.root);
+    await run();
+    expect(order).toEqual(['update (parked)', 'coqui', 'start']);
+    expect(existsSync(oldRecord)).toBe(false);
+    await sup.stop();
+  });
+
+  it.each([
+    ['a failed update', true, 1],
+    ['no update', false, 0],
+  ])('%s leaves the Qwen package records alone (#1228)', async (_name, change, exitCode) => {
+    const made = makeRoot();
+    if (change) made.changeRequirements();
+    const oldRecord = addBothQwenRecords(made.dir);
+    const { sup, run } = makeBoot(made.root, { exitCode });
+    await quietly(run);
+    expect(existsSync(oldRecord)).toBe(true);
     await sup.stop();
   });
 
