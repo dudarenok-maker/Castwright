@@ -478,6 +478,11 @@ test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via ex
   assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
 });
 
+test('stepTouchedByDiff: a coqui_compat.py diff matches test:scripts via extraFiles (the Coqui probe imports it at runtime, #1228)', () => {
+  const f = 'server/tts-sidecar/coqui_compat.py';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
 test('stepTouchedByDiff: a hook-script diff matches test:hooks via extraFiles', () => {
   const diff = ['scripts/validate-commit-msg.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
