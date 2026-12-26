@@ -140,13 +140,15 @@ describe('detectManuscriptLanguage', () => {
   });
 
   it('detects a kanji-heavy Japanese text whose furigana is gone as ja (#6245)', () => {
-    const ja = '師団司令部からの電報は作戦中止を命令した。'.repeat(40);
+    // 7 kana to 19 kanji: about 27% kana.
+    const ja = '師団司令部からの電報は全軍作戦即時中止を厳重命令した。'.repeat(40);
     expect(detectManuscriptLanguage(ja)).toEqual({ language: 'ja', supported: true, fallback: false });
     expect(detectManuscriptLanguageFromChapters([{ title: '一', body: ja }]).language).toBe('ja');
   });
 
-  it('keeps Chinese with kana titles and quoted Japanese words as zh (#6245)', () => {
-    const zh = '他今天很早就来到了图书馆，然后慢慢地看了很久的书。他读了杂志《あおいそらとしろいくも》，朋友对他说了很多关于这本书和那座城市的事情，临走的时候又说了一句「どうも」。';
+  it('keeps Chinese that quotes a lot of Japanese as zh (#6245)', () => {
+    // About 13% kana outside 《》: more than the parser's clean-up asks for, less than detection does.
+    const zh = '他今天很早就来到了图书馆，然后慢慢地看了很久的书。他读了杂志《あおいそらとしろいくも》，又说了一句「ありがとう」。';
     expect(detectManuscriptLanguage(zh.repeat(40)).language).toBe('zh');
   });
 

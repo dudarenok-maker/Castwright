@@ -81,6 +81,15 @@ describe('parsePdf — Japanese outline titles (#6245)', () => {
     const out = await run(9);
     expect(out.chapters.map((c) => c.title)).toEqual(['港町', '灯台の夜']);
   });
+
+  /* Every other heading is a chapter line, so the plain reading gives 8 chapters whose titles
+     rule C also finds: it may replace them, also when the headings carry readings. */
+  it('rule C knows the base titles in headings that carry readings', async () => {
+    const heading = (u: number): string =>
+      u % 2 === 0 ? `第${u / 2 + 1}章 港町《みなとまち》の夜` : `灯台${letters(u)}の朝《あさ》`;
+    buildMidPage(16, () => null, heading);
+    expect((await run(9)).chapters).toHaveLength(16);
+  });
 });
 
 beforeEach(() => {
@@ -94,7 +103,7 @@ beforeEach(() => {
 /* `k` headings (18 pt bold) partway down a page, below five body lines, one every two pages. With
    `firstAtTop` the first one opens the book, so rule C's reading has no preamble chapter. `opener`
    puts a plain-text line above unit u's lead (text only), for a base split of its own. */
-function buildMidPage(k: number, opener: (u: number) => string | null = () => null): void {
+function buildMidPage(k: number, opener: (u: number) => string | null = () => null, title = titleOf): void {
   pageTexts = [];
   typography = [];
   let serial = 0;
@@ -110,8 +119,8 @@ function buildMidPage(k: number, opener: (u: number) => string | null = () => nu
           for (let i = 0; i < 5; i++) lines.push(body());
           parts.push(para(1000 + u, 300));
         }
-        lines.push({ text: titleOf(u), size: 18, bold: true, y: 0 });
-        parts.push(titleOf(u));
+        lines.push({ text: title(u), size: 18, bold: true, y: 0 });
+        parts.push(title(u));
       }
       parts.push(para(u * 2 + p, 3600));
       for (let i = 0; i < 40; i++) lines.push(body());

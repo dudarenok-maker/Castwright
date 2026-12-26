@@ -725,9 +725,11 @@ export async function parsePdf(
       const heads = detectAnywhereHeadings(typography, TYPO_DEFAULTS);
       const usable = heads.filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
       if (usable.length < 2) return base;
+      /* The base titles are cleaned by parseText, so the headings are too before they are compared. */
+      const clean = readingNoteCleaner(text, opts.extractorVersion);
       const anywhere = viaEntries(usable.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })));
       if (!more(anywhere)) return base;
-      return base.chapters.length > 3 && keptShare(base.own, heads) < 0.5 ? base : anywhere;
+      return base.chapters.length > 3 && keptShare(base.own, heads.map((h) => ({ text: clean(h.text) }))) < 0.5 ? base : anywhere;
     } catch {
       /* the typography read failed: the rule declines */
       return base;

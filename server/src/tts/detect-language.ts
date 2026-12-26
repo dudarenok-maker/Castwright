@@ -39,6 +39,9 @@ const CYRILLIC_RE = /[Ѐ-ӿ]/g;
 const HAN_RE = /\p{Script=Han}/gu;
 const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 const LETTER_RE = /\p{L}/gu;
+/* Higher than the parser's own 10% (#6245): Chinese that quotes much Japanese must stay zh,
+   and the most kanji-heavy of 64 real Japanese texts still had 26% kana. */
+const JA_MIN_KANA_SHARE = 0.2;
 
 export interface DetectionResult {
   /** BCP-47 primary subtag (a registry code, or 'zh'/'ja' for detected CJK). */
@@ -106,7 +109,7 @@ export function detectManuscriptLanguage(
     // (not a literal) so any future registry change propagates here too.
     // #6245: kanji-heavy Japanese can have fewer kana than kanji, above all
     // once its furigana is dropped.
-    return resultFor(kana > han || isJapaneseText(sample) ? 'ja' : 'zh', false);
+    return resultFor(kana > han || isJapaneseText(sample, JA_MIN_KANA_SHARE) ? 'ja' : 'zh', false);
   }
 
   /* 3. franc disambiguates Latin, restricted to the registry's Latin codes.
