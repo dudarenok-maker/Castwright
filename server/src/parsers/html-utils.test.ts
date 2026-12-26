@@ -827,6 +827,10 @@ describe('stripRubyReadings (#6245)', () => {
     ['an empty <rb>', '<ruby><rb></rb>※<rt>おし</rt></ruby>だ。', 'おしだ。'],
     ['words before an <rb>', '<ruby>彼はあの<rb>※</rb><rt>おし</rt></ruby>だ。', '彼はあのおしだ。'],
     ['two <rb> after a part with a reading', '<ruby>山<rt>やま</rt><rb>※</rb><rb>都</rb><rt>きょう</rt><rt>と</rt></ruby>だ。', '山きょうとだ。'],
+    ['an empty <rtc> before an image', `<ruby>食<rt>た</rt>べ<rtc></rtc>${IMG}<rt>もの</rt></ruby>だ。`, '食べものだ。'],
+    ['an empty <rtc> before a ※', '<ruby>お<rtc></rtc>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a self-closed <rtc> before a ※', '<ruby>お<rtc/>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a word after an <rtc> reading', '<ruby>※<rtc>おし</rtc>字</ruby>だ。', 'おし字だ。'],
   ])('loses no word with %s', (_name, html, out) => {
     expect(read(html)).toBe(out);
   });

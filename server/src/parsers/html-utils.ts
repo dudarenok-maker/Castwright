@@ -372,8 +372,8 @@ function rubyBaseText(
   let reading = '';
   let second = '';
   let readingClosed = false;
-  /* An `<rt>` ends the part, also an empty one: its base has no reading. */
-  let hasRt = false;
+  /* An `<rt>` or `<rtc>` ends the part, also an empty one: its base has no reading. */
+  let hasReadingTag = false;
   /* Whether anything in the element can be read without its readings. */
   let anyBase = false;
   const readings: string[] = [];
@@ -398,7 +398,7 @@ function rubyBaseText(
     base = [];
     reading = second = '';
     readingClosed = false;
-    hasRt = false;
+    hasReadingTag = false;
   };
 
   let inReading = false;
@@ -417,7 +417,7 @@ function rubyBaseText(
       /* The outer reading of a double-sided ruby is not added to the inner one. */
       if (tag.name === 'ruby' && tag.closing && (reading || second)) readingClosed = true;
     }
-    hasRt ||= tag.name === 'rt' && !tag.closing;
+    hasReadingTag ||= (tag.name === 'rt' || tag.name === 'rtc') && !tag.closing;
     inRb = tag.name === 'rb' && !tag.closing && !tag.selfClosed;
     const chunk = html.slice(tag.end, tags[i + 1].start);
     if (inReading) {
@@ -426,7 +426,7 @@ function rubyBaseText(
       else reading += trimHtmlSpace(chunk);
       continue;
     }
-    if ((hasRt || second) && (textOf(trimHtmlSpace(chunk)) !== '' || IMAGE_TAG_RE.test(chunk))) {
+    if (hasReadingTag && (textOf(trimHtmlSpace(chunk)) !== '' || IMAGE_TAG_RE.test(chunk))) {
       flush(tag.end);
       from = tag.end;
     }
