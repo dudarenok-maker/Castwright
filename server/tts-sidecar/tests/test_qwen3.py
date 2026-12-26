@@ -171,7 +171,7 @@ class _FakeQwenModel:
         return [np.zeros(12000, dtype=np.float32)], 24000
 
     # ── Task 2 (fs-55): wrapper internals used by _icl_instruct_synth ────
-    # The real qwen_tts 0.1.1 wrapper has these as private helpers; the sidecar
+    # The real qwen-tts-hf 0.1.1.post1 wrapper has these as private helpers; the sidecar
     # calls them directly because the public API never wires ICL+instruct together.
 
     def _build_assistant_text(self, t: str) -> str:
@@ -1247,9 +1247,8 @@ def test_load_passes_sdpa_attn_by_default(fake_qwen_runtime, monkeypatch) -> Non
     # The loader must NOT pass device_map: device_map routes through accelerate's
     # dispatch_model, which leaves params on the meta device on this composite
     # model and then 500s moving them ("Cannot copy out of meta tensor"). We
-    # force real tensors (low_cpu_mem_usage=False) then move the inner module.
+    # load without it, then move the inner module.
     assert "device_map" not in captured["kwargs"]
-    assert captured["kwargs"].get("low_cpu_mem_usage") is False
 
 
 def test_load_honours_qwen_attn_impl_env(fake_qwen_runtime, monkeypatch) -> None:
@@ -1285,18 +1284,16 @@ def test_load_falls_back_when_attn_kwarg_rejected(fake_qwen_runtime, monkeypatch
     assert "attn_implementation" in calls[0]
     assert "attn_implementation" not in calls[1]
     # Neither attempt may use device_map (the meta-tensor 500 path) — the retry
-    # only drops the attention knob, it keeps the real-tensor load shape.
+    # only drops the attention knob.
     assert "device_map" not in calls[0]
     assert "device_map" not in calls[1]
-    assert calls[1].get("low_cpu_mem_usage") is False
 
 
 def test_load_moves_inner_model_and_resyncs_device(fake_qwen_runtime, monkeypatch) -> None:
     """Regression (the meta-tensor /load crash): Qwen3TTSModel is a WRAPPER with
     no `.to()`, and passing device_map 500s with a meta-tensor
     NotImplementedError on this transformers/accelerate stack. So the loader
-    must (a) never pass device_map and force low_cpu_mem_usage=False for real
-    tensors, and (b) move the inner nn.Module (`model.model`) and resync
+    must (a) never pass device_map, and (b) move the inner nn.Module (`model.model`) and resync
     `model.device` — NOT call `wrapper.to()` (which AttributeErrors on the real
     weights, and on _FakeQwenModel which deliberately omits `.to()`)."""
     engine = fake_qwen_runtime["engine"]
@@ -1304,9 +1301,8 @@ def test_load_moves_inner_model_and_resyncs_device(fake_qwen_runtime, monkeypatc
 
     model = engine._load_qwen_model(engine.BASE_MODEL)
 
-    # No device_map ever; real-tensor load forced.
+    # No device_map ever.
     assert "device_map" not in captured["kwargs"]
-    assert captured["kwargs"].get("low_cpu_mem_usage") is False
     # The inner module was moved to the engine device; the wrapper's cached
     # device was resynced to match (so generate-time inputs land on the GPU).
     assert model.model.device == engine._device
@@ -1698,7 +1694,7 @@ def test_legacy_migration_skipped_when_target_already_populated(monkeypatch, tmp
 
 
 def test_import_missing_qwen_tts_raises_with_pip_hint(monkeypatch) -> None:
-    """A missing qwen-tts package surfaces the install command, not a bare
+    """A missing qwen-tts-hf package surfaces the install command, not a bare
     ImportError."""
     # This test deliberately blocks only `qwen_tts` (not torch) to pin the
     # qwen_tts-specific error branch in `_load_qwen_model` — it needs the
@@ -1710,7 +1706,7 @@ def test_import_missing_qwen_tts_raises_with_pip_hint(monkeypatch) -> None:
     class _BlockFinder:
         def find_spec(self, name, *_a, **_k):
             if name == "qwen_tts":
-                raise ImportError("simulated missing qwen-tts")
+                raise ImportError("simulated missing qwen-tts-hf")
             return None
 
     finder = _BlockFinder()
@@ -1719,7 +1715,7 @@ def test_import_missing_qwen_tts_raises_with_pip_hint(monkeypatch) -> None:
         engine = main.QwenEngine()
         with pytest.raises(RuntimeError) as excinfo:
             engine._load_qwen_model(engine.BASE_MODEL)
-        assert "qwen-tts" in str(excinfo.value)
+        assert "qwen-tts-hf" in str(excinfo.value)
         assert "pip install" in str(excinfo.value)
     finally:
         sys.meta_path.remove(finder)
@@ -1918,23 +1914,23 @@ def test_cosine_distance_pure() -> None:
     )
 
 
-# ── Task 2 (fs-55): qwen-tts version-pin guard ────────────────────────────
+# ── Task 2 (fs-55): qwen-tts-hf version-pin guard ────────────────────────────
 
 def test_qwen_tts_pinned_for_raw_bypass() -> None:
     """The raw model.generate() bypass depends on qwen_tts 0.1.x internal
     method signatures (_build_assistant_text, _prompt_items_to_voice_clone_prompt,
     etc.) that a major bump could break silently. Pin to 0.1.x and fail loudly
     so a future upgrade is a conscious decision with re-verification (fs-55)."""
-    # This reads the REAL installed qwen-tts package's own distribution
-    # metadata — qwen-tts itself (not just torch) is absent from the lean
+    # This reads the REAL installed qwen-tts-hf package's own distribution
+    # metadata — qwen-tts-hf itself (not just torch) is absent from the lean
     # CI venv (it lives in the vendor overlay, pulling torch/transformers).
     # M4 (#2146 review): because of that, this importorskip means the pin can
     # now NEVER run in CI (server/tts-sidecar/requirements/nvidia-cuda.txt and
-    # amd-rocm.txt, where a qwen-tts bump would actually land, are not
+    # amd-rocm.txt, where a qwen-tts-hf bump would actually land, are not
     # installed in CI's lean venv either) — a green CI run is not evidence
     # this pin held. Not a regression from this PR: CI previously ran no
     # sidecar tests at all. Re-verify by running this suite against the full
-    # vendor overlay before bumping qwen-tts.
+    # vendor overlay before bumping qwen-tts-hf.
     pytest.importorskip("qwen_tts")
     from importlib.metadata import version
 

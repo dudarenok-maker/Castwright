@@ -5,7 +5,7 @@
  * terminal. Differences from the Ollama flow:
  *
  *   - There is no vendor binary to download. `server/tts-sidecar/scripts/
- *     install-qwen3.mjs` already does pip-install qwen-tts + prefetch the Base
+ *     install-qwen3.mjs` already does pip-install qwen-tts-hf + prefetch the Base
  *     and VoiceDesign weights itself; we just spawn it and surface its
  *     `[install-qwen3]` step lines. Progress is therefore STEP-based (no byte
  *     total — the multi-GB HF download has no single content-length).
@@ -285,7 +285,7 @@ export class QwenInstallBootstrap {
         error:
           after === 'weights-missing'
             ? 'Installer finished but the Base weights are still missing — the download may have been interrupted. Retry (downloads resume).'
-            : 'Installer finished but qwen-tts is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
+            : 'Installer finished but qwen-tts-hf is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
       });
     }
   }

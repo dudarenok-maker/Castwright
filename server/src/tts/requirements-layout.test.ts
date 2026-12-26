@@ -64,7 +64,7 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     expect(c).toMatch(/^torch==2\.11\.0/m);
   });
 
-  // Re-tier: amd overlay drops Coqui (opt-in) and adds qwen-tts (standard on GPU
+  // Re-tier: amd overlay drops Coqui (opt-in) and adds qwen-tts-hf (standard on GPU
   // profiles). torch (ROCm wheel) is pre-installed separately; plain kokoro-onnx,
   // no [codec], no torch pin.
   it('amd overlay: qwen-tts-hf standard, coqui-tts opt-in (absent), plain kokoro-onnx, NO torch pin / [gpu]', () => {

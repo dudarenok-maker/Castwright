@@ -150,7 +150,6 @@ def run_smoke() -> None:
     model = Qwen3TTSModel.from_pretrained(
         MODEL_ID,
         dtype=torch.bfloat16,
-        low_cpu_mem_usage=False,
     )
     # Move inner module to CUDA and resync the wrapper's device cache (same
     # pattern as QwenEngine._load_qwen_model in main.py).

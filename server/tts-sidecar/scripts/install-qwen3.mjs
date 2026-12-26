@@ -256,7 +256,7 @@ function hasNvcc() {
 
 // Opt-in FlashAttention-2 install. Platform/version-gated and fully non-fatal:
 // flash-attn is an optional accelerator, so every failure path warns and
-// returns rather than aborting the (already-succeeded) qwen-tts install.
+// returns rather than aborting the (already-succeeded) qwen-tts-hf install.
 // Each plan.action gets its own dedicated function below with an explicit
 // return — no case may fall through into another's logic.
 function installFlashAttn(python, env) {

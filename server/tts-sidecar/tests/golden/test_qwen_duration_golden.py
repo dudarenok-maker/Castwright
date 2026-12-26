@@ -264,7 +264,7 @@ def _bless(engine: "main.QwenEngine", voice: str, fixture: dict) -> None:
     baseline["entries"] = entries
     # #2004 precedent: kokoro-baseline.json stamps its engine/ASR package
     # versions "so a model bump is legible" — mirrored here for Qwen so a
-    # `qwen-tts`/torch bump that shifts synthesis timing shows up as a
+    # `qwen-tts-hf`/torch bump that shifts synthesis timing shows up as a
     # version change next to the baseline, not a silent mystery.
     baseline["metadata"] = {
         "qwen_tts_version": _qwen_tts_version(),

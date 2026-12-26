@@ -250,7 +250,7 @@ def test_drift_guard_passes_when_generate_has_var_keyword(stub_engine) -> None:
 
 def test_drift_guard_passes_when_generate_has_explicit_params(stub_engine) -> None:
     """The drift guard passes silently when generate() declares BOTH params by
-    name (the real qwen_tts model pattern, e.g. qwen_tts 0.1.1).
+    name (the real qwen_tts model pattern, e.g. qwen-tts-hf 0.1.1.post1).
 
     We only assert that no DRIFT RuntimeError is raised; the call may raise for
     unrelated fake-output reasons after the guard (the decode step isn't wired)

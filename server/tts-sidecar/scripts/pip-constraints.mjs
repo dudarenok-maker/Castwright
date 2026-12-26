@@ -4,7 +4,7 @@
 //
 // Why this exists: install-coqui.mjs and install-qwen3.mjs pin their opt-in
 // installs against requirements/base.txt via `pip install ... -c base.txt`, so
-// coqui-tts / qwen-tts can't drag numpy/transformers off the shared stack. But
+// coqui-tts / qwen-tts-hf can't drag numpy/transformers off the shared stack. But
 // base.txt is a REQUIREMENTS file, and it legitimately carries extras (e.g.
 // `uvicorn[standard]`). pip forbids extras in a CONSTRAINTS file and aborts the
 // whole install with `ERROR: Constraints cannot have extras`.

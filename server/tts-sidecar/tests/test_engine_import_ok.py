@@ -337,7 +337,7 @@ def test_qwen_non_importerror_records_false_and_propagates_unchanged(
 def test_qwen_flag_is_not_set_by_a_torch_failure(monkeypatch) -> None:
     """torch and qwen_tts used to share one `try`, so a missing PyTorch would
     have recorded `qwen_import_ok=False` and sent the operator off to reinstall
-    qwen-tts. The imports are separate now: a torch failure must leave the qwen
+    qwen-tts-hf. The imports are separate now: a torch failure must leave the qwen
     flag untouched (None -- nothing has told us anything about qwen_tts)."""
     monkeypatch.setitem(sys.modules, "torch", None)  # halt-on-reimport
 
@@ -345,7 +345,7 @@ def test_qwen_flag_is_not_set_by_a_torch_failure(monkeypatch) -> None:
         main.QwenEngine()._load_qwen_model("Qwen/Qwen3-TTS-0.6B")
 
     assert main._QWEN_IMPORT_OK is None, (
-        "a broken PyTorch says nothing about the qwen-tts package -- recording "
+        "a broken PyTorch says nothing about the qwen-tts-hf package -- recording "
         "False here would mis-attribute the fault"
     )
 

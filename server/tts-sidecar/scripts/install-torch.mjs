@@ -14,7 +14,7 @@
 // The one exception is amd on linux in a container, whose recipe carries its own `specs`; the in-app
 // upgrade is off there, so no older release plans it.
 // install-torch.mjs — pre-install torch BEFORE the engine packages, so
-// coqui-tts / qwen-tts see it already satisfied: ROCm wheels for amd on win32,
+// coqui-tts / qwen-tts-hf see it already satisfied: ROCm wheels for amd on win32,
 // a dedicated index for nvidia (cu128), cpu on linux, and amd in a container
 // (ROCm). No-op otherwise, where torch is pulled from PyPI via the overlay.
 // Pure planner (planTorchPreinstall) + guarded CLI, mirroring install-qwen3.mjs.

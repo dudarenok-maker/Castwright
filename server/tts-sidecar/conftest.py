@@ -50,7 +50,7 @@ os.environ["SIDECAR_CAPACITY_DRIVER_FREE"] = "0"
 
 
 def _qwen_weights_present() -> bool:
-    """True only when the real qwen-tts + Qwen3-TTS weights are importable/loadable.
+    """True only when the real qwen-tts-hf + Qwen3-TTS weights are importable/loadable.
     Gates GPU tests so CI / dev venvs SKIP instead of failing."""
     try:
         import qwen_tts  # noqa: F401
