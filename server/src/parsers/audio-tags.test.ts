@@ -615,3 +615,150 @@ describe('stripHtml stays linear on an unterminated `<` run in the last paragrap
     }
   });
 });
+
+describe('emotion tags on speech in straight single marks (#6321)', () => {
+  const tag = (text: string, v: number) => hesitantAt(excitedAt(shoutingAt(text, v), v), v);
+  const SINGLE = [
+    "'Stop!' said Bliss.",
+    'He read the "Gazette!" twice.',
+    "'HELP ME!' cried Marlow.",
+    "'I thought...' said Keiko, and didn't go on.",
+  ].join('\n');
+
+  it('tags it from version 10, and leaves a version 9 book as it was', () => {
+    expect(tag(SINGLE, 10)).toBe(
+      [
+        "'[excited] Stop!' said Bliss.",
+        'He read the "[excited] Gazette!" twice.',
+        "'[shouting] Help Me!' cried Marlow.",
+        "'[hesitant] I thought...' said Keiko, and didn't go on.",
+      ].join('\n'),
+    );
+    expect(tag(SINGLE, 9)).toBe(SINGLE.replace('"Gazette!"', '"[excited] Gazette!"'));
+  });
+
+  it.each([
+    [
+      'double marks around single ones and apostrophes',
+      `"He shouted 'run!' at me!" said Bliss.\n"The dogs' boat... isn't it?"\n'Stop!'`,
+    ],
+    ['curly marks', `“Stop!” said Bliss.\n'Stop!' 'Go!' 'No!'`],
+    ['too few single-marked lines', "'Stop!' said Bliss.\n'Go!' said Marlow."],
+  ])('gives the same text as version 9 for %s', (_name, text) => {
+    expect(tag(text, 10)).toBe(tag(text, 9));
+  });
+
+  /* Three lines, so that the text prints its speech in single marks; then the line under test. */
+  const after = (line: string) =>
+    tag(
+      ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko.", line].join(
+        '\n\n',
+      ),
+      10,
+    )
+      .split('\n\n')
+      .at(-1);
+
+  it.each([
+    [
+      'a single phrase inside a double quotation that is followed by narration',
+      `He read "the 'Gazette' aloud" to them all. What a day it was! 'Go,' said Bliss.`,
+      `He read "the 'Gazette' aloud" to them all. What a day it was! 'Go,' said Bliss.`,
+    ],
+    [
+      'a single quotation inside a double one',
+      `Marlow read out "I said 'no' to him!" and sat down.`,
+      `Marlow read out "[excited] I said 'no' to him!" and sat down.`,
+    ],
+    [
+      'a speech that opens with a dropped letter',
+      "''Tis he!' cried Marlow.",
+      "'[excited] 'Tis he!' cried Marlow.",
+    ],
+    [
+      'one that both of the later detectors would take',
+      "''Tis a shame! I thought...' said Marlow.",
+      "'[excited] 'Tis a shame! I thought...' said Marlow.",
+    ],
+    [
+      'speech after a double mark that is never closed',
+      `He scratched " on the lid. 'Stop!' said Bliss.`,
+      `He scratched " on the lid. '[excited] Stop!' said Bliss.`,
+    ],
+  ])('tags %s as the parser reads it', (_name, line, expected) => {
+    expect(after(line)).toBe(expected);
+  });
+
+  it('is not hidden by a stray double mark on an earlier line', () => {
+    const text = [
+      "'Good night,' said Bliss.",
+      "'Is it?' said Marlow.",
+      "'It is,' said Keiko.",
+      'The lid had a " scratched on it.',
+      "'Stop!' said Bliss.",
+      `'No!' said Marlow, and "Hush!" said Keiko.`,
+    ].join('\n');
+    expect(tag(text, 10).split('\n').slice(3)).toEqual([
+      'The lid had a " scratched on it.',
+      "'[excited] Stop!' said Bliss.",
+      `'[excited] No!' said Marlow, and "[excited] Hush!" said Keiko.`,
+    ]);
+  });
+
+  /* A chapter that prints its speech in single marks by a wide margin. */
+  const inSingles = (...lines: string[]) =>
+    tag([...Array<string>(9).fill("'Good night,' said Bliss."), ...lines].join('\n'), 10)
+      .split('\n')
+      .slice(9);
+
+  it('does not open a quotation at the closing mark of one that holds a single one', () => {
+    expect(
+      inSingles(
+        `The sign read "Mind the 'Gap' at`,
+        `all times" in red. What a day it was! "Hush!" said Bliss.`,
+      ),
+    ).toEqual([
+      `The sign read "Mind the 'Gap' at`,
+      `all times" in red. What a day it was! "[excited] Hush!" said Bliss.`,
+    ]);
+  });
+
+  it('does not either when that closing mark stands right behind the single one', () => {
+    expect(
+      inSingles(
+        'The sign read "Mind the',
+        `'Gap'" in red. What a day it was! "Hush!" said Bliss.`,
+      ),
+    ).toEqual([
+      'The sign read "Mind the',
+      `'Gap'" in red. What a day it was! "[excited] Hush!" said Bliss.`,
+    ]);
+  });
+
+  it('takes no quotation to open at a mark glued to what is before it', () => {
+    const line = `'Over here!" She waved her arms! "Hush!" said Bliss.`;
+    expect(inSingles(line)).toEqual([
+      `'Over here!" She waved her arms! "[excited] Hush!" said Bliss.`,
+    ]);
+  });
+
+  it('keeps the tag of another kind of mark glued to a word', () => {
+    expect(inSingles('他大喊「快走!」')).toEqual(['他大喊「[excited] 快走!」']);
+  });
+
+  it('keeps the tag of a double quotation that opens the text', () => {
+    const text = ['"Stop!" said Bliss.', ...Array<string>(9).fill("'Good night,' said Bliss.")];
+    expect(tag(text.join('\n'), 10).split('\n')[0]).toBe('"[excited] Stop!" said Bliss.');
+  });
+
+  it('keeps the tag of a double quotation that runs over a line end', () => {
+    expect(inSingles('She read "Hush now and', 'go away!" from the wall.')).toEqual([
+      'She read "[excited] Hush now and',
+      'go away!" from the wall.',
+    ]);
+  });
+
+  it('is the current extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(10);
+  });
+});

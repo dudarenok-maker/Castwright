@@ -1194,3 +1194,38 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     expect(lines('wrapped lines')).toEqual([]);
   });
 });
+
+describe('attributeChapterStage2 — whether a chapter prints straight single marks (#6321)', () => {
+  const narration = Array.from({ length: 12 }, (_, i) => `He walked to door number ${i}.`);
+  const unitLinesOf = async (paragraphs: string[], language = 'en') => {
+    vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', '150');
+    const double = unitsDouble();
+    await run(double.analyzer, { ...CHAPTER, body: paragraphs.join('\n\n') }, {
+      outputShapeOverride: 'units',
+      stageCall: { language } as StageCall,
+    });
+    expect(double.units.mock.calls.length).toBeGreaterThan(2);
+    return double.units.mock.calls.flatMap((c) => c[3].inputBody!.split('\n'));
+  };
+  const textsOf = (lines: string[]) => lines.map((l) => l.replace(/^\d+: /, ''));
+
+  it('reads the pair in a part that alone shows too little of it', async () => {
+    const lead = ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko."];
+    const lines = await unitLinesOf([...lead, ...narration, "'Go home,' said Bliss."]);
+    expect(textsOf(lines)).toContain("'Go home,'");
+  });
+
+  it('reads it in no part of a double-quoted chapter, however one part looks', async () => {
+    const double = Array.from({ length: 6 }, (_, i) => `"Door ${i}," said Bliss.`);
+    const phrases = "'One,' 'Two,' and 'Three.'";
+    const lines = await unitLinesOf([...double, ...narration, phrases]);
+    expect(textsOf(lines)).toContain(phrases);
+  });
+
+  it('reads it in no part of a chapter in another language', async () => {
+    const lead = ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko."];
+    const line = "'Go home,' said Bliss.";
+    const lines = await unitLinesOf([...lead, ...narration, line], 'de');
+    expect(textsOf(lines)).toContain(line);
+  });
+});
