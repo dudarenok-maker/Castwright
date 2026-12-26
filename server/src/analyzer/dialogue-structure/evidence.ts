@@ -4,6 +4,8 @@ import { buildNameIndex } from './name-matcher.js';
 import { parseChapterStructure } from './parser.js';
 import { resolveWindows, type WindowRoster } from './windows.js';
 import { alignSentences, type AlignedSentence } from './aligner.js';
+import { provesNarrator, type WrappedLines } from './cross-examine.js';
+import { structureText } from '../wrapped-lines.js';
 import type { SentenceOutput } from '../../handoff/schemas.js';
 
 /* srv-59 Task 10 — recompute structural evidence fresh at script-review time
@@ -51,6 +53,7 @@ function classifySentence(
   currentId: string,
   nameById: Map<string, string>,
   anchoredIds: Set<string>,
+  wrapped: WrappedLines | undefined,
 ): string | null {
   if (as.spans.length === 0) return null; // unaligned — skip
   if (as.lumped) return null; // mixed speech+tag — no annotation string defined
@@ -74,11 +77,12 @@ function classifySentence(
   }
   // only tag and/or narration spans → structure says narrator voice
   if (currentId === NARRATOR_ID) return null; // agreement
+  if (!provesNarrator(as, wrapped)) return null; // #6303 — may be a split quotation
   return '[structure: narration]';
 }
 
 export function buildStructureEvidence(
-  body: string,
+  storedBody: string,
   sentences: SentenceOutput[],
   roster: EvidenceRosterChar[],
   language: string | undefined,
@@ -86,6 +90,8 @@ export function buildStructureEvidence(
   const conventions = conventionsFor(language);
   if (!conventions) return new Map();
 
+  /* Spans and alignment are both read from this text, so no stored offset is mixed in. */
+  const { body, wrapped } = structureText(storedBody, conventions);
   const index = buildNameIndex(roster, conventions);
   const paras = parseChapterStructure(body, index);
   resolveWindows(paras, genderMapOf(roster), firstPersonId(roster, conventions));
@@ -110,7 +116,13 @@ export function buildStructureEvidence(
   // chapter's sentence set. This is the §4.6-style cross-chapter guard;
   // covered by script-review.test.ts test (c).
   for (const as of alignment.aligned) {
-    const annotation = classifySentence(as, as.sentence.characterId, nameById, anchoredIds);
+    const annotation = classifySentence(
+      as,
+      as.sentence.characterId,
+      nameById,
+      anchoredIds,
+      wrapped ? { body, conventions } : undefined,
+    );
     if (annotation !== null) out.set(as.sentence.id, annotation);
   }
   return out;

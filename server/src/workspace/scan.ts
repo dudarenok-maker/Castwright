@@ -356,6 +356,14 @@ export interface BookStateJson {
         paragraph-dash convention. Never default it to 0 — 0 means "measured
         clean", absent means "not measured". */
     maxMergedTurnsInParagraph?: number;
+    /** #6266 — the phases that switched to the fallback analyzer in this run
+        (0 = cast, 1 = sentences), at most one entry per phase, with the target
+        and the reason. The list covers only the run that finished: a resumed run
+        does not carry an earlier run's switch, even for chapters it reuses.
+        Optional/additive: absent means neither phase switched (a switch in the
+        front-matter check alone is only logged), or the file is older than the
+        field; no reader may require it. */
+    fallbacks?: Array<{ phase: 0 | 1; engine: string; model: string; reason: string }>;
   };
 }
 

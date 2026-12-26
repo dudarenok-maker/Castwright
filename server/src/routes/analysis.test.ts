@@ -56,7 +56,8 @@ import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
 import type { EngineReport } from '../analyzer/dialogue-structure/types.js';
 import type { BookStateJson } from '../workspace/scan.js';
-import { GeminiContentBlockedError, AnalysisAbortedError } from '../analyzer/errors.js';
+import { GeminiContentBlockedError, AnalysisAbortedError, LocalUnreachableError } from '../analyzer/errors.js';
+import { FallbackAnalyzer, RunFallbackSwitch } from '../analyzer/index.js';
 import { dropBylineAuthorFromChapter } from '../analyzer/byline-author-guard.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -168,7 +169,8 @@ vi.mock('../analyzer/select-analyzer.js', async () => {
         opts as Parameters<typeof actual.selectAnalyzerForPhase>[0],
       );
     },
-    isPerPhaseModelSelectionActive: () => false,
+    isPerPhaseModelSelectionActive: () =>
+      (globalThis as Record<string, unknown>).__analysis_test_pipelined === true,
   };
 });
 
@@ -4444,6 +4446,268 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
     },
     60_000,
   );
+  describe('#6266 — a fallback switch is recorded on analysisProvenance', () => {
+    const TARGET = { engine: 'local', model: 'qwen3.5:4b' };
+
+    /* A selection with a fallback target whose doubles report the switch through
+       the call's onFallback, once per entry of `reasons` on every call. */
+    function switching(analyzer: Analyzer, model: string, reasons: string[]): AnalyzerSelection {
+      const report = (call: StageCall) => reasons.forEach((reason) => call.onFallback?.({ reason }));
+      return {
+        ...buildSelection(
+          {
+            ...analyzer,
+            runStage1Chapter: (...a) => {
+              report(a[3]);
+              return analyzer.runStage1Chapter(...a);
+            },
+            runStage2Chapter: (...a) => {
+              report(a[3]);
+              return analyzer.runStage2Chapter(...a);
+            },
+          },
+          model,
+        ),
+        fallbackEngine: 'local',
+        fallbackModel: TARGET.model,
+      };
+    }
+
+    function jobFor(manuscriptId: string, bookDir: string, kind: 'main' | 'subset'): AnalysisJob {
+      return {
+        controller: new AbortController(),
+        subscribers: new Set(),
+        manuscriptId,
+        kind,
+        ...(kind === 'subset' ? { subsetChapterIds: [1, 2] } : {}),
+        bookDir,
+        engine: 'gemini',
+        replay: {
+          logs: [],
+          lastPhase: null,
+          lastEta: null,
+          lastCastUpdate: null,
+          failedByChapterId: new Map(),
+          lastSeriesPrior: null,
+          warnings: new Map(),
+        },
+        lastDiskWriteAt: 0,
+      } as unknown as AnalysisJob;
+    }
+
+    async function withBook(
+      run: (book: {
+        manuscriptId: string;
+        main: (phase0: AnalyzerSelection, phase1: AnalyzerSelection) => Promise<void>;
+        subset: (phase0: AnalyzerSelection, phase1: AnalyzerSelection) => Promise<void>;
+        provenance: () => NonNullable<BookStateJson['analysisProvenance']>;
+      }) => Promise<void>,
+    ): Promise<void> {
+      const manuscriptId = `test-provenance-fallback-${Date.now()}-${Math.random()}`;
+      const bookDir = makeBookDir();
+      vi.stubEnv('STAGE2_COVERAGE_RETRIES', '0');
+      vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+      seedStateJson(bookDir, manuscriptId);
+      const chapterHints = registerManuscript(manuscriptId, bookDir);
+      try {
+        await run({
+          manuscriptId,
+          main: async (phase0, phase1) => {
+            setPhase1Selection(phase1);
+            await runMainAnalyzerJob(jobFor(manuscriptId, bookDir, 'main'), getManuscript(manuscriptId) as never, phase0, {
+              requestedFresh: true,
+              allowStage1Shrink: true,
+              requestedModel: undefined,
+            });
+          },
+          subset: async (phase0, phase1) => {
+            await saveAnalysisCache(manuscriptId, {
+              version: 2,
+              chapters: {},
+              stage1: { characters: stage1Roster(), chapters: chapterHints.map(({ id, title }) => ({ id, title })) },
+            });
+            await runSubsetAnalyzerJob(
+              jobFor(manuscriptId, bookDir, 'subset'),
+              getManuscript(manuscriptId) as never,
+              phase0,
+              phase1,
+              chapterHints,
+              false,
+            );
+          },
+          provenance: () => readState(bookDir).analysisProvenance as NonNullable<BookStateJson['analysisProvenance']>,
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        removeManuscript(manuscriptId);
+        await clearAnalysisCache(manuscriptId);
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
+
+    const quiet0 = () => buildSelection(buildPhase0Analyzer(), 'phase0-model');
+    const quiet1 = () => buildSelection(buildPhase1Analyzer(), 'phase1-model');
+
+    it('main job, only phase 1 switches: one entry naming the target, engine/model still the configured ones', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['primary 1 unreachable']));
+        expect(provenance().engine).toBe('gemini');
+        expect(provenance().model).toBe('phase1-model');
+        expect(provenance().fallbacks).toEqual([{ phase: 1, ...TARGET, reason: 'primary 1 unreachable' }]);
+      });
+    }, 60_000);
+
+    it('main job, both phases switch: one entry per phase, the first reason wins, phase 0 first', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(
+          switching(buildPhase0Analyzer(), 'phase0-model', ['cast first', 'cast again']),
+          switching(buildPhase1Analyzer(), 'phase1-model', ['sentences first']),
+        );
+        expect(provenance().fallbacks).toEqual([
+          { phase: 0, ...TARGET, reason: 'cast first' },
+          { phase: 1, ...TARGET, reason: 'sentences first' },
+        ]);
+      });
+    }, 60_000);
+
+    it('subset job, a switch: one entry', async () => {
+      await withBook(async ({ subset, provenance }) => {
+        await subset(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['subset primary unreachable']));
+        expect(provenance().scope).toBe('subset');
+        expect(provenance().model).toBe('phase1-model');
+        expect(provenance().fallbacks).toEqual([{ phase: 1, ...TARGET, reason: 'subset primary unreachable' }]);
+      });
+    }, 60_000);
+
+    it('a run without a switch drops the fallbacks an earlier run recorded', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['earlier run']));
+        expect(provenance().fallbacks).toHaveLength(1);
+        await main(quiet0(), quiet1());
+        expect(provenance()).toBeDefined();
+        expect(provenance()).not.toHaveProperty('fallbacks');
+      });
+    }, 60_000);
+
+    it('subset job, cast detection switches: one phase 0 entry', async () => {
+      await withBook(async ({ subset, provenance }) => {
+        await subset(switching(buildPhase0Analyzer(), 'phase0-model', ['cast unreachable']), quiet1());
+        expect(provenance().fallbacks).toEqual([{ phase: 0, ...TARGET, reason: 'cast unreachable' }]);
+      });
+    }, 60_000);
+
+    it('pipelined main job, phase 1 switches before phase 0 does: phase 0 is still listed first', async () => {
+      let sentencesSwitched!: () => void;
+      const sentencesFirst = new Promise<void>((resolve) => (sentencesSwitched = resolve));
+      const phase0 = buildPhase0Analyzer();
+      const phase1 = buildPhase1Analyzer();
+      const late: Analyzer = {
+        ...phase0,
+        runStage1Chapter: async (...a) => {
+          if (a[1] === 2) {
+            await sentencesFirst;
+            a[3].onFallback?.({ reason: 'cast second' });
+          }
+          return phase0.runStage1Chapter(...a);
+        },
+      };
+      const early: Analyzer = {
+        ...phase1,
+        runStage2Chapter: (...a) => {
+          a[3].onFallback?.({ reason: 'sentences first' });
+          sentencesSwitched();
+          return phase1.runStage2Chapter(...a);
+        },
+      };
+      vi.stubEnv('ANALYZER_PHASE1_MIN_LAG_CHAPTERS', '0');
+      (globalThis as Record<string, unknown>).__analysis_test_pipelined = true;
+      try {
+        await withBook(async ({ main, provenance }) => {
+          await main(switching(late, 'phase0-model', []), switching(early, 'phase1-model', []));
+          expect(provenance().fallbacks).toEqual([
+            { phase: 0, ...TARGET, reason: 'cast second' },
+            { phase: 1, ...TARGET, reason: 'sentences first' },
+          ]);
+        });
+      } finally {
+        delete (globalThis as Record<string, unknown>).__analysis_test_pipelined;
+      }
+    }, 60_000);
+
+    /* The front-matter check (#1447) runs for Boris: one line, in chapter 1, named in no chapter body. */
+    describe.each(['main', 'subset'] as const)('%s job, the front-matter check', (kind) => {
+      const boris: CharacterOutput = {
+        id: 'boris',
+        name: 'Boris Vane',
+        role: 'minor',
+        color: '#333333',
+        gender: 'male',
+        evidence: [{ quote: 'Olga nodded' }],
+      };
+
+      /* Both phases share one run switch, as two local selections do. `down` names the call
+         whose primary is unreachable; `checks` counts the front-matter checks served. */
+      async function runWithDead(down: 'runStage2Chapter' | 'runNonStoryClassification') {
+        const checks = vi.fn(async () => ({ nonStory: false }));
+        const cast = buildPhase0Analyzer();
+        const phase0: Analyzer = {
+          ...cast,
+          runStage1Chapter: async (...a) => ({
+            characters: [...(await cast.runStage1Chapter(...a)).characters, boris],
+          }),
+          runNonStoryClassification: checks,
+        };
+        const sentences = buildPhase1Analyzer();
+        const phase1: Analyzer = {
+          ...sentences,
+          runStage2Chapter: async (...a) => {
+            const out = await sentences.runStage2Chapter(...a);
+            if (a[1] === 1)
+              out.sentences.push({ id: 103, chapterId: 1, characterId: 'boris', confidence: 0.9, text: 'Are you sure?' });
+            return out;
+          },
+        };
+        const run = new RunFallbackSwitch();
+        const selection = (analyzer: Analyzer, model: string): AnalyzerSelection => {
+          const primary: Analyzer = {
+            ...analyzer,
+            [down]: () => Promise.reject(new LocalUnreachableError('ECONNREFUSED')),
+          };
+          return {
+            ...buildSelection(
+              new FallbackAnalyzer(primary, analyzer, { primary: model, target: TARGET.model }, undefined, {
+                switch: run,
+                key: 'local',
+              }),
+              model,
+            ),
+            fallbackEngine: 'local',
+            fallbackModel: TARGET.model,
+          };
+        };
+        let fallbacks: unknown;
+        let written = false;
+        await withBook(async (book) => {
+          await book[kind](selection(phase0, 'phase0-model'), selection(phase1, 'phase1-model'));
+          written = 'at' in book.provenance();
+          fallbacks = book.provenance().fallbacks;
+        });
+        expect(written).toBe(true);
+        expect(checks).toHaveBeenCalled();
+        return fallbacks;
+      }
+
+      it('phase 1 has switched when it runs: only a phase 1 entry', async () => {
+        expect(await runWithDead('runStage2Chapter')).toEqual([
+          expect.objectContaining({ phase: 1, ...TARGET }),
+        ]);
+      }, 60_000);
+
+      it('only the check meets a dead primary: no fallbacks key', async () => {
+        expect(await runWithDead('runNonStoryClassification')).toBeUndefined();
+      }, 60_000);
+    });
+  });
 });
 
 /* C4 on-box acceptance row (#2325/#2342) asks an operator to "record the
