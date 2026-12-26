@@ -30,6 +30,7 @@ tried yet", never "broken".
 """
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 import sys
 import types
@@ -172,7 +173,34 @@ def qwen_torch(monkeypatch):
     monkeypatch.setattr(main, "_apply_torch_perf_flags", _stop)
 
 
+def _set_versions(monkeypatch, **versions: Any) -> None:
+    """What `importlib.metadata.version` says about the three packages the
+    mismatch check reads (#1228), so no test reads this machine's own records.
+    None means not installed; an exception instance is raised as it is."""
+    table = {name.replace("_", "-"): v for name, v in versions.items()}
+    real = importlib.metadata.version
+
+    def _version(name: str) -> str:
+        if name not in table:
+            return real(name)
+        value = table[name]
+        if value is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    monkeypatch.setattr(importlib.metadata, "version", _version)
+
+
+def _matched_pair(monkeypatch) -> None:
+    _set_versions(
+        monkeypatch, qwen_tts_hf="0.1.1.post1", qwen_tts=None, transformers="5.15.1"
+    )
+
+
 def test_qwen_successful_import_records_true(qwen_torch, monkeypatch) -> None:
+    _matched_pair(monkeypatch)
     monkeypatch.setitem(
         sys.modules, "qwen_tts", _module_with("qwen_tts", Qwen3TTSModel=object)
     )
@@ -184,6 +212,7 @@ def test_qwen_successful_import_records_true(qwen_torch, monkeypatch) -> None:
 
 
 def test_qwen_importerror_records_false_and_reraises(qwen_torch, monkeypatch) -> None:
+    _matched_pair(monkeypatch)
     monkeypatch.setitem(sys.modules, "qwen_tts", _module_with("qwen_tts"))
 
     with pytest.raises(RuntimeError, match="Failed to import qwen_tts") as exc:
@@ -198,6 +227,7 @@ def test_qwen_import_error_says_repair_and_names_the_new_package(
 ) -> None:
     """#1228: installing the old `qwen-tts` would overwrite the new package's
     files, so the advice must name `qwen-tts-hf`, at the version we ship."""
+    _matched_pair(monkeypatch)
     monkeypatch.setitem(sys.modules, "qwen_tts", _module_with("qwen_tts"))
     overlay = (SIDECAR_ROOT / "requirements" / "nvidia-cuda.txt").read_text(
         encoding="utf-8"
@@ -214,6 +244,73 @@ def test_qwen_import_error_says_repair_and_names_the_new_package(
     assert f'pip install "{pinned}" "transformers>=5.15.1,<5.16"' in text
 
 
+def _load_with_stub_qwen(monkeypatch, expected: type) -> Any:
+    monkeypatch.setitem(
+        sys.modules, "qwen_tts", _module_with("qwen_tts", Qwen3TTSModel=object)
+    )
+    with pytest.raises(expected) as exc:
+        main.QwenEngine()._load_qwen_model("Qwen/Qwen3-TTS-0.6B")
+    return exc.value
+
+
+@pytest.mark.parametrize(
+    "hf, old, transformers, named",
+    [
+        pytest.param("0.1.1.post1", "0.1.1", "4.57.3", "Transformers", id="new-on-4"),
+        pytest.param(None, "0.1.1", "5.15.1", "qwen-tts-hf", id="old-on-5"),
+    ],
+)
+def test_qwen_mismatched_packages_record_false(
+    qwen_torch, monkeypatch, hf, old, transformers, named
+) -> None:
+    """#1228: such a pair still imports, so without this nothing offers Repair."""
+    _set_versions(monkeypatch, qwen_tts_hf=hf, qwen_tts=old, transformers=transformers)
+
+    error = _load_with_stub_qwen(monkeypatch, RuntimeError)
+
+    assert main._QWEN_IMPORT_OK is False
+    assert isinstance(error.__cause__, ImportError)
+    # The wrapper's advice names both packages, so check the cause itself.
+    assert named in str(error.__cause__)
+
+
+@pytest.mark.parametrize(
+    "hf, old, transformers",
+    [
+        pytest.param("0.1.1.post1", None, "5.15.1", id="new-on-5"),
+        pytest.param(None, "0.1.1", "4.57.3", id="old-on-4"),
+        pytest.param("0.1.1.post1", "0.1.1", "5.15.1", id="both-records-on-5"),
+        pytest.param(None, None, "4.57.3", id="neither-record"),
+    ],
+)
+def test_qwen_other_package_pairs_load(
+    qwen_torch, monkeypatch, hf, old, transformers
+) -> None:
+    _set_versions(monkeypatch, qwen_tts_hf=hf, qwen_tts=old, transformers=transformers)
+
+    _load_with_stub_qwen(monkeypatch, _StopHere)
+
+    assert main._QWEN_IMPORT_OK is True
+
+
+@pytest.mark.parametrize(
+    "hf, old, transformers",
+    [
+        pytest.param("0.1.1.post1", None, OSError("unreadable"), id="transformers-raises"),
+        pytest.param("0.1.1.post1", None, "garbage", id="transformers-garbage"),
+        pytest.param(OSError("unreadable"), "0.1.1", "5.15.1", id="qwen-raises"),
+    ],
+)
+def test_qwen_unreadable_version_is_no_mismatch(
+    qwen_torch, monkeypatch, hf, old, transformers
+) -> None:
+    _set_versions(monkeypatch, qwen_tts_hf=hf, qwen_tts=old, transformers=transformers)
+
+    _load_with_stub_qwen(monkeypatch, _StopHere)
+
+    assert main._QWEN_IMPORT_OK is True
+
+
 def test_httpx_request_lines_are_not_logged() -> None:
     """huggingface_hub 1.x logs every web request through httpx at INFO."""
     assert logging.getLogger("httpx").level == logging.WARNING
@@ -223,6 +320,7 @@ def test_qwen_non_importerror_records_false_and_propagates_unchanged(
     qwen_torch, monkeypatch
 ) -> None:
     """#1962 review finding 3, for Qwen."""
+    _matched_pair(monkeypatch)
     boom = RuntimeError("duplicate kernel registration for wait_tensor")
     monkeypatch.setitem(sys.modules, "qwen_tts", _RaisingModule("qwen_tts", boom))
 

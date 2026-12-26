@@ -1887,6 +1887,39 @@ def _record_qwen_import_result(ok: bool) -> None:
     _QWEN_IMPORT_OK = ok
 
 
+def _check_qwen_package_pair() -> None:
+    """Raise ImportError when the installed Qwen package and Transformers do not
+    match (#1228). Such a pair still imports, so without this nothing would offer
+    Repair. A version that cannot be read means no mismatch."""
+    import importlib.metadata
+
+    def _version(name: str) -> Optional[str]:
+        try:
+            return str(importlib.metadata.version(name))
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    try:
+        new = _version("qwen-tts-hf")
+        old = _version("qwen-tts")
+        transformers = _version("transformers")
+        if transformers is None:
+            return
+        major = int(transformers.split(".")[0])
+    except Exception as e:  # noqa: BLE001 - an unreadable record is not a mismatch
+        log.debug("Could not read the Qwen package versions: %s", e)
+        return
+    if new is not None and major < 5:
+        raise ImportError(
+            f"qwen-tts-hf needs Transformers 5, but Transformers {transformers} is installed"
+        )
+    if new is None and old is not None and major >= 5:
+        raise ImportError(
+            f"qwen-tts {old} does not work on Transformers {transformers}; "
+            "qwen-tts-hf is not installed"
+        )
+
+
 def _record_whisper_import_result(ok: bool) -> None:
     global _WHISPER_IMPORT_OK
     _WHISPER_IMPORT_OK = ok
@@ -7473,6 +7506,7 @@ class QwenEngine(Engine):
                 "torchaudio` in server/tts-sidecar."
             ) from e
         try:
+            _check_qwen_package_pair()
             from qwen_tts import Qwen3TTSModel  # type: ignore
             _record_qwen_import_result(True)
         except BaseException as e:
