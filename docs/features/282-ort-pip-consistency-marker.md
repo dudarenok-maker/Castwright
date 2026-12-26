@@ -104,9 +104,14 @@ Nothing else on disk changes.
    before the first `run(...)`) and 295 (write, the function's last statement). A stale
    marker present at swap-failure or AMD-fallback time makes pip silently skip a real
    install it needs to make.
-4. **Delete also runs on the swap-failure path, before re-throwing** — both consumers
-   (`bootstrap-venv.mjs:233`, `apply.ts:291`) — so a failed swap never leaves a marker
-   asserting a runtime that was just uninstalled.
+4. **Delete also runs on the swap-failure path** — `installForProfile`, `apply.ts`'s
+   `pipInstall`, `restoreOrtRuntime` (`server/src/tts/ort-restore.ts`) and the hand-run
+   `runOrtSwapSteps` — so a failed swap or marker write never leaves a marker asserting
+   a runtime that is not there. Since #6170 ([plan 311](311-kokoro-cpu-fallback-notice.md))
+   the failure is not fatal by itself: the caller asks whether ONNX Runtime still loads,
+   installs plain `onnxruntime` if nothing does, uninstalls nothing, and leaves Kokoro on
+   the CPU. The original error is raised only when nothing loads. The hand-run command
+   still exits non-zero. `ortRepairSteps` stays exported for older releases only.
 5. **Write is gated on `plan.marker.action === 'write'`.** The skip variant (cpu/amd/
    apple) carries no `ortPackage`; an ungated write there is a crash, not a silent
    corruption — see "Corrections vs. the design doc's original prose" below.
@@ -261,7 +266,8 @@ excerpt), mutation-checked line by line. All server-side Vitest, run via
   site-packages tree on a half-built venv."
 - `server/src/tts/bootstrap-venv-helpers.test.ts` — the seam test asserting **ordering**
   at `installForProfile`: delete before the first overlay install, write only after a
-  successful nvidia swap, never on cpu, and delete (not write) when the swap fails.
+  successful nvidia swap, never on cpu, and delete (not write) when the swap fails,
+  whether the install then goes on with Kokoro on the CPU or fails (#6170).
 - `server/src/upgrade/apply-ort-marker.test.ts` — the same ordering assertions against
   `pipInstall`, exercised through the new `createApplySteps` injection seam — this is
   the test that would have caught round 3's Critical (the design doc's own framing):

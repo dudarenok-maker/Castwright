@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="267" data-publish-id="b84dd483477d"></div>
+  <div hidden data-published-as="268" data-publish-id="9c396cad105d"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,9 +201,9 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">60</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">61</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">8</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">9</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">8</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->36<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">36 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -859,6 +859,20 @@
         <p class="src">The GPU box with the real Qwen sidecar, a real Qwen book with a designed voice that has an emotion variant and a second speaking character without a voice, on a build that contains the <a href="https://github.com/dudarenok-maker/Castwright/issues/6243">#6243</a> change. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6243">#6243</a> &#183; criteria: this row, clears when the three bullets are recorded with the voice names and what was heard</p>
       </div>
     </details>
+    <details class="item">
+      <summary><span class="num">A148</span><span class="iname">Kokoro falls back to the CPU, says so, and gets the GPU back on a retry</span><span class="risk">the GPU box, a throwaway voice engine runtime, network</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>A failed GPU swap for ONNX Runtime no longer fails setup. The automated tests inject pip and the load check, so no real install, no real engine and no real card has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Setup finishes without the GPU build.</strong> With the <code>onnxruntime-gpu</code> download blocked, run setup. It finishes, the runtime&#39;s stamp says <code>nvidia</code>, and plain <code>onnxruntime</code> is installed.</li>
+          <li><strong>The app says so and both cards of work are right.</strong> Start the app on that runtime. The banner, the runtime card and the Kokoro card say Kokoro runs on the CPU. A Kokoro line renders on the CPU and a Qwen line on the GPU.</li>
+          <li><strong>The retry brings the GPU back.</strong> Unblock the download and press <strong>Try the GPU again</strong>. After a reload the notices are gone and Kokoro reports <code>cuda</code>.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> <code>server/src/tts/install-ort-helpers.test.ts</code>, <code>bootstrap-venv-helpers.test.ts</code>, <code>ort-restore.test.ts</code> and <code>e2e/kokoro-cpu-banner.spec.ts</code> prove the fallback and the notice with injected pip and a mock. Nothing on the box.</p>
+        <p class="src">The GPU box with a throwaway runtime (<code>SIDECAR_VENV_DIR</code>), never the real one, on a build that contains the <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a> change. &#183; criteria: this row and plan 311, &quot;Manual acceptance walkthrough&quot;, clears when the three bullets are recorded with what was seen</p>
+      </div>
+    </details>
 
 </section>
 
@@ -1311,7 +1325,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">8 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">9 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1409,6 +1423,19 @@
         <p><strong>Proven so far:</strong> On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, &quot;Measured&quot;); it has not run on an AMD card.</p>
         <p><strong>Setup:</strong> Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 307, sections &quot;Task 14 - Acceptance register&quot; and &quot;Verify&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK110</span><span class="iname">Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU</span><span class="risk">Needs a Linux ARM machine with an NVIDIA GPU</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p><code>onnxruntime-gpu</code> 1.26 has no <code>aarch64</code> wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a> was asked to try v1.19.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Setup finishes.</strong> On a Linux ARM machine with an NVIDIA GPU, run setup, or <strong>Rebuild the runtime</strong> on a runtime that stopped at this step. It finishes and Qwen uses the GPU.</li>
+        <li><strong>The app says why.</strong> The banner and the runtime card say Kokoro&#39;s GPU support is not available for ARM processors yet, the Kokoro card has no <strong>Try the GPU again</strong> button, and a Kokoro line renders.</li>
+        </ul>
+        <p><strong>Setup:</strong> Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.</p>
+        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a>.</p>
       </div>
     </details>
   </section>

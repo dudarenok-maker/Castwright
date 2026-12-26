@@ -51,7 +51,9 @@ This is already told: `DevicePanel` shows "GPU acceleration was configured for K
 ### What this does not solve
 
 - **Machines that #6170 already left half-installed.** They have no `.venv-stamp.json`, so the app cannot tell what they were built for and shows no notice. **Rebuild the runtime** in the Model Manager fixes them. The release notes say so.
-- **An in-app update that installs packages while the old release runs.** The old release's own `apply.ts` runs the pip steps, so a failed swap still stops that update. This happens only when the NVIDIA requirements changed. On 2026-12-26 they are the same in v1.16.0, v1.17.0, v1.18.0 and `main`, so it applies to v1.15 and older. Check again at the cut: `git diff --stat v1.18.0 HEAD -- server/tts-sidecar/requirements/base.txt server/tts-sidecar/requirements/nvidia-cuda.txt server/tts-sidecar/requirements/speaker-qa.txt`.
+- **The in-app update to v1.19.0.** The old release's own `apply.ts` runs the pip steps, and #1228 and #6319, both planned for v1.19.0, change the NVIDIA requirements.
+  - Everyone who updates an NVIDIA machine to v1.19.0 from inside the app runs the old release's package steps. If the ONNX Runtime step fails there, the update stops, the old version keeps running, and the person can start the update again.
+  - From v1.19.0 on, an update goes on with Kokoro on the CPU.
 - **Kokoro on the GPU on ARM.** `onnxruntime-gpu` 1.29 and later have `aarch64` wheels for Python 3.12, but they are built for CUDA 13, and Castwright ships CUDA 12.8. That is #6319, also planned for v1.19.0. It starts when this has merged, and changes `kokoroCpuReason`'s platform rule.
 
 ## Global constraints
