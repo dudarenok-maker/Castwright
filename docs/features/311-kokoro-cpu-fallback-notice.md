@@ -31,15 +31,16 @@ The rule covers every cause (no build, a failed download, a full disk), on every
 
 ## Design
 
-1. **After a failed swap, ask whether ONNX Runtime still loads.** Run `from onnxruntime import InferenceSession` with the runtime's own Python.
-   - It loads: done, no pip. This is the usual case. A failed first step leaves the plain build. A failed NVIDIA library step leaves the GPU wheel, which runs on the CPU without those libraries.
+1. **After a failed swap, ask whether ONNX Runtime still loads.** Run `ORT_LOAD_CHECK` with the runtime's own Python: import `InferenceSession`, and compare the library's version with the package's.
+   - It loads: done, no pip. This is the usual case. A first step that fails on the network leaves the plain build. A failed NVIDIA library step leaves the GPU wheel, which runs on the CPU without those libraries.
    - It does not load (the plain build was uninstalled and the GPU wheel did not come back): install plain `onnxruntime`, then ask again.
    - Nothing is ever uninstalled on this path. This replaces the old repair, which downloaded the GPU wheel again.
-   - Plain `import onnxruntime` is not a valid check. A gutted package folder without `__init__.py` still imports, as an empty namespace package.
+   - Plain `import onnxruntime` is not a valid check. A gutted package folder without `__init__.py` still imports, as an empty namespace package. The version comparison catches a write that was cut short, with one build's library under the other build's Python module.
+   - It loads and `ortSwapComplete` is true (only the marker write failed, or the libraries were there already): this is a success, not a fallback. Log the failure. `ensureOrtMarker` writes the marker at the next start.
 2. **Only "nothing loads" is fatal.** Then the install fails as it does today, with the original error.
 3. **The profile stays `nvidia`** and the stamp is written. `.accelerator-fallback.json` is not used: it means "the whole runtime fell back" and blocks a card rebuild.
-4. **One definition of "the GPU support is complete"**, `ortSwapComplete`: the GPU build owns the files, no real plain `onnxruntime` dist-info is left, the GPU package's version is readable, and an `nvidia_cudnn_cu12-*.dist-info` is there. `restoreOrtRuntime` uses it to decide whether there is work, and the notice uses it to decide whether to speak. They cannot disagree. It also catches a GPU wheel without its NVIDIA libraries, which today's restore calls `already-in-place` for ever.
-5. **One reader on the server** returns `'no-build'`, `'not-installed'` or `null`. The browser never works it out.
+4. **One definition of "the GPU support is complete"**, `ortSwapComplete`: the GPU build owns the files, no real plain `onnxruntime` dist-info is left, the GPU package's version is readable, and there is a dist-info for every package that `extraRuntimeSteps` installs (derived from that list, not typed again). `restoreOrtRuntime` uses it to decide whether there is work, and the notice uses it to decide whether to speak. They cannot disagree. It also catches a GPU wheel without its NVIDIA libraries, which today's restore calls `already-in-place` for ever.
+5. **One reader on the server** returns `'no-build'`, `'not-installed'` or `null`. The browser never works it out. When the running voice engine reports `cudaVerified: true`, that wins and the answer is null.
 6. **Four places say it:** the installer's output, a banner on every page, the runtime card, and the Kokoro card. The banner covers the in-app update, after which nobody has a reason to open the Model Manager.
 7. **Try the GPU again** is a button on the Kokoro card, for `'not-installed'` only. It runs the existing Kokoro install job, which already runs the swap with the voice engine stopped.
 
@@ -51,7 +52,7 @@ This is already told: `DevicePanel` shows "GPU acceleration was configured for K
 
 - **Machines that #6170 already left half-installed.** They have no `.venv-stamp.json`, so the app cannot tell what they were built for and shows no notice. **Rebuild the runtime** in the Model Manager fixes them. The release notes say so.
 - **An in-app update that installs packages while the old release runs.** The old release's own `apply.ts` runs the pip steps, so a failed swap still stops that update. This happens only when the NVIDIA requirements changed. On 2026-12-26 they are the same in v1.16.0, v1.17.0, v1.18.0 and `main`, so it applies to v1.15 and older. Check again at the cut: `git diff --stat v1.18.0 HEAD -- server/tts-sidecar/requirements/base.txt server/tts-sidecar/requirements/nvidia-cuda.txt server/tts-sidecar/requirements/speaker-qa.txt`.
-- **Kokoro on the GPU on ARM.** `onnxruntime-gpu` 1.29 and later have `aarch64` wheels for Python 3.12, but they are built for CUDA 13, and Castwright ships CUDA 12.8. That is #6319, planned for the release after v1.19.0.
+- **Kokoro on the GPU on ARM.** `onnxruntime-gpu` 1.29 and later have `aarch64` wheels for Python 3.12, but they are built for CUDA 13, and Castwright ships CUDA 12.8. That is #6319, also planned for v1.19.0. It starts when this has merged, and changes `kokoroCpuReason`'s platform rule.
 
 ## Global constraints
 
@@ -69,7 +70,10 @@ This is already told: `DevicePanel` shows "GPU acceleration was configured for K
 
 ```js
 // server/tts-sidecar/scripts/install-ort.mjs (task 1)
-export const ORT_LOAD_CHECK = ['-c', 'from onnxruntime import InferenceSession'];
+export const ORT_LOAD_CHECK = [
+  '-c',
+  'import onnxruntime as o; o.InferenceSession; assert o.get_version_string() == o.__version__',
+];
 export const ORT_CPU_STEP = ['install', '--force-reinstall', '--no-deps', 'onnxruntime'];
 
 /** Sync. True when ONNX Runtime loads, installing the plain build first if it does not. Never throws. */
@@ -104,11 +108,11 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 **Files:** `install-ort.mjs`, `bootstrap-venv.mjs`; tests `server/src/tts/install-ort-helpers.test.ts`, `server/src/tts/bootstrap-venv-helpers.test.ts`.
 
 - Add the exports above. Beside `ONNXRUNTIME_GPU_CONSTRAINT`, say that a bump must check which platforms have a wheel and then update `kokoroCpuReason` (#6319).
-- `installForProfile` gets a last parameter `ortLoads`, by default the load check with `venvPy`, which refuses to run under vitest as the default `runPip` does. When a swap step or the marker write fails on the `nvidia` path: delete the marker, log which step failed (keep the two existing labels), call the fallback. True: log `Kokoro will run on the CPU, which is slower: its GPU support could not be installed. The other voice engines still use the graphics card.`, write no marker, return `profile`. False: throw the error it throws today. `main()` takes an injectable `ortLoads` too.
+- `installForProfile` gets a last parameter `ortLoads`, by default the load check with `venvPy`, which refuses to run under vitest as the default `runPip` does. When a swap step or the marker write fails on the `nvidia` path: delete the marker, log which step failed (keep the two existing labels), call the fallback. True and `ortSwapComplete`: return `profile` without the CPU sentence. True otherwise: log `Kokoro will run on the CPU, which is slower: its GPU support could not be installed. The other voice engines still use the graphics card.`, write no marker, return `profile`. False: throw the error it throws today. `main()` takes an injectable `ortLoads` too.
 - `runOrtSwapSteps` (the hand-run command): the fallback replaces the repair loop. It still returns the failing step's exit code, because the person asked for the GPU build. It prints whether Kokoro can run on the CPU.
 - Correct the comments that become false: "A swap failure is fatal here" in `bootstrap-venv.mjs`, and the repair text around `planOrtSwap`, `ortRepairSteps` and `runOrtSwapSteps`.
 
-**Tests:** step 1 fails and it loads: no further pip call, `nvidia` returned, no marker. Step 3 fails and it does not load: exactly one more pip call, `ORT_CPU_STEP`, then `nvidia`. The NVIDIA library step fails and it loads: no further pip call. The marker write throws and it loads: `nvidia`. The CPU step fails, or it still does not load: throws the original error. `main()` writes the stamp with `profile: 'nvidia'` after a fallback. No path calls `pip uninstall` after the failing step. `ortSwapComplete` and `kokoroCpuReason` on fake venvs: complete; plain; GPU files with a real plain dist-info; GPU without cuDNN; gutted; empty; missing; `linux/arm64`, `win32/arm64`, `linux/x64`, `win32/x64`, `darwin`; the `cpu`, `amd` and `apple` profiles.
+**Tests:** step 1 fails and it loads: no further pip call, `nvidia` returned, no marker. Step 3 fails and it does not load: exactly one more pip call, `ORT_CPU_STEP`, then `nvidia`. The NVIDIA library step fails and it loads: no further pip call. The marker write throws on a complete GPU runtime: `nvidia`, and the CPU sentence is not logged. The CPU step fails, or it still does not load: throws the original error. `main()` writes the stamp with `profile: 'nvidia'` after a fallback. No path calls `pip uninstall` after the failing step. `ortSwapComplete` and `kokoroCpuReason` on fake venvs: complete; plain; GPU files with a real plain dist-info; GPU without each one of the four NVIDIA packages; gutted; empty; missing; `linux/arm64`, `win32/arm64`, `linux/x64`, `win32/x64`, `darwin`; the `cpu`, `amd` and `apple` profiles.
 
 **Existing tests that change to the new rule:** `bootstrap-venv-helpers.test.ts` ("a failed swap is fatal", around lines 88 to 118; the case around 210 to 216 fails every `--force-reinstall`, so it must also say that nothing loads), `install-ort-helpers.test.ts` (the repair loop, around 149 to 215).
 
@@ -116,13 +120,14 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 
 **Files:** `ort-restore.ts`, the four `*-install-bootstrap.ts`; their tests.
 
-- `restoreOrtRuntime` takes `ortLoads` in its deps. `already-in-place` now asks `ortSwapComplete`. When a step or the marker write fails: delete the marker, log the error, call `fallBackToCpuOrtAsync`. True: return `'cpu-fallback'`. False: rethrow the original error.
+- `restoreOrtRuntime` takes `ortLoads` in its deps. `already-in-place` now asks `ortSwapComplete`. When a step or the marker write fails: delete the marker, log the error, call `fallBackToCpuOrtAsync`. True and `ortSwapComplete`: return `'swapped'`. True otherwise: return `'cpu-fallback'`. False: rethrow the original error.
 - The four installers pass the load check through their own `spawnFn`. With `'cpu-fallback'` a job that succeeded ends `installed`. When the installer itself failed and the outcome is `'cpu-fallback'`, "The GPU ONNX runtime was checked and is intact." is false; say "Kokoro will run on the CPU, because its GPU support could not be installed." instead. Keep the rest of the message.
+- When the restore itself fails, nothing loads now. The sentences "Kokoro may run on the CPU until it is repaired" (Kokoro, Qwen) and "The CPU Coqui/Whisper may run until it is repaired" (Coqui, Whisper) are then false, in two places in each of the four files. Say "Kokoro cannot load until it is repaired" instead.
 - Correct the header comment of `ort-restore.ts`.
 
-**Tests:** for each installer, success + `'cpu-fallback'` ends `installed`, and installer failure + `'cpu-fallback'` has the new sentence and not "is intact". `restoreOrtRuntime`: a failure at step 1 and at step 3; the original error when nothing loads; a GPU wheel without cuDNN runs the swap; a later run that succeeds returns `'swapped'` and writes the marker.
+**Tests:** for each installer, success + `'cpu-fallback'` ends `installed`, and installer failure + `'cpu-fallback'` has the new sentence and not "is intact". `restoreOrtRuntime`: a failure at step 1 and at step 3; the original error when nothing loads; a marker write that throws on a complete runtime returns `'swapped'`; a GPU wheel without cuDNN runs the swap; a failed restore says "cannot load" in all four installers; a later run that succeeds returns `'swapped'` and writes the marker.
 
-**Existing tests that change:** `ort-restore.test.ts` (around 106 to 177), and in the four `*-install-bootstrap.test.ts` files "a failing pip step surfaces its stderr" and the "is intact" cases. A failing pip step whose load check also fails still surfaces its error.
+**Existing tests that change:** `ort-restore.test.ts` (around 106 to 177, and 61 to 72, whose fake GPU runtime needs the four NVIDIA dist-infos), and in the four `*-install-bootstrap.test.ts` files "a failing pip step surfaces its stderr" and the "is intact" cases. A failing pip step whose load check also fails still surfaces its error.
 
 ## Task 3 — The in-app update
 
@@ -138,10 +143,10 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 **Files:** `kokoro-cpu-reason.ts` (new), `server/src/routes/models-status.ts`, `server/src/tts/models-status.ts`, `server/src/routes/info.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/lib/types.ts`, the two mocks in `src/lib/api.ts`; tests and the fixtures typecheck names.
 
 - `readKokoroCpuReason(repoRoot)` is null unless `runtimeState(repoRoot) === 'complete'`, and null when the `tts.kokoro.device` setting is `cpu`, because then the person chose it. Otherwise it is `kokoroCpuReason` with `resolveVenvRuntimeProfile(venvDir)` and this process's platform and arch. Files only: both routes are polled.
-- Both routes add the field themselves, and send null while `getRunningVenvBootstrapJob()` is not null: during an update the plain build is in place for a few minutes. `runtime-rebuild.ts` does not change, and the reader does not import it: that would be a cycle.
+- Both routes add the field themselves, and send null while `getRunningVenvBootstrapJob()` is not null: while the runtime is being built or updated the plain build is in place for a few minutes. They also send null when their own `/health` reading says `cudaVerified: true` (no second probe). The in-app update runs pip outside such a job, so the notice can show for a moment there. That is accepted. `runtime-rebuild.ts` does not change, and the reader does not import it: that would be a cycle.
 - `openapi.yaml`: required and nullable on `runtime`; listed next to `repairEpoch` on `/api/info`.
 
-**Tests:** the reader for each null case and both reasons, on a fake venv, including `ACCELERATOR` set against the stamp; both routes return it, and null during a runtime job.
+**Tests:** the reader for each null case and both reasons, on a fake venv, including `ACCELERATOR` set against the stamp; both routes return it, null during a runtime job, and null when `cudaVerified` is true.
 
 ## Task 5 — Try the GPU again, on the server
 
@@ -174,9 +179,9 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 
 - The runtime card shows the sentence next to the existing AMD line, in its ready state.
 - The Kokoro card takes `cpuReason`. Under "Kokoro is installed" it adds "It runs on the CPU on this machine." for `no-build`, and "It runs on the CPU for now." with a button **Try the GPU again** for `not-installed`. The button starts the existing install job.
-- When a finished job has `ortOutcome: 'cpu-fallback'`, the card adds "The GPU support could not be installed. Check your internet connection and free disk space, then try again. The server log has the details."
+- When a finished job has `ortOutcome: 'cpu-fallback'` and the reason is `not-installed`, the card adds "The GPU support could not be installed. Check your internet connection and free disk space, then try again. The server log has the details."
 
-**Tests:** both cards per reason and for null; the button is there for `not-installed` only and posts the job; the sentence after a job that ended `cpu-fallback`, and not after `swapped`.
+**Tests:** both cards per reason and for null; the button is there for `not-installed` only and posts the job; the sentence after a job that ended `cpu-fallback`, and not after `swapped`, nor for `no-build` (on ARM every Kokoro install ends `cpu-fallback`, and trying again cannot help).
 
 ## Task 8 — Release notes, register, docs
 
@@ -190,7 +195,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 1. A first install on a machine with no network: the requirements step still fails the install.
 2. A runtime where nothing loads must never be reported as "Kokoro on the CPU": the install fails, and the reader gives null for `none`.
 3. A working GPU runtime whose engine install loses the network: `ortSwapComplete` is true, so nothing runs.
-4. An older NVIDIA runtime without cuDNN now gets the notice. That is right: Kokoro really is on the CPU there.
+4. An older NVIDIA runtime without cuDNN now gets the notice. That is right unless a CUDA toolkit on the machine supplies the libraries, and then `cudaVerified: true` hides it.
 5. A second run of setup on ARM: the stamp matches, so nothing runs and the notice stays.
 
 ## Manual acceptance walkthrough (the box)
