@@ -334,7 +334,7 @@ test('runPipeline: a step exceeding CASTWRIGHT_STEP_TIMEOUT_MIN reports [timeout
   const originalLog = console.log;
   console.log = (...args) => logs.push(args.join(' '));
   let watch = null;
-  const start = Date.now();
+  let firedAt;
   try {
     const { code: result, delayMs } = await runWithHeldStepBudget(
       () =>
@@ -352,13 +352,14 @@ test('runPipeline: a step exceeding CASTWRIGHT_STEP_TIMEOUT_MIN reports [timeout
         isUp: () => readHangPid(dir) !== null,
         describe: () => logs.join('\n'),
         onFired: () => {
+          firedAt = Date.now();
           watch = armSurvivorWatch(dir);
         },
       },
     );
     // The test fires the timer itself, so check it was armed from the env override.
     assert.ok(delayMs <= 60_000, `CASTWRIGHT_STEP_TIMEOUT_MIN=1 was not applied: armed ${delayMs}ms`);
-    const elapsed = Date.now() - start;
+    const elapsed = Date.now() - firedAt; // from the kill, not the spawn: startup is unbounded here
     // Without this, a genuinely broken kill (killStepChildTree() a no-op) is
     // indistinguishable from a real one: the hanging fixture's own 300s
     // self-exit (added for B1, PR #3260 review pass 1 — an orphan-prevention

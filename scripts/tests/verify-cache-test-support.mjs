@@ -118,7 +118,7 @@ process.exit(0);
 // The self-exit must still outlive the bound, or a kill that never lands is
 // rescued by the fixture's own exit inside the bound and it can no longer fail.
 export const KILL_PATH_BOUND_MS = 120_000;
-export const HANG_FIXTURE_SELF_EXIT_MS = 300_000;
+const HANG_FIXTURE_SELF_EXIT_MS = 300_000;
 // A partial kill leaves a descendant holding the piped stderr, so the call under
 // test would not return until the fixture's own 300s self-exit — by which time
 // the survivor is dead and invisible to a post-hoc pid check. This watch looks
@@ -163,7 +163,7 @@ export function readHangPid(dir) {
 }
 
 // Arm it when the budget fires, so fixture startup never counts against it.
-export function armSurvivorWatch(dir, afterMs = SURVIVOR_GRACE_MS) {
+export function armSurvivorWatch(dir) {
   const watch = { survivorPid: null, disarm: () => clearTimeout(timer) };
   const timer = setTimeout(() => {
     const pid = readHangPid(dir);
@@ -175,7 +175,7 @@ export function armSurvivorWatch(dir, afterMs = SURVIVOR_GRACE_MS) {
         // already gone
       }
     }
-  }, afterMs);
+  }, SURVIVOR_GRACE_MS);
   return watch;
 }
 
