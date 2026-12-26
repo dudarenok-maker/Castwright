@@ -5,7 +5,7 @@ import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from './hydrate-reused-voice-workspace.js';
-import type { CastLoader } from './hydrate-reused-voice.js';
+import type { CastLoader, ReuseHydratable } from './hydrate-reused-voice.js';
 import type { CastCharacter } from './synthesise-chapter.js';
 import type { TtsEngine } from './index.js';
 
@@ -88,37 +88,54 @@ function borrowedIn(shown: CastCharacter, held: CastCharacter | undefined): Borr
 
 /** #6259 — the rows of a cast save without the voice values they only borrow: every field that
     still holds what `borrowedVoice` names, and the marker itself. A slot that got another voice
-    since is the row's own. `existing` is the cast on disk. */
-export function dropBorrowedVoices(patch: unknown, existing: unknown): unknown {
+    since is the row's own. `existing` is the cast on disk. `held` is the result, the rows as the
+    tab holds them as its own; `patch` is what to save: `held` plus, on an unchanged link, the
+    row's stored slot for each borrowed slot the tab sent, which an earlier save copied there
+    (#6386). */
+export function dropBorrowedVoices(patch: unknown, existing: unknown): { patch: unknown; held: unknown } {
   const rowsOf = (cast: unknown) => (cast as { characters?: unknown } | null)?.characters;
   const incoming = rowsOf(patch);
-  if (!Array.isArray(incoming)) return patch;
+  if (!Array.isArray(incoming)) return { patch, held: patch };
   const onDisk = rowsOf(existing);
   const byId = new Map((Array.isArray(onDisk) ? onDisk : []).map((c: CastCharacter) => [c.id, c]));
-  const characters = incoming.map((row: CastCharacter & { borrowedVoice?: BorrowedVoice }) => {
+  const held: CastCharacter[] = [];
+  const characters = incoming.map((row: CastCharacter & { borrowedVoice?: BorrowedVoice }, i) => {
+    held[i] = row;
     if (!row?.borrowedVoice) return row;
     const { borrowedVoice, ...own } = row;
     for (const key of SCALARS) {
       if (own[key] !== undefined && own[key] === borrowedVoice[key]) delete own[key];
     }
+    held[i] = own;
     const lent = borrowedVoice.overrideTtsVoices;
     if (!lent || !own.overrideTtsVoices) return own;
-    const stored = byId.get(own.id)?.overrideTtsVoices;
+    const old = byId.get(own.id);
+    const stored = old?.overrideTtsVoices;
+    const was = (old as ReuseHydratable | undefined)?.matchedFrom;
+    const now = (own as ReuseHydratable).matchedFrom;
+    const sameLink = was?.bookId === now?.bookId && was?.characterId === now?.characterId;
     const slots = { ...own.overrideTtsVoices };
+    const copied: typeof slots = {};
     for (const engine of Object.keys(lent) as TtsEngine[]) {
       const slot = slots[engine];
       if (!slot || !sameVoice(slot, lent[engine])) continue;
       /* An emotion variant designed or removed since: the route that did it wrote the row's slot. */
       const edited = JSON.stringify(slot.variants ?? {}) !== JSON.stringify(lent[engine]?.variants ?? {});
       if (edited && stored?.[engine]) slots[engine] = stored[engine];
-      else delete slots[engine];
+      else {
+        delete slots[engine];
+        if (sameLink && stored?.[engine]) copied[engine] = stored[engine];
+      }
     }
     own.overrideTtsVoices = slots;
     /* An empty map of the row's own is kept: without one, the guards fill the gap from disk. */
     if (Object.keys(slots).length === 0 && !borrowedVoice.ownMap) delete own.overrideTtsVoices;
-    return own;
+    return Object.keys(copied).length > 0 ? { ...own, overrideTtsVoices: { ...slots, ...copied } } : own;
   });
-  return { ...(patch as object), characters };
+  return {
+    patch: { ...(patch as object), characters },
+    held: { ...(patch as object), characters: held },
+  };
 }
 
 /** #6259 — the voice part of a book's rows: what a route that saved or changed a voice answers

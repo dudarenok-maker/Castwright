@@ -119,6 +119,7 @@ beforeAll(async () => {
   const { castLinkPriorRouter } = await import('./cast-link-prior.js');
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
   const { castDesignRouter } = await import('./cast-design.js');
+  const { voiceLibraryRouter } = await import('./voice-library.js');
   const { withoutDeadSlots } = await import('../workspace/borrowed-voice-link.js');
   const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
   const { pickVoiceForEngine } = await import('../tts/voice-mapping.js');
@@ -131,6 +132,7 @@ beforeAll(async () => {
   app.use('/api/books', castLinkPriorRouter);
   app.use('/api/books', qwenVoiceRouter);
   app.use('/api/books', castDesignRouter);
+  app.use('/api/voice-library', voiceLibraryRouter);
   /* What generation.ts does to a row on disk before it picks a voice. */
   renderVoice = async (row, engine) => {
     const [c] = await hydrateCastReusedVoices(await withoutDeadSlots([row as CastCharacter]));
@@ -641,4 +643,147 @@ describe('a change is saved, but cast.json cannot be read back (#6259)', () => {
     }
     expect(onDisk('locked', 'Gone')[0].overrideTtsVoices).toEqual({ kokoro: { name: 'am_onyx' } });
   });
+});
+
+/* #6386 — the first save copies the linked voice onto the row; the tab still holds it as borrowed. */
+describe('a later save from the same tab keeps the voice an earlier save copied (#6386)', () => {
+  const KOKORO: Row = SOURCES['a design and presets, on Kokoro'];
+  const COQUI: Row = { ...KOKORO, ttsEngine: 'coqui' };
+  const books = (S: string, source: Row, own: Row) => {
+    writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...source })]);
+    writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
+    writeBook(S, 'Later', [eliza({ ...link(S, 'Source'), ...own })]);
+  };
+  const saved = (S: string) => onDisk(S, 'Later')[0];
+  const rename = (S: string, rows: Row[], n: number) =>
+    save(S, 'Later', rows.map((r) => ({ ...r, name: `Eliza ${n}` })));
+
+  it('after Unassign, over two more edits', async () => {
+    const S = 'again-unassign';
+    const lib = { libraryUuid: 'lib', provenance: 'designed' };
+    books(S, KOKORO, {
+      overrideTtsVoices: { qwen: { name: 'qwen-lib', ...lib }, coqui: { name: 'xtts-lib', ...lib } },
+    });
+    const res = await request(app).delete(
+      `/api/voice-library/lib/assign?bookId=${idOf(S, 'Later')}&characterId=eliza`,
+    );
+    expect(res.status).toBe(200);
+    expect(saved(S).overrideTtsVoices).toEqual({});
+    let rows = await openBook(S, 'Later');
+    for (const n of [1, 2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual(KOKORO.overrideTtsVoices);
+      expect(await renderVoice(saved(S), 'kokoro')).toBe('bf_emma');
+      /* Still borrowed in the tab, so that a new link replaces it. */
+      expect(rows[0].borrowedVoice.overrideTtsVoices).toEqual(KOKORO.overrideTtsVoices);
+    }
+  });
+
+  const OWN: Record<string, Row> = {
+    'an empty map': {},
+    'a Gemini pick': { gemini: { name: 'Puck' } },
+    'a Kokoro pick': { kokoro: { name: 'am_onyx' } },
+    'a Coqui pick': { coqui: { name: 'Craig Gutsy' } },
+  };
+  const cases = [KOKORO, COQUI].flatMap((source) =>
+    Object.keys(OWN).map((name) => [source.ttsEngine as string, name] as const),
+  );
+  it.each(cases)('from a %s source, beside %s', async (engine, name) => {
+    const S = `again-${engine}-${name}`.replaceAll(' ', '-');
+    const source = engine === 'coqui' ? COQUI : KOKORO;
+    books(S, source, { overrideTtsVoices: OWN[name] });
+    const slots = { ...source.overrideTtsVoices, ...OWN[name] };
+    let rows = await openBook(S, 'Later');
+    for (const n of [1, 2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual(slots);
+      expect(saved(S)).toMatchObject({ voiceUuid: 'u-src', ttsEngine: engine });
+      expect(await renderVoice(saved(S), 'kokoro')).toBe(slots[engine].name);
+    }
+  });
+
+  it('leaves a slot as cast.json has it now, changed or removed', async () => {
+    const S = 'again-removed-on-disk';
+    books(S, KOKORO, { overrideTtsVoices: {} });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    /* Another tab or route took the Coqui voice off the row and picked another Kokoro voice;
+       this tab still shows what it had. */
+    const { coqui: _gone, ...others } = saved(S).overrideTtsVoices;
+    const left = { ...others, kokoro: { name: 'am_onyx' } };
+    writeBook(S, 'Later', [{ ...saved(S), overrideTtsVoices: left }]);
+    for (const n of [2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual(left);
+    }
+  });
+
+  it('leaves out a borrowed slot that the tab no longer sends', async () => {
+    const S = 'again-removed-in-tab';
+    books(S, KOKORO, { overrideTtsVoices: {} });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    const { coqui: _gone, ...left } = rows[0].overrideTtsVoices;
+    rows = [{ ...rows[0], overrideTtsVoices: left }];
+    for (const n of [2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual(left);
+    }
+  });
+
+  it('does not bring a cleared pick back', async () => {
+    const S = 'again-cleared';
+    books(S, KOKORO, { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    const res = await request(app)
+      .put('/api/voices/eliza/override')
+      .send({ override: null, scope: 'book', bookId: idOf(S, 'Later') });
+    expect(res.status).toBeLessThan(300);
+    expect(saved(S).overrideTtsVoices).toBeUndefined();
+    rows = withSavedVoices(rows, rows, res.body.castVoices);
+    for (const n of [2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices?.kokoro?.name).not.toBe('am_onyx');
+    }
+  });
+
+  it('keeps a pick made in the tab after the copy', async () => {
+    const S = 'again-new-pick';
+    books(S, KOKORO, { overrideTtsVoices: {} });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    rows = reduce(
+      rows,
+      castSlice.actions.setOverrideVoiceName({ characterId: 'eliza', engine: 'kokoro', name: 'am_onyx' }),
+    );
+    for (const n of [2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual({ ...KOKORO.overrideTtsVoices, kokoro: { name: 'am_onyx' } });
+    }
+  });
+
+  it('still takes the voice of a link changed to another character of the same book', async () => {
+    const S = 'again-relink-twin';
+    books(S, SOURCES['an old design with no uuid'], { overrideTtsVoices: {} });
+    writeBook(S, 'Source', [
+      eliza({ voiceId: 'eliza', ...SOURCES['an old design with no uuid'] }),
+      { ...eliza({ voiceId: 'twin', ...OTHER }), id: 'twin' },
+    ]);
+    const rows = await rename(S, await openBook(S, 'Later'), 1);
+    await save(
+      S,
+      'Later',
+      rows.map((r) => ({ ...r, voiceId: 'twin', matchedFrom: { ...r.matchedFrom, characterId: 'twin' } })),
+    );
+    expect(await renderVoice(saved(S), 'kokoro')).toBe('qwen-u-other');
+  });
+
+  /* A source with no uuid: nothing else holds the old voice on the row. */
+  it.each(['a My voices design', 'an old design with no uuid'])(
+    'still takes the voice of a changed link, from %s',
+    async (name) => {
+      const S = `again-relink-${name}`.replaceAll(' ', '-');
+      books(S, SOURCES[name], { overrideTtsVoices: {} });
+      const rows = await rename(S, await openBook(S, 'Later'), 1);
+      await save(S, 'Later', rows.map((r) => ({ ...r, ...link(S, 'Other') })));
+      expect(await renderVoice(saved(S), 'kokoro')).toBe('qwen-u-other');
+    },
+  );
 });
