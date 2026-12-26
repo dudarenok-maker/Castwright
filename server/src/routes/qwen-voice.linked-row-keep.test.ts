@@ -271,7 +271,7 @@ describe('#6304 — a voice designed for a linked row is not replaced by the ear
 
   it('a voices folder that cannot be opened does not cost a row its uuid', async () => {
     seed({ voiceUuid: 'u_left' });
-    rmSync(qwenDir(), { recursive: true, force: true });
+    rmSync(qwenDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await castSave();
     expect(row('Book Two').voiceUuid).toBe('u_left');
   });
