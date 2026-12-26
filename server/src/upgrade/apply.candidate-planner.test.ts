@@ -290,26 +290,29 @@ describe('createApplySteps: planners come from the candidate', () => {
     expect(h.calls[0]).toEqual(['-m', 'pip', 'install', '--no-cache-dir', 'https://candidate.invalid/rocm-torch.whl']);
   });
 
-  it('(c) ORT plan and repair steps are the candidate’s; the original error surfaces', async () => {
-    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+  it('(c) the ORT plan is the candidate’s; a failed step asks whether ORT loads and calls no ortRepairSteps (#6170)', async () => {
+    let loads = true;
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {}, ortLoads: async () => loads });
     overrideExport(h.rel, 'install-ort.mjs', 'planOrtSwap',
       "() => ({ action: 'swap', steps: [['uninstall','-y','cand-ort'], ['install','cand-ort-gpu==9.9']] })");
     overrideExport(h.rel, 'install-ort.mjs', 'ortRepairSteps',
       "() => [['install','cand-ort-gpu==9.9','--repair-sentinel']]");
     h.run.mockImplementation(async (_py: string, args: string[]) => {
       h.calls.push(args);
-      if (args.includes('cand-ort-gpu==9.9') && !args.includes('--repair-sentinel')) throw new Error('step two failed');
+      if (args.includes('cand-ort-gpu==9.9')) throw new Error('step two failed');
     });
     await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    expect(flat(h.calls).slice(-2)).toEqual(['-m pip uninstall -y cand-ort', '-m pip install cand-ort-gpu==9.9']);
+
+    loads = false;
+    h.calls.length = 0;
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('step two failed');
-    const lines = flat(h.calls);
-    const tail = lines.slice(-3);
-    expect(tail).toEqual([
-      '-m pip uninstall -y cand-ort',
+    expect(flat(h.calls).slice(-2)).toEqual([
       '-m pip install cand-ort-gpu==9.9',
-      '-m pip install cand-ort-gpu==9.9 --repair-sentinel',
+      '-m pip install --force-reinstall --no-deps onnxruntime',
     ]);
-    expect(lines.some((l) => /onnxruntime/.test(l) && !l.includes('requirements'))).toBe(false);
+    expect(flat(h.calls).some((l) => l.includes('--repair-sentinel'))).toBe(false);
   });
 
   it('(d) markers default to the candidate’s functions (delete first, write last); injected seams still win', async () => {
