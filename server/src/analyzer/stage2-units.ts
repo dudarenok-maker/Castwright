@@ -9,7 +9,7 @@ import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { AnalysisEngine } from './model-id.js';
-import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -162,52 +162,6 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
     if (unit) extend(unit, piece);
   }
   return units;
-}
-
-/* Words that open or join a name and are not the name. */
-const NAME_ARTICLES = new Set(['the', 'a', 'an', 'of']);
-/* A word as a name is counted: apostrophes inside it kept (`O'Brien`). */
-const MENTION_RE = /\p{L}+(?:'\p{L}+)*/gu;
-
-/** The roster for a units prompt: characters `text` names most come first (name
-    or alias words, as the name index reads them), `narrator` before all; ties
-    keep their order. A minor character listed above the lead could otherwise
-    take all of the lead's lines. */
-export function orderRosterByMentions<T extends RosterEntry>(
-  roster: readonly T[],
-  text: string,
-  conventions: LanguageConventions,
-): T[] {
-  const straight = (s: string): string => s.replaceAll('’', "'");
-  /* Short names are indexed too; `idOf` decides when one counts. */
-  const { stems } = buildNameIndex(
-    /* The name goes in as an alias: the index then skips the lowercase words of
-       a multi-word one (`Lady with the Dog`). */
-    roster.map((c) => ({
-      id: c.id,
-      name: '',
-      aliases: [c.name, ...(c.aliases ?? [])].map(straight),
-    })),
-    { ...conventions, minStemLength: 1 },
-  );
-  const titles = new Set(conventions.abbreviations?.map((a) => a.toLowerCase()));
-  const idOf = (word: string): string | undefined => {
-    const stem = conventions.nameStemmer(word.toLowerCase());
-    if (NAME_ARTICLES.has(stem)) return undefined;
-    /* A short name is told from a word by its capital; `I` and `Mr` are neither. */
-    const short = stem.length < conventions.minStemLength;
-    if (short && (!/^\p{Lu}/u.test(word) || stem === 'i' || titles.has(stem))) return undefined;
-    return stems.get(stem);
-  };
-  const mentions = new Map<string, number>();
-  for (const [word] of straight(text).matchAll(MENTION_RE)) {
-    /* `d'Artagnan` may be listed as `Artagnan`: else try the parts. */
-    for (const id of idOf(word) ? [idOf(word)] : word.split("'").map(idOf)) {
-      if (id) mentions.set(id, (mentions.get(id) ?? 0) + 1);
-    }
-  }
-  const rank = (c: T) => (c.id === 'narrator' ? Infinity : (mentions.get(c.id) ?? 0));
-  return [...roster].sort((a, b) => rank(b) - rank(a));
 }
 
 /** The numbered units of a stage-2 call's body, in reading order: the dialogue

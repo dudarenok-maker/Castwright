@@ -36,6 +36,27 @@ The owner decided on 2026-12-25 that the units shape is not used on the Gemini a
 
 The format follows the engine in use when a chapter starts. A local or endpoint run that falls back to Gemini asks for full text from then on, whether phase 0 or phase 1 made the switch; a chapter already running at that moment may finish in the format it started with. A Gemini run has no fallback.
 
+## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
+
+Where this section and an older one disagree, this section wins.
+
+**Why.** The short format gave whole parts to the wrong character in some passages. Two differences between what the two formats give the model were tested on 120 English passages (share of speech words attributed to the right speaker):
+
+| Variant | Right |
+|---|---|
+| long format | 89.81% |
+| units, as built on 2026-12-24 | 86.20% |
+| units, cast in its original order | 86.66% |
+| units, original order, the text as prose before the numbered lines | 90.97% |
+
+The last variant is +1.16 points over the long format (95% interval +0.21 to +2.31). It writes 14 output tokens for every 71 the long format writes (20%), takes about 23% of its time, and reads 23% more input tokens. The order change alone did not help, and prose with the mention order was never tested, so exactly the tested combination is built.
+
+**Caveats.** 20 of the 120 passages were used to pick the candidates. On the other 100 the figures are: long 90.18, units as built on 2026-12-24 90.89, this variant 91.18, so most of the gain over the earlier units shape comes from the 20. The passages are cut mid-scene, so a real chapter's figures may differ.
+
+**What changed.** Both units prompts list the cast in its own order, as the long format does (the most-named-first order and `orderRosterByMentions` are gone). Both give the call's own text as the book prints it, inside `<text>` tags, and then the numbered lines. The wording is the measured one; a change to it needs a new measurement. The skill file and the long-format prompt are unchanged, and there is no knob.
+
+**Sizing.** Chunk budgets are still sized from the body. The units prompt is longer than the long-format one, so a limit can refuse it where the long-format call fits. A tokens-per-minute limit counts input only; our limiter refuses such a request before sending it (after a schema retry, the first request has already been sent and answered). An endpoint can also refuse it itself: an input cap, or a server that checks prompt plus `max_tokens` against the context when a manual Max output tokens value is set. Both now run that call in full text (`fallback reason=over-tpm`, and `over-limit` for a 413, whatever its text, or a 400 that `namesContextOrTokenLimit` recognises). Any other error still fails the call, including a size refusal sent as a 400 the recogniser has no pattern for, or as another status. The fallback target's size guard still measures the numbered lines alone.
+
 ## Revision 2026-12-24: the reply carries the unit number
 
 > Status: approved by the owner on 2026-12-24 and built in tasks 14 to 18, with the default then `full` (changed the same day, see "Decision 2026-12-24: on by default"). It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
@@ -115,7 +136,7 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length-mismatch` is no longer written, but the aggregation script still counts it, so old records stay readable.
 
-**Roster order.** Build `buildNameIndex(roster, conventions)` (`server/src/analyzer/dialogue-structure/name-matcher.ts`) and count, for each character, the words of the call's own text whose stem it maps to that id. Sort by that count, highest first; stable; `narrator` first. Counting only full names put characters the text calls by one name at the bottom.
+**Roster order.** *Superseded on 2026-12-26 (see that revision): both units prompts keep the cast order.* Build `buildNameIndex(roster, conventions)` (`server/src/analyzer/dialogue-structure/name-matcher.ts`) and count, for each character, the words of the call's own text whose stem it maps to that id. Sort by that count, highest first; stable; `narrator` first. Counting only full names put characters the text calls by one name at the bottom.
 
 **Bar 5, no lost speaker.** For each accepted `shadow` reply: take every non-narrator id that fullA and fullB **both** give to the same three or more units. If the units reply gives that id fewer than half of those units, record it in `lostSpeakers`. A person reads each case in the text, with the two answers in random order and not labelled. The row fails if in any of them the units reply gives the lines to the wrong person; another roster entry for the same person is not a failure, and is noted. The reading is needed because full text can be the wrong side: in chapter 11 of the sample both full-text replies gave three lines of a car scene to the protagonist's mother, who is not in it.
 
@@ -126,7 +147,6 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 - **Silent: a right number with a neighbour's speaker**, where the echo still matches. The number proves every line was answered, not that the answer belongs to it. Two lines swapped with each other is the likeliest form; SH-RUN and bar 5 are too coarse to see that.
 - **Silent: one character swapped for another** through a whole call. R3 removed the one case seen on this sample, and nothing checks for it at run time; bar 5 measures it on the box, which has not been done for the numbered shape although it is already the default. Two run-time checks were tried on the saved replies: one missed the swap, the other also flagged five good calls.
 - **Silent: R2 hides a little more.** If a line starts `It's` and its neighbour starts `It`, an echo of `it` now reads as `own`. This happened in 5 of the 136 echoes R2 accepted in the first three passes. EV-RUN still applies.
-- **The roster order is a bias, not a neutral list.** A minor character named often in a call moves up. A name two entries share counts for neither, so both sink.
 - **Bar 5 is coarse.** It cannot see a part of one or two lines, a loss of up to half of a character's lines, narrator lines given to a character, or two lines swapped with each other. Bar 2 bounds those only as a share of the text.
 
 ### Re-measurement (replaces the order in "Rollout" step 2; every other rule there still applies)
@@ -295,7 +315,7 @@ Examples (task 3): `He stopped. "... Fine."` gives `He stopped.` and `"... Fine.
 
 A new disk-only skill, `skills/audiobook-sentence-attribution-units.md`, skill name `per_chapter_stage2_units` in `SKILL_FILES` (`prompt.ts:18-40`) and **not** in `SKILL_TO_PROMPT_ID` (`:46-52`). It is the current skill with "What to produce" (`skills/audiobook-sentence-attribution.md:12-77`), "Rules" (`:78-91`) and the tag rule rewritten for units. "Attribution heuristics" (`:125-133`) and "Splitting dialogue from narrative tags" (`:134-177`) are kept word for word; "Emotion delivery (fs-25)" (`:93-123`) is kept word for word **except its last bullet**, the tag rule (`:120-123`), which the design also says to rewrite (see "Where the design and the code disagreed"). The splitting section still matters: it is how the model decides a unit needs a `split`. The rewritten "What to produce" tells the model to copy each unit's first word into `w` (the drift echo, U5), and each units builder variant's closing sentence says so too.
 
-The body is shown as numbered lines, one unit per line, a blank line between paragraphs:
+The body is shown twice since 2026-12-26 (#6294): first as the book prints it, inside `<text>` tags, then as numbered lines, one unit per line, a blank line between paragraphs. The numbered part looks like this:
 
 ```
 1: CHAPTER ONE
@@ -307,7 +327,7 @@ The body is shown as numbered lines, one unit per line, a blank line between par
 
 The number is followed by a colon, never brackets, so it cannot look like a parser tag. Tags stay in the unit text for the model to read.
 
-Both builders, `buildStage2ChapterInbox` (`analysis.ts:3443`) and `buildStage2ChunkInbox` (`:3509`), gain a units variant: the body is replaced by the numbered lines; the lead instruction "For every sentence in the … below, return the speaking character" (`:3465-3466`, `:3554-3556`) is replaced by one asking for one entry per numbered unit; and the closing "All `chapterId` values…" sentence (`:3468`, `:3558`) is replaced by one naming the units shape. The frontmatter's `chapterId:` metadata line stays. The system wrapper names `chapterId` as its camelCase example for every skill (`buildSystemInstruction`, `server/src/analyzer/runner/prompt.ts:79-87`); it becomes skill-aware, giving the units skill an example from its own fields, and is byte-identical for every other skill. The attribution-rules constants (`STAGE2_ATTRIBUTION_RULES` `:3374`, `STAGE2_ATTRIBUTION_RULES_CHUNK` `:3406`) are speaker rules and stay as they are. For `full` each builder's output is byte-identical to today.
+Both builders, `buildStage2ChapterInbox` (`analysis.ts:3443`) and `buildStage2ChunkInbox` (`:3509`), gain a units variant: the body is replaced by the two-part text above (numbered lines alone until 2026-12-26); the lead instruction "For every sentence in the … below, return the speaking character" (`:3465-3466`, `:3554-3556`) is replaced by one asking for one entry per numbered unit; and the closing "All `chapterId` values…" sentence (`:3468`, `:3558`) is replaced by one naming the units shape. The frontmatter's `chapterId:` metadata line stays. The system wrapper names `chapterId` as its camelCase example for every skill (`buildSystemInstruction`, `server/src/analyzer/runner/prompt.ts:79-87`); it becomes skill-aware, giving the units skill an example from its own fields, and is byte-identical for every other skill. The attribution-rules constants (`STAGE2_ATTRIBUTION_RULES` `:3374`, `STAGE2_ATTRIBUTION_RULES_CHUNK` `:3406`) are speaker rules and stay as they are. For `full` each builder's output is byte-identical to today.
 
 ### Wire shape (task 4)
 
@@ -426,7 +446,7 @@ Inside `callForBody`, when the gate passes and the knob is `compact`:
 1. Build the units for `subBody`. If there are none, run full text.
 2. Build the units prompt and call `runStage2ChapterUnits` (same arguments as `runStage2Chapter`, except `inputBody` is the rendered numbered lines, so the fallback analyzer's size guard (`server/src/analyzer/index.ts:406`) measures the line numbers too).
 3. `rehydrateUnitsStage2(subBody, chapterId, units, reply)`. On accept, return `{ sentences }`; the chunker, coverage guard, structure engine and persistence proceed unchanged.
-4. On a reject, or `AnalyzerInvalidOutputError` from the units call, log `[analysis:stage2-units] ch=<n> seq=<k> fallback reason=<reason>`, call `opts.onStreamReset?.()` (below), and run today's `runStage2Chapter` with today's prompt for the same span; return its result as if units were never tried.
+4. On a reject, or `AnalyzerInvalidOutputError` from the units call, log `[analysis:stage2-units] ch=<n> seq=<k> fallback reason=<reason>`, call `opts.onStreamReset?.()` (below), and run today's `runStage2Chapter` with today's prompt for the same span; return its result as if units were never tried. Since 2026-12-26 a `RequestExceedsTpmError` from the units call takes the same path (`reason=over-tpm`), as does a 413, or a 400 that names a context, token or length limit (`reason=over-limit`).
 5. Every other error propagates untouched. `AnalyzerTruncatedError` still reaches the chunker's re-split (`stage2-chunk.ts:439`, `:566`) and never triggers a full-text fallback; it is logged as `fallback reason=truncated` so the reject screen counts it.
 6. A test double without `runStage2ChapterUnits` runs full text.
 
@@ -529,7 +549,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **EV-RUN's false-reject rate** is 0 of 109 offline, which bounds it below about 2.7%, not below 1%; the noise stress (≤ 0.9%) is the supporting evidence. A false reject costs a fallback, never a voice.
 - **SH-RUN false flags** (1.4% at 10% neighbour noise offline) are measured live from `controlShRun`; only flags classified `shift` gate the flip, so a speech-only disagreement cannot block it, but a genuine full-text disagreement that crosses a narration or tag unit can.
 - **Word-free paragraphs** (an empty `""`, a dash-only line, `* * *`, Coalfall's closing `---`) yield no unit and no stored sentence. They hold no word, so nothing is lost to the coverage guard, and scene-break flags are computed from the body (task 9); a full-text reply that kept such a line as a sentence would differ there.
-- **Prompt cost** rises by about 400 to 500 tokens per call. Chunk budgets stay sized for the full-text shape, because a fallback re-runs the same span in full text.
+- **Prompt cost.** The units prompt carries the body twice; measured on 2026-12-26 it reads 23% more input tokens than the long format's. Chunk budgets stay sized for the full-text shape, because a fallback re-runs the same span in full text.
 - **Pretty-printing.** The skill asks for one minified line, and no grammar forces it. A model that indents its reply spends about twice the tokens (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply, though only 0.28 to 0.30 of today's raw replies, which are pretty-printed too) and can miss the 0.40 bar; the bar reads emitted tokens, so this shows up rather than hiding.
 - **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
@@ -537,7 +557,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Wrapped chapters** run full text, so the saving is lost on most PDFs and hard-wrapped text files.
 - **The wrapped-text rule can miss.** A chapter with only one or two wrapped lines, or wrapped lines that are under 2% of it, still gets the short format, and those sentences are cut at the line end. So is a list of unended lines set apart by blank lines.
 - **Line-by-line verse in an EPUB or MOBI usually gets the short format.** The extractors leave a blank line after each verse line when the source has a newline after `<br/>`, or puts each line in its own `<p>`, so the second sign counts nothing, and each line is stored as its own sentence. PR review ran the detector over 100 EPUB books: 34 chapters of 50 units or more stay short with at least 25% of their units cut at a line end, in 15 of the books (mostly poetry collections, but some novels too). Accepted: ignoring blank lines in the second sign would send 292 of the 2,891 EPUB chapters to full text, up from 134. The effect on the audio was not measured.
-- **Roster order counts some words that are not mentions.** A name part that is also an ordinary capitalised word counts wherever it appears: `He Yi` scores on every sentence that opens with "He". A name of two or more words written all in lowercase (`old woman`) scores nothing unless an alias names it. Both change only the order of the cast list in the units prompt.
+- **A body that holds `</text>`** closes the prose block early. The text after it is the same book text the long format sends unwrapped, and the reply is checked the same way.
 
 ## Follow-ups (not tasks here)
 
@@ -849,6 +869,8 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 - **Verify:** `npm --prefix server run test -- src/analyzer/stage2-units.test.ts`.
 
 ### Task 16. The units prompt lists the characters this text names most, first
+
+*Reversed on 2026-12-26 (#6294): the units prompt keeps the cast order. The task is kept as the record of what was built.*
 
 *Benefit (user):* a minor character no longer takes over a main character's lines because of where they sit in the cast list.
 

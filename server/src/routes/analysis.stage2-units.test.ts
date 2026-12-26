@@ -5,6 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, stage2Schema, type SentenceOutput, type Stage1Output } from '../handoff/schemas.js';
@@ -12,6 +15,7 @@ import { stage2HandoffKey, stage2UnitsHandoffKey, shadowRecordPath } from '../ha
 import { readPrompt } from '../config/prompts.js';
 import { configValue } from '../config/resolver.js';
 import { AnalyzerInvalidOutputError, AnalyzerTruncatedError } from '../analyzer/errors.js';
+import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
 import { buildStage2Units, renderUnitLines, shadowRecordSchema } from '../analyzer/stage2-units.js';
@@ -23,7 +27,15 @@ import { parseText } from '../parsers/text.js';
 import { createStage2ShapeLatch } from '../analyzer/stage2-output-shape.js';
 import { captureChapterStages } from '../analyzer/attribution-eval/run-eval.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
+import { OpenAIAnalyzer } from '../analyzer/openai.js';
+import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { attributeChapterStage2 } from './analysis.js';
+
+/* The transport reads its retry backoffs at import; without this a re-sent 429 or 500
+   waits seconds. */
+vi.hoisted(() => {
+  process.env.GEMINI_RETRY_BACKOFFS_MS = '10,10';
+});
 
 vi.mock('../config/prompts.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../config/prompts.js')>();
@@ -513,6 +525,26 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
         throw new AnalyzerInvalidOutputError('ollama', 'm', 'c2-ch1', 'bad shape', 'schema');
       }) as UnitsFn,
     ],
+    /* #6294 — the units prompt carries the text twice, so a tokens-per-minute limit the
+       full-text prompt fits can refuse it. */
+    [
+      'a units prompt over the tokens-per-minute limit',
+      'over-tpm',
+      (async () => {
+        throw new RequestExceedsTpmError('openai:e1/m', 8500, 8000);
+      }) as UnitsFn,
+    ],
+    /* A local run that fell back to Gemini: its SDK error carries `status`, not `httpStatus`. */
+    [
+      'a Gemini 400 naming the input limit',
+      'over-limit',
+      (async () => {
+        throw Object.assign(
+          new Error('The input token count (9000) exceeds the maximum number of tokens allowed (8000).'),
+          { status: 400 },
+        );
+      }) as UnitsFn,
+    ],
   ])('falls back to one full-text call on %s', async (_name, reason, units) => {
     const expected = await fullTextRun();
     const double = unitsDouble(units);
@@ -527,6 +559,129 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(double.full.mock.calls).toEqual([expected.call]);
     expect(result.sentences).toEqual(expected.sentences);
     expect(fallbackLines()).toEqual([`[analysis:stage2-units] ch=1 seq=0 fallback reason=${reason}`]);
+  });
+
+  /* #6294 — the real endpoint analyzer against a server that refuses the units prompt. */
+  describe('when the endpoint refuses the units call', () => {
+    const MANUSCRIPT = 'm_6294_endpoint';
+    let server: Server;
+    let posts: string[];
+
+    /* `message` null sends an empty body; `all` refuses the full-text call too. */
+    async function endpointRefusingUnits(status: number, message: string | null, all = false) {
+      posts = [];
+      server = createServer((req, res) => {
+        let raw = '';
+        req.on('data', (d) => (raw += d));
+        req.on('end', () => {
+          /* The analyzer lists the models before its first chat request. */
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ object: 'list', data: [] }));
+            return;
+          }
+          posts.push(raw);
+          if (raw.includes('split into the numbered lines') || (all && raw.includes('# Stage 2 '))) {
+            res.writeHead(status, { 'content-type': 'application/json' });
+            res.end(message === null ? '' : JSON.stringify({ error: { message, code: status } }));
+            return;
+          }
+          const content = JSON.stringify({ sentences: paragraphSentences(BODY) });
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+          res.end('data: [DONE]\n\n');
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+      const { port } = server.address() as AddressInfo;
+      const endpoint = analyzerEndpointSchema.parse({
+        id: 'lab',
+        name: 'Lab',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        gpu: 'any',
+        contextTokens: 32768,
+      });
+      return new OpenAIAnalyzer({ endpoint, apiKey: null, model: 'qwen3-30b' });
+    }
+
+    const runOn = (analyzer: Analyzer) =>
+      run(analyzer, CHAPTER, { manuscriptId: MANUSCRIPT, analyzerEngine: 'openai' });
+
+    afterEach(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      for (const sub of ['inbox', 'outbox']) {
+        const dir = fileURLToPath(new URL(`../../handoff/${sub}`, import.meta.url));
+        const names = await readdir(dir).catch(() => [] as string[]);
+        await Promise.all(
+          names.filter((n) => n.startsWith(MANUSCRIPT)).map((n) => rm(join(dir, n), { force: true })),
+        );
+      }
+    });
+
+    /* A 413 means "too large" by its status, so its text does not matter. */
+    it.each([
+      [
+        'a 400 naming a size limit',
+        400,
+        "This model's maximum context length is 16384 tokens. However, you requested 8192 output tokens and your prompt contains at least 8998 input tokens.",
+      ],
+      [
+        "a 413 with Groq's message",
+        413,
+        'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 8102, please reduce your message size and try again.',
+      ],
+      ['a 413 with an unknown message', 413, 'nope'],
+      ['a 413 with an empty body', 413, null],
+    ])('stores the full-text reply on %s', async (_name, status, message) => {
+      const analyzer = await endpointRefusingUnits(status, message);
+      const result = await runOn(analyzer);
+
+      /* The units call and the full-text call. A later structure-engine escalation
+         window is a different prompt. */
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(2);
+      expect(result.sentences.map((s) => s.text)).toEqual(
+        paragraphSentences(BODY).map((s) => s.text),
+      );
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=over-limit',
+      ]);
+    });
+
+    it.each([
+      ['a 400 about something else', 400, "'response_format.type' must be 'json_schema' or 'text'"],
+      ['a 404 whose text names a size limit', 404, 'exceeds the available context size'],
+      ['a 500 whose text names a size limit', 500, 'exceeds the available context size'],
+    ])('still throws on %s', async (_name, status, message) => {
+      const analyzer = await endpointRefusingUnits(status, message);
+
+      await expect(runOn(analyzer)).rejects.toMatchObject({ httpStatus: status });
+      /* A 500 is re-sent by the transport; none of these is followed by a full-text call. */
+      expect(posts).toHaveLength(status === 500 ? 3 : 1);
+      expect(posts.every((p) => p.includes('split into the numbered lines'))).toBe(true);
+      expect(fallbackLines()).toEqual([]);
+    });
+
+    /* The transport re-sends a 429 itself; its text does not make it a size refusal. */
+    it('does not treat a 429 as over the limit', async () => {
+      const analyzer = await endpointRefusingUnits(429, 'exceeds the available context size');
+
+      await expect(runOn(analyzer)).rejects.toMatchObject({ httpStatus: 429 });
+      expect(posts).toHaveLength(3);
+      expect(posts.every((p) => p.includes('split into the numbered lines'))).toBe(true);
+      expect(fallbackLines()).toEqual([]);
+    });
+
+    it('lets the full-text call report its own 413', async () => {
+      const analyzer = await endpointRefusingUnits(413, 'nope', true);
+
+      await expect(runOn(analyzer)).rejects.toMatchObject({ httpStatus: 413 });
+      expect(posts).toHaveLength(2);
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=over-limit',
+      ]);
+    });
   });
 
   it('runs the units call on the `units` override, whatever the knob and language list say', async () => {
