@@ -21,12 +21,32 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
 
+// main() probes the GPU and creates the venv through these; neither may run for real.
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  execSync: vi.fn(() => ''),
+  spawnSync: vi.fn(() => ({ status: 0, stdout: 'cp312\n' })),
+}));
+
 const SIDECAR_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tts-sidecar');
 const CPU_SENTENCE =
   'Kokoro will run on the CPU, which is slower: its GPU support could not be installed. ' +
   'The other voice engines still use the graphics card.';
 const loads = () => true;
 const loadsNothing = () => false;
+const NVIDIA_PREINSTALL = [
+  'install',
+  'torch==2.14.1+cu132',
+  'torchaudio==2.11.1+cu132',
+  'nvidia-cudnn-cu13==9.24.0.43',
+  'nvidia-cublas==13.4.1.3',
+  'nvidia-cufft==12.2.0.57',
+  'nvidia-cuda-runtime==13.2.86',
+  'nvidia-cuda-nvrtc==13.2.86',
+  'nvidia-nvjitlink==13.2.86',
+  '--index-url',
+  'https://download.pytorch.org/whl/cu132',
+];
 
 /** A fake `runPip` that records every pip arg list and fails the calls whose
     joined args match any `failOn` substring. */
@@ -61,15 +81,14 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
   });
   afterEach(() => stdoutSpy.mockRestore());
 
-  it('nvidia pre-installs cu128 torch, then the overlay, then swaps onnxruntime → onnxruntime-gpu', () => {
+  it('nvidia pre-installs cu132 torch and the CUDA libraries, then the overlay, then swaps onnxruntime → onnxruntime-gpu', () => {
     const pip = fakePip();
     expect(installForProfile('/py', 'nvidia', pip.run, 'win32', null)).toBe('nvidia');
     const joined = pip.calls.map((c) => c.join(' '));
-    // cu128 torch FIRST (PyPI default torch is CPU-only on Windows) — the exact
-    // pins are read from the overlay, so the overlay's torch==X is then satisfied.
-    expect(joined[0]).toMatch(
-      /^install torch==\S+ torchaudio==\S+ --index-url https:\/\/download\.pytorch\.org\/whl\/cu128$/,
-    );
+    // cu132 torch FIRST (PyPI default torch is CPU-only on Windows), in one call
+    // with the libraries it was built with; no --no-cache-dir, so a retry does not
+    // download everything again (#6319).
+    expect(pip.calls[0]).toEqual(NVIDIA_PREINSTALL);
     // overlay next (pulls plain onnxruntime via kokoro-onnx), then the GPU swap —
     // so onnxruntime-gpu unambiguously owns the shared onnxruntime/ namespace.
     expect(joined[1]).toMatch(/install -r .*nvidia-cuda\.txt/);
@@ -238,7 +257,9 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
     'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
   const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
   const CPU_INDEX =
-    'install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu';
+    'install torch==2.14.1 ; sys_platform != "darwin" torchaudio==2.11.1 ; sys_platform != "darwin" ' +
+    'torch==2.11.0 ; sys_platform == "darwin" torchaudio==2.11.0 ; sys_platform == "darwin" ' +
+    '--index-url https://download.pytorch.org/whl/cpu';
 
   it('in a container: the ROCm index first, then the amd overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
@@ -402,5 +423,66 @@ describe('installForProfile: Kokoro falls back to the CPU (#6170)', () => {
     const pip = fakePip(['onnxruntime-gpu']);
     main({ runPip: pip.run, ortLoads: loads });
     expect(readStamp(d)).toMatchObject({ profile: 'nvidia', reqHash });
+  });
+});
+
+describe('installForProfile: the NVIDIA pre-install is one pip call (#6319)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  beforeEach(() => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+  });
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** Run main() on an NVIDIA box, over no venv at all or over an outdated one. */
+  function setUp(kind: 'fresh' | 'in-place', pip: ReturnType<typeof fakePip>) {
+    const d = mkdtempSync(join(tmpdir(), 'venv-'));
+    dirs.push(d);
+    if (kind === 'in-place') {
+      const py = venvPythonPath(d, process.platform);
+      mkdirSync(dirname(py), { recursive: true });
+      writeFileSync(py, '');
+      const { pythonTag } = resolveRequired(SIDECAR_DIR, 'nvidia');
+      writeStamp(d, { pythonTag, profile: 'nvidia', reqHash: 'old' });
+    }
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    main({ runPip: pip.run, ortLoads: loads });
+  }
+
+  it.each(['fresh', 'in-place'] as const)('%s: the first pip call is the whole set', (kind) => {
+    const pip = fakePip();
+    setUp(kind, pip);
+    expect(pip.calls[0]).toEqual(NVIDIA_PREINSTALL);
+    expect(pip.calls.filter((c) => c.includes('--index-url'))).toHaveLength(1);
+  });
+
+  it.each(['fresh', 'in-place'] as const)('%s: when it fails, no other pip call runs', (kind) => {
+    const pip = fakePip(['--index-url']);
+    expect(() => setUp(kind, pip)).toThrow('exit 1');
+    expect(pip.calls).toEqual([NVIDIA_PREINSTALL]);
+  });
+
+  it('the error names the step, not the whole pip command', () => {
+    const pip = fakePip(['--index-url']);
+    let message = '';
+    try {
+      installForProfile('/py', 'nvidia', pip.run, 'win32', null);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toBe('torch pre-install failed for the nvidia overlay');
   });
 });

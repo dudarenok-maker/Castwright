@@ -298,7 +298,7 @@ export function VenvBootstrap({
         <div className="space-y-2">
           <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements.txt`}
+            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements/manual.txt`}
           </pre>
         </div>
 
@@ -307,7 +307,7 @@ export function VenvBootstrap({
             macOS / Linux
           </p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements.txt`}
+            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements/manual.txt`}
           </pre>
         </div>
 

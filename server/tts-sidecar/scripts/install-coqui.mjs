@@ -344,8 +344,8 @@ function main() {
     step('        python -m venv .venv');
     step(
       process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements.txt'
-        : '        .venv/bin/pip install -r requirements.txt',
+        ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
+        : '        .venv/bin/pip install -r requirements/manual.txt',
     );
     process.exit(1);
   }

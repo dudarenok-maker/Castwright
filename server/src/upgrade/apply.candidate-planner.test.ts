@@ -229,7 +229,7 @@ describe('createApplySteps: the profile comes from the candidate', () => {
 
 import { mkdirSync } from 'node:fs';
 // @ts-expect-error — standalone install script ships no .d.ts.
-import { planTorchPreinstall as runningPlanTorch } from '../../tts-sidecar/scripts/install-torch.mjs';
+import { TORCH_CUDA_INDEX } from '../../tts-sidecar/scripts/cuda-packages.mjs';
 
 const MARKER_CALLS = '__markerCalls';
 
@@ -267,7 +267,7 @@ function overrideExport(rel: string, file: string, name: string, body: string): 
 
 describe('createApplySteps: planners come from the candidate', () => {
   it('(a) torch index URL is the candidate planner’s', async () => {
-    const realUrl = (runningPlanTorch('nvidia', 'win32') as { url: string }).url;
+    const realUrl = TORCH_CUDA_INDEX as string;
     expect(realUrl).not.toBe('https://candidate.invalid/cu999');
     const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
     overrideExport(h.rel, 'install-torch.mjs', 'planTorchPreinstall',
@@ -356,6 +356,11 @@ describe('createApplySteps: a plan action this release does not understand is re
   const REFUSED_NO_TORCH_PINS =
     'candidate requirements overlay has no top-level torch/torchaudio pins this release can act on';
 
+  /** A candidate whose torch plan is `install-index`, the only kind that reads the overlay. */
+  const planFromIndex = (rel: string) =>
+    overrideExport(rel, 'install-torch.mjs', 'planTorchPreinstall',
+      "() => ({ action: 'install-index', url: 'https://candidate.invalid/cu999' })");
+
   it('(a) an unknown torch action on nvidia rejects at loadPlanner; pip never runs', async () => {
     const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
     overrideExport(h.rel, 'install-torch.mjs', 'planTorchPreinstall',
@@ -411,6 +416,7 @@ describe('createApplySteps: a plan action this release does not understand is re
 
   it('(f) an install-index plan whose overlay has no top-level torch pins rejects at loadPlanner; pip never runs', async () => {
     const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    planFromIndex(h.rel);
     const req = join(scriptsOf(h.rel), '..', 'requirements');
     writeFileSync(join(req, 'nvidia-cuda.txt'), '-r base.txt\n-r torch-cuda.txt\nqwen-tts==0.1\n');
     writeFileSync(join(req, 'torch-cuda.txt'), 'torch==2.12.0\ntorchaudio==2.12.0\n');
@@ -423,6 +429,7 @@ describe('createApplySteps: a plan action this release does not understand is re
 
   it('(h) an unreadable overlay is its own failure, not "no top-level pins"; path-free; pip never runs', async () => {
     const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    planFromIndex(h.rel);
     rmSync(join(scriptsOf(h.rel), '..', 'requirements', 'nvidia-cuda.txt'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const err = await h.steps.loadPlanner(h.rel).catch((e) => e);

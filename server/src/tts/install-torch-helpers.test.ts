@@ -3,11 +3,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { planTorchPreinstall, torchPreinstallPipArgs } from '../../tts-sidecar/scripts/install-torch.mjs';
 
 describe('planTorchPreinstall', () => {
-  it('nvidia → install-index from the cu128 index (PyPI default torch is CPU-only on Windows)', () => {
-    expect(planTorchPreinstall('nvidia', 'win32')).toEqual({
-      action: 'install-index',
-      url: 'https://download.pytorch.org/whl/cu128',
-    });
+  // `install`, not a new action: v1.17 and v1.18 updaters hand the list to pip.
+  it('nvidia → one install of eight specs from the cu132 index', () => {
+    const p = planTorchPreinstall('nvidia', 'win32');
+    expect(p.action).toBe('install');
+    expect(p.wheels).toHaveLength(10);
+    expect(p.wheels.slice(0, 2)).toEqual(['torch==2.14.1+cu132', 'torchaudio==2.11.1+cu132']);
+    expect(p.wheels.slice(-2)).toEqual(['--index-url', 'https://download.pytorch.org/whl/cu132']);
   });
 
   it('cpu on linux → install-index from the cpu index; win32 and apple → skip', () => {

@@ -15,8 +15,9 @@
 // upgrade is off there, so no older release plans it.
 // install-torch.mjs — pre-install torch BEFORE the engine packages, so
 // coqui-tts / qwen-tts-hf see it already satisfied: ROCm wheels for amd on win32,
-// a dedicated index for nvidia (cu128), cpu on linux, and amd in a container
-// (ROCm). No-op otherwise, where torch is pulled from PyPI via the overlay.
+// torch with the CUDA libraries from the cu132 index for nvidia, and a dedicated
+// index for cpu on linux and amd in a container (ROCm). No-op otherwise, where
+// torch is pulled from PyPI via the overlay.
 // Pure planner (planTorchPreinstall) + guarded CLI, mirroring install-qwen3.mjs.
 //
 // Usage (Phase 2 bootstrap wires this; manual form for testing):
@@ -33,9 +34,10 @@ import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 /**
  * Decide whether torch must be pre-installed BEFORE the requirements overlay for
  * this (profile, platform), and how:
- *   - AMD: from explicit `{wheels:[…]}` (alpha ROCm previews) → `install`.
- *   - from a torch-only `{source:'index', url}` → `install-index`: nvidia (cu128,
- *     because PyPI's default torch wheel is CPU-only on Windows), cpu on linux,
+ *   - from explicit `{wheels:[…]}`, passed to pip as they are → `install`:
+ *     amd on win32 (alpha ROCm previews), and nvidia (torch, torchaudio and the
+ *     CUDA libraries with their `--index-url`).
+ *   - from a torch-only `{source:'index', url}` → `install-index`: cpu on linux
  *     and amd in a container. The specs are the plan's `specs` when it has them,
  *     else read from the overlay by the caller.
  *   - otherwise torch comes from PyPI via the overlay (or, amd on native linux,
@@ -87,11 +89,8 @@ if (isDirectlyInvoked(import.meta.url)) {
   const overlaySpecs =
     plan.action === 'install-index' && !plan.specs
       ? readFileSync(
-          // Only nvidia and cpu plans lack `specs` (amd's carries its own).
-          new URL(
-            `../requirements/${profile === 'cpu' ? 'cpu.txt' : 'nvidia-cuda.txt'}`,
-            import.meta.url,
-          ),
+          // Only the cpu plan lacks `specs` (amd's carries its own).
+          new URL('../requirements/cpu.txt', import.meta.url),
           'utf8',
         )
           .split('\n')

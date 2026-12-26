@@ -156,8 +156,8 @@ const NO_PYTHON_INSTRUCTIONS =
   'Or install Python 3.12 from https://www.python.org/downloads/ and bootstrap manually:\n' +
   '  cd server/tts-sidecar\n' +
   '  py -3.12 -m venv .venv   (Windows)  /  python3.12 -m venv .venv   (macOS/Linux)\n' +
-  '  .venv/Scripts/python -m pip install -r requirements.txt   (Windows)  /  ' +
-  '.venv/bin/python -m pip install -r requirements.txt   (macOS/Linux)';
+  '  .venv/Scripts/python -m pip install -r requirements/manual.txt   (Windows)  /  ' +
+  '.venv/bin/python -m pip install -r requirements/manual.txt   (macOS/Linux)';
 
 export class VenvBootstrap {
   private jobs = new Map<string, VenvBootstrapJob>();

@@ -229,17 +229,31 @@ describe('pipInstall ORT marker wiring', () => {
     expect(checks[0]).toMatch(/python(\.exe)? -c import onnxruntime/);
   });
 
-  it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {
+  const NVIDIA_PREINSTALL =
+    'pip -m pip install --no-cache-dir torch==2.14.1+cu132 torchaudio==2.11.1+cu132 ' +
+    'nvidia-cudnn-cu13==9.24.0.43 nvidia-cublas==13.4.1.3 nvidia-cufft==12.2.0.57 ' +
+    'nvidia-cuda-runtime==13.2.86 nvidia-cuda-nvrtc==13.2.86 nvidia-nvjitlink==13.2.86 ' +
+    '--index-url https://download.pytorch.org/whl/cu132';
+
+  // loadPlanner runs assertPlansUnderstood, so this also shows the plan is accepted.
+  it('on nvidia installs torch and the CUDA libraries in one call BEFORE the overlay -r (#6319)', async () => {
     const h = harness('nvidia');
     await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
-    const idx = h.calls.findIndex((c) => c.includes('--index-url'));
+    expect(h.calls.filter((c) => c.includes('--index-url'))).toEqual([NVIDIA_PREINSTALL]);
     const overlay = h.calls.findIndex((c) => c.includes('install -r '));
-    expect(idx).toBeGreaterThan(-1);
-    expect(overlay).toBeGreaterThan(idx);
-    expect(h.calls[idx]).toMatch(
-      /^pip -m pip install torch==2\.11\.0 torchaudio==2\.11\.0 --index-url https:\/\/download\.pytorch\.org\/whl\/cu128$/,
-    );
+    expect(overlay).toBeGreaterThan(h.calls.indexOf(NVIDIA_PREINSTALL));
+  });
+
+  it('on nvidia, when the pre-install fails no other pip call runs (#6319)', async () => {
+    const h = harness('nvidia');
+    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
+      h.calls.push(`pip ${args.join(' ')}`);
+      throw new Error('no network');
+    });
+    await h.steps.loadPlanner(h.rel);
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('no network');
+    expect(h.calls.filter((c) => c.startsWith('pip '))).toEqual([NVIDIA_PREINSTALL]);
   });
 
   // The cpu recipe differs by platform (linux pre-installs from the cpu index),

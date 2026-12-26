@@ -46,7 +46,7 @@ const GRAPH_DIRS: readonly string[][] = [
 
 export async function loadCandidatePlanner(releaseDir: string): Promise<CandidatePlanner> {
   // Node's ESM cache is keyed by URL and a `?query` only busts the entry file, not the modules it
-  // imports (the cu128/ROCm URLs live in accelerator-profile.mjs). So load from a fresh per-call copy
+  // imports (the cu132 URL lives in cuda-packages.mjs, the ROCm ones in accelerator-profile.mjs). So load from a fresh per-call copy
   // of the whole import graph — new paths, nothing cached — and delete it once the modules are evaluated.
   const scratch = mkdtempSync(join(tmpdir(), 'cw-cand-'));
   try {
@@ -98,8 +98,8 @@ export function readTorchPinSpecs(overlayFile: string): string[] {
     .filter((l) => /^(torch|torchaudio)==/.test(l));
 }
 
-/** An `install-index` plan pre-installs the overlay's torch pins from the CUDA index; with no
- *  top-level pin to read, pip would take CPU torch from PyPI. Refuse before any pip call. */
+/** An `install-index` plan pre-installs the overlay's torch pins from the plan's index; with no
+ *  top-level pin to read, pip would take PyPI's build of torch. Refuse before any pip call. */
 export function assertTorchPinsPresent(planner: CandidatePlanner, profile: string, platform: string, overlayFile: string): void {
   if (planner.planTorchPreinstall(profile, platform).action !== 'install-index') return;
   let specs: string[];

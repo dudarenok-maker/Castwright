@@ -202,8 +202,8 @@ export function venvMissingHint(env = process.env) {
     'Create it first, then re-run:',
     '  python -m venv .venv',
     process.platform === 'win32'
-      ? '  .venv\\Scripts\\pip install -r requirements.txt'
-      : '  .venv/bin/pip install -r requirements.txt',
+      ? '  .venv\\Scripts\\pip install -r requirements\\manual.txt'
+      : '  .venv/bin/pip install -r requirements/manual.txt',
   ];
 }
 

@@ -44,7 +44,7 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     process.stdout.write('      Bootstrap once to enable this block in the gate:\n');
     process.stdout.write('        cd server/tts-sidecar\n');
     process.stdout.write('        python -m venv .venv\n');
-    process.stdout.write('        .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt\n\n');
+    process.stdout.write('        .venv/bin/python -m pip install -r requirements/manual.txt -r requirements-dev.txt\n\n');
     return 0;
   }
 

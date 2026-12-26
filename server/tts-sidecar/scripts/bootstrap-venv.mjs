@@ -140,8 +140,8 @@ function indexPreinstallArgs(torch, profile) {
 }
 
 /** Turn a failed ROCm attempt into a working CPU install. The ROCm torch goes
- *  first: `2.11.0+rocm7.2` satisfies `torch==2.11.0`, so it would otherwise stay
- *  (16 GB) under a `cpu` stamp. */
+ *  first, with its triton-rocm: nothing in the CPU overlay would remove that,
+ *  and the ROCm files (16 GB) must not stay under a `cpu` stamp. */
 function installCpuFallback(runPip, platform) {
   if (!runPip(['uninstall', '-y', 'torch', 'torchaudio', 'triton-rocm'])) return false;
   const torch = planTorchPreinstall('cpu', platform);
@@ -249,13 +249,20 @@ export function installForProfile(
     return 'cpu';
   }
 
-  // Some profiles need torch pre-installed from a dedicated index BEFORE the
-  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows;
-  // cpu on linux: the cpu index, because PyPI's default there is the CUDA build).
-  // Isolated `--index-url` for torch/torchaudio only — the overlay's pinned
-  // `torch==X` is then already satisfied by the index build. A failure here is
-  // fatal: better to fail loudly than install the wrong build from PyPI.
+  // Some profiles need torch pre-installed BEFORE the overlay, from a dedicated
+  // index (nvidia: cu132 with the CUDA libraries, because PyPI's default torch is
+  // CPU-only on Windows; cpu on linux: the cpu index, because PyPI's default there
+  // is the CUDA build). The overlay's pins are then already satisfied. A failure
+  // here is fatal: better to fail loudly than install the wrong build from PyPI,
+  // or a torch that cannot load beside the libraries it got.
   const torch = planTorchPreinstall(profile, platform);
+  if (torch.action === 'install') {
+    log(`pre-installing torch and its libraries for the ${profile} overlay`);
+    // No --no-cache-dir: a second try must not download everything again.
+    if (!runPip(['install', ...torch.wheels])) {
+      throw new Error(`torch pre-install failed for the ${profile} overlay`);
+    }
+  }
   if (torch.action === 'install-index') {
     const args = indexPreinstallArgs(torch, profile);
     if (args) {
