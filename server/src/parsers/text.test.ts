@@ -699,6 +699,17 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     expect(cleaned(`これはながいぶんです。\n${row}\nおわりです。`)).toBe(`これはながいぶんです。\n${out}\nおわりです。`);
   });
 
+  it.each([
+    ['starts', '|灯台《とうだい》の朝', '灯台の朝'],
+    ['ends', '朝の|灯台《とうだい》|', '朝の灯台|'],
+  ])('takes a | as the ruby mark in a line that only %s with one', (_name, source, out) => {
+    expect(cleaned(`これはながいぶんです。\n${source}`)).toBe(`これはながいぶんです。\n${out}`);
+  });
+
+  it('counts 〓 as part of a run of kanji', () => {
+    expect(cleaned('これはながいぶんです。彼は〓《おし》だ。')).toBe('これはながいぶんです。彼はおしだ。');
+  });
+
   it('counts 〆 as a kanji', () => {
     expect(cleaned('これは手紙の〆《しめ》だ。')).toBe('これは手紙の〆だ。');
   });
