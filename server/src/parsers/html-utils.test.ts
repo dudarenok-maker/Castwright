@@ -819,6 +819,14 @@ describe('stripRubyReadings (#6245)', () => {
     ['two characters and two kana', '<ruby>※※<rt>にわ</rt></ruby>だ。', 'にわだ。'],
     ['a kanji and an SVG picture, which counts once', '<ruby>森<svg><image href="g.png"/></svg><rt>もり</rt></ruby>だ。', 'もりだ。'],
     ['a part that stays after a part that does not', '<ruby>森<rt>もり</rt>各※背<rt>せ</rt></ruby>だ。', '森各※背せだ。'],
+    ['an empty reading before an image', `<ruby>食<rt>た</rt>べ<rt></rt>${IMG}<rt>もの</rt></ruby>だ。`, '食べものだ。'],
+    ['an empty reading before a ※', '<ruby>お<rt></rt>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a self-closed reading before a ※', '<ruby>お<rt/>※<rt>かし</rt></ruby>', 'おかし'],
+    ['text after a closed <rb>', '<ruby><rb>※</rb>乙<rt>おし</rt></ruby>だ。', 'おし乙だ。'],
+    ['two <rb> and two readings', '<ruby><rb>※</rb><rb>都</rb><rt>きょう</rt><rt>と</rt></ruby>だ。', 'きょうとだ。'],
+    ['an empty <rb>', '<ruby><rb></rb>※<rt>おし</rt></ruby>だ。', 'おしだ。'],
+    ['words before an <rb>', '<ruby>彼はあの<rb>※</rb><rt>おし</rt></ruby>だ。', '彼はあのおしだ。'],
+    ['two <rb> after a part with a reading', '<ruby>山<rt>やま</rt><rb>※</rb><rb>都</rb><rt>きょう</rt><rt>と</rt></ruby>だ。', '山きょうとだ。'],
   ])('loses no word with %s', (_name, html, out) => {
     expect(read(html)).toBe(out);
   });
