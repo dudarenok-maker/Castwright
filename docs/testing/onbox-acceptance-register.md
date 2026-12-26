@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 37 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 10 |
+| — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**61 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -737,6 +737,22 @@ Assign now copies the voice: a new route writes new voice files for the target c
 
 **Criteria:** This row. Clears when the three bullets are recorded with the voice names and what was heard. Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243).
 
+### A148 · Kokoro falls back to the CPU, says so, and gets the GPU back on a retry ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **the GPU box, a throwaway voice engine runtime, network**
+
+A failed GPU swap for ONNX Runtime no longer fails setup. The automated tests inject pip and the load check, so no real install, no real engine and no real card has run this path.
+
+**Owed:**
+
+- **Setup finishes without the GPU build.** With the `onnxruntime-gpu` download blocked, run setup. It finishes, the runtime's stamp says `nvidia`, and plain `onnxruntime` is installed.
+- **The app says so and both cards of work are right.** Start the app on that runtime. The banner, the runtime card and the Kokoro card say Kokoro runs on the CPU. A Kokoro line renders on the CPU and a Qwen line on the GPU.
+- **The retry brings the GPU back.** Unblock the download and press **Try the GPU again**. After a reload the notices are gone and Kokoro reports `cuda`.
+
+**Proven so far:** `server/src/tts/install-ort-helpers.test.ts`, `bootstrap-venv-helpers.test.ts`, `ort-restore.test.ts` and `e2e/kokoro-cpu-banner.spec.ts` prove the fallback and the notice with injected pip and a mock. Nothing on the box.
+
+**Setup:** The GPU box with a throwaway runtime (`SIDECAR_VENV_DIR`), never the real one, on a build that contains the #6170 change.
+
+**Criteria:** This row and plan [311](../features/311-kokoro-cpu-fallback-notice.md), "Manual acceptance walkthrough". Clears when the three bullets are recorded with what was seen. Issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
+
 ### A149 · Updating an installed release to Transformers 5 works, from v1.18.0 and v1.16.0 ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases with Coqui and Qwen**
 
 Users update with their old release's updater, so nothing can be fixed for them afterwards. These four checks **must pass before the v1.19.0 tag**, and a failure holds the tag. No real updater run has been made.
@@ -870,7 +886,7 @@ The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `co
 - `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against a run with the knob at `full`. Run the walkthrough's steps 2 to 4.
 - Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 - Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).
-- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all four; the fourth, for the wrapped-lines gate, is new and has not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id>` once and writes no `stagec2-ch*` file.
+- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id> (source)` once and writes no `stagec2-ch*` file; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
 - Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
 
 **Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
@@ -1320,6 +1336,19 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
+### BLK110 · Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **a Linux ARM machine with an NVIDIA GPU**
+
+`onnxruntime-gpu` 1.26 has no `aarch64` wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of #6170 was asked to try v1.19.
+
+**Owed:**
+
+- **Setup finishes.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on a runtime that stopped at this step. It finishes and Qwen uses the GPU.
+- **The app says why.** The banner and the runtime card say Kokoro's GPU support is not available for ARM processors yet, the Kokoro card has no **Try the GPU again** button, and a Kokoro line renders.
+
+**Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
+
+**Criteria:** The bullets above; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
 
 ### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
 

@@ -152,6 +152,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', qwenVoiceRouter);
   app.use('/api/books', castDeclineVoiceLinkRouter);
+  const { castLinkPriorRouter } = await import('./cast-link-prior.js');
+  app.use('/api/books', castLinkPriorRouter);
 });
 
 beforeEach(() => {
@@ -367,5 +369,25 @@ describe('Y1 — the holder scan stays in the series', () => {
     const n = row('Book Two').voiceUuid;
     expect(row('Book One').voiceUuid, 'the in-series share was dropped').toBe(n);
     expect(row('Book Three').voiceUuid).toBe(n);
+  });
+});
+
+describe('#6304 — a hand-linked character shares the earlier book\'s voice', () => {
+  it("redesigning it rewrites the earlier book's voice file, as with the automatic link", async () => {
+    seedNeverDesigned();
+    writeBook('Book One', [
+      { ...legacy, voiceUuid: 'u1', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-u1' } } },
+    ]);
+    writeBook('Book Two', [{ ...legacy, voiceId: 'v_two' }]);
+    writeFileSync(pt('qwen-u1'), 'ONE');
+    const linked = await request(app)
+      .post(`/api/books/${ids['Book Two']}/cast/link-prior`)
+      .send({ sourceCharacterId: 'wren', targetBookId: ids['Book One'], targetCharacterId: 'wren' });
+    expect(linked.status, JSON.stringify(linked.body)).toBe(200);
+
+    const redesigned = await design('Book Two');
+    expect(redesigned.status, JSON.stringify(redesigned.body)).toBe(200);
+    expect(redesigned.body.voiceId).toBe('qwen-u1');
+    expect(readFileSync(pt('qwen-u1'), 'utf8')).not.toBe('ONE');
   });
 });

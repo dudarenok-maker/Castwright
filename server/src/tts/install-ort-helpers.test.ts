@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -146,27 +147,49 @@ describe('planOrtSwap install-before-uninstall (#5771)', () => {
 });
 
 describe('runOrtSwapSteps (the CLI loop)', () => {
-  it('a failing step past the uninstall runs the repair and returns the ORIGINAL exit code, even if the repair fails', () => {
+  it('a failing step past the uninstall falls back to the CPU and returns the ORIGINAL exit code', () => {
     const plan = planOrtSwap('nvidia', 'win32');
     const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
     const calls: string[][] = [];
     let installs = 0;
+    let checks = 0;
     const spawn = (_py: string, args: string[]) => {
-      calls.push(args.slice(2));
-      if (args[2] === 'install') {
-        installs += 1;
-        if (installs === 2) return { status: 7 }; // the relay install fails
-        if (installs === 3) return { status: 9 }; // ...and the repair fails too
+      if (args[0] === '-c') {
+        calls.push(args);
+        return { status: ++checks === 1 ? 1 : 0 }; // nothing loads until the CPU step
       }
+      calls.push(args.slice(2));
+      if (args[2] === 'install' && ++installs === 2) return { status: 7 };
       return { status: 0 };
     };
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
+      expect(calls.slice(3)).toEqual([ORT_LOAD_CHECK, ORT_CPU_STEP, ORT_LOAD_CHECK]);
+      expect(out.mock.calls.map((c) => String(c[0])).join('')).toContain('Kokoro can run on the CPU');
     } finally {
+      out.mockRestore();
+      err.mockRestore();
       rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-    expect(installs).toBe(3); // the repair really ran
-    expect(calls[calls.length - 1]).toEqual(ortRepairSteps(plan, 2)[0]);
+  });
+
+  it('says so when Kokoro cannot run on the CPU either', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, () => ({ status: 3 }))).toBe(3);
+      expect(out.mock.calls.map((c) => String(c[0])).join('')).toContain(
+        'Kokoro cannot run on the CPU',
+      );
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+      rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it('deletes our marker BEFORE the first pip call, and again when a step fails (#2192)', () => {
@@ -200,16 +223,21 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     }
   });
 
-  it('a failure at the first step runs no repair', () => {
+  it('a failure at the first step with a loading runtime runs no further pip call', () => {
     const plan = planOrtSwap('nvidia', 'win32');
     const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
     const calls: string[][] = [];
+    const spawn = (_p: string, a: string[]) => {
+      calls.push(a);
+      return { status: a[0] === '-c' ? 0 : 3 };
+    };
     try {
-      expect(runOrtSwapSteps('python', venv, plan, (_p: string, a: string[]) => (calls.push(a), { status: 3 }))).toBe(3);
+      expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(3);
     } finally {
       rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(ORT_LOAD_CHECK);
   });
 
   it('returns 0 when every step succeeds', () => {
@@ -220,5 +248,95 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     } finally {
       rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  });
+});
+
+describe('fallBackToCpuOrt (#6170)', () => {
+  it('loads: true, no pip call', () => {
+    const runPip = vi.fn(() => true);
+    expect(fallBackToCpuOrt({ runPip, ortLoads: () => true })).toBe(true);
+    expect(runPip).not.toHaveBeenCalled();
+  });
+
+  it('does not load: installs the plain build, then asks again', () => {
+    const runPip = vi.fn(() => true);
+    const ortLoads = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(fallBackToCpuOrt({ runPip, ortLoads })).toBe(true);
+    expect(runPip.mock.calls).toEqual([[ORT_CPU_STEP]]);
+  });
+
+  it('false when the CPU step fails, still does not load, or anything throws', () => {
+    expect(fallBackToCpuOrt({ runPip: () => false, ortLoads: () => false })).toBe(false);
+    expect(fallBackToCpuOrt({ runPip: () => true, ortLoads: () => false })).toBe(false);
+    const boom = () => {
+      throw new Error('boom');
+    };
+    expect(fallBackToCpuOrt({ runPip: () => true, ortLoads: boom })).toBe(false);
+  });
+});
+
+describe('ortSwapComplete and kokoroCpuReason (#6170)', () => {
+  const venvs: string[] = [];
+  afterEach(() => {
+    for (const d of venvs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const venv = (opts?: Parameters<typeof fakeOrtVenv>[0]) => {
+    const d = fakeOrtVenv(opts);
+    venvs.push(d);
+    return d;
+  };
+  const reason = (venvDir: string, platform = 'linux', arch = 'x64', profile = 'nvidia') =>
+    kokoroCpuReason({ venvDir, profile, platform, arch });
+  const complete = (d: string) => ortSwapComplete(d, 'onnxruntime-gpu');
+
+  it('a complete GPU runtime: complete, no reason', () => {
+    const d = venv();
+    expect(complete(d)).toBe(true);
+    expect(reason(d)).toBeNull();
+  });
+
+  it('plain build: incomplete, not-installed', () => {
+    const d = venv({ owner: 'plain' });
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBe('not-installed');
+  });
+
+  it('GPU files beside a real plain dist-info: incomplete', () => {
+    const d = venv({ plainDist: true });
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBe('not-installed');
+  });
+
+  it.each(NVIDIA_DISTS)('GPU without %s: incomplete', (missing) => {
+    const d = venv({ nvidia: NVIDIA_DISTS.filter((n) => n !== missing) });
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBe('not-installed');
+  });
+
+  it.each(['gutted', 'empty'] as const)('%s runtime: incomplete, no reason', (owner) => {
+    const d = venv({ owner });
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBeNull();
+  });
+
+  it('missing venv: incomplete, no reason', () => {
+    const d = join(tmpdir(), 'ort-venv-does-not-exist');
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBeNull();
+  });
+
+  it.each([
+    ['linux', 'arm64', 'no-build'],
+    ['win32', 'arm64', 'no-build'],
+    ['linux', 'x64', 'not-installed'],
+    ['win32', 'x64', 'not-installed'],
+    ['darwin', 'arm64', null],
+  ])('%s/%s with the plain build → %s', (platform, arch, expected) => {
+    expect(reason(venv({ owner: 'plain' }), platform, arch)).toBe(expected);
+  });
+
+  it.each(['cpu', 'amd', 'apple'])('the %s profile wants no swap: null', (profile) => {
+    expect(reason(venv({ owner: 'plain' }), 'linux', 'x64', profile)).toBeNull();
   });
 });

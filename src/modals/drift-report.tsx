@@ -5,6 +5,8 @@ import { CHAR_COLORS } from '../lib/colors';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
 import { api } from '../lib/api';
 import { useAppSelector } from '../store';
+import { rowSampleSubject } from '../lib/tts-voice-mapping';
+import { buildCharacterHint } from '../lib/build-character-hint';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { useAbAudition, type AbSide, type AbSideKey } from '../lib/use-ab-audition';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
@@ -1016,20 +1018,10 @@ function DriftListenWidget({
           const effectiveEngine = character?.ttsEngine ?? engineForModelKey(ttsModelKey);
           const sample = await api.getVoiceSample({
             voiceId: voice.id,
-            voice,
+            /* The row's own voice, not the merged card's (#6259). */
+            voice: character ? rowSampleSubject(voice, character, effectiveEngine) : voice,
             modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
-            characterHint: character
-              ? {
-                  description: character.description,
-                  gender: character.gender as 'male' | 'female' | 'neutral' | undefined,
-                  ageRange: character.ageRange as
-                    | 'child'
-                    | 'teen'
-                    | 'adult'
-                    | 'elderly'
-                    | undefined,
-                }
-              : undefined,
+            characterHint: character ? buildCharacterHint(character) : undefined,
           });
           url = sample.url;
           if (!mountedRef.current) return;

@@ -14,7 +14,8 @@ import type { AnalysisEngine } from '../analyzer/model-id.js';
 import { UNIT_LANGUAGES } from '../analyzer/stage2-units.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
 import { clearAnalysisCache, saveAnalysisCache, ANALYSIS_CACHE_VERSION } from '../store/analysis-cache.js';
-import { getManuscript, putManuscript, removeManuscript } from '../store/manuscripts.js';
+import { getManuscript, putManuscript, removeManuscript, type ManuscriptFormat } from '../store/manuscripts.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 import { runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 
 const picked = vi.hoisted(() => ({ phase1: undefined as unknown, pipelined: false, clamped: false }));
@@ -109,11 +110,13 @@ async function runJob(
     fallbackSwitch,
     body = 'He walked home. '.repeat(20),
     bodies,
+    format = 'plaintext',
   }: {
     chapters?: number;
     fallbackSwitch?: RunFallbackSwitch;
     body?: string;
     bodies?: string[];
+    format?: ManuscriptFormat;
   } = {},
 ) {
   const manuscriptId = `test-units-engine-${kind}-${phase1.engine}-${Date.now()}`;
@@ -124,7 +127,7 @@ async function runJob(
   }));
   putManuscript({
     manuscriptId,
-    format: 'plaintext',
+    format,
     title: 'Stub',
     wordCount: 60,
     byteSize: 1000,
@@ -204,6 +207,26 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', undefined);
     const phase1 = doubles();
     await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine));
+
+    expect(phase1.units.mock.calls.length > 0).toBe(short);
+    expect(phase1.full.mock.calls.length > 0).toBe(!short);
+  }, 60_000);
+
+  /* #6301 — the job says where the text came from: only plain text is joined. */
+  it.each([
+    ['plaintext', true],
+    ['pdf', false],
+  ] as const)('a chapter with wrapped lines from %s makes a units call: %s', async (format, short) => {
+    const body = wrapLines(
+      [
+        'The lamp in the harbour office had been burning since four, and nobody had come along to put it out.',
+        'He set the ledger on the desk and ran a finger down the column of names until he found the one he wanted.',
+        'Outside, the tide had turned, and the boats were knocking softly against the wall of the quay as he left.',
+        'It took him most of an hour to walk home, and the rain kept him company for every single step of the way.',
+      ].join('\n\n'),
+    );
+    const phase1 = doubles();
+    await runJob(kind, selection(doubles().analyzer, 'local'), selection(phase1.analyzer, 'local'), { body, format });
 
     expect(phase1.units.mock.calls.length > 0).toBe(short);
     expect(phase1.full.mock.calls.length > 0).toBe(!short);

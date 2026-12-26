@@ -74,7 +74,16 @@ import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFail
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import { withDesignLock, designBusyKind, isAnalysisBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
+import {
+  withDesignLock,
+  designBusyKind,
+  isAnalysisBusy,
+  markDesignBusy,
+  clearDesignBusy,
+  markRowDesigning,
+  clearRowDesigning,
+} from '../tts/design-lock.js';
+import { PREVIEW_SUFFIX, previewTag, previewVoiceIdFor } from '../tts/preview-voice-id.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
@@ -86,6 +95,8 @@ import {
   voiceSamplePublicUrl,
 } from '../tts/voice-sample-cache.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
+import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
 import {
   legacyKeyHolderBookIds,
@@ -1629,18 +1640,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
    `discard-voice` to drop the preview. Keeping the COMMITTED id stable
    (`qwen-<id>`) avoids rippling the reuse/series/duplicate-detection logic that
    keys on it. */
-const PREVIEW_SUFFIX = '-preview';
-/* #3992 / #4028 — a preview belongs to ONE row: its id ends in a tag of the
-   row's (bookId, characterId), so two linked rows on one voice never share a
-   preview, a decline can drop exactly the moved rows' previews, and a row can
-   discard its own preview after its key moved (the tag, not the key, proves it
-   staged it). */
-function previewTag(bookId: string, characterId: string): string {
-  return createHash('sha1').update(`${bookId}|${characterId}`).digest('hex').slice(0, 10);
-}
-export function previewVoiceIdFor(realVoiceId: string, bookId: string, characterId: string): string {
-  return `${realVoiceId}${PREVIEW_SUFFIX}-${previewTag(bookId, characterId)}`;
-}
+export { previewVoiceIdFor };
 function isOwnStalePreview(previewVoiceId: string, bookId: string, characterId: string): boolean {
   if (!previewVoiceId.startsWith('qwen-') || !previewVoiceId.endsWith(`${PREVIEW_SUFFIX}-${previewTag(bookId, characterId)}`)) {
     return false;
@@ -2363,6 +2363,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         baseVoiceId = qwenStorageKey(start, p.characterId);
         const w: DesignWatcher = { key: baseVoiceId, linkId: start.voiceId ?? start.id };
         designWatchers.set(tag, w);
+        markRowDesigning(p.bookId, p.characterId); // #6304
         return w;
       });
       /* #4040 — the base `rev` this variant is recorded against, read before the
@@ -2444,6 +2445,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       throw e;
     } finally {
       designWatchers.delete(tag);
+      clearRowDesigning(p.bookId, p.characterId);
     }
   });
 
@@ -2763,6 +2765,7 @@ qwenVoiceRouter.post(
          qwen slot so generation can resolve it (Wave 2) and the cast UI can show
          the Variants badge. The base-voice design itself still persists via the
          drawer's Save. */
+      let castVoices: Awaited<ReturnType<typeof castVoicesAfterWrite>>;
       if (emotion && body.preview !== true) {
         /* Propagate the variant across the series (linked cast) — book-scoped
            only for a standalone, or (F8) a book whose cast is not confirmed.
@@ -2791,10 +2794,12 @@ qwenVoiceRouter.post(
            'skippedClone' is new, deliberate refusal-reporting behaviour;
            'notFound' intentionally keeps today's behaviour, named rather
            than left as a silent fallthrough. */
+        /* #6259 — the row now holds a Qwen slot of its own, not a borrowed one. */
+        castVoices = await castVoicesAfterWrite(bookDir);
       }
       /* srv-43 — return voiceUuid so the drawer can stamp it locally without
          a refetch; the /sample player needs it to hit the uuid-keyed cache. */
-      return res.status(200).json({ voiceId, url, voiceUuid });
+      return res.status(200).json({ voiceId, url, voiceUuid, castVoices });
     } catch (e) {
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
       /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series
@@ -3167,7 +3172,9 @@ qwenVoiceRouter.post(
    linked book, a declined one, a same-book sibling) may still name them, and a
    lock-free "does anyone else name it" check here kept racing writers that add a
    holder. The startup sweep (sweepOrphanVariantFiles) removes the files no cast
-   row names. */
+   row names.
+   #6259 — a variant that the row only has through its link is removed from this
+   row alone: the row gets its own copy of the linked voice without it. */
 qwenVoiceRouter.delete(
   '/:bookId/cast/:characterId/emotion-variant/:emotion',
   async (req: Request, res: Response) => {
@@ -3184,14 +3191,18 @@ qwenVoiceRouter.delete(
     const outcome = await withBookOp(bookId, async (located) => {
     const found = await withCastLock(located.bookDir, async (): Promise<boolean> => {
       const cast = await readJson<CastFile>(castJsonPath(located.bookDir));
-      const character = cast?.characters?.find((c) => c.id === characterId);
-      if (!character || !cast) return false;
+      const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
+      if (!cast || at < 0) return false;
 
       /* Drop the slot from cast.json (preserving base + sibling variants). */
+      const [character] = structuredClone(
+        await hydrateCastReusedVoices([cast.characters[at]], createWorkspaceCastLoader({ failClosed: true })),
+      );
       const qwenSlot = character.overrideTtsVoices?.qwen;
       if (qwenSlot?.variants && emotion in qwenSlot.variants) {
         delete qwenSlot.variants[emotion as Exclude<Emotion, 'neutral'>];
         if (Object.keys(qwenSlot.variants).length === 0) delete qwenSlot.variants;
+        cast.characters[at] = character;
         await writeJsonAtomic(castJsonPath(located.bookDir), cast);
       }
       return true;
@@ -3201,7 +3212,8 @@ qwenVoiceRouter.delete(
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
 
-    return res.status(200).json({ ok: true, removed: emotion });
+    const castVoices = await castVoicesAfterWrite(located.bookDir);
+    return res.status(200).json({ ok: true, removed: emotion, castVoices });
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     return outcome;

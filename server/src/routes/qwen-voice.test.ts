@@ -1764,7 +1764,7 @@ describe('DELETE /api/books/:bookId/cast/:characterId/emotion-variant/:emotion (
     const res = await request(app).delete(`/api/books/${bookId}/cast/maerin/emotion-variant/angry`);
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, removed: 'angry' });
+    expect(res.body).toEqual({ ok: true, removed: 'angry', castVoices: expect.any(Array) });
 
     const maerin = readCast().characters.find((c) => c.id === 'maerin')!;
     const qwen = maerin.overrideTtsVoices as { qwen: { name: string; variants?: Record<string, unknown> } };
@@ -1820,7 +1820,7 @@ describe('DELETE /api/books/:bookId/cast/:characterId/emotion-variant/:emotion (
     // maerin has no variants in the default cast (beforeEach wrote it).
     const res = await request(app).delete(`/api/books/${bookId}/cast/maerin/emotion-variant/excited`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, removed: 'excited' });
+    expect(res.body).toEqual({ ok: true, removed: 'excited', castVoices: expect.any(Array) });
   });
 
   /* #3773 — cast-lock-alone proof for the DELETE route. The route-level race

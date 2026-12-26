@@ -69,6 +69,7 @@ import {
   hasClonedSlotAmongMatches,
 } from './voices.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { ScanBlindError } from '../workspace/scan-blind.js';
 import {
@@ -830,7 +831,8 @@ async function runDesignJob(
                  is a genuinely empty write, not a refusal, and reported no
                  differently than it always was before this task. */
               job.done += 1;
-              broadcast(job, { type: 'variant_designed', characterId, emotion, voiceId,
+              const castVoices = await castVoicesAfterWrite(job.bookDir); // #6259
+              broadcast(job, { type: 'variant_designed', characterId, emotion, voiceId, castVoices,
                 ...(fellBackToDesignVoice ? { viaFallback: true, fallbackReason } : {}) });
             }
           }

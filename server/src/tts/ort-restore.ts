@@ -13,28 +13,36 @@
  *      TWO same-name dist-infos and can no-op the uninstall, leaving the plain
  *      build in place (and ensureOrtMarker at the next boot would then trust a
  *      marker that certifies a clobbered venv);
- *   2. delete it again if any step fails, then rethrow — never leave a marker
- *      that certifies a swap that did not complete;
+ *   2. delete it again if any step or the marker write fails — never leave a
+ *      marker that certifies a swap that did not complete;
  *   3. write it LAST, only after every step succeeded.
+ * A failed swap is not fatal while ONNX Runtime still loads (#6170): the
+ * restore asks, installs plain `onnxruntime` if nothing loads, and reports
+ * 'cpu-fallback'. It uninstalls nothing on that path. Only "nothing loads"
+ * rethrows the original error.
  * Unlike those three callers this runs on a venv that usually needs NOTHING:
- * when the GPU build already owns the namespace with no stray plain dist-info
- * (the exact state ensureOrtMarker treats as healthy), the force-reinstall is
- * skipped and the marker is only re-certified.
+ * when the GPU support is already complete (ortSwapComplete), the
+ * force-reinstall is skipped and the marker is only re-certified.
  *
- * Pure orchestration over an injected async `runPip` — the caller owns the
- * subprocess (and MUST run this with the sidecar held down: the swap replaces
- * the very DLLs the sidecar maps). Never spawns anything itself. */
+ * Pure orchestration over an injected async `runPip` and `ortLoads` — the
+ * caller owns the subprocess (and MUST run this with the sidecar held down: the
+ * swap replaces the very DLLs the sidecar maps). Never spawns anything itself. */
 
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, sitePackagesDir, detectOrtOwner, findPlainOrtDistInfos, readInstalledOrtVersion } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, ortSwapComplete, ORT_LOAD_CHECK, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
+
+/** Python arguments for the "does ONNX Runtime load" check the callers run. */
+export const ORT_LOAD_CHECK_ARGS = ORT_LOAD_CHECK as readonly string[];
 
 export type OrtRestoreOutcome =
   /** The profile wants plain onnxruntime — nothing to swap; any marker of ours is removed. */
   | 'not-needed'
-  /** The GPU build already cleanly owns the namespace — no pip; marker re-certified. */
+  /** The GPU support is already complete — no pip; marker re-certified. */
   | 'already-in-place'
-  /** The swap steps ran and the marker was written. */
-  | 'swapped';
+  /** The GPU support is complete after the swap steps. */
+  | 'swapped'
+  /** The swap failed; ONNX Runtime loads, without complete GPU support. */
+  | 'cpu-fallback';
 
 export interface OrtRestoreDeps {
   venvDir: string;
@@ -47,45 +55,54 @@ export interface OrtRestoreDeps {
       rejects otherwise. Async — a swap can take minutes and must not block
       the event loop. */
   runPip: (args: readonly string[]) => Promise<void>;
+  /** Run ORT_LOAD_CHECK_ARGS with the venv python: true on exit 0. */
+  ortLoads: () => Promise<boolean>;
   log?: (msg: string) => void;
 }
 
+/** True when ONNX Runtime loads, installing the plain build first if it does
+ *  not. Never uninstalls. Never rejects. */
+export async function fallBackToCpuOrtAsync(deps: {
+  runPip: (args: readonly string[]) => Promise<void>;
+  ortLoads: () => Promise<boolean>;
+  log?: (msg: string) => void;
+}): Promise<boolean> {
+  const { runPip, ortLoads, log = () => {} } = deps;
+  try {
+    if (await ortLoads()) return true;
+    const step = ORT_CPU_STEP as string[];
+    log(`[ort-restore] pip ${step.join(' ')}`);
+    await runPip(step);
+    return await ortLoads();
+  } catch (err) {
+    log(`[ort-restore] CPU fallback failed: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
 export async function restoreOrtRuntime(deps: OrtRestoreDeps): Promise<OrtRestoreOutcome> {
-  const { venvDir, profile, platform, runPip, log = () => {} } = deps;
+  const { venvDir, profile, platform, runPip, ortLoads, log = () => {} } = deps;
   const plan = planOrtSwap(profile, platform);
   if (plan.action === 'skip') {
     applyOrtMarkerDelete(venvDir, plan);
     return 'not-needed';
   }
-  const sp = sitePackagesDir(venvDir);
-  if (sp && detectOrtOwner(sp) === 'swap' && findPlainOrtDistInfos(sp).length === 0 && readInstalledOrtVersion(sp, plan.ortPackage) !== null) {
+  if (ortSwapComplete(venvDir, plan.ortPackage)) {
     ensureOrtMarker(venvDir, log);
     return 'already-in-place';
   }
   applyOrtMarkerDelete(venvDir, plan);
-  let stepIndex = 0;
   try {
-    for (const [i, step] of (plan.steps as string[][]).entries()) {
-      stepIndex = i;
+    for (const step of plan.steps as string[][]) {
       log(`[ort-restore] pip ${step.join(' ')}`);
       await runPip(step);
     }
+    applyOrtMarkerWrite(venvDir, plan);
   } catch (err) {
     applyOrtMarkerDelete(venvDir, plan);
-    // Past the plain uninstall the venv may hold no ORT at all - best-effort
-    // reinstall the GPU wheel, then surface the ORIGINAL failure.
-    for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
-      try {
-        log(`[ort-restore] repair: pip ${fix.join(' ')}`);
-        await runPip(fix);
-      } catch (repairErr) {
-        // best-effort; the original error is what the caller needs - but leave
-        // a trace that the venv may be left without an onnxruntime.
-        log(`[ort-restore] repair failed: ${repairErr instanceof Error ? repairErr.message : String(repairErr)}`);
-      }
-    }
-    throw err;
+    log(`[ort-restore] swap failed: ${err instanceof Error ? err.message : String(err)}`);
+    if (!(await fallBackToCpuOrtAsync({ runPip, ortLoads, log }))) throw err;
+    return ortSwapComplete(venvDir, plan.ortPackage) ? 'swapped' : 'cpu-fallback';
   }
-  applyOrtMarkerWrite(venvDir, plan);
   return 'swapped';
 }

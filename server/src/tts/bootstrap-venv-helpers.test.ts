@@ -11,8 +11,22 @@ import {
   venvPythonPath,
   venvAlreadyBootstrapped,
   installForProfile,
+  main,
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { readStamp, writeStamp, resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
+
+const SIDECAR_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tts-sidecar');
+const CPU_SENTENCE =
+  'Kokoro will run on the CPU, which is slower: its GPU support could not be installed. ' +
+  'The other voice engines still use the graphics card.';
+const loads = () => true;
+const loadsNothing = () => false;
 
 /** A fake `runPip` that records every pip arg list and fails the calls whose
     joined args match any `failOn` substring. */
@@ -85,31 +99,20 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     expect(pip.calls).toHaveLength(6);
   });
 
-  it('nvidia: a failed ORT swap is fatal (no silent CPU-only Kokoro)', () => {
+  it('nvidia: a failed ORT swap is fatal when nothing loads, with the original error', () => {
     const pip = fakePip(['onnxruntime-gpu']); // the GPU install step fails
-    expect(() => installForProfile('/py', 'nvidia', pip.run, 'win32', null)).toThrow(
-      /ONNX runtime swap failed/,
-    );
+    expect(() =>
+      installForProfile('/py', 'nvidia', pip.run, 'win32', null, undefined, loadsNothing),
+    ).toThrow(/ONNX runtime swap failed/);
   });
 
-  it('nvidia: a failed cuDNN step (extraRuntimeSteps, #2600) is ALSO fatal, and named correctly', () => {
-    // Review finding M3: the prior "a failed ORT swap is fatal" test above
-    // trips at the UNINSTALL step (joined[2]) and never reaches the cuDNN
-    // install — so a failure of THIS step specifically (by far the largest
-    // and most network-fragile of the five pip calls, #2600) was never
-    // exercised. Without this coverage a broken/network-failed cuDNN install
-    // could silently succeed the overall bootstrap and leave Kokoro on CPU
-    // with no error raised anywhere.
-    //
-    // Pass 3 review finding N8 (PR #2617): this step's own failure used to be
-    // reported as "ONNX runtime swap failed" too — the same headline the
-    // uninstall/reinstall steps use — which names the wrong step for what is
-    // now the largest, most network-fragile pip call in the loop. It must be
-    // named distinctly.
+  // Pass 3 review finding N8 (PR #2617): the cuDNN step is named distinctly from
+  // the ORT swap steps.
+  it('nvidia: a failed cuDNN step (#2600) is fatal when nothing loads, and named correctly', () => {
     const pip = fakePip(['nvidia-cudnn-cu12']); // only the cuDNN step fails
-    expect(() => installForProfile('/py', 'nvidia', pip.run, 'win32', null)).toThrow(
-      /cuDNN\/cublas runtime install failed/,
-    );
+    expect(() =>
+      installForProfile('/py', 'nvidia', pip.run, 'win32', null, undefined, loadsNothing),
+    ).toThrow(/cuDNN\/cublas runtime install failed/);
   });
 
   it('amd success: pre-installs ROCm wheels + amd overlay, returns amd', () => {
@@ -209,7 +212,9 @@ describe('installForProfile ORT marker wiring', () => {
 
   it('deletes the marker when the swap FAILS, before rethrowing', () => {
     const h = harness('nvidia', { failSwap: true });
-    expect(() => installForProfile('py', 'nvidia', h.runPip, 'win32', '/venv', h.marker)).toThrow();
+    expect(() =>
+      installForProfile('py', 'nvidia', h.runPip, 'win32', '/venv', h.marker, loadsNothing),
+    ).toThrow();
     // one delete at entry, one on the failure path
     expect(h.calls.filter((c) => c === 'marker:delete')).toHaveLength(2);
     expect(h.calls).not.toContain('marker:write');
@@ -271,5 +276,131 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
     const pip = fakePip();
     expect(installForProfile('/py', 'cpu', pip.run, 'linux', null)).toBe('cpu');
     expect(shown(pip.calls)).toEqual([CPU_INDEX, 'install -r cpu.txt']);
+  });
+});
+
+describe('installForProfile: Kokoro falls back to the CPU (#6170)', () => {
+  let stdoutSpy: MockInstance;
+  const venvs: string[] = [];
+  beforeEach(() => {
+    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    stdoutSpy.mockRestore();
+    vi.unstubAllEnvs();
+    for (const d of venvs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const printed = () => stdoutSpy.mock.calls.map((c) => String(c[0])).join('');
+  const venv = (opts?: Parameters<typeof fakeOrtVenv>[0]) => {
+    const d = fakeOrtVenv(opts);
+    venvs.push(d);
+    return d;
+  };
+  const marker = () => ({ del: vi.fn(), write: vi.fn() });
+
+  /** Fails swap step number `failStep` (0-based, counted after the overlay). */
+  function swapPip(failStep: number) {
+    const calls: string[][] = [];
+    let n = -3; // torch pre-install and overlay come first
+    const run = (args: string[]) => {
+      calls.push(args);
+      n += 1;
+      return n !== failStep;
+    };
+    return { calls, run };
+  }
+
+  it('step 1 fails and it loads: no further pip call, nvidia, no marker', () => {
+    const pip = swapPip(0);
+    const m = marker();
+    const d = venv({ owner: 'plain' });
+    expect(installForProfile('/py', 'nvidia', pip.run, 'win32', d, m, loads)).toBe('nvidia');
+    expect(pip.calls).toHaveLength(3);
+    expect(m.write).not.toHaveBeenCalled();
+    expect(printed()).toContain('ONNX runtime swap failed');
+    expect(printed()).toContain(CPU_SENTENCE);
+  });
+
+  it('step 3 fails and it does not load: exactly one more pip call, ORT_CPU_STEP', () => {
+    const pip = swapPip(2);
+    const m = marker();
+    const ortLoads = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(installForProfile('/py', 'nvidia', pip.run, 'win32', null, m, ortLoads)).toBe('nvidia');
+    expect(pip.calls).toHaveLength(6); // torch, overlay, 3 swap steps, CPU step
+    expect(pip.calls[5]).toEqual(ORT_CPU_STEP);
+    expect(pip.calls.slice(5).some((c) => c[0] === 'uninstall')).toBe(false);
+  });
+
+  it('the NVIDIA library step fails and it loads: no further pip call', () => {
+    const pip = swapPip(3);
+    expect(installForProfile('/py', 'nvidia', pip.run, 'win32', null, marker(), loads)).toBe(
+      'nvidia',
+    );
+    expect(pip.calls).toHaveLength(6); // torch, overlay, 4 swap steps
+    expect(printed()).toContain('cuDNN/cublas runtime install failed');
+  });
+
+  it('the marker write throws on a complete GPU runtime: nvidia, without the CPU sentence', () => {
+    const m = marker();
+    m.write.mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(installForProfile('/py', 'nvidia', () => true, 'win32', venv(), m, loads)).toBe(
+        'nvidia',
+      );
+    } finally {
+      stderrSpy.mockRestore();
+    }
+    expect(m.del).toHaveBeenCalledTimes(2);
+    expect(printed()).toContain('ONNX runtime marker write failed');
+    expect(printed()).not.toContain(CPU_SENTENCE);
+  });
+
+  it('the CPU step fails: throws the original error', () => {
+    const run = (a: string[]) => a[0] !== 'uninstall' && a.join(' ') !== ORT_CPU_STEP.join(' ');
+    expect(() =>
+      installForProfile('/py', 'nvidia', run, 'win32', null, marker(), loadsNothing),
+    ).toThrow(/ONNX runtime swap failed \(pip uninstall -y onnxruntime\)/);
+  });
+
+  it('it still does not load after the CPU step: throws the original error', () => {
+    const pip = fakePip(['uninstall']);
+    expect(() =>
+      installForProfile('/py', 'nvidia', pip.run, 'win32', null, marker(), loadsNothing),
+    ).toThrow(/ONNX runtime swap failed \(pip uninstall -y onnxruntime\)/);
+    expect(pip.calls[pip.calls.length - 1]).toEqual(ORT_CPU_STEP);
+  });
+
+  it('the default load check is refused under vitest and never spawns', () => {
+    const pip = fakePip(['uninstall']);
+    expect(() => installForProfile('/py', 'nvidia', pip.run, 'win32', null)).toThrow(
+      /ONNX runtime swap failed/,
+    );
+    expect(ORT_LOAD_CHECK[0]).toBe('-c');
+  });
+
+  /* A gutted package still imports, as an empty namespace package (plan 311). */
+  it('the load check asks for more than a plain import', () => {
+    expect(ORT_LOAD_CHECK[1]).toContain('o.InferenceSession');
+    expect(ORT_LOAD_CHECK[1]).toContain('assert o.get_version_string() == o.__version__');
+  });
+
+  it('main() writes the stamp with profile nvidia after a fallback', () => {
+    const d = venv({ owner: 'plain' });
+    const py = venvPythonPath(d, process.platform);
+    mkdirSync(dirname(py), { recursive: true });
+    writeFileSync(py, '');
+    const { pythonTag, reqHash } = resolveRequired(SIDECAR_DIR, 'nvidia');
+    writeStamp(d, { pythonTag, profile: 'nvidia', reqHash: 'old' });
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    const pip = fakePip(['onnxruntime-gpu']);
+    main({ runPip: pip.run, ortLoads: loads });
+    expect(readStamp(d)).toMatchObject({ profile: 'nvidia', reqHash });
   });
 });

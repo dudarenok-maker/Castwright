@@ -217,4 +217,12 @@ describe('workspace cast loader relabels linked clone copies (#5811)', () => {
     ]);
     expect(findBookByBookId).toHaveBeenCalledTimes(1);
   });
+
+  it('and once for a whole cast, whose rows are hydrated side by side (#6259)', async () => {
+    setSource(linked());
+    readEntry.mockResolvedValue(entry('designed'));
+    const out = await hydrateCastReusedVoices([reuser('r1'), reuser('r2')]);
+    expect(out.map((c) => c.overrideTtsVoices?.qwen?.name)).toEqual(['qwen-lib-copy', 'qwen-lib-copy']);
+    expect(findBookByBookId).toHaveBeenCalledTimes(1);
+  });
 });

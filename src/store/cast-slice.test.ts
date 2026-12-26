@@ -8,6 +8,7 @@ import {
   selectCharacterNamesById,
 } from './cast-slice';
 import type { AnalyseResponse, Character, VoiceMatchResponse } from '../lib/types';
+import copiedSlots from '../../server/src/__fixtures__/manual-link-copied-slots.json';
 
 const makeChar = (id: string, overrides: Partial<Character> = {}): Character => ({
   id,
@@ -649,6 +650,25 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
     expect('voiceUuid' in legacy).toBe(false);
     expect(legacy.overrideTtsVoices).toEqual({ kokoro: { name: 'af_bella' } });
   });
+
+  /* #6304 — the reply the real route sends (cast-link-prior.test.ts) applied to each browser row. */
+  it.each(copiedSlots.cases)(
+    'merges the slots the link copied under the row\'s own, on a row with $name (#6304)',
+    ({ before, after }) => {
+      const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
+      const next = castSlice.reducer(
+        baseState([makeChar('wren', overrides), makeChar('wren_b', overrides)]),
+        castActions.applyManualMatch({
+          characterId: 'wren',
+          matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1 },
+          voice: { ...copiedSlots.reply, movedCharacterIds: ['wren_b'] },
+        }),
+      );
+      expect(next.characters[0].overrideTtsVoices).toEqual(after);
+      /* The link copied them onto the linked row only. */
+      expect(next.characters[1].overrideTtsVoices).toEqual({ ...before, qwen: copiedSlots.reply.qwen });
+    },
+  );
 
   it('F7, review pass 1: the same-book rows the server moved with it take the voice too; others do not', () => {
     const own = { voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
@@ -2237,5 +2257,99 @@ describe('castSlice — mirrorCopiedVoice (#6243)', () => {
     expect(Object.keys(bob).sort()).toEqual(
       ['attributes', 'color', 'id', 'name', 'role', 'voiceState', 'voiceUuid'].sort(),
     );
+  });
+});
+
+describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () => {
+  const lent = {
+    ttsEngine: 'qwen' as const,
+    voiceUuid: 'u-src',
+    voiceStyle: 'calm',
+    overrideTtsVoices: {
+      qwen: {
+        name: 'qwen-u-src',
+        libraryUuid: 'lib',
+        provenance: 'designed' as const,
+        variants: { angry: { name: 'qwen-u-src__angry' } },
+      },
+      coqui: { name: 'xtts-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+    },
+  };
+  const linked = makeChar('bob', { ...lent, borrowedVoice: lent });
+  const after = (...actions: Parameters<typeof castSlice.reducer>[1][]) =>
+    actions.reduce(
+      (s, a) => castSlice.reducer(s, a),
+      baseState([structuredClone(linked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+    ).characters[0];
+
+  it('a designed voice is a new slot, with nothing of the borrowed one', () => {
+    const bob = after(
+      castActions.setQwenOverrideName({ characterId: 'bob', voiceId: 'qwen-bob' }),
+      castActions.setCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }),
+    );
+    expect(bob.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-bob' });
+    expect(bob.voiceUuid).toBe('u-new');
+    /* The other engine is still the linked book's. */
+    expect(bob.borrowedVoice).toEqual({
+      ttsEngine: 'qwen',
+      voiceStyle: 'calm',
+      overrideTtsVoices: { coqui: lent.overrideTtsVoices.coqui },
+    });
+  });
+
+  it('a first uuid is no fork, whichever of the two arrives first', () => {
+    const bob = after(
+      castActions.setCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }),
+      castActions.setQwenOverrideName({ characterId: 'bob', voiceId: 'qwen-bob' }),
+    );
+    expect(bob).toMatchObject({ voiceUuid: 'u-new', overrideTtsVoices: { qwen: { name: 'qwen-bob' } } });
+  });
+
+  it('a My voices assign is a new slot, even of the same voice', () => {
+    const bob = after(
+      castActions.setOverrideVoiceName({
+        characterId: 'bob',
+        engine: 'coqui',
+        name: 'xtts-lib',
+        libraryUuid: 'lib',
+        provenance: 'designed',
+      }),
+    );
+    expect(bob.overrideTtsVoices?.coqui).toEqual(lent.overrideTtsVoices.coqui);
+    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({ qwen: lent.overrideTtsVoices.qwen });
+    expect(bob.voiceUuid).toBe('u-src');
+  });
+
+  it('a fork onto its own uuid leaves the borrowed slot behind', () => {
+    const bob = after(castActions.forkCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }));
+    expect(bob.voiceUuid).toBe('u-new');
+    expect(bob.overrideTtsVoices?.qwen).toBeUndefined();
+  });
+
+  it('a new manual link drops what the old one lent, and keeps a pick of the row (#6304)', () => {
+    const own = { ...linked, overrideTtsVoices: { ...lent.overrideTtsVoices, gemini: { name: 'Puck' } } };
+    const bob = castSlice.reducer(
+      baseState([structuredClone(own)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      castActions.applyManualMatch({
+        characterId: 'bob',
+        matchedFrom: { bookId: 'other', characterId: 'bob', bookTitle: 'Other' },
+      }),
+    ).characters[0];
+    expect(bob.overrideTtsVoices).toEqual({ gemini: { name: 'Puck' } });
+    expect(bob.voiceUuid).toBeUndefined();
+    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({});
+  });
+
+  it('a copied voice replaces the mark', () => {
+    const row = makeChar('bob', { overrideTtsVoices: { qwen: { name: 'qwen-copy' } } });
+    expect(after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).borrowedVoice).toBeUndefined();
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+  ])('%s keeps the mark and the uuid with the voice', (_name, action) => {
+    expect(after(action)).toMatchObject({ ...lent, borrowedVoice: lent });
   });
 });
