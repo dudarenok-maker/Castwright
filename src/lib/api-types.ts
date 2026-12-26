@@ -7181,8 +7181,10 @@ export interface components {
              *     single-pick field), absent from the row itself. The server works it
              *     out for every row it sends and never stores it. A cast PUT drops each
              *     field that still holds the value named here, then resolves the row
-             *     from its current link, so a save never turns a borrowed voice into
-             *     the row's own.
+             *     from its current link. An earlier save copies the linked voice onto
+             *     the stored row, so while the row's link is unchanged the PUT keeps the
+             *     slot stored there for each borrowed engine sent and, where borrowed
+             *     slots are named here, for each engine neither sent nor named.
              */
             borrowedVoice?: {
                 ttsEngine?: components["schemas"]["Character"]["ttsEngine"];

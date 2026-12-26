@@ -729,20 +729,95 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
     }
   });
 
-  it('does not bring a cleared pick back', async () => {
-    const S = 'again-cleared';
-    books(S, KOKORO, { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } });
-    let rows = await rename(S, await openBook(S, 'Later'), 1);
+  /* Another tab, or the earlier book, picks a voice on an engine this tab holds nothing for. */
+  const pick = async (S: string, engine: string, name: string) => {
     const res = await request(app)
       .put('/api/voices/eliza/override')
-      .send({ override: null, scope: 'book', bookId: idOf(S, 'Later') });
+      .send({ override: { engine, name }, scope: 'series', bookId: idOf(S, 'Later') });
     expect(res.status).toBeLessThan(300);
-    expect(saved(S).overrideTtsVoices).toBeUndefined();
-    rows = withSavedVoices(rows, rows, res.body.castVoices);
+    expect(saved(S).overrideTtsVoices[engine]).toEqual({ name });
+  };
+  it.each([
+    ['a design', 'kokoro', 'am_onyx'],
+    ['a design', 'coqui', 'Craig Gutsy'],
+    ['a design', 'gemini', 'Zephyr'],
+    ['a design and presets, on Kokoro', 'gemini', 'Zephyr'],
+    ['a My voices design', 'kokoro', 'am_onyx'],
+  ])('keeps a voice picked elsewhere, from %s, on %s', async (source, engine, name) => {
+    const S = `again-elsewhere-${engine}-${source}`.replaceAll(' ', '-').replaceAll(',', '');
+    books(S, SOURCES[source], {});
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    await pick(S, engine, name);
+    const picked = saved(S).overrideTtsVoices;
     for (const n of [2, 3]) {
       rows = await rename(S, rows, n);
-      expect(saved(S).overrideTtsVoices?.kokoro?.name).not.toBe('am_onyx');
+      expect(saved(S).overrideTtsVoices).toEqual(picked);
+      expect(await renderVoice(saved(S), 'kokoro')).toBe(name);
     }
+  });
+
+  it('keeps a voice picked elsewhere, beside a pick of its own, from a source with no uuid', async () => {
+    const S = 'again-elsewhere-own-map';
+    books(S, SOURCES['an old design with no uuid'], { overrideTtsVoices: { gemini: { name: 'Puck' } } });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    await pick(S, 'coqui', 'Craig Gutsy');
+    const picked = saved(S).overrideTtsVoices;
+    for (const n of [2, 3]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices).toEqual(picked);
+    }
+  });
+
+  /* The save keeps what it was never told of, so a slot cleared here has to leave cast.json
+     first: Unassign writes it. */
+  it('does not bring back a voice of its own that this tab cleared', async () => {
+    const S = 'again-cleared';
+    const own = { name: 'xtts-own', libraryUuid: 'own', provenance: 'designed' };
+    books(S, SOURCES['a design'], {});
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    /* Assigned in this tab after the copy: what the assign route writes, and the tab's mirror. */
+    writeBook(S, 'Later', [{ ...saved(S), overrideTtsVoices: { ...saved(S).overrideTtsVoices, coqui: own } }]);
+    rows = reduce(
+      rows,
+      castSlice.actions.setOverrideVoiceName({ characterId: 'eliza', engine: 'coqui', ...own }),
+    );
+    rows = await rename(S, rows, 2);
+    expect(saved(S).overrideTtsVoices.coqui).toEqual(own);
+    const res = await request(app).delete(
+      `/api/voice-library/own/assign?bookId=${idOf(S, 'Later')}&characterId=eliza`,
+    );
+    expect(res.status).toBe(200);
+    rows = reduce(
+      rows,
+      castSlice.actions.clearOverrideVoiceSlot({ characterId: 'eliza', engine: 'coqui', libraryUuid: 'own' }),
+    );
+    for (const n of [3, 4]) {
+      rows = await rename(S, rows, n);
+      expect(saved(S).overrideTtsVoices.coqui).toBeUndefined();
+    }
+  });
+
+  /* A manual link takes the lent slots off the tab's row itself. The route leaves the old link on
+     disk, so the next save is one of a changed link. */
+  const linkByHand = async (S: string, title: string) => {
+    books(S, KOKORO, { overrideTtsVoices: {} });
+    let rows = await rename(S, await openBook(S, 'Later'), 1);
+    const res = await request(app)
+      .post(`/api/books/${idOf(S, 'Later')}/cast/link-prior`)
+      .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, title), targetCharacterId: 'eliza' });
+    expect(res.status).toBe(200);
+    rows = reduce(rows, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body }));
+    await rename(S, rows, 2);
+  };
+
+  it('does not bring the copied presets back after a manual link to another character', async () => {
+    await linkByHand('again-manual', 'Other');
+    expect(Object.keys(saved('again-manual').overrideTtsVoices)).toEqual(['qwen']);
+  });
+
+  it('keeps the copied presets after a manual link to the same character', async () => {
+    await linkByHand('again-manual-same', 'Source');
+    expect(saved('again-manual-same').overrideTtsVoices).toEqual(KOKORO.overrideTtsVoices);
   });
 
   it('keeps a pick made in the tab after the copy', async () => {

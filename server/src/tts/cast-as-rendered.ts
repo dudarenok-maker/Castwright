@@ -90,8 +90,7 @@ function borrowedIn(shown: CastCharacter, held: CastCharacter | undefined): Borr
     still holds what `borrowedVoice` names, and the marker itself. A slot that got another voice
     since is the row's own. `existing` is the cast on disk. `held` is the result, the rows as the
     tab holds them as its own; `patch` is what to save: `held` plus, on an unchanged link, the
-    row's stored slot for each borrowed slot the tab sent, which an earlier save copied there
-    (#6386). */
+    row's stored slots that an earlier save copied there, or that were picked elsewhere (#6386). */
 export function dropBorrowedVoices(patch: unknown, existing: unknown): { patch: unknown; held: unknown } {
   const rowsOf = (cast: unknown) => (cast as { characters?: unknown } | null)?.characters;
   const incoming = rowsOf(patch);
@@ -125,6 +124,13 @@ export function dropBorrowedVoices(patch: unknown, existing: unknown): { patch: 
       else {
         delete slots[engine];
         if (sameLink && stored?.[engine]) copied[engine] = stored[engine];
+      }
+    }
+    /* A slot the tab neither sent nor borrows is one it was never told of. A slot it cleared has
+       left cast.json already. */
+    if (sameLink) {
+      for (const engine of Object.keys(stored ?? {}) as TtsEngine[]) {
+        if (!(engine in lent) && !(engine in slots)) copied[engine] = stored![engine];
       }
     }
     own.overrideTtsVoices = slots;
