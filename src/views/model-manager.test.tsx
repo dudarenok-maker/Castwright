@@ -38,7 +38,7 @@ void _installStateExhaustive;
    models-status the card body reads (#1647). */
 const { MODELS_STATUS } = vi.hoisted(() => ({
   MODELS_STATUS: {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null },
     engines: {
       kokoro: { state: 'ready', packageBroken: false, packageFault: 'ok' },
       qwen: { state: 'ready', packageBroken: false, packageFault: 'ok' },

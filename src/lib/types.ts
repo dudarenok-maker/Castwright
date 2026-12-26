@@ -290,6 +290,8 @@ export interface AppInfo {
      configured/requested but did not land in the real Kokoro session. */
   cudaVerified?: boolean | null;
   cudaVerificationDetail?: string | null;
+  /* #6170 — why Kokoro runs on the CPU; null when it does not, absent on an older server. */
+  kokoroCpuReason?: 'no-build' | 'not-installed' | null;
   /* fe-27 — in-app update notifier. Server-sourced (cached GitHub-Releases
      check, non-blocking). updateAvailable is null while the check is cold or
      the source is unreachable; absent on an older server. */

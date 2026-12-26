@@ -1,0 +1,94 @@
+/* readKokoroCpuReason (#6170): why Kokoro has no GPU support, read from the runtime's files. */
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { readKokoroCpuReason } from './kokoro-cpu-reason.js';
+import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
+
+const venvs: string[] = [];
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+const realArch = Object.getOwnPropertyDescriptor(process, 'arch')!;
+
+function host(platform: string, arch: string): void {
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
+  Object.defineProperty(process, 'arch', { ...realArch, value: arch });
+}
+
+/** A fake runtime the reader sees through SIDECAR_VENV_DIR. `stamp: null` = cut off part-way. */
+function runtime(
+  opts: Parameters<typeof fakeOrtVenv>[0] = { owner: 'plain' },
+  stamp: string | null = 'nvidia',
+): string {
+  const dir = fakeOrtVenv(opts);
+  venvs.push(dir);
+  if (stamp !== null) {
+    writeFileSync(join(dir, '.venv-stamp.json'), JSON.stringify({ profile: stamp }));
+  }
+  vi.stubEnv('SIDECAR_VENV_DIR', dir);
+  return dir;
+}
+
+beforeEach(() => {
+  vi.stubEnv('ACCELERATOR', undefined);
+  vi.stubEnv('KOKORO_DEVICE', undefined);
+  host('linux', 'x64');
+});
+
+afterEach(() => {
+  Object.defineProperty(process, 'platform', realPlatform);
+  Object.defineProperty(process, 'arch', realArch);
+  vi.unstubAllEnvs();
+  for (const d of venvs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('readKokoroCpuReason', () => {
+  it("says 'not-installed' on x64 when the GPU support is missing", () => {
+    runtime();
+    expect(readKokoroCpuReason('/repo')).toBe('not-installed');
+  });
+
+  it("says 'no-build' on an arch with no GPU build", () => {
+    runtime();
+    host('linux', 'arm64');
+    expect(readKokoroCpuReason('/repo')).toBe('no-build');
+  });
+
+  it('is null when the GPU support is complete', () => {
+    runtime({ owner: 'gpu' });
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it('is null when the runtime is unfinished', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    runtime({ owner: 'plain' }, null);
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it('is null when there is no runtime', () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', join(runtime(), 'nowhere'));
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it('is null when the person set Kokoro to the CPU', () => {
+    runtime();
+    vi.stubEnv('KOKORO_DEVICE', 'cpu');
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it('is null on macOS', () => {
+    runtime();
+    host('darwin', 'arm64');
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it('follows ACCELERATOR over the stamp', () => {
+    runtime({ owner: 'plain' }, 'nvidia');
+    vi.stubEnv('ACCELERATOR', 'cpu');
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+
+    runtime({ owner: 'plain' }, 'cpu');
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    expect(readKokoroCpuReason('/repo')).toBe('not-installed');
+  });
+});

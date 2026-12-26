@@ -6333,6 +6333,12 @@ paths:
                 additionalProperties: true
                 properties:
                   repairEpoch: { type: string, nullable: true }
+                  kokoroCpuReason:
+                    type: string
+                    nullable: true
+                    enum: [no-build, not-installed, null]
+                    description: |
+                      Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
 
   /api/info/dismiss-whats-new:
     post:
@@ -12145,6 +12151,7 @@ components:
         - needsRebuild
         - fallback
         - job
+        - kokoroCpuReason
       properties:
         installedOnDisk: { type: boolean }
         pythonFound: { type: boolean }
@@ -12190,6 +12197,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/VenvBootstrapJob'
           description: The running runtime bootstrap job, so any page can follow it.
+        kokoroCpuReason:
+          type: string
+          nullable: true
+          enum: [no-build, not-installed, null]
+          description: |
+            Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
+            `no-build`: there is no GPU build of ONNX Runtime for this machine.
+            `not-installed`: its GPU support is not installed. Null otherwise,
+            while a runtime job runs, and when the voice engine verified CUDA.
 
     EngineStatus:
       type: object

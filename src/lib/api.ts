@@ -8243,6 +8243,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
+    kokoroCpuReason: null,
     activeEngine: 'kokoro',
     updateAvailable: false,
     latestVersion: null,
@@ -9665,7 +9666,7 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
 
 export async function mockGetModelsStatus(): Promise<ModelsStatus> {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null },
     engines: {
       // Consistent with mockGetModelInventory (all three present + installState
       // 'ready'): a real backend derives both from the same disk state, so

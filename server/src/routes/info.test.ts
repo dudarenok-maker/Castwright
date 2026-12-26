@@ -30,6 +30,17 @@ vi.mock('../workspace/repaired-book-gate.js', () => ({
   scopeManuscriptToBook: vi.fn(async () => {}),
 }));
 
+/* The reader and the runtime job have their own tests (tts/kokoro-cpu-reason.test.ts,
+   tts/venv-bootstrap.test.ts). */
+const readKokoroCpuReason = vi.fn((_repoRoot: string): string | null => null);
+const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
+vi.mock('../tts/kokoro-cpu-reason.js', () => ({
+  readKokoroCpuReason: (repoRoot: string) => readKokoroCpuReason(repoRoot),
+}));
+vi.mock('../tts/venv-bootstrap.js', () => ({
+  getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
+}));
+
 let app: Express;
 
 beforeEach(async () => {
@@ -98,6 +109,34 @@ describe('GET /api/info', () => {
     vi.mocked(currentRepairEpoch).mockReturnValueOnce('epoch-1');
     const res = await request(app).get('/api/info');
     expect(res.body.repairEpoch).toBe('epoch-1');
+  });
+
+  it('reports why Kokoro is on the CPU (#6170)', async () => {
+    readKokoroCpuReason.mockReturnValueOnce('no-build');
+    const res = await request(app).get('/api/info');
+    expect(res.body.kokoroCpuReason).toBe('no-build');
+  });
+
+  it('sends no Kokoro CPU reason while a runtime job runs (#6170)', async () => {
+    readKokoroCpuReason.mockReturnValue('not-installed');
+    getRunningVenvBootstrapJob.mockReturnValueOnce({ id: '1', status: 'bootstrapping' });
+    const res = await request(app).get('/api/info');
+    expect(res.body).toHaveProperty('kokoroCpuReason', null);
+    readKokoroCpuReason.mockReturnValue(null);
+  });
+
+  it.each([
+    [true, null],
+    [false, 'not-installed'],
+  ])('with cudaVerified %s the Kokoro CPU reason is %s (#6170)', async (verified, expected) => {
+    readKokoroCpuReason.mockReturnValue('not-installed');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ cuda_verified: verified }) })),
+    );
+    const res = await request(app).get('/api/info');
+    expect(res.body.kokoroCpuReason).toBe(expected);
+    readKokoroCpuReason.mockReturnValue(null);
   });
 
   it.each([

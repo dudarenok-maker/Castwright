@@ -27,7 +27,13 @@ const rebuildInfo = {
 const readRuntimeRebuildInfo = vi.fn(() => rebuildInfo);
 const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
 
+/* The reader has its own test (tts/kokoro-cpu-reason.test.ts). */
+const readKokoroCpuReason = vi.fn((_repoRoot: string): string | null => null);
+
 // Mock the I/O seams so the route is deterministic.
+vi.mock('../tts/kokoro-cpu-reason.js', () => ({
+  readKokoroCpuReason: (repoRoot: string) => readKokoroCpuReason(repoRoot),
+}));
 vi.mock('../tts/runtime-rebuild.js', () => ({
   readRuntimeRebuildInfo: () => readRuntimeRebuildInfo(),
 }));
@@ -71,6 +77,7 @@ describe('computeModelsStatus', () => {
     });
     findPython312.mockReturnValue(null);
     coquiPackageInstalledDisk.mockReturnValue(false);
+    getRunningVenvBootstrapJob.mockReturnValue(null);
   });
 
   it('reports kokoro ready, qwen not-installed, and runtime installed + reachable', async () => {
@@ -89,6 +96,35 @@ describe('computeModelsStatus', () => {
     const s = await computeModelsStatus('/repo');
 
     expect(s.runtime).toMatchObject({ ...rebuildInfo, job });
+  });
+
+  it('reports why Kokoro is on the CPU (#6170)', async () => {
+    readKokoroCpuReason.mockReturnValueOnce('not-installed');
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.kokoroCpuReason).toBe('not-installed');
+    expect(readKokoroCpuReason).toHaveBeenCalledWith('/repo');
+  });
+
+  it('sends no Kokoro CPU reason while a runtime job runs (#6170)', async () => {
+    readKokoroCpuReason.mockReturnValue('not-installed');
+    getRunningVenvBootstrapJob.mockReturnValueOnce({ id: '1', status: 'bootstrapping' });
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.kokoroCpuReason).toBeNull();
+    readKokoroCpuReason.mockReturnValue(null);
+  });
+
+  it('sends no Kokoro CPU reason when the voice engine verified CUDA (#6170)', async () => {
+    readKokoroCpuReason.mockReturnValue('not-installed');
+    probeSidecarHealth.mockResolvedValue({ status: 'reachable', cudaVerified: true });
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.kokoroCpuReason).toBeNull();
+    readKokoroCpuReason.mockReturnValue(null);
   });
 
   it('does not mark Qwen unavailable for a card the probe has not named (#433)', async () => {
