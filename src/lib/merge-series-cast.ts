@@ -34,11 +34,11 @@
 
 import type { Character } from './types';
 import { sameCharacterByNameAlias, type CharacterIdentity } from './cross-book-duplicates';
-import { borrowsVoiceLink } from './voice-status';
+import { asRejoining, borrowsVoiceLink } from './voice-status';
 
 /* #6243: whether a row borrowed its link is decided among its own book's rows. */
 function writeKey(c: Character, bookCast: Character[]): string {
-  return borrowsVoiceLink(c, bookCast) ? c.id : (c.voiceId ?? c.id);
+  return borrowsVoiceLink(asRejoining(c), bookCast) ? c.id : (c.voiceId ?? c.id);
 }
 
 interface Node {

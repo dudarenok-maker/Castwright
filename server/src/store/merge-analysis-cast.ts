@@ -17,6 +17,8 @@ import type { NotSamePersonRecord, StoredSuggestion } from './reanalysis-types.j
 /** Per-character fields owned by voice design / reuse, not by the analyzer. */
 export const PRESERVED_VOICE_FIELDS = [
   'voiceId',
+  'sharedVoiceId',
+  'ownVoiceId',
   'voiceUuid',
   'voiceState',
   'matchedFrom',

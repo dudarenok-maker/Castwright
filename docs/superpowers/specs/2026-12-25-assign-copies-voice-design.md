@@ -131,7 +131,7 @@ Existing mechanisms only. The page marks the character stale (`setStaleAudio`), 
 
 ## Known limits, not changed here
 
-- If one book lists the same person as two rows, a series rebaseline gives both the first row's `voiceId`. The second then reads as a borrowing row, so a later preset pick or emotion variant for one no longer reaches the other. Merging the rows avoids it; the decision is in #6283.
+- If one book lists the same person as two rows, a series rebaseline gives both the first row's `voiceId`, and since #6283 marks the second so that it shares the voice (see plan 310, "Shared voice (#6283)"). A row given a voice of its own leaves the share, but a design through it can still write over the shared voice file; that is #6392.
 - **Rows that share a voice file.** Two rows of one book can hold the same slot and uuid from before this change. Such a row has a voice and is not in "Design full cast", but a new design on either side still changes both, as today. Assigning the voice again gives the row its own copy.
 - **A source from before `voiceUuid`.** The source has a slot and no uuid, and an old Assign gave its `voiceId` to a row that later got a voice and a uuid of its own. If no row has that `voiceId` as its id, nothing in the rows says which one borrowed it, and the source is taken for the borrower. Its voice is kept: a design first copies its file to a uuid of its own.
 - **Names on a shared card.** A borrowing row still finds the source's card, so a label that comes from the card (its name, "Sampled", "Generated") can be the source's until the row is designed or assigned again.

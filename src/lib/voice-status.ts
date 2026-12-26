@@ -95,11 +95,21 @@ export const hasSlot = (c: Character): boolean => {
   return hasOwnDesign(c) || (old?.engine === 'qwen' && !!old.name);
 };
 
-/** #6243: does this row only borrow its voice link (an old Assign put another character's
-    `voiceId` on it, or a `matchedFrom` that names no book)? The same rule as the server's
-    `borrowsVoiceLink` (server/src/workspace/borrowed-voice-link.ts). */
+/** #6283: the row as a series rebaseline reads it, where its own-voice mark does not count. The
+    same function as the server's. */
+export function asRejoining(c: Character): Character {
+  return c.ownVoiceId ? { ...c, ownVoiceId: undefined } : c;
+}
+
+/** Does this row carry a link that is not its voice? True while its own-voice mark names its
+    link id (#6283). Otherwise: does it only borrow its link (#6243: an old Assign put another
+    character's `voiceId` on it, or a `matchedFrom` that names no book)? Never true for a row
+    whose link id is its own, or whose shared-voice mark names its link id. The same rule as the
+    server's `borrowsVoiceLink` (server/src/workspace/borrowed-voice-link.ts). */
 export function borrowsVoiceLink(c: Character, cast: Character[]): boolean {
-  if (c.matchedFrom?.bookId || (c.voiceId ?? c.id) === c.id) return false;
+  if ((c.voiceId ?? c.id) === c.id) return false;
+  if (c.ownVoiceId === c.voiceId) return true;
+  if (c.sharedVoiceId === c.voiceId || c.matchedFrom?.bookId) return false;
   if (c.matchedFrom) return true;
   return cast.some(
     (o) =>

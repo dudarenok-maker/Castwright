@@ -313,3 +313,19 @@ describe('mergeSeriesCast - borrowed voice links (#6243)', () => {
     ]);
   });
 });
+
+describe('mergeSeriesCast - a row with a voice of its own (#6283)', () => {
+  /* The server's rebaseline groups it by the shared id, as main does. */
+  it.each(['ownVoiceId', 'sharedVoiceId'] as const)('proposes one voice for a row with %s', (mark) => {
+    const holder = char({ id: 'wren', name: 'Wren', voiceId: 'wren' });
+    const row = char({
+      id: 'sparrow',
+      name: 'Sparrow',
+      voiceId: 'wren',
+      [mark]: 'wren',
+      matchedFrom: { bookId: 'b0', characterId: 'old', bookTitle: 'Book Zero', confidence: 1 },
+      sourceBookId: 'b2',
+    });
+    expect(mergeSeriesCast([holder], [row], 'b1')).toHaveLength(1);
+  });
+});

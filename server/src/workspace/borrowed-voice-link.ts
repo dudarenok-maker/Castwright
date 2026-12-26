@@ -9,6 +9,11 @@ import { qwenVoicePtPath } from './paths.js';
 export interface BorrowableRow {
   id: string;
   voiceId?: string;
+  /** #6283: marks the link as real while it equals `voiceId`. */
+  sharedVoiceId?: string;
+  /** #6283: the row was given a voice of its own while it shared one. While this equals
+      `voiceId`, that id only says where its file is: no write to the id reaches the row. */
+  ownVoiceId?: string;
   voiceUuid?: string;
   voiceState?: string;
   matchedFrom?: { bookId?: string } | null;
@@ -25,11 +30,14 @@ export const hasSlot = (r: BorrowableRow): boolean =>
     (r.overrideTtsVoice?.engine === 'qwen' && r.overrideTtsVoice.name)
   );
 
-/** Does this row carry a link it only borrowed? Never true for a link that names a book, or for a
-    row whose link id is its own.
+/** Does this row carry a link that is not its voice? True while its own-voice mark names its link
+    id. Otherwise: does it carry a link it only borrowed? Never true for a link that names a book,
+    for a row whose link id is its own, or for a row whose shared-voice mark names its link id.
     The browser has the same rule (src/lib/voice-status.ts). */
 export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boolean {
-  if (row.matchedFrom?.bookId || (row.voiceId ?? row.id) === row.id) return false;
+  if ((row.voiceId ?? row.id) === row.id) return false;
+  if (row.ownVoiceId === row.voiceId) return true;
+  if (row.sharedVoiceId === row.voiceId || row.matchedFrom?.bookId) return false;
   if (row.matchedFrom) return true;
   return rows.some(
     (o) =>
@@ -45,9 +53,27 @@ export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boo
 export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   const next = { ...row };
   delete next.voiceId;
+  delete next.sharedVoiceId;
+  delete next.ownVoiceId;
   delete next.matchedFrom;
   delete next.matchFactors;
   if (next.voiceState === 'reused') next.voiceState = 'generated';
+  return next;
+}
+
+/** #6283: the row as a series rebaseline reads it. The rebaseline puts a row with a voice of its
+    own back on the shared voice, so its own-voice mark does not count there. */
+export function asRejoining<T extends BorrowableRow>(row: T): T {
+  return row.ownVoiceId ? { ...row, ownVoiceId: undefined } : row;
+}
+
+/** #6283: the user gave this row a voice of its own. A row on a shared voice (its mark counts)
+    leaves the share; `voiceId` stays, as a row with no `voiceUuid` renders from the file under it.
+    Any other row is returned as it is. The browser has the same function. */
+export function withOwnVoice<T extends BorrowableRow>(row: T): T {
+  if (!row.sharedVoiceId || row.sharedVoiceId !== row.voiceId) return row;
+  const next = { ...row, ownVoiceId: row.voiceId };
+  delete next.sharedVoiceId;
   return next;
 }
 

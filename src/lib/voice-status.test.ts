@@ -507,3 +507,44 @@ describe('borrowsVoiceLink (#6243)', () => {
     expect(borrowsVoiceLink(rows[1], rows)).toBe(borrows);
   });
 });
+
+/* #6283 -- the saved shared-voice mark, the same cases as the server's. */
+describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
+  const other = {
+    id: 'v',
+    voiceId: 'v',
+    overrideTtsVoices: { qwen: { name: 'qwen-u' } },
+  } as unknown as Character;
+  const borrows = (row: object) => borrowsVoiceLink(row as Character, [other, row as Character]);
+
+  it.each([
+    ["another row's id as voiceId", { id: 'bob', voiceId: 'v' }],
+    ['a title-only matchedFrom', { id: 'bob', voiceId: 'v', matchedFrom: {} }],
+  ])('%s: a mark equal to voiceId means not borrowed', (_what, row) => {
+    expect(borrows(row)).toBe(true);
+    expect(borrows({ ...row, sharedVoiceId: 'v' })).toBe(false);
+  });
+
+  it('a mark that differs from voiceId changes nothing', () => {
+    expect(borrows({ id: 'bob', voiceId: 'v', sharedVoiceId: 'w' })).toBe(true);
+    expect(borrows({ id: 'bob', voiceId: 'bob', sharedVoiceId: 'w' })).toBe(false);
+  });
+});
+
+/* #6283 -- the own-voice mark, the same cases as the server's. */
+describe('borrowsVoiceLink with an own-voice mark (#6283)', () => {
+  const borrows = (row: object) => borrowsVoiceLink(row as Character, [row as Character]);
+
+  it.each([
+    ['alone in its book', { id: 'bob', voiceId: 'v' }],
+    ['with a link that names a book', { id: 'bob', voiceId: 'v', matchedFrom: { bookId: 'b1' } }],
+  ])('an own-voice mark equal to voiceId means borrowed, %s', (_what, row) => {
+    expect(borrows(row)).toBe(false);
+    expect(borrows({ ...row, ownVoiceId: 'v' })).toBe(true);
+  });
+
+  it('an own-voice mark that differs from voiceId changes nothing', () => {
+    expect(borrows({ id: 'bob', voiceId: 'v', ownVoiceId: 'w' })).toBe(false);
+    expect(borrows({ id: 'bob', voiceId: 'bob', ownVoiceId: 'bob' })).toBe(false);
+  });
+});
