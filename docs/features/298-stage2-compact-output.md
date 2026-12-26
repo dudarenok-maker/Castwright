@@ -57,6 +57,22 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 **Sizing.** Chunk budgets are still sized from the body. A context window holds the units call wherever it holds the long one: the extra copy of the body is smaller than what the short reply saves. A tokens-per-minute limit counts input only, so an OpenAI-compatible endpoint with such a limit can refuse a units prompt whose long-format prompt fits (nothing is sent). That call now runs in full text (`fallback reason=over-tpm`). The fallback target's size guard still measures the numbered lines alone.
 
+## Revision 2026-12-26: joining wrapped lines (#6301)
+
+> Status: phase 1, design and offline measurement. No product code yet.
+
+### Pass limits (written before measuring)
+
+Books are split by name inside each source: every other book to develop on, the rest held back. A chapter counts from 2,000 characters. "Accepted" means the joined text is used and the short format runs.
+
+- **L1, paragraph ends kept:** at least 99.5% over all accepted chapters, none below 97% (a chapter with fewer than 34 ends: at most one lost).
+- **L2, wraps joined:** the same figures. A wrap left as a break counts as missed only when it changes the units (text, kind or tag evidence). Where a full-width line ends a sentence and the next line starts one outside a quotation, nothing on the page tells a wrap from a paragraph end, and either answer gives the same units. The raw figure is reported beside it.
+- **L3, units:** at least 99.5% equal to the units built from the true paragraphs; no accepted chapter of 50 units or more below 97%.
+- **L4, coverage:** at least 80% of the prose chapters skipped today are accepted, for Gutenberg `.txt` and for real PDFs separately.
+- **L5, verse, plays, lists, one paragraph per line:** no such chapter loses more than 0.5% of its line ends (fewer than 200 line ends: at most one).
+- **L6:** a chapter `hasWrappedLines` calls false today never uses joined text.
+- **L7, real PDFs against the EPUB of the same book:** in accepted chapters at most 1% of units are cut inside a sentence at a line end, and no chapter of 50 units or more is above 3%.
+
 ## Revision 2026-12-24: the reply carries the unit number
 
 > Status: approved by the owner on 2026-12-24 and built in tasks 14 to 18, with the default then `full` (changed the same day, see "Decision 2026-12-24: on by default"). It replaces the "no id" half of decision T1 and rule U1, and adds to U2 and U5; everything else in this plan stands. Where this section and an older one disagree, this section wins. It was revised the same day after an independent review, which showed that the go bars could pass a book with one character voiced as another, and again after its second pass.
