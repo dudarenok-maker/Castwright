@@ -25,7 +25,14 @@ import type { ChapterHint } from '../store/manuscripts.js';
 import type { ParsedManuscript } from './text.js';
 import { parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { tagExcitedDialog, tagHesitantDialog, tagShoutingDialog } from './audio-tags.js';
-import { stripHtml, extractFirstHeading, stripTitleHeading, GENERIC_NCX_RE } from './html-utils.js';
+import {
+  stripHtml,
+  extractFirstHeading,
+  stripTitleHeading,
+  stripRubyReadings,
+  labelWithoutReadings,
+  GENERIC_NCX_RE,
+} from './html-utils.js';
 import { UnusableMediaError } from './errors.js';
 import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
@@ -226,8 +233,10 @@ export async function parseMobi(
       const entry = spine[i];
       if (!entry?.id) continue;
       const chapter = guardLibrary(() => lib.loadChapter(entry.id));
-      const html = chapter?.html ?? '';
-      if (!html.trim()) continue;
+      const chapterHtml = chapter?.html ?? '';
+      if (!chapterHtml.trim()) continue;
+      // Before the title is read, so a heading loses its reading too (#6245).
+      const html = opts.extractorVersion >= 9 ? stripRubyReadings(chapterHtml) : chapterHtml;
 
       /* Title resolution mirrors the EPUB parser:
          - TOC label is the primary source.
@@ -236,7 +245,7 @@ export async function parseMobi(
          - TOC label generic ("Chapter 1") + body heading descriptive →
            merge as "Chapter 1 — The Real Title".
          - Both descriptive or both generic → keep TOC label as-is. */
-      const tocTitle = tocLabels.get(entry.id)?.trim() ?? '';
+      const tocTitle = labelWithoutReadings(tocLabels.get(entry.id)?.trim() ?? '', chapterHtml, html);
       const bodyHeading = extractFirstHeading(html);
       const { title: chTitle, synthesized } = resolveMobiChapterTitle(
         tocTitle,

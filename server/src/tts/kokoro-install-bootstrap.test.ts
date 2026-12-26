@@ -13,6 +13,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { KokoroInstallBootstrap, type KokoroInstallOptions } from './kokoro-install-bootstrap.js';
+// @ts-expect-error — plain-JS install script, no .d.ts.
+import { ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap. */
@@ -25,6 +27,9 @@ const OFFLINE: Pick<
   holdSidecarFn: (fn) => fn(),
   restoreOrtFn: async () => 'not-needed',
 };
+
+/* The `-c` argument of the ONNX Runtime load check (install-ort.mjs). */
+const LOAD_CHECK_CODE = ORT_LOAD_CHECK[1];
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -242,6 +247,187 @@ describe('KokoroInstallBootstrap', () => {
     installed = true;
     const rechecked = await b.recheck(job.id);
     expect(rechecked?.status).toBe('installed');
+  });
+
+  /* #6170 — "Try the GPU again" is this same install job, run on a box whose
+     weights are already on disk but whose GPU support is missing. */
+  describe('trying the GPU again (#6170)', () => {
+    async function finish(b: KokoroInstallBootstrap) {
+      const job = b.start();
+      await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+      return b.getJob(job.id)!;
+    }
+
+    it('runs the installer past "Already installed." for not-installed only', async () => {
+      const spawnedFor: Record<string, number> = {};
+      for (const reason of ['not-installed', 'no-build', null] as const) {
+        let spawned = 0;
+        const b = new KokoroInstallBootstrap({
+          repoRoot: '/repo',
+          detectFn: () => true,
+          kokoroCpuReasonFn: () => reason,
+          spawnFn: () => {
+            spawned++;
+            return makeFakeChild(0) as never;
+          },
+          ...OFFLINE,
+        });
+        await finish(b);
+        spawnedFor[String(reason)] = spawned;
+      }
+      expect(spawnedFor).toEqual({ 'not-installed': 1, 'no-build': 0, null: 0 });
+    });
+
+    it.each(['swapped', 'cpu-fallback'] as const)(
+      'a retry whose restore ends %s ends installed and carries it as ortOutcome',
+      async (outcome) => {
+        const b = new KokoroInstallBootstrap({
+          repoRoot: '/repo',
+          detectFn: () => true,
+          kokoroCpuReasonFn: () => 'not-installed',
+          spawnFn: () => makeFakeChild(0) as never,
+          ...OFFLINE,
+          restoreOrtFn: async () => outcome,
+        });
+        const job = await finish(b);
+        expect(job.status).toBe('installed');
+        expect(job.error).toBeNull();
+        expect(job.ortOutcome).toBe(outcome);
+      },
+    );
+
+    it('ortOutcome is null on a job that stopped at "Already installed."', async () => {
+      const b = new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => null,
+        ...OFFLINE,
+      });
+      const job = await finish(b);
+      expect(job.step).toBe('Already installed.');
+      expect(job.ortOutcome).toBeNull();
+    });
+
+    /* The weights were on disk before the retry, so finding them proves nothing. */
+    it.each([
+      ['refused', { generationActiveFn: () => true }],
+      ['failed', { spawnFn: () => makeFakeChild(1) as never }],
+    ] as const)('recheck keeps a %s retry an error', async (_name, seam) => {
+      const b = new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => 'not-installed',
+        spawnFn: () => makeFakeChild(0) as never,
+        ...OFFLINE,
+        ...seam,
+      });
+      const job = await finish(b);
+      expect(job.status).toBe('error');
+      const rechecked = await b.recheck(job.id);
+      expect(rechecked?.status).toBe('error');
+      expect(rechecked?.step).not.toBe('Done. Kokoro installed.');
+    });
+
+    /* The job says whether it was a retry and whether Kokoro still works, so no
+       screen has to guess from the CPU reason. */
+    const retry = (seam: Partial<KokoroInstallOptions> = {}) =>
+      new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => 'not-installed',
+        spawnFn: () => makeFakeChild(0) as never,
+        ...OFFLINE,
+        ...seam,
+      });
+    const refused = { generationActiveFn: () => true };
+    const heldElsewhere = {
+      holdSidecarFn: async () => {
+        throw new Error('The voice engine is already held.');
+      },
+    };
+    const restoreFails = {
+      restoreOrtFn: async () => {
+        throw new Error('nothing loads');
+      },
+    };
+    const installerFails = { spawnFn: () => makeFakeChild(1) as never };
+    const importFails = {
+      verifyImportFn: async () => {
+        throw new Error('DLL load failed');
+      },
+    };
+
+    it('keeps the retry mark while the voice engine does not answer, and never promotes it', async () => {
+      let unreachable = true;
+      const b = retry({ ...heldElsewhere, importBrokenFn: () => unreachable });
+      const job = await finish(b);
+      expect(job.gpuRetry).toBe(true);
+      expect(job.kokoroUsable).toBe(true);
+      unreachable = false;
+      expect((await b.recheck(job.id))?.status).toBe('error');
+    });
+
+    it.each([
+      ['refused by a render', refused, true],
+      ['refused by the hold', heldElsewhere, true],
+      ['refused while Kokoro was known broken', { ...refused, importKnownBrokenFn: () => true }, false],
+      /* The installer skips files that pass their checksum, so it fails only when
+         a voice file is missing or damaged. */
+      ['the installer failed', installerFails, false],
+      ['the installer and the restore failed', { ...installerFails, ...restoreFails }, false],
+      ['the restore failed', restoreFails, false],
+      ['the import failed', importFails, false],
+    ] as const)('a failed retry (%s) says whether Kokoro still works', async (_name, seam, usable) => {
+      const job = await finish(retry(seam));
+      expect(job.status).toBe('error');
+      expect(job.gpuRetry).toBe(true);
+      expect(job.kokoroUsable).toBe(usable);
+    });
+
+    it('a retry whose installer failed does not say Kokoro will run on the CPU', async () => {
+      const verifyImportFn = vi.fn(async () => {});
+      const job = await finish(
+        retry({ ...installerFails, verifyImportFn, restoreOrtFn: async () => 'cpu-fallback' }),
+      );
+      expect(job.kokoroUsable).toBe(false);
+      expect(job.error).not.toMatch(/will run on the CPU/);
+      expect(job.error).not.toMatch(/is intact/);
+      expect(job.error).toContain('Retry the install (downloads resume).');
+      expect(verifyImportFn).not.toHaveBeenCalled();
+    });
+
+    it('a retry that leaves no weight files says Kokoro does not work', async () => {
+      const job = await finish(retry({ detectFn: detectSequence([true, false]).fn }));
+      expect(job.status).toBe('error');
+      expect(job.kokoroUsable).toBe(false);
+    });
+
+    it('a retry that fails in an unforeseen way after the work says neither', async () => {
+      const job = await finish(
+        retry({
+          holdSidecarFn: async (fn) => {
+            await fn();
+            throw new Error('respawn blew up');
+          },
+        }),
+      );
+      expect(job.status).toBe('error');
+      expect(job.kokoroUsable).toBeNull();
+    });
+
+    it('kokoroUsable is null on a retry that succeeds and on any job that is not a retry', async () => {
+      const worked = await finish(retry());
+      expect(worked.gpuRetry).toBe(true);
+      expect(worked.kokoroUsable).toBeNull();
+      const firstInstall = await finish(retry({ detectFn: () => false, ...installerFails }));
+      expect(firstInstall.gpuRetry).toBe(false);
+      expect(firstInstall.kokoroUsable).toBeNull();
+      const repair = await finish(
+        retry({ kokoroCpuReasonFn: () => null, importBrokenFn: () => true, ...refused }),
+      );
+      expect(repair.gpuRetry).toBe(false);
+      expect(repair.kokoroUsable).toBeNull();
+    });
   });
 
   /* #2192 / #3039 — the install runs INSIDE the supervisor's maintenance hold
@@ -468,7 +654,7 @@ describe('KokoroInstallBootstrap', () => {
       expect(spawned[1].args).toEqual(['-c', 'from kokoro_onnx import Kokoro']);
     });
 
-    it('a failing pip step surfaces its stderr in the job error (async close path, not spawnSync)', async () => {
+    it('a failing pip step whose load check also fails surfaces its stderr in the job error (async close path, not spawnSync)', async () => {
       vi.stubEnv('ACCELERATOR', undefined);
       vi.stubEnv('SIDECAR_VENV_DIR', undefined);
       const { repoRoot } = tempRepo('nvidia');
@@ -480,14 +666,40 @@ describe('KokoroInstallBootstrap', () => {
         spawnFn: (_cmd, args) =>
           (args.includes('uninstall')
             ? makeFakeChild(1, { stderr: 'ERROR: pip uninstall blew up\n[notice] A new release of pip is available\n' })
-            : makeFakeChild(0)) as never,
+            : makeFakeChild(args.includes(LOAD_CHECK_CODE) ? 1 : 0)) as never,
         holdSidecarFn: (fn) => fn(),
       });
       const job = b.start();
       await until(() => b.getJob(job.id)?.status === 'error');
       expect(b.getJob(job.id)?.error).toMatch(/Kokoro installed, but restoring/);
+      expect(b.getJob(job.id)?.error).toMatch(/Kokoro cannot load until it is repaired/);
       expect(b.getJob(job.id)?.error).toMatch(/pip uninstall blew up/);
       expect(b.getJob(job.id)?.error).not.toMatch(/A new release/);
+    });
+
+    it('a failing pip step while ONNX Runtime still loads: the job ends installed, checked with the venv python (#6170)', async () => {
+      vi.stubEnv('ACCELERATOR', undefined);
+      vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+      const { repoRoot } = tempRepo('nvidia');
+      const { fn: detectFn } = detectSequence([false, true]);
+      const spawned: { cmd: string; args: string[] }[] = [];
+      const b = new KokoroInstallBootstrap({
+        generationActiveFn: () => false,
+        repoRoot,
+        detectFn,
+        spawnFn: (cmd, args) => {
+          spawned.push({ cmd, args: [...args] });
+          return (args.includes('uninstall') ? makeFakeChild(1) : makeFakeChild(0)) as never;
+        },
+        holdSidecarFn: (fn) => fn(),
+      });
+      const job = b.start();
+      await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+      expect(b.getJob(job.id)?.error).toBeNull();
+      expect(b.getJob(job.id)?.status).toBe('installed');
+      const check = spawned.find((c) => c.args.includes(LOAD_CHECK_CODE));
+      const venvPython = process.platform === 'win32' ? join('Scripts', 'python.exe') : join('bin', 'python');
+      expect(check?.cmd.endsWith(venvPython)).toBe(true);
     });
   });
 
@@ -572,6 +784,23 @@ describe('KokoroInstallBootstrap', () => {
       expect(error).toMatch(/Retry the install/);
     });
 
+    it('installer FAILS + cpu-fallback: says Kokoro will run on the CPU, not that the GPU runtime is intact (#6170)', async () => {
+      const b = new KokoroInstallBootstrap({
+        generationActiveFn: () => false,
+        repoRoot: '/repo',
+        detectFn: () => false,
+        spawnFn: () => failingInstaller() as never,
+        holdSidecarFn: (fn) => fn(),
+        restoreOrtFn: async () => 'cpu-fallback',
+      });
+      const job = b.start();
+      await until(() => b.getJob(job.id)?.status === 'error');
+      const error = b.getJob(job.id)?.error ?? '';
+      expect(error).toMatch(/Kokoro weights download failed/);
+      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).');
+      expect(error).not.toMatch(/is intact/);
+    });
+
     it('installer FAILS + restore FAILS: reports the installer failure AND names the runtime repair', async () => {
       const b = new KokoroInstallBootstrap({
         generationActiveFn: () => false,
@@ -593,6 +822,7 @@ describe('KokoroInstallBootstrap', () => {
       expect(error).toMatch(/pip uninstall onnxruntime exited with code 1/);
       expect(error).toMatch(/install-ort\.mjs/);
       expect(error.indexOf('Kokoro weights download')).toBeLessThan(error.indexOf('pip uninstall'));
+      expect(error).toContain('Kokoro cannot load until it is repaired');
     });
 
     it('installer SUCCEEDS + restore FAILS: reports that Kokoro DID land and only the runtime needs repair', async () => {
@@ -614,6 +844,7 @@ describe('KokoroInstallBootstrap', () => {
       expect(error).toMatch(/install-ort\.mjs/);
       // Nothing from an installer failure — there wasn't one.
       expect(error).not.toMatch(/Kokoro weights download failed/);
+      expect(error).toContain('Kokoro cannot load until it is repaired');
     });
 
     it('when a chapter is being generated, the installer refuses immediately without holding the sidecar', async () => {

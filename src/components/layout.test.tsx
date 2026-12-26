@@ -261,6 +261,9 @@ vi.mock('../components/upgrade-card', () => ({ UpgradeCard: () => null }));
 vi.mock('./duplicate-book-repair-banner', () => ({
   DuplicateBookRepairBanner: () => <div data-testid="duplicate-book-repair-banner-mount" />,
 }));
+vi.mock('./kokoro-cpu-banner', () => ({
+  KokoroCpuBanner: () => <div data-testid="kokoro-cpu-banner-mount" />,
+}));
 vi.mock('./repair-reload-blocked', () => ({
   RepairReloadBlocked: () => <div data-testid="repair-reload-blocked-mount" />,
 }));
@@ -3222,6 +3225,20 @@ describe('Layout — duplicate-bookId repair banner (#3713)', () => {
       </Provider>,
     );
     expect(await screen.findByTestId('duplicate-book-repair-banner-mount')).toBeInTheDocument();
+  });
+
+  it('mounts the KokoroCpuBanner (#6170)', async () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    expect(await screen.findByTestId('kokoro-cpu-banner-mount')).toBeInTheDocument();
   });
 
   it('mounts the RepairReloadBlocked notice (the reload-loop fallback)', async () => {

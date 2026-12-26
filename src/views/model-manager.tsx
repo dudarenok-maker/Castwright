@@ -106,7 +106,14 @@ function renderInstaller(id: string, modelsStatus: ModelsStatus | null, onInstal
   if (engineKey) {
     if (!modelsStatus) return null; // until the first models-status load resolves
     const status = modelsStatus.engines[engineKey];
-    if (id === 'kokoro') return <KokoroInstall status={status} onInstalled={onInstalled} />;
+    if (id === 'kokoro')
+      return (
+        <KokoroInstall
+          status={status}
+          cpuReason={modelsStatus.runtime.kokoroCpuReason}
+          onInstalled={onInstalled}
+        />
+      );
     if (id === 'coqui') return <CoquiInstall status={status} onInstalled={onInstalled} />;
     return (
       <QwenInstall

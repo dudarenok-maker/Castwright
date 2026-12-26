@@ -3,6 +3,11 @@
    loaded from the CANDIDATE release by loadPlanner; a static import resolves
    against the RUNNING release's tree and silently reintroduces the bug.
 
+   ONE DELIBERATE EXCEPTION (#6170): apply.ts takes the CPU fallback from
+   tts/ort-restore.ts, which imports the running release's install-ort.mjs.
+   The fallback names plain `onnxruntime` only and carries no version or index
+   URL from a release, so the running copy cannot mismatch the candidate.
+
    WHAT IT CANNOT SEE: a re-export through another module (e.g. a helper that
    imports the planner and apply.ts imports the helper), a dynamic import()
    of the running tree, or an import in a file other than apply.ts. */
