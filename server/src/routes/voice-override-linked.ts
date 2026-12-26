@@ -40,9 +40,7 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
-import { normaliseNameKey } from '../util/safe-id.js';
-import { declinesVoice } from '../store/declined-voice.js';
-import { isDeclineSeparatedVoiceSync } from '../workspace/separated-voices.js';
+import { declinerUuidsOf, inGroup } from '../workspace/series-voice-group.js';
 import {
   borrowsVoiceLink,
   hasSlot,
@@ -86,8 +84,6 @@ type PersistedCharacter = CharacterOutput & {
 interface CastFile {
   characters: PersistedCharacter[];
 }
-
-const BUCKET_IDS = new Set(['unknown-male', 'unknown-female', 'narrator']);
 
 /* The consented-clone refusal in applyToBookLocked: the 207 failed entry carries
    reason: 'clone_protected' so the client need not match the sentence (#4104). */
@@ -178,54 +174,20 @@ voiceOverrideLinkedRouter.post(
         borrowsVoiceLink(source, sourceCast.characters) && !hasSlot(source)
           ? undefined
           : source.voiceUuid;
-      const sourceTokens = tokensFor(source);
-
       /* Series-mates (confirmed, same author+series, source book excluded). */
       const siblings = await scanSeriesFullCharactersForBookId(bookId);
 
-      /* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read here.
-         An OwnStamp record written before the decline flag existed counts as a "Don't reuse"
-         voice only when such a row holds it (separated-voices.ts). */
-      const declinerUuids = new Set(
-        [...sourceCast.characters, ...siblings.map((r) => r.character as PersistedCharacter)]
-          .filter((c) => !!c.voiceUuid && (c.declinedVoiceFrom ?? []).length > 0)
-          .map((c) => c.voiceUuid as string),
-      );
-      const keptApart = (u: string | undefined): boolean => !!u && isDeclineSeparatedVoiceSync(u, declinerUuids.has(u));
-
-      /* Is a candidate (in `candBookId`) kept out of the source's group by a "Don't reuse"? */
-      const declineApart = (cand: PersistedCharacter, candBookId: string): boolean => {
-        /* #3992 "Don't reuse" -- a declined pair never shares a voice, in either direction, and
-           this goes before the shared-key match: the decliner keeps the old voiceId, so that
-           match would otherwise stamp the new uuid back onto the book it declined. */
-        if (declinesVoice(source, { bookId: candBookId, voiceUuid: cand.voiceUuid })) return true;
-        if (declinesVoice(cand, { bookId, voiceUuid: source.voiceUuid })) return true;
-        /* PR #4007 pass 13 (owner decision): a voice "Don't reuse" created is never shared outside the
-           chain that moved with it. Only the decliner carries the marker, so its followers and a book
-           nobody declined would still match on the shared voiceId -- a "Don't reuse" uuid matches
-           only a row on that same uuid. PUT /override (#4067) scopes more widely: it keeps a row to
-           its uuid whenever ANY separated-voice record exists for it, so for a voice first designed
-           before Confirm the drawer's series Save reaches only the rows already on that uuid, while
-           this rebaseline unifies it. PR #4109 review pass 3 (owner decision): only a "Don't reuse"
-           voice is kept apart here, never one merely first designed before Confirm (whose record is
-           an OwnStamp), which unifies as on main. */
-        return source.voiceUuid !== cand.voiceUuid && (keptApart(source.voiceUuid) || keptApart(cand.voiceUuid));
-      };
-
-      /* Decide whether a candidate (in `candBookId`) is in the source's group. The scan below
-         calls it on the lock-free read, and each book's write calls it again on its in-lock row. */
-      const inGroup = (
-        cand: PersistedCharacter,
-        candBookId: string,
-        rows: PersistedCharacter[],
-      ): boolean => {
-        if (declineApart(cand, candBookId)) return false;
-        if (voiceLinkId(cand, rows) === canonicalVoiceId) return true; // shared write key
-        if (BUCKET_IDS.has(cand.id)) return false;
-        if (!intersects(tokensFor(cand), sourceTokens)) return false;
-        if (notLinkedToPair(source, candBookId, cand.id)) return false;
-        if (notLinkedToPair(cand, bookId, source.id)) return false;
-        return true;
+      /* The group decision (series-voice-group.ts). The decliner uuids are read once, here,
+         before the walk over the books. */
+      const groupSource = {
+        row: source,
+        bookId,
+        canonicalVoiceId,
+        linkIdOf: voiceLinkId,
+        declinerUuids: declinerUuidsOf([
+          ...sourceCast.characters,
+          ...siblings.map((r) => r.character as PersistedCharacter),
+        ]),
       };
 
       /* PR #4109 review passes 4 (🟠2) and 5 (🟠1) -- the scan above is lock-free, and a decline
@@ -237,11 +199,11 @@ voiceOverrideLinkedRouter.post(
       const stillInGroup =
         (candBookId: string): KeepRow =>
         (cand, rows) =>
-          inGroup(cand, candBookId, rows);
+          inGroup(groupSource, cand, candBookId, rows);
 
       /* Source book: the source char + any in-group sibling rows in the same book. */
       const sourceIds = sourceCast.characters
-        .filter((c) => inGroup(c, bookId, sourceCast.characters))
+        .filter((c) => inGroup(groupSource, c, bookId, sourceCast.characters))
         .map((c) => c.id);
       if (!sourceIds.includes(source.id)) sourceIds.push(source.id);
 
@@ -255,7 +217,7 @@ voiceOverrideLinkedRouter.post(
       }
       for (const rec of siblings) {
         const cand = rec.character as PersistedCharacter;
-        if (!inGroup(cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
+        if (!inGroup(groupSource, cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
         const entry = byBook.get(rec.bookId) ?? { bookTitle: rec.bookTitle, ids: [] };
         if (!entry.ids.includes(cand.id)) entry.ids.push(cand.id);
         byBook.set(rec.bookId, entry);
@@ -551,33 +513,4 @@ async function applyToBookLocked(
   });
   if (dirty) await writeJsonAtomic(castJsonPath(bookDir), cast);
   return wrote;
-}
-
-/* Cross-book match key, shared with plan-94 series-prior dedup +
-   cast-series-patch. Plan 219 moved it to the Unicode-exact `normaliseNameKey`
-   (was `[^a-z0-9]`, which erased Cyrillic). */
-function normaliseToken(s: string | undefined): string {
-  return normaliseNameKey(s);
-}
-
-function tokensFor(c: PersistedCharacter): Set<string> {
-  const out = new Set<string>();
-  const n = normaliseToken(c.name);
-  if (n) out.add(n);
-  for (const a of c.aliases ?? []) {
-    const t = normaliseToken(a);
-    if (t) out.add(t);
-  }
-  return out;
-}
-
-function intersects(a: Set<string>, b: Set<string>): boolean {
-  for (const t of a) if (b.has(t)) return true;
-  return false;
-}
-
-function notLinkedToPair(c: PersistedCharacter, otherBookId: string, otherCharacterId: string): boolean {
-  return (c.notLinkedTo ?? []).some(
-    (p) => p.bookId === otherBookId && p.characterId === otherCharacterId,
-  );
 }

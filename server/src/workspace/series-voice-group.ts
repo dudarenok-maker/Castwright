@@ -1,0 +1,208 @@
+/* Who shares one series voice (#4948). Taken out of the series rebaseline
+   (voice-override-linked.ts), and used by every other series voice write for the
+   "Don't reuse" separation: `inGroup` for the rebaseline's group, `declineApart`
+   for two rows that must not share a voice, and `apartFromOrigin` for a write
+   that starts at one row (a design, the drawer's Save, a pick). */
+
+import { join, resolve } from 'node:path';
+import type { CharacterOutput } from '../handoff/schemas.js';
+import { declinesVoice } from '../store/declined-voice.js';
+import { buildCastResolver } from '../store/cast-resolve.js';
+import { normaliseNameKey } from '../util/safe-id.js';
+import { hasSlot, type BorrowableRow } from './borrowed-voice-link.js';
+import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { BOOKS_ROOT, castJsonPath } from './paths.js';
+import { listDirsStrict } from './scan-blind.js';
+import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
+import { readJson } from './state-io.js';
+import { readBookId } from './voice-uuid-fork.js';
+
+/** The fields the group decision reads. */
+export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
+  voiceId?: string;
+  voiceUuid?: string;
+  notLinkedTo?: Array<{ bookId: string; characterId: string }>;
+  declinedVoiceFrom?: string[];
+};
+
+export interface GroupSource<T extends GroupRow> {
+  row: T;
+  bookId: string;
+  /** `declinerUuidsOf` the source book and its series-mates, read once before the walk. */
+  declinerUuids: ReadonlySet<string>;
+}
+
+const BUCKET_IDS = new Set(['unknown-male', 'unknown-female', 'narrator']);
+
+/* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read.
+   An OwnStamp record written before the decline flag existed counts as a "Don't reuse"
+   voice only when such a row holds it (separated-voices.ts). */
+export function declinerUuidsOf(rows: ReadonlyArray<{ voiceUuid?: string; declinedVoiceFrom?: string[] }>): Set<string> {
+  return new Set(
+    rows.filter((c) => !!c.voiceUuid && (c.declinedVoiceFrom ?? []).length > 0).map((c) => c.voiceUuid as string),
+  );
+}
+
+/* Is a candidate (in `candBookId`) kept apart from the source by a "Don't reuse"? */
+export function declineApart<T extends GroupRow>(source: GroupSource<T>, cand: T, candBookId: string): boolean {
+  /* #3992 "Don't reuse" -- a declined pair never shares a voice, in either direction, and
+     this goes before the shared-key match: the decliner keeps the old voiceId, so that
+     match would otherwise stamp the new uuid back onto the book it declined. */
+  if (declinesVoice(source.row, { bookId: candBookId, voiceUuid: cand.voiceUuid })) return true;
+  return keepsApart(source, cand);
+}
+
+/* The half of `declineApart` a write from one row uses: the candidate keeps itself apart
+   from the source, or one of the two voices is a "Don't reuse" one the other is not on. */
+function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolean {
+  if (declinesVoice(cand, { bookId: source.bookId, voiceUuid: source.row.voiceUuid })) return true;
+  /* PR #4007 pass 13 (owner decision): a voice "Don't reuse" created is never shared outside the
+     chain that moved with it. Only the decliner carries the marker, so its followers and a book
+     nobody declined would still match on the shared voiceId -- a "Don't reuse" uuid matches
+     only a row on that same uuid. PUT /override (#4067) scopes more widely: it keeps a row to
+     its uuid whenever ANY separated-voice record exists for it, so for a voice first designed
+     before Confirm the drawer's series Save reaches only the rows already on that uuid, while
+     the rebaseline unifies it. PR #4109 review pass 3 (owner decision): only a "Don't reuse"
+     voice is kept apart here, never one merely first designed before Confirm (whose record is
+     an OwnStamp), which unifies as on main. */
+  const keptApart = (u: string | undefined): boolean =>
+    !!u && isDeclineSeparatedVoiceSync(u, source.declinerUuids.has(u));
+  return source.row.voiceUuid !== cand.voiceUuid && (keptApart(source.row.voiceUuid) || keptApart(cand.voiceUuid));
+}
+
+/* Is a candidate (in `candBookId`, among that book's `rows`) in the source's rebaseline
+   group? `canonicalVoiceId` is the source's write key. */
+export function inGroup<T extends GroupRow>(
+  source: GroupSource<T> & { canonicalVoiceId: string; linkIdOf: (row: T, rows: T[]) => string },
+  cand: T,
+  candBookId: string,
+  rows: T[],
+): boolean {
+  if (declineApart(source, cand, candBookId)) return false;
+  if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
+  if (BUCKET_IDS.has(cand.id)) return false;
+  if (!intersects(tokensFor(cand), tokensFor(source.row))) return false;
+  if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
+  if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
+  return true;
+}
+
+/* Cross-book match key, shared with plan-94 series-prior dedup +
+   cast-series-patch. Plan 219 moved it to the Unicode-exact `normaliseNameKey`
+   (was `[^a-z0-9]`, which erased Cyrillic). */
+function tokensFor(c: GroupRow): Set<string> {
+  const out = new Set<string>();
+  for (const s of [c.name, ...(c.aliases ?? [])]) {
+    const t = normaliseNameKey(s);
+    if (t) out.add(t);
+  }
+  return out;
+}
+
+function intersects(a: Set<string>, b: Set<string>): boolean {
+  for (const t of a) if (b.has(t)) return true;
+  return false;
+}
+
+function notLinkedToPair(c: GroupRow, otherBookId: string, otherCharacterId: string): boolean {
+  return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
+}
+
+/** The one row a series voice write starts at. */
+export interface WriteOrigin {
+  bookDir: string;
+  characterId: string;
+}
+
+type ChainRow = GroupRow & BorrowableRow & { matchedFrom?: { bookId?: string; characterId?: string } | null };
+
+/** Is this row (as just read, in `bookDir`) apart from the origin? */
+export type ApartTest = (row: object, bookDir: string) => boolean;
+
+interface Snapshot {
+  dir: string;
+  bookId?: string;
+  rows: ChainRow[];
+}
+
+/* Every book's rows, lock-free: what a link chain and the decliner uuids are read from.
+   A folder that cannot be listed throws ScanBlindError (fail closed, as the walk does);
+   a cast that cannot be read is left out, and the walk fails on it if it is in scope. */
+async function snapshotBooks(): Promise<Snapshot[]> {
+  const out: Snapshot[] = [];
+  for (const author of listDirsStrict(BOOKS_ROOT)) {
+    for (const series of listDirsStrict(join(BOOKS_ROOT, author))) {
+      for (const title of listDirsStrict(join(BOOKS_ROOT, author, series))) {
+        const dir = join(BOOKS_ROOT, author, series, title);
+        try {
+          const cast = await readJson<{ characters?: ChainRow[] }>(castJsonPath(dir));
+          if (!cast?.characters?.length) continue;
+          out.push({ dir: resolve(dir), bookId: await readBookId(dir), rows: cast.characters });
+        } catch (e) {
+          console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/* The test a series voice write applies to each row before it reads or writes it: the
+   row is kept apart from the origin (`keepsApart`), or it has no Qwen slot of its own
+   and its `matchedFrom` chain leads to a row that is. The origin row itself never is,
+   and a chain that reaches it stops there: that row follows the origin.
+   The origin's OWN decline mark is not read here: a separation records its uuid
+   (separated-voices.ts), which `keepsApart` reads; a marked row whose uuid no record
+   names never separated, and its writes reach its linked rows as before (#3992).
+   Without an origin, or one that cannot be found, nothing is apart (the write behaves
+   as before). Everything async is read here, so the test itself runs inside a cast
+   lock's synchronous transform on the row that lock read. */
+export async function apartFromOrigin(origin: WriteOrigin | undefined): Promise<ApartTest> {
+  const never: ApartTest = () => false;
+  if (!origin) return never;
+  const originDir = resolve(origin.bookDir);
+  const cast = await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir));
+  const row = cast?.characters?.find((c) => c.id === origin.characterId);
+  const bookId = row ? await readBookId(originDir) : undefined;
+  if (!row || !bookId) return never;
+
+  const books = await snapshotBooks();
+  const source: GroupSource<ChainRow> = {
+    row,
+    bookId,
+    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+  };
+  const byDir = new Map(books.map((b) => [b.dir, b]));
+  const byBookId = new Map<string, Snapshot>();
+  for (const b of books) if (b.bookId) byBookId.set(b.bookId, b);
+  const resolvers = new Map<string, ReturnType<typeof buildCastResolver<ChainRow>>>();
+  for (const b of books) resolvers.set(b.dir, buildCastResolver<ChainRow>(b.rows, await loadCastIdHistory(b.dir)));
+
+  const isOrigin = (c: ChainRow, dir: string): boolean => dir === originDir && c.id === origin.characterId;
+  const direct = (c: ChainRow, dir: string): boolean => {
+    const candBookId = byDir.get(dir)?.bookId;
+    return !!candBookId && !isOrigin(c, dir) && keepsApart(source, c);
+  };
+
+  return (candidate, bookDir) => {
+    const c = candidate as ChainRow;
+    const dir = resolve(bookDir);
+    if (isOrigin(c, dir)) return false;
+    if (direct(c, dir)) return true;
+    const seen = new Set<ChainRow>();
+    let cursor = c;
+    while (!hasSlot(cursor)) {
+      const from = cursor.matchedFrom;
+      const book = from?.bookId ? byBookId.get(from.bookId) : undefined;
+      if (!book) return false;
+      const wanted = from?.characterId ?? cursor.id;
+      const next =
+        book.rows.find((r) => r.id === wanted) ?? resolvers.get(book.dir)?.resolve(wanted)?.character;
+      if (!next || seen.has(next) || isOrigin(next, book.dir)) return false;
+      seen.add(next);
+      if (direct(next, book.dir)) return true;
+      cursor = next;
+    }
+    return false;
+  };
+}

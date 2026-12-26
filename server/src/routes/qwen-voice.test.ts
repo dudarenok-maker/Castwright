@@ -2309,12 +2309,13 @@ describe('persistEmotionVariant', () => {
       const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
         if (path !== residualCastPath) return actual.readJson(path);
         callsForResidualPath += 1;
-        /* Call #1 is hasClonedSlotAmongMatches's pre-walk scan of this book —
-           let it through clean, so the series-wide check passes. Call #2 is
-           forEachMatchingCastCharacter's own read once its walk reaches this
-           book — return data with a clone injected, simulating one appearing
-           in the window between the scan and the walk. */
-        if (callsForResidualPath === 2) {
+        /* Calls #1 and #2 are the pre-walk scan of this book (its #4948 origin
+           snapshot, then hasClonedSlotAmongMatches) and #3 is the walk's origin
+           snapshot — let them through clean, so the series-wide check passes.
+           Call #4 is forEachMatchingCastCharacter's own read once its walk
+           reaches this book — return data with a clone injected, simulating one
+           appearing in the window between the scan and the walk. */
+        if (callsForResidualPath === 4) {
           return {
             characters: [
               {
@@ -2378,19 +2379,19 @@ describe('persistEmotionVariant', () => {
           },
         ],
       });
-      /* persistEmotionVariant reads its OWN `bookDir` (book1) once, up front,
-         before the upfront scan even starts — so book1's cast.json is read
-         THREE times total (own check, upfront scan, walk) where book2's is
-         read only TWICE (upfront scan, walk). The walk is always the LAST
-         read of each, so triggering on each path's own final expected count
+      /* persistEmotionVariant reads its OWN `bookDir` (book1) once, up front.
+         The upfront scan and the walk each read the #4948 origin row (book1) and
+         a snapshot of every book before reading the casts themselves — so book1's
+         cast.json is read SEVEN times and book2's FOUR. The walk is always the
+         LAST read of each, so triggering on each path's own final expected count
          (not a shared constant) is what actually targets the walk. */
       const castReads: Record<string, number> = {
         [castJsonPath(book1)]: 0,
         [castJsonPath(book2)]: 0,
       };
       const walkReadIndex: Record<string, number> = {
-        [castJsonPath(book1)]: 3,
-        [castJsonPath(book2)]: 2,
+        [castJsonPath(book1)]: 7,
+        [castJsonPath(book2)]: 4,
       };
       const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
         if (!(path in castReads)) return actual.readJson(path);
@@ -2407,8 +2408,8 @@ describe('persistEmotionVariant', () => {
           'qwen-wren__angry',
           seriesFilter,
         );
-        expect(castReads[castJsonPath(book1)]).toBe(3);
-        expect(castReads[castJsonPath(book2)]).toBe(2);
+        expect(castReads[castJsonPath(book1)]).toBe(7);
+        expect(castReads[castJsonPath(book2)]).toBe(4);
         expect(outcome).toBe('skippedClone');
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('residual-window skip'));
 

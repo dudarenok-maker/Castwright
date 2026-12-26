@@ -197,6 +197,8 @@ async function runSingleDesign(
       { engine: 'qwen', name: voiceId },
       seriesShared ? seriesFilter : undefined,
       job.bookDir,
+      undefined,
+      { bookDir: job.bookDir, characterId: job.characterId },
     );
     if (updated === 0 && skipped.length > 0) {
       endJob(job, {
@@ -397,6 +399,8 @@ singleDesignRouter.post(
             located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined,
             undefined,
             bookDir,
+            undefined,
+            { bookDir, characterId },
           ))))
     ) {
       return res.status(409).json({

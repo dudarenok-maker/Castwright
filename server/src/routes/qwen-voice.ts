@@ -77,6 +77,7 @@ import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.
 import { withDesignLock, designBusyKind, isAnalysisBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
+import { apartFromOrigin, type ApartTest } from '../workspace/series-voice-group.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import {
@@ -252,7 +253,7 @@ export async function persistEmotionVariant(
        caller's stale pre-GPU snapshot. A hit refuses the WHOLE propagation:
        no book is written. See the qwen-voice spec's "Series-wide check,
        reused, not reimplemented". */
-    const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter);
+    const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter, bookDir);
     if (stillCloned) return 'skippedClone';
 
     /* Residual-window backstop: the walk still takes nonzero time after the
@@ -262,7 +263,9 @@ export async function persistEmotionVariant(
     let residualSkip = false;
     const scopedUuid = await separatedUuidOf(character);
     const linkId = voiceLinkId(character, cast.characters);
-    const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c) => {
+    const apart = await apartFromOrigin({ bookDir, characterId });
+    const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c, dir) => {
+      if (apart(c, dir)) return c; // #4948 -- kept apart from the row the variant was designed for
       /* A separated row's variant lands only on rows holding its uuid (the scan above
          counted only their clones), so a clone on any other row is not a race. */
       if (scopedUuid && c.voiceUuid !== scopedUuid) return c;
@@ -1507,8 +1510,11 @@ async function mintSeriesVoiceUuid(
        same book that throws, leaves the copies with no book naming them. */
     let stampedAny = false;
     let stampedInBook = false;
-    const stamp = (c: CastCharacter): CastCharacter => {
-      if (c.voiceUuid) return c;
+    /* #4948 -- and a row kept apart from the designing one (or borrowing from such a row)
+       is on another voice. */
+    const apart = await apartFromOrigin({ bookDir, characterId });
+    const stamp = (c: CastCharacter, dir: string): CastCharacter => {
+      if (c.voiceUuid || apart(c, dir)) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
       return withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`);
@@ -2045,7 +2051,14 @@ export async function seriesClonedOnRowsVoice(
   seriesFilter: { author: string; series: string } | undefined,
   bookDir?: string,
 ): Promise<boolean> {
-  return hasClonedSlotAmongMatches(character.voiceId ?? character.id, seriesFilter, undefined, bookDir, await separatedUuidOf(character));
+  return hasClonedSlotAmongMatches(
+    character.voiceId ?? character.id,
+    seriesFilter,
+    undefined,
+    bookDir,
+    await separatedUuidOf(character),
+    bookDir ? { bookDir, characterId: character.id } : undefined,
+  );
 }
 
 /* The row's uuid when any separated-voice record exists for it ("Don't reuse" or an
@@ -2106,6 +2119,15 @@ async function shareFirstDesign(
   if (!(await exists(qwenVoicePtPath(`qwen-${share.uuid}`)))) return;
   const legacyKey = `qwen-${share.linkId}`;
   if (await exists(qwenVoicePtPath(legacyKey))) return;
+  /* #4948 -- nor with a row kept apart from this one, or one that borrows from such a row.
+     The design has landed: if that cannot be told, nothing is shared. */
+  let apart: ApartTest;
+  try {
+    apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: landed.id });
+  } catch (e) {
+    console.error('[qwen-voice] could not share a first design with a linked book', e);
+    return;
+  }
   const takes = (c: MarkedCharacter, otherBook: boolean): boolean => {
     const slot = c.overrideTtsVoices?.qwen as { name?: string; libraryUuid?: string } | undefined;
     if (c.voiceUuid || (c.voiceId ?? c.id) !== share.linkId || characterHasClonedSlot(c)) return false;
@@ -2137,7 +2159,7 @@ async function shareFirstDesign(
       if (!cast?.characters) continue;
       let changed = false;
       const characters = cast.characters.map((c) => {
-        if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters)) return c;
+        if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters) || apart(c, dir)) return c;
         changed = true;
         return stamp(c as MarkedCharacter);
       });

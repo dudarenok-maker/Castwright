@@ -1,0 +1,387 @@
+/* #4948 — a voice that was kept apart in one book ("Don't reuse") stays apart in every
+   series-wide voice write, and never blocks a design in another book. The writes start at one
+   row (a design, the drawer's Save, the pick): a row apart from it is neither read by the clone
+   scans nor written, and neither is a slotless row whose `matchedFrom` chain leads to one. All
+   through the real routes, reading the saved casts. */
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express, { type Express } from 'express';
+import request from 'supertest';
+import { withCapacityRetry } from '../gpu/capacity-retry.js';
+
+vi.mock('undici', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('undici')>();
+  return {
+    ...actual,
+    fetch: (...args: unknown[]) =>
+      (globalThis.fetch as unknown as (...a: unknown[]) => unknown)(...args),
+  };
+});
+vi.mock('../analyzer/voice-style.js', () => ({
+  generateVoiceStylePersona: vi.fn().mockResolvedValue('a bright voice'),
+  personaSharesGpu: vi.fn().mockReturnValue(false),
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
+}));
+vi.mock('../tts/persona-gpu-plan.js', () => ({
+  preparePersonaBatch: vi.fn().mockResolvedValue({ onCpu: false, keepAlive: 0 }),
+  resolvePersonaGpuPlan: vi.fn().mockReturnValue({ onCpu: false, evict: false, keepAlive: 0 }),
+}));
+vi.mock('../gpu/gpu-load.js', () => ({
+  withGpuLoad: (fn: () => Promise<unknown>) => fn(),
+  GpuBusyError: class GpuBusyError extends Error {
+    code = 'GPU_BUSY';
+  },
+}));
+vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
+vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+
+const AUTHOR = 'Della Renwick';
+const SERIES = 'The Hollow Tide';
+const QWEN_KEY = 'qwen3-tts-0.6b';
+const ENGINES = ['qwen', 'coqui', 'kokoro', 'piper', 'gemini'] as const;
+
+let workspaceRoot: string;
+let audioDir: string;
+let app: Express;
+let one: string;
+let two: string;
+let three: string;
+let recordSeparatedVoice: typeof import('../workspace/separated-voices.js').recordSeparatedVoice;
+const fetchMock = vi.fn();
+
+const qwenDir = () => join(workspaceRoot, 'voices', 'qwen');
+const bookDir = (t: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, t);
+const castPath = (t: string) => join(bookDir(t), '.audiobook', 'cast.json');
+const readRow = (t: string): Record<string, any> => JSON.parse(readFileSync(castPath(t), 'utf8')).characters[0];
+
+function writeBook(t: string, position: number, id: string, row: Record<string, unknown>) {
+  mkdirSync(join(bookDir(t), '.audiobook'), { recursive: true });
+  writeFileSync(
+    join(bookDir(t), '.audiobook', 'state.json'),
+    JSON.stringify({
+      bookId: id,
+      manuscriptId: `m_${id}`,
+      title: t,
+      author: AUTHOR,
+      series: SERIES,
+      seriesPosition: position,
+      isStandalone: false,
+      manuscriptFile: 'manuscript.txt',
+      castConfirmed: true,
+      chapters: [],
+      language: 'en',
+      coverGradient: ['#000', '#fff'],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  );
+  writeFileSync(join(bookDir(t), 'manuscript.txt'), 'placeholder');
+  writeFileSync(castPath(t), JSON.stringify({ characters: [row] }));
+}
+
+const wren = (extra: Record<string, unknown> = {}) => ({
+  id: 'wren',
+  name: 'Wren',
+  role: 'supporting',
+  color: 'sky',
+  voiceId: 'v_wren',
+  voiceStyle: 'a bright voice',
+  evidence: [{ quote: '"Hello there."' }],
+  ...extra,
+});
+const myVoice = { qwen: { name: 'qwen-L1', libraryUuid: 'L1', provenance: 'designed' } };
+const coquiClone = { coqui: { name: 'wren-clone', libraryUuid: 'C1', provenance: 'cloned' } };
+const linkedTo = (bookId: string) => ({ matchedFrom: { bookId, characterId: 'wren', confidence: 1 } });
+
+/* Book One's row after "Only this book": a fresh separated uuid and a My voice. */
+const keptApartRow = () =>
+  wren({
+    voiceUuid: 'u_apart',
+    declinedVoiceUuids: ['u_old'],
+    declinedVoiceFrom: [two],
+    ttsEngine: 'qwen',
+    overrideTtsVoices: myVoice,
+  });
+/* Book Two's row, still on the series voice. */
+const seriesRow = (extra: Record<string, unknown> = {}) => wren({ voiceUuid: 'u_old', ...extra });
+
+async function seedApart(bookTwo: Record<string, unknown> = seriesRow()) {
+  await recordSeparatedVoice('u_apart');
+  writeBook('Book One', 1, one, keptApartRow());
+  writeBook('Book Two', 2, two, bookTwo);
+}
+
+beforeAll(async () => {
+  process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
+  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-series-separation-'));
+  audioDir = mkdtempSync(join(tmpdir(), 'audiobook-series-separation-audio-'));
+  process.env.WORKSPACE_DIR = workspaceRoot;
+  process.env.VOICE_SAMPLE_AUDIO_DIR = audioDir;
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { voicesRouter } = await import('./voices.js');
+  const { singleDesignRouter } = await import('./single-design.js');
+  const { castDesignRouter } = await import('./cast-design.js');
+  const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  ({ recordSeparatedVoice } = await import('../workspace/separated-voices.js'));
+  const { makeBookId } = await import('../workspace/paths.js');
+  one = makeBookId(AUTHOR, SERIES, 'Book One');
+  two = makeBookId(AUTHOR, SERIES, 'Book Two');
+  three = makeBookId(AUTHOR, SERIES, 'Book Three');
+  app = express();
+  app.use(express.json());
+  app.use('/api/voices', voicesRouter);
+  app.use('/api/books', singleDesignRouter);
+  app.use('/api/books', castDesignRouter);
+  app.use('/api/books', qwenVoiceRouter);
+});
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: unknown, init: { body?: string } | undefined) => {
+    let voiceId: string | undefined;
+    try {
+      const b = JSON.parse(init?.body ?? '{}');
+      voiceId = b.variantVoiceId ?? b.voiceId;
+    } catch {
+      /* not a design call */
+    }
+    if (voiceId && !String(url).includes('evict')) {
+      mkdirSync(qwenDir(), { recursive: true });
+      writeFileSync(join(qwenDir(), `${voiceId}.pt`), Buffer.from('PT'));
+      writeFileSync(join(qwenDir(), `${voiceId}.json`), JSON.stringify({ instruct: 'persona' }));
+    }
+    const bytes = new Uint8Array(24_000 * 2 * 0.3);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
+      arrayBuffer: async () => bytes.buffer,
+      json: async () => ({}),
+    };
+  });
+  vi.mocked(withCapacityRetry).mockReset();
+  vi.mocked(withCapacityRetry).mockImplementation((doPost, opts) => doPost(opts.signal));
+  rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  delete process.env.WORKSPACE_DIR;
+  delete process.env.VOICE_SAMPLE_AUDIO_DIR;
+});
+
+const design = (bookId: string) =>
+  request(app)
+    .post(`/api/books/${bookId}/cast/wren/design-voice/stream`)
+    .send({ persona: 'a warm voice', sampleVoiceId: 'v_wren', modelKey: QWEN_KEY });
+const bulk = (bookId: string) =>
+  request(app).post(`/api/books/${bookId}/cast/design`).send({ characterIds: ['wren'], modelKey: QWEN_KEY });
+const variant = (bookId: string) =>
+  request(app)
+    .post(`/api/books/${bookId}/cast/wren/design-voice`)
+    .send({ persona: 'a warm voice', sampleVoiceId: 'v_wren', modelKey: QWEN_KEY, emotion: 'angry' });
+/* The drawer's Save and its pick: the open book's id, no scope. */
+const put = (override: { engine: string; name: string } | null, extra: Record<string, unknown> = {}) =>
+  request(app)
+    .put('/api/voices/v_wren/override')
+    .send({ override, ...extra });
+
+const designed = (res: request.Response) => expect(res.text).toContain('"type":"designed"');
+
+describe('a row kept apart is left as it was by writes from another book', () => {
+  it('a design', async () => {
+    await seedApart();
+    const before = readRow('Book One');
+    designed(await design(two));
+    expect(readRow('Book Two').overrideTtsVoices.qwen.name).toBe('qwen-u_old');
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it('a bulk design', async () => {
+    await seedApart();
+    const before = readRow('Book One');
+    expect((await bulk(two)).text).toContain('character_designed');
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it.each(ENGINES)('a pick of a %s voice, with the book id and no scope', async (engine) => {
+    await seedApart();
+    const before = readRow('Book One');
+    expect((await put({ engine, name: 'picked' }, { bookId: two })).status).toBeLessThan(300);
+    expect(readRow('Book Two').overrideTtsVoices[engine].name).toBe('picked');
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it("the drawer's series Save", async () => {
+    await seedApart();
+    const before = readRow('Book One');
+    const res = await put({ engine: 'kokoro', name: 'af_sky' }, { scope: 'series', bookId: two });
+    expect(res.status).toBeLessThan(300);
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it('a clear', async () => {
+    await seedApart(seriesRow({ overrideTtsVoices: { kokoro: { name: 'af_sky' } } }));
+    const before = readRow('Book One');
+    expect((await put(null, { bookId: two })).status).toBeLessThan(300);
+    expect(readRow('Book Two').overrideTtsVoices).toBeUndefined();
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it('a request without bookId behaves as before', async () => {
+    await seedApart();
+    expect((await put({ engine: 'kokoro', name: 'af_sky' })).status).toBeLessThan(300);
+    expect(readRow('Book One').overrideTtsVoices.kokoro.name).toBe('af_sky');
+    expect(readRow('Book Two').overrideTtsVoices.kokoro.name).toBe('af_sky');
+  });
+});
+
+describe('a write from the row kept apart leaves the other books as they were', () => {
+  const seedOther = () =>
+    seedApart(seriesRow({ ttsEngine: 'qwen', overrideTtsVoices: myVoice }));
+
+  it('a design', async () => {
+    await seedOther();
+    const before = readRow('Book Two');
+    designed(await design(one));
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it.each(ENGINES)('a pick of a %s voice', async (engine) => {
+    await seedOther();
+    const before = readRow('Book Two');
+    expect((await put({ engine, name: 'picked' }, { bookId: one })).status).toBeLessThan(300);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('a clear', async () => {
+    await seedOther();
+    const before = readRow('Book Two');
+    expect((await put(null, { bookId: one })).status).toBeLessThan(300);
+    expect(readRow('Book One').overrideTtsVoices).toBeUndefined();
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('a row that moved with it still follows', async () => {
+    await seedOther();
+    writeBook('Book Three', 3, three, wren({ voiceUuid: 'u_apart' }));
+    expect((await put({ engine: 'kokoro', name: 'af_sky' }, { bookId: one })).status).toBeLessThan(300);
+    expect(readRow('Book Three').overrideTtsVoices.kokoro.name).toBe('af_sky');
+  });
+});
+
+describe('a row that borrows from the row kept apart', () => {
+  const seedBorrower = async () => {
+    await seedApart();
+    writeBook('Book Three', 3, three, wren(linkedTo(one)));
+  };
+
+  it('is not changed by a design in another book', async () => {
+    await seedBorrower();
+    const before = readRow('Book Three');
+    designed(await design(two));
+    expect(readRow('Book Three')).toEqual(before);
+  });
+
+  it('is not stamped by the uuid a design in another book mints for the series', async () => {
+    await recordSeparatedVoice('u_apart');
+    writeBook('Book One', 1, one, keptApartRow());
+    writeBook('Book Two', 2, two, wren());
+    writeBook('Book Three', 3, three, wren(linkedTo(one)));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-v_wren.pt'), Buffer.from('PT'));
+    writeFileSync(join(qwenDir(), 'qwen-v_wren.json'), JSON.stringify({ instruct: 'persona', rev: 'r1' }));
+    const before = readRow('Book Three');
+    designed(await design(two));
+    expect(readRow('Book Two').voiceUuid).toBeTruthy();
+    expect(readRow('Book Three')).toEqual(before);
+  });
+
+  it('is not changed by a pick in another book', async () => {
+    await seedBorrower();
+    const before = readRow('Book Three');
+    expect((await put({ engine: 'kokoro', name: 'af_sky' }, { bookId: two })).status).toBeLessThan(300);
+    expect(readRow('Book Three')).toEqual(before);
+  });
+});
+
+describe('a clone kept apart does not stop a write in another book', () => {
+  /* Book One is the ordinary series row, Book Two holds the clone. */
+  const seed = async (apart: boolean) => {
+    await recordSeparatedVoice('u_apart');
+    writeBook('Book One', 1, one, seriesRow());
+    writeBook(
+      'Book Two',
+      2,
+      two,
+      wren({
+        ...(apart ? { voiceUuid: 'u_apart', declinedVoiceUuids: ['u_old'] } : { voiceUuid: 'u_old' }),
+        ttsEngine: 'coqui',
+        overrideTtsVoices: coquiClone,
+      }),
+    );
+  };
+
+  it('the single design', async () => {
+    await seed(true);
+    const before = readRow('Book Two');
+    const res = await design(one);
+    expect(res.status).toBe(200);
+    designed(res);
+    expect(readRow('Book One').overrideTtsVoices.qwen.name).toBe('qwen-u_old');
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('the cast design, when the batched check flags it', async () => {
+    await seed(true);
+    const before = readRow('Book Two');
+    const res = await bulk(one);
+    expect(res.text).toContain('character_designed');
+    expect(res.text).not.toContain('already_cloned');
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it.each([
+    ['set', { engine: 'qwen', name: 'qwen-u_old' }],
+    ['clear', null],
+  ])('the override route (%s)', async (_label, override) => {
+    await seed(true);
+    const before = readRow('Book Two');
+    expect((await put(override, { bookId: one })).status).toBeLessThan(300);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('a clone that is not apart still stops all three', async () => {
+    await seed(false);
+    expect((await design(one)).status).toBe(409);
+    const res = await bulk(one);
+    expect(res.text).toContain('already_cloned');
+    expect((await put({ engine: 'qwen', name: 'qwen-u_old' }, { bookId: one })).status).toBe(409);
+    expect((await put(null, { bookId: one })).status).toBe(409);
+  });
+});
+
+describe('an emotion variant', () => {
+  it('designed in one book leaves a row that is apart from it alone', async () => {
+    const slot = { qwen: { name: 'qwen-u_old' } };
+    writeBook('Book One', 1, one, seriesRow({ ttsEngine: 'qwen', overrideTtsVoices: slot }));
+    writeBook('Book Two', 2, two, seriesRow({ overrideTtsVoices: slot, declinedVoiceFrom: [one] }));
+    writeBook('Book Three', 3, three, seriesRow({ overrideTtsVoices: slot }));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_old.pt'), Buffer.from('PT'));
+    writeFileSync(join(qwenDir(), 'qwen-u_old.json'), JSON.stringify({ instruct: 'persona', rev: 'r1' }));
+    const before = readRow('Book Two');
+    expect((await variant(one)).status).toBe(200);
+    expect(readRow('Book One').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_old__angry');
+    expect(readRow('Book Three').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_old__angry');
+    expect(readRow('Book Two')).toEqual(before);
+  });
+});

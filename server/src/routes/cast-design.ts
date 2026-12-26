@@ -66,7 +66,6 @@ import { sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   applyOverrideToCastFiles,
   findClonedVoiceIdsAmongMatches,
-  hasClonedSlotAmongMatches,
 } from './voices.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
@@ -452,7 +451,7 @@ async function runDesignJob(
      residual-window backstop inside applyOverrideToCastFiles /
      persistEmotionVariant, so a stale upfront scan here costs at most one
      wasted GPU design call, never a silently-persisted clobber. Left as a
-     per-book `hasClonedSlotAmongMatches` call below when `seriesFilter` is
+     per-book scan (seriesClonedOnRowsVoice) below when `seriesFilter` is
      absent — that scan is already onlyBookDir-restricted (fs-61) and cheap
      regardless of how many characters this loop visits. */
   /* Review pass 5 (F8/C) -- a design in an unconfirmed book writes only that book, so a clone
@@ -463,13 +462,16 @@ async function runDesignJob(
     ? await findClonedVoiceIdsAmongMatches(scanSeries)
     : null;
   /* #4074 -- a row on a "Don't reuse"-separated uuid counts only the clones on rows of that
-     uuid (seriesClonedOnRowsVoice), which the precomputed per-voiceId set cannot answer. */
-  const clonedOnLinkedBook = async (character: CastCharacter): Promise<boolean> =>
-    character.voiceUuid && (await isSeparatedVoice(character.voiceUuid))
-      ? seriesClonedOnRowsVoice(character, scanSeries, job.bookDir)
-      : seriesClonedVoiceIds
-        ? seriesClonedVoiceIds.has(character.voiceId ?? character.id)
-        : hasClonedSlotAmongMatches(character.voiceId ?? character.id, scanSeries, undefined, job.bookDir);
+     uuid (seriesClonedOnRowsVoice), which the precomputed per-voiceId set cannot answer.
+     #4948 -- nor can the set leave out the rows kept apart from this one, so a character it
+     flags is checked again with its own row as the origin. */
+  const clonedOnLinkedBook = async (character: CastCharacter): Promise<boolean> => {
+    const separated = !!character.voiceUuid && (await isSeparatedVoice(character.voiceUuid));
+    if (!separated && seriesClonedVoiceIds && !seriesClonedVoiceIds.has(character.voiceId ?? character.id)) {
+      return false;
+    }
+    return seriesClonedOnRowsVoice(character, scanSeries, job.bookDir);
+  };
   /* #5426 -- the gate above runs outside the per-character try below, and a library folder it
      cannot list rejects with a `ScanBlindError`: that must fail THIS character (nothing written for
      it, the fixed path-free message), not escape into the run's outer backstop and end the job. It
@@ -783,6 +785,7 @@ async function runDesignJob(
               { engine: 'qwen', name: voiceId },
               seriesShared ? seriesFilter : undefined,
               job.bookDir,
+              { bookDir: job.bookDir, characterId },
               { bookDir: job.bookDir, characterId },
             );
             /* #4031 -- a voice picked after the landing released its lock: the
