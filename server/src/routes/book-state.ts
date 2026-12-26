@@ -1296,7 +1296,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           /* #6259 — the rows came out of the GET with borrowed voices filled in. Dropped before
              any guard reads them: a borrowed My voices slot is not the client's write, and the row
              takes its voice from the link it has now. */
-          const patch = dropBorrowedVoices(body.patch, existing);
+          const { patch, held } = dropBorrowedVoices(body.patch, existing);
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
             const guarded = await preserveDesignedVoices(bookDir, patch);
@@ -1314,7 +1314,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           /* Measured against what the client sent, which is what it holds: a value that this save
              copied from the linked book is still borrowed there. On disk it is the row's own from
              now on, and a later link does not replace it. */
-          castVoices = await castVoicesAfterWrite(bookDir, (patch as { characters?: unknown } | null)?.characters);
+          castVoices = await castVoicesAfterWrite(bookDir, (held as { characters?: unknown } | null)?.characters);
         });
         break;
       }
