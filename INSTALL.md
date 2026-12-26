@@ -470,6 +470,32 @@ Either another instance of this app is running (`npm run stop:prod` then retry),
 
 The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout). Most common cause: the Kokoro weights download was interrupted mid-flight. Re-running `install-kokoro.sh` / `install-kokoro.ps1` cleans up partial downloads and retries.
 
+### A voice model download stalls
+
+If a model download stops moving, add `HF_HUB_DISABLE_XET=1` to `server/.env`, restart Castwright and start the download again. This turns off the newer Hugging Face download path.
+
+### Qwen fails to load after `pip uninstall qwen-tts`
+
+The old `qwen-tts` package and `qwen-tts-hf` use the same folder, so uninstalling `qwen-tts` by hand deletes the files Qwen now runs on, and **Repair** cannot fix it because `qwen-tts-hf` still reads as installed. Run the command for your kind of install, then restart.
+
+An installed release (the [versioned layout](#updating) with `releases/` and `venv/`), from the install folder:
+
+```
+# Windows
+venv\Scripts\python.exe -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+# macOS / Linux
+venv/bin/python -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+```
+
+A source checkout (including Pinokio), from the Castwright folder:
+
+```
+# Windows
+server\tts-sidecar\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+# macOS / Linux
+server/tts-sidecar/.venv/bin/python -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+```
+
 ### GPU not detected
 
 Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** verify `nvidia-smi` works at the OS level — driver mismatches (e.g. CUDA 11.x runtime on a 12.x driver) are the common culprit; reinstall the matching CUDA runtime from <https://developer.nvidia.com/cuda-downloads>. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.
@@ -559,16 +585,16 @@ Castwright ships three **standard** voice engines that install automatically wit
 | Engine | Profile | What it does |
 |---|---|---|
 | **Kokoro** (default) | all boxes | High-quality preset-catalogue TTS; eagerly loaded; ~1.1 GB weights. |
-| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts` is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so it installs with the standard `pip install -r requirements/<profile>.txt` step. Weights (~2.5 GB) are fetched separately (see below). |
+| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts-hf` (the Transformers 5 build of `qwen-tts`) is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so it installs with the standard `pip install -r requirements/<profile>.txt` step. Weights (~2.5 GB) are fetched separately (see below). |
 | **Whisper ASR** | all boxes | Speech-to-text QA gate (`faster-whisper` ships in `requirements/base.txt`). Off by default (`SEG_ASR_ENABLED=0`); model weights are fetched on first ASR load. |
 
-**Coqui XTTS v2** is an **optional add-on** (not in any requirements overlay). Install it from **Admin → Model Manager → Optional add-ons → Coqui → Install**. The in-app installer runs `pip install coqui-tts==0.27.5` constrained against `base.txt` to preserve the shared `transformers<5.0` lockstep. Existing Coqui installs from before this release are preserved across upgrades (pip-install never uninstalls).
+**Coqui XTTS v2** is an **optional add-on** (not in any requirements overlay). Install it from **Admin → Model Manager → Optional add-ons → Coqui → Install**. The in-app installer runs `pip install coqui-tts==0.27.5` constrained against `base.txt` to preserve the shared `transformers>=5.15.1,<5.16` lockstep. Existing Coqui installs from before this release are preserved across upgrades (pip-install never uninstalls).
 
-> **Manual pip install note.** If you need to `pip install` a package into the sidecar venv by hand (e.g. a scripted / offline setup), always pass `-c server/tts-sidecar/requirements/base.txt` to stay within the shared `transformers>=4.45,<5.0` pin that keeps Qwen, Kokoro, and optional Coqui compatible.
+> **Manual pip install note.** If you need to `pip install` a package into the sidecar venv by hand (e.g. a scripted / offline setup), always pass `-c server/tts-sidecar/requirements/base.txt` to stay within the shared `transformers>=5.15.1,<5.16` pin that keeps Qwen, Kokoro, and optional Coqui compatible.
 
 ## Installing Qwen3-TTS weights
 
-On a GPU box the `qwen-tts` Python package installs automatically with `pip install -r requirements/<profile>.txt`. The model weights (~2.5 GB) are a separate one-time download:
+On a GPU box the `qwen-tts-hf` Python package installs automatically with `pip install -r requirements/<profile>.txt`. The model weights (~2.5 GB) are a separate one-time download:
 
 **Recommended — install in-app (no terminal).** Start the app, open **Admin → Model Manager**, and click **Install** on the Qwen card. It downloads the Base + VoiceDesign models in the background with live progress; when it finishes, new books default to Qwen. The CLI below is equivalent for scripted / offline / CI setups.
 
@@ -597,7 +623,7 @@ The pinned prebuilt wheel is `cp311 + torch-2.6 + cu124`-only, so the script **a
 Coqui XTTS v2 is not installed by default. To add it:
 
 1. Start the app, open **Admin → Model Manager → Optional add-ons**.
-2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5 -c base.txt` (respects the shared `transformers<5.0` pin) and fetches the model weights (~2 GB) in the background.
+2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5 -c base.txt` (respects the shared `transformers>=5.15.1,<5.16` pin) and fetches the model weights (~2 GB) in the background.
 3. Once complete, go to **Admin → Model Manager → Defaults for new books → Voice model** → pick "Coqui XTTS v2". Save.
 
 ## Using Gemini for TTS (cloud, free tier)

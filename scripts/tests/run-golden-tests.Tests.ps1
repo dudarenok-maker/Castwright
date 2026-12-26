@@ -45,6 +45,8 @@ BeforeAll {
     $script:venvPython = Join-Path $repoRoot 'server\tts-sidecar\.venv\Scripts\python.exe'
     $script:stubModulesDir = Join-Path $PSScriptRoot 'fixtures\run-golden-tests-stub-modules'
     $script:noisyCoquiDir = Join-Path $PSScriptRoot 'fixtures\run-golden-tests-stub-modules-coqui-noisy'
+    $script:coquiFoundDir = Join-Path $PSScriptRoot 'fixtures\run-golden-tests-stub-modules-coqui-found'
+    $script:sidecarDir = Split-Path -Parent $script:realScript
     $script:venvAvailable = Test-Path $script:venvPython
 
     # Runs the REAL script as a child process with `$PythonPath` on PYTHONPATH
@@ -127,5 +129,47 @@ Describe 'run-golden-tests.ps1 Coqui-probe stderr handling' {
         $result.ExitCode | Should -Be 0
         $result.Output | Should -Match 'no golden weights found'
         $result.Output | Should -Not -Match 'NativeCommandError'
+    }
+}
+
+Describe 'run-golden-tests.ps1 Coqui probe on Transformers 5 (#1228)' {
+    # coqui-tts 0.27.5 imports a function Transformers 5 removed, so a bare
+    # `import TTS` reports Coqui as absent. The probe has to put the stand-in
+    # from coqui_compat in place first. Once it finds Coqui the script runs
+    # pytest for real, so the fixture folder shadows pytest with a stub.
+    It 'Coqui found: puts the stand-in in place, so the script goes on to pytest' {
+        if (-not $script:venvAvailable) {
+            Set-ItResult -Skipped -Because "sidecar venv not bootstrapped at $script:venvPython -- bootstrap it (see npm run test:sidecar's own SKIP banner) to exercise this case for real."
+            return
+        }
+
+        $pythonPath = "$script:coquiFoundDir;$script:stubModulesDir"
+
+        # Never start the real script unless `pytest` resolves to the stub from
+        # the directory the script runs it in: the real one would run the golden
+        # suite with real models.
+        $prevPythonPath = $env:PYTHONPATH
+        Push-Location $script:sidecarDir
+        try {
+            $env:PYTHONPATH = $pythonPath
+            $pytestFile = & $script:venvPython -c 'import pytest; print(pytest.__file__)'
+        } finally {
+            $env:PYTHONPATH = $prevPythonPath
+            Pop-Location
+        }
+        $pytestFile | Should -Be (Join-Path $script:coquiFoundDir 'pytest.py')
+
+        # From the tests folder, so coqui_compat is importable only because the
+        # probe adds the sidecar folder to sys.path itself.
+        Push-Location $PSScriptRoot
+        try {
+            $result = Invoke-RealGoldenScript -PythonPath $pythonPath
+        } finally {
+            Pop-Location
+        }
+
+        $result.ExitCode | Should -Be 0
+        $result.Output | Should -Match 'STUB-PYTEST-RAN'
+        $result.Output | Should -Not -Match 'no golden weights found'
     }
 }

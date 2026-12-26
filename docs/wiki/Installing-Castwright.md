@@ -486,6 +486,8 @@ Short version — the full version lives on the [Troubleshooting](Troubleshootin
 - **"ffmpeg not found on PATH"** — confirm with `ffmpeg -version`; prepend its directory to PATH if it's installed but not found.
 - **Port :8080 already in use** — in production the server now auto-shifts to the next free port (8080→8081→…, and likewise 8443→… for HTTPS) instead of dying, so this usually resolves itself; to force a specific port, `npm run stop:prod` then retry, or override for one run via `PORT=8081 npm run start:prod`.
 - **Sidecar fails to load Kokoro** — usually an interrupted weights download; re-run `install-kokoro.sh` / `install-kokoro.ps1`.
+- **A voice model download stalls** — set `HF_HUB_DISABLE_XET=1` in `server/.env`, restart, and download again. It turns off the newer Hugging Face download path.
+- **Qwen fails to load after someone ran `pip uninstall qwen-tts`** — that deletes files of `qwen-tts-hf`, and Repair cannot fix it. Run `-m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1` with the voice engine's Python, then restart. In an installed release, from the install folder, that Python is `venv\Scripts\python.exe` (Windows) or `venv/bin/python` (macOS / Linux). In a source checkout (including Pinokio), from the Castwright folder, it is `server\tts-sidecar\.venv\Scripts\python.exe` or `server/tts-sidecar/.venv/bin/python`.
 - **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview).
 - **"Cannot find module '../../dist/index.html'"** — the release zip ships `dist/` pre-built; re-extract if it's missing.
 - **Analysis fails immediately — "Gemini … returned an empty response"** — Gemini's recitation filter blocked a copyrighted-book chapter; switch to `GEMINI_MODEL=gemma-4-31b-it` or go fully local in Admin → Model Manager.
@@ -594,16 +596,16 @@ Castwright ships three **standard** voice engines that install automatically wit
 | Engine | Profile | What it does |
 |---|---|---|
 | **Kokoro** (default) | all boxes | High-quality preset-catalogue TTS; warms on demand (no longer eager-loaded by default — opt in with `PRELOAD_KOKORO=1`); ~1.1 GB weights. |
-| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts` is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so it installs with the standard `pip install -r requirements/<profile>.txt` step. Weights (~2.5 GB) are fetched separately (see below). |
+| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts-hf` (the Transformers 5 build of `qwen-tts`) is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so it installs with the standard `pip install -r requirements/<profile>.txt` step. Weights (~2.5 GB) are fetched separately (see below). |
 | **Whisper ASR** | all boxes | Speech-to-text QA gate (`faster-whisper` ships in `requirements/base.txt`). Off by default (`SEG_ASR_ENABLED=0`); model weights are fetched on first ASR load. |
 
-**Coqui XTTS v2** is an **optional add-on** (not in any requirements overlay). Install it from **Admin → Model Manager → Optional add-ons → Coqui → Install**. The in-app installer runs `pip install coqui-tts==0.27.5` constrained against `base.txt` to preserve the shared `transformers<5.0` lockstep; it also pulls `torchcodec` (present-only, required for `import TTS` to succeed on the CVE-pinned torch) and, for Chinese/Japanese synthesis, the extra text frontends `coqui-tts` doesn't (`pypinyin`, `cutlet`, `unidic-lite`). Existing Coqui installs from before this release are preserved across upgrades (pip-install never uninstalls).
+**Coqui XTTS v2** is an **optional add-on** (not in any requirements overlay). Install it from **Admin → Model Manager → Optional add-ons → Coqui → Install**. The in-app installer runs `pip install coqui-tts==0.27.5` constrained against `base.txt` to preserve the shared `transformers>=5.15.1,<5.16` lockstep; it also pulls `torchcodec` (present-only, required for `import TTS` to succeed on the CVE-pinned torch) and, for Chinese/Japanese synthesis, the extra text frontends `coqui-tts` doesn't (`pypinyin`, `cutlet`, `unidic-lite`). Existing Coqui installs from before this release are preserved across upgrades (pip-install never uninstalls).
 
-> **Manual pip install note.** If you need to `pip install` a package into the sidecar venv by hand (e.g. a scripted / offline setup), always pass `-c server/tts-sidecar/requirements/base.txt` to stay within the shared `transformers>=4.45,<5.0` pin that keeps Qwen, Kokoro, and optional Coqui compatible.
+> **Manual pip install note.** If you need to `pip install` a package into the sidecar venv by hand (e.g. a scripted / offline setup), always pass `-c server/tts-sidecar/requirements/base.txt` to stay within the shared `transformers>=5.15.1,<5.16` pin that keeps Qwen, Kokoro, and optional Coqui compatible.
 
 ## Installing Qwen3-TTS weights
 
-On a GPU box the `qwen-tts` Python package installs automatically with `pip install -r requirements/<profile>.txt`. The model weights (~2.5 GB) are a separate one-time download:
+On a GPU box the `qwen-tts-hf` Python package installs automatically with `pip install -r requirements/<profile>.txt`. The model weights (~2.5 GB) are a separate one-time download:
 
 **Recommended — install in-app (no terminal).** Start the app, open **Admin → Model Manager**, and click **Install** on the Qwen card. It downloads the Base + VoiceDesign models in the background with live progress; when it finishes, new books default to Qwen. The CLI below is equivalent for scripted / offline / CI setups.
 
@@ -638,7 +640,7 @@ When a compatible build is present (however it got there), activate it via `QWEN
 Coqui XTTS v2 is not installed by default. To add it:
 
 1. Start the app, open **Admin → Model Manager → Optional add-ons**.
-2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5` against a sanitized `base.txt` constraints file (respecting the shared `transformers<5.0` pin — the earlier `ERROR: Constraints cannot have extras` abort is fixed), adds `torchcodec` plus the Chinese/Japanese text frontends (`pypinyin`, `cutlet`, `unidic-lite`), and fetches the model weights (~2 GB) in the background.
+2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5` against a sanitized `base.txt` constraints file (respecting the shared `transformers>=5.15.1,<5.16` pin — the earlier `ERROR: Constraints cannot have extras` abort is fixed), adds `torchcodec` plus the Chinese/Japanese text frontends (`pypinyin`, `cutlet`, `unidic-lite`), and fetches the model weights (~2 GB) in the background.
 3. Once complete, go to **Admin → Model Manager → Defaults for new books → Voice model** → pick "Coqui XTTS v2". Save.
 
 ## Using Gemini for TTS (cloud, free tier)

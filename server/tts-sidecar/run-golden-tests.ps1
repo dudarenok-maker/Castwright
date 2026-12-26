@@ -120,11 +120,15 @@ if (-not $kokoroPresent) {
 # it (see scripts\tests\fixtures\run-golden-tests-stub-modules\TTS.py, which
 # names this as a latent second instance). $LASTEXITCODE, not the absence of a
 # thrown error, is the presence signal either way.
+#
+# coqui-tts 0.27.5 does not import on Transformers 5 without the stand-in from
+# coqui_compat.py (#1228), so the probe puts it in place first. $here goes in
+# as an argument, not as text inside the code.
 $coquiPresent = $false
 if (-not $kokoroPresent -and -not $qwenPresent) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & $venvPython -c "import TTS" *> $null
+    & $venvPython -c "import sys; sys.path.append(sys.argv[1]); from coqui_compat import prepare_coqui_import; prepare_coqui_import(); import TTS" $here *> $null
     $ErrorActionPreference = $prevEap
     if ($LASTEXITCODE -eq 0) { $coquiPresent = $true }
 }

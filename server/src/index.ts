@@ -123,6 +123,8 @@ import {
 import { resolveSidecarVenvDir } from './diagnostics/venv.js';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { ensureOrtMarker } from '../tts-sidecar/scripts/install-ort.mjs';
+// @ts-expect-error — standalone script ships no .d.ts.
+import { removeStaleQwenDist } from '../tts-sidecar/scripts/qwen-dist-cleanup.mjs';
 // @ts-expect-error — shared helper ships no .d.ts; see its own header (#2291).
 import { isDirectlyInvoked } from '../../scripts/lib/is-main-module.mjs';
 import {
@@ -326,7 +328,11 @@ export async function bootUpdateRuntime(
     if (!needed) return supervisor.parked() != null ? 'usable' : 'none';
     log('[sidecar] the voice engine runtime has other requirements; updating it.');
     const job = await bootstrap.waitFor(bootstrap.start({ mode: 'update' }).id);
-    if (job.status === 'installed') return 'updated';
+    if (job.status === 'installed') {
+      /* #1228 — the update pip just ran, later in this start than main()'s own call. */
+      removeStaleQwenDist(resolveSidecarVenvDir(repoRoot), log);
+      return 'updated';
+    }
     console.warn(`[sidecar] the voice engine runtime update failed: ${job.error}`);
   } catch (err) {
     console.warn('[sidecar] the voice engine runtime update failed', err);
@@ -404,6 +410,8 @@ async function main(): Promise<void> {
      which can process.exit(). Pure fs (site-packages I/O: reads dist-info,
      writes and deletes ORT marker), never throws — see install-ort.mjs's ensureOrtMarker for the guarantee. */
   ensureOrtMarker(resolveSidecarVenvDir(repoRoot), (m: string) => console.log(m));
+  /* #1228 — an in-app update leaves the old `qwen-tts` package record behind. */
+  removeStaleQwenDist(resolveSidecarVenvDir(repoRoot), (m: string) => console.log(m));
 
   /* Warm the user-settings cache so sync resolvers (getResolvedSidecarUrl)
      see real values from disk before the first request lands.

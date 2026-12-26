@@ -327,10 +327,10 @@ export class KokoroInstallBootstrap {
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
               'Kokoro cannot load until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
-              'Then retry the install (downloads resume).'
+              'Then retry the install.'
             : ort.restoreOutcome === 'cpu-fallback'
-              ? `${job.gpuRetry ? '' : 'Kokoro will run on the CPU, because its GPU support could not be installed. '}Retry the install (downloads resume).`
-              : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+              ? `${job.gpuRetry ? '' : 'Kokoro will run on the CPU, because its GPU support could not be installed. '}Retry the install.`
+              : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
       });
       return;
     }
@@ -365,7 +365,7 @@ export class KokoroInstallBootstrap {
       if (job.gpuRetry) job.kokoroUsable = false;
       this.transition(job, 'error', {
         error:
-          'Installer finished but the Kokoro weight files are still missing — the download may have been interrupted. Retry (downloads resume).',
+          'Installer finished but the Kokoro weight files are still missing — the download may have been interrupted. Retry.',
       });
     }
   }

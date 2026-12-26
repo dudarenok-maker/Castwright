@@ -511,7 +511,7 @@ describe('WhisperInstallBootstrap', () => {
       await until(() => b.getJob(job.id)?.status === 'error');
       const error = b.getJob(job.id)?.error ?? '';
       expect(error).toMatch(/HuggingFace download failed/);
-      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).');
+      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.');
       expect(error).not.toMatch(/is intact/);
     });
 
@@ -638,6 +638,8 @@ describe('WhisperInstallBootstrap', () => {
         expect(calls).toEqual(['hold', 'spawn', 'ort', 'release']);
         expect(b.getJob(job.id)?.error).toMatch(/no output for .* minutes/);
         expect(b.getJob(job.id)?.error).toMatch(/stalled/);
+        // A killed HF download starts the current file from zero again (#1228).
+        expect(b.getJob(job.id)?.error).not.toMatch(/resume/i);
       } finally {
         vi.useRealTimers();
       }

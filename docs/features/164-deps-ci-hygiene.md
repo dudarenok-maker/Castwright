@@ -35,7 +35,7 @@ owner: null
 
 - The `verify` job `name:` stays exactly `npm run verify` (branch-protection required check) — untouched here.
 - Server `@types/node` deliberately stays on major 20 (encodes the Node-20.6 min-runtime floor so server code can't reach for Node-21+ APIs); NOT aligned up to root's `@types/node@26`. Surfaced, intentionally not changed.
-- The Python sidecar compat pins (`transformers<5.0`, `kokoro-onnx<0.5`, `onnxruntime-gpu<2.0`) are deliberate and out of scope.
+- The Python sidecar compat pins (`kokoro-onnx<0.5`, `onnxruntime-gpu<2.0`) are deliberate and out of scope. The `transformers<5.0` cap listed here at the time is no longer deliberate: #1228 moved the pin to `>=5.15.1,<5.16` ([plan 315](315-transformers-5.md)).
 
 ## srv-4 re-audit result (2026-06-01)
 

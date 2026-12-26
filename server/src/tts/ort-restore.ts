@@ -1,6 +1,6 @@
 /* #2192 / #3039 — put the venv's ONNX runtime back after an in-app pip install.
  *
- * `pip install qwen-tts` declares a plain `onnxruntime` dependency. On a healthy
+ * `pip install qwen-tts-hf` declares a plain `onnxruntime` dependency. On a healthy
  * NVIDIA venv the ORT marker (plan 282, install-ort.mjs) satisfies it and pip
  * touches nothing; on a venv without the marker — or one already half-clobbered
  * — pip lands the CPU build over `onnxruntime-gpu`'s files, and nothing else

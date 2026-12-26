@@ -10,10 +10,13 @@
 # torchcodec with --no-deps on every profile (can't touch the ROCm torch). See nvidia-cuda.txt's note + #1586.
 
 # Qwen3-TTS — per-character bespoke voices; weights fetched by install-qwen3.mjs.
-# Pinned to 0.1.1: the raw model.generate() bypass in _icl_instruct_synth (fs-55)
+# qwen-tts-hf is the Transformers 5 build of qwen-tts (QwenLM/Qwen3-TTS#360), with
+# the same `qwen_tts` import name. Never list qwen-tts beside it: both own that
+# folder (#1228).
+# Pinned to 0.1.1.post1: the raw model.generate() bypass in _icl_instruct_synth (fs-55)
 # depends on private method signatures that a major bump could change silently.
 # Re-verify before bumping (see test_qwen_tts_pinned_for_raw_bypass in test_qwen3.py).
-qwen-tts==0.1.1
+qwen-tts-hf==0.1.1.post1
 
 # Kokoro v1 — plain (no [gpu] extra) → the CPU onnxruntime EP on every OS. S0.1
 # (2026-06-15) found DirectML CANNOT run the Kokoro model (ConvTranspose fails on
@@ -22,7 +25,7 @@ qwen-tts==0.1.1
 kokoro-onnx>=0.5.0,<0.6.0
 
 # torch + torchaudio are NOT pinned here. The AMD profile installs a ROCm build
-# BEFORE the engine packages, so qwen-tts sees torch already satisfied: on
+# BEFORE the engine packages, so qwen-tts-hf sees torch already satisfied: on
 # Windows the preview wheels (repo.radeon.com, alpha local-version tags like
 # `2.8.0a0+gitfc14c65` that a `torch==` spec can't match), in the Linux
 # container 2.11.0+rocm7.2 from download.pytorch.org. See accelerator-profile.mjs

@@ -111,12 +111,17 @@ logging.basicConfig(
     datefmt=LOG_DATEFMT,
 )
 log = logging.getLogger("sidecar")
+# huggingface_hub 1.x uses httpx, which logs every web request at INFO (#1228).
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # #4054 — exit with the Node server that spawned us and log its exit code.
 # No-op unless the server passed SIDECAR_PARENT_PID. See parent_watch.py.
 import parent_watch  # noqa: E402
 
 parent_watch.start_parent_watch()
+
+# #1228 — called before every Coqui import. See coqui_compat.py.
+from coqui_compat import prepare_coqui_import  # noqa: E402
 
 
 def _measure_nvidia_dll_provenance(onnxruntime) -> Optional[tuple]:
@@ -1866,7 +1871,7 @@ _KOKORO_IMPORT_OK: Optional[bool] = None
 # field derived from it) grow a name that claims more than the import — a
 # field claiming more than it knows is the whole subject of #1965. `torch` is
 # imported separately from `qwen_tts` at that chokepoint so a missing PyTorch
-# is never mis-recorded as a broken qwen-tts package.
+# is never mis-recorded as a broken qwen-tts-hf package.
 _QWEN_IMPORT_OK: Optional[bool] = None
 
 _WHISPER_IMPORT_OK: Optional[bool] = None
@@ -1880,6 +1885,39 @@ def _record_kokoro_import_result(ok: bool) -> None:
 def _record_qwen_import_result(ok: bool) -> None:
     global _QWEN_IMPORT_OK
     _QWEN_IMPORT_OK = ok
+
+
+def _check_qwen_package_pair() -> None:
+    """Raise ImportError when the installed Qwen package and Transformers do not
+    match (#1228). Such a pair still imports, so without this nothing would offer
+    Repair. A version that cannot be read means no mismatch."""
+    import importlib.metadata
+
+    def _version(name: str) -> Optional[str]:
+        try:
+            return str(importlib.metadata.version(name))
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    try:
+        new = _version("qwen-tts-hf")
+        old = _version("qwen-tts")
+        transformers = _version("transformers")
+        if transformers is None:
+            return
+        major = int(transformers.split(".")[0])
+    except Exception as e:  # noqa: BLE001 - an unreadable record is not a mismatch
+        log.debug("Could not read the Qwen package versions: %s", e)
+        return
+    if new is not None and major < 5:
+        raise ImportError(
+            f"qwen-tts-hf needs Transformers 5, but Transformers {transformers} is installed"
+        )
+    if new is None and old is not None and major >= 5:
+        raise ImportError(
+            f"qwen-tts {old} does not work on Transformers {transformers}; "
+            "qwen-tts-hf is not installed"
+        )
 
 
 def _record_whisper_import_result(ok: bool) -> None:
@@ -2177,6 +2215,7 @@ class CoquiEngine(Engine):
                     "--index-url https://download.pytorch.org/whl/cpu` in server/tts-sidecar."
                 ) from e
             try:
+                prepare_coqui_import()
                 from TTS.api import TTS  # type: ignore
                 _record_coqui_import_result(True)
             except BaseException as e:
@@ -3192,6 +3231,7 @@ class CoquiEngine(Engine):
         # needs no help anyway: `_ensure_loaded` on the next line does the real
         # import and records it either way.
         try:
+            prepare_coqui_import()
             import TTS as _tts_pkg  # noqa: PLC0415
         except BaseException:
             _record_coqui_import_result(False)
@@ -7440,12 +7480,12 @@ class QwenEngine(Engine):
              dispatch_model, which on this composite model (talker /
              code_predictor / encoder sub-modules built from default configs)
              leaves some params on the `meta` device and then 500s moving them
-             ("Cannot copy out of meta tensor"). We avoid device_map entirely
-             and force `low_cpu_mem_usage=False` so checkpoint-covered weights
-             materialise as real tensors that `.to()` can move. A residual,
-             intermittent meta fault on an uncovered submodule still slips
-             through (~90 fault lines over a week); the retry loop below clears
-             it in-process rather than recycling the whole sidecar.
+             ("Cannot copy out of meta tensor"). We avoid device_map entirely.
+             An intermittent meta fault on a submodule the checkpoint doesn't
+             cover can still slip through (~90 fault lines over a week on
+             Transformers 4). Transformers 5 ignores `low_cpu_mem_usage`, so
+             only the retry loop below guards against it, clearing it
+             in-process rather than recycling the whole sidecar.
 
         Attention impl defaults to sdpa (PyTorch-native, no extra dep, the right
         default for the autoregressive decode loop); QWEN_ATTN_IMPL overrides it
@@ -7455,7 +7495,7 @@ class QwenEngine(Engine):
         # torch and qwen_tts are imported SEPARATELY (#1965). They used to share
         # one `try`, which meant a missing/broken PyTorch would have been
         # recorded as `qwen_import_ok=False` and mis-attributed the fault to the
-        # qwen-tts package — sending the operator to reinstall the wrong thing.
+        # qwen-tts-hf package — sending the operator to reinstall the wrong thing.
         # Only the qwen_tts import feeds the flag.
         try:
             import torch  # type: ignore
@@ -7466,6 +7506,7 @@ class QwenEngine(Engine):
                 "torchaudio` in server/tts-sidecar."
             ) from e
         try:
+            _check_qwen_package_pair()
             from qwen_tts import Qwen3TTSModel  # type: ignore
             _record_qwen_import_result(True)
         except BaseException as e:
@@ -7480,8 +7521,10 @@ class QwenEngine(Engine):
                 raise
             raise RuntimeError(
                 f"Failed to import qwen_tts ({e}). PyTorch IS importable in "
-                "this venv, so this is not a missing-PyTorch problem. Install "
-                "with: `.\\.venv\\Scripts\\python.exe -m pip install qwen-tts` "
+                "this venv, so this is not a missing-PyTorch problem. Use "
+                "Repair on the Qwen card in the Model Manager, or run "
+                "`.\\.venv\\Scripts\\python.exe -m pip install "
+                '"qwen-tts-hf==0.1.1.post1" "transformers>=5.15.1,<5.16"` '
                 "in server/tts-sidecar."
             ) from e
         _apply_torch_perf_flags(torch)
@@ -7497,12 +7540,11 @@ class QwenEngine(Engine):
                 )
                 codec_device = None
         attn_impl = os.environ.get("QWEN_ATTN_IMPL", "sdpa")
-        # low_cpu_mem_usage=False forces full CPU materialisation of every weight
-        # the checkpoint covers — no meta-device skeleton for those. It does NOT,
-        # however, eliminate the "copy out of meta tensor" fault entirely: a
-        # composite submodule the checkpoint doesn't cover can still land on meta
-        # intermittently, which the retry loop below recovers in-process.
-        common = {"dtype": torch.bfloat16, "low_cpu_mem_usage": False}
+        # A composite submodule the checkpoint doesn't cover can land on the meta
+        # device intermittently ("copy out of meta tensor"). Transformers 5 ignores
+        # `low_cpu_mem_usage`, so no load kwarg guards against it; the retry loop
+        # below recovers it in-process.
+        common = {"dtype": torch.bfloat16}
         # Reclaim-on-failure (side-11 / 2026-05-31): a load that raises AFTER it
         # has materialised weights — most commonly `inner.to(device)` hitting a
         # CUDA OOM partway through the move when the card is already pressured —
@@ -7847,9 +7889,9 @@ class QwenEngine(Engine):
         `qwen_tts` wrapper never wires these two additive branches together, so
         we call `self._base17.model.generate()` directly.
 
-        The call sequence mirrors `modeling_qwen3_tts.py` lines 2076-2080 +
-        2237 in qwen_tts 0.1.1 — **pin `qwen-tts==0.1.1`** and re-verify the
-        private method signatures before bumping (fs-55 guard test
+        The call sequence mirrors `modeling_qwen3_tts.py` lines 2085-2089 +
+        2246 in qwen-tts-hf 0.1.1.post1 — **pin `qwen-tts-hf==0.1.1.post1`** and
+        re-verify the private method signatures before bumping (fs-55 guard test
         `test_qwen_tts_pinned_for_raw_bypass`).
 
         Requires `_base17` to be loaded before calling (the caller is
@@ -7953,7 +7995,7 @@ class QwenEngine(Engine):
         The public `generate_voice_clone` wrapper can't carry an instruct, and a
         single batched forward can't mix the wrapper with the raw bypass — so the
         whole 1.7B-liveInstruct batch runs here (P-C1). The inner
-        `model.generate(...)` (qwen_tts 0.1.1, modeling_qwen3_tts.py ~2022)
+        `model.generate(...)` (qwen-tts-hf 0.1.1.post1, modeling_qwen3_tts.py ~2031)
         natively accepts PARALLEL per-item lists: it iterates `instruct_ids`
         per index, treating a `None` entry as "no instruct for that item". We
         build a HETEROGENEOUS `instruct_ids` list — each item's `instruct` (or
@@ -11511,7 +11553,7 @@ def _schedule_model_load_fault_restart(model_id: str, detail: str) -> None:
     retries could NOT clear — the intermittent "Cannot copy out of meta
     tensor; no data!" `.to(device)` failure in `_load_qwen_model` (recurring
     since 2026-05-26: some submodule the checkpoint doesn't cover lands on the
-    meta device despite `low_cpu_mem_usage=False`). `_load_qwen_model` now
+    meta device even without `device_map`). `_load_qwen_model` now
     retries the load in-process first (`_QWEN_META_LOAD_ATTEMPTS`) because a
     fresh from_pretrained in the same process usually clears it; this recycle
     is the LAST resort, reached only when every attempt hit the fault. Shares
@@ -11718,6 +11760,7 @@ def _import_tts_api_for_pin() -> None:
     call would. Measured: 14.6 s before /health answers, versus 2.9 s with
     the pin skipped. The cost is "sidecar unreachable", not "sidecar slow" —
     do not assume /health responds during this import."""
+    prepare_coqui_import()
     import TTS.api  # noqa: F401
 
 
