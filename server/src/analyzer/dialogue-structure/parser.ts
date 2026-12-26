@@ -2,6 +2,7 @@ import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './typ
 import type { NameIndex } from './name-matcher.js';
 import { findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { straightSingleRuns, usesStraightSingleQuotes } from './straight-single.js';
 
 /* Spec §5.1. Conservative by construction: only two interior-dash patterns
    toggle span state; anything ambiguous degrades to `unanchored` (flag, not
@@ -106,6 +107,8 @@ export function parseChapterStructure(
     ? splitEvidencedInteriorTurns(body, index)
     : body;
   const out: ParagraphEvidence[] = [];
+  /* #6321 — decided once for the chapter, so that every line reads alike. */
+  const straightSingle = conv.language === 'en' && usesStraightSingleQuotes(text);
   let offset = 0;
   // Callers pass \n-normalized text; offsets below are absolute into that body.
   for (const line of text.split('\n')) {
@@ -115,7 +118,7 @@ export function parseChapterStructure(
     if (!trimmed) continue;
     const open = conv.dialogueOpen ? line.match(conv.dialogueOpen) : null;
     if (!open) {
-      out.push(parseQuoteParagraph(line, start, index));
+      out.push(parseQuoteParagraph(line, start, index, straightSingle));
       continue;
     }
     out.push(parseDashParagraph(line, start, index, open[0].length));
@@ -888,9 +891,25 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
     reclassified `tag` when they carry a speech/beat verb stem, then anchored
     onto adjacent speech spans exactly like the dash path. */
-function parseQuoteParagraph(line: string, base: number, index: NameIndex): ParagraphEvidence {
+function parseQuoteParagraph(
+  line: string,
+  base: number,
+  index: NameIndex,
+  straightSingle: boolean,
+): ParagraphEvidence {
   const conv = index.conventions;
-  const runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  if (straightSingle) {
+    /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
+    let cursor = 0;
+    runs = [...runs, ...straightSingleRuns(line)]
+      .sort((a, b) => a.start - b.start || b.end - a.end)
+      .filter((r) => {
+        if (r.start < cursor) return false;
+        cursor = r.end;
+        return true;
+      });
+  }
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   let emitted = 0;

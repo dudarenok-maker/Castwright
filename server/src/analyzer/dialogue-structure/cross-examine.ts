@@ -1,6 +1,7 @@
 import type { SentenceOutput } from '../../handoff/schemas.js';
 import type { AlignedSentence, AlignmentResult } from './aligner.js';
 import type { DecisionBucket, EngineReport, LanguageConventions, SpanEvidence } from './types.js';
+import { isPunctuatedCloser, opensStraightSingle, usesStraightSingleQuotes } from './straight-single.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -260,6 +261,22 @@ function decideConventionDialogue(modelId: string): Decision {
   };
 }
 
+/* #6321 — one look per chapter: the object is shared by all its sentences. */
+const straightSingleChapters = new WeakMap<WrappedLines, boolean>();
+function printsStraightSingle(wrapped: WrappedLines): boolean {
+  let known = straightSingleChapters.get(wrapped);
+  if (known === undefined) {
+    known = wrapped.conventions.language === 'en' && usesStraightSingleQuotes(wrapped.body);
+    straightSingleChapters.set(wrapped, known);
+  }
+  return known;
+}
+
+/* A straight `'` that opens a quotation or closes one behind punctuation. */
+function holdsStraightSingleMark(text: string): boolean {
+  return [...text].some((_c, i) => opensStraightSingle(text, i) || isPunctuatedCloser(text, i));
+}
+
 /* An apostrophe is no quotation mark: `’` counts only where no letter follows. */
 function holdsQuoteMark(text: string, conv: LanguageConventions): boolean {
   const marks = [...conv.quotePairs, ...conv.secondaryQuotePairs].flat();
@@ -279,9 +296,12 @@ function holdsQuoteMark(text: string, conv: LanguageConventions): boolean {
     stray quotation mark still proves it, because it stands beside a closed quotation. */
 export function provesNarrator(as: AlignedSentence, wrapped: WrappedLines | undefined): boolean {
   if (!wrapped) return true;
-  return as.spans.some(
-    (s) => s.kind === 'tag' && !holdsQuoteMark(wrapped.body.slice(s.start, s.end), wrapped.conventions),
-  );
+  const straightSingle = printsStraightSingle(wrapped);
+  return as.spans.some((s) => {
+    if (s.kind !== 'tag') return false;
+    const text = wrapped.body.slice(s.start, s.end);
+    return !holdsQuoteMark(text, wrapped.conventions) && !(straightSingle && holdsStraightSingleMark(text));
+  });
 }
 
 /** #6303 — unproven, and there is a speaker to keep. An id outside the roster is
