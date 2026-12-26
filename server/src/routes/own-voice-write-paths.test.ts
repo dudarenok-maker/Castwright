@@ -525,3 +525,164 @@ it('a name the row with the id still carries holds a row when another row gives 
   });
   expect(res.body.leftShare).toEqual(['wren-ashby']);
 });
+
+/* A link to an earlier book, a voice of her own by the mark and no Qwen slot: the row renders the
+   linked voice, so a variant leaves it as main does and only a full design gives her another. */
+const toOwnWithoutSlot: Record<string, () => Promise<unknown>> = {
+  'My voices assigned then removed': async () => {
+    await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    await libraryEntry();
+    await request(app)
+      .post('/api/voice-library/lib-1/assign')
+      .send({ bookId: bookId('Book Two'), characterId: 'wren-sparrow' });
+    await request(app)
+      .delete('/api/voice-library/lib-1/assign')
+      .query({ bookId: bookId('Book Two'), characterId: 'wren-sparrow' });
+  },
+  'rebaseline onto a preset then the alias removed': async () => {
+    await post('Book One', 'wren/voice-override-linked', {
+      override: { engine: 'kokoro', name: 'bm_george' },
+    });
+    await post('Book One', 'unlink-alias', { sourceCharacterId: 'wren', aliasName: 'Wren Sparrow' });
+  },
+};
+
+const variant = (emotion: string) =>
+  design('wren-sparrow/design-voice', { sampleVoiceId: 'wren-sparrow', emotion });
+const variantNames = (r: Row) => Object.keys(r.overrideTtsVoices?.qwen?.variants ?? {});
+
+describe('a design over a linked row with her own voice and no slot (#6283)', () => {
+  async function reach(way: string) {
+    world({ linked: true, mark: 'sharedVoiceId', slot: false, here: false });
+    await toOwnWithoutSlot[way]();
+    const before = readRow('Book Two', 'wren-sparrow');
+    expect(before).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
+    expect(before.overrideTtsVoices?.qwen).toBeUndefined();
+    return { before, holder: readRow('Book One', 'wren') };
+  }
+  const ways = Object.keys(toOwnWithoutSlot);
+
+  it.each(ways)('%s: a variant is added to the linked voice', async (way) => {
+    const { before, holder } = await reach(way);
+    expect((await variant('angry')).status).toBe(200);
+
+    const after = readRow('Book Two', 'wren-sparrow');
+    expect(after).toMatchObject({
+      voiceId: 'wren',
+      matchedFrom: before.matchedFrom,
+      voiceState: before.voiceState,
+    });
+    expect(after.voiceUuid).toBe(before.voiceUuid);
+    expect(variantNames(after)).toEqual(['angry']);
+    expect(readRow('Book One', 'wren')).toEqual(holder);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  /* The job makes no variant for a row with no base slot, so it has nothing to change. */
+  it.each(ways)('%s: the full-cast job leaves the row for a variant', async (way) => {
+    const { before, holder } = await reach(way);
+    const res = await design('design', {
+      scope: 'variants',
+      variantTasks: [{ characterId: 'wren-sparrow', emotions: ['angry'] }],
+    });
+    expect(res.status).toBe(200);
+    expect(readRow('Book Two', 'wren-sparrow')).toEqual(before);
+    expect(readRow('Book One', 'wren')).toEqual(holder);
+  });
+
+  it.each(ways)('%s: a full design gives her a voice of her own', async (way) => {
+    const { holder } = await reach(way);
+    const res = await design('wren-sparrow/design-voice', { sampleVoiceId: 'wren-sparrow' });
+    expect(res.status).toBe(200);
+
+    const after = readRow('Book Two', 'wren-sparrow');
+    expect(after).not.toHaveProperty('voiceId');
+    expect(after).not.toHaveProperty('ownVoiceId');
+    expect(after.voiceUuid).not.toBe('wren-uuid');
+    expect(after.matchedFrom?.bookId).toBe(bookId('Book Zero'));
+    expect(readRow('Book One', 'wren')).toEqual(holder);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it('a second variant on a row with no uuid stays on the linked voice too', async () => {
+    world({ linked: true, mark: 'ownVoiceId', slot: false, here: false });
+    await variant('angry');
+    expect((await variant('sad')).status).toBe(200);
+
+    const after = readRow('Book Two', 'wren-sparrow');
+    expect(after).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
+    expect(after).not.toHaveProperty('voiceUuid');
+    expect(variantNames(after)).toEqual(['angry', 'sad']);
+  });
+});
+
+describe('an alias edit and the other books of the series (#6283)', () => {
+  const on = { voiceId: 'wren', sharedVoiceId: 'wren' };
+  let gate: typeof import('../workspace/repaired-book-gate.js');
+  beforeAll(async () => {
+    gate = await import('../workspace/repaired-book-gate.js');
+  });
+  beforeEach(() => gate.__resetRepairedBookGateForTest());
+  afterAll(() => gate.__resetRepairedBookGateForTest());
+
+  function books() {
+    writeBook('Book One', 1, [
+      designed('wren', 'wren-uuid', { name: 'Wren', aliases: ['Wren Sparrow'] }),
+      row('vale', { name: 'Vale' }),
+    ]);
+    writeBook('Book Two', 2, [row('wren-sparrow', { name: 'Wren Sparrow', ...on })]);
+    writeBook('Book Three', 3, [row('tern', { name: 'Tern' })]);
+  }
+  const edits = {
+    'unlink-alias': {},
+    'repoint-alias': { targetCharacterId: 'vale' },
+  };
+  const edit = (path: keyof typeof edits, epoch?: string) =>
+    post('Book One', path, {
+      sourceCharacterId: 'wren',
+      aliasName: 'Wren Sparrow',
+      ...edits[path],
+    }).set(epoch ? { [gate.REPAIR_EPOCH_HEADER]: epoch } : {});
+  const paths = Object.keys(edits) as (keyof typeof edits)[];
+
+  it.each(
+    paths.flatMap((path) => ['cast.json', 'state.json'].map((file) => [path, file] as const)),
+  )('%s passes over a book whose %s cannot be read', async (path, file) => {
+    books();
+    writeFileSync(join(bookDir('Book Three'), '.audiobook', file), '{ not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await edit(path);
+    expect(res.status).toBe(200);
+    expect(readRow('Book One', 'wren').aliases).toEqual([]);
+    expect(readRow('Book Two', 'wren-sparrow')).toMatchObject({ ownVoiceId: 'wren' });
+    expect(warn.mock.calls.join('\n')).toContain('Book Three');
+    warn.mockRestore();
+  });
+
+  it.each(paths)('%s is refused whole when it would write a repaired book', async (path) => {
+    books();
+    await gate.registerRepairedBook(bookId('Book Two'), null);
+    const res = await edit(path);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(gate.BOOK_REPAIRED_RELOAD);
+    expect(readRow('Book One', 'wren').aliases).toEqual(['Wren Sparrow']);
+    expect(readRow('Book Two', 'wren-sparrow')).toMatchObject(on);
+
+    expect((await edit(path, gate.currentRepairEpoch()!)).status).toBe(200);
+    expect(readRow('Book Two', 'wren-sparrow')).toMatchObject({ ownVoiceId: 'wren' });
+  });
+
+  it.each(paths)('%s goes ahead when it writes no repaired book', async (path) => {
+    books();
+    await gate.registerRepairedBook(bookId('Book Three'), null);
+    expect((await edit(path)).status).toBe(200);
+  });
+
+  it.each(paths)('%s goes ahead when a repaired book on the voice is not written', async (path) => {
+    books();
+    /* Her own "Wren" alias still ties her to the holder, so her row stays as it is. */
+    writeBook('Book Two', 2, [row('wren-sparrow', { name: 'Wren Sparrow', aliases: ['Wren'], ...on })]);
+    await gate.registerRepairedBook(bookId('Book Two'), null);
+    expect((await edit(path)).status).toBe(200);
+  });
+});

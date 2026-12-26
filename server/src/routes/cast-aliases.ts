@@ -30,6 +30,7 @@ import { loadCastMerges } from '../store/cast-merges.js';
 import { slug } from '../workspace/paths.js';
 import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
 import { castIdentityBusyRefusal } from './book-state.js';
+import { refuseGatedBooksNow, retryUnreadableGate } from '../workspace/repaired-book-gate.js';
 import { withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 
 export const castAliasesRouter = Router();
@@ -121,7 +122,11 @@ async function booksSharingWith(bookId: string, characterId: string): Promise<st
     const source = cast?.characters?.find((c) => c.id === characterId);
     if (!source) return [];
     const linkId = linkIdOf(source);
-    const siblings = await scanSeriesFullCharactersForBookId(bookId);
+    /* A damaged sibling must not block this book's edit. */
+    const siblings = await scanSeriesFullCharactersForBookId(bookId, {
+      onUnreadable: (dir, err) =>
+        console.warn(`[cast-aliases] book=${bookId} passed over an unreadable book: ${dir}`, err),
+    });
     return siblings.filter((s) => linkIdOf(s.character as CharacterOutput) === linkId).map((s) => s.bookId);
   });
   return found === BOOK_GONE ? [] : [...new Set(found)];
@@ -129,11 +134,11 @@ async function booksSharingWith(bookId: string, characterId: string): Promise<st
 
 /* The series-mates' casts among the locked books. Call it inside their locks. */
 async function readMateCasts(held: BookHandle[], bookId: string) {
-  const mates: { bookDir: string; cast: CastFile }[] = [];
+  const mates: { bookId: string; bookDir: string; cast: CastFile }[] = [];
   for (const h of held) {
     if (h.bookId === bookId) continue;
     const cast = await readJson<CastFile>(castJsonPath(h.bookDir));
-    if (cast?.characters?.length) mates.push({ bookDir: h.bookDir, cast });
+    if (cast?.characters?.length) mates.push({ bookId: h.bookId, bookDir: h.bookDir, cast });
   }
   return mates;
 }
@@ -154,7 +159,8 @@ function leaveShare(
     leftShare: cast.characters.filter((c) => leaving.has(c)).map((c) => c.id),
     changedMates: mates
       .filter((m) => m.cast.characters.some((c) => leaving.has(c)))
-      .map(({ bookDir, cast }) => ({
+      .map(({ bookId, bookDir, cast }) => ({
+        bookId,
         bookDir,
         cast: { ...cast, characters: cast.characters.map(apply) },
       })),
@@ -198,6 +204,8 @@ castAliasesRouter.post(
        alias list) is derived from `cast`, so wrapping only the write would
        leave those decisions racing a concurrent writer on the same book. */
     const mates = await booksSharingWith(bookId, sourceCharacterId);
+    /* #3713 — for the gate on a repaired series-mate, checked before the first write below. */
+    await retryUnreadableGate();
     const outcome = await withBookOps([bookId, ...mates], (held) =>
     withCastLocks(held.map((h) => h.bookDir), async () => {
       const { bookDir, state } = held.find((h) => h.bookId === bookId)!;
@@ -259,6 +267,7 @@ castAliasesRouter.post(
          append-on-new convention in cast-slice.ts). */
       const mateCasts = await readMateCasts(held, bookId);
       const { rows, leftShare, changedMates } = leaveShare(cast, mateCasts, source, aliasKey);
+      if (refuseGatedBooksNow(changedMates.map((m) => m.bookId), req, res)) return;
       const nextCharacters: CharacterOutput[] = rows.map((c, i) =>
         i === sourceIdx ? { ...c, aliases: nextSourceAliases } : c,
       );
@@ -339,6 +348,8 @@ castAliasesRouter.post(
 
     /* #3711 — book-op outermost; #1981 — read inside the lock; see unlink-alias above. */
     const mates = await booksSharingWith(bookId, sourceCharacterId);
+    /* #3713 — for the gate on a repaired series-mate, checked before the first write below. */
+    await retryUnreadableGate();
     const outcome = await withBookOps([bookId, ...mates], (held) =>
     withCastLocks(held.map((h) => h.bookDir), async () => {
       const { bookDir, state } = held.find((h) => h.bookId === bookId)!;
@@ -374,6 +385,7 @@ castAliasesRouter.post(
 
       const mateCasts = await readMateCasts(held, bookId);
       const { rows, leftShare, changedMates } = leaveShare(cast, mateCasts, source, aliasKey);
+      if (refuseGatedBooksNow(changedMates.map((m) => m.bookId), req, res)) return;
       const nextCharacters: CharacterOutput[] = rows.map((c) => {
         if (c.id === sourceCharacterId) return { ...c, aliases: nextSourceAliases };
         if (c.id === targetCharacterId) return { ...c, aliases: nextTargetAliases };

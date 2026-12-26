@@ -3,7 +3,8 @@
    outcomes, except where the row's mark changes them on purpose:
    - a row with her own voice (`ownVoiceId`) is out of every write made by the shared id: a preset
      for the series passes it by, a design or variant gives it its own `voiceId`-less voice and
-     leaves the holder alone, and a later book linked to it follows her id, not the shared one;
+     leaves the holder alone, and a later book linked to it follows her id, not the shared one.
+     A variant on a row linked to an earlier book with no slot is added to the linked voice;
    - a row on the shared voice (`sharedVoiceId`) with the holder in its own book is not read as an
      old Assign, so it keeps `voiceId`;
    - a copy of another character's voice takes the row off the share and drops `voiceId`;
@@ -303,9 +304,9 @@ export const EXPECTED: Record<string, string> = {
   "emotion variant | linked own holder-here":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=-",
   "emotion variant | linked own no-slot":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren-sparrow+angry kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
   "emotion variant | linked own no-slot holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren-sparrow+angry kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
   "emotion variant | linked shared":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=- | holder: id=- shared=- own=- from=- factors=- state=- uuid=wren qwen=wren+angry kokoro=-",
   "emotion variant | linked shared holder-here":
