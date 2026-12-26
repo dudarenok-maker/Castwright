@@ -8243,7 +8243,10 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
-    kokoroCpuReason: null,
+    /* e2e-only, like the container hatch above (#6170). */
+    kokoroCpuReason:
+      (globalThis.sessionStorage?.getItem('mock-kokoro-cpu-reason') as AppInfo['kokoroCpuReason']) ??
+      null,
     activeEngine: 'kokoro',
     updateAvailable: false,
     latestVersion: null,

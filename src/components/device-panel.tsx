@@ -62,7 +62,8 @@ export function DevicePanel() {
         </p>
       )}
 
-      {info?.cudaVerified === false && (
+      {/* #6170 — kokoroCpuReason has its own notice, so this one would repeat it. */}
+      {info?.cudaVerified === false && !info.kokoroCpuReason && (
         <p
           className="mt-2 inline-flex items-start gap-2 text-xs text-amber-700"
           data-testid="cuda-fallback-warning"
