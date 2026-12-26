@@ -18,11 +18,11 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { castActions } from '../store/cast-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
-import { withSavedVoices } from '../lib/saved-voices';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useMarkCharacterStaleIfRendered } from '../lib/stale-chapters';
 import { IconPlay, IconSpinner, IconTrash } from '../lib/icons';
@@ -152,13 +152,18 @@ export function EmotionVariantDesigner({
     setBusy((b) => ({ ...b, [emotion]: true }));
     setError(null);
     try {
-      const { voiceId, previewUrl } = await api.designQwenVoice(bookId, characterId, {
+      const before = store.getState().cast.characters;
+      const { voiceId, previewUrl, castVoices } = await api.designQwenVoice(bookId, characterId, {
         sampleVoiceId: `${sampleVoiceId}__${emotion}`,
         modelKey,
         emotion,
       });
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId }));
+      dispatch(
+        takeCastVoices(before, castVoices, () =>
+          dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId })),
+        ),
+      );
       setSessionIds((s) => ({ ...s, [emotion]: voiceId }));
       /* A (re)designed variant changes how this character's tagged lines render,
          so any already-rendered chapter they speak in is now stale. */
@@ -185,10 +190,11 @@ export function EmotionVariantDesigner({
       const before = store.getState().cast.characters;
       const { castVoices } = await api.removeQwenVariant(bookId, characterId, emotion);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      const rows = store.getState().cast.characters;
-      const next = withSavedVoices(rows, before, castVoices);
-      if (next !== rows) dispatch(castActions.setCharacters(next, { routeBacked: true }));
-      dispatch(castActions.removeCharacterEmotionVariant({ characterId, emotion }));
+      dispatch(
+        takeCastVoices(before, castVoices, () =>
+          dispatch(castActions.removeCharacterEmotionVariant({ characterId, emotion })),
+        ),
+      );
       setSessionIds((s) => {
         const { [emotion]: _dropped, ...rest } = s;
         return rest;

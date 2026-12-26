@@ -25,11 +25,14 @@ interface ClientFns {
   findVoiceForCharacter: (row: Row, cards: Row[], current: boolean) => Row | undefined;
   buildCharacterHint: (row: Row) => object;
   withSavedVoices: (now: Row[], before: Row[], saved: Row[]) => Row[];
+  withoutBorrowedVoice: (row: Row) => Row;
+  modelKeyForEngineChoice: (choice: string, session: string) => string;
 }
 
 let workspaceRoot: string;
 let app: Express;
 let client: ClientFns;
+let writeEntry: typeof import('../workspace/voice-library.js').writeEntry;
 let renderVoices: (rows: Row[], engine: Engine) => Promise<Record<string, string>>;
 let playVoice: (row: Row, subject: Row, engine: Engine) => string;
 const envBefore = { ws: process.env.WORKSPACE_DIR, us: process.env.USER_SETTINGS_FILE };
@@ -72,6 +75,8 @@ beforeAll(async () => {
   const { bookStateRouter } = await import('./book-state.js');
   const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
   const { seriesCastRouter } = await import('./series-cast.js');
+  const { voiceLibraryRouter } = await import('./voice-library.js');
+  ({ writeEntry } = await import('../workspace/voice-library.js'));
   const { withoutDeadSlots } = await import('../workspace/borrowed-voice-link.js');
   const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
   const { pickVoiceForEngine } = await import('../tts/voice-mapping.js');
@@ -82,6 +87,7 @@ beforeAll(async () => {
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', castDeclineVoiceLinkRouter);
   app.use('/api/books', seriesCastRouter);
+  app.use('/api/voice-library', voiceLibraryRouter);
   /* What generation.ts does to the rows on disk before it picks a voice. */
   renderVoices = async (rows, engine) => {
     const cast = await hydrateCastReusedVoices(await withoutDeadSlots(rows as CastCharacter[]));
@@ -99,6 +105,7 @@ beforeAll(async () => {
     ...(await clientLib('voice-character-link.ts')),
     ...(await clientLib('build-character-hint.ts')),
     ...(await clientLib('saved-voices.ts')),
+    ...(await clientLib('tts-models.ts')),
   } as ClientFns;
 });
 
@@ -383,6 +390,55 @@ describe('the rows a voice route answers with (#6259)', () => {
         overrideTtsVoices: design,
       }),
     ]);
+  });
+
+  /* The engine comes from the link alone, and a voice of the row's own cuts it off. */
+  const assignMine = async (S: string, provenance: 'designed' | 'cloned') => {
+    qwenLink(S);
+    const before = await openBook(S, 'Later');
+    expect(before[0].ttsEngine).toBe('qwen');
+    const now = new Date().toISOString();
+    const consent = { personName: 'Mum', relationship: 'family-with-permission', permittedUse: 'personal', attestedAt: now, attestedBy: 'Mum' } as const;
+    await writeEntry({
+      voiceUuid: S,
+      name: 'Mine',
+      provenance,
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      ...(provenance === 'cloned' ? { consent } : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
+    /* What the Cast page sends (voice-library-panel.tsx). */
+    const choice = client.withoutBorrowedVoice(before[0]).ttsEngine ?? 'default';
+    const res = await request(app).post(`/api/voice-library/${S}/assign`).send({
+      bookId: idOf(S, 'Later'),
+      characterId: 'eliza',
+      modelKey: client.modelKeyForEngineChoice(choice, 'kokoro-v1'),
+    });
+    return { before, res };
+  };
+
+  it('a My voices assign answers with a row that lost the engine of the link', async () => {
+    const S = 'assign-mine';
+    const { before, res } = await assignMine(S, 'designed');
+    expect(res.status).toBe(200);
+    const now = client.withSavedVoices(before, before, res.body.castVoices);
+    expect(now[0].overrideTtsVoices.qwen.name).toBe(`qwen-${S}`);
+    expect((await voicesOf(S, 'Later', now, 'kokoro')).eliza).not.toContain('qwen');
+    /* The engine the user picks then is stored, though the link has the same one. */
+    const saved = await request(app)
+      .put(`/api/books/${idOf(S, 'Later')}/state`)
+      .send({ slice: 'cast', patch: { characters: [{ ...now[0], ttsEngine: 'qwen' }] } });
+    expect(saved.status).toBe(200);
+    expect(await voicesOf(S, 'Later', await openBook(S, 'Later'), 'kokoro')).toEqual({ eliza: `qwen-${S}` });
+  });
+
+  it('a cloned My voices voice is refused for the engine that a render would use', async () => {
+    const { res } = await assignMine('assign-clone', 'cloned');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('this book is set to kokoro');
   });
 
   it('answers 204 with no book named', async () => {

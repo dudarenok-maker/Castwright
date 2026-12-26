@@ -4395,6 +4395,36 @@ describe('ProfileDrawer over a voice borrowed from a linked book (#6259)', () =>
     expect(setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
+  it('an assign from My voices is judged without the borrowed engine and takes the rows from the answer', async () => {
+    const own = {
+      id: 'halloran',
+      overrideTtsVoices: { qwen: { name: 'qwen-mine', libraryUuid: 'mine', provenance: 'designed' as const } },
+    };
+    assignLibraryVoice.mockClear();
+    assignLibraryVoice.mockResolvedValueOnce({ updated: 1, written: ['qwen'], castVoices: [own] } as never);
+    const mine: VoiceLibraryEntry = {
+      voiceUuid: 'mine',
+      name: 'Mine',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: '2026-06-01T09:00:00.000Z',
+      updatedAt: '2026-06-01T09:00:00.000Z',
+    };
+    const { store } = renderDrawer(linked, { bookId: 'book-1', live: true, myVoices: [mine] });
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-mine'));
+    await waitFor(() => expect(store.getState().cast.characters[0].borrowedVoice).toBeUndefined());
+    expect(assignLibraryVoice).toHaveBeenCalledWith('mine', {
+      bookId: 'book-1',
+      characterId: 'halloran',
+      modelKey: store.getState().ui.ttsModelKey,
+    });
+    expect(store.getState().ui.ttsModelKey).not.toMatch(/^qwen/);
+    expect(store.getState().cast.characters[0]).toMatchObject(own);
+    expect(store.getState().cast.characters[0].ttsEngine).toBeUndefined();
+  });
+
   it('offers Remove for a My voices voice of its own, not for a borrowed one', () => {
     const { unmount } = open(linked);
     expect(screen.queryByTestId('profile-drawer-remove-my-voice')).toBeNull();

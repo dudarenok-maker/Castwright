@@ -9,6 +9,8 @@ import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { assignVoice, type VoiceLibraryEntry } from '../store/voice-library-slice';
 import { castActions } from '../store/cast-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { pausedControlProps } from './cast-edits-paused-banner';
 
 type Tab = 'all' | 'current' | 'library';
@@ -269,9 +271,12 @@ export function VoiceLibraryPanel({
                      `ttsEngine` (falling back to 'default' = "use the session
                      model key"), mirroring the drawer's `assignMyVoice` derivation
                      one-for-one. `qwenTier` carries the character's own
-                     persisted 1.7B pin, if any. */
+                     persisted 1.7B pin, if any.
+                     #6259 — not an engine that a linked book lends the row: a
+                     voice of its own ends that. */
                   const targetChar = characters.find((c) => c.id === characterId);
-                  const engineChoice = targetChar?.ttsEngine ?? 'default';
+                  const engineChoice =
+                    (targetChar && withoutBorrowedVoice(targetChar).ttsEngine) ?? 'default';
                   const qwenTier =
                     targetChar?.ttsModelKey === 'qwen3-tts-1.7b' ? 'qwen3-tts-1.7b' : null;
                   const modelKey = ttsModelKey
@@ -279,11 +284,12 @@ export function VoiceLibraryPanel({
                     : undefined;
                   setMyVoicesAssignError(null);
                   setAssigningLibraryUuid(null);
+                  const before = store.getState().cast.characters;
                   void dispatch(
                     assignVoice({ voiceUuid: entry.voiceUuid, bookId, characterId, modelKey }),
                   )
                     .unwrap()
-                    .then(({ written, warning }) => {
+                    .then(({ written, warning, castVoices }) => {
                       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                       /* Gate 2 C-2 — mirror the profile drawer's `assignMyVoice`
                          reconcile-from-the-response discipline: a 200 only
@@ -296,17 +302,20 @@ export function VoiceLibraryPanel({
                          reconciliation — the user believed the coqui assign
                          landed when the character was still on a stock
                          catalogue voice. */
-                      for (const engine of written) {
-                        dispatch(
-                          castActions.setOverrideVoiceName({
-                            characterId,
-                            engine,
-                            name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
-                            libraryUuid: entry.voiceUuid,
-                            provenance: entry.provenance,
-                          }),
-                        );
-                      }
+                      const mirror = () => {
+                        for (const engine of written) {
+                          dispatch(
+                            castActions.setOverrideVoiceName({
+                              characterId,
+                              engine,
+                              name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
+                              libraryUuid: entry.voiceUuid,
+                              provenance: entry.provenance,
+                            }),
+                          );
+                        }
+                      };
+                      dispatch(takeCastVoices(before, castVoices, mirror));
                       /* Only reachable for coqui in practice — qwen is
                          unconditional, and coqui is the only OTHER
                          clone-capable engine `written` ever names. */

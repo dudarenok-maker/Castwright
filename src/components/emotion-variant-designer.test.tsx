@@ -242,6 +242,30 @@ describe('fs-25 — EmotionVariantDesigner', () => {
     await waitFor(() => expect(store.getState().cast.characters[0]).toEqual({ ...baseChar, ...own }));
   });
 
+  it('takes the rows from the answer of a design over a borrowed voice (#6259)', async () => {
+    const lent = { ttsEngine: 'coqui', overrideTtsVoices: { qwen: { name: 'qwen-src' }, coqui: { name: 'xtts-src' } } };
+    const store = makeStore([{ ...baseChar, ...lent, borrowedVoice: lent }]);
+    const own = {
+      id: 'wren',
+      overrideTtsVoices: { qwen: { name: 'qwen-src', variants: { angry: { name: 'qwen-src__angry' } } } },
+    };
+    designQwenVoice.mockResolvedValueOnce({ voiceId: 'qwen-src__angry', previewUrl: '/a.mp3', castVoices: [own] });
+    render(
+      <Provider store={store}>
+        <EmotionVariantDesigner
+          bookId="b1"
+          character={{ id: 'wren', name: 'Wren', attributes: [] } as never}
+          sampleVoiceId="v1"
+          modelKey="qwen3-tts-0.6b"
+          baseDesigned
+          variants={undefined}
+        />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByLabelText('Design the Angry variant'));
+    await waitFor(() => expect(store.getState().cast.characters[0]).toEqual({ ...baseChar, ...own }));
+  });
+
   it('fs-34 — removing a designed variant calls the API and drops it from redux', async () => {
     const store = makeStore([
       {

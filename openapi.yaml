@@ -2515,7 +2515,13 @@ paths:
           description: The designed voice
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back."
         '400':
           description: persona, sampleVoiceId, modelKey or emotion missing/invalid
         '404':
@@ -4137,6 +4143,10 @@ paths:
                       into local state MUST reconcile against this rather than
                       assuming the engine they asked for was written — otherwise the
                       UI shows an assignment the server declined to make.
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after the assign. Absent when they could not be read back."
                   warning:
                     type: string
                     nullable: true
@@ -6736,6 +6746,10 @@ components:
         voiceId: { type: string, description: 'character_designed / variant_designed only — the resulting qwen-<uuid> voice id.' }
         viaFallback: { type: boolean, description: variant_designed only — true when the sidecar fell back off the instruct design path. }
         fallbackReason: { type: string, description: variant_designed only, alongside viaFallback. }
+        castVoices:
+          type: array
+          items: { $ref: '#/components/schemas/CastVoice' }
+          description: "variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back."
         reason:
           type: string
           enum: [already_cloned]

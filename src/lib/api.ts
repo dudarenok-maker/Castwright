@@ -611,6 +611,8 @@ export interface DesignQwenVoiceResponse {
       The drawer stamps this onto the in-memory voice so the /sample player
       can resolve the uuid-keyed storage key without a full cast refetch. */
   voiceUuid?: string;
+  /** #6259 — an emotion variant only: the voices of the book's rows after it. */
+  castVoices?: CastVoice[];
 }
 
 /** Plan 161 — promote a previewed design onto the character's stable voiceId
@@ -2539,11 +2541,17 @@ async function realDesignQwenVoice(
      audition MP3 — which is also the 12s sample the player will hit.
      srv-43: voiceUuid lets the drawer stamp the in-memory voice so /sample
      resolves the uuid-keyed cache key without a full cast refetch. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
+  const data = (await res.json()) as {
+    voiceId?: string;
+    url?: string;
+    voiceUuid?: string;
+    castVoices?: CastVoice[];
+  };
   return {
     voiceId: data.voiceId ?? `qwen-${characterId}${preview ? '-preview' : ''}`,
     previewUrl: data.url ?? '',
     voiceUuid: data.voiceUuid,
+    castVoices: data.castVoices,
   };
 }
 
@@ -7219,7 +7227,7 @@ export interface CastDesignCallbacks {
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
   onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
-  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt' }) => void;
+  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
   onCharacterSkipped?: (e: { characterId: string }) => void;
   /** A character's design failed; the run continues past it. */
@@ -7299,6 +7307,7 @@ interface CastDesignStreamEvent {
   url?: string;
   viaFallback?: boolean;
   fallbackReason?: 'not-installed' | 'corrupt';
+  castVoices?: CastVoice[];
 }
 
 /** Status of a possibly-live design job (the layout cold-boot probe reads this
@@ -7421,6 +7430,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             emotion: e.emotion as Emotion,
             voiceId: e.voiceId,
             ...(e.viaFallback ? { viaFallback: true, fallbackReason: e.fallbackReason } : {}),
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'character_skipped':

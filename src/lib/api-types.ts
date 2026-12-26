@@ -4185,6 +4185,8 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
+            /** @description variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back. */
+            castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description character_skipped only — present exactly when the skip is the clone-protection guard; absent for every other skip cause.
              * @enum {string}
@@ -11534,7 +11536,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        /** @description #6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
+                    };
                 };
             };
             /** @description persona, sampleVoiceId, modelKey or emotion missing/invalid */
@@ -13436,6 +13441,8 @@ export interface operations {
                          *     UI shows an assignment the server declined to make.
                          */
                         written: ("qwen" | "coqui")[];
+                        /** @description #6259 — the voices of the book's rows after the assign. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                         /**
                          * @description Non-fatal advisory. Carries one of three signals:
                          *
