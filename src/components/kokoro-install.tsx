@@ -67,6 +67,10 @@ export function KokoroInstall({
      server says so. A failed job never calls onInstalled: in the Model Manager
      that restarts the voice engine, which a refusal is there to prevent. */
   const retryFailed = job?.status === 'error' && !!job.gpuRetry && job.kokoroUsable === true;
+  /* A status that names a package fault outranks that answer: Re-check on the
+     installed card restarts the voice engine in the Model Manager. */
+  const packageFaulty =
+    status.packageBroken || status.packageFault !== 'ok' || status.state === 'package-missing';
 
   /* Only `not-installed` can be retried: on ARM (`no-build`) every install ends
      `cpu-fallback`, and trying again cannot help. */
@@ -79,7 +83,7 @@ export function KokoroInstall({
     ) : null;
 
   if (!job || job.status === 'installed' || retryFailed) {
-    if (ready || retryFailed) {
+    if (retryFailed ? !packageFaulty : ready) {
       return (
         <div
           data-testid="kokoro-install-ready"

@@ -281,11 +281,10 @@ export class KokoroInstallBootstrap {
       }
       /* The installer never installs the package, so an exit 0 proves nothing
          about the import: ask the venv directly, after the restore (a swapped
-         ONNX runtime is what the import loads). When the installer itself
-         failed, its error is the one to report, so only a GPU retry asks, for
-         kokoroUsable. */
+         ONNX runtime is what the import loads). Skipped when the installer
+         itself failed, whose error is the one to report. */
       let importError: Error | undefined;
-      if (!restoreError && (!installerError || job.gpuRetry)) {
+      if (!installerError && !restoreError) {
         this.update(job, { step: 'Checking that the Kokoro package loads…' });
         try {
           await this.verifyImportFn();
@@ -308,9 +307,11 @@ export class KokoroInstallBootstrap {
       console.log(`[kokoro-install] onnxruntime after install: ${ort.restoreOutcome}`);
     }
 
-    /* On a GPU retry, a failed restore or import check means Kokoro does not load. */
+    /* On a GPU retry, any failure here means Kokoro does not work. The installer
+       skips files that pass their checksum, so it fails only when a voice file is
+       missing or damaged. */
     if (job.gpuRetry && (ort.installerError || ort.restoreError || ort.importError)) {
-      job.kokoroUsable = !ort.restoreError && !ort.importError;
+      job.kokoroUsable = false;
     }
 
     /* The installer's own failure is the job's error, verbatim — the restore's
@@ -328,7 +329,7 @@ export class KokoroInstallBootstrap {
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
               'Then retry the install (downloads resume).'
             : ort.restoreOutcome === 'cpu-fallback'
-              ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).'
+              ? `${job.gpuRetry ? '' : 'Kokoro will run on the CPU, because its GPU support could not be installed. '}Retry the install (downloads resume).`
               : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
       });
       return;

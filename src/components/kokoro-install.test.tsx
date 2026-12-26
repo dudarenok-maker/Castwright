@@ -239,22 +239,30 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     },
   );
 
-  /* The job's answer is newer than a status read before it ended. */
-  it('keeps the installed card for that job while the status still says broken', async () => {
-    const refusal = 'Cannot install while a chapter is being generated.';
-    stubFailedJob(refusal, { gpuRetry: true, kokoroUsable: true });
-    const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);
-    fireEvent.click(screen.getByRole('button', tryAgain));
-    await screen.findByText(refusal);
-    rerender(
-      <KokoroInstall
-        status={{ state: 'ready', packageBroken: true, packageFault: 'broken' }}
-        cpuReason={null}
-      />,
-    );
-    expect(screen.getByTestId('kokoro-install-ready')).toBeInTheDocument();
-    expect(screen.getByText(refusal)).toBeInTheDocument();
-  });
+  /* A status that now names a package fault outranks the job: Re-check on the
+     installed card restarts the voice engine in the Model Manager. */
+  it.each([
+    ['broken', { state: 'ready', packageBroken: true, packageFault: 'broken' }, 'repair'],
+    ['missing', { state: 'ready', packageBroken: true, packageFault: 'missing' }, 'missing'],
+    [
+      'missing on disk',
+      { state: 'package-missing', packageBroken: false, packageFault: 'ok' },
+      'package-missing',
+    ],
+  ] as const)(
+    'drops the installed card for that job once the status says the package is %s',
+    async (_name, status, card) => {
+      const refusal = 'Cannot install while a chapter is being generated.';
+      stubFailedJob(refusal, { gpuRetry: true, kokoroUsable: true });
+      const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+      fireEvent.click(screen.getByRole('button', tryAgain));
+      await screen.findByText(refusal);
+      rerender(<KokoroInstall status={status} cpuReason={null} />);
+      expect(screen.getByTestId(`kokoro-install-${card}`)).toBeInTheDocument();
+      expect(screen.queryByTestId('kokoro-install-ready')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Re-check' })).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     ['a retry that left Kokoro broken', { gpuRetry: true, kokoroUsable: false }],

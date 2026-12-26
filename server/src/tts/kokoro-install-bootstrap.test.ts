@@ -371,8 +371,9 @@ describe('KokoroInstallBootstrap', () => {
       ['refused by a render', refused, true],
       ['refused by the hold', heldElsewhere, true],
       ['refused while Kokoro was known broken', { ...refused, importKnownBrokenFn: () => true }, false],
-      ['the installer failed, Kokoro still imports', installerFails, true],
-      ['the installer failed and the import fails', { ...installerFails, ...importFails }, false],
+      /* The installer skips files that pass their checksum, so it fails only when
+         a voice file is missing or damaged. */
+      ['the installer failed', installerFails, false],
       ['the installer and the restore failed', { ...installerFails, ...restoreFails }, false],
       ['the restore failed', restoreFails, false],
       ['the import failed', importFails, false],
@@ -381,6 +382,18 @@ describe('KokoroInstallBootstrap', () => {
       expect(job.status).toBe('error');
       expect(job.gpuRetry).toBe(true);
       expect(job.kokoroUsable).toBe(usable);
+    });
+
+    it('a retry whose installer failed does not say Kokoro will run on the CPU', async () => {
+      const verifyImportFn = vi.fn(async () => {});
+      const job = await finish(
+        retry({ ...installerFails, verifyImportFn, restoreOrtFn: async () => 'cpu-fallback' }),
+      );
+      expect(job.kokoroUsable).toBe(false);
+      expect(job.error).not.toMatch(/will run on the CPU/);
+      expect(job.error).not.toMatch(/is intact/);
+      expect(job.error).toContain('Retry the install (downloads resume).');
+      expect(verifyImportFn).not.toHaveBeenCalled();
     });
 
     it('a retry that leaves no weight files says Kokoro does not work', async () => {
