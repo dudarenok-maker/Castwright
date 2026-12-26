@@ -5,7 +5,11 @@ import { ToneSlider } from './profile-drawer';
 import { AbCompareShell } from '../components/ab-compare-shell';
 import { useAbAudition, type AbSide } from '../lib/use-ab-audition';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
-import { resolveTtsVoiceForCharacter, resolveProfileForCharacter } from '../lib/tts-voice-mapping';
+import {
+  resolveProfileForCharacter,
+  resolveDisplayTtsVoice,
+  rowSampleSubject,
+} from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { sampleScopeFor, sampleUrlPrefix } from '../lib/sample-scope';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
@@ -312,8 +316,9 @@ function buildSideContext(
      character's sample scope stays namespaced to the book it actually
      belongs to. */
   const sampleVoiceId = sampleScopeFor(c, bookId);
-  const ttsVoice = matched?.ttsVoice ?? resolveTtsVoiceForCharacter(merged, engine);
-  const subject: Voice = matched ?? {
+  /* #6259 — the side speaks its own row's voice, not the card's. */
+  const ttsVoice = resolveDisplayTtsVoice(merged, matched, engine);
+  const card: Voice = matched ?? {
     id: sampleVoiceId,
     character: c.name,
     bookTitle: '',
@@ -327,7 +332,7 @@ function buildSideContext(
   return {
     sampleVoiceId,
     samplePrefix: sampleUrlPrefix(sampleVoiceId, modelKey),
-    subject,
+    subject: rowSampleSubject(card, merged, engine),
     ttsVoiceName: ttsVoice.name,
     ttsVoiceDescription: ttsVoice.description,
     profile: resolveProfileForCharacter(merged),

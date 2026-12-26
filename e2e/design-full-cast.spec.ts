@@ -84,9 +84,11 @@ test.describe('cast view → Design full cast', () => {
     });
   });
 
-  /* #6243 — a preset Assign writes only a borrowed link (voiceId + a title-only
-     matchedFrom). On Qwen that is not a voice: the row must need one, be
-     designed, and leave the character it borrowed from alone. */
+  /* #6243 — before #6259 a preset Assign wrote only a borrowed link (voiceId +
+     a title-only matchedFrom), and saved casts still hold such rows. On Qwen that
+     is not a voice: the row must need one, be designed, and leave the character
+     it borrowed from alone. Assign no longer makes such a row, so the store
+     writes it here. */
   test('designs a character that was assigned the old way', async ({ page }) => {
     /* No persist:ui seed — the project starts on Kokoro. */
     await goToConfirm(page);
@@ -110,14 +112,27 @@ test.describe('cast view → Design full cast', () => {
 
     const marcus = page.getByTestId('cast-row-marcus');
     const eliza = page.getByTestId('cast-row-eliza');
-    /* A series book opens the library on "Series"; Eliza is this book's own. */
-    await page.getByRole('button', { name: 'This book', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Assign Eliza Gray to a character', exact: true })
-      .click();
-    await marcus.getByText('Marcus the Cook', { exact: true }).first().click();
-    await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
-    /* The preset write landed: Marcus now shows the card he borrowed. */
+    await expect(marcus).toBeVisible();
+    await page.evaluate(() => {
+      const { __store__: store } = window as unknown as {
+        __store__: {
+          getState: () => { cast: { characters: Array<{ id: string }> } };
+          dispatch: (action: unknown) => void;
+        };
+      };
+      const row = store.getState().cast.characters.find((c) => c.id === 'marcus');
+      if (!row) throw new Error('no marcus row to rewrite');
+      store.dispatch({
+        type: 'cast/updateCharacter',
+        payload: {
+          ...row,
+          voiceId: 'v_eliza',
+          voiceState: 'reused',
+          matchedFrom: { bookTitle: 'The Northern Star', confidence: 0.92 },
+        },
+      });
+    });
+    /* The old-style row landed: Marcus now shows the card he borrowed. */
     await expect(marcus.getByText('Eliza Gray', { exact: true })).toBeVisible();
 
     await goTo('#/voices');

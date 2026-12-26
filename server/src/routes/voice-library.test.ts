@@ -2251,7 +2251,7 @@ describe('POST /api/voice-library/:voiceUuid/assign', () => {
     expect(res.status).toBe(200);
     /* GATE 1 [F1] - `assign-3` is CLONED, so both clone-capable slots are
        written and the response names both. */
-    expect(res.body).toEqual({ updated: 1, written: ['qwen', 'coqui'] });
+    expect(res.body).toMatchObject({ updated: 1, written: ['qwen', 'coqui'] });
 
     const cast = JSON.parse(readFileSync(castPathFor(bookDir), 'utf8')) as {
       characters: Array<{

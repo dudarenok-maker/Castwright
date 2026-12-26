@@ -91,6 +91,7 @@ import { NoCapacityError } from '../tts/tts-errors.js';
 import { purgeCloneArtifacts, toClientPurgePaths } from '../workspace/purge-clone-artifacts.js';
 import { masterOwnerUuid, withOriginalMaster } from '../workspace/clone-master.js';
 import { awaitAutolinkBootPass } from '../workspace/clone-copy-autolink.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { safeSegment, sanitizeIdSegment, assertContained } from '../util/safe-path.js';
 
@@ -2166,11 +2167,14 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            voice only `languageWarning` can be set; for a cloned voice either
            or both, with the advisory taking priority. */
         const warning = clonedAdvisory ?? languageWarning;
+        /* #6259 — a voice of the row's own cuts off what a link lent it, its engine included. */
+        const castVoices = await castVoicesAfterWrite(located.bookDir);
         return res.status(200).json({
           updated: 1,
           written,
           ...(warning ? { warning } : {}),
           ...(confirm ? { character: next } : {}),
+          castVoices,
         });
       });
       });

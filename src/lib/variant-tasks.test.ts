@@ -29,6 +29,16 @@ describe('buildVariantTasks', () => {
     ]);
   });
 
+  it('counts a base that the row only borrows from a linked book as none (#6259)', () => {
+    /* The bulk design reads cast.json, where the row has no qwen slot. */
+    const linked = {
+      ...based('wren'),
+      borrowedVoice: { overrideTtsVoices: { qwen: { name: 'qwen-wren' } } },
+    } as unknown as Character;
+    const used = new Map([['wren', new Set(['angry'])]]);
+    expect(buildVariantTasks([linked], used, isQwen)[0].hasBase).toBe(false);
+  });
+
   it('excludes characters the isQwen predicate rejects (non-Qwen-effective)', () => {
     const kokoro = { id: 'gandalf', name: 'gandalf', ttsEngine: 'kokoro' } as unknown as Character;
     const used = new Map([['gandalf', new Set(['angry'])]]);

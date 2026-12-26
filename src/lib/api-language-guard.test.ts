@@ -158,7 +158,7 @@ describe('qwen voice-design 409 → language-guard (acceptance 6, 7, 8, 9)', () 
             status: 409,
           }),
         )
-        .mockResolvedValueOnce(jsonRes({ voiceId: 'v_new', url: 'u' })),
+        .mockResolvedValueOnce(jsonRes({ voiceId: 'v_new', url: 'u', castVoices: [{ id: 'c1' }] })),
     );
 
     const resultPromise = api.designQwenVoice('b_q', 'c1', qwenArgs);
@@ -169,6 +169,7 @@ describe('qwen voice-design 409 → language-guard (acceptance 6, 7, 8, 9)', () 
     requests[0].onRetry();
     const result = await resultPromise;
     expect(result.voiceId).toBe('v_new');
+    expect(result.castVoices).toEqual([{ id: 'c1' }]); // #6259
   });
 
   it('dismissing the modal rejects the awaiting caller with the original message (acceptance 7)', async () => {

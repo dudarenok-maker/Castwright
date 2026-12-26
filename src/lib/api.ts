@@ -20,6 +20,7 @@ import type {
   GenerationTick,
   Character,
   Voice,
+  CastVoice,
   VoiceSample,
   TtsModelKey,
   LibraryResponse,
@@ -610,6 +611,8 @@ export interface DesignQwenVoiceResponse {
       The drawer stamps this onto the in-memory voice so the /sample player
       can resolve the uuid-keyed storage key without a full cast refetch. */
   voiceUuid?: string;
+  /** #6259 — an emotion variant only: the voices of the book's rows after it. */
+  castVoices?: CastVoice[];
 }
 
 /** Plan 161 — promote a previewed design onto the character's stable voiceId
@@ -845,12 +848,28 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
   return { voices: MOCK_BASE_VOICES };
 }
 
+/** #6259 — with a book named (scope `book` or none), `castVoices` holds its rows' voices after the
+    write. */
+export interface SetVoiceOverrideResponse {
+  castVoices?: CastVoice[];
+}
+
 async function mockSetVoiceOverride(
-  _voiceId: string,
-  _override: BaseVoice | null,
-  _opts?: VoiceOverrideScope,
-): Promise<void> {
+  voiceId: string,
+  override: BaseVoice | null,
+  opts?: VoiceOverrideScope,
+): Promise<SetVoiceOverrideResponse> {
   await wait(20);
+  const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
+  if (!prev?.cast) return {};
+  const characters = prev.cast.characters.map((c) => {
+    if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (!override) return { ...c, overrideTtsVoices: undefined };
+    const { engine, name } = override;
+    return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
+  });
+  MOCK_BOOK_STATES.set(prev.state.bookId, { ...prev, cast: { ...prev.cast, characters } });
+  return { castVoices: characters };
 }
 
 async function mockSetVoiceOverrideLinked(
@@ -2381,7 +2400,7 @@ async function realSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
-): Promise<void> {
+): Promise<SetVoiceOverrideResponse> {
   const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
@@ -2398,6 +2417,7 @@ async function realSetVoiceOverride(
     throw new Error(
       `Voice override update failed (${res.status}): ${(await res.text()) || res.statusText}`,
     );
+  return res.status === 204 ? {} : ((await res.json()) as SetVoiceOverrideResponse);
 }
 
 /* POST /api/books/:bookId/cast/tier
@@ -2521,11 +2541,17 @@ async function realDesignQwenVoice(
      audition MP3 — which is also the 12s sample the player will hit.
      srv-43: voiceUuid lets the drawer stamp the in-memory voice so /sample
      resolves the uuid-keyed cache key without a full cast refetch. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
+  const data = (await res.json()) as {
+    voiceId?: string;
+    url?: string;
+    voiceUuid?: string;
+    castVoices?: CastVoice[];
+  };
   return {
     voiceId: data.voiceId ?? `qwen-${characterId}${preview ? '-preview' : ''}`,
     previewUrl: data.url ?? '',
     voiceUuid: data.voiceUuid,
+    castVoices: data.castVoices,
   };
 }
 
@@ -4735,7 +4761,7 @@ async function realRemoveQwenVariant(
   bookId: string,
   characterId: string,
   emotion: string,
-): Promise<void> {
+): Promise<{ castVoices?: CastVoice[] }> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(
       characterId,
@@ -4751,10 +4777,12 @@ async function realRemoveQwenVariant(
     }
     throw new Error(detail || `Remove-variant failed (${res.status}).`);
   }
+  return res.json();
 }
 
-async function mockRemoveQwenVariant(): Promise<void> {
+async function mockRemoveQwenVariant(): Promise<{ castVoices?: CastVoice[] }> {
   await wait(50);
+  return {};
 }
 
 async function realMatchVoices({ bookId, characters }: MatchArgs): Promise<VoiceMatchResponse> {
@@ -5394,6 +5422,8 @@ export interface DeclineVoiceLinkResponse {
   separated: boolean;
   /** Other rows of the same book that moved onto `voiceUuid` with it. */
   movedCharacterIds: string[];
+  /** #6259 — the voices of the book's rows after the step. */
+  castVoices?: CastVoice[];
 }
 
 const DECLINE_UNREACHABLE = 'Check the server is running, then try again.';
@@ -7197,7 +7227,7 @@ export interface CastDesignCallbacks {
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
   onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
-  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt' }) => void;
+  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
   onCharacterSkipped?: (e: { characterId: string }) => void;
   /** A character's design failed; the run continues past it. */
@@ -7277,6 +7307,7 @@ interface CastDesignStreamEvent {
   url?: string;
   viaFallback?: boolean;
   fallbackReason?: 'not-installed' | 'corrupt';
+  castVoices?: CastVoice[];
 }
 
 /** Status of a possibly-live design job (the layout cold-boot probe reads this
@@ -7399,6 +7430,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             emotion: e.emotion as Emotion,
             voiceId: e.voiceId,
             ...(e.viaFallback ? { viaFallback: true, fallbackReason: e.fallbackReason } : {}),
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'character_skipped':

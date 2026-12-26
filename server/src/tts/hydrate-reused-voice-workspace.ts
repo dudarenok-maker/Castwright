@@ -21,9 +21,9 @@ import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
     `failClosed` is for the paths that SAVE a copy of the voice; render-time
     hydration keeps the fail-open default (see mark-linked-clone-slots.ts). */
 export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?: boolean } = {}): CastLoader {
-  const cache = new Map<string, ReuseHydratable[] | null>();
-  return async (bookId: string) => {
-    if (cache.has(bookId)) return cache.get(bookId) ?? null;
+  /* The running read, not its result: a cast's rows are hydrated side by side (#6259). */
+  const cache = new Map<string, Promise<ReuseHydratable[] | null>>();
+  const read = async (bookId: string) => {
     let chars: ReuseHydratable[] | null = null;
     try {
       const located = await findBookByBookId(bookId);
@@ -44,8 +44,12 @@ export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?:
     } catch {
       chars = null;
     }
-    cache.set(bookId, chars);
     return chars;
+  };
+  return (bookId: string) => {
+    let running = cache.get(bookId);
+    if (!running) cache.set(bookId, (running = read(bookId)));
+    return running;
   };
 }
 
