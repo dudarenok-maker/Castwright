@@ -439,3 +439,15 @@ test('a manual run of verify.yml smoke-tests the NVIDIA runtime, a pull request 
     /ACCELERATOR: \$\{\{ github\.event_name == 'workflow_dispatch' && 'nvidia' \|\| '' \}\}/,
   );
 });
+
+test('the version list holds the Transformers 5 set, with the Qwen version the app installs', () => {
+  const list = lines('docker/constraints.txt').map((l) => l.trim());
+  const qwen = lines('server/tts-sidecar/requirements/nvidia-cuda.txt')
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('qwen-tts-hf=='));
+  assert.equal(qwen, 'qwen-tts-hf==0.1.1.post1');
+  for (const line of ['transformers==5.15.1', 'huggingface_hub==1.33.0', qwen]) {
+    assert.ok(list.includes(line), `docker/constraints.txt has no line "${line}"`);
+  }
+  assert.ok(!list.some((l) => /^qwen[-_]tts(?![-_]hf)/.test(l)), 'docker/constraints.txt names qwen-tts');
+});

@@ -217,7 +217,7 @@ describe('resolveRequired (shared by bootstrap-venv + apply.ts)', () => {
     it('a speaker-qa.txt content change flips reqHash and triggers pip-in-place', () => {
       // All three overlays `-r speaker-qa.txt` (nvidia-cuda.txt, cpu.txt, amd-rocm.txt), so it is
       // pip-installed alongside every profile — but resolveRequired() used to hash only
-      // [overlay, base], leaving speaker-qa.txt's real pins (speechbrain, huggingface_hub)
+      // [overlay, base], leaving speaker-qa.txt's real pins (then speechbrain and huggingface_hub; #1228 moved the latter to base.txt)
       // invisible to reqHash. A version bump there left reqHash unchanged and decideVenvAction
       // wrongly reported 'noop' for every existing venv — #2534 verbatim, in the one requirements
       // file the #2534 guard above doesn't cover.

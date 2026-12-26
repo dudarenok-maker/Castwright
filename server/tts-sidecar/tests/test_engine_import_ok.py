@@ -30,6 +30,7 @@ tried yet", never "broken".
 """
 from __future__ import annotations
 
+import logging
 import sys
 import types
 from pathlib import Path
@@ -190,6 +191,32 @@ def test_qwen_importerror_records_false_and_reraises(qwen_torch, monkeypatch) ->
 
     assert main._QWEN_IMPORT_OK is False
     assert isinstance(exc.value.__cause__, ImportError)
+
+
+def test_qwen_import_error_says_repair_and_names_the_new_package(
+    qwen_torch, monkeypatch
+) -> None:
+    """#1228: installing the old `qwen-tts` would overwrite the new package's
+    files, so the advice must name `qwen-tts-hf`, at the version we ship."""
+    monkeypatch.setitem(sys.modules, "qwen_tts", _module_with("qwen_tts"))
+    overlay = (SIDECAR_ROOT / "requirements" / "nvidia-cuda.txt").read_text(
+        encoding="utf-8"
+    )
+    pinned = next(
+        l.strip() for l in overlay.splitlines() if l.startswith("qwen-tts-hf==")
+    )
+
+    with pytest.raises(RuntimeError) as exc:
+        main.QwenEngine()._load_qwen_model("Qwen/Qwen3-TTS-0.6B")
+
+    text = str(exc.value)
+    assert "Repair on the Qwen card in the Model Manager" in text
+    assert f'pip install "{pinned}" "transformers>=5.15.1,<5.16"' in text
+
+
+def test_httpx_request_lines_are_not_logged() -> None:
+    """huggingface_hub 1.x logs every web request through httpx at INFO."""
+    assert logging.getLogger("httpx").level == logging.WARNING
 
 
 def test_qwen_non_importerror_records_false_and_propagates_unchanged(

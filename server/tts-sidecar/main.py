@@ -111,6 +111,8 @@ logging.basicConfig(
     datefmt=LOG_DATEFMT,
 )
 log = logging.getLogger("sidecar")
+# huggingface_hub 1.x uses httpx, which logs every web request at INFO (#1228).
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # #4054 — exit with the Node server that spawned us and log its exit code.
 # No-op unless the server passed SIDECAR_PARENT_PID. See parent_watch.py.
@@ -7485,8 +7487,10 @@ class QwenEngine(Engine):
                 raise
             raise RuntimeError(
                 f"Failed to import qwen_tts ({e}). PyTorch IS importable in "
-                "this venv, so this is not a missing-PyTorch problem. Install "
-                "with: `.\\.venv\\Scripts\\python.exe -m pip install qwen-tts` "
+                "this venv, so this is not a missing-PyTorch problem. Use "
+                "Repair on the Qwen card in the Model Manager, or run "
+                "`.\\.venv\\Scripts\\python.exe -m pip install "
+                '"qwen-tts-hf==0.1.1.post1" "transformers>=5.15.1,<5.16"` '
                 "in server/tts-sidecar."
             ) from e
         _apply_torch_perf_flags(torch)

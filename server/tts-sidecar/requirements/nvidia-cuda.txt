@@ -64,10 +64,13 @@ torchaudio==2.11.0
 kokoro-onnx>=0.5.0,<0.6.0
 
 # Qwen3-TTS — per-character bespoke voices; weights fetched by install-qwen3.mjs.
-# Pinned to 0.1.1: the raw model.generate() bypass in _icl_instruct_synth (fs-55)
+# qwen-tts-hf is the Transformers 5 build of qwen-tts (QwenLM/Qwen3-TTS#360), with
+# the same `qwen_tts` import name. Never list qwen-tts beside it: both own that
+# folder (#1228).
+# Pinned to 0.1.1.post1: the raw model.generate() bypass in _icl_instruct_synth (fs-55)
 # depends on private method signatures that a major bump could change silently.
 # Re-verify before bumping (see test_qwen_tts_pinned_for_raw_bypass in test_qwen3.py).
-qwen-tts==0.1.1
+qwen-tts-hf==0.1.1.post1
 
 # nvidia-ml-py — NVML bindings (importable as `pynvml`), used by two things.
 # (1) `PlacementController._foreign_pid_holds_device` (#2094) enumerates the

@@ -10,7 +10,7 @@
 //   1. Locate the sidecar venv's python: SIDECAR_VENV_DIR when set (the versioned
 //      install layout), else .venv under the sidecar dir (Scripts/python.exe on
 //      Windows, bin/python elsewhere). Fail with a clear bootstrap hint if absent.
-//   2. `python -m pip install qwen-tts -c requirements/base.txt` (torch-safe:
+//   2. `python -m pip install qwen-tts-hf==<pin> -c requirements/base.txt` (torch-safe:
 //      no -U, pinned via base.txt — the package now ships in the GPU overlays,
 //      so this is mainly weights-prefetch + repair).
 //   3. Pre-fetch the Base (resident synth) model and, unless --skip-design,
@@ -96,10 +96,13 @@ export const FLASH_ATTN_WHEEL_URL =
   'https://huggingface.co/lldacing/flash-attention-windows-wheel/resolve/main/' +
   'flash_attn-2.7.4+cu124torch2.6.0cxx11abiFALSE-cp311-cp311-win_amd64.whl';
 
-/** Pure helper: returns the pip args to install qwen-tts under base constraints.
+/** Must match the line in requirements/nvidia-cuda.txt and amd-rocm.txt. */
+const QWEN_PIP_SPEC = 'qwen-tts-hf==0.1.1.post1';
+
+/** Pure helper: returns the pip args to install qwen-tts-hf under base constraints.
  *  No -U so torch/transformers stay on the pinned stack from the overlay reqs. */
 export function qwenPipInstallArgs(baseTxtPath) {
-  return ['-m', 'pip', 'install', 'qwen-tts', '-c', baseTxtPath];
+  return ['-m', 'pip', 'install', QWEN_PIP_SPEC, '-c', baseTxtPath];
 }
 
 // Pure decision fn (no I/O) so the platform/version/already-installed gate is
@@ -414,14 +417,14 @@ function main() {
   const env = { HF_HUB_DISABLE_SYMLINKS_WARNING: '1' };
   if (FORCE_CPU) env.QWEN_DEVICE = 'cpu';
 
-  // qwen-tts ships in the GPU requirements overlays (nvidia/amd/cpu base.txt),
+  // qwen-tts-hf ships in the GPU requirements overlays (nvidia/amd/cpu base.txt),
   // so this step is primarily weights-prefetch + repair. Drop -U to avoid
   // bumping torch/transformers out of the pinned stack; pin via base.txt instead.
-  step('Installing qwen-tts (idempotent, torch-safe — pinned via base.txt)...');
+  step('Installing qwen-tts-hf (idempotent, torch-safe — pinned via base.txt)...');
   // Sanitise base.txt: pip forbids extras (uvicorn[standard]) in a `-c` file.
   const constraints = writeSanitizedConstraintsFile(join(SIDECAR_DIR, 'requirements', 'base.txt'));
   if (run(python, qwenPipInstallArgs(constraints), env) !== 0) {
-    step('FAIL: pip install qwen-tts failed. Check network + sidecar venv.');
+    step('FAIL: pip install qwen-tts-hf failed. Check network + sidecar venv.');
     process.exit(1);
   }
 
@@ -443,7 +446,7 @@ function main() {
   const code = `from qwen_tts import Qwen3TTSModel; ${prefetch}; print("[install-qwen3] prefetch ok")`;
   if (run(python, ['-c', code], env) !== 0) {
     step('FAIL: model pre-fetch failed. Check network, disk space, and that');
-    step('      qwen-tts imported cleanly. You can retry; downloads resume.');
+    step('      qwen-tts-hf imported cleanly. You can retry; downloads resume.');
     process.exit(1);
   }
 

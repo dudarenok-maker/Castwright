@@ -254,6 +254,9 @@ export const STEPS = [
         '.dockerignore',
         'docker-compose*.yml',
         'docker/**',
+        /* docker-files.test.mjs compares docker/constraints.txt with the Qwen pin
+           in these files, read as TEXT at RUNTIME (#1228). */
+        'server/tts-sidecar/requirements/**',
         'server/tts-sidecar/python-tag.txt',
         /* python-version-text.test.mjs (#433) reads both as TEXT at RUNTIME. */
         'server/tts-sidecar/start.sh',

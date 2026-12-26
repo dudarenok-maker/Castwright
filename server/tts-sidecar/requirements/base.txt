@@ -47,10 +47,16 @@ psutil>=5.9
 # a network outage, which cannot be told apart by message (#2131).
 faster-whisper>=1.2,<2.0
 
-# Shared transformers lockstep. Qwen + Kokoro resolve under <5.0; this pin also
-# keeps the OPT-IN Coqui (installed later via the Model Manager) on a compatible
-# transformers — coqui-tts imports a 4.x-only private util (isin_mps_friendly).
-transformers>=4.45,<5.0
+# Shared transformers lockstep, on Transformers 5 (#1228): Qwen (qwen-tts-hf) needs
+# >=5.15.1, and 5.16 moves `rope_theta`, which can break other models in the same
+# process (QwenLM/Qwen3-TTS#400). The OPT-IN Coqui (installed later via the Model
+# Manager) needs the stand-in in coqui_compat.py on this range: coqui-tts 0.27.5
+# imports a private util (isin_mps_friendly) that Transformers 5 removed.
+transformers>=5.15.1,<5.16
+
+# Pinned exactly, and here rather than in an overlay: base.txt is the constraint
+# file for every Repair and Coqui install, so they all get the tested version.
+huggingface_hub==1.33.0
 
 # spacy + SudachiPy/sudachidict-core (sentence splitting for Coqui/XTTS's
 # enable_text_splitting=True, #2017/#2038) are NOT here: they're reached only

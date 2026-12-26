@@ -2551,3 +2551,12 @@ test('hasVitestStep returns FALSE for an empty array', () => {
   // ever called with the resolved list, so the two never disagree in practice.
   assert.equal(hasVitestStep([]), false, 'empty selection contains no vitest step');
 });
+
+// #1228 — docker-files.test.mjs compares docker/constraints.txt with the Qwen
+// pin in the voice engine requirements, read as TEXT at RUNTIME.
+test('stepTouchedByDiff: a voice engine requirements diff is in scope for test:hooks', () => {
+  assert.equal(
+    stepTouchedByDiff(stepByName['test:hooks'], ['server/tts-sidecar/requirements/nvidia-cuda.txt']),
+    true,
+  );
+});

@@ -2,11 +2,14 @@
    guarded (runs only when invoked directly), so importing it here is inert. */
 
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { flashAttnWheelPin, sha256File, resolveFlashAttnInstall, qwenPipInstallArgs } from '../../tts-sidecar/scripts/install-qwen3.mjs';
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); // server/src/tts -> root
 
 describe('sha256File', () => {
   it('hashes a file to its lowercased hex digest', () => {
@@ -35,10 +38,41 @@ describe('flashAttnWheelPin', () => {
 });
 
 describe('qwenPipInstallArgs', () => {
-  it('installs qwen-tts without -U and under base constraints', () => {
+  it('installs the pinned qwen-tts-hf without -U and under base constraints', () => {
     const args = qwenPipInstallArgs('/repo/server/tts-sidecar/requirements/base.txt');
     expect(args).not.toContain('-U');
-    expect(args).toEqual(['-m', 'pip', 'install', 'qwen-tts', '-c', '/repo/server/tts-sidecar/requirements/base.txt']);
+    expect(args).toEqual(['-m', 'pip', 'install', 'qwen-tts-hf==0.1.1.post1', '-c', '/repo/server/tts-sidecar/requirements/base.txt']);
+  });
+
+  it('installs the same version as the nvidia overlay', () => {
+    const overlay = readFileSync(join(REPO, 'server/tts-sidecar/requirements/nvidia-cuda.txt'), 'utf8');
+    const pinned = /^qwen-tts-hf==\S+/m.exec(overlay)?.[0];
+    expect(pinned).toBeDefined();
+    expect(qwenPipInstallArgs('base.txt')).toContain(pinned);
+  });
+});
+
+/* Both packages own the qwen_tts folder: uninstalling the old one once the new one
+   is installed deletes the new one's files (#1228). */
+describe('no install script uninstalls qwen-tts', () => {
+  const UNINSTALLS_QWEN = /\buninstall\b[^;\n]*(?:\n\s*)?[^;\n]*\bqwen[-_]tts(?![-_]hf)/;
+  const filesUnder = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? filesUnder(join(dir, e.name)) : [join(dir, e.name)],
+    );
+
+  it('the pattern matches both spellings of the command and not the new package', () => {
+    expect('pip uninstall -y qwen-tts').toMatch(UNINSTALLS_QWEN);
+    expect("['-m', 'pip', 'uninstall', '-y', 'qwen-tts']").toMatch(UNINSTALLS_QWEN);
+    expect('pip uninstall -y qwen-tts-hf').not.toMatch(UNINSTALLS_QWEN);
+  });
+
+  it.each(['server/tts-sidecar/scripts', 'docker'])('in %s', (dir) => {
+    const files = filesUnder(join(REPO, dir));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(UNINSTALLS_QWEN);
+    }
   });
 });
 

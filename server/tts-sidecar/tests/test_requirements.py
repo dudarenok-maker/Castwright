@@ -150,18 +150,42 @@ def test_coqui_absent_from_all_overlays():
 
 
 def test_qwen_present_in_gpu_overlays():
-    """Re-tier: qwen-tts is standard on GPU profiles (nvidia + amd)."""
+    """Re-tier: Qwen is standard on GPU profiles (nvidia + amd). The package is
+    `qwen-tts-hf`, the Transformers 5 build of `qwen-tts` (#1228). Both own the
+    `qwen_tts` folder, so no `qwen-tts` line may remain."""
     for overlay in ("nvidia-cuda.txt", "amd-rocm.txt"):
         lines = _overlay_lines(overlay)
-        assert any(_pkg(l) == "qwen-tts" for l in lines), \
-            f"qwen-tts must be in {overlay} (it is now standard on GPU profiles)"
+        assert "qwen-tts-hf==0.1.1.post1" in lines, \
+            f"{overlay} must carry the exact qwen-tts-hf pin"
+        assert not any(_pkg(l) == "qwen-tts" for l in lines), \
+            f"qwen-tts must not be in {overlay}: it shares its folder with qwen-tts-hf"
 
 
 def test_qwen_absent_from_cpu_overlay():
     """Qwen is GPU-only standard — it must NOT appear in the cpu overlay."""
     lines = _overlay_lines("cpu.txt")
-    assert not any(_pkg(l) == "qwen-tts" for l in lines), \
-        "qwen-tts must not be in cpu.txt (Qwen is GPU-only standard)"
+    assert not any(_pkg(l) in ("qwen-tts", "qwen-tts-hf") for l in lines), \
+        "Qwen must not be in cpu.txt (GPU-only standard)"
+
+
+def test_transformers_5_pin():
+    """#1228: Transformers 5 clears CVE-2026-4372. Capped below 5.16."""
+    assert "transformers>=5.15.1,<5.16" in _resolve(OVERLAY_DIR / "base.txt")
+
+
+def test_huggingface_hub_is_pinned_in_base_only():
+    """base.txt is the constraint file for every Repair and Coqui install, so
+    the exact hub pin lives there. A second, different pin anywhere else would
+    make every profile unresolvable."""
+    assert "huggingface_hub==1.33.0" in _resolve(OVERLAY_DIR / "base.txt")
+    for path in [REQ, *sorted(OVERLAY_DIR.glob("*.txt"))]:
+        if path.name == "base.txt":
+            continue
+        own = [l.strip() for l in path.read_text(encoding="utf-8").splitlines()]
+        assert not any(
+            _pkg(l).replace("-", "_").lower() == "huggingface_hub"
+            for l in own if l and not l.startswith(("#", "-r "))
+        ), f"{path.name} must not name huggingface_hub"
 
 
 def test_spacy_and_sudachipy_are_explicit_and_opt_in_only():
