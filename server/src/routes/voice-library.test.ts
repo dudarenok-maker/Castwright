@@ -6064,3 +6064,285 @@ describe('POST /api/voice-library/:voiceUuid/revoke (Task 8)', () => {
     }
   });
 });
+
+describe('POST /api/voice-library/:voiceUuid/assign — with confirm (#4948, plan 312)', () => {
+  type SavedRow = {
+    ttsEngine?: string;
+    voiceState?: string;
+    matchFactors?: unknown;
+    overrideTtsVoices?: Record<string, { name?: string; libraryUuid?: string }>;
+  };
+  const castFile = (bookDir: string) => join(bookDir, '.audiobook', 'cast.json');
+  const rawCast = (bookDir: string) => readFileSync(castFile(bookDir), 'utf8');
+  const savedRow = (bookDir: string) =>
+    (JSON.parse(rawCast(bookDir)) as { characters: Array<SavedRow & { id: string }> }).characters.find(
+      (c) => c.id === 'char-marlow',
+    )!;
+
+  function book(characters: object[], bookId = 'book-confirm', title = 'Book One') {
+    return writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', title, bookId, characters);
+  }
+  const marlow = (extra: object = {}) => ({ id: 'char-marlow', name: 'Marlow', ttsEngine: 'qwen', ...extra });
+  const ownDesign = { overrideTtsVoices: { qwen: { name: 'qwen-own-design' } } };
+
+  /* A designed (default) or imported library voice with its Qwen file on disk. */
+  async function voice(
+    voiceUuid: string,
+    opts: { provenance?: 'designed' | 'imported'; pt?: boolean; clip?: boolean } = {},
+  ) {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    await vl.writeEntry(makeEntry({ voiceUuid, provenance: opts.provenance ?? 'designed' }));
+    if (opts.pt !== false) writeFileSync(paths.qwenVoicePtPath(`qwen-${voiceUuid}`), 'PT');
+    if (opts.clip) writeFileSync(paths.qwenVoiceWavPath(`qwen-${voiceUuid}__master`), 'REF-CLIP');
+  }
+
+  const assign = (voiceUuid: string, extra: object = {}) =>
+    request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: 'book-confirm', characterId: 'char-marlow', ...extra });
+
+  async function expectAsked(
+    bookDir: string,
+    res: import('supertest').Response,
+    needs: string[],
+    engine: string,
+    before: string,
+  ) {
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'confirm_needed', needs, engine, seriesBooks: [] });
+    expect(typeof res.body.error).toBe('string');
+    expect(rawCast(bookDir)).toBe(before);
+  }
+
+  it('without confirm: engine, voiceState and matchFactors are untouched and no character is answered', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro', voiceState: 'reused', matchFactors: ['name'] })]);
+    const res = await assign('lib-new');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ updated: 1, written: ['qwen'] });
+    expect(savedRow(bookDir)).toMatchObject({ ttsEngine: 'kokoro', voiceState: 'reused', matchFactors: ['name'] });
+  });
+
+  it('confirm {} on a Qwen row with no voice writes at once and answers the saved row', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ matchFactors: ['name'] })]);
+    const res = await assign('lib-new', { confirm: {} });
+    expect(res.status).toBe(200);
+    const saved = savedRow(bookDir);
+    expect(saved.ttsEngine).toBe('qwen');
+    expect(saved.voiceState).toBe('tuned');
+    expect(saved).not.toHaveProperty('matchFactors');
+    expect(saved.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+    expect(res.body.character).toEqual(saved);
+    expect(res.body.written).toEqual(['qwen']);
+  });
+
+  it('confirm {} keeps a locked row locked', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ voiceState: 'locked' })]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('locked');
+  });
+
+  it.each([
+    ['a designed voice of its own', ownDesign],
+    [
+      'another My voice',
+      {
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-other', libraryUuid: 'lib-other', provenance: 'designed' },
+        },
+      },
+    ],
+  ])('asks before replacing %s, then writes with replace: true', async (_label, extra) => {
+    await voice('lib-new');
+    const bookDir = book([marlow(extra)]);
+    const before = rawCast(bookDir);
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['replace'], 'qwen', before);
+
+    expect((await assign('lib-new', { confirm: { replace: true } })).status).toBe(200);
+    expect(savedRow(bookDir).overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+  });
+
+  it('asks before replacing a borrowed voice, then writes with replace: true', async () => {
+    await voice('lib-new');
+    book([marlow({ overrideTtsVoices: { qwen: { name: 'qwen-source' } } })], 'book-source', 'Book Zero');
+    const bookDir = book([
+      marlow({ voiceState: 'reused', matchedFrom: { bookId: 'book-source', characterId: 'char-marlow' } }),
+    ]);
+    const before = rawCast(bookDir);
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['replace'], 'qwen', before);
+    expect((await assign('lib-new', { confirm: { replace: true } })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('tuned');
+  });
+
+  it('asks before replacing another My voice held in the Coqui slot', async () => {
+    await voice('lib-new', { clip: true });
+    const bookDir = book([
+      marlow({
+        ttsEngine: 'coqui',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-new', libraryUuid: 'lib-new', provenance: 'designed' },
+          coqui: { name: 'xtts-lib-other', libraryUuid: 'lib-other', provenance: 'designed' },
+        },
+      }),
+    ]);
+    const before = rawCast(bookDir);
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['replace'], 'coqui', before);
+  });
+
+  it.each([
+    ['kokoro', 'designed'],
+    ['kokoro', 'imported'],
+    ['coqui', 'designed'],
+    ['coqui', 'imported'],
+  ] as const)(
+    'asks before moving a %s row to Qwen for a %s voice, then writes voice and engine together',
+    async (engine, provenance) => {
+      await voice('lib-new', { provenance });
+      const bookDir = book([marlow({ ttsEngine: engine })]);
+      const before = rawCast(bookDir);
+      await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['switch_engine'], engine, before);
+
+      const res = await assign('lib-new', { confirm: { switchEngine: true } });
+      expect(res.status).toBe(200);
+      const saved = savedRow(bookDir);
+      expect(saved.ttsEngine).toBe('qwen');
+      expect(saved.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+      expect(res.body.character).toEqual(saved);
+    },
+  );
+
+  it('keeps a Coqui row on Coqui when the Coqui slot is written', async () => {
+    await voice('lib-new', { clip: true });
+    const bookDir = book([marlow({ ttsEngine: 'coqui' })]);
+    const res = await assign('lib-new', { confirm: {} });
+    expect(res.status).toBe(200);
+    expect(res.body.written).toEqual(['qwen', 'coqui']);
+    expect(savedRow(bookDir).ttsEngine).toBe('coqui');
+  });
+
+  it('names both questions in one 409', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro', ...ownDesign })]);
+    const before = rawCast(bookDir);
+    const both = ['replace', 'switch_engine'];
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), both, 'kokoro', before);
+    const half = await assign('lib-new', { confirm: { replace: true } });
+    await expectAsked(bookDir, half, ['switch_engine'], 'kokoro', before);
+    const full = await assign('lib-new', { confirm: { replace: true, switchEngine: true } });
+    expect(full.status).toBe(200);
+  });
+
+  it('does not count a dead slot as a voice', async () => {
+    await voice('lib-new');
+    /* `char-marlow` only borrowed `char-donor`'s link, and no file backs the slot. */
+    const bookDir = book([
+      marlow({ voiceId: 'char-donor', overrideTtsVoices: { qwen: { name: 'qwen-char-donor' } } }),
+      { id: 'char-donor', name: 'Donor' },
+    ]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+  });
+
+  it('does not ask to replace a voice the row already holds', async () => {
+    await voice('lib-new');
+    const bookDir = book([
+      marlow({
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-new', libraryUuid: 'lib-new', provenance: 'designed' },
+        },
+      }),
+    ]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('tuned');
+  });
+
+  it.each(['designed', 'imported'] as const)(
+    '409s voice_files_missing for a %s voice without its Qwen file, before any question',
+    async (provenance) => {
+      await voice('lib-new', { provenance, pt: false });
+      const bookDir = book([marlow({ ttsEngine: 'kokoro', ...ownDesign })]);
+      const before = rawCast(bookDir);
+      const res = await assign('lib-new', { confirm: {} });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('voice_files_missing');
+      expect(rawCast(bookDir)).toBe(before);
+    },
+  );
+
+  it('for a cloned voice on a Kokoro row asks to switch, and refuses a block before asking', async () => {
+    const clone = (voiceUuid: string, status: 'ready' | 'failed') =>
+      makeEntry({
+        voiceUuid,
+        provenance: 'cloned',
+        engines: { qwen: { status, baseModel: 'qwen3-0.6b' } },
+        master: {
+          clipFile: 'master.wav',
+          sampleRate: 24_000,
+          durationSeconds: 5,
+          transcript: 'hello there',
+          transcriptSource: 'whisper',
+          captureMethod: 'record',
+        },
+        consent: {
+          personName: 'Test',
+          relationship: 'family-with-permission',
+          permittedUse: 'personal',
+          attestedAt: '2026-01-01T00:00:00Z',
+          attestedBy: 'test',
+        },
+      });
+    await vl.writeEntry(clone('clone-ok', 'ready'));
+    await vl.writeEntry(clone('clone-bad', 'failed'));
+    writeFileSync(join(vl.entryDir('clone-ok'), 'master.wav'), 'fake-wav-bytes');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro' })]);
+    const before = rawCast(bookDir);
+
+    const blocked = await assign('clone-bad', { confirm: {} });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBeUndefined();
+    expect(blocked.body.error).toContain('failed to derive');
+    expect(rawCast(bookDir)).toBe(before);
+
+    await expectAsked(bookDir, await assign('clone-ok', { confirm: {} }), ['switch_engine'], 'kokoro', before);
+  });
+
+  it.each(['analysis', 'design'] as const)('409s book_busy while a %s job runs', async (kind) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    const job = (await runBookJob('book-confirm', kind, () => gate)) as { done: Promise<void> };
+    try {
+      const res = await assign('lib-new', { confirm: {} });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('book_busy');
+      expect(res.body.error).toContain('not assigned');
+      expect(rawCast(bookDir)).toBe(before);
+    } finally {
+      finish();
+      await job.done;
+    }
+  });
+
+  it.each(['book', 'all'])('400s confirm.series %s until it is built', async (series) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    const res = await assign('lib-new', { confirm: { series } });
+    expect(res.status).toBe(400);
+    expect(typeof res.body.error).toBe('string');
+    expect(rawCast(bookDir)).toBe(before);
+  });
+
+  it.each([[true], [null], ['yes']])('400s a confirm that is not an object (%s)', async (confirm) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    expect((await assign('lib-new', { confirm })).status).toBe(400);
+    expect(rawCast(bookDir)).toBe(before);
+  });
+});
