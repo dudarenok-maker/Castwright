@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
 import { readPrompt } from '../config/prompts.js';
-import { createStage2ShapeLatch, hasWrappedLines, resolveStage2Shape } from './stage2-output-shape.js';
+import { createStage2ShapeLatch, resolveStage2Shape } from './stage2-output-shape.js';
+import { hasWrappedLines } from './wrapped-lines.js';
 import { UNIT_LANGUAGES } from './stage2-units.js';
 
 vi.mock('../config/prompts.js', () => ({ readPrompt: vi.fn() }));
