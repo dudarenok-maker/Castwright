@@ -52,6 +52,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 - **Coqui 0.27.5 gets a stand-in for `isin_mps_friendly`,** which Transformers 5 removed and Coqui imports.
 - **Leftover package record.** An in-app update leaves the `qwen-tts` record behind. The server removes the stale record at start, and a mismatched Qwen and Transformers pair makes the Qwen card offer **Repair**. Do not run `pip uninstall qwen-tts`: it deletes files of the new package.
 - **Updating.** If the update is held back, update again and do not use **Repair** on v1.18: the old release can be left on Transformers 5, where Coqui does not import, and repairing Coqui there moves Transformers back to 4.x. From v1.16, if the update fails, stop the voice engine and try again. Source installs: bootstrap the sidecar again (`pip install -r requirements/<profile>.txt` in its venv) to get the new packages.
+- **Installer messages no longer say "downloads resume" (#6411, PR #6407).** No installer download does: Kokoro's writes each file only once it is complete, and `huggingface_hub` 1.33.0 (Qwen, Whisper) fetches an unfinished file again from zero after the process is killed. The `downloadsResume` option of `runChild` is gone.
 
 ## ⚡ Analysis
 
