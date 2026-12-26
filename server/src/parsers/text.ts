@@ -11,7 +11,15 @@ import {
   tagShoutingDialog,
 } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
-import { hasCjkChar, isJapaneseText } from '../util/cjk.js';
+import {
+  hasCjkChar,
+  isJapaneseText,
+  readingCovers,
+  CELL_BAR,
+  KANA_CHARS,
+  REPEAT_MARK,
+  UNREADABLE_RE,
+} from '../util/cjk.js';
 
 /* Heading detection — built from three alternatives:
    1) Markdown H1/H2 (`# Foo` or `## Foo`).
@@ -363,21 +371,21 @@ function findSubtitle(
 /* Aozora Bunko markup in Japanese text (#6245). An editor's note is `［＃…］` and may
    quote one other. Ruby is a reading in `《》` after a run of kanji or after a base that
    `｜` (or a half-width `|`) opens; anything else in `《》` is text. A reading holds kana,
-   and may hold dots, repeat marks, `〔〕` and white space beside it. `※` stands for a
-   character the file cannot encode, so there the reading replaces the base, but only
-   when it can stand for all of it: no word may go that the reading does not say. */
+   and may hold dots, repeat marks, `〔〕` and white space beside it. `※`, `〓` and a
+   private-use character stand for one the file cannot encode, so there the reading
+   replaces the base, but only when `readingCovers` says it can stand for all of it. */
 const NOTE_RE = /［＃(?:[^［］\n]|［[^［］\n]*］)*］/gu;
 /* The repeat mark `二の字点` is such a `※` too, and a reading after it often covers only
    the word that follows (`各※帽子《ぼうし》`). Its note goes before the others, so it is
-   marked first, with a noncharacter that no text holds. */
-const REPEAT_GAIJI_RE = /※［＃[^［］\n]*二の字点[^［］\n]*］/gu;
-const REPEAT_MARK = '\uFDD0';
-const KANA = '\\p{sc=Hiragana}\\p{sc=Katakana}ーｰﾞﾟ゛゜〱-〵';
+   marked first. The pattern takes any gaiji note and the callback looks inside: a
+   pattern that looked for the name itself was quadratic on a note with no closer. */
+const GAIJI_NOTE_RE = /※［＃[^［］\n]*］/gu;
+const markRepeat = (note: string): string => (note.includes('二の字点') ? REPEAT_MARK : note);
 const MARKS = '\\s・･·／＼″〔〕';
 /* The two classes share no character, so a failed match does not backtrack. */
-const READING = `《([${MARKS}]*[${KANA}][${KANA}${MARKS}]*)》`;
+const READING = `《([${MARKS}]*[${KANA_CHARS}][${KANA_CHARS}${MARKS}]*)》`;
 /* `〆` is read as a word, though Unicode does not count it as Han. */
-const KANJI = `\\p{sc=Han}〆※${REPEAT_MARK}`;
+const KANJI = `\\p{sc=Han}〆※〓\\p{Co}${REPEAT_MARK}`;
 /* One pass from left to right, so a word whose reading is gone never joins the base of
    the next one. The half-width `|` opens a base only with no space after it (Markdown
    tables use it too). The lookbehind starts a match only where a run starts, which
@@ -386,31 +394,32 @@ const RUBY_RE = new RegExp(
   `(?:｜([^｜《》\\n]+)|\\|(?!\\s)([^｜|《》\\n]+)|(?<![${KANJI}])([${KANJI}]+))${READING}`,
   'gu',
 );
-const KANA_CHAR_RE = new RegExp(`[${KANA}]`, 'gu');
-/* Never inside one word: a base that holds these is a sentence or a table row. */
-const NOT_A_WORD_RE = /[、。，．！？!?「」『』|]/u;
-const REPEAT_THEN_MORE_RE = new RegExp(`${REPEAT_MARK}[^${REPEAT_MARK}]`, 'u');
 
-/* At least one kana for each character of the base, and no repeat mark with more of
-   the base after it. */
-const readingCovers = (base: string, reading: string): boolean =>
-  !NOT_A_WORD_RE.test(base) &&
-  !REPEAT_THEN_MORE_RE.test(base) &&
-  (reading.match(KANA_CHAR_RE)?.length ?? 0) >= [...base].length;
+/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base. */
+function markCellBars(line: string): string {
+  const row = line.trim();
+  return row.length > 1 && row.startsWith('|') && row.endsWith('|')
+    ? line.replaceAll('|', CELL_BAR)
+    : line;
+}
 
 function rubyText(match: string, ...groups: (string | undefined)[]): string {
   const [marked, halfMarked, run, reading] = groups;
   const base = (marked ?? halfMarked ?? run)!;
-  if (!base.includes('※') && !base.includes(REPEAT_MARK)) return base;
+  if (!UNREADABLE_RE.test(base)) return base;
   return readingCovers(base, reading!) ? reading! : match;
 }
 
 function dropReadingNotes(text: string): string {
   return text
-    .replace(REPEAT_GAIJI_RE, REPEAT_MARK)
+    .split('\n')
+    .map(markCellBars)
+    .join('\n')
+    .replace(GAIJI_NOTE_RE, markRepeat)
     .replace(NOTE_RE, '')
     .replace(RUBY_RE, rubyText)
-    .replaceAll(REPEAT_MARK, '※');
+    .replaceAll(REPEAT_MARK, '※')
+    .replaceAll(CELL_BAR, '|');
 }
 
 /** The clean-up that `parseText` applies to `text`, for a string that must still be

@@ -346,6 +346,20 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     expect(out.map((c) => c.title)).toEqual(['第1章 港町']);
   });
 
+  it('cleans each located line once, however many chapters match none (#6245)', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `Chapter ${i + 1}`);
+    let at = 0;
+    const located = lines.map((title) => {
+      const lineStart = at;
+      at += title.length + 1;
+      return { title, lineStart, lineEnd: lineStart + title.length };
+    }) as Parameters<typeof restoreOutlineTitles>[2];
+    let calls = 0;
+    const clean = (s: string): string => (calls++, s);
+    restoreOutlineTitles(lines.map(() => ({ title: 'none' })), lines.join('\n'), located, clean);
+    expect(calls).toBeLessThanOrEqual(2 * lines.length);
+  });
+
   it('keeps every title on its own chapter when a title-only page is dropped and front matter is added', () => {
     const titles = run(
       ['My Book\nCopyright 2020. All rights reserved.', 'The Road\nShe walked a long way home.', 'The Letter\nDear Anna, it came.', 'Home\nShe slept at last.', 'The End'],

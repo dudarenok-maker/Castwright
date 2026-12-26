@@ -37,3 +37,27 @@ export function isJapaneseText(text: string, minShare = MIN_KANA_SHARE): boolean
   const han = outside.match(/\p{sc=Han}/gu)?.length ?? 0;
   return kana > 0 && kana / (kana + han) >= minShare;
 }
+
+/* #6245 — when a Japanese reading may take the place of a base that cannot be read.
+   One rule for plain text (text.ts) and `<ruby>` (html-utils.ts). */
+
+/** The kana a reading is made of, for use inside a character class with the `u` flag. */
+export const KANA_CHARS = '\\p{sc=Hiragana}\\p{sc=Katakana}ーｰﾞﾟ゛゜〱-〵';
+/** Stand in a base for the repeat mark `二の字点` and for a table's cell bar. Both are
+    noncharacters, which no text holds. */
+export const REPEAT_MARK = '\uFDD0';
+export const CELL_BAR = '\uFDD1';
+/** A character that stands for one the file cannot encode or a font supplies. */
+export const UNREADABLE_RE = /[※〓\p{Co}\uFDD0]/u;
+
+const KANA_CHAR_RE = new RegExp(`[${KANA_CHARS}]`, 'gu');
+/* Never inside one word: a base that holds these is a sentence or a table row. */
+const NOT_A_WORD_RE = /[、。，．！？!?「」『』|\uFDD1]/u;
+const REPEAT_THEN_MORE_RE = /\uFDD0[^\uFDD0]/u;
+
+/** At least one kana for each character of the base, and no repeat mark with more of
+    the base after it: no word may go that the reading does not say. */
+export const readingCovers = (base: string, reading: string): boolean =>
+  !NOT_A_WORD_RE.test(base) &&
+  !REPEAT_THEN_MORE_RE.test(base) &&
+  (reading.match(KANA_CHAR_RE)?.length ?? 0) >= [...base].length;

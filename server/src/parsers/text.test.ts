@@ -658,7 +658,7 @@ describe('parseText — Japanese reading notes (#6245)', () => {
   it.each([
     ['a reading too short for its base', '彼らは各※帽子《ぼうし》を取った。'],
     ['punctuation in a marked base', '彼は｜※印の道を通り、古い橋を渡り、港《みなと》に着いた。'],
-    ['a table cell in the base', '|灯台|※印の鐘が港《みなと》で鳴る|毎朝|'],
+    ['a cell bar in the base of a table row', '|｜灯|※の港《とうだいのみなと》|毎朝|'],
   ])('leaves a ※ base and its reading alone with %s', (_name, source) => {
     expect(cleaned(`これはながいぶんです。\n${source}`)).toBe(`これはながいぶんです。\n${source}`);
   });
@@ -674,6 +674,29 @@ describe('parseText — Japanese reading notes (#6245)', () => {
 
   it('lets the reading stand for a repeat mark at the end of its base', () => {
     expect(cleaned('彼らは各※［＃二の字点、1-2-22］《おのおの》帰った。')).toBe('彼らはおのおの帰った。');
+  });
+
+  it.each([
+    ['a 〓', '彼は｜〓《おし》だ。', '彼はおしだ。'],
+    ['a private-use character', '彼は\uE000《おし》だ。', '彼はおしだ。'],
+    ['as many kana as the base has characters', '彼は高※［＃「日＋高」、1-2-3］《たか》だ。', '彼はたかだ。'],
+  ])('lets the reading stand for %s', (_name, source, out) => {
+    expect(cleaned(`これはながいぶんです。${source}`)).toBe(`これはながいぶんです。${out}`);
+  });
+
+  it.each([
+    ['a 〓', '彼らは｜各〓帽子《ぼうし》を取った。'],
+    ['a private-use character', '彼らは｜各\uE000帽子《ぼうし》を取った。'],
+  ])('leaves %s and a reading that is too short alone', (_name, source) => {
+    expect(cleaned(`これはながいぶんです。${source}`)).toBe(`これはながいぶんです。${source}`);
+  });
+
+  it.each([
+    ['no spaces', '|港町《みなとまち》|人《ひと》|', '|港町|人|'],
+    ['an indent and a trailing space', '  |港町《みなとまち》|人《ひと》| ', '  |港町|人| '],
+    ['text after a reading', '|港町《みなとまち》の|人《ひと》|', '|港町の|人|'],
+  ])('keeps the cell bars of a table row with %s', (_name, row, out) => {
+    expect(cleaned(`これはながいぶんです。\n${row}\nおわりです。`)).toBe(`これはながいぶんです。\n${out}\nおわりです。`);
   });
 
   it('counts 〆 as a kanji', () => {
@@ -725,6 +748,11 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     ['a long run of kanji with no reading', `${'漢'.repeat(100_000)}《か${'あ'.repeat(20_000)}`],
     ['a long run of marks in an unclosed reading', `漢《か${'・ \n'.repeat(200_000)}`],
     ['many half-width marks', '|あ'.repeat(200_000)],
+    ['an unclosed repeat-mark note', `※［＃${'二の字点'.repeat(20_000)}`],
+    ['many unclosed gaiji notes', '※［＃'.repeat(100_000)],
+    ['many notes inside an unclosed note', `［＃${'［a］'.repeat(100_000)}`],
+    ['one long table row', `|${'漢《か》|'.repeat(50_000)}`],
+    ['many bars with space after them', `|${'|     '.repeat(50_000)}x`],
   ])('finishes quickly on %s', async (_name, hostile) => {
     const source = `これはながいぶんです。\n${hostile}`;
     const ms = await bestMs(() => parse(source), 2000);

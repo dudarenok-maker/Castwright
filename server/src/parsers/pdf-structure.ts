@@ -358,6 +358,8 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
 ): T[] {
   const lineOf = (l: LocatedChapter): string => sourceText.slice(l.lineStart, l.lineEnd).trim();
   const kept = located.map((l) => !l.prefix && !l.wrapped && isNumberedChapterHeading(lineOf(l)));
+  /* Folded once per line: a chapter that matches none is compared with every kept line. */
+  const keptLines = located.map((l, j) => (kept[j] ? fold(clean(lineOf(l))) : ''));
   let keptCursor = 0;
   return chapters.map((c) => {
     let at = -1;
@@ -366,8 +368,9 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
     if (m && n >= 0 && n < located.length && !kept[n] && fold(clean(located[n].title)) === fold(m[2])) {
       at = n;
     } else {
+      const title = fold(c.title);
       for (let j = keptCursor; j < located.length; j++) {
-        if (kept[j] && fold(clean(lineOf(located[j]))) === fold(c.title)) {
+        if (kept[j] && keptLines[j] === title) {
           at = j;
           keptCursor = j + 1;
           break;

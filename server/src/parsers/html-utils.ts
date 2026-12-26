@@ -2,6 +2,7 @@
    chapter bodies as HTML strings, so the strip / heading-extract / generic-
    chapter-label logic is identical between them. */
 
+import { readingCovers, REPEAT_MARK, UNREADABLE_RE } from '../util/cjk.js';
 import { decodeHTMLStrict } from 'entities';
 import { APOS, tagHtmlEmphasis } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
@@ -285,15 +286,30 @@ function trimHtmlSpace(s: string): string {
   return s.slice(from, to);
 }
 
-/* A base that holds an image, or `※` (a character the file cannot encode), cannot be
-   read: its reading is the only thing left to say. */
+/* A base that holds an image, or a character that stands for one the file cannot
+   encode, cannot be read. Its reading takes its place when `readingCovers` says so;
+   otherwise base and reading both stay, or the words around the gap would be lost. */
 const IMAGE_TAG_RE = /<(?:img|image|svg)(?=[\s/>])/i;
+const SVG_IMAGE_RE = /<image(?=[\s/>])/i;
+/* The alt text or gaiji file of the repeat mark `二の字点`. */
+const REPEAT_IMAGE_RE = /二の字点|1-0?2-22/;
 const LETTER_OR_NUMBER_RE = /[\p{L}\p{N}]/u;
 const HTML_TAG_RE = /<[^<>]*>/g;
 const HTML_SPACE = ' \t\r\n\f';
 
 const textOf = (html: string): string =>
   decodeNumericEntities(decodeNamedEntities(html.replace(HTML_TAG_RE, '')));
+
+/* `base` as the cover check counts it: its text, with one character for each image.
+   An `<svg>` around an `<image>` is one picture. */
+function visibleBase(base: string): string {
+  const inSvg = SVG_IMAGE_RE.test(base);
+  const marked = base.replace(HTML_TAG_RE, (tag) => {
+    if (!IMAGE_TAG_RE.test(tag) || (inSvg && /^<svg/i.test(tag))) return tag;
+    return REPEAT_IMAGE_RE.test(tag) ? REPEAT_MARK : '※';
+  });
+  return textOf(marked).replace(/[ \t\r\n\f]+/g, '');
+}
 
 /* `base` with `reading` where its first text or image was. Its other tags stay. */
 function readingInPlaceOf(base: string, reading: string): string {
@@ -350,22 +366,32 @@ function rubyBaseText(
 
   /* A part of the element: base text and the reading that follows it. `second` is a
      reading layer in `<rtc>`, used when there is no other. */
-  let base: string[] = [];
+  let base: { chunk: string; inRb: boolean }[] = [];
+  /* Where the part starts in `html`, for a part that stays as it is. */
+  let from = tags[first].end;
   let reading = '';
   let second = '';
   let readingClosed = false;
   /* Whether anything in the element can be read without its readings. */
   let anyBase = false;
   const readings: string[] = [];
-  const flush = (): void => {
+  const flush = (end: number): void => {
     const said = trimHtmlSpace(reading || second);
-    const joined = base.map(trimHtmlSpace).join('');
-    const unreadable =
-      IMAGE_TAG_RE.test(joined) ||
-      textOf(joined).includes('※');
-    if (unreadable && LETTER_OR_NUMBER_RE.test(textOf(said))) emit(readingInPlaceOf(joined, said));
-    else base.forEach(emit);
-    anyBase ||= unreadable || trimHtmlSpace(textOf(joined)) !== '';
+    const chunks = base.map((b) => trimHtmlSpace(b.chunk));
+    /* With `<rb>`, only what is inside it has the reading: the text outside stays. */
+    const inRb = base.map((b, i) => b.inRb && chunks[i] !== '');
+    const hasRb = inRb.includes(true);
+    const target = hasRb ? chunks.filter((_, i) => inRb[i]).join('') : chunks.join('');
+    const visible = visibleBase(target);
+    const unreadable = UNREADABLE_RE.test(visible);
+    if (!unreadable || !LETTER_OR_NUMBER_RE.test(textOf(said))) base.forEach((b) => emit(b.chunk));
+    else if (!readingCovers(visible, said)) emit(html.slice(from, end));
+    else if (!hasRb) emit(readingInPlaceOf(target, said));
+    else {
+      const at = inRb.indexOf(true);
+      base.forEach((b, i) => emit(i === at ? readingInPlaceOf(target, said) : inRb[i] ? '' : b.chunk));
+    }
+    anyBase ||= unreadable || trimHtmlSpace(textOf(chunks.join(''))) !== '';
     if (said) readings.push(said);
     base = [];
     reading = second = '';
@@ -374,6 +400,7 @@ function rubyBaseText(
 
   let inReading = false;
   let inRtc = false;
+  let inRb = false;
   for (let i = first; i < last; i++) {
     const tag = tags[i];
     if (tag.name === 'rtc') {
@@ -387,6 +414,7 @@ function rubyBaseText(
       /* The outer reading of a double-sided ruby is not added to the inner one. */
       if (tag.name === 'ruby' && tag.closing && (reading || second)) readingClosed = true;
     }
+    inRb = tag.name === 'rb' && !tag.closing && !tag.selfClosed;
     const chunk = html.slice(tag.end, tags[i + 1].start);
     if (inReading) {
       if (readingClosed || (tag.name === 'rp' && !tag.closing)) continue;
@@ -394,11 +422,13 @@ function rubyBaseText(
       else reading += trimHtmlSpace(chunk);
       continue;
     }
-    if ((reading || second) && (textOf(trimHtmlSpace(chunk)) !== '' || IMAGE_TAG_RE.test(chunk)))
-      flush();
-    base.push(chunk);
+    if ((reading || second) && (textOf(trimHtmlSpace(chunk)) !== '' || IMAGE_TAG_RE.test(chunk))) {
+      flush(tag.end);
+      from = tag.end;
+    }
+    base.push({ chunk, inRb });
   }
-  flush();
+  flush(tags[last].start);
   /* No base at all: the readings are all the element says, as below version 9. */
   const said = readings.join('');
   if (!anyBase && LETTER_OR_NUMBER_RE.test(textOf(said))) out += said;
@@ -456,7 +486,8 @@ function firstHeadingInner(html: string): string | null {
 }
 
 /* #6245 — a contents-list label is plain text, so it can hold the readings run into the
-   words. When it is the heading's own text, the heading without them replaces it.
+   words. When it is the heading's own text, the same heading in the cleaned chapter
+   replaces it.
    `html === cleaned` (every version below 9) leaves the label alone. */
 export function labelWithoutReadings(label: string, html: string, cleaned: string): string {
   if (!label || html === cleaned) return label;
@@ -464,7 +495,7 @@ export function labelWithoutReadings(label: string, html: string, cleaned: strin
   if (inner === null) return label;
   const squash = (s: string): string => s.replace(/\s+/g, '');
   const raw = headingText(inner);
-  const heading = headingText(stripRubyReadings(inner));
+  const heading = headingText(firstHeadingInner(cleaned) ?? '');
   const fits = heading !== '' && heading.length <= 200;
   return fits && raw !== heading && squash(raw) === squash(label) ? heading : label;
 }
@@ -494,7 +525,7 @@ function findFirstHeading(html: string): { start: number; end: number; inner: st
 
 /* A heading's inner HTML as one line of text. */
 const headingText = (inner: string): string =>
-  decodeNumericEntities(decodeNamedEntities(inner.replace(/<[^>]+>/g, ' ')))
+  decodeNumericEntities(decodeNamedEntities(replaceUpToLastGt(inner, /<[^>]+>/g, ' ')))
     .replace(/\s+/g, ' ')
     .trim();
 
