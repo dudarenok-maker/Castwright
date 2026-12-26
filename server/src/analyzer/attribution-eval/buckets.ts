@@ -12,7 +12,7 @@ export function evidenceFamily(reason: string): EvidenceFamily {
   // contradicted the (parser-degraded) structural evidence.
   if (reason.startsWith('dash-line-')) return 'dash-convention';
   // #6303 — lines break inside paragraphs, so finding no quotation proved nothing.
-  if (reason.startsWith('wrapped-unproven:')) return 'wrapped-unproven';
+  if (/^(?:wrapped|single)-unproven:/.test(reason)) return 'wrapped-unproven';
   if (reason === 'lumped') return 'lumped';
   if (reason === 'unaligned') return 'unaligned';
   return 'other';

@@ -90,9 +90,13 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         `|`. In both, a base that cannot be read (an image, `※`, `〓`, a
         private-use character) gives way to its reading only when `readingCovers`
         (util/cjk.ts) says so; otherwise both stay. PDF outline titles are
-        cleaned as the text is. Books pinned to 1-8 keep their text. */
+        cleaned as the text is. Books pinned to 1-8 keep their text.
+   - 10: #6321: speech printed in straight single marks gets the `[shouting]`,
+        `[excited]` and `[hesitant]` tags that double-quoted speech gets, in a
+        chapter that clearly prints its speech so (`audio-tags.ts`). Every format;
+        books pinned to 1-9 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 9;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 10;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
