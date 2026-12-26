@@ -93,6 +93,8 @@ function rewriteQuoteSpans(
       lineStart += line.length + 1;
     }
   }
+  // Closing marks of double quotations passed over below.
+  const spent = new Set<number>();
   const opensSingleIn = (from: number, to: number) =>
     [...singles.keys()].some((open) => open > from && open < to);
   // Version 3+ (#5564): a paragraph break ends the scan. An ASCII `"` opens AND
@@ -109,7 +111,10 @@ function rewriteQuoteSpans(
       i = singleClose + 1;
       continue;
     }
-    if (!QUOTE_OPENS.includes(ch)) {
+    // Among single marks, a `"` glued to what is before it closes a quotation.
+    const gluedDouble =
+      singles.size > 0 && ch === '"' && i > 0 && !/[\s([{\]—–\-…*_']/u.test(text[i - 1]);
+    if (!QUOTE_OPENS.includes(ch) || gluedDouble || spent.has(i)) {
       out += ch;
       i++;
       continue;
@@ -126,6 +131,8 @@ function rewriteQuoteSpans(
     const closer = j < text.length && QUOTE_CLOSES.includes(text[j]) ? text[j] : '';
     // A mark not closed on its own line must not hide what a later line quotes.
     if ((!closer || inner.includes('\n')) && opensSingleIn(i, j)) {
+      // The closer here may stand behind a `'` or a dash, where an opener can too.
+      if (closer && /\S/.test(text[j - 1])) spent.add(j);
       out += ch;
       i++;
       continue;
