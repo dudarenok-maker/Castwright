@@ -31,6 +31,7 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from coqui_compat import prepare_coqui_import  # noqa: E402
 
 
 def test_voices_dir_defaults_next_to_sidecar(monkeypatch) -> None:
@@ -921,6 +922,7 @@ def test_get_spacy_lang_ja_resolves_and_splits_real_japanese_text() -> None:
     run the Coqui installer (sudachipy/sudachidict-core are opt-in, not in
     the base venv) — same idiom as `test_xtts_audio_io.py`'s real-TTS checks.
     """
+    prepare_coqui_import()
     xtts_tokenizer = pytest.importorskip("TTS.tts.layers.xtts.tokenizer")
     pytest.importorskip("sudachipy")
     pytest.importorskip("sudachidict_core")

@@ -282,6 +282,10 @@ export const COQUI_VERIFY_CODE = [
   // #6044: coqui-tts imports six without declaring it; fail here, by name.
   'import six',
   'import numpy as np',
+  // #1228: before any Coqui import. Resolves from cwd (SIDECAR_DIR), which
+  // `python -c` has on sys.path.
+  'from coqui_compat import prepare_coqui_import',
+  'prepare_coqui_import()',
   'from xtts_audio_io import patched_xtts_load_audio',
   'import TTS.tts.models.xtts as _x',
   'd = tempfile.mkdtemp()',
@@ -310,6 +314,8 @@ export const COQUI_VERIFY_CODE = [
 // passed True), and the in-app installer's idle watchdog kills a child that is
 // silent for 30 min, so a slow download must keep writing tqdm to stderr.
 export const COQUI_PREFETCH_CODE = [
+  'from coqui_compat import prepare_coqui_import',
+  'prepare_coqui_import()',
   'from TTS.utils.manage import ModelManager',
   "ModelManager(progress_bar=True).download_model('tts_models/multilingual/multi-dataset/xtts_v2')",
   'print("[install-coqui] prefetch ok")',

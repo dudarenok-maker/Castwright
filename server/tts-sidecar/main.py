@@ -118,6 +118,9 @@ import parent_watch  # noqa: E402
 
 parent_watch.start_parent_watch()
 
+# #1228 — called before every Coqui import. See coqui_compat.py.
+from coqui_compat import prepare_coqui_import  # noqa: E402
+
 
 def _measure_nvidia_dll_provenance(onnxruntime) -> Optional[tuple]:
     """Best-effort: of the DLLs `preload_dlls()` was asked to find, how many
@@ -2177,6 +2180,7 @@ class CoquiEngine(Engine):
                     "--index-url https://download.pytorch.org/whl/cpu` in server/tts-sidecar."
                 ) from e
             try:
+                prepare_coqui_import()
                 from TTS.api import TTS  # type: ignore
                 _record_coqui_import_result(True)
             except BaseException as e:
@@ -3192,6 +3196,7 @@ class CoquiEngine(Engine):
         # needs no help anyway: `_ensure_loaded` on the next line does the real
         # import and records it either way.
         try:
+            prepare_coqui_import()
             import TTS as _tts_pkg  # noqa: PLC0415
         except BaseException:
             _record_coqui_import_result(False)
@@ -11718,6 +11723,7 @@ def _import_tts_api_for_pin() -> None:
     call would. Measured: 14.6 s before /health answers, versus 2.9 s with
     the pin skipped. The cost is "sidecar unreachable", not "sidecar slow" —
     do not assume /health responds during this import."""
+    prepare_coqui_import()
     import TTS.api  # noqa: F401
 
 

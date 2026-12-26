@@ -18,6 +18,7 @@ import pytest
 # file's own pattern for torchaudio/TTS at the test level (see below).
 torch = pytest.importorskip("torch")
 
+from coqui_compat import prepare_coqui_import
 from xtts_audio_io import patched_xtts_load_audio, wave_load_audio
 
 
@@ -230,6 +231,7 @@ def test_installed_xtts_loader_still_has_the_shape_we_patch():
     """
     import inspect as _inspect
 
+    prepare_coqui_import()
     xtts = pytest.importorskip("TTS.tts.models.xtts")
     fn = getattr(xtts, "load_audio", None)
     assert fn is not None, "upstream removed load_audio — patched_xtts_load_audio will raise"

@@ -1938,8 +1938,8 @@ def test_qwen_tts_pinned_for_raw_bypass() -> None:
     pytest.importorskip("qwen_tts")
     from importlib.metadata import version
 
-    assert version("qwen-tts").startswith("0.1."), (
-        "re-verify raw generate() branches before bumping qwen-tts past 0.1.x (fs-55)"
+    assert version("qwen-tts-hf") == "0.1.1.post1", (
+        "re-verify raw generate() branches before moving the qwen-tts-hf pin (fs-55)"
     )
 
 

@@ -206,6 +206,18 @@ describe('COQUI_VERIFY_CODE', () => {
   });
 });
 
+describe('the Transformers 5 stand-in in the python -c strings (#1228)', () => {
+  it.each([
+    ['COQUI_VERIFY_CODE', COQUI_VERIFY_CODE, 'import TTS.tts.models.xtts'],
+    ['COQUI_PREFETCH_CODE', COQUI_PREFETCH_CODE, 'from TTS.utils.manage'],
+  ])('%s calls prepare_coqui_import() before it imports Coqui', (_name, code, coquiImport) => {
+    const call = code.indexOf('\nprepare_coqui_import()');
+    expect(call, 'the call must be a line of its own').toBeGreaterThan(-1);
+    expect(code.indexOf('from coqui_compat import prepare_coqui_import')).toBeGreaterThan(-1);
+    expect(call).toBeLessThan(code.indexOf(coquiImport));
+  });
+});
+
 describe('COQUI_PREFETCH_CODE / prefetchOutcomeLines (#6045)', () => {
   it('downloads through ModelManager and never constructs the model', () => {
     expect(COQUI_PREFETCH_CODE).toContain('ModelManager');
