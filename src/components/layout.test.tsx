@@ -298,7 +298,7 @@ vi.mock('../modals/profile-drawer', async () => {
           <button
             data-testid="mock-profile-repoint"
             onClick={() =>
-              void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'repoint', targetCharacterId: 'other' })
+              void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'move', targetCharacterId: 'other' })
             }
           />
           <button data-testid="mock-profile-reassign" onClick={() => p.onReassignLines?.(p.character.id)} />
