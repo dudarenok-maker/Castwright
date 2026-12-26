@@ -40,7 +40,7 @@ The rule covers every cause (no build, a failed download, a full disk), on every
 2. **Only "nothing loads" is fatal.** Then the install fails as it does today, with the original error.
 3. **The profile stays `nvidia`** and the stamp is written. `.accelerator-fallback.json` is not used: it means "the whole runtime fell back" and blocks a card rebuild.
 4. **One definition of "the GPU support is complete"**, `ortSwapComplete`: the GPU build owns the files, no real plain `onnxruntime` dist-info is left, the GPU package's version is readable, and there is a dist-info for every package that `extraRuntimeSteps` installs (derived from that list, not typed again). `restoreOrtRuntime` uses it to decide whether there is work, and the notice uses it to decide whether to speak. They cannot disagree. It also catches a GPU wheel without its NVIDIA libraries, which today's restore calls `already-in-place` for ever.
-5. **One reader on the server** returns `'no-build'`, `'not-installed'` or `null`. The browser never works it out. When the running voice engine reports `cudaVerified: true`, that wins and the answer is null.
+5. **One reader on the server** returns `'no-build'`, `'not-installed'` or `null`. It is null while Kokoro's voice files are not installed. The browser never works it out. When the running voice engine reports `cudaVerified: true`, that wins and the answer is null.
 6. **Four places say it:** the installer's output, a banner on every page, the runtime card, and the Kokoro card. The banner covers the in-app update, after which nobody has a reason to open the Model Manager.
 7. **Try the GPU again** is a button on the Kokoro card, for `'not-installed'` only. It runs the existing Kokoro install job, which already runs the swap with the voice engine stopped.
 
@@ -144,7 +144,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 
 **Files:** `kokoro-cpu-reason.ts` (new), `server/src/routes/models-status.ts`, `server/src/tts/models-status.ts`, `server/src/routes/info.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/lib/types.ts`, the two mocks in `src/lib/api.ts`; tests and the fixtures typecheck names.
 
-- `readKokoroCpuReason(repoRoot)` is null unless `runtimeState(repoRoot) === 'complete'`, and null when the `tts.kokoro.device` setting is `cpu`, because then the person chose it. Otherwise it is `kokoroCpuReason` with `resolveVenvRuntimeProfile(venvDir)` and this process's platform and arch. Files only: both routes are polled.
+- `readKokoroCpuReason(repoRoot)` is null unless `runtimeState(repoRoot) === 'complete'`, null when `detectKokoroInstalledOnDisk(repoRoot)` is false, and null when the `tts.kokoro.device` setting is `cpu`, because then the person chose it. Otherwise it is `kokoroCpuReason` with `resolveVenvRuntimeProfile(venvDir)` and this process's platform and arch. Files only: both routes are polled.
 - Both routes add the field themselves, and send null while `getRunningVenvBootstrapJob()` is not null: while the runtime is being built or updated the plain build is in place for a few minutes. They also send null when their own `/health` reading says `cudaVerified: true` (no second probe). The in-app update runs pip outside such a job, so the notice can show for a moment there. That is accepted. `runtime-rebuild.ts` does not change, and the reader does not import it: that would be a cycle.
 - `openapi.yaml`: required and nullable on `runtime`; listed next to `repairEpoch` on `/api/info`.
 

@@ -1,6 +1,7 @@
 /* readKokoroCpuReason (#6170): why Kokoro has no GPU support, read from the runtime's files. */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKokoroCpuReason } from './kokoro-cpu-reason.js';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
@@ -14,7 +15,8 @@ function host(platform: string, arch: string): void {
   Object.defineProperty(process, 'arch', { ...realArch, value: arch });
 }
 
-/** A fake runtime the reader sees through SIDECAR_VENV_DIR. `stamp: null` = cut off part-way. */
+/** A fake runtime the reader sees through SIDECAR_VENV_DIR, with Kokoro's voice
+ *  files installed. `stamp: null` = cut off part-way. */
 function runtime(
   opts: Parameters<typeof fakeOrtVenv>[0] = { owner: 'plain' },
   stamp: string | null = 'nvidia',
@@ -25,12 +27,16 @@ function runtime(
     writeFileSync(join(dir, '.venv-stamp.json'), JSON.stringify({ profile: stamp }));
   }
   vi.stubEnv('SIDECAR_VENV_DIR', dir);
+  // Any non-empty file counts as installed voice weights.
+  writeFileSync(join(dir, 'kokoro.onnx'), 'x');
+  vi.stubEnv('KOKORO_MODEL_PATH', join(dir, 'kokoro.onnx'));
   return dir;
 }
 
 beforeEach(() => {
   vi.stubEnv('ACCELERATOR', undefined);
   vi.stubEnv('KOKORO_DEVICE', undefined);
+  vi.stubEnv('KOKORO_VOICES_PATH', join(tmpdir(), 'no-such-kokoro-voices.bin'));
   host('linux', 'x64');
 });
 
@@ -56,6 +62,12 @@ describe('readKokoroCpuReason', () => {
 
   it('is null when the GPU support is complete', () => {
     runtime({ owner: 'gpu' });
+    expect(readKokoroCpuReason('/repo')).toBeNull();
+  });
+
+  it("is null when Kokoro's voice files are not installed", () => {
+    const dir = runtime();
+    vi.stubEnv('KOKORO_MODEL_PATH', join(dir, 'no-such-kokoro.onnx'));
     expect(readKokoroCpuReason('/repo')).toBeNull();
   });
 
