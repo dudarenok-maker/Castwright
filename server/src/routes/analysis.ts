@@ -256,10 +256,10 @@ import {
   isCjkLanguage,
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
 import {
   buildStage2Units,
   isUnspaced,
-  orderRosterByMentions,
   renderUnitLines,
   rehydrateUnitsStage2,
   orderUnitEntries,
@@ -3461,22 +3461,19 @@ numbered line, in order, where \`n\` is the line's number and \`w\` echoes that 
 JSON object matching the schema. No prose, no code fences.${split}`;
 }
 
-/* The roster a prompt lists. The units variant puts the characters this call's
-   own text names most first: read as zh/ja for those books, else as English.
-   The full-text variant keeps cast order. */
-function stage2PromptRoster(
-  characters: Stage1Output['characters'],
-  text: string,
-  unitLines: string | undefined,
-  language: string | undefined,
-): Stage1Output['characters'] {
-  if (unitLines === undefined) return characters;
-  const own = language ? conventionsFor(language) : undefined;
-  return orderRosterByMentions(
-    characters,
-    text,
-    own && isUnspaced(own.language) ? own : conventionsFor('en')!,
-  );
+/* #6294 — the units prompt's text part: the section as the book prints it, then the
+   same text as numbered units. The wording is the measured one; a change to it needs a
+   new measurement. */
+function stage2UnitsText(body: string, unitLines: string): string {
+  return `First the text as the book prints it. Read it to learn who is present and who speaks:
+
+<text>
+${body}
+</text>
+
+The same text again, split into the numbered lines to answer:
+
+${unitLines}`;
 }
 
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
@@ -3535,7 +3532,7 @@ fast — refer back to them only if you genuinely can't disambiguate.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, chapter.body, unitLines, language).map(stage2RosterEntry),
+  stage1.characters.map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3545,7 +3542,7 @@ ${STAGE2_ATTRIBUTION_RULES}
 
 ${firstPersonBlock}## Chapter ${chapter.id} — ${chapter.title}
 
-${unitLines ?? chapter.body}
+${unitLines === undefined ? chapter.body : stage2UnitsText(chapter.body, unitLines)}
 `;
 }
 
@@ -3633,7 +3630,7 @@ id). Name, aliases and role are included for disambiguation.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, subBody, unitLines, language).map(stage2RosterEntry),
+  stage1.characters.map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3643,7 +3640,7 @@ ${STAGE2_ATTRIBUTION_RULES_CHUNK}
 
 ${contextBlock}${seedBlock}${firstPersonBlock}## Section to attribute (Chapter ${chapter.id} — ${chapter.title})
 
-${unitLines ?? subBody}
+${unitLines === undefined ? subBody : stage2UnitsText(subBody, unitLines)}
 `;
 }
 
@@ -4141,6 +4138,9 @@ export async function attributeChapterStage2(opts: {
         stageCall(unitLines),
       );
     } catch (err) {
+      /* #6294 — the units prompt carries the text twice, so a tokens-per-minute limit
+         the full-text prompt fits can refuse it. Nothing was sent. */
+      if (err instanceof RequestExceedsTpmError) return fallBack('over-tpm');
       /* Only an unusable reply falls back. Truncation in particular must reach
          the chunker's re-split; it is still a rejected reply, so it is logged.
          TargetInputOverBudgetError is a refusal before any reply was made. */
