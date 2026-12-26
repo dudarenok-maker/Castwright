@@ -428,4 +428,13 @@ describe('dedupePriorCastByName — shared-voice mark (#6283)', () => {
     expect(cast).toHaveLength(1);
     expect(cast[0]).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
   });
+
+  it('keeps ownVoiceId together with the voiceId of the row that survives', () => {
+    const { cast } = dedupePriorCastByName([
+      { id: 'wren-old', name: 'Wren', lines: 0 },
+      { id: 'wren-sparrow', name: 'Wren', voiceId: 'wren', ownVoiceId: 'wren', lines: 3 },
+    ], undefined);
+    expect(cast).toHaveLength(1);
+    expect(cast[0]).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
+  });
 });

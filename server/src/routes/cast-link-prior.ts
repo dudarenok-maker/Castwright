@@ -180,6 +180,9 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
        denormalisation below. The profile merge still applies. */
     const keepSourceVoice = source.voiceState === 'locked' || source.voiceState === 'tuned';
     const voiceIdChanged = !keepSourceVoice && source.voiceId !== canonicalVoiceId;
+    /* #6283 — a hand link ends the row's "own voice" state, or later writes to the
+       linked voice would keep skipping it. */
+    const rejoins = !keepSourceVoice && !!(source as { ownVoiceId?: string }).ownVoiceId;
 
     /* Denormalise the bespoke (qwen) voice onto the source at link time. A
        reused character whose own `overrideTtsVoices.qwen` is empty would
@@ -376,7 +379,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
           .filter((c) => c.id !== sourceCharacterId && c.voiceUuid === sourceUuid && (c.voiceId ?? c.id) === sourceLinkId)
           .map((c) => c.id)
       : [];
-    if (voiceIdChanged || shouldDenormaliseVoice || profileChanged || declineCleared || adopt) {
+    if (voiceIdChanged || rejoins || shouldDenormaliseVoice || profileChanged || declineCleared || adopt) {
       const mergedSource: PersistedCharacter = {
         ...source,
         ...(declineCleared
@@ -393,6 +396,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
         gender: mergedGender,
         ageRange: mergedAgeRange,
       };
+      if (rejoins) delete (mergedSource as { ownVoiceId?: string }).ownVoiceId;
       if (shouldDenormaliseVoice) {
         mergedSource.ttsEngine = source.ttsEngine ?? target.ttsEngine ?? 'qwen';
         mergedSource.overrideTtsVoices = {

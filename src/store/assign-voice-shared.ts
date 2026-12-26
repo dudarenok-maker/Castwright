@@ -45,8 +45,8 @@ export function saveVoiceOverride(
     const before = getState().cast.characters;
     const { castVoices } = await api.setVoiceOverride(voiceId, override, opts);
     if (!selectHoldsBook(getState(), opts.bookId)) return false;
-    /* #6283 — `scope: 'book'` writes one row, named by its own id, and removes its mark. */
-    if (opts.scope === 'book') dispatch(castActions.clearSharedVoiceMark({ characterId: voiceId }));
+    /* #6283 — `scope: 'book'` writes one row, named by its own id, and takes it off a share. */
+    if (opts.scope === 'book') dispatch(castActions.markOwnVoice({ characterId: voiceId }));
     dispatch(takeCastVoices(before, castVoices));
     return true;
   };

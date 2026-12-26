@@ -29,7 +29,7 @@ import { loadCastMerges } from '../store/cast-merges.js';
 import { slug } from '../workspace/paths.js';
 import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
 import { castIdentityBusyRefusal } from './book-state.js';
-import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
+import { withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 
 export const castAliasesRouter = Router();
 
@@ -74,11 +74,15 @@ interface UnlinkResponse {
    on a shared voice with it leaves the share: its voice stays, and later changes of the
    character's voice no longer reach it. */
 function endSharedVoice(rows: CharacterOutput[], source: CharacterOutput, aliasKey: string): CharacterOutput[] {
-  const linkId = source.voiceId ?? source.id;
+  /* The voice fields are on disk but not in the analyzer's row type. */
+  const linkIdOf = (c: CharacterOutput) => (c as BorrowableRow).voiceId ?? c.id;
+  const linkId = linkIdOf(source);
   const named = (c: CharacterOutput) =>
     [c.name, ...(c.aliases ?? [])].some((n) => n.trim().toLowerCase() === aliasKey);
   return rows.map((c) =>
-    c.id !== source.id && (c.voiceId ?? c.id) === linkId && named(c) ? withOwnVoice(c) : c,
+    c.id !== source.id && linkIdOf(c) === linkId && named(c)
+      ? (withOwnVoice(c as BorrowableRow) as CharacterOutput)
+      : c,
   );
 }
 

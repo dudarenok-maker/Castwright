@@ -3990,6 +3990,27 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     },
   );
 
+  it('a row borrowed on open still saves under its own id after a design makes it read otherwise', async () => {
+    /* No row has `v_src` as its id, and the holder has no uuid: once the design gives this
+       row a slot too, the rows alone no longer say its link is borrowed. */
+    const holder: Character = {
+      ...baseChar,
+      id: 'other',
+      name: 'Other',
+      voiceId: 'v_src',
+      overrideTtsVoices: { qwen: { name: 'qwen-v_src' } },
+    };
+    const { store, save } = open(row, [holder]);
+    await design(store);
+
+    save();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'halloran',
+      { engine: 'qwen', name: 'qwen-halloran' },
+      { scope: 'book', bookId: 'book-1' },
+    );
+  });
+
   it('that save, to the row by its own id, takes its shared-voice mark off (#6283)', async () => {
     const { store, save } = open({ ...row, sharedVoiceId: 'v_old' }, [sourceRow]);
     await design(store);
@@ -4483,5 +4504,171 @@ describe('ProfileDrawer over a voice borrowed from a linked book (#6259)', () =>
     unmount();
     open({ ...linked, borrowedVoice: undefined });
     expect(screen.getByTestId('profile-drawer-remove-my-voice')).toBeTruthy();
+  });
+});
+
+describe('ProfileDrawer — a row on a shared voice (#6283)', () => {
+  const slot = { qwen: { name: 'qwen-u-src' } };
+  const sharedRow: Character = {
+    ...baseChar,
+    ttsEngine: 'qwen',
+    voiceId: 'v_src',
+    sharedVoiceId: 'v_src',
+    voiceUuid: 'u-src',
+    overrideTtsVoices: slot,
+  };
+  const sourceRow: Character = {
+    ...baseChar,
+    id: 'v_src',
+    name: 'Narrator',
+    voiceUuid: 'u-src',
+    overrideTtsVoices: slot,
+  };
+  const mine: VoiceLibraryEntry = {
+    voiceUuid: 'mine',
+    name: 'Mine',
+    provenance: 'designed',
+    tags: [],
+    pinned: false,
+    engines: { qwen: { status: 'ready' } },
+    createdAt: '2026-06-01T09:00:00.000Z',
+    updatedAt: '2026-06-01T09:00:00.000Z',
+  };
+  const removable: Character = {
+    ...sharedRow,
+    overrideTtsVoices: {
+      qwen: { name: 'qwen-mine', libraryUuid: 'mine', provenance: 'designed' },
+    },
+  };
+
+  const open = (character: Character) => {
+    setVoiceOverride.mockClear();
+    assignLibraryVoice.mockClear();
+    unassignLibraryVoice.mockClear();
+    const onSave = vi.fn();
+    const utils = renderDrawer(character, {
+      bookId: 'book-1',
+      onSave,
+      live: true,
+      castRows: [sourceRow],
+      myVoices: [mine],
+      baseVoices: [{ engine: 'kokoro', name: 'bm_george' }],
+    });
+    const save = () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+      return onSave.mock.calls[0][0] as Character;
+    };
+    const row = () => utils.store.getState().cast.characters.find((c) => c.id === 'halloran')!;
+    return { ...utils, save, row };
+  };
+
+  async function pickKokoroGeorge() {
+    setVoiceOverride.mockClear();
+    fireEvent.change(screen.getByLabelText('Voice engine for this character'), {
+      target: { value: 'kokoro' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /bm_george/i }));
+    await waitFor(() => expect(setVoiceOverride).toHaveBeenCalled());
+  }
+
+  it('once a My voices voice is assigned, a preset pick writes that row alone', async () => {
+    assignLibraryVoice.mockResolvedValueOnce({ updated: 1, written: ['qwen'] });
+    const { row } = open(sharedRow);
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-mine'));
+    await waitFor(() => expect(row().ownVoiceId).toBe('v_src'));
+    await pickKokoroGeorge();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'halloran',
+      { engine: 'kokoro', name: 'bm_george' },
+      { scope: 'book', bookId: 'book-1' },
+    );
+  });
+
+  it('once its My voices voice is removed, a preset pick writes that row alone', async () => {
+    unassignLibraryVoice.mockResolvedValueOnce({ cleared: ['qwen'] });
+    const { row } = open(removable);
+    fireEvent.click(screen.getByTestId('profile-drawer-remove-my-voice'));
+    await waitFor(() => expect(row().ownVoiceId).toBe('v_src'));
+    await pickKokoroGeorge();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'halloran',
+      { engine: 'kokoro', name: 'bm_george' },
+      { scope: 'book', bookId: 'book-1' },
+    );
+  });
+
+  it('saved with its voice unchanged, it writes nothing to the series', () => {
+    const next = open(sharedRow).save();
+    expect(next).toMatchObject({ voiceId: 'v_src', sharedVoiceId: 'v_src', voiceUuid: 'u-src' });
+    expect(setVoiceOverride).not.toHaveBeenCalled();
+  });
+
+  it('control: a linked row with no mark still writes the series on an unchanged Save', () => {
+    open({
+      ...sharedRow,
+      sharedVoiceId: undefined,
+      matchedFrom: { bookId: 'book-0', characterId: 'v_src', confidence: 1 },
+    }).save();
+    expect(setVoiceOverride.mock.calls[0]?.[2]).toEqual({ scope: 'series', bookId: 'book-1' });
+  });
+
+  it('saved after its voice name changed, it writes the shared id', async () => {
+    const { store, save } = open(sharedRow);
+    act(() => {
+      store.dispatch(
+        castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-new' }),
+      );
+    });
+    await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
+    save();
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'v_src',
+      { engine: 'qwen', name: 'qwen-new' },
+      { scope: 'series', bookId: 'book-1' },
+    );
+  });
+
+  it('saved after switching to Qwen from another engine, it writes the shared id', () => {
+    const { save } = open({ ...sharedRow, ttsEngine: 'kokoro' });
+    fireEvent.change(screen.getByLabelText('Voice engine for this character'), {
+      target: { value: 'qwen' },
+    });
+    save();
+    expect(setVoiceOverride.mock.calls[0]?.[0]).toBe('v_src');
+  });
+
+  it('saved after an approved redesign under the same name, it writes the shared id', async () => {
+    promoteQwenVoice.mockClear();
+    promoteQwenVoice.mockResolvedValueOnce({
+      voiceId: 'qwen-u-src',
+      url: '/p.mp3',
+      voiceUuid: 'u-src',
+    });
+    const { store, save } = open(sharedRow);
+    const job = { bookId: 'book-1', characterId: 'halloran' };
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({
+          ...job,
+          name: 'Captain Halloran',
+          mode: 'redesign',
+          lastTickAt: 1,
+        }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          ...job,
+          previewVoiceId: 'qwen-halloran-preview',
+          previewUrl: '/preview.mp3',
+          persona: 'a calm alto',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+    await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+    save();
+    expect(setVoiceOverride.mock.calls[0]?.[0]).toBe('v_src');
   });
 });

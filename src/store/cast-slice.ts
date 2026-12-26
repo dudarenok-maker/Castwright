@@ -21,6 +21,7 @@ const COPIED_VOICE_KEYS = [
   'declinedVoiceUuids',
   'borrowedVoice',
   'sharedVoiceId',
+  'ownVoiceId',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -63,9 +64,31 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/* #6283 — the shared-voice mark stays with the `voiceId` a kept row keeps. */
-const keptMark = (existing: Character): Partial<Character> =>
-  existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {};
+/* #6283 — both voice marks stay with the `voiceId` a kept row keeps. */
+const keptMark = (existing: Character): Partial<Character> => ({
+  ...(existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {}),
+  ...(existing.ownVoiceId ? { ownVoiceId: existing.ownVoiceId } : {}),
+});
+
+/* #6283 — the client half of the server's `withOwnVoice` (borrowed-voice-link.ts): a row on a
+   shared voice leaves the share. Runs on an Immer draft. */
+function giveOwnVoice(c: Character): void {
+  if (!c.sharedVoiceId || c.sharedVoiceId !== c.voiceId) return;
+  c.ownVoiceId = c.voiceId;
+  delete c.sharedVoiceId;
+}
+
+/* #6283 — the client half of the route's `endSharedVoice` (cast-aliases.ts): a row the removed
+   alias names leaves the voice it shares with `source`. Runs on Immer drafts. */
+function endSharedVoice(rows: Character[], source: Character, aliasKey: string): void {
+  const linkId = source.voiceId ?? source.id;
+  for (const c of rows) {
+    if (c.id === source.id || (c.voiceId ?? c.id) !== linkId) continue;
+    if ([c.name, ...(c.aliases ?? [])].some((n) => n.trim().toLowerCase() === aliasKey)) {
+      giveOwnVoice(c);
+    }
+  }
+}
 
 /* Overlay locally-known voice / design fields onto a fresh analyser-snapshot
    entry, matched by id. The analyser doesn't know about the user's voice
@@ -317,6 +340,7 @@ export const castSlice = createSlice({
       if (!c) return;
       c.declinedVoiceFrom = a.payload.declinedVoiceFrom;
       c.declinedVoiceUuids = a.payload.declinedVoiceUuids;
+      giveOwnVoice(c); // #6283
     },
     /* #6243 — mirror the row the copy-voice route returned. The server has
        already written it, so there is no persist rule: only the voice keys move,
@@ -329,11 +353,11 @@ export const castSlice = createSlice({
         else Object.assign(c, { [key]: a.payload.row[key] });
       }
     },
-    /* #6283 — mirror of a route that gave this one row a voice, or took it off, and so removed
-       its shared-voice mark. Local-only, no persist rule: the cast save takes it from disk. */
-    clearSharedVoiceMark: (s, a: PayloadAction<{ characterId: string }>) => {
+    /* #6283 — mirror of a route that gave this one row a voice, or took it off, and so took it
+       off a shared voice. Local-only, no persist rule: the cast save takes the marks from disk. */
+    markOwnVoice: (s, a: PayloadAction<{ characterId: string }>) => {
       const c = s.characters.find((x) => x.id === a.payload.characterId);
-      if (c) delete c.sharedVoiceId;
+      if (c) giveOwnVoice(c);
     },
     /* Pin a character's voice so subsequent regenerates preserve it. The
        Profile Drawer's Lock button dispatches this; the change-log slice
@@ -713,6 +737,7 @@ export const castSlice = createSlice({
           voiceState: newCharacter.voiceState ?? 'generated',
         });
       }
+      if (source) endSharedVoice(s.characters, source, key); // #6283
     },
     /* From POST /api/books/:bookId/cast/add-alias — append a typed name
        to a character's aliases array. Idempotent (case-insensitive
@@ -748,11 +773,14 @@ export const castSlice = createSlice({
       const target = s.characters.find((c) => c.id === targetCharacterId);
       if (!source || !target) return;
       source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
-      if (key === target.name.trim().toLowerCase()) return;
       const existing = target.aliases ?? [];
-      if (!existing.some((n) => n.trim().toLowerCase() === key)) {
+      if (
+        key !== target.name.trim().toLowerCase() &&
+        !existing.some((n) => n.trim().toLowerCase() === key)
+      ) {
         target.aliases = [...existing, aliasName.trim()];
       }
+      endSharedVoice(s.characters, source, key); // #6283
     },
     /* Set a character's primary display name. Serves two drawer affordances:
        free-text rename ("Dame Linnet" → "Councilor Linnet") and promoting an
@@ -835,6 +863,7 @@ export const castSlice = createSlice({
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
+        delete c.ownVoiceId; // #6283 — the link puts the row back on the linked voice
         dropLentVoice(c);
       }
       if (voice) {

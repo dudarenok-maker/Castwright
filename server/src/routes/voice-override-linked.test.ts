@@ -170,6 +170,25 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
     expect(findChar(BOOK_C, 'wren')).not.toHaveProperty('sharedVoiceId');
   });
 
+  it('leaves no old ownVoiceId that the shared voice id would bring back to life (#6283)', async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_B, bookB, [
+      {
+        id: 'wren-sparrow',
+        name: 'Wren Sparrow',
+        role: 'character',
+        color: 'unset',
+        aliases: ['Wren'],
+        /* Left from an earlier share; inert until the row is back on 'wren'. */
+        voiceId: 'elsewhere',
+        ownVoiceId: 'wren',
+      },
+    ]);
+    await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-designed' } });
+    const row = findChar(BOOK_B, 'wren-sparrow');
+    expect(row).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
+    expect(row).not.toHaveProperty('ownVoiceId');
+  });
+
   it('does NOT cross series boundaries (the same-named Wren in another saga is untouched)', async () => {
     await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-designed' } });
     const otherPath = join(workspaceRoot, 'books', AUTHOR, 'A Different Saga', OTHER_BOOK, '.audiobook', 'cast.json');

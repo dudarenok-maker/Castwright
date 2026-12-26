@@ -373,6 +373,11 @@ export function ProfileDrawer({
         ? character.ttsEngine
         : 'default',
   );
+  /* #6283 — what the drawer opened with, for the Save of a row on a shared voice. */
+  const [opened] = useState(() => ({
+    engine: engineChoice,
+    qwenName: character.overrideTtsVoices?.qwen?.name,
+  }));
   /* The seed alone is not enough: `useState`'s initializer runs once at MOUNT,
      but `eligibleTtsEngines` arrives on a different fetch than the cast. On
      the `?profile=<id>` deep-link cold boot the drawer can mount while
@@ -401,12 +406,17 @@ export function ProfileDrawer({
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* #6243 — an old "Assign" left some rows with another character's voice id and
-     no voice of their own, or only a title-only `matchedFrom`. Worked out once,
-     on open: the row changes while the drawer is open (a design mirrors its slot
-     into it), and it still borrows its link afterwards. */
-  const [borrowsLink] = useState(() =>
+     no voice of their own, or only a title-only `matchedFrom`. Remembered from
+     open: a design mirrors its slot into such a row, and it still borrows its
+     link afterwards. Also read live (#6283): assigning or removing a My voices
+     voice takes a row off a shared voice while the drawer is open. */
+  const [borrowedOnOpen] = useState(() =>
     borrowsVoiceLink(character, store.getState().cast?.characters ?? []),
   );
+  const liveCast = useAppSelector((s) => s.cast?.characters);
+  const onSharedVoice = !!character.sharedVoiceId && character.sharedVoiceId === character.voiceId;
+  const borrowsLink =
+    borrowsVoiceLink(character, liveCast ?? []) || (borrowedOnOpen && !onSharedVoice);
   /* A row with its own slot and no `voiceUuid` renders from the file under `voiceId`, so
      until it has a uuid its link holds its voice. (A design first moves such a row onto a file of its
      own and drops the link: `readRowForDesign` in server/src/routes/qwen-voice.ts.)
@@ -563,7 +573,7 @@ export function ProfileDrawer({
       };
       /* #6283 — this row now has a voice of its own. Before the answer is taken, which keeps
          every field it does not carry. */
-      dispatch(castActions.clearSharedVoiceMark({ characterId: character.id }));
+      dispatch(castActions.markOwnVoice({ characterId: character.id }));
       dispatch(takeCastVoices(before, castVoices, mirror));
       /* designedVoiceId/stagedVoiceUuid feed Qwen-only derived state
          (sample-subject construction, redesign/compare gating) elsewhere in
@@ -622,7 +632,7 @@ export function ProfileDrawer({
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       /* #6283 — the server removes the mark only when it took a voice away. */
       if (cleared.length > 0) {
-        dispatch(castActions.clearSharedVoiceMark({ characterId: character.id }));
+        dispatch(castActions.markOwnVoice({ characterId: character.id }));
       }
       for (const engine of cleared) {
         dispatch(
@@ -2401,7 +2411,15 @@ export function ProfileDrawer({
                  character carries the same value so the UI is correct even
                  if the disk write is slow. Only when we actually designed a
                  Qwen voice and have a book to anchor the series. */
-              if (engineChoice === 'qwen' && qwenVoiceId && bookId) {
+              /* #6283 — not for a row on a shared voice whose Qwen voice is as the drawer
+                 found it: the other row may have been given another voice since, and
+                 nobody picked this one. */
+              const sharedVoiceUntouched =
+                onSharedVoice &&
+                opened.engine === 'qwen' &&
+                qwenVoiceId === opened.qwenName &&
+                !redesignApprovedRef.current;
+              if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
                 /* #6243 — its own id may name another character in another book, so a row
                    that borrowed its link is written here and nowhere else. */
                 const ownRowOnly = borrowsLink;

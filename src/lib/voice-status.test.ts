@@ -530,3 +530,21 @@ describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
     expect(borrows({ id: 'bob', voiceId: 'bob', sharedVoiceId: 'w' })).toBe(false);
   });
 });
+
+/* #6283 -- the own-voice mark, the same cases as the server's. */
+describe('borrowsVoiceLink with an own-voice mark (#6283)', () => {
+  const borrows = (row: object) => borrowsVoiceLink(row as Character, [row as Character]);
+
+  it.each([
+    ['alone in its book', { id: 'bob', voiceId: 'v' }],
+    ['with a link that names a book', { id: 'bob', voiceId: 'v', matchedFrom: { bookId: 'b1' } }],
+  ])('an own-voice mark equal to voiceId means borrowed, %s', (_what, row) => {
+    expect(borrows(row)).toBe(false);
+    expect(borrows({ ...row, ownVoiceId: 'v' })).toBe(true);
+  });
+
+  it('an own-voice mark that differs from voiceId changes nothing', () => {
+    expect(borrows({ id: 'bob', voiceId: 'v', ownVoiceId: 'w' })).toBe(false);
+    expect(borrows({ id: 'bob', voiceId: 'bob', ownVoiceId: 'bob' })).toBe(false);
+  });
+});

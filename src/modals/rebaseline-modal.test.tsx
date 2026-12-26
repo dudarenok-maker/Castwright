@@ -630,7 +630,7 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
       [
         char('narrator', 'Narrator', 400),
         { ...char('marlow', 'Marlow', 60), sharedVoiceId: 'old-mark' },
-        char('marlow-two', 'Marlow Two', 5),
+        { ...char('marlow-two', 'Marlow Two', 5), voiceId: 'marlow', ownVoiceId: 'marlow' },
       ],
       VOICES,
       { openBookId: null, loadedBookId: 'book-1' },
@@ -639,6 +639,7 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     const second = store.getState().cast.characters.find((c) => c.id === 'marlow-two')!;
     expect(second.voiceId).toBe('marlow');
     expect(second.sharedVoiceId).toBe('marlow');
+    expect(second.ownVoiceId).toBeUndefined();
     expect(first.voiceId).toBe('marlow');
     expect(first.sharedVoiceId).toBeUndefined();
   });

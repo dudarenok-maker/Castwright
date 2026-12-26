@@ -10394,11 +10394,12 @@ components:
           type: string
           description: |
             This row was given a voice of its own while it shared one (#6283):
-            Assign, removing a My voices voice, "Don't reuse", or removing the
-            alias that named it. While it equals `voiceId`, no write to that
-            `voiceId` reaches the row; the id only says where its voice file
-            is. A series rebaseline removes it. Server-owned, like
-            `sharedVoiceId`.
+            Assign, a preset or Auto pick for this row alone, removing a My
+            voices voice, "Don't reuse", or removing or moving the alias that
+            named it. While it equals `voiceId`, no write to that `voiceId`
+            reaches the row; the id only says where its voice file is. A series
+            rebaseline or a hand link to a prior book removes it. Server-owned,
+            like `sharedVoiceId`.
         sharedVoiceId:
           type: string
           description: |

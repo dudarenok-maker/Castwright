@@ -503,6 +503,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
               voiceId,
               /* #6283 — another row's id as `voiceId` reads as borrowed without the mark. */
               sharedVoiceId: voiceId !== id ? voiceId : undefined,
+              ownVoiceId: undefined, // the rebaseline puts the row on the shared voice again
               ttsEngine: 'qwen',
               ...(id === character.id && homeBookId === loadedBookId ? { voiceStyle: p.persona } : {}),
               overrideTtsVoices: {

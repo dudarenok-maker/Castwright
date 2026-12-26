@@ -837,6 +837,23 @@ describe('book-state PUT cast — sharedVoiceId is server-owned (#6283)', () => 
     expect(res.status).toBe(200);
     expect(onDiskCast().characters[0]).not.toHaveProperty('sharedVoiceId');
   });
+
+  it.each([undefined, 'HIJACK', '', null])(
+    'keeps the on-disk ownVoiceId whatever the client sends (%j)',
+    async (value) => {
+      writeBook(bookDir, bookId, [char({ ownVoiceId: 'wren' })]);
+      const res = await put([char({ ownVoiceId: value })]);
+      expect(res.status).toBe(200);
+      expect(onDiskCast().characters[0].ownVoiceId).toBe('wren');
+    },
+  );
+
+  it('cannot add ownVoiceId to a row that has none', async () => {
+    writeBook(bookDir, bookId, [char()]);
+    const res = await put([char({ ownVoiceId: 'wren' })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0]).not.toHaveProperty('ownVoiceId');
+  });
 });
 
 /* #3992 pass-3 — a fork drops the forked row's qwen `variants` on disk, but the

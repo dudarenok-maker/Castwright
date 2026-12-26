@@ -2372,14 +2372,99 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
     ).toBe('v');
   });
 
-  it('clearSharedVoiceMark removes it from that row only', () => {
-    const next = castSlice.reducer(
-      baseState([marked, { ...marked, id: 'other' }]) as unknown as ReturnType<
-        typeof castSlice.reducer
-      >,
-      castActions.clearSharedVoiceMark({ characterId: 'bob' }),
+  const run = (rows: Character[], action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState(structuredClone(rows)) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
     ).characters;
-    expect(next.map((c) => c.sharedVoiceId)).toEqual([undefined, 'v']);
+  const left = { voiceId: 'v', ownVoiceId: 'v' };
+
+  it('markOwnVoice takes that row only off the share', () => {
+    const next = run(
+      [marked, { ...marked, id: 'other' }],
+      castActions.markOwnVoice({ characterId: 'bob' }),
+    );
+    expect(next[0]).toMatchObject(left);
+    expect(next[0].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual({ ...marked, id: 'other' });
+  });
+
+  it('markOwnVoice leaves a row with no counting mark as it is', () => {
+    const stale = { ...marked, sharedVoiceId: 'w' };
+    expect(run([stale], castActions.markOwnVoice({ characterId: 'bob' }))[0]).toEqual(stale);
+  });
+
+  it('a recorded "Don\'t reuse" ends the share', () => {
+    const [bob] = run(
+      [marked],
+      castActions.setDeclinedVoice({
+        characterId: 'bob',
+        declinedVoiceFrom: ['b1'],
+        declinedVoiceUuids: [],
+      }),
+    );
+    expect(bob).toMatchObject(left);
+    expect(bob.sharedVoiceId).toBeUndefined();
+  });
+
+  const source = makeChar('v', { name: 'Wren', aliases: ['Wren Sparrow'] });
+  const named = makeChar('sparrow', { name: 'Wren Sparrow', voiceId: 'v', sharedVoiceId: 'v' });
+  const unnamed = makeChar('ashby', { name: 'Ashby', voiceId: 'v', sharedVoiceId: 'v' });
+
+  it.each([
+    [
+      'unlinking',
+      castActions.applyUnlinkAlias({
+        sourceCharacterId: 'v',
+        aliasName: 'wren sparrow',
+        newCharacter: makeChar('new', { name: 'Wren Sparrow' }),
+      }),
+    ],
+    [
+      'repointing',
+      castActions.applyRepointAlias({
+        sourceCharacterId: 'v',
+        aliasName: 'wren sparrow',
+        targetCharacterId: 'sparrow',
+      }),
+    ],
+  ])('%s an alias ends the share of the row it names, and no other', (_what, action) => {
+    const next = run([source, named, unnamed], action);
+    expect(next[1]).toMatchObject(left);
+    expect(next[1].sharedVoiceId).toBeUndefined();
+    expect(next[2]).toEqual(unnamed);
+  });
+
+  it('a copied voice takes ownVoiceId from the answered row', () => {
+    const row = makeChar('bob', { voiceId: 'v', ownVoiceId: 'v' });
+    const [bob] = run([marked], castActions.mirrorCopiedVoice({ characterId: 'bob', row }));
+    expect(bob).toMatchObject(left);
+    const [back] = run(
+      [row],
+      castActions.mirrorCopiedVoice({ characterId: 'bob', row: makeChar('bob') }),
+    );
+    expect(back.ownVoiceId).toBeUndefined();
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+  ])('%s keeps ownVoiceId with the voice id', (_name, action) => {
+    expect(run([makeChar('bob', left)], action)[0]).toMatchObject(left);
+  });
+
+  const matchedFrom = { bookId: 'b0', characterId: 'x', bookTitle: 'One', confidence: 1 };
+
+  it.each([
+    ['a hand link puts the row back on the linked voice', 'generated', undefined],
+    ['a hand link leaves a locked row on its own voice', 'locked', 'v'],
+  ] as const)('%s', (_what, voiceState, ownVoiceId) => {
+    const [bob] = run(
+      [makeChar('bob', { ...left, voiceState })],
+      castActions.applyManualMatch({ characterId: 'bob', matchedFrom, voiceId: 'v' }),
+    );
+    expect(bob.ownVoiceId).toBe(ownVoiceId);
   });
 
   it.each([
