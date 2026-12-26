@@ -14,15 +14,13 @@ import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   runStepProcess,
+  TIMEOUT_RESWEEP_MAX,
   _internals,
 } from '../verify-cache.mjs';
 import { runCensus } from '../reap-stale-batteries.mjs';
 import {
-  HANG_FIXTURE_SELF_EXIT_MS,
+  KILL_PATH_BOUND_MS,
   ROOT_EXIT_BACKSTOP_MS,
-  STEP_BUDGET_PAST_LAUNCH_MS,
-  armSurvivorWatch,
-  assertHangFixtureKilled,
   holdStepTimers,
   mkTmp,
   pidAlive,
@@ -121,24 +119,22 @@ test('readHangPid: only a positive integer pid is returned; empty / 0 / garbled 
 test('runStepProcess: a step exceeding its budget is classified TIMEOUT, not a crash-retry exhaustion (mutation test)', async () => {
   const dir = mkTmp();
   writeHangingFixture(dir, 'hang');
-  const watch = armSurvivorWatch(dir);
+  const step = holdStepTimers();
   const start = Date.now();
   // retryKey IS in RETRIABLE_POOL_STEPS on purpose — this is exactly the
   // shape that could be mistaken for a crash-retry exhaustion (attempts ===
   // MAX_POOL_ATTEMPTS) if the timeout classification were folded into, or
   // ordered after, the isVitestPoolCrash check instead of short-circuiting
   // before it.
-  // The finally disarms the survivor watch (clearTimeout only — its recorded
-  // verdict stays readable) on every exit, so a throwing call or a failing
-  // assertion neither holds the file open nor SIGKILLs a reused pid later.
   try {
-    const result = await runStepProcess('hang', {
-      cwd: dir,
-      env: process.env,
-      retryKey: 'test:server',
-      timeoutMs: STEP_BUDGET_PAST_LAUNCH_MS,
-    });
-    const elapsed = Date.now() - start;
+    const result = await step.run(
+      () => runStepProcess('hang', { cwd: dir, env: process.env, retryKey: 'test:server', timeoutMs: 1000 }),
+      async () => {
+        await fireBudgetOnStartedFixture(dir, step);
+        assert.ok(await hangFixtureDied(dir), 'the fixture survived the kill (partial kill)');
+      },
+    );
+    assertNotRescuedBySelfExit(start);
     assert.equal(result.timedOut, true, 'a wedged process must be classified as a timeout');
     assert.notEqual(result.code, 0);
     assert.equal(
@@ -147,9 +143,8 @@ test('runStepProcess: a step exceeding its budget is classified TIMEOUT, not a c
       'a timed-out attempt must never be retried as a vitest pool crash — attempts must stay at 1, ' +
         'not climb to MAX_POOL_ATTEMPTS (3) the way a real fork-pool crash would',
     );
-    await assertHangFixtureKilled(dir, elapsed, watch);
   } finally {
-    watch.disarm();
+    killHangFixture(dir);
   }
 });
 
@@ -176,6 +171,45 @@ async function hangFixtureStarted(dir) {
   }
 }
 
+// Fires the held budget timer only once the whole `npm run` tree is up. A wall-clock
+// budget races npm's startup, so a loaded box killed a half-spawned tree (#6401).
+async function fireBudgetOnStartedFixture(dir, step) {
+  await hangFixtureStarted(dir);
+  step.fireTimer();
+}
+
+// The step timers are held, so a pipe the kill never released keeps a test waiting
+// until the fixture's own self-exit, after which it would pass. This fails that.
+// A backstop, not a performance bound.
+function assertNotRescuedBySelfExit(start) {
+  const elapsed = Date.now() - start;
+  assert.ok(
+    elapsed < KILL_PATH_BOUND_MS,
+    `the step settled only after ${elapsed}ms: a survivor held the pipe until the fixture exited by itself`,
+  );
+}
+
+// Whether the started hang fixture is dead, allowing for the OS to finish a kill.
+async function hangFixtureDied(dir) {
+  const pid = readHangPid(dir);
+  const deadline = Date.now() + 5_000;
+  while (pidAlive(pid)) {
+    if (Date.now() >= deadline) return false;
+    await sleep(50);
+  }
+  return true;
+}
+
+function killHangFixture(dir) {
+  const pid = readHangPid(dir);
+  if (pid === null || !pidAlive(pid)) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
 // A fixture step plus the harness shared by the DI tests: `killTreeFn` captures
 // the child (to clean it up) and does nothing else, i.e. the kill missed.
 function resweepHarness(dir) {
@@ -187,14 +221,7 @@ function resweepHarness(dir) {
   h.logFn = (m) => h.logs.push(m);
   h.cleanup = () => {
     if (h.child) _internals.killStepChildTree(h.child);
-    const pid = readHangPid(dir);
-    if (pid !== null && pidAlive(pid)) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
-    }
+    killHangFixture(dir);
   };
   return h;
 }
@@ -214,29 +241,37 @@ test('runStepProcess re-sweep: a descendant the first kill missed is found and k
     if (calls > 1) rows.push({ pid: SURVIVOR, ppid: rows[0].pid, name: 'y', commandLine: '', cpuSeconds: 0, startedAt: T + 1 });
     return rows;
   };
+  const step = holdStepTimers();
   const start = Date.now();
   try {
-    const result = await runStepProcess('hang', {
-      cwd: dir,
-      env: process.env,
-      retryKey: 'test:server',
-      timeoutMs: 1500,
-      killTreeFn: h.killTreeFn,
-      snapshotFn,
-      censusFn: NO_CENSUS,
-      logFn: h.logFn,
-      windows: true,
-      resweepGraceMs: RESWEEP_TEST_GRACE_MS,
-      sweepKillFn: (pid) => {
-        h.swept.push(pid);
-        // Killing the late child "releases the pipe": really kill the tree.
-        if (pid === SURVIVOR) _internals.killStepChildTree(h.child);
+    const result = await step.run(
+      () =>
+        runStepProcess('hang', {
+          cwd: dir,
+          env: process.env,
+          retryKey: 'test:server',
+          timeoutMs: 1500,
+          killTreeFn: h.killTreeFn,
+          snapshotFn,
+          censusFn: NO_CENSUS,
+          logFn: h.logFn,
+          windows: true,
+          sweepKillFn: (pid) => {
+            h.swept.push(pid);
+            // Killing the late child "releases the pipe": really kill the tree.
+            if (pid === SURVIVOR) _internals.killStepChildTree(h.child);
+          },
+        }),
+      async () => {
+        await fireBudgetOnStartedFixture(dir, step);
+        step.fireTimer(); // re-sweep
+        // Checked here: the give-up timer stays held, so only 'close' can settle the step.
+        assert.ok(h.swept.includes(SURVIVOR), `the re-sweep must kill the late descendant; swept ${JSON.stringify(h.swept)}`);
       },
-    });
+    );
+    assertNotRescuedBySelfExit(start);
     assert.equal(result.timedOut, true);
     assert.equal(result.attempts, 1);
-    assert.ok(h.swept.includes(SURVIVOR), `the re-sweep must kill the late descendant; swept ${JSON.stringify(h.swept)}`);
-    assert.ok(Date.now() - start < 1500 + 5_000, 'must settle promptly after the sweep, not wait for the fixture');
     assert.equal(h.logs.length, 0, 'a successful sweep settles on close, with no give-up line');
   } finally {
     h.cleanup();
@@ -889,42 +924,47 @@ test('runStepProcess re-sweep: a step finishing inside its budget never queries 
 
 // Real-process proof: the first kill takes out ONLY the root (the partial-kill
 // shape), leaving `npm`/`node hang.mjs` holding the piped stderr. Without the
-// re-sweep the call would not return until the fixture's 300s self-exit.
+// re-sweep the call would not return until the fixture's 300s self-exit. The
+// give-up timer is never fired here, so only the released pipe can settle it.
 test(
-  'runStepProcess re-sweep: the real re-sweep reaps a surviving `node hang.mjs` and returns in seconds (#3695, win32)',
+  'runStepProcess re-sweep: the real re-sweep reaps a surviving `node hang.mjs` so the step settles (#3695, win32)',
   { skip: process.platform !== 'win32' },
   async () => {
     const dir = mkTmp();
     writeHangingFixture(dir, 'hang');
-    // The watch is only an orphan backstop here: arm it PAST the elapsed bound
-    // below, so a slow pre-kill snapshot (up to ~30s on a wedged WMI) trips that
-    // bound with its own "took Nms" message instead of the watch killing the
-    // fixture first and misreporting a partial kill.
-    const watch = armSurvivorWatch(dir, STEP_BUDGET_PAST_LAUNCH_MS + 45_000);
+    const step = holdStepTimers();
     const start = Date.now();
     try {
-      const result = await runStepProcess('hang', {
-        cwd: dir,
-        env: process.env,
-        retryKey: 'test:server',
-        timeoutMs: STEP_BUDGET_PAST_LAUNCH_MS,
-        censusFn: NO_CENSUS,
-        resweepGraceMs: 1000,
-        killTreeFn: (child) => {
-          // Root only: no /T, so every descendant survives.
-          spawnSync('taskkill', ['/PID', String(child.pid), '/F'], { stdio: 'ignore', windowsHide: true });
+      const result = await step.run(
+        () =>
+          runStepProcess('hang', {
+            cwd: dir,
+            env: process.env,
+            retryKey: 'test:server',
+            timeoutMs: 1000,
+            censusFn: NO_CENSUS,
+            killTreeFn: (child) => {
+              // Root only: no /T, so every descendant survives.
+              spawnSync('taskkill', ['/PID', String(child.pid), '/F'], { stdio: 'ignore', windowsHide: true });
+            },
+          }),
+        async () => {
+          await fireBudgetOnStartedFixture(dir, step);
+          await step.rootExit();
+          // As many sweeps as production allows: a sweep whose real process query failed kills nothing.
+          let died = false;
+          for (let k = 0; !died && k < TIMEOUT_RESWEEP_MAX; k += 1) {
+            step.fireTimer();
+            died = await hangFixtureDied(dir);
+          }
+          assert.ok(died, `the fixture survived ${TIMEOUT_RESWEEP_MAX} re-sweeps`);
         },
-      });
-      const elapsed = Date.now() - start;
+      );
+      assertNotRescuedBySelfExit(start);
       assert.equal(result.timedOut, true);
       assert.equal(result.attempts, 1);
-      assert.ok(
-        elapsed < STEP_BUDGET_PAST_LAUNCH_MS + 40_000,
-        `the re-sweep must release the step within seconds, not the fixture's ${HANG_FIXTURE_SELF_EXIT_MS}ms self-exit — took ${elapsed}ms`,
-      );
-      await assertHangFixtureKilled(dir, elapsed, watch);
     } finally {
-      watch.disarm();
+      killHangFixture(dir);
     }
   },
 );

@@ -109,8 +109,9 @@ process.exit(0);
 // launching `node hang.mjs`, `taskkill /T` walks a one-instant snapshot of the
 // tree, so a fixture spawned just after it survived, kept the piped stderr
 // open, and runStepProcess (which resolves on 'close') waited for its
-// self-exit. The tests now give the budget STEP_BUDGET_PAST_LAUNCH_MS of
-// headroom so the tree is fully spawned when the timer fires, and the fixture
+// self-exit. The pipeline test gives the budget STEP_BUDGET_PAST_LAUNCH_MS of
+// headroom so the tree is fully spawned when the timer fires (the run-step tests
+// hold the budget timer until the fixture is up instead, #6401), and the fixture
 // records its pid so a survivor is named as such instead of as a slow kill.
 // The production-side gap (a /T survivor holding the pipe holds the step past
 // its budget) is closed by runStepProcess's timeout re-sweep (#3695); the tests
