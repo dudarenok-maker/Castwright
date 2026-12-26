@@ -59,7 +59,7 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 
-> Status: phase 1, design and offline measurement. No product code yet.
+> Status: design and offline measurement done, **not every limit met** (see "Results"). No product code yet. Until it is built, "Wrapped text", gate item 6 and invariant 13 below describe the code.
 
 ### Pass limits (written before measuring)
 
@@ -72,6 +72,140 @@ Books are split by name inside each source: every other book to develop on, the 
 - **L5, verse, plays, lists, one paragraph per line:** no such chapter loses more than 0.5% of its line ends (fewer than 200 line ends: at most one).
 - **L6:** a chapter `hasWrappedLines` calls false today never uses joined text.
 - **L7, real PDFs against the EPUB of the same book:** in accepted chapters at most 1% of units are cut inside a sentence at a line end, and no chapter of 50 units or more is above 3%.
+
+### The rule
+
+One pure function, `joinWrappedLines(body)`, returns the chapter with its wrapped lines joined, or a reason to leave the chapter on the long format. It drops no words: only whitespace, and a hyphen that broke a word, can differ from the body.
+
+**Measures.** Parser tags are left out when a line is measured. The **column** is the 95th percentile of line lengths in characters. A line's **reach** is its length, a space and the next line's first word, divided by the column. It is **full** from 0.8: the next word would not have fitted, so the break may be a wrap. A short line had room, so its break was meant. A **sentence end** is `.` `!` `?` `…`, or a dash cut off by a closing quote, behind any closing marks; an abbreviation (`Mr.`) or a single initial is not one.
+
+**Layout.** If at least half of the short lines that end a sentence (next line not lowercase) are followed by a blank line, blank lines separate paragraphs (hard-wrapped text). Otherwise they do not (PDF, where a blank line is only a page end) and count as a plain line end.
+
+**Each line end, first match wins:**
+
+1. page furniture on either side, or a line with no letter or digit (`* * *`): break. Furniture is a line next to a blank line, or first or last in the chapter, that holds only digits or whose text without its digits comes up three times or more in such places;
+2. the line is not full: break;
+3. blank-line layout, with a blank line here: break, unless the sentence is unended and the next line starts lowercase;
+4. the next line is indented by two or more columns more: break;
+5. unended, and the next line starts lowercase: join;
+6. blank-line layout: join;
+7. the next line opens a quotation, and this line ends a sentence, is inside an open quotation, or ends in a colon or dash: break;
+8. unended, or the next line starts lowercase: join;
+9. a double quotation is still open: join;
+10. otherwise (a full line ends a sentence, the next starts with a capital) nothing on the page decides: break.
+
+A kept break becomes one blank line. A join is one space, except after a letter and a hyphen: a soft hyphen goes; if the chapter prints the whole word, the hyphen goes; if it prints the hyphenated word, it stays; it also stays before a capital, when both halves are words of the chapter, or when the chapter does not break words at line ends (no more of its line-end hyphens match a whole word it prints than a hyphenated one).
+
+**The chapter stays on the long format when any of these hold:**
+
+- `no-evidence`: fewer than 3 certain wraps (unended, next line lowercase, no blank line between);
+- `uneven-width`: fewer than 95% of the certain wraps are full, so width says nothing;
+- `verse`: at least half of the unended lines with no blank line after them are followed by a capital;
+- `still-wrapped`: `hasWrappedLines` is still true for the joined text, read with single newlines so that both its signs count.
+
+### What each error costs
+
+- **A paragraph end lost** is the bad one. Two speakers' lines can land in one paragraph, and the structure engine may then give the second line to the first speaker. So a doubtful break is kept.
+- **A wrap kept inside a sentence** gives two sentences, two TTS calls and a pause in the wrong place. The `still-wrapped` gate bounds it.
+- **A wrap kept between two sentences** (step 10) leaves the text of every unit right. What can change is a tag sentence counted as narration. Both go to the narrator, so the voice is the same, but the tag may no longer name the speaker of the line before it.
+
+### Results
+
+Offline, the product's parsers, no model calls. The rule was frozen before the held-back half was scored. Two later changes are marked below.
+
+**Sources.** Gutenberg `.txt` (40 books), checked against the MOBI of the same book for 18 of them. The owner's PDFs, checked against the EPUB of the same book (36 English pairs in each half). Standard Ebooks EPUBs (100), re-wrapped in seven ways: fixed or ragged width, with or without blank lines, indented, cut into pages, with hyphenation. The re-wrapped chapters are a sample of one in twelve.
+
+**EPUBs that cannot be the truth.** Some EPUBs were themselves made from a line-broken copy, or have other paragraphs than the PDF. A pair was left out when at least 95% of the full lines that end a sentence were paragraph ends in the EPUB, when over 4% of clearly short ones ran on, or when nothing matched: 19 of 36 on the develop half, 15 of 36 on the held-back half. On the held-back half these tests missed one more, found only when its score came out: every chapter of that EPUB has line breaks inside its paragraphs by `hasWrappedLines`. The table leaves it out; the figures with it are below.
+
+**Held-back half**, all chapters of 2,000 characters or more:
+
+| Limit | Gutenberg `.txt` | Real PDFs | Re-wrapped, blank lines | Re-wrapped, no blank lines |
+|---|---|---|---|---|
+| L1 paragraph ends kept, 99.5% | 99.90 | **99.49, fails** | 100 | 99.66 to 99.87 |
+| L2 wraps joined, 99.5% | 99.82 | **98.93, fails** | 99.97 to 99.99 | 99.60 to 99.63 |
+| L2 raw, every wrap | not kept | 95.80 | 99.97 to 99.99 | 97.69 to 97.80 |
+| L3 units, 99.5% | 99.80 | **98.62, fails** | 99.97 to 99.99 | **98.16 to 98.73, fails** |
+| L3 without tag against narration | 99.82 | 99.47 | 99.97 to 99.99 | 99.74 to 99.89 |
+| Chapters accepted | 87.2% of prose, 86.9% of all | **70.2% (755 of 1,075), fails L4** | 93.6% | 92.9 to 95.2% |
+
+- **Per-chapter floors of 97%:** the blank-line re-wraps have no chapter below. Real PDFs fail: of 626 accepted chapters 45 entries are below on L1 or L2 and 79 on L3 (17 without tag against narration). The re-wraps without blank lines fail too (13 to 19 of 126 sampled on L3). Gutenberg `.txt` misses them in a few: of 213 accepted chapters, 13 entries are below. Nine are the Project Gutenberg licence at the end of a book (2 of its 61 units differ). The other four are in three chapters: 4 of 51 paragraph ends lost and 11 of 172 units wrong; 3 of 80 ends lost; 6 of 108 units wrong.
+- **L5 passes:** of 1,239 EPUB chapters (poems and plays included), 8 count as wrapped as stored and 80 with single newlines; none is accepted. The develop half gives 0 accepted of 14 and 88.
+- **L6 passes** by construction: the function is not called.
+- **L7:** 0.18% of units cut inside a sentence, limit 1%. One chapter of 596 is at 3.76%, over its 3% limit, so the per-chapter part **fails**.
+- **Two speakers' lines merged:** 20 times in the accepted PDF chapters (67,463 paragraph ends, 198,290 units).
+- **With the unusable EPUBs left in**, PDFs score L1 89.96, L2 98.61, L3 92.00 over all 36 pairs; with only the late-found one left in, L1 86.17, L2 98.66, L3 89.56.
+- **The develop half agrees.** PDFs L1 99.54, L2 98.98, L3 98.57, 778 of 1,124 accepted (69.2%); `.txt` L1 99.83, L2 99.95, L3 99.83, 93.7% of prose accepted. Shakespeare's plays (one `.txt`) keep 534 of 634 chapters on the long format.
+
+"Prose" for L4 means that at least 60% of a chapter's lines reach 85% of the column, a measure the rule does not use. For PDFs no such filter was applied.
+
+**Changed after the held-back half was scored**, so these are not blind results:
+
+1. *Hyphens.* The first version chose wrongly for 200 of 545 checkable line-end hyphens in held-back PDFs and 127 of 342 on the develop half: most were real hyphens, and it dropped them. The rule above was fitted on the develop half (32 of 342 wrong). Held back it is wrong for 1 of 545, and for 216 of 4,707 in re-wrapped text that does break words (192 before). L1 to L3 do not see this.
+2. *Lines with no letter or digit* never join (step 1). This came from reading `scene-breaks.ts`, not from the scores, but it lifts PDFs to L1 99.59, L3 98.68 (99.53 without tag against narration). It lowers the blank-line re-wraps to 99.91 at worst. **The result on record for L1 on PDFs stays 99.49.**
+
+### Why PDFs miss, and what would have to change
+
+- **L2 and L3:** nearly all of it is steps 7 and 10. In a PDF without blank lines, a full line that ends a sentence is a wrap about as often as a paragraph end, and the text does not say which. A higher score needs what the page shows and our PDF text drops: the first-line indent, from each line's x position. That is a parser change with a new extractor version, outside this issue.
+- **L4:** of the 320 held-back PDF chapters turned away, about half are in three books that print a header or footer on every page. It lands inside a sentence, the sentence cannot be joined around it, and `still-wrapped` turns the chapter away, as it should. Joining would mean dropping those lines from the text that is read out. The largest other block is one book (71 chapters) whose lines have no steady width (`uneven-width`).
+
+### What stays on the long format
+
+Verse, plays and lists; chapters with running headers inside sentences; text without a steady line width; chapters with fewer than three certain wraps; every language and engine not in `UNIT_LANGUAGES`; the knob on `full`; a forked prompt; the structure engine off. All of these get today's prompt, byte for byte.
+
+### Edge cases
+
+- **The fallback of an accepted chapter.** A rejected short reply is redone in the long format. It then reads the joined text, not the stored lines: all of a chapter's parts must agree, and the coverage guard compares with one body. So that one long prompt differs from today's, in whitespace and hyphens only. The same goes for the long call in `shadow`.
+- **Part boundaries move.** `splitBodyIntoChunks` cuts at blank lines only. In a PDF those are page ends, so parts are cut inside sentences today. With the joined text they fall between paragraphs.
+- **The knob changes during a chapter.** The joined text stays for the chapter; a later part that resolves to `full` sends a long prompt with it.
+- **Stored sentences** hold a space where the book has a line end. `rehydrateUnitsStage2` already collapses whitespace, so this is new only for the hyphens. The book's stored text, its offsets and the parsers do not change, so there is no new extractor version.
+- **`attribution-health.ts`** reads the stored body line by line, as it does for the long format today. Nothing changes there.
+- **Repeated paragraphs.** A line that comes up three times next to blank lines counts as page furniture, so a wrapped refrain repeated three times is not joined.
+- **Single quotation marks** do not open a quotation for steps 7 and 9, because an apostrophe looks the same. Such a book gets more kept breaks, not more joins.
+
+### Where it goes in the code
+
+- **`server/src/analyzer/stage2-join-lines.ts`** (new, pure): `joinWrappedLines(body, conventions): { text: string } | { reason: 'no-evidence' | 'uneven-width' | 'verse' | 'still-wrapped' }`. It shares the tag, ended and lowercase patterns with `hasWrappedLines`, exported from `stage2-output-shape.ts`. The abbreviations come from the language's conventions.
+- **`attributeChapterStage2`** (`server/src/routes/analysis.ts:4003`): when `wrapped` is true, no `'full'` override is set, the language has conventions and the analyzer has `runStage2ChapterUnits`, resolve the shape once with the same latch. Only for `units` or `shadow`, call `joinWrappedLines`. On success use one local `chapter = { ...opts.chapter, body: text }` and `wrapped = false` for the rest of the function: `buildPrompt` (`:4012` to `:4025`), the chunker's `body` and `charBudget` (`:4139`), the structure engine (`:4191`), escalation (`:4226`) and `annotateSceneBreaks` (`:4285`). Never read `opts.chapter.body` after that point. On a reason, nothing changes but the log line.
+- **Log**, once per chapter: `[analysis:stage2-units] joined wrapped lines ch=<id>`, or the present skip line with the reason: `skipped: line breaks inside paragraphs (<reason>) ch=<id>`.
+- `buildStage2Units`, `renderUnitLines`, `rehydrateUnitsStage2`, `stage2-chunk.ts`, `aligner.ts`, `scene-breaks.ts` and both prompt builders need no change.
+
+### Tests for phase 2
+
+The base text below is invented; `/` is a line end and the column is about 40. **P1** `The lamp in the harbour office had been / burning since four, and nobody had come / to put it out.` **P2** `Marta set the ledger on the desk and ran / a finger down the column of names until / she found the one she wanted.` **P3** `Outside, the tide had turned, and boats / were knocking softly against the wall of / the quay.` Cases 1 to 12 were run through the prototype and gave the result named here.
+
+`stage2-join-lines.test.ts`, each case P1 to P3 plus the lines given:
+
+1. joined by blank lines, by single newlines, and by single newlines with each first line indented by four: the same three paragraphs each time;
+2. `He looked at the clock over the mantel. / Then he looked at the door again and at / the rain.` with no blank lines: a break after `mantel.` (step 10); with blank lines between paragraphs: joined;
+3. `“I waited for you by the harbour steps. / Then I went home, because it was raining / and dark.”`: one paragraph;
+4. `He looked at the clock over the mantel. / “Is that the time?” he said.`: two paragraphs;
+5. `“You are late,” said Marta, and she shut / the ledger. / “The road was flooded.” / “All of it?”`: three paragraphs;
+6. `She had written twice to the office of Mr. / Hallam and had no reply.`: joined;
+7. a blank line after `boats` in P3, single newlines elsewhere (a page end): joined;
+8. `The harbour master was a well- / known man on that part of the old coast / road.`: `well-known`; `... that Marta saw the har- / bour lights, ...`: `harbour` (the word is in P1); `gar` + soft hyphen `/ den`: `garden`;
+9. `* * *` between two paragraphs, and after a full unended line: stays alone;
+10. `THE HARBOUR OFFICE 12`, `13` and `14` at three page ends, one inside a sentence: each stays alone and nothing joins across it;
+11. `verse`: P1 to P3, then seven unended lines that all start with a capital;
+12. `no-evidence`: a body with two certain wraps; `uneven-width`: P1 to P3, then `He took / the lamp / and went / out to / the quay with / it in / his hand.`; `still-wrapped`: a body whose page header cuts a sentence on each of many pages;
+13. for every accepted case, text and body are equal once whitespace and hyphens are taken out, and running the function on its own output joins nothing more;
+14. every PDF fixture in `parsers/__fixtures__`: the outcome per chapter as a snapshot of reasons (the prototype joins every wrapped chapter but one in `folio-header-roman` and the one in `structure-typo-sections`, both `still-wrapped`).
+
+`analysis.stage2-units.test.ts`:
+
+15. a wrapped chapter runs units: the prompt's `<text>` and the numbered lines hold the joined text, the stored sentences hold no line break, and the skip line is not logged;
+16. over several chunks, every chunk and its preceding context come from the joined text, and a cut falls between paragraphs;
+17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, language `ru`, engine `gemini`, a forked prompt, structure engine off;
+18. a chapter `hasWrappedLines` calls false: `joinWrappedLines` is not called;
+19. a rejected short reply falls back to a long prompt with the joined text, and passes the coverage guard;
+20. `shadow`: both calls read the joined text;
+21. a quotation wrapped over two lines keeps its speaker through the structure engine, and `sceneBreakBefore` is still set after `* * *`.
+
+**Tests that must change.** "runs every chapter of a parsed PDF as full text" (`:657`) now joins; use the reasons instead. `WRAPPED_BODY` (`:650`) repeats one paragraph four times, which counts as page furniture, so its tests would stay green for the wrong reason: give it four different paragraphs, and give the long-format cases a body that is really turned away.
+
+### Open choices
+
+1. **PDFs.** (a) Build it for both layouts and accept the PDF misses above. (b) Build it for the blank-line layout only, where every pooled limit holds (a few chapters are under the floor), and leave PDFs on the long format. (c) First keep each line's x position in the PDF parser. Recommended: (a), with the first PDF run compared with the long format before the default covers PDFs. Without tag against narration, which does not change the voice, PDFs are at 99.47% of units, and the serious error happened 20 times in 67,463 paragraph ends. But the limits were set before measuring and PDFs do not meet them, so this is not for the implementer to wave through.
+2. **Running headers and footers.** Dropping them from the text that is read would let most of those PDF chapters in and stop them being read aloud, but it removes printed text. Not part of this design.
 
 ## Revision 2026-12-24: the reply carries the unit number
 
