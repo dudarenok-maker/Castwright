@@ -4720,6 +4720,9 @@ export interface AnalysisJob {
       events carry `analysisEngine`/`analysisGpu` (withRunEngine), the live frontend snapshot's only
       way to learn the card the run now holds. */
   fallbackModels?: Set<string>;
+  /** #6266 — each phase's first fallback switch of this run, added by logFallbackSwitch and saved as
+      `analysisProvenance.fallbacks`. */
+  fallbacks?: NonNullable<NonNullable<BookStateJson['analysisProvenance']>['fallbacks']>;
   /** #3711 — settles when the job's tracked units have ACTUALLY finished: a main job
       once it has ended and `liveWork` is 0 (NOT at the drain deadline); a subset job at
       its end. The route's `runBookJob` lease is released only then, so a folder move
@@ -4785,8 +4788,12 @@ function servingModelId(selection: AnalyzerSelection, current: string, servedBy?
   return current;
 }
 
-/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
-function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first.
+   #6266 — it is also recorded once per phase (the first wins), for analysisProvenance. A null phase
+   (the front-matter check, neither cast detection nor sentence attribution) is logged only. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, phase: 0 | 1 | null, selection: AnalyzerSelection, reason: string): void {
+  const { fallbackEngine: engine, fallbackModel: model } = selection;
+  if (phase !== null && engine && model && !job.fallbacks?.some((f) => f.phase === phase)) (job.fallbacks ??= []).push({ phase, engine, model, reason });
   if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
@@ -7619,7 +7626,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+            logFallbackSwitch(job, 'analysis', manuscriptId, 0, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -8593,7 +8600,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
+          logFallbackSwitch(job, 'analysis', manuscriptId, 1, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -9323,7 +9330,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -9787,6 +9794,7 @@ async function runMainAnalyzerJobBody(
                      run — see design of record §4 and the field's own doc
                      comment on BookStateJson.analysisProvenance. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(perChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: [...job.fallbacks].sort((a, b) => a.phase - b.phase) } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
@@ -10867,7 +10875,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, 0, selection, reason);
         },
       };
       try {
@@ -11333,7 +11341,7 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, 1, phase1Selection, reason);
             },
             onThrottle: (waitMs, reason, servedBy) => {
               send({
@@ -11681,7 +11689,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -12087,6 +12095,7 @@ async function runSubsetAnalyzerJobBody(
                   /* #2267/#2275 C3 — see the matching comment at the main
                      route's persist site above. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(subsetPerChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: job.fallbacks } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
