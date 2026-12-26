@@ -100,6 +100,9 @@ export interface ParseChapterOptions {
       splitEvidencedInteriorTurns doc). Pass `false` to disable. Quotes-only
       languages (no dialogueOpen) are a no-op either way. */
   recoverMidParagraphTurns?: boolean;
+  /** #6321 — whether the chapter prints its speech in `'…'`, for a caller that parses
+      part of one. Read off `body` when absent. */
+  straightSingle?: boolean;
 }
 
 export function parseChapterStructure(
@@ -113,7 +116,8 @@ export function parseChapterStructure(
     : body;
   const out: ParagraphEvidence[] = [];
   /* #6321 — decided once for the chapter, so that every line reads alike. */
-  const straightSingle = conv.language === 'en' && usesStraightSingleQuotes(text);
+  const straightSingle =
+    opts?.straightSingle ?? (conv.language === 'en' && usesStraightSingleQuotes(text));
   const mayHoldUnread = conv.language === 'en' && mayHoldUnreadStraightSingle(text);
   let offset = 0;
   // Callers pass \n-normalized text; offsets below are absolute into that body.

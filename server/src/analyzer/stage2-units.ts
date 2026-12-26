@@ -170,9 +170,13 @@ export function buildStage2Units(
   body: string,
   roster: Stage1Output['characters'],
   conventions: LanguageConventions,
+  /** #6321 — the whole chapter's answer, when `body` is a part of it. */
+  straightSingle?: boolean,
 ): Stage2Unit[] {
   const units: Stage2Unit[] = [];
-  const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions));
+  const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions), {
+    straightSingle,
+  });
   paragraphs.forEach((paragraph, index) => {
     for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
       units.push({ id: units.length + 1, paragraph: index, ...unit });
