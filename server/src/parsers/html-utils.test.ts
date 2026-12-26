@@ -14,8 +14,11 @@ import {
   decodeNamedEntities,
   decodeNumericEntities,
   GENERIC_NCX_RE,
+  stripRubyReadings,
+  labelWithoutReadings,
 } from './html-utils.js';
 import { APOS, tagHtmlEmphasis } from './audio-tags.js';
+import { bestMs } from '../test-utils/best-ms.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 
 describe('stripHtml — tag stripping', () => {
@@ -314,9 +317,9 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
   });
 
   /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION back to 1 or 2, or make the
-     default version 2, and this goes red. (7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
-  it('exports version 8, and the default version is the legacy extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(8);
+     default version 2, and this goes red. (8 since #6118; 7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
+  it('exports version 9, and the default version is the legacy extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
     const html =
       '<section>\r\n  <article>\r\n    <div><p>A</p></div>\r\n  </article>\r\n</section>\r\n<div>&#160;</div>\r\n<blockquote><p>B</p>\n  <p>C</p></blockquote>';
     expect(stripHtml(html, 1)).toBe(stripHtml(html, 1));
@@ -723,5 +726,153 @@ describe('html-utils equals the original regexes (#5708)', () => {
       expect(changed).toBeGreaterThan(3000);
       expect(spacers).toBeGreaterThan(1000); // the generators must reach real spacers
     });
+  });
+});
+
+/* #6245 — Japanese ruby readings are dropped (applied by the parsers from extractor version 9). */
+describe('stripRubyReadings (#6245)', () => {
+  const read = (html: string): string => stripHtml(stripRubyReadings(html), 9);
+
+  it.each([
+    ['a reading', '彼は<ruby>漢字<rt>かんじ</rt></ruby>を読んだ。'],
+    ['<rp> parentheses', '彼は<ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby>を読んだ。'],
+    ['one reading per kanji', '彼は<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>を読んだ。'],
+    ['<rb>', '彼は<ruby><rb>漢</rb><rt>かん</rt><rb>字</rb><rt>じ</rt></ruby>を読んだ。'],
+    ['<rtc>', '彼は<ruby><rb>漢字</rb><rtc><rt>かんじ</rt>よみ</rtc></ruby>を読んだ。'],
+    ['missing closing tags', '彼は<ruby><rb>漢<rp>(<rt>かん<rp>)<rb>字<rt>じ</ruby>を読んだ。'],
+    ['a missing </rtc>', '彼は<ruby><rtc><rt>かんじ</rt><rb>漢字</ruby>を読んだ。'],
+    ['line breaks inside the <ruby>', '彼は<ruby>\r\n  漢字\n  <rp>(</rp>\n  <rt>かんじ</rt>\n  <rp>)</rp>\n</ruby>を読んだ。'],
+    ['attributes and upper-case tags', '彼は<RUBY class="a"><RB>漢字</RB><RT lang="ja">かんじ</RT></Ruby >を読んだ。'],
+    ['an emphasis dot as reading', '彼は<ruby>漢字<rt>・</rt></ruby>を読んだ。'],
+  ])('keeps only the base text with %s', (_name, html) => {
+    expect(read(html)).toBe('彼は漢字を読んだ。');
+  });
+
+  it('keeps inline markup and its spaces in the base text', () => {
+    expect(stripRubyReadings('<ruby><em>New</em> <em>York</em><rt>ニュー</rt></ruby>')).toBe(
+      '<em>New</em> <em>York</em>',
+    );
+  });
+
+  it.each([
+    ['one <ruby> over two words', '<ruby>New<rt>ニュー</rt> York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['line breaks between them', '<ruby>New<rt>ニュー</rt>\n  York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['the space before the reading', '<ruby>New <rt>ニュー</rt>York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['words in inline markup', '<ruby><b>New</b><rt>ニュー</rt> <b>York</b><rt>ヨーク</rt></ruby>へ行く。', '[emphatic] New York へ行く。'],
+    ['kanji and kana', '<ruby>漢<rt>かん</rt> 字<rt>じ</rt> かな<rt>a</rt> <b>山</b><rt>やま</rt></ruby>だ。', '漢字かな山だ。'],
+  ])('handles whitespace in %s', (_name, html, out) => {
+    const got = read(html);
+    expect(got.includes('emphatic') ? got.replace(/\[emphatic\] /g, '') : got).toBe(out.replace('[emphatic] ', '').replace(' へ', 'へ'));
+  });
+
+  const IMG = '<img class="gaiji" src="g.png" alt=""/>';
+  it.each([
+    ['an image', `彼は<ruby>${IMG}<rt>おし</rt></ruby>だ。`, '彼はおしだ。'],
+    ['an image with alt text', '彼は<ruby><img src="g.png" alt="唖"/><rt>おし</rt></ruby>だ。', '彼はおしだ。'],
+    ['an SVG image', '彼は<ruby><svg><image href="g.png"/></svg><rt>おし</rt></ruby>だ。', '彼はおしだ。'],
+    ['a ※', '庭に<ruby>※<rt>にわとり</rt></ruby>がいる。', '庭ににわとりがいる。'],
+    ['a ※ written as a reference', '庭に<ruby>&#x203B;<rt>にわとり</rt></ruby>がいる。', '庭ににわとりがいる。'],
+    ['an image beside kanji', `<ruby>森${IMG}外<rt>もりおうがい</rt></ruby>が来た。`, 'もりおうがいが来た。'],
+    ['one unreadable part of several', `<ruby>森<rt>もり</rt>${IMG}<rt>おう</rt>外<rt>がい</rt></ruby>だ。`, '森おう外だ。'],
+    ['a part without a reading after it', '<ruby>※<rt>にわとり</rt>小屋</ruby>だ。', 'にわとり小屋だ。'],
+    ['a Latin reading over an image', `かの<ruby>${IMG}<rt>Rose</rt></ruby>だ。`, 'かのRoseだ。'],
+    ['a second reading layer', `<ruby>${IMG}<rt>おし</rt><rtc><rt>mute</rt></rtc></ruby>だ。`, 'おしだ。'],
+    ['only an <rtc> reading', `<ruby>${IMG}<rtc>おし</rtc></ruby>だ。`, 'おしだ。'],
+    ['a double-sided <ruby>', `<ruby><ruby>${IMG}<rt>おし</rt></ruby><rt>ミュート</rt></ruby>だ。`, 'おしだ。'],
+    ['an emphasis dot, which is not a reading', 'これは<ruby>※<rt>・</rt></ruby>だ。', 'これは※だ。'],
+    ['no reading', 'これは<ruby>※</ruby>だ。<ruby></ruby>', 'これは※だ。'],
+    ['nothing but a reading', '<ruby><rt>あさ</rt></ruby>だ。', 'あさだ。'],
+  ])('keeps the words when the base holds %s', (_name, html, out) => {
+    expect(read(html)).toBe(out);
+  });
+
+  it.each([
+    ['two elements', '<ruby>New <rt>ニュー</rt></ruby><ruby>York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['the start of an element', 'the<ruby> Rose<rt>ローズ</rt></ruby>だ。', 'the Roseだ。'],
+    ['the end of an element', '<ruby>Rose <rt>ローズ</rt></ruby>garden だ。', 'Rose garden だ。'],
+    ['a space already outside', 'New <ruby> York <rt>ヨーク</rt></ruby> City だ。', 'New York City だ。'],
+    ['kanji', '<ruby> 漢字 <rt>かんじ</rt></ruby><ruby>山<rt>やま</rt></ruby>だ。', '漢字山だ。'],
+  ])('keeps a Latin word apart at %s', (_name, html, out) => {
+    expect(read(html)).toBe(out);
+  });
+
+  it('takes the readings out of a label whose heading is longer than the heading read', () => {
+    const word = '<ruby><rb>灯台</rb><rp>（</rp><rt>とうだい</rt><rp>）</rp></ruby>';
+    const html = `<h1>${word.repeat(8)}</h1>`;
+    expect(labelWithoutReadings('灯台（とうだい）'.repeat(8), html, stripRubyReadings(html))).toBe('灯台'.repeat(8));
+  });
+
+  const REPEAT = '<img src="g/1-02-22.png" alt="※(二の字点、1-2-22)" class="gaiji"/>';
+  const rp = (rt: string): string => `<rp>（</rp><rt>${rt}</rt><rp>）</rp>`;
+  it.each([
+    ['a repeat-mark image with more after it', `彼らは<ruby><rb>各${REPEAT}背</rb>${rp('せな')}</ruby>を見た。`, '彼らは各背（せな）を見た。'],
+    ['a repeat mark named by the alt text alone', '<ruby>各<img src="a.png" alt="二の字点"/>背<rt>おのおのせな</rt></ruby>だ。', '各背おのおのせなだ。'],
+    ['a repeat mark named by the gaiji file alone', '<ruby>各<img src="g/1-02-22.png"/>背<rt>おのおのせな</rt></ruby>だ。', '各背おのおのせなだ。'],
+    ['an image and a reading too short for the rest', `<ruby><rb>明朝一番${IMG}車</rb>${rp('ぎしや')}</ruby>だ。`, '明朝一番車（ぎしや）だ。'],
+    ['text before and after <rb>', `<ruby>彼はあの<rb>${IMG}</rb><rt>おし</rt>だった。</ruby>`, '彼はあのおしだった。'],
+    ['text outside <rb> and a reading long enough for all', `<ruby>あ<rb>${IMG}</rb><rt>おしおし</rt></ruby>だ。`, 'あおしおしだ。'],
+    ['text outside an <rb> the reading does not cover', `<ruby>彼<rb>${IMG}背</rb><rt>お</rt></ruby>だ。`, '彼背おだ。'],
+    ['a private-use character', '彼は<ruby>&#xE000;<rt>おし</rt></ruby>だ。', '彼はおしだ。'],
+    ['a 〓', '彼は<ruby>〓<rt>おし</rt></ruby>だ。', '彼はおしだ。'],
+    ['a private-use character the reading does not cover', '<ruby>各\uE000背<rt>せ</rt></ruby>だ。', '各\uE000背せだ。'],
+    ['an image between <rp> brackets', `彼は<ruby>${IMG}${rp('おし')}</ruby>だ。`, '彼はおしだ。'],
+    ['two characters and two kana', '<ruby>※※<rt>にわ</rt></ruby>だ。', 'にわだ。'],
+    ['a kanji and an SVG picture, which counts once', '<ruby>森<svg><image href="g.png"/></svg><rt>もり</rt></ruby>だ。', 'もりだ。'],
+    ['a part that stays after a part that does not', '<ruby>森<rt>もり</rt>各※背<rt>せ</rt></ruby>だ。', '森各※背せだ。'],
+  ])('loses no word with %s', (_name, html, out) => {
+    expect(read(html)).toBe(out);
+  });
+
+  it('leaves a label whose heading is over 200 characters without its readings', () => {
+    const html = `<h1>${'<ruby>灯台<rt>とうだい</rt></ruby>'.repeat(101)}</h1>`;
+    const label = '灯台とうだい'.repeat(101);
+    expect(labelWithoutReadings(label, html, stripRubyReadings(html))).toBe(label);
+  });
+
+  it('takes the heading from the cleaned chapter, not from the heading alone', () => {
+    const html = '<h1><ruby>薔<rt>・</rt>薇<rt>・</rt></ruby></h1><p>これは文です。</p>';
+    expect(labelWithoutReadings('薔・薇・', html, stripRubyReadings(html))).toBe('薔薇');
+  });
+
+  it('reads a long heading of `<` in linear time', async () => {
+    const html = `<h1>${'<'.repeat(40_000)}</h1><ruby>漢<rt>かん</rt></ruby>`;
+    const cleanedHtml = stripRubyReadings(html);
+    expect(await bestMs(() => labelWithoutReadings('x', html, cleanedHtml), 1000)).toBeLessThan(1000);
+  });
+
+  it.each([
+    ['many parts that stay as they are', `か<ruby>${'※字<rt>a</rt>'.repeat(20_000)}</ruby>`],
+    ['many images in one base', `か<ruby>${'<img>'.repeat(40_000)}<rt>おし</rt></ruby>`],
+    ['unterminated <img in a base', `か<ruby>${'<img '.repeat(40_000)}<rt>おし</rt></ruby>`],
+    ['many <rb>', `か<ruby>${'<rb>※'.repeat(20_000)}<rt>おし</rt></ruby>`],
+  ])('cleans %s in linear time', async (_name, html) => {
+    expect(await bestMs(() => stripRubyReadings(html), 1000)).toBeLessThan(1000);
+  });
+
+  it('drops both readings of a double-sided <ruby>', () => {
+    expect(read('<ruby><ruby>灯台<rt>とうだい</rt></ruby><rt>ライトハウス</rt></ruby>へ')).toBe('灯台へ');
+  });
+
+  it.each([
+    ['a Chinese chapter with pinyin and a title in 《…》', '<h1>《红楼梦》</h1><p><ruby>漢<rt>hàn</rt></ruby>字</p>'],
+    ['an unclosed <ruby>', '<p>彼は<ruby>漢字<rt>かんじ</rt>を読んだ。</p>'],
+    ['an <rt> outside <ruby>', '<p>かな<rt>かんじ</rt></p>'],
+  ])('leaves %s unchanged', (_name, html) => {
+    expect(stripRubyReadings(html)).toBe(html);
+  });
+
+  it('processes a closed <ruby> that follows an unclosed one', () => {
+    expect(stripRubyReadings('<ruby>甲<rt>こう</rt><ruby>乙<rt>おつ</rt></ruby>')).toBe('<ruby>甲<rt>こう</rt>乙');
+  });
+
+  it.each([
+    ['unclosed `<ruby><rt>`', 'か' + '<ruby><rt>'.repeat(20000)],
+    ['unterminated `<rt`', 'か<ruby></ruby>' + '<rt '.repeat(40000)],
+    ['closed ruby with a long whitespace run', `か<ruby>a${' '.repeat(80000)}b<rt>c</rt></ruby>`],
+    ['many <rtc> with no closer', `か<ruby>${'<rtc>'.repeat(20000)}</ruby>`],
+  ])('stays linear on %s', (_name, html) => {
+    const t0 = performance.now();
+    stripRubyReadings(html);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });

@@ -66,6 +66,16 @@ describe('parsePdf', () => {
     expect(v5.chapters).toHaveLength(3);
   });
 
+  it('takes the readings out of an outline title that replaces a chapter title (#6245)', async () => {
+    setPdf({
+      text: 'Chapter 1\nこれはながいぶんです。\n\nChapter 2\nそれはながいよるでした。',
+      info: {},
+      outline: [{ title: '港町《みなとまち》' }, { title: '灯台《とうだい》の夜' }],
+    });
+    const out = await parsePdf(Buffer.from(''), { fileName: 'x.pdf' });
+    expect(out.chapters.map((c) => c.title)).toEqual(['港町', '灯台の夜']);
+  });
+
   it('returns format: "pdf"', async () => {
     setPdf({ text: 'Chapter 1\nHello.', info: {} });
     const out = await parsePdf(Buffer.from(''), { fileName: 'x.pdf' });

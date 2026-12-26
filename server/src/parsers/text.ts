@@ -11,7 +11,15 @@ import {
   tagShoutingDialog,
 } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
-import { hasCjkChar } from '../util/cjk.js';
+import {
+  hasCjkChar,
+  isJapaneseText,
+  readingCovers,
+  CELL_BAR,
+  KANA_CHARS,
+  REPEAT_MARK,
+  UNREADABLE_RE,
+} from '../util/cjk.js';
 
 /* Heading detection — built from three alternatives:
    1) Markdown H1/H2 (`# Foo` or `## Foo`).
@@ -360,6 +368,67 @@ function findSubtitle(
   return { text: candidate, consumedIndex: i };
 }
 
+/* Aozora Bunko markup in Japanese text (#6245). An editor's note is `［＃…］` and may
+   quote one other. Ruby is a reading in `《》` after a run of kanji or after a base that
+   `｜` (or a half-width `|`) opens; anything else in `《》` is text. A reading holds kana,
+   and may hold dots, repeat marks, `〔〕` and white space beside it. `※`, `〓` and a
+   private-use character stand for one the file cannot encode, so there the reading
+   replaces the base, but only when `readingCovers` says it can stand for all of it. */
+const NOTE_RE = /［＃(?:[^［］\n]|［[^［］\n]*］)*］/gu;
+/* The repeat mark `二の字点` is such a `※` too, and a reading after it often covers only
+   the word that follows (`各※帽子《ぼうし》`). Its note goes before the others, so it is
+   marked first. The pattern takes any gaiji note and the callback looks inside: a
+   pattern that looked for the name itself was quadratic on a note with no closer. */
+const GAIJI_NOTE_RE = /※［＃[^［］\n]*］/gu;
+const markRepeat = (note: string): string => (note.includes('二の字点') ? REPEAT_MARK : note);
+const MARKS = '\\s・･·／＼″〔〕';
+/* The two classes share no character, so a failed match does not backtrack. */
+const READING = `《([${MARKS}]*[${KANA_CHARS}][${KANA_CHARS}${MARKS}]*)》`;
+/* `〆` is read as a word, though Unicode does not count it as Han. */
+const KANJI = `\\p{sc=Han}〆※〓\\p{Co}${REPEAT_MARK}`;
+/* One pass from left to right, so a word whose reading is gone never joins the base of
+   the next one. The half-width `|` opens a base only with no space after it (Markdown
+   tables use it too). The lookbehind starts a match only where a run starts, which
+   keeps the scan linear. */
+const RUBY_RE = new RegExp(
+  `(?:｜([^｜《》\\n]+)|\\|(?!\\s)([^｜|《》\\n]+)|(?<![${KANJI}])([${KANJI}]+))${READING}`,
+  'gu',
+);
+
+/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base. */
+function markCellBars(line: string): string {
+  const row = line.trim();
+  return row.length > 1 && row.startsWith('|') && row.endsWith('|')
+    ? line.replaceAll('|', CELL_BAR)
+    : line;
+}
+
+function rubyText(match: string, ...groups: (string | undefined)[]): string {
+  const [marked, halfMarked, run, reading] = groups;
+  const base = (marked ?? halfMarked ?? run)!;
+  if (!UNREADABLE_RE.test(base)) return base;
+  return readingCovers(base, reading!) ? reading! : match;
+}
+
+function dropReadingNotes(text: string): string {
+  return text
+    .split('\n')
+    .map(markCellBars)
+    .join('\n')
+    .replace(GAIJI_NOTE_RE, markRepeat)
+    .replace(NOTE_RE, '')
+    .replace(RUBY_RE, rubyText)
+    .replaceAll(REPEAT_MARK, '※')
+    .replaceAll(CELL_BAR, '|');
+}
+
+/** The clean-up that `parseText` applies to `text`, for a string that must still be
+    found in the result (a PDF outline title). Whether it applies is decided by the
+    whole text: a title of kanji alone does not show that the book is Japanese. */
+export function readingNoteCleaner(text: string, extractorVersion: number): (s: string) => string {
+  return extractorVersion >= 9 && isJapaneseText(text) ? dropReadingNotes : (s) => s;
+}
+
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
     detectors restart pairing at each paragraph (#5564). Required, like every
     parser layer's (#4217). */
@@ -367,6 +436,8 @@ export function parseText(
   text: string,
   opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
+  // From version 9, before the split, so that headings lose their readings as well.
+  text = readingNoteCleaner(text, opts.extractorVersion)(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const chapters: ChapterHint[] = [];
