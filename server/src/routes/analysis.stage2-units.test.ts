@@ -12,6 +12,7 @@ import { stage2HandoffKey, stage2UnitsHandoffKey, shadowRecordPath } from '../ha
 import { readPrompt } from '../config/prompts.js';
 import { configValue } from '../config/resolver.js';
 import { AnalyzerInvalidOutputError, AnalyzerTruncatedError } from '../analyzer/errors.js';
+import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
 import { buildStage2Units, renderUnitLines, shadowRecordSchema } from '../analyzer/stage2-units.js';
@@ -511,6 +512,15 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       'invalid-output',
       (async () => {
         throw new AnalyzerInvalidOutputError('ollama', 'm', 'c2-ch1', 'bad shape', 'schema');
+      }) as UnitsFn,
+    ],
+    /* #6294 — the units prompt carries the text twice, so a tokens-per-minute limit the
+       full-text prompt fits can refuse it. */
+    [
+      'a units prompt over the tokens-per-minute limit',
+      'over-tpm',
+      (async () => {
+        throw new RequestExceedsTpmError('openai:e1/m', 8500, 8000);
       }) as UnitsFn,
     ],
   ])('falls back to one full-text call on %s', async (_name, reason, units) => {
