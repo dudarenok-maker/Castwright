@@ -4444,6 +4444,149 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
     },
     60_000,
   );
+  describe('#6266 — a fallback switch is recorded on analysisProvenance', () => {
+    const TARGET = { engine: 'local', model: 'qwen3.5:4b' };
+
+    /* A selection with a fallback target whose doubles report the switch through
+       the call's onFallback, once per entry of `reasons` on every call. */
+    function switching(analyzer: Analyzer, model: string, reasons: string[]): AnalyzerSelection {
+      const report = (call: StageCall) => reasons.forEach((reason) => call.onFallback?.({ reason }));
+      return {
+        ...buildSelection(
+          {
+            ...analyzer,
+            runStage1Chapter: (...a) => {
+              report(a[3]);
+              return analyzer.runStage1Chapter(...a);
+            },
+            runStage2Chapter: (...a) => {
+              report(a[3]);
+              return analyzer.runStage2Chapter(...a);
+            },
+          },
+          model,
+        ),
+        fallbackEngine: 'local',
+        fallbackModel: TARGET.model,
+      };
+    }
+
+    function jobFor(manuscriptId: string, bookDir: string, kind: 'main' | 'subset'): AnalysisJob {
+      return {
+        controller: new AbortController(),
+        subscribers: new Set(),
+        manuscriptId,
+        kind,
+        ...(kind === 'subset' ? { subsetChapterIds: [1, 2] } : {}),
+        bookDir,
+        engine: 'gemini',
+        replay: {
+          logs: [],
+          lastPhase: null,
+          lastEta: null,
+          lastCastUpdate: null,
+          failedByChapterId: new Map(),
+          lastSeriesPrior: null,
+          warnings: new Map(),
+        },
+        lastDiskWriteAt: 0,
+      } as unknown as AnalysisJob;
+    }
+
+    async function withBook(
+      run: (book: {
+        manuscriptId: string;
+        main: (phase0: AnalyzerSelection, phase1: AnalyzerSelection) => Promise<void>;
+        subset: (phase0: AnalyzerSelection, phase1: AnalyzerSelection) => Promise<void>;
+        provenance: () => NonNullable<BookStateJson['analysisProvenance']>;
+      }) => Promise<void>,
+    ): Promise<void> {
+      const manuscriptId = `test-provenance-fallback-${Date.now()}-${Math.random()}`;
+      const bookDir = makeBookDir();
+      vi.stubEnv('STAGE2_COVERAGE_RETRIES', '0');
+      vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+      seedStateJson(bookDir, manuscriptId);
+      const chapterHints = registerManuscript(manuscriptId, bookDir);
+      try {
+        await run({
+          manuscriptId,
+          main: async (phase0, phase1) => {
+            setPhase1Selection(phase1);
+            await runMainAnalyzerJob(jobFor(manuscriptId, bookDir, 'main'), getManuscript(manuscriptId) as never, phase0, {
+              requestedFresh: true,
+              allowStage1Shrink: true,
+              requestedModel: undefined,
+            });
+          },
+          subset: async (phase0, phase1) => {
+            await saveAnalysisCache(manuscriptId, {
+              version: 2,
+              chapters: {},
+              stage1: { characters: stage1Roster(), chapters: chapterHints.map(({ id, title }) => ({ id, title })) },
+            });
+            await runSubsetAnalyzerJob(
+              jobFor(manuscriptId, bookDir, 'subset'),
+              getManuscript(manuscriptId) as never,
+              phase0,
+              phase1,
+              chapterHints,
+              false,
+            );
+          },
+          provenance: () => readState(bookDir).analysisProvenance as NonNullable<BookStateJson['analysisProvenance']>,
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        removeManuscript(manuscriptId);
+        await clearAnalysisCache(manuscriptId);
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
+
+    const quiet0 = () => buildSelection(buildPhase0Analyzer(), 'phase0-model');
+    const quiet1 = () => buildSelection(buildPhase1Analyzer(), 'phase1-model');
+
+    it('main job, only phase 1 switches: one entry naming the target, engine/model still the configured ones', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['primary 1 unreachable']));
+        expect(provenance().engine).toBe('gemini');
+        expect(provenance().model).toBe('phase1-model');
+        expect(provenance().fallbacks).toEqual([{ phase: 1, ...TARGET, reason: 'primary 1 unreachable' }]);
+      });
+    }, 60_000);
+
+    it('main job, both phases switch: one entry per phase, the first reason wins, phase 0 first', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(
+          switching(buildPhase0Analyzer(), 'phase0-model', ['cast first', 'cast again']),
+          switching(buildPhase1Analyzer(), 'phase1-model', ['sentences first']),
+        );
+        expect(provenance().fallbacks).toEqual([
+          { phase: 0, ...TARGET, reason: 'cast first' },
+          { phase: 1, ...TARGET, reason: 'sentences first' },
+        ]);
+      });
+    }, 60_000);
+
+    it('subset job, a switch: one entry', async () => {
+      await withBook(async ({ subset, provenance }) => {
+        await subset(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['subset primary unreachable']));
+        expect(provenance().scope).toBe('subset');
+        expect(provenance().model).toBe('phase1-model');
+        expect(provenance().fallbacks).toEqual([{ phase: 1, ...TARGET, reason: 'subset primary unreachable' }]);
+      });
+    }, 60_000);
+
+    it('a run without a switch drops the fallbacks an earlier run recorded', async () => {
+      await withBook(async ({ main, provenance }) => {
+        await main(quiet0(), switching(buildPhase1Analyzer(), 'phase1-model', ['earlier run']));
+        expect(provenance().fallbacks).toHaveLength(1);
+        await main(quiet0(), quiet1());
+        expect(provenance()).toBeDefined();
+        expect(provenance()).not.toHaveProperty('fallbacks');
+      });
+    }, 60_000);
+  });
 });
 
 /* C4 on-box acceptance row (#2325/#2342) asks an operator to "record the
