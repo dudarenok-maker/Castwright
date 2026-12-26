@@ -1469,9 +1469,20 @@ export async function applyOverrideToCastFiles(
            stock voice over a CLONED slot still renders the clone — the
            right fix is an explicit "unassign library voice" affordance,
            which is Task 24/25's scope, not this one. */
-        if (!hasClonedProvenance(normalised, override.engine)) {
+        /* #4948 -- a My voice slot written under its own name (`qwen-<libraryUuid>`, the
+           drawer's Save of it) is still that voice, so it stays one. Under a `qwen-<uuid>` name
+           it is replaced, and the render reads `qwen-<voiceUuid>`: the row takes that uuid in
+           this write, or none when the name is its own `voiceId` key. */
+        const myVoice = nextSlot.libraryUuid;
+        const keepsMyVoice =
+          override.engine === 'qwen' && !!myVoice && override.name === `qwen-${myVoice}`;
+        if (!hasClonedProvenance(normalised, override.engine) && !keepsMyVoice) {
           delete nextSlot.libraryUuid;
           delete nextSlot.provenance;
+          if (myVoice && designedUuid) {
+            if (designedUuid === (original.voiceId ?? original.id)) delete replacement.voiceUuid;
+            else replacement.voiceUuid = designedUuid;
+          }
         }
         map[override.engine] = nextSlot;
         replacement.overrideTtsVoices = map;

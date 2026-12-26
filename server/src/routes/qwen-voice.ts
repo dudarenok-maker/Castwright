@@ -169,6 +169,21 @@ export function clonedVariantRefusal(name: string): string {
   );
 }
 
+/* #4948 -- a Qwen slot assigned from My voices. Its file is `qwen-<libraryUuid>`, so a
+   variant keyed off the row's uuid would name a file that does not exist. A cloned slot also
+   has a libraryUuid: callers refuse a clone first. */
+export function hasMyVoiceQwenSlot(c: { overrideTtsVoices?: CastCharacter['overrideTtsVoices'] }): boolean {
+  return !!c.overrideTtsVoices?.qwen?.libraryUuid;
+}
+
+export function myVoiceVariantRefusal(name: string): string {
+  return (
+    `"${name}" uses a voice from My voices, so emotion variants are unavailable — ` +
+    `they are only offered for a voice designed for the character. ` +
+    `Design a new voice for this character to use emotion variants.`
+  );
+}
+
 /* Emotion delivery clause sent to /qwen/mint-variant as `emotionInstruct`.
    The base persona is already baked into the base voice identity; this clause
    adds only the delivery modifier on top. Phrasings calibrated for the
@@ -204,7 +219,7 @@ const EMOTION_INSTRUCT: Record<Exclude<Emotion, 'neutral'>, string> = {
    Preserves the base `name` (defaulting it to the derived base id when the slot
    is fresh) and any sibling variants. No-op for an unknown character. Shared by
    the single design-voice route and the bulk "Design full cast" job. */
-export type PersistEmotionVariantOutcome = 'applied' | 'skippedClone' | 'notFound';
+export type PersistEmotionVariantOutcome = 'applied' | 'skippedClone' | 'skippedMyVoice' | 'notFound';
 
 export async function persistEmotionVariant(
   bookDir: string,
@@ -264,6 +279,7 @@ export async function persistEmotionVariant(
        reused, not reimplemented". */
     const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter, bookDir);
     if (stillCloned) return 'skippedClone';
+    if (hasMyVoiceQwenSlot(character)) return 'skippedMyVoice'; // #4948
 
     /* Residual-window backstop: the walk still takes nonzero time after the
        scan above passed. Threading the walk's own returned count through
@@ -282,6 +298,7 @@ export async function persistEmotionVariant(
         residualSkip = true;
         return c; // unchanged — this book's own write correctly declined
       }
+      if (hasMyVoiceQwenSlot(c)) return c; // #4948 -- another row's My voice takes no variant
       /* #3992 — a variant anchored on one base cannot belong to a row with a
          different base (a declined, forked row still shares the voiceId). Compared
          by storage key, so a legacy row (no uuid) and a separated one never trade
@@ -320,6 +337,7 @@ export async function persistEmotionVariant(
     if (!fresh || idx === -1) return 'notFound';
     const freshCharacter = fresh.characters[idx];
     if (characterHasClonedSlot(freshCharacter)) return 'skippedClone';
+    if (hasMyVoiceQwenSlot(freshCharacter)) return 'skippedMyVoice'; // #4948
     const baseVoiceId = qwenStorageKey(freshCharacter, characterId);
     /* #4037 — moved since the variant landed: by a mint (the take follows it) or by
        anything else (not this row's). */
@@ -2359,6 +2377,9 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
   if (p.emotion && characterHasClonedSlot(p.character)) {
     throw new Error(clonedVariantRefusal(p.character.name ?? p.characterId));
   }
+  if (p.emotion && hasMyVoiceQwenSlot(p.character)) {
+    throw new Error(myVoiceVariantRefusal(p.character.name ?? p.characterId));
+  }
   /* The base a variant anchors on (read, never written; re-read when the span
      starts) and the private key the render writes; the key the design lands on
      is read only in landStagedDesign. */
@@ -2669,6 +2690,12 @@ qwenVoiceRouter.post(
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
 
+    /* #4948 -- refused before the persona step, which can write cast.json. A clone keeps its
+       own refusal below. */
+    if (emotion && hasMyVoiceQwenSlot(character) && !characterHasClonedSlot(character)) {
+      return res.status(409).json({ error: myVoiceVariantRefusal(character.name ?? characterId) });
+    }
+
     /* Persona precedence: explicit body wins, else the persisted
        voiceStyle. Neither present → 400 (the user must generate or type
        a persona first). */
@@ -2804,6 +2831,9 @@ qwenVoiceRouter.post(
             error: clonedVariantRefusal(character.name ?? characterId),
             code: 'clone_protected',
           });
+        }
+        if (outcome === 'skippedMyVoice') {
+          return res.status(409).json({ error: myVoiceVariantRefusal(character.name ?? characterId) });
         }
         /* 'notFound' (no confirmed-cast book in scope matched this
            character at write time — a genuinely empty write, not a

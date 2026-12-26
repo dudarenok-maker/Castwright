@@ -58,6 +58,8 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
+  hasMyVoiceQwenSlot,
+  myVoiceVariantRefusal,
   readRowForDesign,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
@@ -495,6 +497,14 @@ async function runDesignJob(
     });
   };
 
+  /* #4948 -- a variant of a My voice fails its item with the reason. */
+  const failMyVoiceVariant = (characterId: string, character: CastCharacter): void => {
+    const name = character.name ?? characterId;
+    const reason = myVoiceVariantRefusal(name);
+    job.failures.push({ characterId, name, error: reason });
+    broadcast(job, { type: 'character_failed', characterId, name, errorReason: reason });
+  };
+
   for (const task of tasks) {
     if (job.controller.signal.aborted) break;
     const { characterId, emotion } = task;
@@ -602,6 +612,11 @@ async function runDesignJob(
           name: character.name ?? characterId,
           reason: 'already_cloned',
         });
+        continue;
+      }
+
+      if (hasMyVoiceQwenSlot(character)) {
+        failMyVoiceVariant(characterId, character);
         continue;
       }
 
@@ -828,6 +843,8 @@ async function runDesignJob(
                 name: character.name ?? characterId,
                 reason: 'already_cloned',
               });
+            } else if (outcome === 'skippedMyVoice') {
+              failMyVoiceVariant(characterId, character);
             } else {
               /* 'applied' AND 'notFound' both reach here, deliberately — same
                  pre-existing disposition as the JSON route (Task 7): 'notFound'

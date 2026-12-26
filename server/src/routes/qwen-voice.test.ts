@@ -738,10 +738,13 @@ describe('fs-25 — design-voice emotion variants (Wave 3)', () => {
     row.overrideTtsVoices = { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1' } };
     writeFileSync(castPath, JSON.stringify(cast));
     writeQwenSidecar('qwen-lib1', 'a library voice persona');
+    const { resolveVariantPersona } = await import('./qwen-voice.js');
+    await expect(resolveVariantPersona(row, 'nopersona', '', 'angry')).resolves.toBe('a library voice persona');
+    /* #4948 -- the variant itself is refused on a My voice slot. */
     const res = await request(app)
       .post(`/api/books/${bookId}/cast/nopersona/design-voice`)
       .send({ ...designBody, emotion: 'angry' });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
   });
 
   it('#F4: an unreadable base json answers a retryable 500, not "No persona"', async () => {

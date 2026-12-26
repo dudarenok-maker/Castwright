@@ -5,7 +5,7 @@
    through the real routes, reading the saved casts. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -383,5 +383,113 @@ describe('an emotion variant', () => {
     expect(readRow('Book One').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_old__angry');
     expect(readRow('Book Three').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_old__angry');
     expect(readRow('Book Two')).toEqual(before);
+  });
+});
+
+/* The file a render of a saved row reads. */
+const keyOf = async (row: Record<string, any>): Promise<string> =>
+  (await import('../tts/voice-mapping.js')).qwenStorageKey(row as { voiceUuid?: string; voiceId?: string }, row.id);
+const designCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]).includes('design'));
+const myVoiceRow = (extra: Record<string, unknown> = {}) =>
+  wren({ ttsEngine: 'qwen', overrideTtsVoices: myVoice, ...extra });
+
+describe("the drawer's Save of a designed My voice slot", () => {
+  it('keeps libraryUuid and provenance under its own name', async () => {
+    writeBook('Book One', 1, one, myVoiceRow());
+    expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: one })).status).toBeLessThan(300);
+    expect(readRow('Book One').overrideTtsVoices.qwen).toEqual(myVoice.qwen);
+  });
+
+  it('drops them under another name', async () => {
+    writeBook('Book One', 1, one, myVoiceRow());
+    expect((await put({ engine: 'qwen', name: 'qwen-u_new' }, { bookId: one })).status).toBeLessThan(300);
+    const row = readRow('Book One');
+    expect(row.overrideTtsVoices.qwen).toEqual({ name: 'qwen-u_new' });
+    expect(row.voiceUuid).toBe('u_new');
+  });
+});
+
+describe('two books that hold the same My voice', () => {
+  it.each([
+    ['no uuid in either', {}, {}],
+    ['a uuid only in book one', { voiceUuid: 'u_one' }, {}],
+    ['another uuid in book two', {}, { voiceUuid: 'u_other' }],
+  ])('both read the new file after a design in book one (%s)', async (_label, first, second) => {
+    writeBook('Book One', 1, one, myVoiceRow(first));
+    writeBook('Book Two', 2, two, myVoiceRow(second));
+    designed(await design(one));
+    const a = readRow('Book One');
+    const b = readRow('Book Two');
+    expect(await keyOf(a)).toBe(a.overrideTtsVoices.qwen.name);
+    expect(await keyOf(b)).toBe(await keyOf(a));
+    expect(existsSync(join(qwenDir(), `${await keyOf(b)}.pt`))).toBe(true);
+  });
+});
+
+describe('an emotion variant and My voices', () => {
+  it('is refused on a My voice row, before anything is designed', async () => {
+    writeBook('Book One', 1, one, myVoiceRow());
+    const before = readRow('Book One');
+    const res = await variant(one);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('My voices');
+    expect(designCalls()).toHaveLength(0);
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  it('is refused by the cast design, before anything is designed', async () => {
+    writeBook('Book One', 1, one, myVoiceRow());
+    const before = readRow('Book One');
+    const res = await request(app)
+      .post(`/api/books/${one}/cast/design`)
+      .send({ scope: 'variants', variantTasks: [{ characterId: 'wren', emotions: ['angry'] }], modelKey: QWEN_KEY });
+    expect(res.text).toContain('character_failed');
+    expect(res.text).toContain('My voices');
+    expect(designCalls()).toHaveLength(0);
+    expect(readRow('Book One')).toEqual(before);
+  });
+
+  const seedVariantBooks = () => {
+    const slot = { qwen: { name: 'qwen-u_old' } };
+    writeBook('Book One', 1, one, seriesRow({ ttsEngine: 'qwen', overrideTtsVoices: slot }));
+    writeBook('Book Two', 2, two, myVoiceRow({ voiceUuid: 'u_old' }));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_old.pt'), Buffer.from('PT'));
+    writeFileSync(join(qwenDir(), 'qwen-u_old.json'), JSON.stringify({ instruct: 'persona', rev: 'r1' }));
+  };
+
+  it('designed in book one leaves a My voice row of book two alone', async () => {
+    seedVariantBooks();
+    const before = readRow('Book Two');
+    expect((await variant(one)).status).toBe(200);
+    expect(readRow('Book One').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_old__angry');
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  /* A My voice assigned while the variant rendered. */
+  it.each([['series'], ['book']])('is not recorded on a row that took a My voice meanwhile (%s)', async (scope) => {
+    writeBook('Book One', 1, one, myVoiceRow({ voiceUuid: 'u_old' }));
+    const before = readRow('Book One');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    const outcome = await persistEmotionVariant(
+      bookDir('Book One'),
+      'wren',
+      'angry',
+      'qwen-u_old__angry',
+      scope === 'series' ? { author: AUTHOR, series: SERIES } : undefined,
+    );
+    expect(outcome).toBe('skippedMyVoice');
+    expect(readRow('Book One')).toEqual(before);
+  });
+});
+
+describe('a later book that borrows from a separated row', () => {
+  it('reads the same file as that row after a new design there', async () => {
+    await seedApart();
+    writeBook('Book Three', 3, three, wren({ voiceUuid: 'u_old', ...linkedTo(one) }));
+    designed(await design(one));
+    const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
+    const [borrower] = await hydrateCastReusedVoices([readRow('Book Three') as any]);
+    expect(await keyOf(borrower as Record<string, any>)).toBe(await keyOf(readRow('Book One')));
   });
 });
