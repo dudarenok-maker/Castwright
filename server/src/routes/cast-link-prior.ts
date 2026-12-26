@@ -392,6 +392,10 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
           ...(source.overrideTtsVoices ?? {}),
         };
         mergedSource.voiceStyle = source.voiceStyle ?? target.voiceStyle;
+        /* #6304 — same rule as `hydrateCharacterVoice`: the render reads `qwen-<voiceUuid>`,
+           so the uuid travels with the slot. A library slot is named by its libraryUuid. */
+        const voiceUuid = source.voiceUuid ?? (targetQwenSlot?.libraryUuid ? undefined : targetUuid);
+        if (voiceUuid) mergedSource.voiceUuid = voiceUuid;
       }
       const landedSource = adopt ? adoptVoice(mergedSource) : mergedSource;
       const movedSet = new Set(movedCharacterIds);

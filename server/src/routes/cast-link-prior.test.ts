@@ -527,6 +527,76 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     expect(after?.overrideTtsVoices?.qwen?.name).toBe('qwen-hart');
   });
 
+  /* #6304 — the render reads a designed voice from `qwen-<voiceUuid>`, so a
+     copied slot without the uuid resolves to a different file. */
+  const designedHart = (extra: object = {}) => ({
+    id: 'hart',
+    name: 'Hart',
+    role: 'character',
+    color: 'unset',
+    voiceId: 'v_hart',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-hart' } },
+    ...extra,
+  });
+  const linkHartwell = () =>
+    callLink(newBookId, {
+      sourceCharacterId: 'hartwell-brennan-vale',
+      targetBookId: keeperBookId,
+      targetCharacterId: 'hart',
+    });
+  const savedRow = (title: string, id: string) =>
+    readCast(workspaceRoot, AUTHOR, SERIES, title).characters.find((c) => c.id === id) as {
+      id: string;
+      voiceId?: string;
+      voiceUuid?: string;
+      overrideTtsVoices?: { qwen?: { name: string } };
+    };
+
+  it("copies the target's voiceUuid with its designed voice, so both rows render one file (#6304)", async () => {
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    const target = savedRow(KEEPER_BOOK, 'hart');
+    expect(source.voiceUuid).toBe('u1');
+    expect(qwenStorageKey(source, source.id)).toBe(qwenStorageKey(target, target.id));
+  });
+
+  it('writes no voiceUuid key when the target voice has none (#6304)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    expect(source.overrideTtsVoices?.qwen?.name).toBe('qwen-hart');
+    expect(source).not.toHaveProperty('voiceUuid');
+  });
+
+  it("leaves a source's own designed voice and voiceUuid alone (#6304)", async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      {
+        id: 'hartwell-brennan-vale',
+        name: 'Hartwell Brennan Vale',
+        role: 'character',
+        color: 'unset',
+        voiceUuid: 'own-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-own' } },
+      },
+    ]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    expect(source.voiceUuid).toBe('own-uuid');
+    expect(source.overrideTtsVoices?.qwen?.name).toBe('qwen-own');
+  });
+
   it("falls back to the target's id when the target has no voiceId", async () => {
     /* Re-seed keeper with a target carrying NO voiceId — the canonical key is
        then the target's id, and the source should adopt it. */
@@ -1035,6 +1105,27 @@ describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811
     const res = await callLink(newBookId, body());
     expect(res.status).toBe(200);
     expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it("copies a library slot without the target's voiceUuid: the slot names its own file (#6304)", async () => {
+    await seedLibraryEntry('designed');
+    seedBooks();
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        voiceId: 'wren',
+        voiceUuid: 'b1-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: linkedSlot() },
+      },
+    ]);
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+    expect(wrenNew()).not.toHaveProperty('voiceUuid');
   });
 
   it('control: no manifest and no bytes (nothing to be a clone of) still denormalises', async () => {
