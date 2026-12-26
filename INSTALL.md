@@ -470,6 +470,21 @@ Either another instance of this app is running (`npm run stop:prod` then retry),
 
 The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout). Most common cause: the Kokoro weights download was interrupted mid-flight. Re-running `install-kokoro.sh` / `install-kokoro.ps1` cleans up partial downloads and retries.
 
+### A voice model download stalls
+
+If a model download stops moving, add `HF_HUB_DISABLE_XET=1` to `server/.env`, restart Castwright and start the download again. This turns off the newer Hugging Face download path.
+
+### Qwen fails to load after `pip uninstall qwen-tts`
+
+The old `qwen-tts` package and `qwen-tts-hf` use the same folder, so uninstalling `qwen-tts` by hand deletes the files Qwen now runs on, and **Repair** cannot fix it because `qwen-tts-hf` still reads as installed. From the Castwright folder, run this and then restart:
+
+```
+# Windows
+server\tts-sidecar\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+# macOS / Linux
+server/tts-sidecar/.venv/bin/python -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+```
+
 ### GPU not detected
 
 Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** verify `nvidia-smi` works at the OS level — driver mismatches (e.g. CUDA 11.x runtime on a 12.x driver) are the common culprit; reinstall the matching CUDA runtime from <https://developer.nvidia.com/cuda-downloads>. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.

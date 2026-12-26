@@ -486,6 +486,8 @@ Short version — the full version lives on the [Troubleshooting](Troubleshootin
 - **"ffmpeg not found on PATH"** — confirm with `ffmpeg -version`; prepend its directory to PATH if it's installed but not found.
 - **Port :8080 already in use** — in production the server now auto-shifts to the next free port (8080→8081→…, and likewise 8443→… for HTTPS) instead of dying, so this usually resolves itself; to force a specific port, `npm run stop:prod` then retry, or override for one run via `PORT=8081 npm run start:prod`.
 - **Sidecar fails to load Kokoro** — usually an interrupted weights download; re-run `install-kokoro.sh` / `install-kokoro.ps1`.
+- **A voice model download stalls** — set `HF_HUB_DISABLE_XET=1` in `server/.env`, restart, and download again. It turns off the newer Hugging Face download path.
+- **Qwen fails to load after someone ran `pip uninstall qwen-tts`** — that deletes files of `qwen-tts-hf`, and Repair cannot fix it. In the voice engine's venv (`server/tts-sidecar/.venv`) run `python -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1`, using that venv's Python, then restart.
 - **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview).
 - **"Cannot find module '../../dist/index.html'"** — the release zip ships `dist/` pre-built; re-extract if it's missing.
 - **Analysis fails immediately — "Gemini … returned an empty response"** — Gemini's recitation filter blocked a copyrighted-book chapter; switch to `GEMINI_MODEL=gemma-4-31b-it` or go fully local in Admin → Model Manager.

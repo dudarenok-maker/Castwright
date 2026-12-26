@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 8 |
+| — | **Blocked** (hardware absent) | 10 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**61 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A148 -->
+<!-- next-id: A150 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -737,6 +737,23 @@ Assign now copies the voice: a new route writes new voice files for the target c
 
 **Criteria:** This row. Clears when the three bullets are recorded with the voice names and what was heard. Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243).
 
+### A149 · Updating an installed release to Transformers 5 works, from v1.18.0 and v1.16.0 ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases with Coqui and Qwen**
+
+Users update with their old release's updater, so nothing can be fixed for them afterwards. These four checks **must pass before the v1.19.0 tag**, and a failure holds the tag. No real updater run has been made.
+
+**Owed:**
+
+- **From v1.18.0 with Coqui installed.** The update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
+- **Both engines in that install, in one session.** A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.
+- **The same update from v1.16.0.** Its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
+- **Held back after pip has run.** Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.
+
+**Proven so far:** The trial ran the old updater's pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, "Trial"). The update itself has not been tried from any old release.
+
+**Setup:** Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in this row. During these runs, count the `meta tensor` and `recovered on in-process retry` lines in the log.
+
+**Criteria:** Plan 315, "Manual acceptance" 1 to 4; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B114 -->
@@ -1197,7 +1214,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK110 -->
+<!-- next-id: BLK113 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1303,6 +1320,36 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
+### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
+
+The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has run on an AMD card.
+
+**Owed:**
+
+- **Install.** The voice engine installs with the `amd` profile and ends with `qwen-tts-hf` and Transformers 5.
+- **Speech.** Qwen and Coqui each speak a line on the card.
+
+**Proven so far:** Nothing on AMD. The trial covered one NVIDIA card (plan 315, "Trial").
+
+**Setup:** Blocked: no machine with an AMD card.
+
+**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
+### BLK112 · The voice engine on Transformers 5 runs on a Mac ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **a Mac**
+
+A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, and nothing has run on macOS.
+
+**Owed:**
+
+- **Install.** The voice engine installs on the new packages.
+- **Speech.** Kokoro and Coqui each speak a line.
+
+**Proven so far:** Nothing on macOS (plan 315, "Trial").
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ---
 
