@@ -76,6 +76,7 @@ function writeBook(series: string, title: string, characters: Row[]) {
       series,
       seriesPosition: null,
       isStandalone: false,
+      language: 'en',
       manuscriptFile: 'manuscript.txt',
       castConfirmed: true,
       chapters: [],
