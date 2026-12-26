@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, AnalyzerTruncatedError, AnalyzerHttpError, TargetInputOverBudgetError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -256,9 +256,10 @@ import {
   isCjkLanguage,
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
+import { namesContextOrTokenLimit } from '../analyzer/limit-400-patterns.js';
 import {
   buildStage2Units,
-  orderRosterByMentions,
   renderUnitLines,
   rehydrateUnitsStage2,
   orderUnitEntries,
@@ -3447,17 +3448,19 @@ const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,wh
 numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
 JSON object matching the schema. No prose, no code fences.`;
 
-/* The roster a prompt lists. The units variant puts the characters this call's
-   own text names most first; units run on English only. The full-text variant
-   keeps cast order. */
-function stage2PromptRoster(
-  characters: Stage1Output['characters'],
-  text: string,
-  unitLines: string | undefined,
-): Stage1Output['characters'] {
-  return unitLines === undefined
-    ? characters
-    : orderRosterByMentions(characters, text, conventionsFor('en')!);
+/* #6294 — the units prompt's text part: the section as the book prints it, then the
+   same text as numbered units. The wording is the measured one; a change to it needs a
+   new measurement. */
+function stage2UnitsText(body: string, unitLines: string): string {
+  return `First the text as the book prints it. Read it to learn who is present and who speaks:
+
+<text>
+${body}
+</text>
+
+The same text again, split into the numbered lines to answer:
+
+${unitLines}`;
 }
 
 /* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
@@ -3515,7 +3518,7 @@ fast — refer back to them only if you genuinely can't disambiguate.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, chapter.body, unitLines).map(stage2RosterEntry),
+  stage1.characters.map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3525,7 +3528,7 @@ ${STAGE2_ATTRIBUTION_RULES}
 
 ${firstPersonBlock}## Chapter ${chapter.id} — ${chapter.title}
 
-${unitLines ?? chapter.body}
+${unitLines === undefined ? chapter.body : stage2UnitsText(chapter.body, unitLines)}
 `;
 }
 
@@ -3612,7 +3615,7 @@ id). Name, aliases and role are included for disambiguation.
 
 \`\`\`json
 ${JSON.stringify(
-  stage2PromptRoster(stage1.characters, subBody, unitLines).map(stage2RosterEntry),
+  stage1.characters.map(stage2RosterEntry),
   null,
   2,
 )}
@@ -3622,7 +3625,7 @@ ${STAGE2_ATTRIBUTION_RULES_CHUNK}
 
 ${contextBlock}${seedBlock}${firstPersonBlock}## Section to attribute (Chapter ${chapter.id} — ${chapter.title})
 
-${unitLines ?? subBody}
+${unitLines === undefined ? subBody : stage2UnitsText(subBody, unitLines)}
 `;
 }
 
@@ -4118,6 +4121,15 @@ export async function attributeChapterStage2(opts: {
         stageCall(unitLines),
       );
     } catch (err) {
+      /* #6294 — the units prompt carries the text twice, so a limit the full-text prompt
+         fits can refuse it: our tokens-per-minute limiter, or the provider with a 413 or
+         a 400 naming a size limit (`status` is the Gemini SDK's field, on a fallback target).
+         After a schema retry the first reply has already been paid for. */
+      if (err instanceof RequestExceedsTpmError) return fallBack('over-tpm');
+      const status = err instanceof AnalyzerHttpError ? err.httpStatus : (err as { status?: unknown } | null)?.status;
+      if (status === 413 || (status === 400 && namesContextOrTokenLimit(String(err)))) {
+        return fallBack('over-limit');
+      }
       /* Only an unusable reply falls back. Truncation in particular must reach
          the chunker's re-split; it is still a rejected reply, so it is logged.
          TargetInputOverBudgetError is a refusal before any reply was made. */
@@ -4708,6 +4720,9 @@ export interface AnalysisJob {
       events carry `analysisEngine`/`analysisGpu` (withRunEngine), the live frontend snapshot's only
       way to learn the card the run now holds. */
   fallbackModels?: Set<string>;
+  /** #6266 — each phase's first fallback switch of this run, added by logFallbackSwitch and saved as
+      `analysisProvenance.fallbacks`. */
+  fallbacks?: NonNullable<NonNullable<BookStateJson['analysisProvenance']>['fallbacks']>;
   /** #3711 — settles when the job's tracked units have ACTUALLY finished: a main job
       once it has ended and `liveWork` is 0 (NOT at the drain deadline); a subset job at
       its end. The route's `runBookJob` lease is released only then, so a folder move
@@ -4773,8 +4788,12 @@ function servingModelId(selection: AnalyzerSelection, current: string, servedBy?
   return current;
 }
 
-/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
-function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first.
+   #6266 — it is also recorded once per phase (the first wins), for analysisProvenance. A null phase
+   (the front-matter check, neither cast detection nor sentence attribution) is logged only. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, phase: 0 | 1 | null, selection: AnalyzerSelection, reason: string): void {
+  const { fallbackEngine: engine, fallbackModel: model } = selection;
+  if (phase !== null && engine && model && !job.fallbacks?.some((f) => f.phase === phase)) (job.fallbacks ??= []).push({ phase, engine, model, reason });
   if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
@@ -7607,7 +7626,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+            logFallbackSwitch(job, 'analysis', manuscriptId, 0, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -8581,7 +8600,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
+          logFallbackSwitch(job, 'analysis', manuscriptId, 1, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -9311,7 +9330,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -9775,6 +9794,7 @@ async function runMainAnalyzerJobBody(
                      run — see design of record §4 and the field's own doc
                      comment on BookStateJson.analysisProvenance. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(perChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: [...job.fallbacks].sort((a, b) => a.phase - b.phase) } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
@@ -10855,7 +10875,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, 0, selection, reason);
         },
       };
       try {
@@ -11321,7 +11341,7 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, 1, phase1Selection, reason);
             },
             onThrottle: (waitMs, reason, servedBy) => {
               send({
@@ -11669,7 +11689,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -12075,6 +12095,7 @@ async function runSubsetAnalyzerJobBody(
                   /* #2267/#2275 C3 — see the matching comment at the main
                      route's persist site above. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(subsetPerChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: job.fallbacks } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };

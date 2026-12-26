@@ -3782,7 +3782,9 @@ export interface paths {
          *     and the next server startup removes those no cast row names. The base voice
          *     and every sibling variant are untouched. An empty `variants` map is cleaned
          *     up so the Variants badge clears. Idempotent — removing an absent variant
-         *     still 200s.
+         *     still 200s. #6259 — a variant the row only has through its link to an
+         *     earlier book is removed from this row alone: the row gets its own copy of
+         *     the voice without that variant, and the earlier book keeps it.
          */
         delete: operations["deleteCharacterEmotionVariant"];
         options?: never;
@@ -6349,6 +6351,24 @@ export interface components {
         BaseVoiceCatalog: {
             voices: components["schemas"]["BaseVoice"][];
         };
+        /**
+         * @description #6259 — the voice of one cast row, as a render sees it: a row linked to
+         *     an earlier book has that book's engine and voice. `GET /state` serves its
+         *     cast rows with the same values. An absent field means the row has none.
+         */
+        CastVoice: {
+            id: string;
+            ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
+            overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+            voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
+            voiceStyle?: components["schemas"]["Character"]["voiceStyle"];
+            borrowedVoice?: components["schemas"]["Character"]["borrowedVoice"];
+            /**
+             * @description The single pick of a cast.json from before `overrideTtsVoices`, still
+             *     on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
+             */
+            overrideTtsVoice?: components["schemas"]["BaseVoice"] | null;
+        };
         Voice: {
             /** @description Stable id used to hash a TTS prebuilt voice. Defaults to character.voiceId or character.id. NOT globally unique across the whole workspace-wide voices array — a voiceId-less character (narrator, unknown-male, unknown-female) can share this bare id with an unrelated book's same-slug character. Safe for same-book joins (see src/lib/voice-character-link.ts); use `familyKey` for anything that needs a globally-unique identity (React keys, cross-book selection, pin state). */
             id: string;
@@ -7153,6 +7173,23 @@ export interface components {
              *     from a client PUT.
              */
             clonedElsewhereInSeries?: boolean;
+            /**
+             * @description #6259 — which of this row's voice fields the row only shows: the
+             *     values a render takes from the linked earlier book (or from the old
+             *     single-pick field), absent from the row itself. The server works it
+             *     out for every row it sends and never stores it. A cast PUT drops each
+             *     field that still holds the value named here, then resolves the row
+             *     from its current link, so a save never turns a borrowed voice into
+             *     the row's own.
+             */
+            borrowedVoice?: {
+                ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
+                overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+                /** @description Beside borrowed slots, the row has a map of its own, perhaps an empty one. */
+                ownMap?: boolean;
+                voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
+                voiceStyle?: components["schemas"]["Character"]["voiceStyle"];
+            };
             evidence?: {
                 quote?: string;
                 note?: string;
@@ -12752,22 +12789,24 @@ export interface operations {
                     /**
                      * @description Anchor book whose `(author, series)` defines the series
                      *     scope, or the one book of `scope: 'book'`. Required for
-                     *     both; ignored otherwise.
+                     *     both. With `book` or `workspace` it also names the book whose
+                     *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
                 };
             };
         };
         responses: {
-            /** @description Applied to at least one linked character, but at least one other linked character was skipped (a residual-window clone, or — pre-existing — a same-book conflict). See `skipped`. */
+            /** @description Applied, with the resulting voices of `bookId`'s rows in `castVoices` (#6259); or applied to at least one linked character while at least one other was skipped (a residual-window clone, or — pre-existing — a same-book conflict): see `updated` and `skipped`. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        updated: number;
-                        skipped: {
+                        castVoices?: components["schemas"]["CastVoice"][];
+                        updated?: number;
+                        skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
                             characterId: string;
@@ -12776,7 +12815,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Override written (or cleared) on every matching cast.json entry */
+            /** @description Override written (or cleared) on every matching cast.json entry, and the request named no book to answer `castVoices` for (or its rows could not be read back) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -14593,6 +14632,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         revision: components["schemas"]["SliceRevision"];
+                        /** @description #6259 — `cast` slice only: the voices of the rows as saved. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };
@@ -15010,6 +15051,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description #6259 — the voices of the book's rows after the step. Absent when they could not be read back; the step is saved all the same. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                         declinedVoiceFrom: string[];
                         declinedVoiceUuids: string[];
                         /** @description The character's voiceUuid after the step (a fresh one when it was moved onto a voice of its own). */
@@ -15744,6 +15787,8 @@ export interface operations {
                         ok: boolean;
                         /** @enum {string} */
                         removed: "whisper" | "angry" | "excited" | "sad";
+                        /** @description #6259 — the voices of the book's rows after the step. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };

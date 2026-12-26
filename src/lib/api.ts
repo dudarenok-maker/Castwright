@@ -20,6 +20,7 @@ import type {
   GenerationTick,
   Character,
   Voice,
+  CastVoice,
   VoiceSample,
   TtsModelKey,
   LibraryResponse,
@@ -845,12 +846,28 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
   return { voices: MOCK_BASE_VOICES };
 }
 
+/** #6259 — with a book named (scope `book` or none), `castVoices` holds its rows' voices after the
+    write. */
+export interface SetVoiceOverrideResponse {
+  castVoices?: CastVoice[];
+}
+
 async function mockSetVoiceOverride(
-  _voiceId: string,
-  _override: BaseVoice | null,
-  _opts?: VoiceOverrideScope,
-): Promise<void> {
+  voiceId: string,
+  override: BaseVoice | null,
+  opts?: VoiceOverrideScope,
+): Promise<SetVoiceOverrideResponse> {
   await wait(20);
+  const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
+  if (!prev?.cast) return {};
+  const characters = prev.cast.characters.map((c) => {
+    if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (!override) return { ...c, overrideTtsVoices: undefined };
+    const { engine, name } = override;
+    return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
+  });
+  MOCK_BOOK_STATES.set(prev.state.bookId, { ...prev, cast: { ...prev.cast, characters } });
+  return { castVoices: characters };
 }
 
 async function mockSetVoiceOverrideLinked(
@@ -2381,7 +2398,7 @@ async function realSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
-): Promise<void> {
+): Promise<SetVoiceOverrideResponse> {
   const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
@@ -2398,6 +2415,7 @@ async function realSetVoiceOverride(
     throw new Error(
       `Voice override update failed (${res.status}): ${(await res.text()) || res.statusText}`,
     );
+  return res.status === 204 ? {} : ((await res.json()) as SetVoiceOverrideResponse);
 }
 
 /* POST /api/books/:bookId/cast/tier
@@ -4735,7 +4753,7 @@ async function realRemoveQwenVariant(
   bookId: string,
   characterId: string,
   emotion: string,
-): Promise<void> {
+): Promise<{ castVoices?: CastVoice[] }> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(
       characterId,
@@ -4751,10 +4769,12 @@ async function realRemoveQwenVariant(
     }
     throw new Error(detail || `Remove-variant failed (${res.status}).`);
   }
+  return res.json();
 }
 
-async function mockRemoveQwenVariant(): Promise<void> {
+async function mockRemoveQwenVariant(): Promise<{ castVoices?: CastVoice[] }> {
   await wait(50);
+  return {};
 }
 
 async function realMatchVoices({ bookId, characters }: MatchArgs): Promise<VoiceMatchResponse> {
@@ -5394,6 +5414,8 @@ export interface DeclineVoiceLinkResponse {
   separated: boolean;
   /** Other rows of the same book that moved onto `voiceUuid` with it. */
   movedCharacterIds: string[];
+  /** #6259 — the voices of the book's rows after the step. */
+  castVoices?: CastVoice[];
 }
 
 const DECLINE_UNREACHABLE = 'Check the server is running, then try again.';

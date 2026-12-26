@@ -19,6 +19,7 @@ const COPIED_VOICE_KEYS = [
   'matchFactors',
   'declinedVoiceFrom',
   'declinedVoiceUuids',
+  'borrowedVoice',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -79,6 +80,7 @@ function overlaySnapshotEntry(existing: Character | undefined, inc: Character): 
     overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
     ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
     voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+    ...keptBorrowed(existing, inc),
     notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
     aliases: unionAliases(existing.aliases, inc.aliases),
   };
@@ -177,10 +179,32 @@ export interface CastDeclineMeta {
   routeBacked?: boolean;
 }
 
+/* #6259 — a route gave the row a voice of its own on `engine`: what the linked book lent it there
+   goes, so that the caller builds the slot from nothing, as the route did. Runs on an Immer draft. */
+function dropBorrowedSlot(c: Character, engine: TtsEngine): void {
+  const lent = c.borrowedVoice?.overrideTtsVoices;
+  if (!lent?.[engine]) return;
+  if (c.overrideTtsVoices?.[engine]?.name === lent[engine].name) delete c.overrideTtsVoices[engine];
+  delete lent[engine];
+  if (engine !== 'qwen' || !c.borrowedVoice?.voiceUuid) return;
+  if (c.voiceUuid === c.borrowedVoice.voiceUuid) delete c.voiceUuid;
+  delete c.borrowedVoice.voiceUuid;
+}
+
+/* #6259 — a kept row keeps the mark on what it borrows, and the lent uuid its slot plays from. */
+const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =>
+  existing.borrowedVoice
+    ? {
+        borrowedVoice: existing.borrowedVoice,
+        voiceUuid: inc.voiceUuid ?? existing.borrowedVoice.voiceUuid,
+      }
+    : {};
+
 /* #4067 — the client half of the server's `withForkedUuid` (qwen-voice.ts): the
    row takes the new uuid, loses its qwen `variants`, and its qwen slot name
    follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Runs on an Immer draft. */
 function forkRow(c: Character, voiceUuid: string): void {
+  dropBorrowedSlot(c, 'qwen');
   c.voiceUuid = voiceUuid;
   const qwen = c.overrideTtsVoices?.qwen;
   if (!qwen) return;
@@ -340,6 +364,7 @@ export const castSlice = createSlice({
       const { characterId, voiceId } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
+      dropBorrowedSlot(c, 'qwen');
       const otv = (c.overrideTtsVoices ??= {});
       const qwen = (otv.qwen ??= { name: '' });
       qwen.name = voiceId;
@@ -370,6 +395,7 @@ export const castSlice = createSlice({
       const { characterId, engine, name, libraryUuid, provenance } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
+      dropBorrowedSlot(c, engine);
       const otv = (c.overrideTtsVoices ??= {});
       const slot = (otv[engine] ??= { name: '' });
       slot.name = name;
@@ -529,6 +555,7 @@ export const castSlice = createSlice({
             overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
             ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
             voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+            ...keptBorrowed(existing, inc),
             notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
             aliases: unionAliases(existing.aliases, inc.aliases),
           };
@@ -612,6 +639,7 @@ export const castSlice = createSlice({
           overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
           ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
           voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+          ...keptBorrowed(existing, inc),
           notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
           aliases: unionAliases(existing.aliases, inc.aliases),
         };

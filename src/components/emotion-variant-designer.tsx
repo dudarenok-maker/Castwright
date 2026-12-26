@@ -22,6 +22,7 @@ import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import { withSavedVoices } from '../lib/saved-voices';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useMarkCharacterStaleIfRendered } from '../lib/stale-chapters';
 import { IconPlay, IconSpinner, IconTrash } from '../lib/icons';
@@ -174,13 +175,19 @@ export function EmotionVariantDesigner({
 
   /* fs-34 — discard a designed variant (drops the slot + its .pt server-side).
      The base voice and sibling variants are untouched; removing one also marks
-     rendered chapters stale since those tagged lines now fall back to base. */
+     rendered chapters stale since those tagged lines now fall back to base.
+     #6259 — a variant of a linked book's voice comes off this row alone, which then
+     has its own copy of that voice: the answer says so. */
   const removeOne = async (emotion: Exclude<Emotion, 'neutral'>) => {
     setRemoveBusy((b) => ({ ...b, [emotion]: true }));
     setError(null);
     try {
-      await api.removeQwenVariant(bookId, characterId, emotion);
+      const before = store.getState().cast.characters;
+      const { castVoices } = await api.removeQwenVariant(bookId, characterId, emotion);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
+      const rows = store.getState().cast.characters;
+      const next = withSavedVoices(rows, before, castVoices);
+      if (next !== rows) dispatch(castActions.setCharacters(next, { routeBacked: true }));
       dispatch(castActions.removeCharacterEmotionVariant({ characterId, emotion }));
       setSessionIds((s) => {
         const { [emotion]: _dropped, ...rest } = s;

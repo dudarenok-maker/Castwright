@@ -55,13 +55,19 @@ function makeStore(characters: Character[]) {
 }
 
 /* the declined row as the LAST whole-roster cast PUT carried it */
-async function declineThenEdit(store: ReturnType<typeof makeStore>, newUuid: string, separated = true) {
+async function declineThenEdit(
+  store: ReturnType<typeof makeStore>,
+  newUuid: string,
+  separated = true,
+  castVoices?: object[],
+) {
   declineVoiceLink.mockResolvedValue({
     declinedVoiceFrom: ['book-one'],
     declinedVoiceUuids: ['u_shared'],
     voiceUuid: newUuid,
     separated,
     movedCharacterIds: [],
+    castVoices,
   });
   await (store.dispatch as (a: unknown) => Promise<void>)(declineMatchFlow('wren'));
   putBookState.mockClear();
@@ -123,5 +129,20 @@ describe('"Don\'t reuse" then a later cast save (#4067)', () => {
     expect(sent.voiceUuid).toBe('u_own');
     expect(sent.overrideTtsVoices?.qwen?.name).toBe('qwen-u_own');
     expect(sent.overrideTtsVoices?.qwen?.variants?.angry?.name).toBe('qwen-u_own__angry');
+  });
+
+  /* #6259 — the book read fills a linked row with the earlier book's voice; on disk it has none. */
+  it('a voice the row only had through the link is not saved as its own', async () => {
+    const store = makeStore([
+      row({
+        ttsEngine: 'qwen',
+        voiceUuid: 'u_shared',
+        overrideTtsVoices: { qwen: { name: 'qwen-u_shared' } },
+      }),
+    ]);
+    const sent = await declineThenEdit(store, 'u_fresh', true, [{ id: 'wren', voiceUuid: 'u_fresh' }]);
+    expect(sent.voiceUuid).toBe('u_fresh');
+    expect(sent.overrideTtsVoices).toBeUndefined();
+    expect(sent.ttsEngine).toBeUndefined();
   });
 });
