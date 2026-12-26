@@ -79,7 +79,8 @@ function giveOwnVoice(c: Character): void {
 }
 
 /* #6283 — the client half of the route's `endSharedVoice` (cast-aliases.ts): a row the removed
-   alias names leaves the voice it shares with `source`. Runs on Immer drafts. */
+   alias names leaves the voice it shares with `source`. Call it before the aliases are edited:
+   a row the alias is only now moved onto was not named by it. Runs on Immer drafts. */
 function endSharedVoice(rows: Character[], source: Character, aliasKey: string): void {
   const linkId = source.voiceId ?? source.id;
   for (const c of rows) {
@@ -725,6 +726,7 @@ export const castSlice = createSlice({
       const key = aliasName.trim().toLowerCase();
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       if (source) {
+        endSharedVoice(s.characters, source, key); // #6283
         source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       }
       /* Append the new standalone character. Idempotent on id (double-
@@ -737,7 +739,6 @@ export const castSlice = createSlice({
           voiceState: newCharacter.voiceState ?? 'generated',
         });
       }
-      if (source) endSharedVoice(s.characters, source, key); // #6283
     },
     /* From POST /api/books/:bookId/cast/add-alias — append a typed name
        to a character's aliases array. Idempotent (case-insensitive
@@ -772,6 +773,7 @@ export const castSlice = createSlice({
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       const target = s.characters.find((c) => c.id === targetCharacterId);
       if (!source || !target) return;
+      endSharedVoice(s.characters, source, key); // #6283
       source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       const existing = target.aliases ?? [];
       if (
@@ -780,7 +782,6 @@ export const castSlice = createSlice({
       ) {
         target.aliases = [...existing, aliasName.trim()];
       }
-      endSharedVoice(s.characters, source, key); // #6283
     },
     /* Set a character's primary display name. Serves two drawer affordances:
        free-text rename ("Dame Linnet" → "Councilor Linnet") and promoting an

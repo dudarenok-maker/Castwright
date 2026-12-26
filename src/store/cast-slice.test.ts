@@ -2435,6 +2435,19 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
     expect(next[2]).toEqual(unnamed);
   });
 
+  it('repointing an alias leaves a target it did not name on the shared voice', () => {
+    const next = run(
+      [source, named, unnamed],
+      castActions.applyRepointAlias({
+        sourceCharacterId: 'v',
+        aliasName: 'wren sparrow',
+        targetCharacterId: 'ashby',
+      }),
+    );
+    expect(next[2]).toEqual({ ...unnamed, aliases: ['wren sparrow'] });
+    expect(next[1]).toMatchObject(left);
+  });
+
   it('a copied voice takes ownVoiceId from the answered row', () => {
     const row = makeChar('bob', { voiceId: 'v', ownVoiceId: 'v' });
     const [bob] = run([marked], castActions.mirrorCopiedVoice({ characterId: 'bob', row }));

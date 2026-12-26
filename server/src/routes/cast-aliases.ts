@@ -72,7 +72,8 @@ interface UnlinkResponse {
 
 /* #6283 — an alias taken off a character says that name is not that character. A row of that name
    on a shared voice with it leaves the share: its voice stays, and later changes of the
-   character's voice no longer reach it. */
+   character's voice no longer reach it. Takes the rows from before the edit, so a row the
+   alias is only now moved onto does not count as named by it. */
 function endSharedVoice(rows: CharacterOutput[], source: CharacterOutput, aliasKey: string): CharacterOutput[] {
   /* The voice fields are on disk but not in the analyzer's row type. */
   const linkIdOf = (c: CharacterOutput) => (c as BorrowableRow).voiceId ?? c.id;
@@ -180,13 +181,12 @@ castAliasesRouter.post(
       /* Build the updated character list: source with the trimmed aliases,
          new character appended at the end (consistent with mergeCharacters'
          append-on-new convention in cast-slice.ts). */
-      const nextCharacters: CharacterOutput[] = cast.characters.map((c, i) =>
-        i === sourceIdx ? { ...c, aliases: nextSourceAliases } : c,
+      const nextCharacters: CharacterOutput[] = endSharedVoice(cast.characters, source, aliasKey).map(
+        (c, i) => (i === sourceIdx ? { ...c, aliases: nextSourceAliases } : c),
       );
       nextCharacters.push(newCharacter);
 
-      const characters = endSharedVoice(nextCharacters, source, aliasKey);
-      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
+      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
 
       /* srv-1 — prefer the deterministic merge journal. A journal entry that
          records THIS alias (sourceName) being merged onto THIS character
@@ -290,14 +290,13 @@ castAliasesRouter.post(
         targetAliases.some((a) => a.trim().toLowerCase() === aliasKey);
       const nextTargetAliases = alreadyPresent ? targetAliases : [...targetAliases, displayName];
 
-      const nextCharacters: CharacterOutput[] = cast.characters.map((c) => {
+      const nextCharacters: CharacterOutput[] = endSharedVoice(cast.characters, source, aliasKey).map((c) => {
         if (c.id === sourceCharacterId) return { ...c, aliases: nextSourceAliases };
         if (c.id === targetCharacterId) return { ...c, aliases: nextTargetAliases };
         return c;
       });
 
-      const characters = endSharedVoice(nextCharacters, source, aliasKey);
-      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
+      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
 
       /* Lineage is identical to unlink — same source-attributed candidate lines.
          Only the destination differs, and that never touches manuscript-edits. */

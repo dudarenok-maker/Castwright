@@ -989,4 +989,18 @@ describe('rows a series rebaseline put on one voice (#6283)', () => {
     expect(again.status).toBe(200);
     expect(readRow('Book One', 'wren-sparrow')).toEqual(sparrow);
   });
+
+  it('moving the alias onto a row on the shared voice that it did not name leaves that row on it', async () => {
+    await rebaselined();
+    const ashby = row('ashby', { name: 'Ashby', voiceId: 'wren', sharedVoiceId: 'wren' });
+    writeBook('Book One', 1, [...readRows('Book One'), ashby]);
+    const res = await post('Book One', 'repoint-alias', {
+      sourceCharacterId: 'wren',
+      aliasName: 'Wren Sparrow',
+      targetCharacterId: 'ashby',
+    });
+    expect(res.status).toBe(200);
+    expect(readRow('Book One', 'ashby')).toEqual({ ...ashby, aliases: ['Wren Sparrow'] });
+    expect(readRow('Book One', 'wren-sparrow')).toMatchObject({ ownVoiceId: 'wren' });
+  });
 });
