@@ -615,3 +615,41 @@ describe('stripHtml stays linear on an unterminated `<` run in the last paragrap
     }
   });
 });
+
+describe('emotion tags on speech in straight single marks (#6321)', () => {
+  const tag = (text: string, v: number) =>
+    hesitantAt(excitedAt(shoutingAt(text, v), v), v);
+  const SINGLE = [
+    "'Stop!' said Bliss.",
+    'He read the "Gazette!" twice.',
+    "'HELP ME!' cried Marlow.",
+    "'I thought...' said Keiko, and didn't go on.",
+  ].join('\n');
+
+  it('tags it from version 9, and leaves a version 8 book as it was', () => {
+    expect(tag(SINGLE, 9)).toBe(
+      [
+        "'[excited] Stop!' said Bliss.",
+        'He read the "[excited] Gazette!" twice.',
+        "'[shouting] Help Me!' cried Marlow.",
+        "'[hesitant] I thought...' said Keiko, and didn't go on.",
+      ].join('\n'),
+    );
+    expect(tag(SINGLE, 8)).toBe(SINGLE.replace('"Gazette!"', '"[excited] Gazette!"'));
+  });
+
+  it.each([
+    [
+      'double marks around single ones and apostrophes',
+      `"He shouted 'run!' at me!" said Bliss.\n"The dogs' boat... isn't it?"\n'Stop!'`,
+    ],
+    ['curly marks', `“Stop!” said Bliss.\n'Stop!' 'Go!' 'No!'`],
+    ['too few single-marked lines', "'Stop!' said Bliss.\n'Go!' said Marlow."],
+  ])('gives the same text as version 8 for %s', (_name, text) => {
+    expect(tag(text, 9)).toBe(tag(text, 8));
+  });
+
+  it('is the current extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
+  });
+});

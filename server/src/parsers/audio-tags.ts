@@ -3,6 +3,11 @@
    the TTS provider. This file is the single source of truth for the parser
    layer; `src/lib/audio-tags.ts` mirrors AUDIO_TAGS for the UI. */
 
+import {
+  straightSingleRuns,
+  usesStraightSingleQuotes,
+} from '../analyzer/dialogue-structure/straight-single.js';
+
 export const AUDIO_TAGS = [
   'emphatic',
   'shouting',
@@ -67,8 +72,35 @@ function denormaliseShouting(s: string): string {
    between quotes — and the quote characters themselves — is preserved
    verbatim. Used by all three quote-aware detectors so they share the
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
-   nested punctuation). `extractorVersion` is the book's (`version.ts`). */
+   nested punctuation). `extractorVersion` is the book's (`version.ts`).
+   From version 9 (#6321) a text that prints its speech in `'…'`, by the structure
+   engine's own test, has those quotations transformed too, one line at a time; the
+   double scan then runs between them, so nothing nested is tagged twice. */
 function rewriteQuoteSpans(
+  text: string,
+  transform: (inner: string) => string,
+  extractorVersion: number,
+): string {
+  if (extractorVersion < 9 || !usesStraightSingleQuotes(text)) {
+    return rewriteDoubleSpans(text, transform, extractorVersion);
+  }
+  let out = '';
+  let copied = 0;
+  let lineStart = 0;
+  for (const line of text.split('\n')) {
+    for (const run of straightSingleRuns(line)) {
+      const open = lineStart + run.start;
+      const close = lineStart + run.end - 1;
+      out += rewriteDoubleSpans(text.slice(copied, open), transform, extractorVersion);
+      out += text[open] + transform(text.slice(open + 1, close)) + text[close];
+      copied = close + 1;
+    }
+    lineStart += line.length + 1;
+  }
+  return out + rewriteDoubleSpans(text.slice(copied), transform, extractorVersion);
+}
+
+function rewriteDoubleSpans(
   text: string,
   transform: (inner: string) => string,
   extractorVersion: number,
