@@ -155,7 +155,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 **Files:** `kokoro-install-bootstrap.ts`, its test.
 
 - `KokoroInstallBootstrap` gets `kokoroCpuReasonFn` (default: the reader). `run()` does not stop at "Already installed." when it returns `'not-installed'`.
-- The job carries `ortOutcome`, null until the restore has run. A retry that ends `'cpu-fallback'` again ends `installed`: Kokoro works. The card says that the GPU support did not come (task 7). There is no new error state, so `recheck()` cannot turn one into "Done.".
+- The job carries `ortOutcome`, null until the restore has run. A retry that ends `'cpu-fallback'` again ends `installed`: Kokoro works. The card says that the GPU support did not come (task 7). A retry can still be refused or fail; `recheck()` never promotes a retry, because its weight files were there before it started.
 
 **Tests:** the retry runs the installer for `'not-installed'` and not for `'no-build'` or null; `ortOutcome` for `swapped` and `cpu-fallback`; it is null on a job that stopped at "Already installed.".
 

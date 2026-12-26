@@ -307,6 +307,26 @@ describe('KokoroInstallBootstrap', () => {
       expect(job.step).toBe('Already installed.');
       expect(job.ortOutcome).toBeNull();
     });
+
+    /* The weights were on disk before the retry, so finding them proves nothing. */
+    it.each([
+      ['refused', { generationActiveFn: () => true }],
+      ['failed', { spawnFn: () => makeFakeChild(1) as never }],
+    ] as const)('recheck keeps a %s retry an error', async (_name, seam) => {
+      const b = new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => 'not-installed',
+        spawnFn: () => makeFakeChild(0) as never,
+        ...OFFLINE,
+        ...seam,
+      });
+      const job = await finish(b);
+      expect(job.status).toBe('error');
+      const rechecked = await b.recheck(job.id);
+      expect(rechecked?.status).toBe('error');
+      expect(rechecked?.step).not.toBe('Done. Kokoro installed.');
+    });
   });
 
   /* #2192 / #3039 — the install runs INSIDE the supervisor's maintenance hold

@@ -116,6 +116,8 @@ export interface KokoroInstallOptions {
 
 export class KokoroInstallBootstrap {
   private jobs = new Map<string, KokoroInstallJob>();
+  /** "Try the GPU again" jobs: Kokoro already worked when they started (#6170). */
+  private readonly gpuRetries = new WeakSet<KokoroInstallJob>();
   private active: string | null = null;
   private nextId = 1;
 
@@ -201,9 +203,12 @@ export class KokoroInstallBootstrap {
        repaired (#6044) — or unless the GPU support is missing, which the
        restore below can try again (#6170). */
     const before = await this.detectFn();
-    if (before && !(await this.importBrokenFn()) && this.kokoroCpuReasonFn() !== 'not-installed') {
-      this.transition(job, 'installed', { step: 'Already installed.' });
-      return;
+    if (before && !(await this.importBrokenFn())) {
+      if (this.kokoroCpuReasonFn() !== 'not-installed') {
+        this.transition(job, 'installed', { step: 'Already installed.' });
+        return;
+      }
+      this.gpuRetries.add(job);
     }
 
     /* Holding the sidecar kills whatever it is rendering. Refuse up front
@@ -336,7 +341,8 @@ export class KokoroInstallBootstrap {
   }
 
   /** Re-probe install-state; promote a stuck installing/error job to installed
-      if the weight files are now present. */
+      if the weight files are now present. A GPU retry is never promoted: its
+      weight files were there before it started (#6170). */
   async recheck(id: string): Promise<KokoroInstallJob | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
@@ -344,7 +350,12 @@ export class KokoroInstallBootstrap {
     /* Weight files on disk cannot show the package failing to load (#6044), so
        a job is not promoted while the live sidecar reports the import broken
        or does not answer. */
-    if (installed && job.status !== 'installed' && !(await this.importBrokenFn())) {
+    if (
+      installed &&
+      job.status !== 'installed' &&
+      !this.gpuRetries.has(job) &&
+      !(await this.importBrokenFn())
+    ) {
       this.transition(job, 'installed', { step: 'Done. Kokoro installed.' });
     }
     return this.jobs.get(id) ?? null;
