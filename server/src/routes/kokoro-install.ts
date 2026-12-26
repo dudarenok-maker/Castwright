@@ -18,6 +18,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KokoroInstallBootstrap } from '../tts/kokoro-install-bootstrap.js';
 import { probeSidecarHealth } from './sidecar-health.js';
+import { kokoroKnownBroken } from '../tts/kokoro-cpu-reason.js';
 
 export const kokoroInstallRouter = Router();
 
@@ -31,6 +32,13 @@ const defaultBootstrap = new KokoroInstallBootstrap({
   importBrokenFn: async () => {
     const h = await probeSidecarHealth();
     return h.kokoroImportOk === false || h.status !== 'reachable';
+  },
+  importKnownBrokenFn: async () => {
+    const h = await probeSidecarHealth();
+    return kokoroKnownBroken({
+      importOk: h.kokoroImportOk,
+      packageInstalled: h.kokoroPackageInstalled,
+    });
   },
 });
 let bootstrap: KokoroInstallBootstrap = defaultBootstrap;

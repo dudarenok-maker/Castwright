@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 8 |
+| — | **Blocked** (hardware absent) | 9 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**61 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A148 -->
+<!-- next-id: A149 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -737,6 +737,22 @@ Assign now copies the voice: a new route writes new voice files for the target c
 
 **Criteria:** This row. Clears when the three bullets are recorded with the voice names and what was heard. Issue [#6243](https://github.com/dudarenok-maker/Castwright/issues/6243).
 
+### A148 · Kokoro falls back to the CPU, says so, and gets the GPU back on a retry ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **the GPU box, a throwaway voice engine runtime, network**
+
+A failed GPU swap for ONNX Runtime no longer fails setup. The automated tests inject pip and the load check, so no real install, no real engine and no real card has run this path.
+
+**Owed:**
+
+- **Setup finishes without the GPU build.** With the `onnxruntime-gpu` download blocked, run setup. It finishes, the runtime's stamp says `nvidia`, and plain `onnxruntime` is installed.
+- **The app says so and both cards of work are right.** Start the app on that runtime. The banner, the runtime card and the Kokoro card say Kokoro runs on the CPU. A Kokoro line renders on the CPU and a Qwen line on the GPU.
+- **The retry brings the GPU back.** Unblock the download and press **Try the GPU again**. After a reload the notices are gone and Kokoro reports `cuda`.
+
+**Proven so far:** `server/src/tts/install-ort-helpers.test.ts`, `bootstrap-venv-helpers.test.ts`, `ort-restore.test.ts` and `e2e/kokoro-cpu-banner.spec.ts` prove the fallback and the notice with injected pip and a mock. Nothing on the box.
+
+**Setup:** The GPU box with a throwaway runtime (`SIDECAR_VENV_DIR`), never the real one, on a build that contains the #6170 change.
+
+**Criteria:** This row and plan [311](../features/311-kokoro-cpu-fallback-notice.md), "Manual acceptance walkthrough". Clears when the three bullets are recorded with what was seen. Issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B114 -->
@@ -1197,7 +1213,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK110 -->
+<!-- next-id: BLK111 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1303,6 +1319,19 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
+### BLK110 · Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **a Linux ARM machine with an NVIDIA GPU**
+
+`onnxruntime-gpu` 1.26 has no `aarch64` wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of #6170 was asked to try v1.19.
+
+**Owed:**
+
+- **Setup finishes.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on a runtime that stopped at this step. It finishes and Qwen uses the GPU.
+- **The app says why.** The banner and the runtime card say Kokoro's GPU support is not available for ARM processors yet, the Kokoro card has no **Try the GPU again** button, and a Kokoro line renders.
+
+**Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
+
+**Criteria:** The bullets above; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
 
 ---
 

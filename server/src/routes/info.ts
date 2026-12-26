@@ -31,6 +31,8 @@ import {
 import { getDuplicateBookIdRepairs } from '../workspace/duplicate-bookid-sweep.js';
 import { currentRepairEpoch } from '../workspace/repaired-book-gate.js';
 import { getCachedUpdateStatus, refreshUpdateStatusInBackground } from './updates.js';
+import { getRunningVenvBootstrapJob } from '../tts/venv-bootstrap.js';
+import { readKokoroCpuReason, type KokoroLive } from '../tts/kokoro-cpu-reason.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 /* server/{src,dist}/routes → repoRoot is three levels up. RELEASE_NOTES.md ships
@@ -104,6 +106,8 @@ interface SidecarInfoProbe {
      cudaVerified: true as proof every engine is on GPU. */
   cudaVerified: boolean | null;
   cudaVerificationDetail: string | null;
+  /* #6170 — what /health says about the Kokoro package, for the CPU reason. */
+  kokoroLive?: KokoroLive;
 }
 
 /** Best-effort sidecar probe — short timeout, all-null on any failure so a
@@ -121,6 +125,8 @@ async function fetchSidecarInfo(): Promise<SidecarInfoProbe> {
       devices_state?: unknown;
       cuda_verified?: boolean | null;
       cuda_verification_detail?: string | null;
+      kokoro_import_ok?: unknown;
+      kokoro_package_installed?: unknown;
     };
     return {
       version: typeof body.__version__ === 'string' ? body.__version__ : null,
@@ -128,6 +134,13 @@ async function fetchSidecarInfo(): Promise<SidecarInfoProbe> {
       devicesState: normaliseDevicesState(body.devices_state),
       cudaVerified: normaliseCudaVerified(body.cuda_verified),
       cudaVerificationDetail: normaliseCudaVerificationDetail(body.cuda_verification_detail),
+      kokoroLive: {
+        importOk: typeof body.kokoro_import_ok === 'boolean' ? body.kokoro_import_ok : undefined,
+        packageInstalled:
+          typeof body.kokoro_package_installed === 'boolean'
+            ? body.kokoro_package_installed
+            : undefined,
+      },
     };
   } catch {
     return { version: null, devices: null, devicesState: null, cudaVerified: null, cudaVerificationDetail: null };
@@ -162,6 +175,13 @@ infoRouter.get('/', async (_req: Request, res: Response) => {
     devicesState: sidecar.devicesState,
     cudaVerified: sidecar.cudaVerified,
     cudaVerificationDetail: sidecar.cudaVerificationDetail,
+    /* #6170 — why Kokoro runs on the CPU. Null while a runtime job runs (the plain
+       build is in place for a while), when the CUDA session verified, and when the
+       package is known not to load. */
+    kokoroCpuReason:
+      getRunningVenvBootstrapJob() !== null || sidecar.cudaVerified === true
+        ? null
+        : readKokoroCpuReason(REPO_ROOT, sidecar.kokoroLive),
     activeEngine: engineForModelKey(getResolvedTtsModelKey()),
     /* fe-27 — in-app update notifier. Cached GitHub-Releases check, read
        non-blocking (null while cold/unreachable → notifier stays dark). */

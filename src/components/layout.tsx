@@ -96,6 +96,7 @@ import { BulkReassignUndoBanner } from './bulk-reassign-undo-banner';
 import { UpdateNotifierBanner } from './update-notifier-banner';
 import { SettingsCorruptBanner } from './settings-corrupt-banner';
 import { DuplicateBookRepairBanner } from './duplicate-book-repair-banner';
+import { KokoroCpuBanner } from './kokoro-cpu-banner';
 import { RepairReloadBlocked } from './repair-reload-blocked';
 import { useTtsLifecycle, type TtsLifecycle } from '../lib/use-tts-lifecycle';
 import { useSetupDiagnosis } from '../lib/use-setup-diagnosis';
@@ -2476,6 +2477,7 @@ export function Layout() {
       {!editsGated && <BulkReassignUndoBanner />}
       <SettingsCorruptBanner />
       <DuplicateBookRepairBanner />
+      <KokoroCpuBanner />
       {/* #3713 — shown only when the repaired-id reload would loop (lib/repair-epoch.ts). */}
       <RepairReloadBlocked />
 

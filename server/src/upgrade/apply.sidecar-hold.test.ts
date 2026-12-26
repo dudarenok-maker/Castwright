@@ -118,7 +118,8 @@ describe('pipInstall sidecar hold (#5770)', () => {
     const h = harness('nvidia');
     h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
       h.calls.push(`pip ${args.join(' ')}`);
-      if (args.includes('--force-reinstall')) throw new Error('boom');
+      // The load check fails too, so nothing loads and the failure is fatal (#6170).
+      if (args.includes('--force-reinstall') || args[0] === '-c') throw new Error('boom');
     });
     await h.steps.loadPlanner(h.rel);
     await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');

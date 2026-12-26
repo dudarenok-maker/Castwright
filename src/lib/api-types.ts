@@ -8455,6 +8455,16 @@ export interface components {
             } | null;
             /** @description The running runtime bootstrap job, so any page can follow it. */
             job: components["schemas"]["VenvBootstrapJob"] | null;
+            /**
+             * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
+             *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
+             *     `not-installed`: its GPU support is not installed. Null otherwise,
+             *     while Kokoro's voice files are not installed, while the voice engine
+             *     reports the Kokoro package missing or failing to import, while a
+             *     runtime job runs, and when the voice engine verified CUDA.
+             * @enum {string|null}
+             */
+            kokoroCpuReason: "no-build" | "not-installed" | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -16010,6 +16020,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         repairEpoch?: string | null;
+                        /**
+                         * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
+                         * @enum {string|null}
+                         */
+                        kokoroCpuReason?: "no-build" | "not-installed" | null;
                     } & {
                         [key: string]: unknown;
                     };

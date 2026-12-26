@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accountSlice, type AccountState } from '../store/account-slice';
 import { uiSlice } from '../store/ui-slice';
@@ -38,7 +38,7 @@ void _installStateExhaustive;
    models-status the card body reads (#1647). */
 const { MODELS_STATUS } = vi.hoisted(() => ({
   MODELS_STATUS: {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null },
     engines: {
       kokoro: { state: 'ready', packageBroken: false, packageFault: 'ok' },
       qwen: { state: 'ready', packageBroken: false, packageFault: 'ok' },
@@ -495,6 +495,56 @@ describe('ModelManagerView — load/stop failure surfacing (#2349)', () => {
     /* The initial-mount fetch already happened before the click; a failed action
        must NOT add another inventory poll. */
     expect(vi.mocked(api.getModelInventory).mock.calls.length).toBe(callsBefore + 1);
+  });
+});
+
+describe('ModelManagerView — Kokoro GPU retry (#6170)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows the repair card, and restarts nothing, when the status turns broken after a refused retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const refusal = 'Cannot install while a chapter is being generated.';
+    const failed = { id: '1', status: 'error', step: null, error: refusal };
+    const job = { ...failed, gpuRetry: true, kokoroUsable: true };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url === '/api/kokoro/install'
+          ? Promise.resolve(new Response(JSON.stringify(job), { status: 202 }))
+          : Promise.reject(new Error('offline')),
+      ),
+    );
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...MODELS_STATUS,
+      runtime: { ...MODELS_STATUS.runtime, kokoroCpuReason: 'not-installed' },
+    });
+    renderManager();
+    const row = await screen.findByTestId('model-row-kokoro');
+    fireEvent.click(within(row).getByTestId('model-install-toggle-kokoro'));
+    fireEvent.click(await within(row).findByRole('button', { name: 'Try the GPU again' }));
+    await within(row).findByText(refusal);
+
+    /* The next 30s poll: the package no longer imports. */
+    mockInventory.mockResolvedValue({
+      ...INVENTORY,
+      items: INVENTORY.items.map((item) =>
+        item.id === 'kokoro' ? { ...item, loaded: false, installState: 'package-missing' } : item,
+      ),
+    });
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...MODELS_STATUS,
+      engines: {
+        ...MODELS_STATUS.engines,
+        kokoro: { state: 'ready', packageBroken: true, packageFault: 'broken' },
+      },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(await within(row).findByTestId('kokoro-install-repair')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Re-check' })).not.toBeInTheDocument();
+    expect(api.restartSidecar).not.toHaveBeenCalled();
   });
 });
 
@@ -1475,5 +1525,81 @@ describe('ModelManagerView voice engine runtime (#433)', () => {
     } finally {
       runtime.wantedProfile = 'nvidia';
     }
+  });
+});
+
+/* #6170 — the Model Manager passes the reason to both cards. */
+describe('ModelManagerView — Kokoro on the CPU', () => {
+  it.each(['no-build', 'not-installed', null] as const)('tells both cards about %s', async (reason) => {
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...MODELS_STATUS,
+      runtime: { ...MODELS_STATUS.runtime, kokoroCpuReason: reason },
+    });
+    renderManager();
+    const kokoro = await screen.findByTestId('model-row-kokoro');
+    fireEvent.click(within(kokoro).getByTestId('model-install-toggle-kokoro'));
+    await within(kokoro).findByText('Kokoro is installed');
+    await screen.findByTestId('venv-bootstrap-ready');
+    expect(screen.queryAllByText(/runs on the CPU/)).toHaveLength(reason ? 2 : 0);
+    expect(screen.queryAllByRole('button', { name: 'Try the GPU again' })).toHaveLength(
+      reason === 'not-installed' ? 1 : 0,
+    );
+  });
+});
+
+/* #6170 — the Model Manager's onInstalled restarts the voice engine on a row
+   whose package is broken or missing, which would stop a rendering chapter. A
+   refused job must not get there, whatever was pressed before it. */
+describe('ModelManagerView — a refused Kokoro repair after a GPU retry', () => {
+  afterEach(() => {
+    vi.mocked(api.getModelsStatus).mockResolvedValue(MODELS_STATUS);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['broken', 'package-broken', 'ready', 'Repair Kokoro'],
+    ['missing', 'package-missing', 'package-missing', 'Install Kokoro'],
+  ] as const)('does not restart the voice engine on a package-%s row', async (fault, rowState, state, button) => {
+    const rows = (installState: 'ready' | typeof rowState): ModelInventoryResponse => ({
+      ...INVENTORY,
+      items: INVENTORY.items.map((i) => (i.id === 'kokoro' ? { ...i, installState } : i)),
+    });
+    const onCpu = {
+      ...MODELS_STATUS,
+      runtime: { ...MODELS_STATUS.runtime, kokoroCpuReason: 'not-installed' as const },
+    };
+    mockInventory.mockResolvedValue(rows('ready'));
+    vi.mocked(api.getModelsStatus).mockResolvedValue(onCpu);
+    const job = { id: '1', step: null, error: null, ortOutcome: null, kokoroUsable: null };
+    const answer = (extra: object) => async () => new Response(JSON.stringify({ ...job, ...extra }));
+    const postJob = vi.fn(answer({ status: 'installing', gpuRetry: true }));
+    const pollJob = answer({ status: 'installed', gpuRetry: true });
+    const offline = global.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url === '/api/kokoro/install') return postJob();
+      return url === '/api/kokoro/install/1' ? pollJob() : offline(url, init);
+    });
+    renderManager();
+    const row = await screen.findByTestId('model-row-kokoro');
+    fireEvent.click(within(row).getByTestId('model-install-toggle-kokoro'));
+    const retry = await within(row).findByRole('button', { name: 'Try the GPU again' });
+
+    /* The retry itself succeeds; Kokoro then turns out not to load. */
+    mockInventory.mockResolvedValue(rows(rowState));
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...onCpu,
+      engines: {
+        ...MODELS_STATUS.engines,
+        kokoro: { state, packageBroken: true, packageFault: fault },
+      },
+    });
+    const refusal = 'Cannot install while a chapter is being generated.';
+    postJob.mockImplementationOnce(answer({ status: 'installing', gpuRetry: true }));
+    postJob.mockImplementation(answer({ status: 'error', gpuRetry: false, error: refusal }));
+    fireEvent.click(retry);
+    /* The poll that ends the retry comes 1.5 s later. */
+    fireEvent.click(await within(row).findByRole('button', { name: button }, { timeout: 4000 }));
+    expect(await within(row).findByText(refusal)).toBeInTheDocument();
+    expect(api.restartSidecar).not.toHaveBeenCalled();
   });
 });

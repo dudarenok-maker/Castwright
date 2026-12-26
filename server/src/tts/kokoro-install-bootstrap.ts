@@ -20,6 +20,9 @@
  * venv-package prerequisite separate from its weights — the check is purely
  * file presence.
  *
+ * #6170: "Try the GPU again" is this same job. It runs past "Already installed."
+ * while the CPU-reason reader says the GPU support is `not-installed`.
+ *
  * Dependency-injectable (`spawnFn`, `detectFn`, `holdSidecarFn`, `restoreOrtFn`)
  * so the route's vitest harness runs the whole machine offline with no real download.
  */
@@ -29,7 +32,8 @@ import { join } from 'node:path';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { detectKokoroInstalledOnDisk } from './kokoro-install-detect.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
-import { restoreOrtRuntime, type OrtRestoreOutcome } from './ort-restore.js';
+import { readKokoroCpuReason, type KokoroCpuReason } from './kokoro-cpu-reason.js';
+import { restoreOrtRuntime, ORT_LOAD_CHECK_ARGS, type OrtRestoreOutcome } from './ort-restore.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { isAnyGenerationActive } from '../gpu/active-generation-gate.js';
 import {
@@ -49,6 +53,15 @@ export interface KokoroInstallJob {
       (there's no byte total to drive a percentage bar). */
   step: string | null;
   error: string | null;
+  /** What the ONNX runtime restore did; null until it has run (#6170). A job
+      can end `installed` with `cpu-fallback`: Kokoro works, on the CPU. */
+  ortOutcome: OrtRestoreOutcome | null;
+  /** "Try the GPU again": the voice files were installed and the GPU support was
+      `not-installed` when the job started (#6170). */
+  gpuRetry: boolean;
+  /** Whether Kokoro still works, on a gpuRetry job that ended `error`; null
+      when unknown, and on every other job. */
+  kokoroUsable: boolean | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -76,6 +89,14 @@ export interface KokoroInstallOptions {
       and does not report the import broken (a `null`, the usual value after a
       respawn, counts as not broken). */
   importBrokenFn?: () => boolean | Promise<boolean>;
+  /** "Is the package KNOWN to be missing or failing to import" — unlike
+      importBrokenFn, no answer from the sidecar is not one. Read for a GPU
+      retry, for kokoroUsable when it is refused. Defaults to never. */
+  importKnownBrokenFn?: () => boolean | Promise<boolean>;
+  /** Why Kokoro runs on the CPU. `not-installed` means a retry can help, so the
+      installer runs although the weights are on disk (#6170). Defaults to
+      kokoro-cpu-reason.ts against repoRoot. */
+  kokoroCpuReasonFn?: () => KokoroCpuReason | null;
   /** Proves `from kokoro_onnx import Kokoro` works in the sidecar venv, run
       inside the hold after the installer and the ORT restore; rejects with
       the import's own error when it does not. install-kokoro.mjs only
@@ -112,6 +133,8 @@ export class KokoroInstallBootstrap {
   private readonly spawnFn: KokoroSpawnFn;
   private readonly detectFn: () => boolean | Promise<boolean>;
   private readonly importBrokenFn: () => boolean | Promise<boolean>;
+  private readonly importKnownBrokenFn: () => boolean | Promise<boolean>;
+  private readonly kokoroCpuReasonFn: () => KokoroCpuReason | null;
   private readonly verifyImportFn: () => Promise<void>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -129,6 +152,8 @@ export class KokoroInstallBootstrap {
       );
     this.detectFn = opts.detectFn ?? (() => detectKokoroInstalledOnDisk(this.repoRoot));
     this.importBrokenFn = opts.importBrokenFn ?? (() => false);
+    this.importKnownBrokenFn = opts.importKnownBrokenFn ?? (() => false);
+    this.kokoroCpuReasonFn = opts.kokoroCpuReasonFn ?? (() => readKokoroCpuReason(this.repoRoot));
     this.verifyImportFn = opts.verifyImportFn ?? (() => this.verifyImportInSidecarVenv());
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
@@ -165,6 +190,9 @@ export class KokoroInstallBootstrap {
       status: 'detecting',
       step: null,
       error: null,
+      ortOutcome: null,
+      gpuRetry: false,
+      kokoroUsable: null,
       startedAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -184,18 +212,31 @@ export class KokoroInstallBootstrap {
        box where Kokoro weights were already pre-fetched) — unless the live
        sidecar says the package does not import: the disk probe only checks the
        weight files, and short-circuiting would report a broken install as
-       repaired (#6044). */
+       repaired (#6044) — or unless the GPU support is missing, which the
+       restore below can try again (#6170). */
     const before = await this.detectFn();
-    if (before && !(await this.importBrokenFn())) {
+    /* Marked whether or not the sidecar answers: an unanswered probe must not
+       turn a retry into a job recheck() may promote. */
+    job.gpuRetry = before && this.kokoroCpuReasonFn() === 'not-installed';
+    if (before && !job.gpuRetry && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
+    const knownBroken = job.gpuRetry && (await this.importKnownBrokenFn());
+    /* A job refused before the installer starts has changed nothing. */
+    let changed = false;
+    const refuse = (err: unknown): never => {
+      if (job.gpuRetry && !changed) job.kokoroUsable = !knownBroken;
+      throw err;
+    };
 
     /* Holding the sidecar kills whatever it is rendering. Refuse up front
        rather than let the hold silently abort a chapter. */
     if (this.generationActiveFn()) {
-      throw new Error(
-        'Cannot install while a chapter is being generated. Wait for the generation to finish, then try again.',
+      refuse(
+        new Error(
+          'Cannot install while a chapter is being generated. Wait for the generation to finish, then try again.',
+        ),
       );
     }
 
@@ -218,6 +259,7 @@ export class KokoroInstallBootstrap {
       restoreOutcome?: OrtRestoreOutcome;
       importError?: Error;
     }>(async () => {
+      changed = true;
       this.update(job, { step: 'Starting installer…' });
       let installerError: Error | null = null;
       try {
@@ -233,6 +275,7 @@ export class KokoroInstallBootstrap {
       let restoreError: Error | undefined;
       try {
         restoreOutcome = await this.restoreOrtFn();
+        this.update(job, { ortOutcome: restoreOutcome });
       } catch (err) {
         restoreError = err instanceof Error ? err : new Error(String(err));
       }
@@ -250,7 +293,7 @@ export class KokoroInstallBootstrap {
         }
       }
       return { installerError: installerError ?? undefined, restoreOutcome, restoreError, importError };
-    });
+    }).catch(refuse);
     /* The hold has released here and the supervisor has already attempted
        its respawn (a failed respawn is the supervisor's to report — it is
        not an install outcome).
@@ -264,6 +307,13 @@ export class KokoroInstallBootstrap {
       console.log(`[kokoro-install] onnxruntime after install: ${ort.restoreOutcome}`);
     }
 
+    /* On a GPU retry, any failure here means Kokoro does not work. The installer
+       skips files that pass their checksum, so it fails only when a voice file is
+       missing or damaged. */
+    if (job.gpuRetry && (ort.installerError || ort.restoreError || ort.importError)) {
+      job.kokoroUsable = false;
+    }
+
     /* The installer's own failure is the job's error, verbatim — the restore's
        outcome is context appended to it, never a substitute for it. Reporting
        an installer failure through the restore-failed sentence told the
@@ -275,10 +325,12 @@ export class KokoroInstallBootstrap {
           `${ort.installerError.message} ` +
           (ort.restoreError
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
-              'Kokoro may run on the CPU until it is repaired — with the app closed, run ' +
+              'Kokoro cannot load until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
               'Then retry the install (downloads resume).'
-            : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+            : ort.restoreOutcome === 'cpu-fallback'
+              ? `${job.gpuRetry ? '' : 'Kokoro will run on the CPU, because its GPU support could not be installed. '}Retry the install (downloads resume).`
+              : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
       });
       return;
     }
@@ -288,7 +340,7 @@ export class KokoroInstallBootstrap {
       this.transition(job, 'error', {
         error:
           `Kokoro installed, but restoring the GPU ONNX runtime afterwards failed: ${ort.restoreError.message} ` +
-          'Kokoro may run on the CPU until it is repaired — with the app closed, run ' +
+          'Kokoro cannot load until it is repaired — with the app closed, run ' +
           'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python.',
       });
       return;
@@ -310,6 +362,7 @@ export class KokoroInstallBootstrap {
     if (after) {
       this.transition(job, 'installed', { step: 'Done. Kokoro installed.' });
     } else {
+      if (job.gpuRetry) job.kokoroUsable = false;
       this.transition(job, 'error', {
         error:
           'Installer finished but the Kokoro weight files are still missing — the download may have been interrupted. Retry (downloads resume).',
@@ -318,7 +371,8 @@ export class KokoroInstallBootstrap {
   }
 
   /** Re-probe install-state; promote a stuck installing/error job to installed
-      if the weight files are now present. */
+      if the weight files are now present. A GPU retry (job.gpuRetry) is never
+      promoted: its weight files were there before it started (#6170). */
   async recheck(id: string): Promise<KokoroInstallJob | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
@@ -326,7 +380,12 @@ export class KokoroInstallBootstrap {
     /* Weight files on disk cannot show the package failing to load (#6044), so
        a job is not promoted while the live sidecar reports the import broken
        or does not answer. */
-    if (installed && job.status !== 'installed' && !(await this.importBrokenFn())) {
+    if (
+      installed &&
+      job.status !== 'installed' &&
+      !job.gpuRetry &&
+      !(await this.importBrokenFn())
+    ) {
       this.transition(job, 'installed', { step: 'Done. Kokoro installed.' });
     }
     return this.jobs.get(id) ?? null;
@@ -393,6 +452,20 @@ export class KokoroInstallBootstrap {
             failure: (code, detail) => `pip ${args.join(' ')} exited with code ${code}.${detail ? ` ${detail}` : ''}`,
           },
           { engineLabel: 'pip-restore', childIdleTimeoutMs: this.childIdleTimeoutMs },
+        ),
+      ortLoads: () =>
+        runChild(
+          this.spawnFn,
+          this.repoRoot,
+          python,
+          ORT_LOAD_CHECK_ARGS,
+          {
+            failure: (code, detail) => `The ONNX Runtime load check exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+          },
+          { engineLabel: 'ort-load-check', childIdleTimeoutMs: this.childIdleTimeoutMs },
+        ).then(
+          () => true,
+          () => false,
         ),
       log: (m) => console.log(`[kokoro-install] ${m}`),
     });
