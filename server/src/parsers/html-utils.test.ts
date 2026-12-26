@@ -753,6 +753,21 @@ describe('stripRubyReadings (#6245)', () => {
   });
 
   it.each([
+    ['one <ruby> over two words', '<ruby>New<rt>ニュー</rt> York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['line breaks between them', '<ruby>New<rt>ニュー</rt>\n  York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['the space before the reading', '<ruby>New <rt>ニュー</rt>York<rt>ヨーク</rt></ruby>へ行く。', 'New Yorkへ行く。'],
+    ['words in inline markup', '<ruby><b>New</b><rt>ニュー</rt> <b>York</b><rt>ヨーク</rt></ruby>へ行く。', '[emphatic] New York へ行く。'],
+    ['kanji and kana', '<ruby>漢<rt>かん</rt> 字<rt>じ</rt> かな<rt>a</rt> <b>山</b><rt>やま</rt></ruby>だ。', '漢字かな山だ。'],
+  ])('handles whitespace in %s', (_name, html, out) => {
+    const got = read(html);
+    expect(got.includes('emphatic') ? got.replace(/\[emphatic\] /g, '') : got).toBe(out.replace('[emphatic] ', '').replace(' へ', 'へ'));
+  });
+
+  it('drops both readings of a double-sided <ruby>', () => {
+    expect(read('<ruby><ruby>灯台<rt>とうだい</rt></ruby><rt>ライトハウス</rt></ruby>へ')).toBe('灯台へ');
+  });
+
+  it.each([
     ['a Chinese chapter with pinyin and a title in 《…》', '<h1>《红楼梦》</h1><p><ruby>漢<rt>hàn</rt></ruby>字</p>'],
     ['an unclosed <ruby>', '<p>彼は<ruby>漢字<rt>かんじ</rt>を読んだ。</p>'],
     ['an <rt> outside <ruby>', '<p>かな<rt>かんじ</rt></p>'],

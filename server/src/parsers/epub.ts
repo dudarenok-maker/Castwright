@@ -23,6 +23,7 @@ import {
   stripHtml,
   extractFirstHeading,
   stripTitleHeading,
+  labelWithoutReadings,
   stripRubyReadings,
   GENERIC_NCX_RE,
   decodeNamedEntities,
@@ -168,7 +169,7 @@ async function tryEpub2Parse(filePath: string, opts: EpubOpts): Promise<ParsedMa
       // Title from the epub2-supplied NCX/spine label, merged with the body
       // heading via the shared resolver (see {@link mergeChapterTitle}).
       const { title: chTitle, synthesized } = mergeChapterTitle(
-        entry.title?.trim() ?? '',
+        labelWithoutReadings(entry.title?.trim() ?? '', chapterHtml, html),
         extractFirstHeading(html),
         chapters.length + 1,
       );
@@ -557,7 +558,7 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
       }
     }
     const { title: chTitle, synthesized } = mergeChapterTitle(
-      ncxTitle,
+      labelWithoutReadings(ncxTitle, rawBodyHtml, bodyHtml),
       extractFirstHeading(bodyHtml),
       chapters.length + 1,
     );

@@ -243,6 +243,7 @@ export function stripHtml(html: string, extractorVersion: number): string {
    alone. One forward pass over the ruby tags, so hostile input stays linear
    (#5708): no regex here scans ahead for a closer. */
 const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const LATIN_RE = /[\p{Script=Latin}\p{Nd}!-~]/u;
 const RUBY_TAG_RE = /<(\/?)(ruby|rtc|rt|rp|rb)(?=[\s/>])/giy;
 
 interface RubyTag {
@@ -303,6 +304,9 @@ function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number
   }
 
   let out = '';
+  /* The last visible character of `out`, and whether white space followed it. */
+  let prev = '';
+  let spaced = false;
   let inReading = false;
   let inRtc = false;
   for (let i = first; i < last; i++) {
@@ -316,7 +320,19 @@ function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number
       inRtc = false;
       inReading = false;
     }
-    if (!inReading) out += trimHtmlSpace(html.slice(tag.end, tags[i + 1].start));
+    if (inReading) continue;
+    const raw = html.slice(tag.end, tags[i + 1].start);
+    const text = trimHtmlSpace(raw);
+    const visible = text.replace(/<[^<>]*>/g, '');
+    spaced ||= raw !== '' && ' \t\r\n\f'.includes(raw[0]);
+    /* White space between kanji or kana goes; between two Latin words it is theirs. */
+    if (visible) {
+      if (spaced && LATIN_RE.test(prev) && LATIN_RE.test(visible[0])) out += ' ';
+      prev = visible[visible.length - 1];
+      spaced = false;
+    }
+    out += text;
+    spaced ||= raw !== '' && ' \t\r\n\f'.includes(raw[raw.length - 1]);
   }
   return out;
 }
@@ -348,6 +364,17 @@ export function stripRubyReadings(html: string): string {
     copied = tags[last].end;
   }
   return out + html.slice(copied);
+}
+
+/* #6245 — a contents-list label is plain text, so it can hold the readings run into the
+   words. When it is the heading's own text, the heading of the cleaned HTML replaces it.
+   `html === cleaned` (every version below 9) leaves the label alone. */
+export function labelWithoutReadings(label: string, html: string, cleaned: string): string {
+  if (!label || html === cleaned) return label;
+  const squash = (s: string): string => s.replace(/\s+/g, '');
+  const raw = extractFirstHeading(html);
+  const heading = extractFirstHeading(cleaned);
+  return raw && heading && raw !== heading && squash(raw) === squash(label) ? heading : label;
 }
 
 /* The first heading is what `/<h[1-3][^>]*>([\s\S]{0,400}?)<\/h[1-3]>/i` matched:

@@ -73,6 +73,16 @@ function build(k: number): void {
 }
 const run = (extractorVersion = 7) => parsePdf(Buffer.from(''), { fileName: 'x.pdf', extractorVersion });
 
+describe('parsePdf — Japanese outline titles (#6245)', () => {
+  it('gives a located outline title back without its reading', async () => {
+    const titles = ['港町《みなとまち》', '灯台《とうだい》の夜'];
+    pageTexts = titles.map((t) => `${t}\nこれはながいぶんです。それはながいよるでした。`);
+    outline = titles.map((t, i) => entry(t, i));
+    const out = await run(9);
+    expect(out.chapters.map((c) => c.title)).toEqual(['港町', '灯台の夜']);
+  });
+});
+
 beforeEach(() => {
   pageTexts = [];
   typography = null;

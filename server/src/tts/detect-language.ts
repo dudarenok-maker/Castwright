@@ -31,6 +31,7 @@ import {
   CHAPTER_MARKER_UNIT_MAJORITY,
   joinSamplesForGates,
 } from './prose-units.js';
+import { isJapaneseText } from '../util/cjk.js';
 
 const SAMPLE_CHARS = 20_000;
 const SCRIPT_THRESHOLD = 0.3; // matches the shipped Cyrillic-ratio gate (fs-2)
@@ -103,7 +104,9 @@ export function detectManuscriptLanguage(
   if ((han + kana) / letters >= SCRIPT_THRESHOLD) {
     // zh/ja are supported:true since fs-59 W5 — read THROUGH the registry
     // (not a literal) so any future registry change propagates here too.
-    return resultFor(kana > han ? 'ja' : 'zh', false);
+    // #6245: kanji-heavy Japanese can have fewer kana than kanji, above all
+    // once its furigana is dropped.
+    return resultFor(kana > han || isJapaneseText(sample) ? 'ja' : 'zh', false);
   }
 
   /* 3. franc disambiguates Latin, restricted to the registry's Latin codes.

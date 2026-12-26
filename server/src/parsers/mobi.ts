@@ -30,6 +30,7 @@ import {
   extractFirstHeading,
   stripTitleHeading,
   stripRubyReadings,
+  labelWithoutReadings,
   GENERIC_NCX_RE,
 } from './html-utils.js';
 import { UnusableMediaError } from './errors.js';
@@ -244,7 +245,7 @@ export async function parseMobi(
          - TOC label generic ("Chapter 1") + body heading descriptive →
            merge as "Chapter 1 — The Real Title".
          - Both descriptive or both generic → keep TOC label as-is. */
-      const tocTitle = tocLabels.get(entry.id)?.trim() ?? '';
+      const tocTitle = labelWithoutReadings(tocLabels.get(entry.id)?.trim() ?? '', chapterHtml, html);
       const bodyHeading = extractFirstHeading(html);
       const { title: chTitle, synthesized } = resolveMobiChapterTitle(
         tocTitle,

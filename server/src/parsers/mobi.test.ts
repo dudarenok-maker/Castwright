@@ -513,6 +513,13 @@ describe.each(['book.mobi', 'book.azw3'])('parseMobi — Japanese ruby readings 
     expect(out.chapters[0].body).toBe('弟は学校へ歩いた。\n\n母は料理が好きです。');
   });
 
+  it('takes the readings out of a label that is the heading\'s own text', async () => {
+    chaptersMock = [{ id: 'c1', html: japanese }];
+    tocMock = [{ label: '朝（あさ）の庭にわ', href: 'c1' }];
+    expect((await parse(9)).chapters[0].title).toBe('朝の庭');
+    expect((await parse(8)).chapters[0].title).toBe('朝（あさ）の庭にわ');
+  });
+
   it('keeps the readings at version 8', async () => {
     chaptersMock = [{ id: 'c1', html: japanese }];
     const out = await parse(8);

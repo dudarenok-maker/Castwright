@@ -11,7 +11,7 @@ import {
   tagShoutingDialog,
 } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
-import { hasCjkChar } from '../util/cjk.js';
+import { hasCjkChar, isJapaneseText } from '../util/cjk.js';
 
 /* Heading detection — built from three alternatives:
    1) Markdown H1/H2 (`# Foo` or `## Foo`).
@@ -361,27 +361,37 @@ function findSubtitle(
 }
 
 /* Aozora Bunko markup in Japanese text (#6245). An editor's note is `［＃…］` and may
-   quote one other. Ruby is kana in `《》` after a kanji (`※` stands for one the file
-   cannot encode) or after a base that `｜` opens; anything else in `《》` is text. */
+   quote one other. Ruby is a reading in `《》` after a run of kanji or after a base that
+   `｜` (or a half-width `|`) opens; anything else in `《》` is text. A reading holds kana,
+   and may hold dots, repeat marks, `〔〕` and white space beside it. `※` stands for a
+   character the file cannot encode, so there the reading is the only thing to speak. */
 const NOTE_RE = /［＃(?:[^［］\n]|［[^［］\n]*］)*］/gu;
-const RUBY = '《[\\p{sc=Hiragana}\\p{sc=Katakana}ー゛゜〱-〵]+》';
+const KANA = '\\p{sc=Hiragana}\\p{sc=Katakana}ーｰﾞﾟ゛゜〱-〵';
+const MARKS = '\\s・･·／＼″〔〕';
+/* The two classes share no character, so a failed match does not backtrack. */
+const RUBY = `《([${MARKS}]*[${KANA}][${KANA}${MARKS}]*)》`;
 const BASED_RUBY_RE = new RegExp(`｜([^｜《》\\n]+)${RUBY}`, 'gu');
-const KANJI_RUBY_RE = new RegExp(`(?<=[\\p{sc=Han}※])${RUBY}`, 'gu');
+/* Markdown tables use `|` too, so it opens a base only with no space after it. */
+const HALF_BASED_RUBY_RE = new RegExp(`\\|(?!\\s)([^｜|《》\\n]+)${RUBY}`, 'gu');
+/* The lookbehind starts a match only where the run starts, which keeps the scan linear. */
+const KANJI_RUBY_RE = new RegExp(`(?<![\\p{sc=Han}※])([\\p{sc=Han}※]+)${RUBY}`, 'gu');
 
-/* Chinese puts titles in `《》`, so the clean-up needs to know the text is Japanese:
-   at least this share of the kana and kanji outside `《》` must be kana. */
-const MIN_KANA_SHARE = 0.1;
+const rubyText = (_match: string, base: string, reading: string): string =>
+  base.includes('※') ? reading : base;
 
-function isJapanese(text: string): boolean {
-  const outside = text.replace(/《[^《》]*》/gu, '');
-  const kana = outside.match(/[\p{sc=Hiragana}\p{sc=Katakana}]/gu)?.length ?? 0;
-  const han = outside.match(/\p{sc=Han}/gu)?.length ?? 0;
-  return kana > 0 && kana / (kana + han) >= MIN_KANA_SHARE;
+function dropReadingNotes(text: string): string {
+  return text
+    .replace(NOTE_RE, '')
+    .replace(BASED_RUBY_RE, rubyText)
+    .replace(HALF_BASED_RUBY_RE, rubyText)
+    .replace(KANJI_RUBY_RE, rubyText);
 }
 
-function dropJapaneseReadingNotes(text: string): string {
-  if (!isJapanese(text)) return text;
-  return text.replace(NOTE_RE, '').replace(BASED_RUBY_RE, '$1').replace(KANJI_RUBY_RE, '');
+/** The clean-up that `parseText` applies to `text`, for a string that must still be
+    found in the result (a PDF outline title). Whether it applies is decided by the
+    whole text: a title of kanji alone does not show that the book is Japanese. */
+export function readingNoteCleaner(text: string, extractorVersion: number): (s: string) => string {
+  return extractorVersion >= 9 && isJapaneseText(text) ? dropReadingNotes : (s) => s;
 }
 
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
@@ -392,7 +402,7 @@ export function parseText(
   opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
   // From version 9, before the split, so that headings lose their readings as well.
-  if (opts.extractorVersion >= 9) text = dropJapaneseReadingNotes(text);
+  text = readingNoteCleaner(text, opts.extractorVersion)(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const chapters: ChapterHint[] = [];

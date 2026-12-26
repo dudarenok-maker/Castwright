@@ -600,8 +600,53 @@ describe('parseText — Japanese reading notes (#6245)', () => {
 
   it('drops an editor note, also one that quotes another note or stands before ruby', () => {
     expect(cleaned('［＃３字下げ］第一章［＃「第一章」は中見出し］')).toBe('第一章');
-    expect(cleaned('古い※［＃「※［＃「木＋灯」］」、1-2-3］《ランプ》だ。')).toBe('古い※だ。');
+    expect(cleaned('古い※［＃「※［＃「木＋灯」］」、1-2-3］《ランプ》だ。')).toBe('古いランプだ。');
     expect(cleaned('灯台［＃「灯台」に傍点］《とうだい》だ。')).toBe('灯台だ。');
+  });
+
+  it.each([
+    ['a gaiji alone', '彼は※［＃「口＋亞」、第3水準1-15-8］《おし》だ。', '彼はおしだ。'],
+    ['a gaiji inside a run of kanji', '森※［＃「區＋鳥」、第3水準1-94-69］外《もりおうがい》が来た。', 'もりおうがいが来た。'],
+    ['a gaiji before a kanji', '彼は※［＃「目＋亡」、1-2-3］然《ぼうぜん》とした。', '彼はぼうぜんとした。'],
+    ['a gaiji in a marked base', 'これは｜大※［＃「魚＋花」、1-2-3］の池《おおほっけのいけ》だ。', 'これはおおほっけのいけだ。'],
+    ['a gaiji without a reading', '彼は※［＃「口＋亞」、第3水準1-15-8］だ。', '彼は※だ。'],
+  ])('lets the reading stand for %s', (_name, source, out) => {
+    expect(cleaned(source)).toBe(out);
+  });
+
+  it.each([
+    ['a middle dot', '｜灯台守《ライト・キーパー》が来た。', '灯台守が来た。'],
+    ['a half-width middle dot', '｜灯台守《ﾗｲﾄ･ｷｰﾊﾟｰ》が来た。', '灯台守が来た。'],
+    ['a repeat mark', '彼は愈々《いよ／＼》走る。', '彼は愈々走る。'],
+    ['a voiced repeat mark', '彼は散々《さん／″＼》走る。', '彼は散々走る。'],
+    ['a wrapped line', '漢字《かん\nじ》だ。', '漢字だ。'],
+    ['a wrapped CRLF line', '漢字《かん\r\nじ》だ。', '漢字だ。'],
+    ['editor brackets', '漢字《〔かん〕じ》だ。', '漢字だ。'],
+    ['spaces', '漢字《かん じ　だ》だ。', '漢字だ。'],
+    ['the other kana marks', '漢《か゛》字《か゜》人《ひと〱》山《やま〲》川《かわ〳》海《うみ〴》空《そら〵》だ。', '漢字人山川海空だ。'],
+  ])('drops a reading with %s', (_name, source, out) => {
+    expect(cleaned(`これはながいぶんです。${source}`)).toBe(`これはながいぶんです。${out}`);
+  });
+
+  it.each([
+    ['dots alone', '漢字《・・》だ。'],
+    ['a title with kanji and a dot', '雑誌《青・赤》だ。'],
+    ['a quotation with kanji and spaces', '彼《まだ 早い》だ。'],
+  ])('keeps %s in 《》', (_name, source) => {
+    expect(cleaned(`これはながいぶんです。${source}`)).toBe(`これはながいぶんです。${source}`);
+  });
+
+  it('drops a half-width | that opens a base, and keeps every other |', () => {
+    expect(cleaned('彼は|漢字《かんじ》だ。')).toBe('彼は漢字だ。');
+    expect(cleaned('これは|大きい灯《おおきいひ》だ。')).toBe('これは大きい灯だ。');
+    expect(cleaned('これは | ひとつ | 漢字《かんじ》 | です。')).toBe('これは | ひとつ | 漢字 | です。');
+    expect(cleaned('これは|ひとつ|です。')).toBe('これは|ひとつ|です。');
+  });
+
+  it('needs a tenth of the kana and kanji outside 《》 to be kana', () => {
+    const chinese = '他今天很早就来到了这里，然后慢慢地看了很久的书。'.repeat(4);
+    const below = `${chinese}他说「あの」。他读了杂志《あおい》。`;
+    expect(cleaned(below)).toBe(below);
   });
 
   it('cleans a heading line before it looks for chapters', () => {
@@ -634,6 +679,9 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     ['unclosed editor notes', '［＃'.repeat(100_000)],
     ['one base mark before a long line', `｜${'あ'.repeat(500_000)}`],
     ['unclosed readings', '漢《か'.repeat(100_000)],
+    ['a long run of kanji with no reading', `${'漢'.repeat(100_000)}《か${'あ'.repeat(20_000)}`],
+    ['a long run of marks in an unclosed reading', `漢《か${'・ \n'.repeat(200_000)}`],
+    ['many half-width marks', '|あ'.repeat(200_000)],
   ])('finishes quickly on %s', async (_name, hostile) => {
     const source = `これはながいぶんです。\n${hostile}`;
     const ms = await bestMs(() => parse(source), 2000);

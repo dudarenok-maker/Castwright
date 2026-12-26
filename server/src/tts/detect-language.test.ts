@@ -139,6 +139,17 @@ describe('detectManuscriptLanguage', () => {
     expect(r.fallback).toBe(false); // script pre-pass match — a decision, not a guess
   });
 
+  it('detects a kanji-heavy Japanese text whose furigana is gone as ja (#6245)', () => {
+    const ja = '師団司令部からの電報は作戦中止を命令した。'.repeat(40);
+    expect(detectManuscriptLanguage(ja)).toEqual({ language: 'ja', supported: true, fallback: false });
+    expect(detectManuscriptLanguageFromChapters([{ title: '一', body: ja }]).language).toBe('ja');
+  });
+
+  it('keeps Chinese with kana titles and quoted Japanese words as zh (#6245)', () => {
+    const zh = '他今天很早就来到了图书馆，然后慢慢地看了很久的书。他读了杂志《あおいそらとしろいくも》，朋友对他说了很多关于这本书和那座城市的事情，临走的时候又说了一句「どうも」。';
+    expect(detectManuscriptLanguage(zh.repeat(40)).language).toBe('zh');
+  });
+
   it('detects Japanese via the CJK pre-pass, supported reads through the registry (true since fs-59 W5)', () => {
     const ja = '彼は歩いた。彼女は走った。'.repeat(50);
     const r = detectManuscriptLanguage(ja);

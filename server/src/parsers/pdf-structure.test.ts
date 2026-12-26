@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parsePdf } from './pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
-import { parseText } from './text.js';
+import { parseText, readingNoteCleaner } from './text.js';
 import {
   OUTLINE_TRUST_RATIO,
   TYPO_DEFAULTS,
@@ -325,6 +325,15 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     const parsed = parseText(rewritten, { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
     return restoreOutlineTitles(parsed.chapters, text, located).map((c) => c.title);
   };
+
+  it('finds a Japanese title again after the text has lost its readings (#6245)', () => {
+    const pages = ['港町《みなとまち》\nこれはながいぶんです。', '灯台《とうだい》の夜\nそれはながいよるでした。'];
+    const text = pages.map((p) => p + '\n\n').join('');
+    const { located } = locateOutlineChapters([e('港町《みなとまち》', 0), e('灯台《とうだい》の夜', 1)], text, [0, pages[0].length + 2]);
+    const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: 9 });
+    const clean = readingNoteCleaner(text, 9);
+    expect(restoreOutlineTitles(parsed.chapters, text, located, clean).map((c) => c.title)).toEqual(['港町', '灯台の夜']);
+  });
 
   it('keeps every title on its own chapter when a title-only page is dropped and front matter is added', () => {
     const titles = run(

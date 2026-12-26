@@ -347,11 +347,14 @@ export function rewriteLocatedHeadings(text: string, located: LocatedChapter[]):
    entry it was (`Chapter N: <title>` is entry N); a kept chapter label (`CHAPTER I`) is
    matched to the next kept entry whose line it still is. A chapter that matches no entry
    keeps its parseText title (and its titleSynthesized flag). sourceText is the text the
-   offsets in `located` index, before rewriteLocatedHeadings. */
+   offsets in `located` index, before rewriteLocatedHeadings. `clean` is what parseText did to
+   that text (#6245, readingNoteCleaner): the parsed titles have been through it, so the
+   located ones go through it to be found again, and are given back cleaned. */
 export function restoreOutlineTitles<T extends { title: string; titleSynthesized?: boolean }>(
   chapters: T[],
   sourceText: string,
   located: LocatedChapter[],
+  clean: (s: string) => string = (s) => s,
 ): T[] {
   const lineOf = (l: LocatedChapter): string => sourceText.slice(l.lineStart, l.lineEnd).trim();
   const kept = located.map((l) => !l.prefix && !l.wrapped && isNumberedChapterHeading(lineOf(l)));
@@ -360,11 +363,11 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
     let at = -1;
     const m = /^Chapter (\d+): (.*)$/su.exec(c.title);
     const n = m ? Number(m[1]) - 1 : -1;
-    if (m && n >= 0 && n < located.length && !kept[n] && fold(located[n].title) === fold(m[2])) {
+    if (m && n >= 0 && n < located.length && !kept[n] && fold(clean(located[n].title)) === fold(m[2])) {
       at = n;
     } else {
       for (let j = keptCursor; j < located.length; j++) {
-        if (kept[j] && fold(lineOf(located[j])) === fold(c.title)) {
+        if (kept[j] && fold(clean(lineOf(located[j]))) === fold(c.title)) {
           at = j;
           keptCursor = j + 1;
           break;
@@ -373,7 +376,7 @@ export function restoreOutlineTitles<T extends { title: string; titleSynthesized
     }
     if (at < 0) return c;
     const { titleSynthesized: _drop, ...rest } = c;
-    return { ...rest, title: located[at].title } as T;
+    return { ...rest, title: clean(located[at].title) } as T;
   });
 }
 

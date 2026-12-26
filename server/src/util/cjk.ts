@@ -24,3 +24,16 @@ export function countCjkChars(s: string): number {
   const m = s.match(new RegExp(CJK_CHAR_RE.source, 'gu'));
   return m ? m.length : 0;
 }
+
+/* Chinese has practically no kana, and puts titles (kana ones too) in `《》`. */
+const MIN_KANA_SHARE = 0.1;
+
+/** True when `text` is Japanese: at least a tenth of its kana and kanji outside `《》`
+    are kana. Not "more kana than kanji": kanji-heavy Japanese whose furigana has been
+    dropped has far fewer (#6245). */
+export function isJapaneseText(text: string): boolean {
+  const outside = text.replace(/《[^《》]*》/gu, '');
+  const kana = outside.match(/[\p{sc=Hiragana}\p{sc=Katakana}]/gu)?.length ?? 0;
+  const han = outside.match(/\p{sc=Han}/gu)?.length ?? 0;
+  return kana > 0 && kana / (kana + han) >= MIN_KANA_SHARE;
+}
