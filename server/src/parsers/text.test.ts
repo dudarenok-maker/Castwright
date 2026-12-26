@@ -649,6 +649,49 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     expect(cleaned(below)).toBe(below);
   });
 
+  it('does not join a word that had its reading to a later ※ base', () => {
+    expect(cleaned('町の｜灯台守《とうだいもり》高※［＃「日＋高」、1-2-3］《たかあき》が来た。')).toBe(
+      '町の灯台守たかあきが来た。',
+    );
+  });
+
+  it.each([
+    ['a reading too short for its base', '彼らは各※帽子《ぼうし》を取った。'],
+    ['punctuation in a marked base', '彼は｜※印の道を通り、古い橋を渡り、港《みなと》に着いた。'],
+    ['a table cell in the base', '|灯台|※印の鐘が港《みなと》で鳴る|毎朝|'],
+  ])('leaves a ※ base and its reading alone with %s', (_name, source) => {
+    expect(cleaned(`これはながいぶんです。\n${source}`)).toBe(`これはながいぶんです。\n${source}`);
+  });
+
+  it.each([
+    ['punctuation in the base', '彼は｜※の道、橋《みちとはしとみなと》を渡った。'],
+    ['a pipe in the base', '彼は｜灯|※の港《とうだいのみなと》を見た。'],
+    ['a repeat mark with more after it', '彼らは各※［＃二の字点、1-2-22］帽子《おのおののぼうし》を取った。'],
+  ])('leaves a ※ base alone with %s, however long the reading', (_name, source) => {
+    const out = source.replace(/［＃[^］]*］/u, '');
+    expect(cleaned(`これはながいぶんです。${source}`)).toBe(`これはながいぶんです。${out}`);
+  });
+
+  it('lets the reading stand for a repeat mark at the end of its base', () => {
+    expect(cleaned('彼らは各※［＃二の字点、1-2-22］《おのおの》帰った。')).toBe('彼らはおのおの帰った。');
+  });
+
+  it('counts 〆 as a kanji', () => {
+    expect(cleaned('これは手紙の〆《しめ》だ。')).toBe('これは手紙の〆だ。');
+  });
+
+  it('leaves a text with a little less than a tenth kana', () => {
+    // 1 kana to 16 kanji outside 《》: about 6%.
+    const source = '他今天很早就来到图书馆看书。他说の。港《みなと》';
+    expect(cleaned(source)).toBe(source);
+  });
+
+  it('cleans a text with a little more than a tenth kana', () => {
+    // 2 kana to 15 kanji outside 《》: about 12%.
+    const source = '他今天很早就来到图书馆看书。他说の。の'.concat('港《みなと》');
+    expect(cleaned(source)).toBe('他今天很早就来到图书馆看书。他说の。の港');
+  });
+
   it('cleans a heading line before it looks for chapters', () => {
     const out = parse('第一章《だいいっしょう》　港町《みなとまち》\n\n朝《あさ》が来《き》た。');
     expect(out.chapters.map((c) => [c.title, c.body])).toEqual([['第一章　港町', '朝が来た。']]);

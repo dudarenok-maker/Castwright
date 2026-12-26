@@ -83,10 +83,13 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         text.
    - 9: #6245: Japanese reading notes are dropped. HTML (EPUB, MOBI): the `<rt>`,
         `<rp>` and `<rtc>` of a `<ruby>` in a chapter that contains kana
-        (`stripRubyReadings` in html-utils.ts), in body and title. Text (#6314,
-        also Markdown and PDF text, which goes through `parseText`): the
-        `《kana》` readings, their `｜`, and the `［＃…］` notes. Books pinned to
-        1-8 keep their text. */
+        (`stripRubyReadings` in html-utils.ts), in body and title; where the base
+        holds an image or `※`, the reading takes its place. A contents label that
+        is the heading's own text loses its readings too. Text (#6314, also
+        Markdown and PDF text, which goes through `parseText`): the `《kana》`
+        readings, their `｜` or `|`, and the `［＃…］` notes; a reading that can
+        stand for a whole base with `※` replaces it. PDF outline titles are
+        cleaned as the text is. Books pinned to 1-8 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 9;
 

@@ -335,6 +335,17 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     expect(restoreOutlineTitles(parsed.chapters, text, located, clean).map((c) => c.title)).toEqual(['港町', '灯台の夜']);
   });
 
+  it('finds a kept heading line again after it has lost its reading (#6245)', () => {
+    const pages = ['第1章\u3000港町《みなとまち》\nこれはながいぶんです。'];
+    const text = pages[0] + '\n\n';
+    const entry = '第1章 港町《みなとまち》';
+    const { located } = locateOutlineChapters([e(entry, 0)], text, [0]);
+    const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: 9 });
+    const out = restoreOutlineTitles(parsed.chapters, text, located, readingNoteCleaner(text, 9));
+    // The outline's spacing: the chapter was matched to its entry.
+    expect(out.map((c) => c.title)).toEqual(['第1章 港町']);
+  });
+
   it('keeps every title on its own chapter when a title-only page is dropped and front matter is added', () => {
     const titles = run(
       ['My Book\nCopyright 2020. All rights reserved.', 'The Road\nShe walked a long way home.', 'The Letter\nDear Anna, it came.', 'Home\nShe slept at last.', 'The End'],

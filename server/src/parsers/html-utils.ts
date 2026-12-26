@@ -285,10 +285,34 @@ function trimHtmlSpace(s: string): string {
   return s.slice(from, to);
 }
 
+/* A base that holds an image, or `※` (a character the file cannot encode), cannot be
+   read: its reading is the only thing left to say. */
+const IMAGE_TAG_RE = /<(?:img|image|svg)(?=[\s/>])/i;
+const LETTER_OR_NUMBER_RE = /[\p{L}\p{N}]/u;
+const HTML_TAG_RE = /<[^<>]*>/g;
+const HTML_SPACE = ' \t\r\n\f';
+
+const textOf = (html: string): string =>
+  decodeNumericEntities(decodeNamedEntities(html.replace(HTML_TAG_RE, '')));
+
+/* `base` with `reading` where its first text or image was. Its other tags stay. */
+function readingInPlaceOf(base: string, reading: string): string {
+  const parts = base.split(/(<[^<>]*>)/); // text at even indexes, tags at odd ones
+  let at = parts.findIndex((p, i) => (i % 2 ? IMAGE_TAG_RE.test(p) : trimHtmlSpace(p) !== ''));
+  if (at < 0) at = 0;
+  return parts.map((p, i) => (i === at ? reading : i % 2 ? p : '')).join('');
+}
+
 /* One `<ruby>…</ruby>`, `tags[first]` to `tags[last]`, without its readings. The
    `ruby` and `rb` tags go too: `extractFirstHeading` turns a tag into a space,
-   which would split the word in a title. */
-function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number): string {
+   which would split the word in a title. `lead` and `trail` say that white space
+   stood before or after a Latin word at the element's edge. */
+function rubyBaseText(
+  html: string,
+  tags: RubyTag[],
+  first: number,
+  last: number,
+): { text: string; lead: boolean; trail: boolean } {
   /* An `<rtc>` with its own `</rtc>` swallows the `<rt>`s inside it. Without
      one it ends at the next part, like `<rt>`. Read backwards, once. */
   const closedRtc = new Set<number>();
@@ -307,6 +331,47 @@ function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number
   /* The last visible character of `out`, and whether white space followed it. */
   let prev = '';
   let spaced = false;
+  let lead = false;
+  const emit = (raw: string): void => {
+    if (raw === '') return;
+    const text = trimHtmlSpace(raw);
+    const visible = text.replace(HTML_TAG_RE, '');
+    spaced ||= HTML_SPACE.includes(raw[0]);
+    /* White space between kanji or kana goes; between two Latin words it is theirs. */
+    if (visible) {
+      if (!prev) lead = spaced && LATIN_RE.test(visible[0]);
+      else if (spaced && LATIN_RE.test(prev) && LATIN_RE.test(visible[0])) out += ' ';
+      prev = visible[visible.length - 1];
+      spaced = false;
+    }
+    out += text;
+    spaced ||= HTML_SPACE.includes(raw[raw.length - 1]);
+  };
+
+  /* A part of the element: base text and the reading that follows it. `second` is a
+     reading layer in `<rtc>`, used when there is no other. */
+  let base: string[] = [];
+  let reading = '';
+  let second = '';
+  let readingClosed = false;
+  /* Whether anything in the element can be read without its readings. */
+  let anyBase = false;
+  const readings: string[] = [];
+  const flush = (): void => {
+    const said = trimHtmlSpace(reading || second);
+    const joined = base.map(trimHtmlSpace).join('');
+    const unreadable =
+      IMAGE_TAG_RE.test(joined) ||
+      textOf(joined).includes('※');
+    if (unreadable && LETTER_OR_NUMBER_RE.test(textOf(said))) emit(readingInPlaceOf(joined, said));
+    else base.forEach(emit);
+    anyBase ||= unreadable || trimHtmlSpace(textOf(joined)) !== '';
+    if (said) readings.push(said);
+    base = [];
+    reading = second = '';
+    readingClosed = false;
+  };
+
   let inReading = false;
   let inRtc = false;
   for (let i = first; i < last; i++) {
@@ -319,22 +384,25 @@ function rubyBaseText(html: string, tags: RubyTag[], first: number, last: number
     } else {
       inRtc = false;
       inReading = false;
+      /* The outer reading of a double-sided ruby is not added to the inner one. */
+      if (tag.name === 'ruby' && tag.closing && (reading || second)) readingClosed = true;
     }
-    if (inReading) continue;
-    const raw = html.slice(tag.end, tags[i + 1].start);
-    const text = trimHtmlSpace(raw);
-    const visible = text.replace(/<[^<>]*>/g, '');
-    spaced ||= raw !== '' && ' \t\r\n\f'.includes(raw[0]);
-    /* White space between kanji or kana goes; between two Latin words it is theirs. */
-    if (visible) {
-      if (spaced && LATIN_RE.test(prev) && LATIN_RE.test(visible[0])) out += ' ';
-      prev = visible[visible.length - 1];
-      spaced = false;
+    const chunk = html.slice(tag.end, tags[i + 1].start);
+    if (inReading) {
+      if (readingClosed || (tag.name === 'rp' && !tag.closing)) continue;
+      if (inRtc || tag.name === 'rtc') second += trimHtmlSpace(chunk);
+      else reading += trimHtmlSpace(chunk);
+      continue;
     }
-    out += text;
-    spaced ||= raw !== '' && ' \t\r\n\f'.includes(raw[raw.length - 1]);
+    if ((reading || second) && (textOf(trimHtmlSpace(chunk)) !== '' || IMAGE_TAG_RE.test(chunk)))
+      flush();
+    base.push(chunk);
   }
-  return out;
+  flush();
+  /* No base at all: the readings are all the element says, as below version 9. */
+  const said = readings.join('');
+  if (!anyBase && LETTER_OR_NUMBER_RE.test(textOf(said))) out += said;
+  return { text: out, lead, trail: spaced && LATIN_RE.test(prev) };
 }
 
 /* Returns the chapter HTML without the `<rt>`, `<rp>` and `<rtc>` of its
@@ -359,22 +427,46 @@ export function stripRubyReadings(html: string): string {
   });
   let out = '';
   let copied = 0;
+  let lastChar = '';
   for (const [first, last] of pairs) {
-    out += html.slice(copied, tags[first].start) + rubyBaseText(html, tags, first, last);
+    const between = html.slice(copied, tags[first].start);
+    const { text, lead, trail } = rubyBaseText(html, tags, first, last);
     copied = tags[last].end;
+    const before = between ? between[between.length - 1] : lastChar;
+    let add = lead && before !== '' && !HTML_SPACE.includes(before) ? ` ${text}` : text;
+    if (trail && !HTML_SPACE.includes(html[copied] ?? ' ')) add += ' ';
+    out += between + add;
+    lastChar = add ? add[add.length - 1] : before;
   }
   return out + html.slice(copied);
 }
 
+/* The inner HTML of the first `<h1>`-`<h3>`, however long: with its readings a heading
+   can pass the 400 characters `findFirstHeading` reads. One search each for the
+   opener, its `>` and the closer, so it stays linear. */
+function firstHeadingInner(html: string): string | null {
+  const open = /<h[1-3]/i.exec(html);
+  if (!open) return null;
+  const gt = html.indexOf('>', open.index);
+  if (gt < 0) return null;
+  const close = /<\/h[1-3]>/gi;
+  close.lastIndex = gt + 1;
+  const c = close.exec(html);
+  return c ? html.slice(gt + 1, c.index) : null;
+}
+
 /* #6245 — a contents-list label is plain text, so it can hold the readings run into the
-   words. When it is the heading's own text, the heading of the cleaned HTML replaces it.
+   words. When it is the heading's own text, the heading without them replaces it.
    `html === cleaned` (every version below 9) leaves the label alone. */
 export function labelWithoutReadings(label: string, html: string, cleaned: string): string {
   if (!label || html === cleaned) return label;
+  const inner = firstHeadingInner(html);
+  if (inner === null) return label;
   const squash = (s: string): string => s.replace(/\s+/g, '');
-  const raw = extractFirstHeading(html);
-  const heading = extractFirstHeading(cleaned);
-  return raw && heading && raw !== heading && squash(raw) === squash(label) ? heading : label;
+  const raw = headingText(inner);
+  const heading = headingText(stripRubyReadings(inner));
+  const fits = heading !== '' && heading.length <= 200;
+  return fits && raw !== heading && squash(raw) === squash(label) ? heading : label;
 }
 
 /* The first heading is what `/<h[1-3][^>]*>([\s\S]{0,400}?)<\/h[1-3]>/i` matched:
@@ -400,6 +492,12 @@ function findFirstHeading(html: string): { start: number; end: number; inner: st
   return null;
 }
 
+/* A heading's inner HTML as one line of text. */
+const headingText = (inner: string): string =>
+  decodeNumericEntities(decodeNamedEntities(inner.replace(/<[^>]+>/g, ' ')))
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /* Pull the first h1/h2/h3 text from chapter HTML so we have a fallback
    when the NCX / spine title is missing or generic. Strips inline tags
    (`<em>`, `<strong>`, `<span>`) from the heading text and collapses
@@ -409,9 +507,7 @@ function findFirstHeading(html: string): { start: number; end: number; inner: st
 export function extractFirstHeading(html: string): string | null {
   const m = findFirstHeading(html);
   if (!m) return null;
-  const raw = decodeNumericEntities(decodeNamedEntities(m.inner.replace(/<[^>]+>/g, ' ')))
-    .replace(/\s+/g, ' ')
-    .trim();
+  const raw = headingText(m.inner);
   if (raw.length === 0 || raw.length > 200) return null;
   return raw;
 }
