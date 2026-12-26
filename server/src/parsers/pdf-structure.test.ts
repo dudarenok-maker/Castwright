@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parsePdf } from './pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
-import { parseText } from './text.js';
+import { parseText, readingNoteCleaner } from './text.js';
 import {
   OUTLINE_TRUST_RATIO,
   TYPO_DEFAULTS,
@@ -325,6 +325,40 @@ describe('restoreOutlineTitles (#6074 review)', () => {
     const parsed = parseText(rewritten, { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
     return restoreOutlineTitles(parsed.chapters, text, located).map((c) => c.title);
   };
+
+  it('finds a Japanese title again after the text has lost its readings (#6245)', () => {
+    const pages = ['港町《みなとまち》\nこれはながいぶんです。', '灯台《とうだい》の夜\nそれはながいよるでした。'];
+    const text = pages.map((p) => p + '\n\n').join('');
+    const { located } = locateOutlineChapters([e('港町《みなとまち》', 0), e('灯台《とうだい》の夜', 1)], text, [0, pages[0].length + 2]);
+    const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: 9 });
+    const clean = readingNoteCleaner(text, 9);
+    expect(restoreOutlineTitles(parsed.chapters, text, located, clean).map((c) => c.title)).toEqual(['港町', '灯台の夜']);
+  });
+
+  it('finds a kept heading line again after it has lost its reading (#6245)', () => {
+    const pages = ['第1章\u3000港町《みなとまち》\nこれはながいぶんです。'];
+    const text = pages[0] + '\n\n';
+    const entry = '第1章 港町《みなとまち》';
+    const { located } = locateOutlineChapters([e(entry, 0)], text, [0]);
+    const parsed = parseText(rewriteLocatedHeadings(text, located), { format: 'plaintext', extractorVersion: 9 });
+    const out = restoreOutlineTitles(parsed.chapters, text, located, readingNoteCleaner(text, 9));
+    // The outline's spacing: the chapter was matched to its entry.
+    expect(out.map((c) => c.title)).toEqual(['第1章 港町']);
+  });
+
+  it('cleans each located line once, however many chapters match none (#6245)', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `Chapter ${i + 1}`);
+    let at = 0;
+    const located = lines.map((title) => {
+      const lineStart = at;
+      at += title.length + 1;
+      return { title, lineStart, lineEnd: lineStart + title.length };
+    }) as Parameters<typeof restoreOutlineTitles>[2];
+    let calls = 0;
+    const clean = (s: string): string => (calls++, s);
+    restoreOutlineTitles(lines.map(() => ({ title: 'none' })), lines.join('\n'), located, clean);
+    expect(calls).toBeLessThanOrEqual(2 * lines.length);
+  });
 
   it('keeps every title on its own chapter when a title-only page is dropped and front matter is added', () => {
     const titles = run(
