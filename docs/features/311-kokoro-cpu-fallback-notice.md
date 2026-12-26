@@ -6,7 +6,7 @@ owner: null
 
 # Kokoro falls back to the CPU, and says so (#6170)
 
-> Status: active (design; not implemented)
+> Status: active (implemented; on-box acceptance owed)
 > Key files: `server/tts-sidecar/scripts/install-ort.mjs`, `server/tts-sidecar/scripts/bootstrap-venv.mjs`, `server/src/tts/ort-restore.ts`, `server/src/upgrade/apply.ts`, `server/src/tts/kokoro-cpu-reason.ts` (new), `server/src/tts/kokoro-install-bootstrap.ts`, `src/components/kokoro-cpu-banner.tsx` (new), `src/components/venv-bootstrap.tsx`, `src/components/kokoro-install.tsx`
 > URL surface: first-run setup (Voice), Admin → Model Manager, one banner on every page
 > OpenAPI ops: `GET /api/setup/models-status` and `GET /api/info` (one new field each)
@@ -50,7 +50,7 @@ This is already told: `DevicePanel` shows "GPU acceleration was configured for K
 
 ### What this does not solve
 
-- **Machines that #6170 already left half-installed.** They have no `.venv-stamp.json`, so the app cannot tell what they were built for and shows no notice. **Rebuild the runtime** in the Model Manager fixes them. The release notes say so.
+- **Machines that #6170 already left half-installed.** They have no `.venv-stamp.json`, so the app cannot tell what they were built for and shows no notice. The updater in v1.16 to v1.18 classifies them as `needs-reinstall` and refuses ("A fresh reinstall is required") before any pip step, and v1.18.0 has no Rebuild button. So the way out is to install 1.19.0 from the download first, then press **Rebuild the runtime** in the Model Manager. The release notes say so.
 - **The in-app update to v1.19.0.** The old release's own `apply.ts` runs the pip steps, and #1228 and #6319, both planned for v1.19.0, change the NVIDIA requirements.
   - Everyone who updates an NVIDIA machine to v1.19.0 from inside the app runs the old release's package steps. If the ONNX Runtime step fails there, the update stops, the old version keeps running, and the person can start the update again.
   - From v1.19.0 on, an update goes on with Kokoro on the CPU.
@@ -189,7 +189,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 
 **Files:** `docs/release-notes-next.md`, `RELEASE_NOTES.md`, `docs/testing/onbox-acceptance-register.md` and its live view, `docs/features/282-ort-pip-consistency-marker.md` (the repair text, around lines 107 and 264).
 
-- Both release notes: what changed, and that a machine where setup stopped at this step needs **Rebuild the runtime** in the Model Manager.
+- Both release notes: what changed, and that a machine where setup stopped at this step needs 1.19.0 installed from the download, then **Rebuild the runtime** in the Model Manager.
 - Register: one row in Group A (the walkthrough below) and one Blocked row (Linux on ARM with an NVIDIA GPU). There is no such machine here; the reporter of #6170 was asked to try v1.19.
 
 ## Review focus
