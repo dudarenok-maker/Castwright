@@ -4140,12 +4140,14 @@ export async function attributeChapterStage2(opts: {
       );
     } catch (err) {
       /* #6294 — the units prompt carries the text twice, so a limit the full-text prompt
-         fits can refuse it: our tokens-per-minute limiter, or the provider's own 400
-         naming a size limit (`status` is the Gemini SDK's field, on a fallback target).
+         fits can refuse it: our tokens-per-minute limiter, or the provider with a 413 or
+         a 400 naming a size limit (`status` is the Gemini SDK's field, on a fallback target).
          After a schema retry the first reply has already been paid for. */
       if (err instanceof RequestExceedsTpmError) return fallBack('over-tpm');
       const status = err instanceof AnalyzerHttpError ? err.httpStatus : (err as { status?: unknown } | null)?.status;
-      if (status === 400 && namesContextOrTokenLimit(String(err))) return fallBack('over-limit');
+      if (status === 413 || (status === 400 && namesContextOrTokenLimit(String(err)))) {
+        return fallBack('over-limit');
+      }
       /* Only an unusable reply falls back. Truncation in particular must reach
          the chunker's re-split; it is still a rejected reply, so it is logged.
          TargetInputOverBudgetError is a refusal before any reply was made. */
