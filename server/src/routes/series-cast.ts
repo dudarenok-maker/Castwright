@@ -24,6 +24,7 @@ import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered } from '../tts/cast-as-rendered.js';
+import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
 
 export const seriesCastRouter = Router();
 
@@ -38,8 +39,9 @@ seriesCastRouter.get('/:bookId/series-cast', async (req: Request, res: Response)
     const byBook = new Map<string, typeof records>();
     for (const r of records) byBook.set(r.bookId, [...(byBook.get(r.bookId) ?? []), r]);
     /* #6259 — with the voices a render gives them, like the open book's own rows. */
+    const load = createWorkspaceCastLoader({ failClosed: true });
     const books = [...byBook.values()].map(async (book) => {
-      const rows = await castAsRendered(book.map((r) => r.character as unknown as CastCharacter));
+      const rows = await castAsRendered(book.map((r) => r.character as unknown as CastCharacter), load);
       return rows.map((c) => ({
         ...c,
         sourceBookId: book[0].bookId,

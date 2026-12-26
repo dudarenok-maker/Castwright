@@ -95,8 +95,16 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   it('cast-as-rendered.ts (rows the client saves back, #6259): one hydration through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, '..', 'tts', 'cast-as-rendered.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
-      ['await withoutDeadSlots(rows)', 'createWorkspaceCastLoader({ failClosed: true })'],
+      ['await withoutDeadSlots(rows)', 'load'],
     ]);
+    expect(src).toContain('load: CastLoader = createWorkspaceCastLoader({ failClosed: true }),');
+  });
+
+  it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {
+    const src = readFileSync(join(__dirname, 'series-cast.ts'), 'utf8');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);
+    expect(src).toContain('const load = createWorkspaceCastLoader({ failClosed: true });');
+    expect(callsTo(src, 'castAsRendered').map((args) => args[1])).toEqual(['load']);
   });
 
   it('voices.ts: hydrates through the one workspace loader it creates, never one of its own', () => {

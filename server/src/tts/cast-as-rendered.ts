@@ -3,6 +3,7 @@
 import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from './hydrate-reused-voice-workspace.js';
+import type { CastLoader } from './hydrate-reused-voice.js';
 import type { CastCharacter } from './synthesise-chapter.js';
 
 /* Read-time migration. Older cast.json files (pre-Kokoro) stored a
@@ -30,11 +31,11 @@ export function normaliseCastCharacter<T extends CastCharacter>(c: T): T {
     in, no stale emotion variant (#4040). Every screen reads these rows, so its labels and Play
     follow the render. The client saves them back, so an unreadable library entry fails closed,
     as on the save path. */
-export async function castAsRendered<T extends CastCharacter>(rows: T[]): Promise<T[]> {
-  const hydrated = await hydrateCastReusedVoices(
-    await withoutDeadSlots(rows),
-    createWorkspaceCastLoader({ failClosed: true }),
-  );
+export async function castAsRendered<T extends CastCharacter>(
+  rows: T[],
+  load: CastLoader = createWorkspaceCastLoader({ failClosed: true }),
+): Promise<T[]> {
+  const hydrated = await hydrateCastReusedVoices(await withoutDeadSlots(rows), load);
   return dropStaleVariants(hydrated.map(normaliseCastCharacter));
 }
 
