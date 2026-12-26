@@ -53,7 +53,8 @@ describe('qwenPipInstallArgs', () => {
 });
 
 /* Both packages own the qwen_tts folder: uninstalling the old one once the new one
-   is installed deletes the new one's files (#1228). */
+   is installed deletes the new one's files (#1228). The Docker files are checked
+   in scripts/tests/docker-files.test.mjs, which CI runs for a docker-only change. */
 describe('no install script uninstalls qwen-tts', () => {
   const UNINSTALLS_QWEN = /\buninstall\b[^;\n]*(?:\n\s*)?[^;\n]*\bqwen[-_]tts(?![-_]hf)/;
   const filesUnder = (dir: string): string[] =>
@@ -67,8 +68,8 @@ describe('no install script uninstalls qwen-tts', () => {
     expect('pip uninstall -y qwen-tts-hf').not.toMatch(UNINSTALLS_QWEN);
   });
 
-  it.each(['server/tts-sidecar/scripts', 'docker'])('in %s', (dir) => {
-    const files = filesUnder(join(REPO, dir));
+  it('in server/tts-sidecar/scripts', () => {
+    const files = filesUnder(join(REPO, 'server/tts-sidecar/scripts'));
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       expect(readFileSync(file, 'utf8'), file).not.toMatch(UNINSTALLS_QWEN);

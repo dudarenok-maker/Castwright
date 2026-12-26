@@ -451,3 +451,17 @@ test('the version list holds the Transformers 5 set, with the Qwen version the a
   }
   assert.ok(!list.some((l) => /^qwen[-_]tts(?![-_]hf)/.test(l)), 'docker/constraints.txt names qwen-tts');
 });
+
+/* Both packages own the qwen_tts folder: uninstalling the old one once the new one
+   is installed deletes the new one's files (#1228). The install scripts are
+   checked in server/src/tts/install-qwen3-helpers.test.ts. */
+test('no Docker file uninstalls qwen-tts', () => {
+  const uninstallsQwen = /\buninstall\b[^;\n]*(?:\n\s*)?[^;\n]*\bqwen[-_]tts(?![-_]hf)/;
+  const files = readdirSync(join(ROOT, 'docker'), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name));
+  assert.ok(files.length > 0);
+  for (const file of [join(ROOT, 'Dockerfile'), ...files]) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), uninstallsQwen, file);
+  }
+});
