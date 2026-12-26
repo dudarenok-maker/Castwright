@@ -125,6 +125,14 @@ So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For E
 
 The bars may be changed until the first scored run, with the owner's agreement; not after. The one exception is row 7's bar at the halfway check, fixed before any halved sample is scored.
 
+## Revision 2026-12-26: the short format was fixed (#6294)
+
+- **Old short format, local English, 120 passages:** `full` 89.81% of speech words right, `compact` 86.20%, a score of −3.61. **undecided** by the rule.
+- **The fix** (plan 298, "Revision 2026-12-26"): the units prompt lists the cast in its own order and gives the text as the book prints it before the numbered lines. All later runs use the fixed format.
+- **20 of the 120 English passages were used to choose the fix.**
+- **The decision bars are unchanged.**
+- **Saved results carried over:** the saved `full` results and the trial's `compact` results are used only because every prompt's SHA-256 is identical to the one this build writes (the first prompt of each passage, rebuilt: 120 of 120 for each format).
+
 ## How the default is stored
 
 `UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.
@@ -149,7 +157,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 
 1. **Table and measurement override.** The table; `resolveStage2Shape` takes the engine; both job paths pass it. `outputShapeOverride` also accepts `'units'`: skips the knob and language list, keeps the structure-engine and forked-prompt conditions; no app caller passes it. An optional callback reports the fallback reason. *Mutations:* read another engine's list; let `'units'` skip the forked-prompt check.
 2. **zh and ja: sentences and echo.** `splitUnitSentences` splits after `。！？…` plus any closing quote or bracket. The echo is the first two characters, cut the same way on both sides of the comparison. The units prompt says so for zh and ja only; other languages' prompts stay byte-identical. *Tests* use the committed zh and ja files. *Mutations:* drop the closing-bracket rule; cut only one side. Also fix one German case in the same function's input: `„Geh jetzt“sagte er` (no space) must keep the closing mark with the speech.
-3. **zh and ja: names and splits.** `orderRosterByMentions` finds names inside unspaced text (it now sees 4 of 52 mentions in zh Coalfall); `locateSplit` works on characters there. *Mutations:* go back to whole tokens in each.
+3. **zh and ja: names and splits.** `orderRosterByMentions` finds names inside unspaced text (it now sees 4 of 52 mentions in zh Coalfall); `locateSplit` works on characters there. *Mutations:* go back to whole tokens in each. Since 2026-12-26 (#6294) the names half is gone: the cast is listed in its own order and `orderRosterByMentions` is removed.
 4. **Import.** Unwrapping with an offset map; PDNC fetch; labels with start and end offsets (a new schema, since the harness's own has none); aliases; the three quote styles. *Tests* on a small invented novel. *Mutations:* skip the unwrap; ignore aliases; convert only the labelled quote marks. Two tickets: text (unwrap, quote styles), then PDNC (fetch, labels, aliases).
 5. **Runner.** `run --engine <e> --group <g> --max-minutes <m>` works through the manifest and stops cleanly at the limit; a restart continues. Saves every raw reply in the corpus folder, so a scoring bug never needs the GPU again. Each line carries build, model, context size and prompt hashes; a mismatch is refused. If the GPU disappears it stops at once and says so, without recording that passage as failed. *Mutations:* redo finished arms; ignore a mismatch; count a lost GPU as a failed arm.
 6. **Scorer and `decide()`.** *Tests:* each row of the rule alone and their order; a reproducible bootstrap; the simulation. *Mutations:* each row removed; resample passages instead of books.

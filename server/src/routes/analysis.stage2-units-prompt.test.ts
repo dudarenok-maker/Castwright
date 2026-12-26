@@ -208,24 +208,35 @@ describe('stage-2 units prompt echo wording by language (#6180)', () => {
   });
 });
 
-describe('stage-2 roster order in a zh or ja units prompt (#6180)', () => {
+describe('stage-2 units prompt in zh and ja (#6294)', () => {
   const cast = {
     characters: [
       { id: 'bei', name: '贝林', role: 'Mason' },
       { id: 'bu', name: '布兰', role: 'Mason' },
     ],
   } as unknown as Stage1Output;
+  /* 布兰, listed last, is the only one named. */
   const body = '然后布兰说，布兰走了。';
+  const unitLines = '1: x';
   const rosterOf = (prompt: string) => [...prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1]);
+  const block = `First the text as the book prints it. Read it to learn who is present and who speaks:
 
-  it.each(['zh', 'ja'])('finds names inside unspaced %s text', (language) => {
+<text>
+${body}
+</text>
+
+The same text again, split into the numbered lines to answer:
+
+${unitLines}`;
+
+  it.each(['zh', 'ja'])('keeps the cast order and gives the %s text as prose', (language) => {
     const whole = buildStage2ChapterInbox(
       'm-1',
       'Synthetic Book',
       cast,
       { ...chapter, body },
       null,
-      '1: x',
+      unitLines,
       language,
     );
     const section = buildStage2ChunkInbox(
@@ -237,10 +248,12 @@ describe('stage-2 roster order in a zh or ja units prompt (#6180)', () => {
       null,
       null,
       null,
-      '1: x',
+      unitLines,
       language,
     );
-    expect(rosterOf(whole)).toEqual(['bu', 'bei']);
-    expect(rosterOf(section)).toEqual(['bu', 'bei']);
+    for (const prompt of [whole, section]) {
+      expect(rosterOf(prompt)).toEqual(['bei', 'bu']);
+      expect(prompt.endsWith(`\n\n${block}\n`)).toBe(true);
+    }
   });
 });

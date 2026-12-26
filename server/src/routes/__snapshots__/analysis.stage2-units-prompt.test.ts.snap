@@ -406,6 +406,16 @@ language:
 
 ## Chapter 3 — The Crossing
 
+First the text as the book prints it. Read it to learn who is present and who speaks:
+
+<text>
+"Cast off," said Wren.
+
+The rope fell.
+</text>
+
+The same text again, split into the numbered lines to answer:
+
 1: x
 "
 `;
@@ -483,6 +493,14 @@ language:
    the person being addressed.
 
 ## Section to attribute (Chapter 3 — The Crossing)
+
+First the text as the book prints it. Read it to learn who is present and who speaks:
+
+<text>
+"Hold the line," said Wren.
+</text>
+
+The same text again, split into the numbered lines to answer:
 
 1: x
 "
