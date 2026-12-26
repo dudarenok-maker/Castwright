@@ -208,4 +208,32 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     fireEvent.click(screen.getByRole('button', tryAgain));
     expect(await screen.findByText(couldNot)).toBeInTheDocument();
   });
+
+  function stubRefusedRetry(error: string) {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse({ id: '1', status: 'error', step: null, error, ortOutcome: null })),
+    );
+  }
+
+  it('keeps the installed card when a retry is refused, with the sentence by the button', async () => {
+    const refusal = 'Cannot install while a chapter is being generated.';
+    stubRefusedRetry(refusal);
+    const onInstalled = vi.fn();
+    render(<KokoroInstall status={ready} cpuReason="not-installed" onInstalled={onInstalled} />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(screen.getByTestId('kokoro-install-ready')).toBeInTheDocument();
+    expect(screen.queryByText('Kokoro install failed')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', tryAgain)).toBeEnabled();
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the failure card when the re-read says the retry left nothing that loads', async () => {
+    stubRefusedRetry('Kokoro cannot load until it is repaired.');
+    const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    await screen.findByText('Kokoro cannot load until it is repaired.');
+    rerender(<KokoroInstall status={ready} cpuReason={null} />);
+    expect(screen.getByText('Kokoro install failed')).toBeInTheDocument();
+  });
 });

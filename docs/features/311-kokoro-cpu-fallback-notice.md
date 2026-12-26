@@ -180,7 +180,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 **Files:** `venv-bootstrap.tsx`, `kokoro-install.tsx`, `step-voice.tsx`, `model-manager.tsx`; tests.
 
 - The runtime card shows the sentence next to the existing AMD line, in its ready state.
-- The Kokoro card takes `cpuReason`. Under "Kokoro is installed" it adds "It runs on the CPU on this machine." for `no-build`, and "It runs on the CPU for now." with a button **Try the GPU again** for `not-installed`. The button starts the existing install job.
+- The Kokoro card takes `cpuReason`. Under "Kokoro is installed" it adds "It runs on the CPU on this machine." for `no-build`, and "It runs on the CPU for now." with a button **Try the GPU again** for `not-installed`. The button starts the existing install job. A retry that is refused or fails keeps the installed card and shows the server's sentence by the button, unless the re-read says nothing loads any more (a null reason); then the card says the install failed.
 - When a finished job has `ortOutcome: 'cpu-fallback'` and the reason is `not-installed`, the card adds "The GPU support could not be installed. Check your internet connection and free disk space, then try again. The server log has the details."
 
 **Tests:** both cards per reason and for null; the button is there for `not-installed` only and posts the job; the sentence after a job that ended `cpu-fallback`, and not after `swapped`, nor for `no-build` (on ARM every Kokoro install ends `cpu-fallback`, and trying again cannot help).

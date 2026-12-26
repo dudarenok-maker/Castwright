@@ -10,7 +10,7 @@
    download has no single byte total). Kokoro is the DEFAULT engine — copy frames
    it as such. */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PrimaryButton } from './primitives';
 import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { KokoroCpuReason } from './kokoro-cpu-notice';
@@ -40,6 +40,8 @@ export function KokoroInstall({
   const [job, setJob] = useState<KokoroInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* The job came from "Try the GPU again", on a Kokoro that already worked. */
+  const [gpuRetry, setGpuRetry] = useState(false);
 
   const lost = useInstallJobPoll('/api/kokoro/install', job, setJob, () => onInstalled?.());
 
@@ -59,6 +61,15 @@ export function KokoroInstall({
 
   const ready = (status.state === 'ready' || status.state === 'loaded') && !status.packageBroken;
 
+  /* A retry that fails leaves Kokoro as it was, so re-read and keep the
+     installed card. The re-read drops the reason when nothing loads any more,
+     which brings up the failure card. */
+  useEffect(() => {
+    if (gpuRetry && job?.status === 'error') onInstalled?.();
+  }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
+  const retryFailed =
+    gpuRetry && job?.status === 'error' && ready && cpuReason === 'not-installed';
+
   /* Only `not-installed` can be retried: on ARM (`no-build`) every install ends
      `cpu-fallback`, and trying again cannot help. */
   const gpuSupportFailed =
@@ -69,7 +80,7 @@ export function KokoroInstall({
       </p>
     ) : null;
 
-  if (!job || job.status === 'installed') {
+  if (!job || job.status === 'installed' || retryFailed) {
     if (ready) {
       return (
         <div
@@ -101,7 +112,10 @@ export function KokoroInstall({
               <p className="flex-1 text-xs text-amber-800">It runs on the CPU for now.</p>
               <button
                 type="button"
-                onClick={() => void startInstall()}
+                onClick={() => {
+                  setGpuRetry(true);
+                  void startInstall();
+                }}
                 disabled={busy}
                 className="min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs font-semibold text-ink hover:bg-ink/5 disabled:opacity-50"
               >
@@ -110,6 +124,7 @@ export function KokoroInstall({
             </div>
           )}
           {gpuSupportFailed}
+          {retryFailed && <p className="text-xs text-rose-700">{job?.error ?? 'Install failed.'}</p>}
           {error && <p className="text-xs text-rose-700">{error}</p>}
         </div>
       );
