@@ -7073,6 +7073,15 @@ export interface components {
              */
             declinedVoiceUuids?: string[];
             /**
+             * @description This row was given a voice of its own while it shared one (#6283):
+             *     Assign, removing a My voices voice, "Don't reuse", or removing the
+             *     alias that named it. While it equals `voiceId`, no write to that
+             *     `voiceId` reaches the row; the id only says where its voice file
+             *     is. A series rebaseline removes it. Server-owned, like
+             *     `sharedVoiceId`.
+             */
+            ownVoiceId?: string;
+            /**
              * @description Marks this row's voice link as real: two cast rows of one person
              *     share the voice written under this id (#6283). It counts only while
              *     it equals `voiceId`, so any later change of the link voids it. A row

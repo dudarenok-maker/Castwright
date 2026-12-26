@@ -531,6 +531,7 @@ async function applyToBookLocked(
     }
     const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
     /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
+    delete next.ownVoiceId; // the rebaseline puts the row on the shared voice again
     if (canonicalVoiceId === c.id) delete next.sharedVoiceId;
     else next.sharedVoiceId = canonicalVoiceId;
     if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;

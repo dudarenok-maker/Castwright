@@ -18,6 +18,7 @@ import type { NotSamePersonRecord, StoredSuggestion } from './reanalysis-types.j
 export const PRESERVED_VOICE_FIELDS = [
   'voiceId',
   'sharedVoiceId',
+  'ownVoiceId',
   'voiceUuid',
   'voiceState',
   'matchedFrom',

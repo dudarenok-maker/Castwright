@@ -10384,6 +10384,15 @@ components:
             (#3992): "not THIS voice" also excludes any other book holding the
             same uuid, so declining Book Two cannot re-link the row to Book One
             when both hold one voice. Server-owned like `declinedVoiceFrom`.
+        ownVoiceId:
+          type: string
+          description: |
+            This row was given a voice of its own while it shared one (#6283):
+            Assign, removing a My voices voice, "Don't reuse", or removing the
+            alias that named it. While it equals `voiceId`, no write to that
+            `voiceId` reaches the row; the id only says where its voice file
+            is. A series rebaseline removes it. Server-owned, like
+            `sharedVoiceId`.
         sharedVoiceId:
           type: string
           description: |

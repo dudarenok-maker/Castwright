@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   borrowsVoiceLink,
   withoutDeadSlots,
+  withOwnVoice,
   withoutVoiceLink,
   type BorrowableRow,
 } from './borrowed-voice-link.js';
@@ -111,7 +112,38 @@ describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
     expect(borrowsVoiceLink(own, [other, own])).toBe(false);
   });
 
-  it('withoutVoiceLink drops the mark', () => {
-    expect(withoutVoiceLink<Row>({ id: 'bob', voiceId: 'v', sharedVoiceId: 'w' })).toEqual({ id: 'bob' });
+  it('withoutVoiceLink drops both marks', () => {
+    expect(withoutVoiceLink<Row>({ id: 'bob', voiceId: 'v', sharedVoiceId: 'w', ownVoiceId: 'w' })).toEqual({
+      id: 'bob',
+    });
+  });
+
+  /* A row given a voice of its own while it shared one: borrowed whatever else the book holds. */
+  it.each<[string, Row]>([
+    ['alone in its book', { id: 'bob', voiceId: 'v' }],
+    ['with a link that names a book', { id: 'bob', voiceId: 'v', matchedFrom: { bookId: 'b1' } }],
+  ])('an own-voice mark equal to voiceId means borrowed, %s', (_what, row) => {
+    expect(borrowsVoiceLink(row, [row])).toBe(false);
+    const own: Row = { ...row, ownVoiceId: 'v' };
+    expect(borrowsVoiceLink(own, [own])).toBe(true);
+  });
+
+  it('an own-voice mark that differs from voiceId changes nothing', () => {
+    const row: Row = { id: 'bob', voiceId: 'v', ownVoiceId: 'w' };
+    expect(borrowsVoiceLink(row, [row])).toBe(false);
+    const own: Row = { id: 'bob', voiceId: 'bob', ownVoiceId: 'bob' };
+    expect(borrowsVoiceLink(own, [own])).toBe(false);
+  });
+
+  it('withOwnVoice turns a counting shared mark into an own-voice mark, and nothing else', () => {
+    expect(withOwnVoice<Row>({ id: 'bob', voiceId: 'v', sharedVoiceId: 'v' })).toEqual({
+      id: 'bob',
+      voiceId: 'v',
+      ownVoiceId: 'v',
+    });
+    const stale: Row = { id: 'bob', voiceId: 'v', sharedVoiceId: 'w' };
+    expect(withOwnVoice(stale)).toBe(stale);
+    const linked: Row = { id: 'bob', voiceId: 'v' };
+    expect(withOwnVoice(linked)).toBe(linked);
   });
 });

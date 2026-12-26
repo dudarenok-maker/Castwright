@@ -55,6 +55,7 @@ import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../wor
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
+  withOwnVoice,
   hasSlot,
   slotOnLinkFile,
   voiceLinkId,
@@ -817,7 +818,8 @@ export function withDeclineMark(row: MarkedCharacter, fromBookId: string | undef
     delete next.matchedFrom;
     if (row.voiceState !== 'locked' && row.voiceState !== 'tuned') next.voiceState = 'generated';
   }
-  return next;
+  /* #6283 — "Don't reuse" (and a copy onto a linked row) also ends a shared voice. */
+  return fromBookId ? withOwnVoice(next) : next;
 }
 
 /* #3992 — the books a separation must hold: the row's own and those of its

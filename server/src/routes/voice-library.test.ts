@@ -6091,6 +6091,7 @@ describe('the shared-voice mark on a My voices assign and unassign (#6283)', () 
     expect(res.status).toBe(200);
     const [chosen, other] = await rowsOf(bookDir);
     expect(chosen).not.toHaveProperty('sharedVoiceId');
+    expect(chosen).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
     expect(other.sharedVoiceId).toBe('wren');
   });
 
@@ -6109,6 +6110,7 @@ describe('the shared-voice mark on a My voices assign and unassign (#6283)', () 
     expect((await unassign('mark-2')).status).toBe(200);
     const [chosen, other] = await rowsOf(bookDir);
     expect(chosen).not.toHaveProperty('sharedVoiceId');
+    expect(chosen.ownVoiceId).toBe('wren');
     expect(other.sharedVoiceId).toBe('wren');
   });
 });

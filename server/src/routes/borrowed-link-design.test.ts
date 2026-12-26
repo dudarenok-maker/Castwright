@@ -177,6 +177,9 @@ beforeAll(async () => {
   const { bookStateRouter } = await import('./book-state.js');
   const { castTierRouter } = await import('./cast-tier.js');
   const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
+  const { castCopyVoiceRouter } = await import('./cast-copy-voice.js');
+  const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
+  const { castAliasesRouter } = await import('./cast-aliases.js');
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   ({ readRowForDesign } = await import('./qwen-voice.js'));
   app = express();
@@ -187,6 +190,9 @@ beforeAll(async () => {
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', castTierRouter);
   app.use('/api/books', voiceOverrideLinkedRouter);
+  app.use('/api/books', castCopyVoiceRouter);
+  app.use('/api/books', castDeclineVoiceLinkRouter);
+  app.use('/api/books', castAliasesRouter);
   app.use('/api/voices', voicesRouter);
 });
 
@@ -836,6 +842,151 @@ describe('rows a series rebaseline put on one voice (#6283)', () => {
     expect(readRow('Book One', 'wren')).toEqual(wren);
 
     expect((await override('wren', { engine: 'kokoro', name: 'bm_george' })).status).toBe(204);
+    expect(readRow('Book One', 'wren-sparrow')).toEqual(sparrow);
+  });
+
+  const george = { engine: 'kokoro', name: 'bm_george' };
+  /* Two rows of one person in a later book that has no row with the shared id. */
+  const noHolder = async (wrenUuid: string | undefined = 'wren-uuid') => {
+    const key = wrenUuid ? `qwen-${wrenUuid}` : 'qwen-wren';
+    writePt(key, 'WREN-VOICE');
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook('Book One', 1, [
+      row('wren', {
+        name: 'Wren',
+        aliases: ['Wren Sparrow', 'Wren Ashby'],
+        ...(wrenUuid ? { voiceUuid: wrenUuid } : {}),
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: key } },
+      }),
+      row('bob', { voiceUuid: 'bob-uuid', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-bob-uuid' } } }),
+    ]);
+    writeBook('Book Two', 2, [row('wren-ashby', { name: 'Wren Ashby' }), row('wren-sparrow', { name: 'Wren Sparrow' })]);
+    /* With no uuid the route refuses a `qwen-` name; such a row renders from the file under
+       `voiceId` whatever its slot is called. */
+    const override = { engine: 'qwen', name: wrenUuid ? key : 'Wren voice' };
+    const res = await post('Book One', 'wren/voice-override-linked', { override });
+    expect(res.status).toBe(200);
+    for (const id of ['wren-ashby', 'wren-sparrow'])
+      expect(readRow('Book Two', id)).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
+  };
+  const overrideRowTwo = (value: Row | null) =>
+    request(app)
+      .put('/api/voices/wren-sparrow/override')
+      .send({ override: value, scope: 'book', bookId: bookId('Book Two') });
+  const copyBob = () =>
+    post('Book Two', 'wren-sparrow/copy-voice', {
+      sourceBookId: bookId('Book One'),
+      sourceCharacterId: 'bob',
+      replace: true,
+    });
+
+  it.each([
+    ['a preset pick', () => overrideRowTwo(kokoro)],
+    ['Auto', () => overrideRowTwo(null)],
+    ["a copy of another character's voice", copyBob],
+  ])('after %s the row stays as chosen, with no row of the shared id in its book', async (_what, write) => {
+    await noHolder();
+    expect((await write()).status).toBe(200);
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+
+    expect((await override('wren', george)).status).toBe(204);
+    expect(readRow('Book Two', 'wren-sparrow')).toEqual(sparrow);
+    expect(readRow('Book Two', 'wren-ashby').overrideTtsVoices.kokoro).toEqual({ name: 'bm_george' });
+    /* And the other way: a pick on her own id stays with her. */
+    const ashby = readRow('Book Two', 'wren-ashby');
+    expect((await overrideRowTwo(kokoro)).status).toBe(200);
+    expect(readRow('Book Two', 'wren-ashby')).toEqual(ashby);
+  });
+
+  it('a copy drops the shared link, so the row has a card of its own', async () => {
+    await noHolder();
+    expect((await copyBob()).status).toBe(200);
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+    expect(sparrow).not.toHaveProperty('voiceId');
+    expect(sparrow).not.toHaveProperty('sharedVoiceId');
+  });
+
+  it('a designed voice with no uuid keeps playing from its file after a preset pick', async () => {
+    await noHolder('');
+    expect((await overrideRowTwo(kokoro)).status).toBe(200);
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+    expect(sparrow.voiceUuid).toBeUndefined();
+    expect(readPt(`qwen-${sparrow.voiceId}`)).toBe('WREN-VOICE');
+
+    expect((await override('wren', george)).status).toBe(204);
+    expect(readRow('Book Two', 'wren-sparrow')).toEqual(sparrow);
+  });
+
+  it('a later rebaseline of the character puts the row on the shared voice again', async () => {
+    await noHolder();
+    expect((await overrideRowTwo(kokoro)).status).toBe(200);
+    const res = await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    expect(res.status).toBe(200);
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+    expect(sparrow).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
+    expect(sparrow).not.toHaveProperty('ownVoiceId');
+  });
+
+  /* Book Two's two rows, both linked to Book One's Wren before the rebaseline. */
+  const linkedRows = async (holder: boolean) => {
+    writePt(KEY, 'WREN-VOICE');
+    const from = () => ({
+      matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', bookTitle: 'Book One', confidence: 1 },
+      voiceState: 'reused',
+    });
+    writeBook('Book One', 1, [
+      row('wren', {
+        name: 'Wren',
+        aliases: ['Wren Sparrow'],
+        voiceUuid: 'wren-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: KEY } },
+      }),
+    ]);
+    writeBook('Book Two', 2, [
+      ...(holder ? [row('wren', { name: 'Wren', ...from() })] : []),
+      row('wren-sparrow', { name: 'Wren Sparrow', ...from() }),
+    ]);
+    const res = await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    expect(res.status).toBe(200);
+    expect(readRow('Book Two', 'wren-sparrow').sharedVoiceId).toBe('wren');
+  };
+
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('after "Don\'t reuse", %s a row of the shared id, a pick on the other book does not reach the row', async (_w, holder) => {
+    await linkedRows(holder);
+    const res = await post('Book Two', 'wren-sparrow/decline-voice-link', { fromBookId: bookId('Book One') });
+    expect(res.status).toBe(200);
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+    expect(sparrow).not.toHaveProperty('sharedVoiceId');
+
+    const pick = await request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: george, scope: 'series', bookId: bookId('Book One') });
+    expect(pick.status).toBe(204);
+    expect(readRow('Book One', 'wren').overrideTtsVoices.kokoro).toEqual({ name: 'bm_george' });
+    expect(readRow('Book Two', 'wren-sparrow')).toEqual(sparrow);
+  });
+
+  it.each([
+    ['removing the alias', 'unlink-alias', {}],
+    ['moving the alias to another character', 'repoint-alias', { targetCharacterId: 'cal' }],
+  ])('%s that names the second row takes it off the shared voice', async (_what, route, extra) => {
+    await rebaselined();
+    const before = readRow('Book One', 'wren-sparrow');
+    const res = await post('Book One', route, { sourceCharacterId: 'wren', aliasName: 'Wren Sparrow', ...extra });
+    expect(res.status).toBe(200);
+    const sparrow = readRow('Book One', 'wren-sparrow');
+    /* Nothing audible changes: only the share ends. */
+    const { sharedVoiceId: _gone, ...rest } = before;
+    expect(sparrow).toEqual({ ...rest, ownVoiceId: 'wren' });
+
+    expect((await override('wren', george)).status).toBe(204);
+    const again = await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    expect(again.status).toBe(200);
     expect(readRow('Book One', 'wren-sparrow')).toEqual(sparrow);
   });
 });

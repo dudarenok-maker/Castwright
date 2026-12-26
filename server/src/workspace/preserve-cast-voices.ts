@@ -142,8 +142,8 @@ export function preserveDeclinedVoiceFromOnCastWrite<T extends { id: string }>(
   });
 }
 
-/* #6283 — `sharedVoiceId` is server-owned, like `declinedVoiceFrom` above: the
-   whole-roster cast PUT takes it from disk, absent included. */
+/* #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned, like `declinedVoiceFrom`
+   above: the whole-roster cast PUT takes them from disk, absent included. */
 export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
   existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
   incoming: T[],
@@ -154,8 +154,10 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     const old = byId.get(inc.id);
     if (!old) return inc;
     const merged = { ...(inc as Record<string, unknown>) };
-    if (old.sharedVoiceId === undefined) delete merged.sharedVoiceId;
-    else merged.sharedVoiceId = old.sharedVoiceId;
+    for (const key of ['sharedVoiceId', 'ownVoiceId']) {
+      if (old[key] === undefined) delete merged[key];
+      else merged[key] = old[key];
+    }
     return merged as T;
   });
 }

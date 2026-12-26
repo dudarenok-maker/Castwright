@@ -29,6 +29,7 @@ import { loadCastMerges } from '../store/cast-merges.js';
 import { slug } from '../workspace/paths.js';
 import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
 import { castIdentityBusyRefusal } from './book-state.js';
+import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
 
 export const castAliasesRouter = Router();
 
@@ -67,6 +68,18 @@ interface UnlinkResponse {
       source character — the candidates the user reviews + reattributes in
       the Reattribute Lines modal. */
   impactedChapters: ImpactedChapter[];
+}
+
+/* #6283 — an alias taken off a character says that name is not that character. A row of that name
+   on a shared voice with it leaves the share: its voice stays, and later changes of the
+   character's voice no longer reach it. */
+function endSharedVoice(rows: CharacterOutput[], source: CharacterOutput, aliasKey: string): CharacterOutput[] {
+  const linkId = source.voiceId ?? source.id;
+  const named = (c: CharacterOutput) =>
+    [c.name, ...(c.aliases ?? [])].some((n) => n.trim().toLowerCase() === aliasKey);
+  return rows.map((c) =>
+    c.id !== source.id && (c.voiceId ?? c.id) === linkId && named(c) ? withOwnVoice(c) : c,
+  );
 }
 
 function normaliseAlias(s: unknown): string {
@@ -168,7 +181,8 @@ castAliasesRouter.post(
       );
       nextCharacters.push(newCharacter);
 
-      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
+      const characters = endSharedVoice(nextCharacters, source, aliasKey);
+      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
 
       /* srv-1 — prefer the deterministic merge journal. A journal entry that
          records THIS alias (sourceName) being merged onto THIS character
@@ -278,7 +292,8 @@ castAliasesRouter.post(
         return c;
       });
 
-      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters: nextCharacters });
+      const characters = endSharedVoice(nextCharacters, source, aliasKey);
+      await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
 
       /* Lineage is identical to unlink — same source-attributed candidate lines.
          Only the destination differs, and that never touches manuscript-edits. */
