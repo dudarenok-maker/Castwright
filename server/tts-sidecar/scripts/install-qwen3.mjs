@@ -446,7 +446,7 @@ function main() {
   const code = `from qwen_tts import Qwen3TTSModel; ${prefetch}; print("[install-qwen3] prefetch ok")`;
   if (run(python, ['-c', code], env) !== 0) {
     step('FAIL: model pre-fetch failed. Check network, disk space, and that');
-    step('      qwen-tts-hf imported cleanly. You can retry; downloads resume.');
+    step('      qwen-tts-hf imported cleanly. You can retry.');
     process.exit(1);
   }
 

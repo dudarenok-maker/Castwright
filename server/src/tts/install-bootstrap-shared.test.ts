@@ -102,7 +102,7 @@ describe('runChild stall message resume claim (#6045)', () => {
   });
 
   it('another engine keeps the resume wording by default', async () => {
-    const msg = await stallMessage({ ...opts, engineLabel: 'install-qwen3' });
+    const msg = await stallMessage({ ...opts, engineLabel: 'install-kokoro' });
     expect(msg).toMatch(/Retry the install \(downloads resume\)/);
   });
 });

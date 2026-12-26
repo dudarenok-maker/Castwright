@@ -40,9 +40,9 @@ export interface RunChildOpts {
   childIdleTimeoutMs?: number;
   /** Engine label for idle-timeout error message (e.g., 'install-qwen3'). */
   engineLabel: string;
-  /** Whether a retried install resumes its download. Defaults to true (the HF
-      downloads of Qwen, Kokoro and Whisper do); Coqui's XTTS fetch restarts
-      from zero, so its bootstrap sets false and the stall message drops the claim. */
+  /** Whether the stall message says a retried install resumes its download.
+      Defaults to true. Qwen, Coqui and Whisper set false for their installer
+      child: a retry fetches the unfinished file again from zero. */
   downloadsResume?: boolean;
 }
 
