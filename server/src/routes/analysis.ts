@@ -272,10 +272,10 @@ import {
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
-  hasWrappedLines,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
+import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3677,7 +3677,11 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
    can drive it with their own ParseChapterOptions. `sentences` is the model's
    output, `stage1` the already-deduplicated roster, `conventions` the non-null
    value the caller resolved. The caller keeps the gate, `result.sentences =
-   examined.sentences`, the snapshots, escalation and the report. */
+   examined.sentences`, the snapshots, escalation and the report.
+
+   #6303 — a chapter with wrapped lines is read from its joined text when the lines can
+   be joined. The returned `body` is the text every span offset belongs to; the stored
+   body is not. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;
@@ -3685,7 +3689,8 @@ export function runStructureEngine(args: {
   conventions: NonNullable<ReturnType<typeof conventionsFor>>;
   structureOptions?: ParseChapterOptions;
 }) {
-  const { sentences, body, stage1, conventions, structureOptions } = args;
+  const { sentences, stage1, conventions, structureOptions } = args;
+  const { body, wrapped } = structureText(args.body, conventions);
   const index = buildNameIndex(stage1.characters, conventions);
   const paras = parseChapterStructure(body, index, structureOptions);
   const firstPersonId = findFirstPersonCharacter(stage1.characters, conventions);
@@ -3699,8 +3704,9 @@ export function runStructureEngine(args: {
     /* #2253 — the language's own turn marker, so a merged paragraph (#2254)
        costs the engine its structural evidence but not the speaker. */
     dialogueOpen: conventions.dialogueOpen,
+    ...(wrapped ? { wrapped: { body, conventions } } : {}),
   });
-  return { examined, paras, alignment, rosterIds };
+  return { examined, body, paras, alignment, rosterIds };
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
@@ -4193,7 +4199,7 @@ export async function attributeChapterStage2(opts: {
      above, which already resolves conventions independently of this knob. */
   const conventions = conventionsFor(opts.stageCall.language);
   if (structureEnabled && conventions) {
-    const { examined, paras, alignment, rosterIds } = runStructureEngine({
+    const { examined, body: structureBody, paras, alignment, rosterIds } = runStructureEngine({
       sentences: result.sentences,
       body: opts.chapter.body,
       stage1,
@@ -4230,7 +4236,7 @@ export async function attributeChapterStage2(opts: {
           sentences: examined.sentences,
           flags: examined.flags,
           paras,
-          body: opts.chapter.body,
+          body: structureBody,
           analyzer: escalationAnalyzer,
           manuscriptId: opts.manuscriptId,
           chapterId: opts.chapter.id,

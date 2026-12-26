@@ -42,6 +42,23 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
   };
 });
 
+/* The sidecar of a variant design: every render succeeds and leaves its staged file. */
+vi.mock('undici', async (importOriginal) => {
+  const { writesStagedPt } = await import('../test-utils/staged-sidecar-fetch.js');
+  const answer = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
+    arrayBuffer: async () => new Uint8Array(24_000).buffer,
+    json: async () => ({}),
+  });
+  return { ...(await importOriginal<typeof import('undici')>()), fetch: writesStagedPt(answer) };
+});
+vi.mock('../gpu/gpu-load.js', () => ({
+  withGpuLoad: async (fn: () => Promise<unknown>) => fn(),
+  GpuBusyError: class GpuBusyError extends Error {},
+}));
+
 /* Rows cross the HTTP boundary as plain JSON. */
 type Row = Record<string, any>;
 
@@ -52,9 +69,11 @@ const clientModule = (file: string) =>
 let workspaceRoot: string;
 let app: Express;
 let withSavedVoices: (now: Row[], before: Row[], saved: Row[] | undefined) => Row[];
+let withoutBorrowedVoice: (row: Row) => Row;
 let castSlice: { reducer: (s: any, a: any) => { characters: Row[] }; actions: Record<string, any> };
 let renderVoice: (row: Row, engine: TtsEngine) => Promise<string>;
 const envBefore = { ws: process.env.WORKSPACE_DIR, us: process.env.USER_SETTINGS_FILE };
+const samplesBefore = process.env.VOICE_SAMPLE_AUDIO_DIR;
 
 const AUTHOR = 'Borrow Author';
 const idOf = (series: string, title: string) => `borrow__${series}__${title}`;
@@ -93,11 +112,13 @@ beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-borrowed-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
   process.env.USER_SETTINGS_FILE = join(workspaceRoot, 'user-settings.json');
+  process.env.VOICE_SAMPLE_AUDIO_DIR = join(workspaceRoot, 'samples');
   const { voicesRouter } = await import('./voices.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
   const { castLinkPriorRouter } = await import('./cast-link-prior.js');
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  const { castDesignRouter } = await import('./cast-design.js');
   const { withoutDeadSlots } = await import('../workspace/borrowed-voice-link.js');
   const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
   const { pickVoiceForEngine } = await import('../tts/voice-mapping.js');
@@ -109,12 +130,13 @@ beforeAll(async () => {
   app.use('/api/books', castDeclineVoiceLinkRouter);
   app.use('/api/books', castLinkPriorRouter);
   app.use('/api/books', qwenVoiceRouter);
+  app.use('/api/books', castDesignRouter);
   /* What generation.ts does to a row on disk before it picks a voice. */
   renderVoice = async (row, engine) => {
     const [c] = await hydrateCastReusedVoices(await withoutDeadSlots([row as CastCharacter]));
     return pickVoiceForEngine((c.ttsEngine ?? engine) as TtsEngine, toVoiceLike(c), buildHintFromCast(c));
   };
-  ({ withSavedVoices } = await clientModule('lib/saved-voices.ts'));
+  ({ withSavedVoices, withoutBorrowedVoice } = await clientModule('lib/saved-voices.ts'));
   ({ castSlice } = await clientModule('store/cast-slice.ts'));
 });
 
@@ -123,6 +145,8 @@ afterAll(() => {
   else process.env.WORKSPACE_DIR = envBefore.ws;
   if (envBefore.us === undefined) delete process.env.USER_SETTINGS_FILE;
   else process.env.USER_SETTINGS_FILE = envBefore.us;
+  if (samplesBefore === undefined) delete process.env.VOICE_SAMPLE_AUDIO_DIR;
+  else process.env.VOICE_SAMPLE_AUDIO_DIR = samplesBefore;
   rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -467,6 +491,66 @@ describe('an emotion variant designed on a linked row (#6259)', () => {
     );
     await save(S, 'Later', rows);
     expect(onDisk(S, 'Later')[0].overrideTtsVoices).toEqual({ kokoro: { name: 'am_onyx' }, qwen });
+  });
+});
+
+describe('an emotion variant designed after a cast save copied the linked voice (#6259)', () => {
+  const sad = { name: 'qwen-eliza__sad' };
+  const modelKey = 'qwen3-tts-0.6b';
+  /* Each returns the rows that its answer carries. */
+  const DESIGNS: Record<string, (url: string) => Promise<Row[] | undefined>> = {
+    'the design route': async (url) => {
+      const res = await request(app)
+        .post(`${url}/cast/eliza/design-voice`)
+        .send({ sampleVoiceId: 'eliza', modelKey, emotion: 'sad' });
+      expect(res.body.error).toBeUndefined();
+      return res.body.castVoices;
+    },
+    'the full-cast job': async (url) => {
+      const res = await request(app)
+        .post(`${url}/cast/design`)
+        .send({ characterIds: [], modelKey, scope: 'variants', variantTasks: [{ characterId: 'eliza', emotions: ['sad'] }] });
+      const events = res.text.split('\n').flatMap((l) => (l.startsWith('data: ') ? [JSON.parse(l.slice(6))] : []));
+      const designed = events.find((e) => e.type === 'variant_designed');
+      expect(designed).toBeDefined();
+      return designed.castVoices;
+    },
+  };
+  /** Open, save a cast edit, design the variant: the rows the tab holds then. */
+  const designed = async (S: string, how: string, source: Row): Promise<Row[]> => {
+    writeBook(S, 'Source', [eliza({ voiceId: 'eliza', voiceStyle: 'a calm alto', ...source })]);
+    writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
+    const rows = await save(S, 'Later', (await openBook(S, 'Later')).map((r) => ({ ...r, name: 'Eliza B.' })));
+    const castVoices = await DESIGNS[how](`/api/books/${idOf(S, 'Later')}`);
+    expect(onDisk(S, 'Later')[0].overrideTtsVoices.qwen.variants).toEqual({ sad });
+    return reduce(
+      withSavedVoices(rows, rows, castVoices),
+      castSlice.actions.setCharacterEmotionVariant({ characterId: 'eliza', emotion: 'sad', voiceId: sad.name }),
+    );
+  };
+
+  it.each(Object.keys(DESIGNS))('%s: a drawer Save on Qwen keeps the variant', async (how) => {
+    const S = `drawer-variant-${Object.keys(DESIGNS).indexOf(how)}`;
+    const qwen = { name: 'qwen-eliza' };
+    const [row] = await designed(S, how, {
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { qwen, kokoro: { name: 'bf_emma' } },
+    });
+    /* What Save changes writes for a picked Qwen voice (profile-drawer.tsx). */
+    const own = withoutBorrowedVoice(row);
+    const slots = { ...own.overrideTtsVoices, qwen: { ...own.overrideTtsVoices?.qwen, ...qwen } };
+    await save(S, 'Later', [{ ...own, ttsEngine: 'qwen', overrideTtsVoices: slots }]);
+    expect(onDisk(S, 'Later')[0].overrideTtsVoices.qwen).toEqual({ ...qwen, variants: { sad } });
+  });
+
+  it.each(Object.keys(DESIGNS))('%s: the next cast save keeps the Coqui voice', async (how) => {
+    const S = `coqui-variant-${Object.keys(DESIGNS).indexOf(how)}`;
+    const source: Row = { ...SOURCES['a My voices design'], ttsEngine: 'coqui' };
+    const rows = await designed(S, how, source);
+    await save(S, 'Later', rows.map((r) => ({ ...r, name: 'Eliza C.' })));
+    const [saved] = onDisk(S, 'Later');
+    expect(saved.overrideTtsVoices.coqui).toEqual(source.overrideTtsVoices.coqui);
+    expect(await renderVoice(saved, 'kokoro')).toBe('xtts-lib');
   });
 });
 

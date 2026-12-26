@@ -2,12 +2,11 @@
    preset voice) run around their one route call. */
 
 import { api } from '../lib/api';
-import { withSavedVoices } from '../lib/saved-voices';
 import { renderedChaptersForCharacter } from '../lib/stale-chapters';
 import type { BaseVoice, TtsEngine } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 import { stageBookId } from './book-busy-slice';
-import { castActions } from './cast-slice';
+import { takeCastVoices } from './take-cast-voices';
 import { selectHoldsBook } from './open-book';
 import { flushBookPersistence, type BookFlushOutcome } from './persistence-middleware';
 import { uiActions } from './ui-slice';
@@ -45,11 +44,7 @@ export function saveVoiceOverride(
     const before = getState().cast.characters;
     const { castVoices } = await api.setVoiceOverride(voiceId, override, opts);
     if (!selectHoldsBook(getState(), opts.bookId)) return false;
-    const rows = getState().cast.characters;
-    const next = withSavedVoices(rows, before, castVoices);
-    /* A saved action, not a hydrate: it replaces a cast save queued while the request ran, which
-       still holds the voices from before it. */
-    if (next !== rows) dispatch(castActions.setCharacters(next, { routeBacked: true }));
+    dispatch(takeCastVoices(before, castVoices));
     return true;
   };
 }

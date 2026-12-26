@@ -1308,7 +1308,8 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           await writeJsonAtomic(castJsonPath(bookDir), toWrite);
           revision = sliceRevision('cast', toWrite as unknown as Record<string, unknown>, salt);
           /* Measured against what the client sent, which is what it holds: a value that this save
-             copied from the linked book is still borrowed there, so a later link replaces it. */
+             copied from the linked book is still borrowed there. On disk it is the row's own from
+             now on, and a later link does not replace it. */
           castVoices = await castVoicesAfterWrite(bookDir, (patch as { characters?: unknown } | null)?.characters);
         });
         break;

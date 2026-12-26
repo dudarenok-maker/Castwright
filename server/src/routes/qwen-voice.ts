@@ -2765,6 +2765,7 @@ qwenVoiceRouter.post(
          qwen slot so generation can resolve it (Wave 2) and the cast UI can show
          the Variants badge. The base-voice design itself still persists via the
          drawer's Save. */
+      let castVoices: Awaited<ReturnType<typeof castVoicesAfterWrite>>;
       if (emotion && body.preview !== true) {
         /* Propagate the variant across the series (linked cast) — book-scoped
            only for a standalone, or (F8) a book whose cast is not confirmed.
@@ -2793,10 +2794,12 @@ qwenVoiceRouter.post(
            'skippedClone' is new, deliberate refusal-reporting behaviour;
            'notFound' intentionally keeps today's behaviour, named rather
            than left as a silent fallthrough. */
+        /* #6259 — the row now holds a Qwen slot of its own, not a borrowed one. */
+        castVoices = await castVoicesAfterWrite(bookDir);
       }
       /* srv-43 — return voiceUuid so the drawer can stamp it locally without
          a refetch; the /sample player needs it to hit the uuid-keyed cache. */
-      return res.status(200).json({ voiceId, url, voiceUuid });
+      return res.status(200).json({ voiceId, url, voiceUuid, castVoices });
     } catch (e) {
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
       /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series

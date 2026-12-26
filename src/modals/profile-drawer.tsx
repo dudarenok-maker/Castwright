@@ -43,6 +43,7 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -510,12 +511,16 @@ export function ProfileDrawer({
          a real backend — this thunk fires the assign immediately, ahead of
          Save. `charModelKey` carries a pending 1.7B tier pin, if any. */
       const intendedModelKey = modelKeyForEngineChoice(engineChoice, ttsModelKey, charModelKey);
-      const { written, warning } = await dispatch(
+      /* #6259 — an engine that a linked book lends the row ends with this assign, so the
+         server judges the one the row renders with then. */
+      const lentEngine = !lockedToQwen && engineChoice === character.borrowedVoice?.ttsEngine;
+      const before = store.getState().cast.characters;
+      const { written, warning, castVoices } = await dispatch(
         assignVoice({
           voiceUuid: entry.voiceUuid,
           bookId,
           characterId: character.id,
-          modelKey: intendedModelKey,
+          modelKey: lentEngine ? ttsModelKey : intendedModelKey,
         }),
       ).unwrap();
       /* fs-38 Wave 3c Task 26 — target the engine this character is actually
@@ -543,17 +548,20 @@ export function ProfileDrawer({
          actually persisted. */
       const routedEngine = engineForModelKey(intendedModelKey);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      for (const engine of written) {
-        dispatch(
-          castActions.setOverrideVoiceName({
-            characterId: character.id,
-            engine,
-            name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
-            libraryUuid: entry.voiceUuid,
-            provenance: entry.provenance,
-          }),
-        );
-      }
+      const mirror = () => {
+        for (const engine of written) {
+          dispatch(
+            castActions.setOverrideVoiceName({
+              characterId: character.id,
+              engine,
+              name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
+              libraryUuid: entry.voiceUuid,
+              provenance: entry.provenance,
+            }),
+          );
+        }
+      };
+      dispatch(takeCastVoices(before, castVoices, mirror));
       /* designedVoiceId/stagedVoiceUuid feed Qwen-only derived state
          (sample-subject construction, redesign/compare gating) elsewhere in
          this component — only meaningful, and only safe to set, when the
