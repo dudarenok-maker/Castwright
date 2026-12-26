@@ -3582,23 +3582,29 @@ paths:
                   description: |
                     Anchor book whose `(author, series)` defines the series
                     scope, or the one book of `scope: 'book'`. Required for
-                    both; ignored otherwise.
+                    both. With `book` or `workspace` it also names the book whose
+                    `castVoices` the answer carries (#6259).
       responses:
         '204':
-          description: Override written (or cleared) on every matching cast.json entry
+          description: >-
+            Override written (or cleared) on every matching cast.json entry, and
+            the request named no book to answer `castVoices` for
         '400':
           description: Body is missing or malformed (override must be a BaseVoice or null)
         '200':
           description: >-
-            Applied to at least one linked character, but at least one other
-            linked character was skipped (a residual-window clone, or —
-            pre-existing — a same-book conflict). See `skipped`.
+            Applied, with the resulting voices of `bookId`'s rows in
+            `castVoices` (#6259); or applied to at least one linked character
+            while at least one other was skipped (a residual-window clone, or —
+            pre-existing — a same-book conflict): see `updated` and `skipped`.
           content:
             application/json:
               schema:
                 type: object
-                required: [updated, skipped]
                 properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
                   updated: { type: integer }
                   skipped:
                     type: array
@@ -5199,6 +5205,10 @@ paths:
                 required: [revision]
                 properties:
                   revision: { $ref: '#/components/schemas/SliceRevision' }
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — `cast` slice only: the voices of the rows as saved."
         '400':
           description: |
             Missing/unknown `slice` or `patch`, a malformed manuscript patch,
@@ -5563,8 +5573,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [declinedVoiceFrom, declinedVoiceUuids, voiceUuid, separated, movedCharacterIds]
+                required: [declinedVoiceFrom, declinedVoiceUuids, voiceUuid, separated, movedCharacterIds, castVoices]
                 properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after the step."
                   declinedVoiceFrom:
                     type: array
                     items: { type: string }
@@ -9316,6 +9330,19 @@ components:
           type: array
           items: { $ref: '#/components/schemas/BaseVoice' }
 
+    CastVoice:
+      type: object
+      required: [id]
+      description: |
+        #6259 — the voice of one cast row, as a render sees it: a row linked to
+        an earlier book has that book's engine and voice. `GET /state` serves its
+        cast rows with the same values. An absent field means the row has none.
+      properties:
+        id: { type: string }
+        ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
+        overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
+        voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
+        voiceStyle: { $ref: '#/components/schemas/Character/properties/voiceStyle' }
     Voice:
       type: object
       required: [id, character, bookTitle, bookId, attributes, gradient, usedIn, source, ttsVoice]
@@ -9416,30 +9443,6 @@ components:
             bookId: { type: string }
             characterId: { type: string }
             character: { type: string }
-        linkedRows:
-          type: array
-          description: >-
-            #6259 — the card's cast rows that the render hydrates from a linked
-            source book, with the engine and voice slots they render with.
-            cast.json does not hold these, and `overrideTtsVoices` on the card
-            carries no preset slot of another row. Absent when the card has no
-            such row.
-          items:
-            type: object
-            required: [bookId, characterId, overrideTtsVoices]
-            properties:
-              bookId: { type: string }
-              characterId: { type: string }
-              ttsEngine: { type: string, enum: [qwen, coqui, kokoro, gemini, piper] }
-              overrideTtsVoices:
-                type: object
-                additionalProperties:
-                  type: object
-                  required: [name]
-                  properties:
-                    name: { type: string }
-                    libraryUuid: { type: string }
-                    provenance: { type: string, enum: [designed, cloned, imported] }
         ttsVoice: { $ref: '#/components/schemas/TtsVoiceAssignment' }
         overrideTtsVoices:
           type: object

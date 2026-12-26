@@ -3889,34 +3889,4 @@ describe('GET /api/voices — preset picks of rows that share a voiceId (#6259)'
     expect((await card('pp-merge')).overrideTtsVoices).toEqual(slots);
     expect((await card('pp-clone')).overrideTtsVoices.coqui.provenance).toBe('cloned');
   });
-
-  /* The render hydrates a linked row from its source book; cast.json does not hold the result,
-     so the card tells the client what each such row renders with. */
-  it('sends the hydrated slots and engine of a linked row', async () => {
-    const slots = { qwen: { name: 'qwen-pp-l' }, kokoro: { name: 'bf_emma' } };
-    book('S8', 'S8 One', [eliza('pp-hyd', { ttsEngine: 'kokoro', overrideTtsVoices: slots })]);
-    book('S8', 'S8 Two', [
-      eliza('pp-hyd', { matchedFrom: { bookId: 'pp_S8 One', characterId: 'eliza' } }),
-    ]);
-    const v = await card('pp-hyd');
-    expect(v.linkedRows).toEqual([
-      { bookId: 'pp_S8 Two', characterId: 'eliza', ttsEngine: 'kokoro', overrideTtsVoices: slots },
-    ]);
-  });
-
-  it('sends linkedRows when the linked row is the one that forms the card', async () => {
-    const slots = { qwen: { name: 'qwen-pp-f' } };
-    book('S10', 'Z Source', [eliza('pp-form', { ttsEngine: 'kokoro', overrideTtsVoices: slots })]);
-    book('S10', 'A Sequel', [
-      eliza('pp-form', { matchedFrom: { bookId: 'pp_Z Source', characterId: 'eliza' } }),
-    ]);
-    expect((await card('pp-form')).linkedRows).toEqual([
-      { bookId: 'pp_A Sequel', characterId: 'eliza', ttsEngine: 'kokoro', overrideTtsVoices: slots },
-    ]);
-  });
-
-  it('sends no linkedRows for a card with no hydrated row', async () => {
-    book('S9', 'S9 Book', [eliza('pp-plain')]);
-    expect(await card('pp-plain')).not.toHaveProperty('linkedRows');
-  });
 });

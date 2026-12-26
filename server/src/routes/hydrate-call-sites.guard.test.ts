@@ -19,7 +19,8 @@
    The SAVE paths are pinned separately (a bypass there is permanent, because the
    spread voice is written into cast.json): `book-state.ts` (the PUT denormalise) and
    `series-reuse-link.ts` (analysis-time link) must resolve through the workspace
-   loader opted into `{ failClosed: true }`. The render-time callers above and
+   loader opted into `{ failClosed: true }`, and so must `cast-as-rendered.ts` (#6259),
+   whose rows the client saves back. The render-time callers above and
    `voices.ts` (a listing) must NOT: they stay fail-open, as on main. */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -88,6 +89,13 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     const src = readFileSync(join(__dirname, 'book-state.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
       ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })'],
+    ]);
+  });
+
+  it('cast-as-rendered.ts (rows the client saves back, #6259): one hydration through the FAIL-CLOSED loader', () => {
+    const src = readFileSync(join(__dirname, '..', 'tts', 'cast-as-rendered.ts'), 'utf8');
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
+      ['await withoutDeadSlots(rows)', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
   });
 

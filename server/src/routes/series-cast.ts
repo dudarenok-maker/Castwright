@@ -22,6 +22,8 @@ import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { castAsRendered } from '../tts/cast-as-rendered.js';
 
 export const seriesCastRouter = Router();
 
@@ -33,11 +35,18 @@ seriesCastRouter.get('/:bookId/series-cast', async (req: Request, res: Response)
     const records = await scanSeriesFullCharactersForBookId(bookId);
     /* Tag each character with its source book so a future consumer can
        show provenance; the modal only needs the character fields. */
-    const characters = records.map((r) => ({
-      ...r.character,
-      sourceBookId: r.bookId,
-      sourceBookTitle: r.bookTitle,
-    }));
+    const byBook = new Map<string, typeof records>();
+    for (const r of records) byBook.set(r.bookId, [...(byBook.get(r.bookId) ?? []), r]);
+    /* #6259 — with the voices a render gives them, like the open book's own rows. */
+    const books = [...byBook.values()].map(async (book) => {
+      const rows = await castAsRendered(book.map((r) => r.character as unknown as CastCharacter));
+      return rows.map((c) => ({
+        ...c,
+        sourceBookId: book[0].bookId,
+        sourceBookTitle: book[0].bookTitle,
+      }));
+    });
+    const characters = (await Promise.all(books)).flat();
     return res.json({ characters });
   } catch (e) {
     console.error('[series-cast] scan failed', e);

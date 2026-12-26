@@ -42,7 +42,7 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
-import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookMoveState, peekBook, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook } from '../workspace/move-relist.js';
@@ -66,6 +66,7 @@ import {
   createWorkspaceCastLoader,
   hydrateCastReusedVoices,
 } from '../tts/hydrate-reused-voice-workspace.js';
+import { castVoicesOf, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import type { TtsEngine } from '../tts/index.js';
 import {
   listBaseVoices,
@@ -92,6 +93,8 @@ import {
 const QWEN_SAMPLE_MODEL_KEYS = ['qwen3-tts-0.6b', 'qwen3-tts-1.7b'] as const;
 
 export const voicesRouter = Router();
+
+export { normaliseCastCharacter };
 
 /* #4446 — `skipped[].bookDir` is an absolute book folder the client only counts;
    collapse the home dir for LAN clients. Response copy only. */
@@ -178,34 +181,6 @@ interface DerivedVoice {
       every row with the same voiceId, so `character` and `bookId` can come from
       a row that only borrowed the id. Absent when no row has a Qwen slot. */
   voiceOwner?: { bookId: string; characterId: string; character: string };
-  /** #6259 — the card's rows that the render hydrates from a source book, with what they
-      render with. Absent when the card has none. */
-  linkedRows?: Array<{
-    bookId: string;
-    characterId: string;
-    ttsEngine?: TtsEngine;
-    overrideTtsVoices: NonNullable<CastCharacter['overrideTtsVoices']>;
-  }>;
-}
-
-/* Read-time migration. Older cast.json files (pre-Kokoro) stored a
-   singular `overrideTtsVoice: { engine, name }`. The plural map is
-   strictly more expressive — fold the legacy field into the right slot
-   and drop it. New writes always emit `overrideTtsVoices`; the singular
-   field is removed once a cast is normalised so we don't carry both. */
-export function normaliseCastCharacter<T extends CastCharacter>(c: T): T {
-  const legacy = c.overrideTtsVoice;
-  if (!legacy || !legacy.name || !legacy.engine) return c;
-  const existing = c.overrideTtsVoices ?? {};
-  /* Don't clobber an explicit map entry — if the new field already names
-     a voice for the legacy field's engine, that's the authoritative one
-     (newer-format-wins). The legacy field is only load-bearing when the
-     new map has no slot for its engine. */
-  const merged = { ...existing };
-  if (!merged[legacy.engine]?.name) {
-    merged[legacy.engine] = { name: legacy.name };
-  }
-  return { ...c, overrideTtsVoices: merged, overrideTtsVoice: null };
 }
 
 interface CastJson {
@@ -450,20 +425,8 @@ async function aggregateVoices(
                 : hasSlot(onDisk[i])
                   ? 2
                   : 1;
-          /* #6259 — what a row hydrated from its source book renders with. cast.json does not
-             hold it, and the card takes no preset slot from another row. */
-          const linkedRow =
-            rawC === onDisk[i]
-              ? undefined
-              : {
-                  bookId: state.bookId,
-                  characterId: c.id,
-                  ttsEngine: c.ttsEngine ?? undefined,
-                  overrideTtsVoices: overrideMap ?? {},
-                };
           const existing = acc.get(dedupKey);
           if (existing) {
-            if (linkedRow) (existing.linkedRows ??= []).push(linkedRow);
             existing.books.add(state.bookId);
             existing.usedIn = existing.books.size;
             /* Promote to generated if this book rendered the voice, even
@@ -620,7 +583,6 @@ async function aggregateVoices(
             languageCode,
             voiceOwner,
             ownerRank,
-            linkedRows: linkedRow ? [linkedRow] : undefined,
             books: new Set([state.bookId]),
           });
         }
@@ -1031,11 +993,22 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       if (skipped.length > 0) return { status: 200, body: { updated, skipped: skippedForClient } };
       return { status: 204 };
     };
+    /* #6259 — which rows a write by voice id reached is decided above, row by row: a caller that
+       names the open book gets its rows' voices as they now are. */
+    const withCastVoices = async (out: { status: number; body?: unknown }) => {
+      const book = out.status < 300 && bookId ? await peekBook(bookId) : null;
+      if (!book) return out;
+      const cast = await readJson<CastJson>(castJsonPath(book.bookDir));
+      return {
+        status: 200,
+        body: { ...(out.body as object | undefined), castVoices: await castVoicesOf(cast?.characters) },
+      };
+    };
     const respond = (out: { status: number; body?: unknown }) =>
       out.body === undefined ? res.status(out.status).end() : res.status(out.status).json(out.body);
     if (scope === 'book') {
       const out = await withBookOp(bookId!, (b) => apply(undefined, { rowOf: b.bookDir }));
-      return out === BOOK_GONE ? res.status(404).json({ error: `Book "${bookId}" not found.` }) : respond(out);
+      return out === BOOK_GONE ? res.status(404).json({ error: `Book "${bookId}" not found.` }) : respond(await withCastVoices(out));
     }
     if (scope === 'series') {
       /* Review pass 3 (E) -- a design (or Keep) in a book whose cast is not confirmed
@@ -1057,7 +1030,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     /* #3713 -- the fan-out matches mates by voice id, so a repaired one is never named: refuse the whole
        write (before any cast.json changes) when the request lacks the current repair epoch. */
     if (await refuseGatedSeriesFanOut(seriesFilter, req, res)) return;
-    return respond(await apply(seriesFilter, undefined));
+    const out = await apply(seriesFilter, undefined);
+    return respond(scope === 'series' ? out : await withCastVoices(out));
   } catch (e) {
     /* #5426 -- a library folder the walk could not list: a retryable 409, not a 500. */
     if (refuseIfScanBlind(e, res)) return;

@@ -178,7 +178,7 @@ import {
   preserveNotLinkedToOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
-import { voiceLinkId, withoutDeadSlots, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import { voiceLinkId, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   collectOrphanedCharacterFallbacks,
@@ -190,6 +190,8 @@ import {
 } from '../audio/segments-io.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { castAsRendered, castVoicesOf } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
 
 export const bookStateRouter = Router();
@@ -552,13 +554,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       manuscript: sliceRevision('manuscript', edits, revisionSalt),
       changeLog: sliceRevision('changeLog', changeLog, revisionSalt),
     };
-    /* #4040 — serve no emotion variant whose base was redesigned since (after the
-       tokens above, which describe the bytes on disk). */
+    /* #6259 — serve the rows as a render sees them (after the tokens above, which
+       describe the bytes on disk). */
     if (cast?.characters && Array.isArray(cast.characters)) {
-      /* #6243 — nor a borrowed slot whose voice file is gone: the row needs a voice. */
-      cast.characters = await withoutDeadSlots(
-        (await dropStaleVariants(cast.characters)) as BorrowableRow[],
-      );
+      cast.characters = await castAsRendered(cast.characters as CastCharacter[]);
     }
 
     /* #2040 Wave 3 review round 1 IMPORTANT — loaded as its OWN statement
@@ -1241,6 +1240,8 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     }
     const baseRevision = body?.baseRevision as SliceRevision | undefined;
     let revision: SliceRevision | undefined;
+    /* #6259 — a cast save can give a row a voice (a new link): the client takes it from here. */
+    let castVoices: Awaited<ReturnType<typeof castVoicesOf>>;
 
     /* #3711 — the whole slice runs under the book's `book-op` lock, resolved
        UNDER it: a folder-renaming PUT queued behind another quick operation on
@@ -1298,6 +1299,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, toWrite, salt);
           await writeJsonAtomic(castJsonPath(bookDir), toWrite);
           revision = sliceRevision('cast', toWrite as unknown as Record<string, unknown>, salt);
+          castVoices = await castVoicesOf((toWrite as { characters?: unknown } | null)?.characters);
         });
         break;
       }
@@ -1698,7 +1700,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     if (outcome) return res.status(outcome.status).json(outcome.body);
 
-    res.status(200).json({ revision });
+    res.status(200).json({ revision, castVoices });
   } catch (e) {
     const refusal = bookOpRefusal(e, 'rename');
     if (refusal) return res.status(refusal.status).json(refusal.body);
