@@ -249,6 +249,66 @@ describe('KokoroInstallBootstrap', () => {
     expect(rechecked?.status).toBe('installed');
   });
 
+  /* #6170 — "Try the GPU again" is this same install job, run on a box whose
+     weights are already on disk but whose GPU support is missing. */
+  describe('trying the GPU again (#6170)', () => {
+    async function finish(b: KokoroInstallBootstrap) {
+      const job = b.start();
+      await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+      return b.getJob(job.id)!;
+    }
+
+    it('runs the installer past "Already installed." for not-installed only', async () => {
+      const spawnedFor: Record<string, number> = {};
+      for (const reason of ['not-installed', 'no-build', null] as const) {
+        let spawned = 0;
+        const b = new KokoroInstallBootstrap({
+          repoRoot: '/repo',
+          detectFn: () => true,
+          kokoroCpuReasonFn: () => reason,
+          spawnFn: () => {
+            spawned++;
+            return makeFakeChild(0) as never;
+          },
+          ...OFFLINE,
+        });
+        await finish(b);
+        spawnedFor[String(reason)] = spawned;
+      }
+      expect(spawnedFor).toEqual({ 'not-installed': 1, 'no-build': 0, null: 0 });
+    });
+
+    it.each(['swapped', 'cpu-fallback'] as const)(
+      'a retry whose restore ends %s ends installed and carries it as ortOutcome',
+      async (outcome) => {
+        const b = new KokoroInstallBootstrap({
+          repoRoot: '/repo',
+          detectFn: () => true,
+          kokoroCpuReasonFn: () => 'not-installed',
+          spawnFn: () => makeFakeChild(0) as never,
+          ...OFFLINE,
+          restoreOrtFn: async () => outcome,
+        });
+        const job = await finish(b);
+        expect(job.status).toBe('installed');
+        expect(job.error).toBeNull();
+        expect(job.ortOutcome).toBe(outcome);
+      },
+    );
+
+    it('ortOutcome is null on a job that stopped at "Already installed."', async () => {
+      const b = new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => null,
+        ...OFFLINE,
+      });
+      const job = await finish(b);
+      expect(job.step).toBe('Already installed.');
+      expect(job.ortOutcome).toBeNull();
+    });
+  });
+
   /* #2192 / #3039 — the install runs INSIDE the supervisor's maintenance hold
      (the sidecar maps the onnxruntime DLL pip has to replace), and the ONNX
      runtime restore runs inside that same hold. The hold is the supervisor's

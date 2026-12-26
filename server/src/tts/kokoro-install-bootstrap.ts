@@ -20,6 +20,9 @@
  * venv-package prerequisite separate from its weights — the check is purely
  * file presence.
  *
+ * #6170: "Try the GPU again" is this same job. It runs past "Already installed."
+ * while the CPU-reason reader says the GPU support is `not-installed`.
+ *
  * Dependency-injectable (`spawnFn`, `detectFn`, `holdSidecarFn`, `restoreOrtFn`)
  * so the route's vitest harness runs the whole machine offline with no real download.
  */
@@ -29,6 +32,7 @@ import { join } from 'node:path';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { detectKokoroInstalledOnDisk } from './kokoro-install-detect.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
+import { readKokoroCpuReason, type KokoroCpuReason } from './kokoro-cpu-reason.js';
 import { restoreOrtRuntime, ORT_LOAD_CHECK_ARGS, type OrtRestoreOutcome } from './ort-restore.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { isAnyGenerationActive } from '../gpu/active-generation-gate.js';
@@ -49,6 +53,9 @@ export interface KokoroInstallJob {
       (there's no byte total to drive a percentage bar). */
   step: string | null;
   error: string | null;
+  /** What the ONNX runtime restore did; null until it has run (#6170). A job
+      can end `installed` with `cpu-fallback`: Kokoro works, on the CPU. */
+  ortOutcome: OrtRestoreOutcome | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -76,6 +83,10 @@ export interface KokoroInstallOptions {
       and does not report the import broken (a `null`, the usual value after a
       respawn, counts as not broken). */
   importBrokenFn?: () => boolean | Promise<boolean>;
+  /** Why Kokoro runs on the CPU. `not-installed` means a retry can help, so the
+      installer runs although the weights are on disk (#6170). Defaults to
+      kokoro-cpu-reason.ts against repoRoot. */
+  kokoroCpuReasonFn?: () => KokoroCpuReason | null;
   /** Proves `from kokoro_onnx import Kokoro` works in the sidecar venv, run
       inside the hold after the installer and the ORT restore; rejects with
       the import's own error when it does not. install-kokoro.mjs only
@@ -112,6 +123,7 @@ export class KokoroInstallBootstrap {
   private readonly spawnFn: KokoroSpawnFn;
   private readonly detectFn: () => boolean | Promise<boolean>;
   private readonly importBrokenFn: () => boolean | Promise<boolean>;
+  private readonly kokoroCpuReasonFn: () => KokoroCpuReason | null;
   private readonly verifyImportFn: () => Promise<void>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -129,6 +141,7 @@ export class KokoroInstallBootstrap {
       );
     this.detectFn = opts.detectFn ?? (() => detectKokoroInstalledOnDisk(this.repoRoot));
     this.importBrokenFn = opts.importBrokenFn ?? (() => false);
+    this.kokoroCpuReasonFn = opts.kokoroCpuReasonFn ?? (() => readKokoroCpuReason(this.repoRoot));
     this.verifyImportFn = opts.verifyImportFn ?? (() => this.verifyImportInSidecarVenv());
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
@@ -165,6 +178,7 @@ export class KokoroInstallBootstrap {
       status: 'detecting',
       step: null,
       error: null,
+      ortOutcome: null,
       startedAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -184,9 +198,10 @@ export class KokoroInstallBootstrap {
        box where Kokoro weights were already pre-fetched) — unless the live
        sidecar says the package does not import: the disk probe only checks the
        weight files, and short-circuiting would report a broken install as
-       repaired (#6044). */
+       repaired (#6044) — or unless the GPU support is missing, which the
+       restore below can try again (#6170). */
     const before = await this.detectFn();
-    if (before && !(await this.importBrokenFn())) {
+    if (before && !(await this.importBrokenFn()) && this.kokoroCpuReasonFn() !== 'not-installed') {
       this.transition(job, 'installed', { step: 'Already installed.' });
       return;
     }
@@ -233,6 +248,7 @@ export class KokoroInstallBootstrap {
       let restoreError: Error | undefined;
       try {
         restoreOutcome = await this.restoreOrtFn();
+        this.update(job, { ortOutcome: restoreOutcome });
       } catch (err) {
         restoreError = err instanceof Error ? err : new Error(String(err));
       }
