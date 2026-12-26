@@ -1,0 +1,43 @@
+{
+  "_comment": "#6304. A manual link's reply and the browser row before and after applyManualMatch. cast-link-prior.test.ts checks the route sends `reply` and the cast save keeps `after`; cast-slice.test.ts checks the reducer turns `before` + `reply` into `after`.",
+  "targetSlots": {
+    "qwen": { "name": "qwen-u1" },
+    "kokoro": { "name": "bm_george" },
+    "gemini": { "name": "Kore" }
+  },
+  "reply": {
+    "voiceUuid": "u1",
+    "qwen": { "name": "qwen-u1" },
+    "otherSlots": { "kokoro": { "name": "bm_george" }, "gemini": { "name": "Kore" } },
+    "movedCharacterIds": []
+  },
+  "cases": [
+    {
+      "name": "no voice map",
+      "before": null,
+      "after": {
+        "kokoro": { "name": "bm_george" },
+        "gemini": { "name": "Kore" },
+        "qwen": { "name": "qwen-u1" }
+      }
+    },
+    {
+      "name": "an empty voice map",
+      "before": {},
+      "after": {
+        "kokoro": { "name": "bm_george" },
+        "gemini": { "name": "Kore" },
+        "qwen": { "name": "qwen-u1" }
+      }
+    },
+    {
+      "name": "a pick of its own",
+      "before": { "gemini": { "name": "Puck" } },
+      "after": {
+        "kokoro": { "name": "bm_george" },
+        "gemini": { "name": "Puck" },
+        "qwen": { "name": "qwen-u1" }
+      }
+    }
+  ]
+}

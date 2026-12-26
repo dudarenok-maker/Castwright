@@ -328,6 +328,12 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       next.overrideTtsVoices = targetQwenSlot ? { ...otherSlots, qwen: targetQwenSlot } : otherSlots;
       return next;
     };
+    /* #6304 — the slots besides qwen that the copy below puts on the row: the client
+       mirrors them too, or its next cast save drops them. */
+    const { qwen: _qwen, ...targetOtherSlots } = target.overrideTtsVoices ?? {};
+    void _qwen;
+    const copiedOtherSlots =
+      shouldDenormaliseVoice && Object.keys(targetOtherSlots).length ? targetOtherSlots : undefined;
     let followers: LinkFollower[] = [];
     /* Decided inside the locks, on a fresh scan that leaves the target book out. */
     let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
@@ -396,8 +402,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
         mergedSource.voiceStyle = source.voiceStyle ?? target.voiceStyle;
         /* #6304 — the render reads `qwen-<voiceUuid>`, so the copied slot's identity wins:
            the row takes the target's uuid, or none (a uuid on a row with no slot is a
-           leftover). This differs from `hydrateCharacterVoice`, which keeps the row's own
-           uuid; it gets this rule in #6333. */
+           leftover). `hydrateCharacterVoice` follows the same rule. */
         if (takesTargetUuid) {
           if (targetUuid) mergedSource.voiceUuid = targetUuid;
           else delete mergedSource.voiceUuid;
@@ -460,7 +465,12 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
          client's leftover uuid if the row on disk no longer has one. */
       voice:
         adopt || (takesTargetUuid && sourceUuid !== (targetUuid ?? undefined))
-          ? { voiceUuid: targetUuid ?? null, qwen: targetQwenSlot ?? null, movedCharacterIds }
+          ? {
+              voiceUuid: targetUuid ?? null,
+              qwen: targetQwenSlot ?? null,
+              otherSlots: copiedOtherSlots,
+              movedCharacterIds,
+            }
           : undefined,
       /* Echo the merged profile so the frontend updates the open drawer +
          redux without a reload. Only present when something changed. */

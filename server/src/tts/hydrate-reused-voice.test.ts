@@ -38,7 +38,7 @@ describe('resolveReusedVoiceFields', () => {
       reused,
       loaderFrom({ 'the Hollow Tide': [designed('garrow', 'qwen-garrow')] }),
     );
-    expect(r).toEqual({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-garrow' } } });
+    expect(r).toEqual({ ttsEngine: 'qwen', linkId: 'garrow', overrideTtsVoices: { qwen: { name: 'qwen-garrow' } } });
   });
 
   it('fs-25 — carries the source book\'s emotion variants onto the reused character', async () => {
@@ -307,8 +307,38 @@ describe('hydrateCharacterVoice', () => {
     expect(out.voiceUuid).toBe('u_new');
   });
 
-  it('leaves a uuid of the row\'s own alone (#6243)', async () => {
+  /* #6304 — a row with no slot takes the source's slot, so a uuid still on it is a leftover. */
+  it('takes the source voiceUuid over a leftover one of the row (#6304)', async () => {
     const out = await hydrateCharacterVoice({ ...linked, voiceUuid: 'u_own' }, sourceWith({}));
+    expect(out.voiceUuid).toBe('u_new');
+  });
+
+  it('keeps the row voiceUuid with a library slot (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } } }),
+    );
+    expect(out.voiceUuid).toBe('u_own');
+  });
+
+  it('keeps the uuid of a row with a slot of its own (#6304)', async () => {
+    const own = { ...linked, voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
+    expect(await hydrateCharacterVoice(own, sourceWith({}))).toBe(own);
+  });
+
+  it('drops the leftover uuid when the source has none and both share the voice id (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ voiceUuid: undefined, voiceId: 'maerin' }),
+    );
+    expect(out).not.toHaveProperty('voiceUuid');
+  });
+
+  it('leaves the uuid when the source has none and is on another voice id: no file is shared either way (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ voiceUuid: undefined, voiceId: 'v_other' }),
+    );
     expect(out.voiceUuid).toBe('u_own');
   });
 

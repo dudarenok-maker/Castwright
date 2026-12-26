@@ -8,6 +8,7 @@ import {
   selectCharacterNamesById,
 } from './cast-slice';
 import type { AnalyseResponse, Character, VoiceMatchResponse } from '../lib/types';
+import copiedSlots from '../../server/src/__fixtures__/manual-link-copied-slots.json';
 
 const makeChar = (id: string, overrides: Partial<Character> = {}): Character => ({
   id,
@@ -649,6 +650,25 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
     expect('voiceUuid' in legacy).toBe(false);
     expect(legacy.overrideTtsVoices).toEqual({ kokoro: { name: 'af_bella' } });
   });
+
+  /* #6304 — the reply the real route sends (cast-link-prior.test.ts) applied to each browser row. */
+  it.each(copiedSlots.cases)(
+    'merges the slots the link copied under the row\'s own, on a row with $name (#6304)',
+    ({ before, after }) => {
+      const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
+      const next = castSlice.reducer(
+        baseState([makeChar('wren', overrides), makeChar('wren_b', overrides)]),
+        castActions.applyManualMatch({
+          characterId: 'wren',
+          matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1 },
+          voice: { ...copiedSlots.reply, movedCharacterIds: ['wren_b'] },
+        }),
+      );
+      expect(next.characters[0].overrideTtsVoices).toEqual(after);
+      /* The link copied them onto the linked row only. */
+      expect(next.characters[1].overrideTtsVoices).toEqual({ ...before, qwen: copiedSlots.reply.qwen });
+    },
+  );
 
   it('F7, review pass 1: the same-book rows the server moved with it take the voice too; others do not', () => {
     const own = { voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
