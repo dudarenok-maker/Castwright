@@ -11,6 +11,8 @@ export interface SpanEvidence {
   speaker?: { characterId: string; source: EvidenceSource; strength?: 'weak' };
   windowId?: number;
   turnIndex?: number;
+  /** #6321 — on a line whose straight single quotation is not read. */
+  maybeSpeech?: true;
 }
 
 export interface ParagraphEvidence {

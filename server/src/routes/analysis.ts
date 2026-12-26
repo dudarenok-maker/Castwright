@@ -276,6 +276,7 @@ import {
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
 import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
+import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straight-single.js';
 import { joinForUnits } from '../analyzer/stage2-wrapped.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
@@ -4046,6 +4047,9 @@ export async function attributeChapterStage2(opts: {
         : `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${chapter.id} (${joined.reason})`,
     );
   }
+  /* #6321 — read off the whole chapter too, so that every part of it reads the same pair. */
+  const straightSingle =
+    fpConventions?.language === 'en' && usesStraightSingleQuotes(chapter.body);
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4095,7 +4099,7 @@ export async function attributeChapterStage2(opts: {
     if (shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
-    const units = buildStage2Units(subBody, stage1.characters, fpConventions);
+    const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
     /* The ids of the roster this call's prompt lists (U2). */
     const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
