@@ -621,7 +621,7 @@ const smallViewRows: Row[] = [
       mount(h, variantDesigner(book));
       click('variant-remove-angry');
       await called('removeQwenVariant');
-      return () => answer();
+      return () => answer({});
     },
     lands: (h) => expect(row(h, 'wren').overrideTtsVoices?.qwen?.variants?.angry).toBeUndefined(),
   },

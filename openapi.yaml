@@ -2515,7 +2515,13 @@ paths:
           description: The designed voice
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back."
         '400':
           description: persona, sampleVoiceId, modelKey or emotion missing/invalid
         '404':
@@ -3582,23 +3588,30 @@ paths:
                   description: |
                     Anchor book whose `(author, series)` defines the series
                     scope, or the one book of `scope: 'book'`. Required for
-                    both; ignored otherwise.
+                    both. With `book` or `workspace` it also names the book whose
+                    `castVoices` the answer carries (#6259).
       responses:
         '204':
-          description: Override written (or cleared) on every matching cast.json entry
+          description: >-
+            Override written (or cleared) on every matching cast.json entry, and
+            the request named no book to answer `castVoices` for (or its rows
+            could not be read back)
         '400':
           description: Body is missing or malformed (override must be a BaseVoice or null)
         '200':
           description: >-
-            Applied to at least one linked character, but at least one other
-            linked character was skipped (a residual-window clone, or —
-            pre-existing — a same-book conflict). See `skipped`.
+            Applied, with the resulting voices of `bookId`'s rows in
+            `castVoices` (#6259); or applied to at least one linked character
+            while at least one other was skipped (a residual-window clone, or —
+            pre-existing — a same-book conflict): see `updated` and `skipped`.
           content:
             application/json:
               schema:
                 type: object
-                required: [updated, skipped]
                 properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
                   updated: { type: integer }
                   skipped:
                     type: array
@@ -4130,6 +4143,10 @@ paths:
                       into local state MUST reconcile against this rather than
                       assuming the engine they asked for was written — otherwise the
                       UI shows an assignment the server declined to make.
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after the assign. Absent when they could not be read back."
                   warning:
                     type: string
                     nullable: true
@@ -5199,6 +5216,10 @@ paths:
                 required: [revision]
                 properties:
                   revision: { $ref: '#/components/schemas/SliceRevision' }
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — `cast` slice only: the voices of the rows as saved."
         '400':
           description: |
             Missing/unknown `slice` or `patch`, a malformed manuscript patch,
@@ -5565,6 +5586,10 @@ paths:
                 type: object
                 required: [declinedVoiceFrom, declinedVoiceUuids, voiceUuid, separated, movedCharacterIds]
                 properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after the step. Absent when they could not be read back; the step is saved all the same."
                   declinedVoiceFrom:
                     type: array
                     items: { type: string }
@@ -6215,7 +6240,9 @@ paths:
         and the next server startup removes those no cast row names. The base voice
         and every sibling variant are untouched. An empty `variants` map is cleaned
         up so the Variants badge clears. Idempotent — removing an absent variant
-        still 200s.
+        still 200s. #6259 — a variant the row only has through its link to an
+        earlier book is removed from this row alone: the row gets its own copy of
+        the voice without that variant, and the earlier book keeps it.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }
@@ -6234,6 +6261,10 @@ paths:
                 properties:
                   ok: { type: boolean }
                   removed: { type: string, enum: [whisper, angry, excited, sad] }
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6259 — the voices of the book's rows after the step. Absent when they could not be read back."
         '400':
           description: emotion is not one of whisper/angry/excited/sad
         '404':
@@ -6715,6 +6746,10 @@ components:
         voiceId: { type: string, description: 'character_designed / variant_designed only — the resulting qwen-<uuid> voice id.' }
         viaFallback: { type: boolean, description: variant_designed only — true when the sidecar fell back off the instruct design path. }
         fallbackReason: { type: string, description: variant_designed only, alongside viaFallback. }
+        castVoices:
+          type: array
+          items: { $ref: '#/components/schemas/CastVoice' }
+          description: "variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back."
         reason:
           type: string
           enum: [already_cloned]
@@ -9316,6 +9351,26 @@ components:
           type: array
           items: { $ref: '#/components/schemas/BaseVoice' }
 
+    CastVoice:
+      type: object
+      required: [id]
+      description: |
+        #6259 — the voice of one cast row, as a render sees it: a row linked to
+        an earlier book has that book's engine and voice. `GET /state` serves its
+        cast rows with the same values. An absent field means the row has none.
+      properties:
+        id: { type: string }
+        ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
+        overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
+        voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
+        voiceStyle: { $ref: '#/components/schemas/Character/properties/voiceStyle' }
+        borrowedVoice: { $ref: '#/components/schemas/Character/properties/borrowedVoice' }
+        overrideTtsVoice:
+          allOf: [{ $ref: '#/components/schemas/BaseVoice' }]
+          nullable: true
+          description: |
+            The single pick of a cast.json from before `overrideTtsVoices`, still
+            on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
     Voice:
       type: object
       required: [id, character, bookTitle, bookId, attributes, gradient, usedIn, source, ttsVoice]
@@ -10425,6 +10480,24 @@ components:
             it shouldn't." Computed fresh on every GET — see book-state.ts's
             write-path normalisers for why it must never be accepted back
             from a client PUT.
+        borrowedVoice:
+          type: object
+          description: |
+            #6259 — which of this row's voice fields the row only shows: the
+            values a render takes from the linked earlier book (or from the old
+            single-pick field), absent from the row itself. The server works it
+            out for every row it sends and never stores it. A cast PUT drops each
+            field that still holds the value named here, then resolves the row
+            from its current link, so a save never turns a borrowed voice into
+            the row's own.
+          properties:
+            ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
+            overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
+            ownMap:
+              type: boolean
+              description: Beside borrowed slots, the row has a map of its own, perhaps an empty one.
+            voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
+            voiceStyle: { $ref: '#/components/schemas/Character/properties/voiceStyle' }
         evidence:
           type: array
           items:
