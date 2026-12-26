@@ -51,14 +51,16 @@ import { rebaselineActions, includedProposals, type Proposal } from '../store/re
 import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
 import { mergeSeriesCast } from '../lib/merge-series-cast';
+import { resolveDisplayTtsVoice, rowSampleSubject } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
-import type { Character, CharColor, Voice } from '../lib/types';
+import type { Character, CharColor, Voice, TtsModelKey } from '../lib/types';
 
 function isNarrator(c: Character): boolean {
   if (NARRATOR_CHARACTER_IDS.includes(c.id.toLowerCase())) return true;
@@ -486,8 +488,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         /* Read once: mirroring one row changes what another row's link reads as. */
         const castBefore = store.getState().cast.characters;
         for (const id of mirrorIds) {
-          const cur = store.getState().cast.characters.find((c) => c.id === id);
-          if (!cur) continue;
+          const row = store.getState().cast.characters.find((c) => c.id === id);
+          if (!row) continue;
+          /* #6259: the server wrote the row, not what it borrows from a linked book. */
+          const cur = withoutBorrowedVoice(row);
           /* #6243: the server drops a borrowed link from a row it writes. */
           const borrowed = borrowsVoiceLink(cur, castBefore);
           dispatch(
@@ -576,7 +580,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       await playSampleWithAutoLoad({
         args: {
           voiceId,
-          voice: subject,
+          voice: rowSampleSubject(subject, character, effectiveEngine),
           modelKey: modelKeyForEngineChoice(effectiveEngine, ttsModelKey),
           characterHint: buildCharacterHint(character),
         },
@@ -691,6 +695,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             ) : (
               <ProposeStep
                 proposals={proposalList}
+                ttsModelKey={ttsModelKey}
                 charById={charById}
                 voices={voices}
                 playbackUrl={playback.currentUrl}
@@ -894,6 +899,7 @@ function ProposeStep({
   proposals,
   charById,
   voices,
+  ttsModelKey,
   playbackUrl,
   playbackPlaying,
   onPlayCurrent,
@@ -907,6 +913,7 @@ function ProposeStep({
   proposals: Proposal[];
   charById: Map<string, Character>;
   voices: Voice[];
+  ttsModelKey: TtsModelKey;
   playbackUrl: string | null;
   playbackPlaying: boolean;
   onPlayCurrent: (c: Character) => void;
@@ -928,7 +935,10 @@ function ProposeStep({
         const character = charById.get(p.characterId);
         if (!character) return null;
         const matched = findVoiceForCharacter(character, voices);
-        const currentVoiceName = matched?.ttsVoice?.name ?? 'Current voice';
+        /* #6259 — the row speaks its own voice, not its card's. */
+        const currentVoiceName =
+          resolveDisplayTtsVoice(character, matched, engineForModelKey(ttsModelKey)).name ||
+          'Current voice';
         const proposedPlaying = playbackPlaying && !!p.previewUrl && playbackUrl === p.previewUrl;
         return (
           <article

@@ -536,13 +536,13 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
     writeBook('Book One', 1, [libraryNarrator(), row('bob', borrowedSlot())]);
     const before = readRow('Book One', 'narrator');
 
-    expect((await overrideRow('bob', { engine: 'qwen', name: `qwen-${NARRATOR_UUID}` })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'qwen', name: `qwen-${NARRATOR_UUID}` })).status).toBe(200);
     expect(readRow('Book One', 'bob')).toMatchObject(borrowedSlot());
 
-    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(200);
     expect(readRow('Book One', 'bob').ttsEngine).toBe('kokoro');
 
-    expect((await overrideRow('bob', null)).status).toBe(204);
+    expect((await overrideRow('bob', null)).status).toBe(200);
     expect(readRow('Book One', 'bob').overrideTtsVoices).toBeUndefined();
     expect(readRow('Book One', 'narrator')).toEqual(before);
   });
@@ -559,7 +559,7 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
     const before = readRow('Book One', 'bob');
     expect((await overrideRow('bob', { engine: 'qwen', name: 'qwen-other' })).status).toBe(404);
     expect(readRow('Book One', 'bob')).toEqual(before);
-    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(204);
+    expect((await overrideRow('bob', { engine: 'kokoro', name: 'af_heart' })).status).toBe(200);
   });
 
   /* A character's own id is not unique: every book has a "narrator". */
@@ -580,7 +580,7 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
       ]),
     )('$label with scope $scope passes over the borrowing one', async ({ scope, value }) => {
       const before = writeBoth();
-      expect((await override('narrator', value, scope)).status).toBe(204);
+      expect((await override('narrator', value, scope)).status).toBe(scope === 'series' ? 204 : 200);
       expect(readRow('Book One', 'narrator').overrideTtsVoices).toEqual(
         value ? { kokoro: { name: 'af_heart' } } : undefined,
       );
@@ -590,8 +590,8 @@ describe("a write that names a borrowing row's own id (#6243)", () => {
     it.each(['workspace', 'series', 'book'])('its clone refuses no write with scope %s', async (scope) => {
       const coqui = { name: 'xtts-c', libraryUuid: 'c', provenance: 'cloned' };
       const before = writeBoth({ overrideTtsVoices: { coqui } });
-      expect((await override('narrator', kokoro, scope)).status).toBe(204);
-      expect((await override('narrator', null, scope)).status).toBe(204);
+      expect((await override('narrator', kokoro, scope)).status).toBe(scope === 'series' ? 204 : 200);
+      expect((await override('narrator', null, scope)).status).toBe(scope === 'series' ? 204 : 200);
       expect(readRows('Book Two')).toEqual(before);
     });
 

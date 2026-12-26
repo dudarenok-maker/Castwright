@@ -12,7 +12,7 @@ import { Provider } from 'react-redux';
 import { voiceLibrarySlice, type VoiceLibraryEntry, type VoiceLibraryState } from '../store/voice-library-slice';
 import { castSlice, castActions } from '../store/cast-slice';
 import { VoiceCard, VoiceLibraryPanel } from './voice-library-panel';
-import type { Character, Voice } from '../lib/types';
+import type { CastVoice, Character, Voice } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 
 const assignLibraryVoiceMock =
@@ -20,7 +20,12 @@ const assignLibraryVoiceMock =
     (
       voiceUuid: string,
       args: { bookId: string; characterId: string; modelKey?: string },
-    ) => Promise<{ updated: number; written: ('qwen' | 'coqui')[]; warning?: string }>
+    ) => Promise<{
+      updated: number;
+      written: ('qwen' | 'coqui')[];
+      warning?: string;
+      castVoices?: CastVoice[];
+    }>
   >();
 /* assignVoice's thunk re-fetches the library on success — default matches
    every existing test's expectation of an empty catalog; overridden per-test
@@ -49,7 +54,11 @@ vi.mock('../lib/api', () => ({
    pass `myVoices` to seed entries for the new tests further down. */
 function makeVoiceLibraryStore(myVoices: VoiceLibraryState['entries'] = []) {
   return configureStore({
-    reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer },
+    reducer: {
+      loadedBook: heldBook('b1'),
+      cast: castSlice.reducer,
+      voiceLibrary: voiceLibrarySlice.reducer,
+    },
     preloadedState: { voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: myVoices } },
   });
 }
@@ -854,6 +863,33 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
         modelKey: 'qwen3-tts-1.7b',
       }),
     );
+  });
+
+  it('judges a row by its own engine, not a linked book\'s, and takes the rows from the answer (#6259)', async () => {
+    const lent = { ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { name: 'qwen-src' } } };
+    const linked: Character = { ...marlow, ...lent, borrowedVoice: lent };
+    const own = {
+      id: 'marlow',
+      overrideTtsVoices: { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1', provenance: 'designed' as const } },
+    };
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'], castVoices: [own] });
+    const store = makeVoiceLibraryStore([entry]);
+    store.dispatch(castActions.setCharacters([linked]));
+    rtlRender(
+      <Provider store={store}>
+        <VoiceLibraryPanel {...noopProps} bookId="b1" characters={[linked]} ttsModelKey="kokoro-v1" />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await waitFor(() =>
+      expect(assignLibraryVoiceMock).toHaveBeenCalledWith('lib1', {
+        bookId: 'b1',
+        characterId: 'marlow',
+        modelKey: 'kokoro-v1',
+      }),
+    );
+    await waitFor(() => expect(store.getState().cast.characters[0]).toEqual({ ...marlow, ...own }));
   });
 
   /* #1896 — the panel's assign dispatch was fire-and-forget: a server

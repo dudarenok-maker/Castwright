@@ -19,7 +19,8 @@
    The SAVE paths are pinned separately (a bypass there is permanent, because the
    spread voice is written into cast.json): `book-state.ts` (the PUT denormalise) and
    `series-reuse-link.ts` (analysis-time link) must resolve through the workspace
-   loader opted into `{ failClosed: true }`. The render-time callers above and
+   loader opted into `{ failClosed: true }`, and so must `cast-as-rendered.ts` (#6259),
+   whose rows the client saves back. The render-time callers above and
    `voices.ts` (a listing) must NOT: they stay fail-open, as on main. */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -89,6 +90,28 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
       ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
+  });
+
+  it('cast-as-rendered.ts (rows the client saves back, #6259): one hydration through the FAIL-CLOSED loader', () => {
+    const src = readFileSync(join(__dirname, '..', 'tts', 'cast-as-rendered.ts'), 'utf8');
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
+      ['await withoutDeadSlots(rows)', 'load'],
+    ]);
+    expect(src).toContain('load: CastLoader = createWorkspaceCastLoader({ failClosed: true }),');
+  });
+
+  it('qwen-voice.ts (removing a borrowed variant writes the row, #6259): one hydration through the FAIL-CLOSED loader', () => {
+    const src = readFileSync(join(__dirname, 'qwen-voice.ts'), 'utf8');
+    expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
+      ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
+    ]);
+  });
+
+  it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {
+    const src = readFileSync(join(__dirname, 'series-cast.ts'), 'utf8');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);
+    expect(src).toContain('const load = createWorkspaceCastLoader({ failClosed: true });');
+    expect(callsTo(src, 'castAsRendered').map((args) => args[1])).toEqual(['load']);
   });
 
   it('voices.ts: hydrates through the one workspace loader it creates, never one of its own', () => {
