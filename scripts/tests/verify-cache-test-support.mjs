@@ -109,10 +109,9 @@ process.exit(0);
 // launching `node hang.mjs`, `taskkill /T` walks a one-instant snapshot of the
 // tree, so a fixture spawned just after it survived, kept the piped stderr
 // open, and runStepProcess (which resolves on 'close') waited for its
-// self-exit. The pipeline test gives the budget STEP_BUDGET_PAST_LAUNCH_MS of
-// headroom so the tree is fully spawned when the timer fires (the run-step tests
-// hold the budget timer until the fixture is up instead, #6401), and the fixture
-// records its pid so a survivor is named as such instead of as a slow kill.
+// self-exit. The tests now hold the budget timer and fire it only once the fixture
+// is up (#6401: a fixed budget still raced npm's startup on a loaded box), and the
+// fixture records its pid so a survivor is named as such instead of as a slow kill.
 // The production-side gap (a /T survivor holding the pipe holds the step past
 // its budget) is closed by runStepProcess's timeout re-sweep (#3695); the tests
 // in verify-cache.run-step.test.mjs cover it.
@@ -120,11 +119,6 @@ process.exit(0);
 // rescued by the fixture's own exit inside the bound and it can no longer fail.
 export const KILL_PATH_BOUND_MS = 120_000;
 export const HANG_FIXTURE_SELF_EXIT_MS = 300_000;
-// npm starts `node hang.mjs` ~0.4s after spawn locally and slower under CI
-// contention; 5s leaves an order of magnitude of headroom while keeping the
-// passing path to ~5-6s.
-export const STEP_BUDGET_PAST_LAUNCH_MS = 5_000;
-
 // A partial kill leaves a descendant holding the piped stderr, so the call under
 // test would not return until the fixture's own 300s self-exit — by which time
 // the survivor is dead and invisible to a post-hoc pid check. This watch looks
@@ -168,7 +162,8 @@ export function readHangPid(dir) {
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-export function armSurvivorWatch(dir, afterMs = STEP_BUDGET_PAST_LAUNCH_MS + SURVIVOR_GRACE_MS) {
+// Arm it when the budget fires, so fixture startup never counts against it.
+export function armSurvivorWatch(dir, afterMs = SURVIVOR_GRACE_MS) {
   const watch = { survivorPid: null, disarm: () => clearTimeout(timer) };
   const timer = setTimeout(() => {
     const pid = readHangPid(dir);
@@ -193,7 +188,7 @@ export async function assertHangFixtureKilled(dir, elapsed, watch) {
   try {
     assert.ok(
       pid !== null,
-      'hang.pid is missing: the fixture never started before the budget fired, so the kill was not exercising a full process tree — raise STEP_BUDGET_PAST_LAUNCH_MS',
+      'hang.pid is missing: the fixture never started before the budget fired, so the kill was not exercising a full process tree',
     );
     assert.equal(
       watch.survivorPid,
@@ -391,19 +386,15 @@ function makeBeatingStepFixture() {
 
 // A backstop against a step that never starts (npm/node startup), not a
 // performance bound.
-const FIRST_BEAT_BACKSTOP_MS = 120_000;
+const STEP_UP_BACKSTOP_MS = 120_000;
 
-// #4983: reads the per-step budget runPipeline actually applied, from the delay
-// of the timer runStepProcess arms for its real `npm run test` child, instead of
-// inferring it from how long the child stayed alive. That timer is held, and
-// fired as soon as the fixture has beaten once, so npm/node startup under load
-// can neither use up the budget nor stretch a measurement. Only the budget timer
-// is held: it is the first setTimeout after the spawn, armed synchronously. The
-// delay is what is left of the budget after the spawn call returned.
-export async function runHangingStepAppliedBudgetMs(extraEnv) {
-  const dir = makeBeatingStepFixture();
-  const beatPath = join(dir, 'beat.txt');
-  const readBeats = () => (existsSync(beatPath) ? readFileSync(beatPath, 'utf8') : '');
+// Runs `start()` (a runPipeline call that spawns one `npm run` step) with that
+// step's budget timer held, and fires it once `isUp()`, so npm/node startup under
+// load can neither use up the budget nor stretch a measurement. Only the budget
+// timer is held: it is the first setTimeout after the spawn, armed synchronously.
+// Resolves to the pipeline's exit code and the held timer's delay, which is what
+// was left of the budget after the spawn call returned.
+export async function runWithHeldStepBudget(start, { isUp, describe, onFired }) {
   const realSpawn = childProcess.spawn;
   const realSetTimeout = globalThis.setTimeout;
   let child = null;
@@ -421,35 +412,24 @@ export async function runHangingStepAppliedBudgetMs(extraEnv) {
     return spawned;
   };
   syncBuiltinESMExports();
-  const originalLog = console.log;
-  const logs = [];
-  console.log = (...args) => {
-    logs.push(args.map(String).join(' '));
-  };
   let settled = false;
   let run = null;
   try {
-    run = withInstantCensus(() =>
-      runPipeline({
-        argv: ['--steps', 'test'],
-        cwd: dir,
-        env: { ...scrubGitEnvForThrowawayRepo(process.env), SKIP_CONTENTION_CHECK: '1', ...extraEnv },
-      }),
-    );
+    run = start();
     const markSettled = () => {
       settled = true;
     };
     run.then(markSettled, markSettled);
-    const giveUpAt = Date.now() + FIRST_BEAT_BACKSTOP_MS;
-    while (!readBeats().includes('\n')) {
-      assert.ok(!settled, `the run ended before the hanging step's first heartbeat\ncaptured logs:\n${logs.join('\n')}`);
-      assert.ok(Date.now() < giveUpAt, `no heartbeat from the hanging step within ${FIRST_BEAT_BACKSTOP_MS}ms`);
+    const giveUpAt = Date.now() + STEP_UP_BACKSTOP_MS;
+    while (!isUp()) {
+      assert.ok(!settled, `the run ended before the hanging step was up\ncaptured logs:\n${describe()}`);
+      assert.ok(Date.now() < giveUpAt, `the hanging step was not up within ${STEP_UP_BACKSTOP_MS}ms`);
       await new Promise((r) => realSetTimeout(r, 50));
     }
     assert.ok(budget, 'runPipeline armed no budget timer right after spawning the step');
     budget.fire();
-    const code = await run;
-    assert.notEqual(code, 0, 'the hanging step must time out, not pass');
+    onFired?.();
+    return { code: await run, delayMs: budget.delayMs };
   } catch (e) {
     // The budget timer is held, so nothing else will end the step on this path.
     if (child && !settled) {
@@ -458,11 +438,42 @@ export async function runHangingStepAppliedBudgetMs(extraEnv) {
     }
     throw e;
   } finally {
-    console.log = originalLog;
     globalThis.setTimeout = realSetTimeout;
     childProcess.spawn = realSpawn;
     syncBuiltinESMExports();
   }
+}
+
+// #4983: reads the per-step budget runPipeline actually applied, from the delay
+// of the timer runStepProcess arms for its real `npm run test` child, instead of
+// inferring it from how long the child stayed alive. The budget is fired as soon
+// as the fixture has beaten once.
+export async function runHangingStepAppliedBudgetMs(extraEnv) {
+  const dir = makeBeatingStepFixture();
+  const beatPath = join(dir, 'beat.txt');
+  const readBeats = () => (existsSync(beatPath) ? readFileSync(beatPath, 'utf8') : '');
+  const originalLog = console.log;
+  const logs = [];
+  console.log = (...args) => {
+    logs.push(args.map(String).join(' '));
+  };
+  let outcome;
+  try {
+    outcome = await runWithHeldStepBudget(
+      () =>
+        withInstantCensus(() =>
+          runPipeline({
+            argv: ['--steps', 'test'],
+            cwd: dir,
+            env: { ...scrubGitEnvForThrowawayRepo(process.env), SKIP_CONTENTION_CHECK: '1', ...extraEnv },
+          }),
+        ),
+      { isUp: () => readBeats().includes('\n'), describe: () => logs.join('\n') },
+    );
+  } finally {
+    console.log = originalLog;
+  }
+  assert.notEqual(outcome.code, 0, 'the hanging step must time out, not pass');
   assert.ok(
     logs.some((l) => l.startsWith('[timeout] test')),
     `expected the budget (not the fixture) to end the step -- no [timeout] test line, got:\n${logs.join('\n')}`,
@@ -474,7 +485,7 @@ export async function runHangingStepAppliedBudgetMs(extraEnv) {
     beatText.length,
     'the hanging fixture outlived the step kill: beat.txt kept growing after the step ended',
   );
-  return budget.delayMs;
+  return outcome.delayMs;
 }
 
 // Strip ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_PREFIX (and anything
