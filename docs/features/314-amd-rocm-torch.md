@@ -165,19 +165,19 @@ The fallback reasons are the strings `path-too-long`, `card-unsupported` and the
   - **Too long:** `installForProfile` for `amd` on `win32` with a 77-character folder and long paths off returns `cpu` and writes `{ requested: 'amd', effective: 'cpu', reason: 'path-too-long' }`. No pip call names a ROCm package or `amd-rocm.txt`: nothing was installed, so the uninstall step is skipped too.
   - **Fits:** at 76 characters the first pip call is `install --cache-dir <venv>/.pip-cache --retries 2` plus the six `wheels` entries, and the profile is `amd`. In a Linux container it is `install --cache-dir <venv>/.pip-cache --retries 2`, the two `specs`, `--index-url` with its URL, and `--timeout 120`.
   - **Retry:** torch fails twice, then works → profile `amd`, three identical calls. It fails three times → profile `cpu`, reason `rocm-install-failed`. The fake pip creates `.pip-cache`; in both cases it is gone at the end.
-  - **Card check:** after torch and before the overlay, `runPython` runs once, with `timeout: 300000`. Exit code 0 → profile `amd`. Exit code 3 → profile `cpu`, reason `card-unsupported`, and `amd-rocm.txt` is never installed. Exit code 4 (torch does not import), or any other code → profile `cpu`, reason `rocm-install-failed`. A timeout → `card-unsupported`, with no second try.
+  - **Card check:** after torch and before the overlay, `runPython` runs once, with `timeout: 300000`. Exit code 0 → profile `amd`. Exit code 3 → profile `cpu`, reason `card-unsupported`, and `amd-rocm.txt` is never installed. Exit code 4 (torch does not import), or any other code → profile `cpu`, reason `rocm-install-failed`. A timeout (`error.code` is `ETIMEDOUT`; the status is then null, as it also is after a crash) → `card-unsupported`, with no second try. The fake `runPython` returns that shape.
   - **No torch step, no check:** `amd` on Linux outside a container never calls `runPython` (control).
   - **Clean-up:** when ROCm packages were attempted, the fallback's first call is `uninstall -y torch torchaudio` followed by every name in `ROCM_PACKAGES`.
   - **In place:** `main()` on an existing `amd` runtime whose requirements changed, at 77 characters: exits 1, prints the sentence, makes no pip call, and leaves the stamp unchanged.
 - [ ] Run `npm --prefix server run test -- src/tts/bootstrap-venv-helpers.test.ts`: the new tests fail. Implement, run again: pass.
-  - The card check is a Python snippet. It exits 4 when `import torch` fails, and 0 when `torch.cuda.is_available()` is false. Then it multiplies two 64×64 tensors on each card and moves the sum to the CPU. It exits 0 as soon as one card gives a result or raises `torch.cuda.OutOfMemoryError`, and 3 when every card failed.
+  - The card check is a Python snippet. It exits 4 when `import torch` fails, and 0 when `torch.cuda.is_available()` is false. Then it multiplies two 64×64 tensors on each card and moves the sum to the CPU. It exits 0 as soon as one card gives a result, raises `torch.cuda.OutOfMemoryError`, or raises any error whose text contains `out of memory`; and 3 when every card failed.
   - `defaultRunPython` passes on only `capture` today. It must pass `timeout` too, or a hung card blocks setup for ever.
 - [ ] Correct what becomes false in this file: the `installCpuFallback` comment that names `2.11.0+rocm7.2`, "alpha previews" in the JSDoc, the log line that counts `wheels` (it would count the options as wheels), and the log line that always blames the driver.
 - [ ] Commit: `fix(sidecar): check the path, the card and the download on AMD installs (#6340)`.
 
 ## Task 3 — Rebuild, and updates after a fallback
 
-**Files:** `server/src/tts/venv-bootstrap.ts`, `server/src/tts/runtime-rebuild.ts`, `server/src/upgrade/apply.ts`, `server/tts-sidecar/scripts/venv-migration.mjs`, `bootstrap-venv.mjs`, and the `.d.mts` declarations beside the changed scripts; tests `venv-bootstrap.test.ts`, `venv-migration.test.ts`, `bootstrap-venv-helpers.test.ts` (in `server/src/tts/`) and `server/src/upgrade/apply.test.ts`.
+**Files:** `server/src/tts/venv-bootstrap.ts`, `server/src/tts/runtime-rebuild.ts`, `server/src/upgrade/apply.ts`, `server/tts-sidecar/scripts/venv-migration.mjs`, `bootstrap-venv.mjs`, and the `.d.mts` declarations beside the changed scripts; tests `venv-bootstrap.test.ts`, `venv-migration.test.ts`, `runtime-rebuild.test.ts`, `bootstrap-venv-helpers.test.ts` (in `server/src/tts/`) and `server/src/upgrade/apply.test.ts`.
 
 **Consumes:** `amdPathProblem`. **Produces:** `settingForUpdate`.
 
@@ -186,7 +186,7 @@ The fallback reasons are the strings `path-too-long`, `card-unsupported` and the
   - **The rule:** with the setting `amd`, the stamp `cpu` and a marker for `amd`, `settingForUpdate` returns `cpu`. It returns the setting when the marker is missing, unreadable or for another card, or there is no stamp. A null setting stays null.
   - **In-app update:** `ACCELERATOR=amd`, stamp `cpu`, marker `amd` → `resolveRequired` uses the `cpu` overlay and the phase is not `needs-reinstall`.
   - **`main()`:** the same state with unchanged requirements → exit 0, and the log says that the AMD card could not be used earlier and that Rebuild tries it again.
-- [ ] Run the four files: the new tests fail. Implement: `updateAcceleratorEnv`, `apply.ts` (`effectiveProfile`) and `main()` all call `settingForUpdate`. The path check is the first thing in `rebuild()`, next to the Python check. Run again: pass.
+- [ ] Run the five files: the new tests fail. Implement: `updateAcceleratorEnv`, `apply.ts` (`effectiveProfile`) and `main()` all call `settingForUpdate`. The path check is the first thing in `rebuild()`, next to the Python check. Check the path first, and ask for the wanted profile only when it is too long, because that can probe the card for up to 11 seconds. Run again: pass.
 - [ ] Commit: `fix(server,sidecar): keep a working AMD runtime, and update after a CPU fallback (#6340)`.
 
 ## Task 4 — In-app updates from v1.17 and v1.18
@@ -219,33 +219,38 @@ The fallback reasons are the strings `path-too-long`, `card-unsupported` and the
 Only the last step needs an AMD chip. Set `ACCELERATOR=amd` for all of them, because this PC also has NVIDIA cards. On Windows, every other step must hide the Radeon chip with `HIP_VISIBLE_DEVICES=-1`, so that nothing runs on it. Record commands, versions, times and sizes in the Measured table. Also record the largest disk use during each install. Use folders outside the repo, and remove them afterwards.
 
 - [ ] **Linux.** Build the image from the branch. Run it with `ACCELERATOR=amd` on an empty volume, and install the runtime. It must end with the stamp `amd`, torch `2.14.1+rocm7.14`, torchaudio `2.11.1+rocm7.14` and a clean `pip check`. `import torch, torchaudio, torchaudio.compliance.kaldi, qwen_tts` works. A `cpu` stamp is a failure.
+- [ ] **Windows, first check.** As soon as a Windows runtime has the new torch, `torch.cuda.device_count()` prints 0 with `HIP_VISIBLE_DEVICES=-1` set. AMD does not document `-1`. If it prints 1, stop and do no other Windows step.
 - [ ] **Windows, existing install.** Install with `main`'s recipe (torch 2.8), then run this branch's `bootstrap-venv.mjs` over it. It ends as in the next step, and `pip check` is clean.
 - [ ] **Windows.** Run `bootstrap-venv.mjs` with `ACCELERATOR=amd` and `SIDECAR_VENV_DIR` at a short path. Same checks, with torch `2.11.0+rocm7.14.1`. `pip list` shows `amd-torch-device-gfx1201` and `rocm-sdk-device-gfx1201`.
 - [ ] **Windows, too long.** The same at 77 characters: a working CPU install, the marker's reason is `path-too-long`, and no ROCm package was downloaded.
 - [ ] **The fallback cleans up.** Make the overlay step fail after a real Linux ROCm install. `pip list` then shows no `rocm` package, and the runtime works on the CPU.
 - [ ] **Coqui.** Install it through the app in the Linux container. It must not change torch.
 - [ ] **The card check itself.** Run the snippet with this PC's normal NVIDIA environment: it exits 0. Change the calculation so that it raises an error: it exits 3.
-- [ ] **The app on the Radeon 780M.** Ask the owner for a time first, because a hang needs a reboot, which stops everything else on this PC. Never stop a run on it early. In the Windows runtime from above, without `HIP_VISIBLE_DEVICES`: the card check exits 0, the app starts with `ACCELERATOR=amd` and reports the AMD card, a VoiceDesign voice can be made, and one short chapter renders on the card. If there is no time before the merge, this becomes an acceptance row.
+- [ ] **The app on the Radeon 780M.** Ask the owner for a time first, because a hang needs a reboot, which stops everything else on this PC. Never stop a run on it early: closing the app force-kills the voice engine, so wait until the chapter is finished and the engine is idle. In the Windows runtime from above, without `HIP_VISIBLE_DEVICES`: the card check exits 0, the app starts with `ACCELERATOR=amd` and reports the AMD card, a VoiceDesign voice can be made, and one short chapter renders on the card. If there is no time before the merge, this becomes an acceptance row.
 - [ ] Commit the table: `docs(docs): plan 314, measured AMD installs (#6340)`.
 
 ## Task 7 — Documents
 
 **Files:** `INSTALL.md`, `docs/wiki/Installing-Castwright.md`, `docs/wiki/Troubleshooting.md`, `server/tts-sidecar/README.md`, `docs/testing/onbox-acceptance-register.md` and its live view, `docs/release-notes-next.md`, `RELEASE_NOTES.md`, `docs/features/INDEX.md`, this file.
 
-- [ ] INSTALL.md, the wiki copy and the sidecar README: the new versions and sources; the cards and drivers from the Measured table, with a link to AMD's matrix; Vega, Radeon VII and the graphics in older Ryzen chips run on the CPU; RX 6000 cards are not on AMD's list, but their files are included, so they may work; AMD lists only Windows 11 25H2, so older Windows versions may not work; an older driver may still work, as it did here; the Windows path limit (51 characters for a git install, 71 for a versioned one) and how to turn on long paths. Keep "experimental", and say "tried on a built-in Radeon 780M, not on a separate AMD card".
-- [ ] INSTALL.md's troubleshooting section and `Troubleshooting.md` tell AMD users on the CPU to update the driver. Add the other two causes: a long folder path, and a card without ROCm files.
-- [ ] INSTALL.md's disk table: use the peak that task 6 measured. The temporary cache holds a second copy of every download until the install ends.
-- [ ] INSTALL.md: on a machine with two Radeon devices the app takes the first one, so the user may have to choose the device.
+- [ ] INSTALL.md, the wiki copy and the sidecar README: the new versions and sources; the cards and drivers from the Measured table, with a link to AMD's matrix; Vega, Radeon VII and the graphics in older Ryzen chips run on the CPU; RX 6000 cards are not on AMD's list, but their files are included, so they may work; AMD lists only Windows 11 25H2, so older Windows versions may not work; an older driver may still work, as it did here; the Windows path limit (51 characters for a git install, 71 for a versioned one) and how to turn on long paths. Keep "experimental", and say "tried on a built-in Radeon 780M, not on a separate AMD card". If task 6's app step was not run, say that only the speech model was tried on it, not the app.
+- [ ] INSTALL.md's troubleshooting section and `Troubleshooting.md` tell AMD users on the CPU to update the driver. Add the other two causes: a long folder path, and a card without ROCm files. Also say: if speech hangs on a built-in Radeon and stays hung, restart the PC.
+- [ ] The disk table in INSTALL.md and the wiki copy: use the peak that task 6 measured. The temporary cache holds a second copy of every download until the install ends.
+- [ ] INSTALL.md and the wiki copy: on a machine with two Radeon devices the app takes the first one, so the user may have to choose the device.
 - [ ] Correct the size sentences only if task 6 measured something else: `src/components/venv-runtime.ts`, `server/src/routes/setup-diagnosis.ts`, `src/lib/api.ts`, INSTALL.md.
-- [ ] Register: BLK101, BLK102 and any other row that says this PC has no AMD hardware are wrong. It has a Radeon 780M. BLK101 keeps what the 780M cannot show: the app detecting an AMD card by itself, a separate card, and Linux. Record task 6's last step, or add it as an owed row.
-- [ ] Register: BLK109 names `2.11.0+rocm7.2`; change it to the new pair. Add one Blocked row for Windows (take the ID from the group's `next-id` marker): on Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp `amd`, Qwen speaks on the card, and a VoiceDesign voice can be made. Update the live view, run `npm run register:build` and `npm run check:onbox-register`, and follow `docs/testing/onbox-acceptance-register-publishing.md`.
+- [ ] Register: this PC has a Radeon 780M, so correct every row that says it has no AMD hardware.
+  - BLK101 stays blocked. It keeps only the app detecting an AMD card by itself.
+  - BLK102 needs only `ACCELERATOR=amd` and an unreachable package index. Run it together with task 6's fallback step and record the result, or move it to the group for this PC. Correct section 7 of `ort-marker-onbox-acceptance.md` too.
+  - BLK106 stays blocked unless the 780M can show what it asks for; correct its reason.
+  - Task 6's app step is recorded as run, or becomes an owed row in the group for this PC.
+- [ ] Register: BLK109 names `2.11.0+rocm7.2`; change it to the new pair. Add one Blocked row for a separate card on Windows (take the ID from the group's `next-id` marker): on Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp `amd`, Qwen speaks on the card, and a VoiceDesign voice can be made. Update the live view, run `npm run register:build` and `npm run check:onbox-register`, and follow `docs/testing/onbox-acceptance-register-publishing.md`.
 - [ ] Release notes, both files. Say:
   - which versions Windows moves to, and that it closes the high-severity hole. Do not say that Linux "moved": no release had it.
   - who must act: Windows AMD users on a git checkout, or updating from v1.16 or older, must rebuild the runtime in the Model Manager. So must anyone whose voice engine stops speaking after the update.
-  - a v1.18 user who set `ACCELERATOR=amd` but runs on the CPU must remove that setting before the update.
+  - a v1.17 or v1.18 user who set `ACCELERATOR=amd` but runs on the CPU must remove that setting and restart the app before the update.
   - which cards run on the CPU, the driver and Windows version AMD asks for, and the Windows path limit.
   - that Windows still has one low-severity torch issue, which AMD has no build for yet.
-  - that **we have not tested this on a separate AMD card**, only on a built-in Radeon 780M.
+  - that **we have not tested this on a separate AMD card**, only on a built-in Radeon 780M. If task 6's app step was not run, say that only the speech model was tried there, not the app.
 - [ ] Commit: `docs(docs): AMD torch versions, cards and path limit (#6340)`.
 
 ## Task 8 — Verify and open the PR
