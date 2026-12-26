@@ -74,7 +74,16 @@ import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFail
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import { withDesignLock, designBusyKind, isAnalysisBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
+import {
+  withDesignLock,
+  designBusyKind,
+  isAnalysisBusy,
+  markDesignBusy,
+  clearDesignBusy,
+  markRowDesigning,
+  clearRowDesigning,
+} from '../tts/design-lock.js';
+import { PREVIEW_SUFFIX, previewTag, previewVoiceIdFor } from '../tts/preview-voice-id.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
@@ -1631,18 +1640,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
    `discard-voice` to drop the preview. Keeping the COMMITTED id stable
    (`qwen-<id>`) avoids rippling the reuse/series/duplicate-detection logic that
    keys on it. */
-const PREVIEW_SUFFIX = '-preview';
-/* #3992 / #4028 — a preview belongs to ONE row: its id ends in a tag of the
-   row's (bookId, characterId), so two linked rows on one voice never share a
-   preview, a decline can drop exactly the moved rows' previews, and a row can
-   discard its own preview after its key moved (the tag, not the key, proves it
-   staged it). */
-function previewTag(bookId: string, characterId: string): string {
-  return createHash('sha1').update(`${bookId}|${characterId}`).digest('hex').slice(0, 10);
-}
-export function previewVoiceIdFor(realVoiceId: string, bookId: string, characterId: string): string {
-  return `${realVoiceId}${PREVIEW_SUFFIX}-${previewTag(bookId, characterId)}`;
-}
+export { previewVoiceIdFor };
 function isOwnStalePreview(previewVoiceId: string, bookId: string, characterId: string): boolean {
   if (!previewVoiceId.startsWith('qwen-') || !previewVoiceId.endsWith(`${PREVIEW_SUFFIX}-${previewTag(bookId, characterId)}`)) {
     return false;
@@ -2365,6 +2363,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         baseVoiceId = qwenStorageKey(start, p.characterId);
         const w: DesignWatcher = { key: baseVoiceId, linkId: start.voiceId ?? start.id };
         designWatchers.set(tag, w);
+        markRowDesigning(p.bookId, p.characterId); // #6304
         return w;
       });
       /* #4040 — the base `rev` this variant is recorded against, read before the
@@ -2446,6 +2445,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       throw e;
     } finally {
       designWatchers.delete(tag);
+      clearRowDesigning(p.bookId, p.characterId);
     }
   });
 

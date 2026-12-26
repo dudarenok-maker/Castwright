@@ -85,7 +85,7 @@ export function withoutQwenSlot<T extends BorrowableRow>(row: T): T {
 
 /** Is there no voice file for this key? Only "not found" in a folder that opens says so: with the
     folder itself away (a drive not mounted yet, a broken junction) every voice is "not found". */
-async function voiceFileGone(key: string): Promise<boolean> {
+export async function voiceFileGone(key: string): Promise<boolean> {
   const file = qwenVoicePtPath(key);
   try {
     await stat(file);

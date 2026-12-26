@@ -191,6 +191,14 @@ function dropBorrowedSlot(c: Character, engine: TtsEngine): void {
   delete c.borrowedVoice.voiceUuid;
 }
 
+/* #6304 — a new link replaces what the old one lent: the slots and the uuid go, so that what the
+   new link writes is the row's own and the next save keeps it. Runs on an Immer draft. */
+function dropLentVoice(c: Character): void {
+  for (const engine of Object.keys(c.borrowedVoice?.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    dropBorrowedSlot(c, engine);
+  }
+}
+
 /* #6259 — a kept row keeps the mark on what it borrows, and the lent uuid its slot plays from. */
 const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =>
   existing.borrowedVoice
@@ -790,12 +798,15 @@ export const castSlice = createSlice({
           gender?: Character['gender'];
           ageRange?: Character['ageRange'];
         };
-        /* F7 — the server moved the row back onto the voice of the book it had
-           declined: mirror its uuid (null: none) and qwen slot (null: none), so the
-           autosave this action triggers writes them, not the voice it left. */
+        /* F7, #6304 — the server moved the row onto the target's voice (a relink, or a
+           link of a row with no slot): mirror its uuid (null: none) and qwen slot (null:
+           none), so the autosave this action triggers writes them, not the voice it left. */
         voice?: {
           voiceUuid: string | null;
           qwen: NonNullable<Character['overrideTtsVoices']>['qwen'] | null;
+          /* #6304 — the other engines' slots the link copied onto the row; the row's own
+             pick wins. Without them the autosave would drop the server's copies. */
+          otherSlots?: Character['overrideTtsVoices'];
           /* Review pass 1 — same-book rows on its voice that moved with it. */
           movedCharacterIds?: string[];
         };
@@ -810,6 +821,7 @@ export const castSlice = createSlice({
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
+        dropLentVoice(c);
       }
       if (voice) {
         const moved = new Set(voice.movedCharacterIds ?? []);
@@ -817,9 +829,11 @@ export const castSlice = createSlice({
           if (row !== c && !moved.has(row.id)) continue;
           if (voice.voiceUuid) row.voiceUuid = voice.voiceUuid;
           else delete row.voiceUuid;
-          const { qwen: _left, ...otherSlots } = row.overrideTtsVoices ?? {};
+          const { qwen: _left, ...ownSlots } = row.overrideTtsVoices ?? {};
           void _left;
-          row.overrideTtsVoices = voice.qwen ? { ...otherSlots, qwen: voice.qwen } : otherSlots;
+          /* The link copied onto the linked row only, not the moved ones. */
+          const slots = row === c ? { ...voice.otherSlots, ...ownSlots } : ownSlots;
+          row.overrideTtsVoices = voice.qwen ? { ...slots, qwen: voice.qwen } : slots;
         }
       }
       if (profile) {
