@@ -84,12 +84,14 @@ export function straightSingleRuns(
    it has opening double marks. */
 const MIN_MARKS = 3;
 const PER_DOUBLE = 2;
+/* The fallback asks for less: two of each, and no fewer than the double marks. */
+const UNREAD_MIN_MARKS = 2;
+const UNREAD_PER_DOUBLE = 1;
 
-/** Whether a chapter prints its speech in straight single marks. No curly or angle
-    opening mark anywhere, and enough single marks outside double quotations: a
-    double-quoted chapter nests its single ones inside. Line breaks do not matter. */
-export function usesStraightSingleQuotes(body: string): boolean {
-  if (/[“‘«]/u.test(body)) return false;
+/* The smaller of the opening and punctuated closing marks outside double quotations, and
+   the opening double marks. A chapter with a curly or angle opening mark has none. */
+function countMarks(body: string): { marks: number; doubles: number } {
+  if (/[“‘«]/u.test(body)) return { marks: 0, doubles: 0 };
   let inDouble = false;
   let doubles = 0;
   let opens = 0;
@@ -110,6 +112,37 @@ export function usesStraightSingleQuotes(body: string): boolean {
       else if (isPunctuatedCloser(body, i)) closes++;
     }
   }
-  const marks = Math.min(opens, closes);
+  return { marks: Math.min(opens, closes), doubles };
+}
+
+/** Whether a chapter prints its speech in straight single marks. No curly or angle
+    opening mark anywhere, and enough single marks outside double quotations: a
+    double-quoted chapter nests its single ones inside. Line breaks do not matter. */
+export function usesStraightSingleQuotes(body: string): boolean {
+  const { marks, doubles } = countMarks(body);
   return marks >= MIN_MARKS && marks >= PER_DOUBLE * doubles;
+}
+
+/* The fallback, where the pair is not read: in a chapter that shows some speech in it, a
+   mark that no read quotation accounts for means that "no quotation found" proves nothing
+   about its line. It only stops the narrator overwrite; it never makes a line speech. */
+export function mayHoldUnreadStraightSingle(body: string): boolean {
+  const { marks, doubles } = countMarks(body);
+  return marks >= UNREAD_MIN_MARKS && marks >= UNREAD_PER_DOUBLE * doubles;
+}
+
+/** Whether a line holds such a mark: outside a double quotation, and outside every read
+    quotation in `runs`. */
+export function holdsUnreadStraightSingle(
+  line: string,
+  runs: ReadonlyArray<{ start: number; end: number }>,
+): boolean {
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') inDouble = i === 0 || /[\s([{—–-]/u.test(line[i - 1]);
+    else if (!inDouble && !runs.some((r) => i >= r.start && i < r.end)) {
+      if (opensStraightSingle(line, i) || isPunctuatedCloser(line, i)) return true;
+    }
+  }
+  return false;
 }

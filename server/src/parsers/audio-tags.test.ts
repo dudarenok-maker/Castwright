@@ -617,8 +617,7 @@ describe('stripHtml stays linear on an unterminated `<` run in the last paragrap
 });
 
 describe('emotion tags on speech in straight single marks (#6321)', () => {
-  const tag = (text: string, v: number) =>
-    hesitantAt(excitedAt(shoutingAt(text, v), v), v);
+  const tag = (text: string, v: number) => hesitantAt(excitedAt(shoutingAt(text, v), v), v);
   const SINGLE = [
     "'Stop!' said Bliss.",
     'He read the "Gazette!" twice.',

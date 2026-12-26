@@ -1,7 +1,11 @@
 import type { SentenceOutput } from '../../handoff/schemas.js';
 import type { AlignedSentence, AlignmentResult } from './aligner.js';
 import type { DecisionBucket, EngineReport, LanguageConventions, SpanEvidence } from './types.js';
-import { isPunctuatedCloser, opensStraightSingle, usesStraightSingleQuotes } from './straight-single.js';
+import {
+  isPunctuatedCloser,
+  opensStraightSingle,
+  usesStraightSingleQuotes,
+} from './straight-single.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -293,20 +297,26 @@ function holdsQuoteMark(text: string, conv: LanguageConventions): boolean {
     #6303 — in a chapter with wrapped lines it is not by default: a quotation that runs
     over a line end never closes on its line, so its text reads as narration, or joins
     the tag beside it (`was quite dark,” said Marlow.`). There only a tag that holds no
-    stray quotation mark still proves it, because it stands beside a closed quotation. */
+    stray quotation mark still proves it, because it stands beside a closed quotation.
+
+    #6321 — nor on a line whose straight single quotation was not read. */
 export function provesNarrator(as: AlignedSentence, wrapped: WrappedLines | undefined): boolean {
+  if (as.spans.some((s) => s.maybeSpeech)) return false;
   if (!wrapped) return true;
   const straightSingle = printsStraightSingle(wrapped);
   return as.spans.some((s) => {
     if (s.kind !== 'tag') return false;
     const text = wrapped.body.slice(s.start, s.end);
-    return !holdsQuoteMark(text, wrapped.conventions) && !(straightSingle && holdsStraightSingleMark(text));
+    return (
+      !holdsQuoteMark(text, wrapped.conventions) &&
+      !(straightSingle && holdsStraightSingleMark(text))
+    );
   });
 }
 
-/** #6303 — unproven, and there is a speaker to keep. An id outside the roster is
+/** #6303, #6321 — unproven, and there is a speaker to keep. An id outside the roster is
     demoted downstream anyway (see `isConventionRescue`). */
-function isWrappedUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
+function isUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
   const id = as.sentence.characterId;
   return (
     !provesNarrator(as, opts.wrapped) &&
@@ -316,11 +326,12 @@ function isWrappedUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean
 }
 
 /** Same standing as unanchored speech: the model named someone, nothing confirms it. */
-function decideWrappedUnproven(modelId: string): Decision {
+function decideUnproven(modelId: string, opts: CrossExamineOpts): Decision {
+  const why = opts.wrapped ? 'wrapped-unproven' : 'single-unproven';
   return {
     characterId: modelId,
     confidence: CONFIDENCE.UNANCH_NAMED_FLAG,
-    reason: `wrapped-unproven:${modelId}`,
+    reason: `${why}:${modelId}`,
     bucket: 'unresolved',
     flagged: true,
   };
@@ -402,9 +413,9 @@ function decideSentence(as: AlignedSentence, opts: CrossExamineOpts, block: { ac
     return decideConventionDialogue(modelId);
   }
 
-  if (isWrappedUnproven(as, opts)) {
+  if (isUnproven(as, opts)) {
     block.active = false;
-    return decideWrappedUnproven(modelId);
+    return decideUnproven(modelId, opts);
   }
 
   if (as.spans.some((s) => s.kind === 'tag')) {
@@ -459,7 +470,7 @@ export function crossExamine(alignment: AlignmentResult, opts: CrossExamineOpts)
         isPureNarrationAligned(as) &&
         as.sentence.characterId !== NARRATOR_ID &&
         !isConventionRescue(as, opts) &&
-        !isWrappedUnproven(as, opts)
+        !isUnproven(as, opts)
       ) {
         decision = decideNarrationOnly(as.sentence.characterId, block);
       } else {

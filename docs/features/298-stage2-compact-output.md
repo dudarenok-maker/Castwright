@@ -1214,30 +1214,44 @@ In such a chapter the parser reads the pair as well as the table's pairs:
 - A run ends before the next opening mark. Inside that window a mark behind punctuation closes it; without one, the first bare mark does. So `the dogs' boat,'` closes at the comma.
 - A lost space (`said.'He`, `guy.''At`) and an added one (`perhaps… ' he`) are read.
 
-The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test. This is the first way in the ticket. The second (only stop the overwrite) needs the same detection, so it misses the same chapters, and it would correct nothing in the chapters it does find.
+The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test. This is the first way in the ticket.
+
+**The fallback tier** (the ticket's second way), for chapters and lines the first way does not read. It only stops the narrator overwrite; it never makes a line speech and never names a speaker.
+
+- A chapter qualifies when it has no `“`, `‘` or `«`, and outside double quotations at least 2 opening and 2 punctuated closing marks, no fewer than its opening double marks.
+- A line in it is doubtful when it holds such a mark outside a double quotation and outside every quotation that was read.
+- A sentence with no speech span on a doubtful line keeps the model's speaker, flagged (`single-unproven:<id>`, confidence below the review threshold). Script review does not note it as narration, and the narrator default with the engine off leaves it.
+
+**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 9; books pinned to 1-8 keep their text). On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically; the other 8 print speech in straight single marks.
 
 **Evidence is converted text.** Real books' `"…"` were turned into `'…'`, nested `‘…’` into `"…"` and `’` into `'`. `.txt` files went through the product's importer; the others are imported chapter bodies converted afterwards. Replies name every speaker correctly, taken from the units of the original. Chapters of 2,000 characters or more; books split in half by name; the rule was fixed on the develop half.
 
-**Results, held-back half** (spoken pieces given to the narrator):
+**Results, held-back half** (spoken pieces given to the narrator). The held-back half has now been used twice: once for the first way alone, and once after the fallback tier. The tier's condition was chosen on the develop half only.
 
-| Source | Spoken pieces | Before | After | In chapters that are read | Double-quoted original |
-|---|---|---|---|---|---|
-| Gutenberg `.txt` | 27,286 | 91.68% | **1.13%** | 0.54% | 0.39% |
-| Standard Ebooks | 145,591 | 98.24% | **2.18%** | **1.02%** | 0.00% |
-| Library EPUB | 214,805 | 99.11% | **1.17%** | 0.60% | 0.00% |
-| Library PDF | 119,083 | 62.41% | 0.49% | 0.44% | 0.31% |
-| All | 506,765 | 89.84% | **1.30%** | 0.68% | 0.09% |
+| Source | Spoken pieces | Before | First way only | With the tier | In chapters that are read | Double-quoted original |
+|---|---|---|---|---|---|---|
+| Gutenberg `.txt` | 27,286 | 91.68% | 1.13% | **0.80%** | 0.46% | 0.39% |
+| Standard Ebooks | 145,591 | 98.24% | 2.18% | **0.34%** | 0.05% | 0.00% |
+| Library EPUB | 214,805 | 99.11% | 1.17% | **0.55%** | 0.05% | 0.00% |
+| Library PDF | 119,083 | 62.41% | 0.49% | **0.34%** | 0.31% | 0.31% |
+| All | 506,765 | 89.84% | 1.30% | **0.45%** | 0.13% | 0.09% |
 
-**The limit of 1% is not met** over whole books (develop half: 0.92%). It is met in the chapters that are read, except for Standard Ebooks by 0.02 points. 96.7% of chapters with 3 or more spoken pieces are read. The median book loses 0.53%; 33 of 137 books lose more than 1%, the worst 57%.
+**The limit of 1% is met** for every source (develop half: 0.37%, `.txt` 2.11%). The median book loses 0.06%; 19 of 137 books lose more than 1%, the worst 57%. 96.7% of chapters with 3 or more spoken pieces are read.
 
-**Other chapters do not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed. In those two PDF/EPUB pairs speech is now 36.5% of the letters against 31.3% in the EPUB, and, in the book whose PDF cannot be joined, 3.2% against 14.5%.
+**What the tier costs.** A line it keeps also keeps a wrong speaker the model gave to its narration. With every narration piece of the develop half deliberately answered with a character, the pieces left uncorrected rose from 467,631 to 527,799 of 1,652,597 (3.6 points).
+
+**Other chapters do not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read.
+
+In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never close. The other PDF cannot be joined, and reads 3.2% against 14.5%.
 
 **Limits**
 
-- A chapter with fewer than 3 lines of speech is not read.
-- Heavily nested storytelling (many double quotations inside single ones), a chapter with a `«` or a stray curly mark, and a chapter whose speech follows a never-closed double mark in the same block are not read.
-- A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is missed, and so is a single quotation nested in a single one.
+- A chapter with a `«` or a stray curly mark is not read and gets no tier, however many straight single quotations it has. The second worst held-back book (44%) is one such chapter.
+- Heavily nested storytelling, with fewer single marks outside double ones than double marks, gets neither. The worst held-back book (57%) is one such chapter.
+- A chapter with one quotation gets neither.
+- A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is not read, and neither is a single quotation nested in a single one. The tier keeps its speaker only where a closing mark behind punctuation shows.
 - A possessive at a word's end closes a quotation that has no punctuation before its closing mark.
 - The short reply decides per call, not per chapter, so a short part of a long chapter can fail the test.
+- A quotation that runs over a hard line end gets no emotion tag.
 
-Books analysed before need a new analysis.
+Books analysed before need a new analysis. Emotion tags need a new import.

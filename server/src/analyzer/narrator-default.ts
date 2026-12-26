@@ -30,6 +30,8 @@
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 import {
+  holdsUnreadStraightSingle,
+  mayHoldUnreadStraightSingle,
   opensStraightSingle,
   straightSingleRuns,
   usesStraightSingleQuotes,
@@ -102,13 +104,17 @@ export function applyNarratorDefault(
 ): SentenceOutput[] {
   if (!conventions) return sentences;
   /* #6321 — the sentences together say whether the chapter prints speech in `'…'`. */
-  const straightSingle =
-    conventions.language === 'en' && usesStraightSingleQuotes(sentences.map((s) => s.text).join('\n'));
+  const joined = sentences.map((s) => s.text).join('\n');
+  const straightSingle = conventions.language === 'en' && usesStraightSingleQuotes(joined);
+  const mayHoldUnread = conventions.language === 'en' && mayHoldUnreadStraightSingle(joined);
   const inStraightSingle = (text: string) =>
-    opensStraightSingle(text.trimStart(), 0) || straightSingleRuns(text).length > 0;
+    (straightSingle &&
+      (opensStraightSingle(text.trimStart(), 0) || straightSingleRuns(text).length > 0)) ||
+    (mayHoldUnread &&
+      holdsUnreadStraightSingle(text, straightSingle ? straightSingleRuns(text) : []));
   let clampedThisRun = false;
   return sentences.map((s) => {
-    if (isSpokenLine(s.text, conventions) || (straightSingle && inStraightSingle(s.text))) {
+    if (isSpokenLine(s.text, conventions) || inStraightSingle(s.text)) {
       clampedThisRun = false;
       return s;
     }

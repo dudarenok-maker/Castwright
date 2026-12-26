@@ -2,7 +2,12 @@ import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './typ
 import type { NameIndex } from './name-matcher.js';
 import { findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
-import { straightSingleRuns, usesStraightSingleQuotes } from './straight-single.js';
+import {
+  holdsUnreadStraightSingle,
+  mayHoldUnreadStraightSingle,
+  straightSingleRuns,
+  usesStraightSingleQuotes,
+} from './straight-single.js';
 
 /* Spec §5.1. Conservative by construction: only two interior-dash patterns
    toggle span state; anything ambiguous degrades to `unanchored` (flag, not
@@ -109,6 +114,7 @@ export function parseChapterStructure(
   const out: ParagraphEvidence[] = [];
   /* #6321 — decided once for the chapter, so that every line reads alike. */
   const straightSingle = conv.language === 'en' && usesStraightSingleQuotes(text);
+  const mayHoldUnread = conv.language === 'en' && mayHoldUnreadStraightSingle(text);
   let offset = 0;
   // Callers pass \n-normalized text; offsets below are absolute into that body.
   for (const line of text.split('\n')) {
@@ -118,7 +124,15 @@ export function parseChapterStructure(
     if (!trimmed) continue;
     const open = conv.dialogueOpen ? line.match(conv.dialogueOpen) : null;
     if (!open) {
-      out.push(parseQuoteParagraph(line, start, index, straightSingle));
+      const paragraph = parseQuoteParagraph(line, start, index, straightSingle);
+      /* A sentence with a speech span never asks; the rest of the line no longer proves
+         narration. */
+      if (mayHoldUnread) {
+        const runs = straightSingle ? straightSingleRuns(line) : [];
+        if (holdsUnreadStraightSingle(line, runs))
+          for (const span of paragraph.spans) span.maybeSpeech = true;
+      }
+      out.push(paragraph);
       continue;
     }
     out.push(parseDashParagraph(line, start, index, open[0].length));

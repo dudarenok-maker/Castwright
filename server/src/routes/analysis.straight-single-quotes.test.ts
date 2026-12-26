@@ -365,3 +365,111 @@ describe('the narrator default with the structure engine off (#6321)', () => {
     expect(out.map((x) => x.characterId)).toEqual(['bliss', 'narrator', 'narrator']);
   });
 });
+
+/* The fallback: where the pair is not read, a mark of it on a line means that "no
+   quotation found" proves nothing. The model's speaker stays; nothing is added. */
+describe('a line whose straight single quotation is not read (#6321)', () => {
+  const TWO = [
+    "'Good night,' said Bliss.",
+    'The lamp went out.',
+    "'Is it?' said Marlow.",
+    'The street was quiet.',
+  ].join('\n');
+  const REPLY = [
+    s(1, 'bliss', "'Good night,' said Bliss."),
+    s(2, 'bliss', 'The lamp went out.'),
+    s(3, 'marlow', "'Is it?' said Marlow."),
+    s(4, 'narrator', 'The street was quiet.'),
+  ];
+
+  const markedLines = (lines: string[], conventions = en) => {
+    const body = lines.join('\n');
+    return parseChapterStructure(body, buildNameIndex(CHARACTERS, conventions))
+      .filter((p) => p.spans.some((x) => x.maybeSpeech))
+      .map((p) => body.slice(p.start, p.end));
+  };
+
+  it('keeps the speaker where a chapter has too few lines to be read, and only there', () => {
+    expect(speech(TWO)).toEqual([]);
+    expect(speakers(TWO, REPLY)).toEqual(['bliss', 'narrator', 'marlow', 'narrator']);
+    const { sentences, reasons } = engine(TWO, REPLY).examined;
+    expect(reasons[0].reason).toBe('single-unproven:bliss');
+    expect(sentences[0].confidence).toBeLessThan(0.75);
+    const notes = buildStructureEvidence(TWO, REPLY, CHARACTERS, 'en');
+    expect(notes.get(1)).toBeUndefined();
+    expect(notes.get(2)).toBe('[structure: narration]');
+  });
+
+  it('adds no speaker to a line the reply gave to the narrator', () => {
+    const narrated = REPLY.map((x) => ({ ...x, characterId: 'narrator' }));
+    expect(speakers(TWO, narrated)).toEqual(['narrator', 'narrator', 'narrator', 'narrator']);
+  });
+
+  it('keeps the speaker where a read chapter has a quotation that does not parse', () => {
+    const line = "' Not today,' said Marlow.";
+    const body = [...LEAD, line].join('\n');
+    expect(spokenAfterLead(line)).toEqual([]);
+    const reply = [s(1, 'marlow', line)];
+    expect(speakers(body, reply)).toEqual(['marlow']);
+  });
+
+  it.each([
+    [
+      'a phrase in single marks on a narration line of a double-quoted chapter',
+      ['"Good night," said Bliss.', "They called it 'progress,' and went home.", '"Is it?"'],
+    ],
+    [
+      'a single quotation inside double marks',
+      ['"Good night," said Bliss.', `The note read "'Come at dawn,' and no more."`],
+    ],
+    [
+      'a chapter in curly marks',
+      ['“Good night,” said Bliss.', "They called it 'progress,' and 'reform,' again."],
+    ],
+    ['one phrase in single marks', ["They called it 'progress,' and went home."]],
+    [
+      'fewer single marks than double ones',
+      [
+        '"Good night," said Bliss.',
+        '"Is it?" said Marlow.',
+        '"It is."',
+        "They called it 'progress,' and 'reform,' again.",
+      ],
+    ],
+    ['apostrophes only', ["Bliss didn't go to the dogs' home in the '90s."]],
+  ])('changes nothing for %s', (_name, lines) => {
+    expect(markedLines(lines)).toEqual([]);
+  });
+
+  it('marks as many single marks as double ones, where nesting hides the pair', () => {
+    const phrases = "They called it 'progress,' and 'reform,' again.";
+    expect(markedLines(['"Good night," said Bliss.', '"Is it?"', phrases])).toEqual([phrases]);
+  });
+
+  it('marks only the line with the mark, and not one that keeps it in double marks', () => {
+    const lines = [...TWO.split('\n'), `The note read "'Come at dawn,' and no more."`];
+    expect(markedLines(lines)).toEqual([lines[0], lines[2]]);
+  });
+
+  it('marks nothing in a read chapter whose quotations all parse', () => {
+    expect(markedLines([...LEAD, "'The dogs' boat,' said Marlow."])).toEqual([]);
+  });
+
+  it('marks a line that only opens a quotation', () => {
+    const lines = [...TWO.split('\n'), "'Wait for me"];
+    expect(markedLines(lines)).toContain("'Wait for me");
+  });
+
+  it('marks nothing in another language', () => {
+    const de = conventionsFor('de')!;
+    expect(markedLines(TWO.split('\n'), de)).toEqual([]);
+    expect(applyNarratorDefault(REPLY, de).map((x) => x.characterId)).toEqual(
+      Array(4).fill('narrator'),
+    );
+  });
+
+  it('keeps the speaker with the structure engine off', () => {
+    const out = applyNarratorDefault(REPLY, en).map((x) => x.characterId);
+    expect(out).toEqual(['bliss', 'narrator', 'marlow', 'narrator']);
+  });
+});
