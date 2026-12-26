@@ -244,16 +244,15 @@ function isSpacedLetter(ch: string | undefined): boolean {
     contraction ends the run early: `‘I don’t know,’ she said.` yields the
     speech "I don" (#2288). Three shapes, all local to the glyph's neighbours:
       don’t / O’Brien   a letter on both sides
-      ’em / ’cause      whitespace (or a bracket) then a letter, MID-LINE — a
-                        real closer is never preceded by whitespace, it closes
+      ’em / ’cause      whitespace, a bracket or the line start, then a letter —
+                        a real closer is never preceded by any of them, it closes
                         onto the last character of the speech it terminates
       ‘’Tis             its own opener, then a letter — accepting it would
                         close on an empty interior and yield NO speech span,
                         destroying the turn rather than truncating it
-    The `before === undefined` arm can't fire at the only call site (`k` is
-    always `>= start + open.length >= 1`, so `line[k - 1]` always exists) —
-    it's kept so the function stays total if that ever changes, not as a
-    stand-in for a line-initial `’em`, which isn't reachable either. */
+    The `before === undefined` arm is a line-initial `’em`. This parser never
+    reaches it (`k` is always `>= start + open.length >= 1`); `quotesOpenAfter`
+    in `wrapped-lines.ts`, which reads one printed line at a time, does. */
 export function isRealCloser(line: string, k: number, closer: string, openers: Set<string>): boolean {
   if (!APOSTROPHE_SHAPED.has(closer)) return true;
   const before = line[k - 1];

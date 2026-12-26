@@ -73,6 +73,21 @@ describe('joinWrappedLines', () => {
     expect(after(said)).toEqual([flat(said)]);
   });
 
+  it('takes no dropped letter at a line start for the end of a quotation', () => {
+    const said = '‘I do not know for certain who had taken\n’em off the boat in the dark of morning.\nThen I went home.’';
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
+  it('follows a quotation that ‘ opens after a dash', () => {
+    const said = 'Marta said—‘I waited at the harbour steps.\nThen I went home, because it was raining\nand dark.’';
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
+  it('joins a line that opens a quotation inside one in single marks', () => {
+    const said = '‘I went to see him. He looked up and said,\n“Come back later,” and so I went home. I\nwas not pleased at all.’';
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
   it.each([
     ['“', '”'],
     ['‘', '’'],
@@ -219,6 +234,11 @@ describe('joinWrappedLines', () => {
       'keeps it between two words of the chapter',
       'The master was old and fashioned of oak.\nHe had a good coat, but it was an old-\nfashioned one.',
       'an old-fashioned',
+    ],
+    [
+      'keeps it where the chapter prints the compound with U+2010',
+      'She took one more look at the wet har-\nbour wall.\nIt was an old‐fashioned lamp of dull brass.\nShe had put it by the window with an old‐\nfashioned key.',
+      'an old‐fashioned key',
     ],
     ['keeps it before a capital', 'He had learned to read it in the Anglo-\nSaxon school.', 'Anglo-Saxon'],
     ['keeps it between numbers', 'The office was shut for the winter 1914-\n15 only.', '1914-15'],

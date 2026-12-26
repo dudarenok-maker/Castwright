@@ -152,7 +152,7 @@ function wordsOf(body: string): WordBook {
     for (const w of line.match(/[\p{L}\p{M}]+(?:[-‐][\p{L}\p{M}]+)*[-\u00ad‐]?/gu) ?? []) {
       if (/[-\u00ad‐]$/u.test(w)) continue;
       words.add(w.replaceAll('‐', '-'));
-      for (const part of w.split('-')) words.add(part);
+      for (const part of w.split(/[-‐]/)) words.add(part);
     }
   }
   let whole = 0;
@@ -235,7 +235,7 @@ export function joinWrappedLines(
       if (!b.ended && b.lowercase) return true;
       if (blankBetween) return true;
       const leadsIn = LEADS_IN_RE.test(b.line.bare);
-      if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || open.length || leadsIn)) return false;
+      if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || open.includes('double') || leadsIn)) return false;
       const reopens = b.ended && open[0] === 'single';
       if (OPENS_SINGLE_RE.test(b.next.bare) && (reopens || leadsIn)) return false;
       /* A full line that ends a sentence before a capital, outside a quotation: the

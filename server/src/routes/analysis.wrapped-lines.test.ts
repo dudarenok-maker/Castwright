@@ -438,3 +438,27 @@ describe('the second pass on a joined chapter (#6303)', () => {
     expect(result.sentences.map((x) => x.characterId)).toEqual(['narrator', 'marlow', 'narrator', 'bliss']);
   });
 });
+
+describe('a quotation inside one in single marks, at a line start (#6303)', () => {
+  it('keeps the speaker of the whole outer quotation', () => {
+    const body = [
+      'The lamp in the harbour office had been',
+      'burning since four, and nobody had come',
+      'to put it out.',
+      'Marta set the ledger on the desk and ran',
+      'a finger down the column of names until',
+      'she found the one she wanted.',
+      '‘I went to see him. He looked up and said,',
+      '“Come back later,” and so I went home. I',
+      'was not pleased at all.’',
+    ].join('\n');
+    const reply = [
+      s(1, 'narrator', 'The lamp in the harbour office had been burning since four, and nobody had come to put it out.'),
+      s(2, 'narrator', 'Marta set the ledger on the desk and ran a finger down the column of names until she found the one she wanted.'),
+      s(3, 'marlow', '‘I went to see him.'),
+      s(4, 'marlow', 'He looked up and said, “Come back later,” and so I went home.'),
+      s(5, 'marlow', 'I was not pleased at all.’'),
+    ];
+    expect(engine(body, reply).examined.sentences.map((x) => x.characterId)).toEqual(reply.map((x) => x.characterId));
+  });
+});

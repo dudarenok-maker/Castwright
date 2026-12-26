@@ -155,7 +155,7 @@ One pure function, `joinWrappedLines(body, conventions)`, returns the chapter wi
 4. the next line is indented by two or more columns more: break;
 5. unended, and the next line starts lowercase: join;
 6. blank-line layout: join;
-7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation, or ends in a colon or dash: break. The next line opens with `‘`, and this line ends in a colon or dash, or ends a sentence inside a quotation that `‘` opened: break;
+7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation in double marks, or ends in a colon or dash: break. The next line opens with `‘`, and this line ends in a colon or dash, or ends a sentence inside a quotation that `‘` opened: break;
 8. unended, or the next line starts lowercase: join;
 9. a quotation is still open, in double marks or in `‘…’`: join;
 10. otherwise (a full line ends a sentence, the next starts with a capital) nothing on the page decides: break.
@@ -179,7 +179,7 @@ A kept break becomes one blank line. A join is one space, except after a letter 
 
 ### Results
 
-Offline, the product's parsers, no model calls. The rule was frozen before the held-back half was scored. Two later changes are marked below.
+Offline, the product's parsers, no model calls. The rule was frozen before the held-back half was scored. The five later changes are listed at the end of this section.
 
 **Sources.** Gutenberg `.txt` (40 books), checked against the MOBI of the same book for 18 of them. The owner's PDFs, checked against the EPUB of the same book (36 English pairs in each half). Standard Ebooks EPUBs (100), re-wrapped in seven ways: fixed or ragged width, with or without blank lines, indented, cut into pages, with hyphenation. The re-wrapped chapters are a sample of one in twelve.
 
@@ -213,7 +213,7 @@ Offline, the product's parsers, no model calls. The rule was frozen before the h
 2. *Lines with no letter or digit* never join (step 1). This came from reading `scene-breaks.ts`, not from the scores, but it lifts PDFs to L1 99.59, L3 98.68 (99.53 without tag against narration). It lowers the blank-line re-wraps to 99.91 at worst. **The result on record for PDFs is the independent check's, above.**
 3. *Acceptance.* The prototype's file had lost the curly quotation marks from one pattern, so its `verse` test refused too much. The product code has the intended pattern. It accepts 780 of 1,075 held-back PDF chapters (72.6%, not 70.2%) and 803 of 1,124 on the develop half (71.4%); L4 still fails. The chapters this lets in are in the #6303 figures, not in the L1 to L3 figures.
 4. *A single quotation mark* after a colon or dash (step 7), found by the independent check.
-5. *Quotations in `‘…’`* (steps 7 and 9), found by the PR review of #6303. On the held-back PDFs scored for #6303 (651 accepted chapters) it moves L2 from 98.92 to 98.93, the raw figure from 95.77 to 95.79 and L3 from 98.70 to 98.73; L1 stays 99.53 and merged speakers stay 20. `.txt` does not move. Of 3,140 joined chapters in all sources, 5 differ.
+5. *Quotations in `‘…’`* (steps 7 and 9), found by the PR review of #6303. On the held-back PDFs scored for #6303 (651 accepted chapters) it moves L2 from 98.92 to 98.93, the raw figure from 95.77 to 95.79 and L3 from 98.70 to 98.73; L1 stays 99.53 and merged speakers stay 20. `.txt` does not move. Of 3,140 joined chapters in all sources, 4 differ.
 
 ### Why PDFs miss, and what would have to change
 
@@ -232,7 +232,7 @@ Verse, plays and lists; chapters with running headers inside sentences; text wit
 - **Stored sentences** hold a space where the book has a line end. `rehydrateUnitsStage2` already collapses whitespace, so this is new only for the hyphens. The book's stored text, its offsets and the parsers do not change, so there is no new extractor version.
 - **Others read the stored body too.** Script review reads it (its notes go through `structureText` since #6303), and so does the search for a chapter's split point, which phase 2 has to check with sentences from the joined text, above all where a hyphen was dropped. `attribution-health.ts` reads it line by line, but only counts.
 - **Repeated paragraphs.** A line that comes up three times next to blank lines counts as page furniture, so a wrapped refrain repeated three times is not joined.
-- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation, and lines may join until its paragraph ends. Straight `'…'` is not followed (#6321).
+- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation that nothing closes, and lines join until the next kept break. That can be past the end of its paragraph, when the paragraph ends in a full line. A quotation in double marks inside `‘…’` is cut off when it opens a line right after a sentence end, a colon or a dash: step 7 takes it for a new speaker, and the outer quotation is split. Straight `'…'` is not followed (#6321).
 
 ### Where it goes in the code
 
