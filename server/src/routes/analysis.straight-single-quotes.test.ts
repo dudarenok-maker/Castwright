@@ -345,6 +345,28 @@ describe('a wrapped chapter in straight single marks (#6321)', () => {
     expect(engine(body, sentences).examined.reasons[0].reason).toBe('wrapped-unproven:marlow');
     expect([...buildStructureEvidence(body, sentences, CHARACTERS, 'en')]).toEqual([]);
   });
+
+  /* A double mark that is never closed keeps the line out of the fallback, so only the
+     look at the tag span's own marks is left. */
+  it.each([
+    ['a tag span', "was quite dark,' said Marlow."],
+    ['a tag span with a character of two code units', "was quite \u{1F311} dark,'"],
+  ])('proves nothing from %s that holds a stray single mark', (_name, rest) => {
+    const body = REFUSED.replace(
+      "was quite dark,' said Marlow. 'Then I",
+      `"'Now go,' said Bliss to them; ${rest}`,
+    );
+    const sentences = [s(1, 'marlow', rest)];
+    expect(engine(body, sentences).examined.reasons[0].reason).toBe('wrapped-unproven:marlow');
+  });
+
+  it('keeps no break for a single mark in another language', () => {
+    const extra = "Marta turned to him and said quietly:\n'Go home, and do not come back again.'";
+    const r = joinWrappedLines([...PROSE, extra].join('\n'), conventionsFor('de')!);
+    expect('text' in r && r.text.split('\n\n').slice(PROSE.length)).toEqual([
+      extra.replace('\n', ' '),
+    ]);
+  });
 });
 
 describe('the narrator default with the structure engine off (#6321)', () => {
@@ -463,6 +485,19 @@ describe('a line whose straight single quotation is not read (#6321)', () => {
   it('marks a line that only opens a quotation', () => {
     const lines = [...TWO.split('\n'), "'Wait for me"];
     expect(markedLines(lines)).toContain("'Wait for me");
+  });
+
+  it('reads no speech in the pair in another language, however many lines', () => {
+    const de = conventionsFor('de')!;
+    const spans = parseChapterStructure(LEAD.join('\n'), buildNameIndex(CHARACTERS, de)).flatMap(
+      (p) => p.spans,
+    );
+    expect(spans.filter((x) => x.kind === 'speech')).toEqual([]);
+    const out = applyNarratorDefault(
+      LEAD.map((line, i) => s(i + 1, 'bliss', line)),
+      de,
+    );
+    expect(out.map((x) => x.characterId)).toEqual(Array(3).fill('narrator'));
   });
 
   it('marks nothing in another language', () => {

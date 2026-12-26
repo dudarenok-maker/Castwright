@@ -278,7 +278,10 @@ function printsStraightSingle(wrapped: WrappedLines): boolean {
 
 /* A straight `'` that opens a quotation or closes one behind punctuation. */
 function holdsStraightSingleMark(text: string): boolean {
-  return [...text].some((_c, i) => opensStraightSingle(text, i) || isPunctuatedCloser(text, i));
+  for (let i = 0; i < text.length; i++) {
+    if (opensStraightSingle(text, i) || isPunctuatedCloser(text, i)) return true;
+  }
+  return false;
 }
 
 /* An apostrophe is no quotation mark: `’` counts only where no letter follows. */
