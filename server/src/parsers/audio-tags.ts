@@ -3,6 +3,11 @@
    the TTS provider. This file is the single source of truth for the parser
    layer; `src/lib/audio-tags.ts` mirrors AUDIO_TAGS for the UI. */
 
+import {
+  straightSingleRuns,
+  usesStraightSingleQuotes,
+} from '../analyzer/dialogue-structure/straight-single.js';
+
 export const AUDIO_TAGS = [
   'emphatic',
   'shouting',
@@ -67,12 +72,28 @@ function denormaliseShouting(s: string): string {
    between quotes — and the quote characters themselves — is preserved
    verbatim. Used by all three quote-aware detectors so they share the
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
-   nested punctuation). `extractorVersion` is the book's (`version.ts`). */
+   nested punctuation). `extractorVersion` is the book's (`version.ts`).
+   From version 9 (#6321) a text that prints its speech in `'…'`, by the structure
+   engine's own test, has those quotations transformed too. As in the parser, the mark
+   that opens first wins, so nothing nested is read twice. */
 function rewriteQuoteSpans(
   text: string,
   transform: (inner: string) => string,
   extractorVersion: number,
 ): string {
+  // Where each straight single quotation opens, and where it closes.
+  const singles = new Map<number, number>();
+  if (extractorVersion >= 9 && usesStraightSingleQuotes(text)) {
+    let lineStart = 0;
+    for (const line of text.split('\n')) {
+      for (const run of straightSingleRuns(line)) {
+        singles.set(lineStart + run.start, lineStart + run.end - 1);
+      }
+      lineStart += line.length + 1;
+    }
+  }
+  const opensSingleIn = (from: number, to: number) =>
+    [...singles.keys()].some((open) => open > from && open < to);
   // Version 3+ (#5564): a paragraph break ends the scan. An ASCII `"` opens AND
   // closes, so one stray quote would otherwise invert pairing for the rest of
   // the chapter.
@@ -81,6 +102,12 @@ function rewriteQuoteSpans(
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
+    const singleClose = singles.get(i);
+    if (singleClose !== undefined) {
+      out += ch + transform(text.slice(i + 1, singleClose)) + text[singleClose];
+      i = singleClose + 1;
+      continue;
+    }
     if (!QUOTE_OPENS.includes(ch)) {
       out += ch;
       i++;
@@ -96,6 +123,12 @@ function rewriteQuoteSpans(
     }
     const inner = text.slice(i + 1, j);
     const closer = j < text.length && QUOTE_CLOSES.includes(text[j]) ? text[j] : '';
+    // A mark that is never closed quotes nothing, so it does not hide what follows.
+    if (!closer && opensSingleIn(i, j)) {
+      out += ch;
+      i++;
+      continue;
+    }
     out += ch + (inner ? transform(inner) : inner) + closer;
     i = closer ? j + 1 : j;
   }

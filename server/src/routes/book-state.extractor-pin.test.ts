@@ -1,5 +1,5 @@
 /* #4217 child 4 — explicit user actions (reparse, replace-manuscript) re-extract
-   with the current version (MANUSCRIPT_EXTRACTOR_VERSION; 8 since #6118)
+   with the current version (MANUSCRIPT_EXTRACTOR_VERSION; 9 since #6321)
    and stamp state.json; the implicit title refresh passes the
    book's own stamp and writes none. */
 

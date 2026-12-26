@@ -115,13 +115,14 @@ export function buildStructureEvidence(
   // `sentences` argument) — it can NEVER contain an id belonging to another
   // chapter's sentence set. This is the §4.6-style cross-chapter guard;
   // covered by script-review.test.ts test (c).
+  const wrappedLines = wrapped ? { body, conventions } : undefined;
   for (const as of alignment.aligned) {
     const annotation = classifySentence(
       as,
       as.sentence.characterId,
       nameById,
       anchoredIds,
-      wrapped ? { body, conventions } : undefined,
+      wrappedLines,
     );
     if (annotation !== null) out.set(as.sentence.id, annotation);
   }

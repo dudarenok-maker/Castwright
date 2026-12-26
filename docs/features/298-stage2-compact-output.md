@@ -91,7 +91,7 @@ The target was at most 1% in each group.
 
 **Single quotation marks.** The first version followed only double marks from line to line. Speech in `‘…’` then went to the narrator where a full line ended a sentence inside it. In the Coalfall Commission, set in single marks and wrapped at every width from 55 to 85, that was 4.51% (8.43% at the worst width) without blank lines between paragraphs, and 0% with them. Now it is 0% in both layouts, in `‘…’`, `“…”` and `"…"`. The one held-back PDF that prints its dialogue in `‘…’` went from 6.42% to 0.25% (810 pieces); that is the whole change from 0.40% to 0.33% in the table. No other book got worse.
 
-**Speech in straight `'…'` is not found at all.** The English conventions leave that pair out, because a straight mark is also the apostrophe. So all of it goes to the narrator, in intact books as much as in wrapped ones (178 of 178 pieces in the Coalfall Commission). Joining lines cannot change that. It is a gap of its own: #6321.
+**Speech in straight `'…'`** was not found at all when this was built, in intact books as much as in wrapped ones (178 of 178 Coalfall pieces to the narrator). It is read since #6321: see "Straight single quotation marks" at the end of this plan.
 
 **What it costs.** With a reply that gives all narration to characters, the engine used to put nearly all of it right. In joined chapters it still does (99.9%). In refused ones it does not:
 
@@ -253,7 +253,7 @@ Every source "Which sources are joined" leaves out; verse, plays and lists; chap
   - Script review joins the lines the same way (`structureText`, #6303). `attribution-health.ts` reads the body line by line, but only counts.
   - The analysis cache is keyed by chapter, not by text or format, so chapters analysed before keep their sentences until they are analysed again. The manuscript view works on sentence ids and never searches the body.
 - **Repeated paragraphs.** A line that comes up three times next to blank lines counts as page furniture, so a wrapped refrain repeated three times is not joined.
-- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation that nothing closes, and lines join until the next kept break. That can be past the end of its paragraph, when the paragraph ends in a full line. A quotation in double marks inside `‘…’` is cut off when it opens a line right after a sentence end, a colon or a dash: step 7 takes it for a new speaker, and the outer quotation is split. Straight `'…'` is not followed (#6321).
+- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation that nothing closes, and lines join until the next kept break. That can be past the end of its paragraph, when the paragraph ends in a full line. A quotation in double marks inside `‘…’` is cut off when it opens a line right after a sentence end, a colon or a dash: step 7 takes it for a new speaker, and the outer quotation is split. Straight `'…'` is followed only in a chapter that prints its speech in it (#6321).
 
 ### Where it goes in the code
 
@@ -1217,3 +1217,64 @@ Every `file:line` above was re-read against `main` on 2026-12-11 unless noted.
 ## Ship notes
 
 (Filled in when status flips to `stable`, once the on-box rows are closed.)
+
+## Straight single quotation marks (#6321, 2026-12-26)
+
+**The bug.** `'` is also the apostrophe, so the English table leaves the pair `'…'` out (#2279). A book that prints its speech that way had no quotation at all, and every spoken line went to the narrator.
+
+**The rule** (`dialogue-structure/straight-single.ts`). `usesStraightSingleQuotes` decides once per chapter. All must hold:
+
+- the chapter has no `“`, `‘` or `«`;
+- outside double quotations it has at least 3 marks that open a quotation and at least 3 that close one behind punctuation;
+- the smaller of those two counts is at least twice the number of opening double marks. A blank line ends a double quotation that was never closed.
+
+In such a chapter the parser reads the pair as well as the table's pairs:
+
+- A mark opens at a word start. Lower-case dropped letters and decades do not open (`'tis`, `'em`, `'n'`, `'neath`, `'t`, `'90s`).
+- A run ends before the next opening mark. Inside that window a mark behind punctuation closes it; without one, the first bare mark does. So `the dogs' boat,'` closes at the comma.
+- A lost space (`said.'He`, `guy.''At`) and an added one (`perhaps… ' he`) are read.
+
+The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test, read off the whole chapter, so every part of a long one agrees. This is the first way in the ticket.
+
+**The fallback tier** (the ticket's second way), for chapters and lines the first way does not read. It only stops the narrator overwrite; it never makes a line speech and never names a speaker.
+
+- A chapter qualifies when it has no `“`, `‘` or `«`, and outside double quotations at least 2 opening and 2 punctuated closing marks, no fewer than its opening double marks.
+- A line in it is doubtful when it holds such a mark outside a double quotation and outside every quotation that was read.
+- A sentence with no speech span on a doubtful line keeps the model's speaker, flagged (`single-unproven:<id>`, confidence below the review threshold). Script review does not note it as narration, and the narrator default with the engine off leaves it.
+
+**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 9; books pinned to 1-8 keep their text). As in the parser, whichever quotation opens first wins, so a single one inside a double one is not read, and a dropped letter's mark behind an inserted tag (`'[excited] 'Tis`) does not open.
+
+- This is not limited to English: the importer does not know the language, as for double marks. On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically at versions 8 and 9. The other 8 print speech in straight single marks: 6 Chinese, 1 Spanish, 1 English.
+- On 9,015 converted chapters (7,504 of them read in single marks), no tag the double-quoted original gets and version 8 wrote is lost, and none is doubled. 511 tags do not follow an opening mark (619 at version 8); 9 of those are new at version 9, and the ones sampled are source typos.
+
+**Evidence is converted text.** Real books' `"…"` were turned into `'…'`, nested `‘…’` into `"…"` and `’` into `'`. `.txt` files went through the product's importer; the others are imported chapter bodies converted afterwards. Replies name every speaker correctly, taken from the units of the original. Chapters of 2,000 characters or more; books split in half by name; the rule was fixed on the develop half.
+
+**Results, held-back half** (spoken pieces given to the narrator). The held-back half has now been used twice: once for the first way alone, and once after the fallback tier. The tier's condition was chosen on the develop half only.
+
+| Source | Spoken pieces | Before | First way only | With the tier | In chapters that are read | Double-quoted original |
+|---|---|---|---|---|---|---|
+| Gutenberg `.txt` | 27,286 | 91.68% | 1.13% | **0.80%** | 0.46% | 0.39% |
+| Standard Ebooks | 145,591 | 98.24% | 2.18% | **0.34%** | 0.05% | 0.00% |
+| Library EPUB | 214,805 | 99.11% | 1.17% | **0.55%** | 0.05% | 0.00% |
+| Library PDF | 119,083 | 62.41% | 0.49% | **0.34%** | 0.31% | 0.31% |
+| All | 506,765 | 89.84% | 1.30% | **0.45%** | 0.13% | 0.09% |
+
+**The limit of 1% is met** for every source (develop half: 0.37%, `.txt` 2.11%). The median book loses 0.06%; 19 of 137 books lose more than 1%, the worst 57%. 96.7% of chapters with 3 or more spoken pieces are read.
+
+**What the tier costs.** A line it keeps also keeps a wrong speaker the model gave to its narration. With every narration piece of the develop half deliberately answered with a character, the pieces left uncorrected rose from 467,631 to 527,799 of 1,652,597 (3.6 points).
+
+**Other real chapters did not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read. That is a measurement, not a rule: a chapter with two quoted phrases in single marks and no more double marks than that gets the tier, and keeps a speaker the model wrongly gave to such a line.
+
+In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never close. The other PDF cannot be joined, and reads 3.2% against 14.5%.
+
+**Limits**
+
+- A chapter with a `«` or a stray curly mark is not read and gets no tier, however many straight single quotations it has. The second worst held-back book (44%) is one such chapter.
+- Heavily nested storytelling, with fewer single marks outside double ones than double marks, gets neither. The worst held-back book (57%) is one such chapter.
+- A chapter with one quotation gets neither.
+- A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is not read, and neither is a single quotation nested in a single one. The tier keeps its speaker only where a closing mark behind punctuation shows.
+- A possessive at a word's end closes a quotation that has no punctuation before its closing mark.
+- A dropped letter that is not on the list also breaks a speech from the inside: `'I seen 'im in 'is 'ouse,'` reads as narration plus `'ouse,'`, two pieces in the short reply. The tier keeps the speaker of the narration part.
+- A quotation that runs over a hard line end gets no emotion tag.
+
+Books analysed before need a new analysis. Emotion tags need a new import.
