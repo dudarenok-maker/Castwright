@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { parseText as parseTextAt, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
 import { bestMs } from '../test-utils/best-ms.js';
+import { detectManuscriptLanguage } from '../tts/detect-language.js';
 
 /* parseText takes the book's extractor version (#5564); these cases run at the current one. */
 const parseText = (text: string, opts: { fileName?: string; format: 'markdown' | 'plaintext' }) =>
@@ -570,5 +571,72 @@ describe('parseSeriesFromTitle — linear, and equal to the original regex (#576
       expect(parseSeriesFromTitle(s), JSON.stringify(s)).toEqual(want);
     }
     expect(hits).toBeGreaterThan(150);
+  });
+});
+
+describe('parseText — Japanese reading notes (#6245)', () => {
+  const parse = (text: string, extractorVersion = MANUSCRIPT_EXTRACTOR_VERSION) =>
+    parseTextAt(text, { format: 'plaintext', extractorVersion });
+  const cleaned = (text: string) => parse(text).sourceText;
+
+  it('drops a reading with its base mark, and an editor note', () => {
+    expect(cleaned('彼は｜漢字《かんじ》を読んだ。［＃「漢字」に傍点］')).toBe('彼は漢字を読んだ。');
+  });
+
+  it('drops kana ruby that follows kanji', () => {
+    expect(cleaned('港町《みなとまち》の人々《ひとびと》は珈琲《コーヒー》を飲《の》んだ。')).toBe(
+      '港町の人々は珈琲を飲んだ。',
+    );
+  });
+
+  it('drops the ruby and the mark that opens its base', () => {
+    expect(cleaned('彼は｜おもて通り《おもてどおり》を歩《ある》いた。')).toBe('彼はおもて通りを歩いた。');
+  });
+
+  it('keeps enclosed text that is not ruby', () => {
+    const source = '雑誌《青い灯台》と小説《灯台守の記》を読み、あの《ひかり》も見た。';
+    expect(cleaned(source)).toBe(source);
+  });
+
+  it('drops an editor note, also one that quotes another note or stands before ruby', () => {
+    expect(cleaned('［＃３字下げ］第一章［＃「第一章」は中見出し］')).toBe('第一章');
+    expect(cleaned('古い※［＃「※［＃「木＋灯」］」、1-2-3］《ランプ》だ。')).toBe('古い※だ。');
+    expect(cleaned('灯台［＃「灯台」に傍点］《とうだい》だ。')).toBe('灯台だ。');
+  });
+
+  it('cleans a heading line before it looks for chapters', () => {
+    const out = parse('第一章《だいいっしょう》　港町《みなとまち》\n\n朝《あさ》が来《き》た。');
+    expect(out.chapters.map((c) => [c.title, c.body])).toEqual([['第一章　港町', '朝が来た。']]);
+  });
+
+  it.each([
+    ['Chinese', '他读了杂志《あおい》和小说《灯台》。｜灯台《とうだい》很远。［＃改页］'],
+    ['Chinese with many kana titles', '他读了《あおいそら》《しろいくも》《あかいはな》。'],
+    ['English', 'She read 《あおい》 and ｜漢字《かんじ》 today. ［＃note］'],
+  ])('leaves a %s text unchanged', (_name, source) => {
+    expect(cleaned(source)).toBe(source);
+  });
+
+  it('keeps the text as it is at version 8', () => {
+    const source = '彼は｜漢字《かんじ》を読んだ。［＃「漢字」に傍点］';
+    expect(parse(source, 8).sourceText).toBe(source);
+  });
+
+  it('is still detected as Japanese after the clean-up', () => {
+    const out = cleaned(
+      '私《わたし》は毎朝《まいあさ》、港町《みなとまち》の古《ふる》い図書館《としょかん》まで歩《ある》いていきました。そして静《しず》かな部屋《へや》でゆっくりと本《ほん》を読《よ》むのです。',
+    );
+    expect(out).not.toContain('《');
+    expect(detectManuscriptLanguage(out).language).toBe('ja');
+  });
+
+  it.each([
+    ['unclosed editor notes', '［＃'.repeat(100_000)],
+    ['one base mark before a long line', `｜${'あ'.repeat(500_000)}`],
+    ['unclosed readings', '漢《か'.repeat(100_000)],
+  ])('finishes quickly on %s', async (_name, hostile) => {
+    const source = `これはながいぶんです。\n${hostile}`;
+    const ms = await bestMs(() => parse(source), 2000);
+    expect(ms).toBeLessThan(2000);
   });
 });

@@ -360,6 +360,30 @@ function findSubtitle(
   return { text: candidate, consumedIndex: i };
 }
 
+/* Aozora Bunko markup in Japanese text (#6245). An editor's note is `［＃…］` and may
+   quote one other. Ruby is kana in `《》` after a kanji (`※` stands for one the file
+   cannot encode) or after a base that `｜` opens; anything else in `《》` is text. */
+const NOTE_RE = /［＃(?:[^［］\n]|［[^［］\n]*］)*］/gu;
+const RUBY = '《[\\p{sc=Hiragana}\\p{sc=Katakana}ー゛゜〱-〵]+》';
+const BASED_RUBY_RE = new RegExp(`｜([^｜《》\\n]+)${RUBY}`, 'gu');
+const KANJI_RUBY_RE = new RegExp(`(?<=[\\p{sc=Han}※])${RUBY}`, 'gu');
+
+/* Chinese puts titles in `《》`, so the clean-up needs to know the text is Japanese:
+   at least this share of the kana and kanji outside `《》` must be kana. */
+const MIN_KANA_SHARE = 0.1;
+
+function isJapanese(text: string): boolean {
+  const outside = text.replace(/《[^《》]*》/gu, '');
+  const kana = outside.match(/[\p{sc=Hiragana}\p{sc=Katakana}]/gu)?.length ?? 0;
+  const han = outside.match(/\p{sc=Han}/gu)?.length ?? 0;
+  return kana > 0 && kana / (kana + han) >= MIN_KANA_SHARE;
+}
+
+function dropJapaneseReadingNotes(text: string): string {
+  if (!isJapanese(text)) return text;
+  return text.replace(NOTE_RE, '').replace(BASED_RUBY_RE, '$1').replace(KANJI_RUBY_RE, '');
+}
+
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
     detectors restart pairing at each paragraph (#5564). Required, like every
     parser layer's (#4217). */
@@ -367,6 +391,8 @@ export function parseText(
   text: string,
   opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
+  // From version 9, before the split, so that headings lose their readings as well.
+  if (opts.extractorVersion >= 9) text = dropJapaneseReadingNotes(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const chapters: ChapterHint[] = [];
