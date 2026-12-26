@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 
 export const PREVIEW_SUFFIX = '-preview';
 
-/* #3992 / #4028 — a preview belongs to ONE row: its id ends in a tag of the
+/* #3992 / #4028 â€” a preview belongs to ONE row: its id ends in a tag of the
    row's (bookId, characterId), so two linked rows on one voice never share a
    preview, a decline can drop exactly the moved rows' previews, and a row can
    discard its own preview after its key moved (the tag, not the key, proves it
