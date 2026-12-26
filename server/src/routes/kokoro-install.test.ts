@@ -9,7 +9,8 @@ import request from 'supertest';
 import { kokoroInstallRouter } from './kokoro-install.js';
 
 let cpuReason: 'no-build' | 'not-installed' | null = null;
-vi.mock('../tts/kokoro-cpu-reason.js', () => ({
+vi.mock('../tts/kokoro-cpu-reason.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../tts/kokoro-cpu-reason.js')>()),
   readKokoroCpuReason: () => cpuReason,
 }));
 vi.mock('./sidecar-health.js', async (importOriginal) => ({

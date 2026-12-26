@@ -8,6 +8,9 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeOrtVenv } from '../tts/test-support/fake-ort-venv.js';
 import express from 'express';
 import request from 'supertest';
 import {
@@ -21,7 +24,11 @@ import {
   type KokoroInstallOptions,
 } from '../tts/kokoro-install-bootstrap.js';
 
-let probeResult: { status?: 'reachable' | 'unreachable'; kokoroImportOk?: boolean } = {};
+let probeResult: {
+  status?: 'reachable' | 'unreachable';
+  kokoroImportOk?: boolean;
+  kokoroPackageInstalled?: boolean;
+} = {};
 vi.mock('./sidecar-health.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./sidecar-health.js')>()),
   probeSidecarHealth: async () => probeResult,
@@ -178,5 +185,50 @@ describe('default bootstrap wiring to probeSidecarHealth (#6044)', () => {
     const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
     expect(done.status).toBe('installed');
     expect(done.step).toBe('Already installed.');
+  });
+});
+
+/* #6170 — the default bootstrap's own wiring. The generation gate fails closed
+   here (routes/generation.ts is not loaded), so every retry is refused before
+   anything runs. */
+describe('the default bootstrap on a refused GPU retry (#6170)', () => {
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const realArch = Object.getOwnPropertyDescriptor(process, 'arch')!;
+  let venv: string | null = null;
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', realPlatform);
+    Object.defineProperty(process, 'arch', realArch);
+    vi.unstubAllEnvs();
+    probeResult = {};
+    if (venv) rmSync(venv, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it.each([
+    ['a missing package', { status: 'reachable', kokoroPackageInstalled: false }, false],
+    ['a failed import', { status: 'reachable', kokoroImportOk: false }, false],
+    ['nothing wrong', { status: 'reachable', kokoroPackageInstalled: true }, true],
+    ['no answer', { status: 'unreachable' }, true],
+  ] as const)('%s: kokoroUsable follows what is known', async (_name, probe, usable) => {
+    venv = fakeOrtVenv({ owner: 'plain' });
+    writeFileSync(join(venv, '.venv-stamp.json'), JSON.stringify({ profile: 'nvidia' }));
+    writeFileSync(join(venv, 'kokoro.onnx'), 'x');
+    vi.stubEnv('SIDECAR_VENV_DIR', venv);
+    vi.stubEnv('KOKORO_MODEL_PATH', join(venv, 'kokoro.onnx'));
+    vi.stubEnv('ACCELERATOR', undefined);
+    vi.stubEnv('KOKORO_DEVICE', undefined);
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: 'linux' });
+    Object.defineProperty(process, 'arch', { ...realArch, value: 'x64' });
+    probeResult = probe;
+
+    const app = makeApp();
+    const started = await request(app).post('/api/kokoro/install');
+    const job = await vi.waitFor(async () => {
+      const res = await request(app).get(`/api/kokoro/install/${started.body.id}`);
+      expect(res.body.status).toBe('error');
+      return res.body;
+    });
+    expect(job.gpuRetry).toBe(true);
+    expect(job.kokoroUsable).toBe(usable);
   });
 });

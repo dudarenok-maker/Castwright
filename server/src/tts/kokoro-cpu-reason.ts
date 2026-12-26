@@ -1,6 +1,7 @@
 /* Why Kokoro runs on the CPU (#6170, plan 311), for /api/setup/models-status and
    /api/info. Reads files only: both routes are polled. The caller sends null
-   while a runtime job runs, or when the voice engine reports cudaVerified. */
+   while a runtime job runs, or when the voice engine reports cudaVerified, and
+   passes on what it says about the package. */
 
 import { configValue } from '../config/resolver.js';
 import { resolveSidecarVenvDir, runtimeState } from '../diagnostics/venv.js';
@@ -11,7 +12,24 @@ import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
 
 export type KokoroCpuReason = 'no-build' | 'not-installed';
 
-export function readKokoroCpuReason(repoRoot: string): KokoroCpuReason | null {
+/** What the running voice engine's /health says about the Kokoro package. */
+export interface KokoroLive {
+  importOk?: boolean | null;
+  packageInstalled?: boolean;
+}
+
+/** True only on positive evidence that the package is missing or fails to
+    import. A real import that worked outranks the find_spec probe. */
+export function kokoroKnownBroken({ importOk, packageInstalled }: KokoroLive): boolean {
+  return importOk !== true && (importOk === false || packageInstalled === false);
+}
+
+export function readKokoroCpuReason(
+  repoRoot: string,
+  live: KokoroLive = {},
+): KokoroCpuReason | null {
+  // Nothing loads Kokoro then, on the CPU or anywhere else.
+  if (kokoroKnownBroken(live)) return null;
   if (runtimeState(repoRoot) !== 'complete') return null;
   // Without its voice files there is no Kokoro to speak about.
   if (!detectKokoroInstalledOnDisk(repoRoot)) return null;

@@ -32,10 +32,10 @@ vi.mock('../workspace/repaired-book-gate.js', () => ({
 
 /* The reader and the runtime job have their own tests (tts/kokoro-cpu-reason.test.ts,
    tts/venv-bootstrap.test.ts). */
-const readKokoroCpuReason = vi.fn((_repoRoot: string): string | null => null);
+const readKokoroCpuReason = vi.fn((_repoRoot: string, _live?: object): string | null => null);
 const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
 vi.mock('../tts/kokoro-cpu-reason.js', () => ({
-  readKokoroCpuReason: (repoRoot: string) => readKokoroCpuReason(repoRoot),
+  readKokoroCpuReason: (repoRoot: string, live?: object) => readKokoroCpuReason(repoRoot, live),
 }));
 vi.mock('../tts/venv-bootstrap.js', () => ({
   getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
@@ -137,6 +137,16 @@ describe('GET /api/info', () => {
     const res = await request(app).get('/api/info');
     expect(res.body.kokoroCpuReason).toBe(expected);
     readKokoroCpuReason.mockReturnValue(null);
+  });
+
+  /* The reader applies the rule; the route has to hand it what /health says. */
+  it.each([
+    [{ kokoro_package_installed: false }, { packageInstalled: false }],
+    [{ kokoro_import_ok: false }, { importOk: false }],
+  ])('hands the Kokoro CPU reader the health signal %j (#6170)', async (body, live) => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => body })));
+    await request(app).get('/api/info');
+    expect(readKokoroCpuReason).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining(live));
   });
 
   it.each([

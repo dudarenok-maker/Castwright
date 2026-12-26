@@ -105,7 +105,12 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
       job,
       // A running job has the plain build in place for a while; a verified CUDA session wins.
       kokoroCpuReason:
-        job !== null || health.cudaVerified === true ? null : readKokoroCpuReason(repoRoot),
+        job !== null || health.cudaVerified === true
+          ? null
+          : readKokoroCpuReason(repoRoot, {
+              importOk: health.kokoroImportOk,
+              packageInstalled: health.kokoroPackageInstalled,
+            }),
     },
     engines,
     info: { gpu: gpuDetail(health, bootTotalMb), vramTotalMb: bootTotalMb },

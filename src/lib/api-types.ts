@@ -8459,7 +8459,9 @@ export interface components {
              * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
              *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
              *     `not-installed`: its GPU support is not installed. Null otherwise,
-             *     while a runtime job runs, and when the voice engine verified CUDA.
+             *     while Kokoro's voice files are not installed, while the voice engine
+             *     reports the Kokoro package missing or failing to import, while a
+             *     runtime job runs, and when the voice engine verified CUDA.
              * @enum {string|null}
              */
             kokoroCpuReason: "no-build" | "not-installed" | null;

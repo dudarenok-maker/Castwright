@@ -90,6 +90,18 @@ describe('readKokoroCpuReason', () => {
     expect(readKokoroCpuReason('/repo')).toBeNull();
   });
 
+  /* Nothing loads Kokoro then, so it does not "run on the CPU". */
+  it.each([
+    ['the package is missing', { packageInstalled: false }, null],
+    ['the import failed', { importOk: false, packageInstalled: true }, null],
+    ['the import worked, whatever the probe says', { importOk: true, packageInstalled: false }, 'not-installed'],
+    ['nothing is known', {}, 'not-installed'],
+    ['nothing tried the import yet', { importOk: null, packageInstalled: true }, 'not-installed'],
+  ])('when %s', (_name, live, expected) => {
+    runtime();
+    expect(readKokoroCpuReason('/repo', live)).toBe(expected);
+  });
+
   it('is null on macOS', () => {
     runtime();
     host('darwin', 'arm64');

@@ -10,7 +10,7 @@
    download has no single byte total). Kokoro is the DEFAULT engine — copy frames
    it as such. */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
 import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { KokoroCpuReason } from './kokoro-cpu-notice';
@@ -23,6 +23,10 @@ export interface KokoroInstallJob {
   error: string | null;
   /** What the ONNX runtime restore did (#6170). */
   ortOutcome?: 'not-needed' | 'already-in-place' | 'swapped' | 'cpu-fallback' | null;
+  /** The job was "Try the GPU again" on an installed Kokoro (#6170). */
+  gpuRetry?: boolean;
+  /** Whether Kokoro still works after a failed retry; null when unknown. */
+  kokoroUsable?: boolean | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -40,8 +44,6 @@ export function KokoroInstall({
   const [job, setJob] = useState<KokoroInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /* The job came from "Try the GPU again", on a Kokoro that already worked. */
-  const [gpuRetry, setGpuRetry] = useState(false);
 
   const lost = useInstallJobPoll('/api/kokoro/install', job, setJob, () => onInstalled?.());
 
@@ -61,14 +63,10 @@ export function KokoroInstall({
 
   const ready = (status.state === 'ready' || status.state === 'loaded') && !status.packageBroken;
 
-  /* A retry that fails leaves Kokoro as it was, so re-read and keep the
-     installed card. The re-read drops the reason when nothing loads any more,
-     which brings up the failure card. */
-  useEffect(() => {
-    if (gpuRetry && job?.status === 'error') onInstalled?.();
-  }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
-  const retryFailed =
-    gpuRetry && job?.status === 'error' && ready && cpuReason === 'not-installed';
+  /* A retry that failed and left Kokoro working keeps the installed card. The
+     server says so. A failed job never calls onInstalled: in the Model Manager
+     that restarts the voice engine, which a refusal is there to prevent. */
+  const retryFailed = job?.status === 'error' && !!job.gpuRetry && job.kokoroUsable === true;
 
   /* Only `not-installed` can be retried: on ARM (`no-build`) every install ends
      `cpu-fallback`, and trying again cannot help. */
@@ -81,7 +79,7 @@ export function KokoroInstall({
     ) : null;
 
   if (!job || job.status === 'installed' || retryFailed) {
-    if (ready) {
+    if (ready || retryFailed) {
       return (
         <div
           data-testid="kokoro-install-ready"
@@ -112,10 +110,7 @@ export function KokoroInstall({
               <p className="flex-1 text-xs text-amber-800">It runs on the CPU for now.</p>
               <button
                 type="button"
-                onClick={() => {
-                  setGpuRetry(true);
-                  void startInstall();
-                }}
+                onClick={startInstall}
                 disabled={busy}
                 className="min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs font-semibold text-ink hover:bg-ink/5 disabled:opacity-50"
               >

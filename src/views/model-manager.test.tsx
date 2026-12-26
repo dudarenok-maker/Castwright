@@ -1496,3 +1496,60 @@ describe('ModelManagerView — Kokoro on the CPU', () => {
     );
   });
 });
+
+/* #6170 — the Model Manager's onInstalled restarts the voice engine on a row
+   whose package is broken or missing, which would stop a rendering chapter. A
+   refused job must not get there, whatever was pressed before it. */
+describe('ModelManagerView — a refused Kokoro repair after a GPU retry', () => {
+  afterEach(() => {
+    vi.mocked(api.getModelsStatus).mockResolvedValue(MODELS_STATUS);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['broken', 'package-broken', 'ready', 'Repair Kokoro'],
+    ['missing', 'package-missing', 'package-missing', 'Install Kokoro'],
+  ] as const)('does not restart the voice engine on a package-%s row', async (fault, rowState, state, button) => {
+    const rows = (installState: 'ready' | typeof rowState): ModelInventoryResponse => ({
+      ...INVENTORY,
+      items: INVENTORY.items.map((i) => (i.id === 'kokoro' ? { ...i, installState } : i)),
+    });
+    const onCpu = {
+      ...MODELS_STATUS,
+      runtime: { ...MODELS_STATUS.runtime, kokoroCpuReason: 'not-installed' as const },
+    };
+    mockInventory.mockResolvedValue(rows('ready'));
+    vi.mocked(api.getModelsStatus).mockResolvedValue(onCpu);
+    const job = { id: '1', step: null, error: null, ortOutcome: null, kokoroUsable: null };
+    const answer = (extra: object) => async () => new Response(JSON.stringify({ ...job, ...extra }));
+    const postJob = vi.fn(answer({ status: 'installing', gpuRetry: true }));
+    const pollJob = answer({ status: 'installed', gpuRetry: true });
+    const offline = global.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url === '/api/kokoro/install') return postJob();
+      return url === '/api/kokoro/install/1' ? pollJob() : offline(url, init);
+    });
+    renderManager();
+    const row = await screen.findByTestId('model-row-kokoro');
+    fireEvent.click(within(row).getByTestId('model-install-toggle-kokoro'));
+    const retry = await within(row).findByRole('button', { name: 'Try the GPU again' });
+
+    /* The retry itself succeeds; Kokoro then turns out not to load. */
+    mockInventory.mockResolvedValue(rows(rowState));
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...onCpu,
+      engines: {
+        ...MODELS_STATUS.engines,
+        kokoro: { state, packageBroken: true, packageFault: fault },
+      },
+    });
+    const refusal = 'Cannot install while a chapter is being generated.';
+    postJob.mockImplementationOnce(answer({ status: 'installing', gpuRetry: true }));
+    postJob.mockImplementation(answer({ status: 'error', gpuRetry: false, error: refusal }));
+    fireEvent.click(retry);
+    /* The poll that ends the retry comes 1.5 s later. */
+    fireEvent.click(await within(row).findByRole('button', { name: button }, { timeout: 4000 }));
+    expect(await within(row).findByText(refusal)).toBeInTheDocument();
+    expect(api.restartSidecar).not.toHaveBeenCalled();
+  });
+});

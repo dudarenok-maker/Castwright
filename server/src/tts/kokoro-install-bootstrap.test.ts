@@ -327,6 +327,94 @@ describe('KokoroInstallBootstrap', () => {
       expect(rechecked?.status).toBe('error');
       expect(rechecked?.step).not.toBe('Done. Kokoro installed.');
     });
+
+    /* The job says whether it was a retry and whether Kokoro still works, so no
+       screen has to guess from the CPU reason. */
+    const retry = (seam: Partial<KokoroInstallOptions> = {}) =>
+      new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => 'not-installed',
+        spawnFn: () => makeFakeChild(0) as never,
+        ...OFFLINE,
+        ...seam,
+      });
+    const refused = { generationActiveFn: () => true };
+    const heldElsewhere = {
+      holdSidecarFn: async () => {
+        throw new Error('The voice engine is already held.');
+      },
+    };
+    const restoreFails = {
+      restoreOrtFn: async () => {
+        throw new Error('nothing loads');
+      },
+    };
+    const installerFails = { spawnFn: () => makeFakeChild(1) as never };
+    const importFails = {
+      verifyImportFn: async () => {
+        throw new Error('DLL load failed');
+      },
+    };
+
+    it('keeps the retry mark while the voice engine does not answer, and never promotes it', async () => {
+      let unreachable = true;
+      const b = retry({ ...heldElsewhere, importBrokenFn: () => unreachable });
+      const job = await finish(b);
+      expect(job.gpuRetry).toBe(true);
+      expect(job.kokoroUsable).toBe(true);
+      unreachable = false;
+      expect((await b.recheck(job.id))?.status).toBe('error');
+    });
+
+    it.each([
+      ['refused by a render', refused, true],
+      ['refused by the hold', heldElsewhere, true],
+      ['refused while Kokoro was known broken', { ...refused, importKnownBrokenFn: () => true }, false],
+      ['the installer failed, Kokoro still imports', installerFails, true],
+      ['the installer failed and the import fails', { ...installerFails, ...importFails }, false],
+      ['the installer and the restore failed', { ...installerFails, ...restoreFails }, false],
+      ['the restore failed', restoreFails, false],
+      ['the import failed', importFails, false],
+    ] as const)('a failed retry (%s) says whether Kokoro still works', async (_name, seam, usable) => {
+      const job = await finish(retry(seam));
+      expect(job.status).toBe('error');
+      expect(job.gpuRetry).toBe(true);
+      expect(job.kokoroUsable).toBe(usable);
+    });
+
+    it('a retry that leaves no weight files says Kokoro does not work', async () => {
+      const job = await finish(retry({ detectFn: detectSequence([true, false]).fn }));
+      expect(job.status).toBe('error');
+      expect(job.kokoroUsable).toBe(false);
+    });
+
+    it('a retry that fails in an unforeseen way after the work says neither', async () => {
+      const job = await finish(
+        retry({
+          holdSidecarFn: async (fn) => {
+            await fn();
+            throw new Error('respawn blew up');
+          },
+        }),
+      );
+      expect(job.status).toBe('error');
+      expect(job.kokoroUsable).toBeNull();
+    });
+
+    it('kokoroUsable is null on a retry that succeeds and on any job that is not a retry', async () => {
+      const worked = await finish(retry());
+      expect(worked.gpuRetry).toBe(true);
+      expect(worked.kokoroUsable).toBeNull();
+      const firstInstall = await finish(retry({ detectFn: () => false, ...installerFails }));
+      expect(firstInstall.gpuRetry).toBe(false);
+      expect(firstInstall.kokoroUsable).toBeNull();
+      const repair = await finish(
+        retry({ kokoroCpuReasonFn: () => null, importBrokenFn: () => true, ...refused }),
+      );
+      expect(repair.gpuRetry).toBe(false);
+      expect(repair.kokoroUsable).toBeNull();
+    });
   });
 
   /* #2192 / #3039 — the install runs INSIDE the supervisor's maintenance hold

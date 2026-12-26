@@ -28,11 +28,11 @@ const readRuntimeRebuildInfo = vi.fn(() => rebuildInfo);
 const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
 
 /* The reader has its own test (tts/kokoro-cpu-reason.test.ts). */
-const readKokoroCpuReason = vi.fn((_repoRoot: string): string | null => null);
+const readKokoroCpuReason = vi.fn((_repoRoot: string, _live?: object): string | null => null);
 
 // Mock the I/O seams so the route is deterministic.
 vi.mock('../tts/kokoro-cpu-reason.js', () => ({
-  readKokoroCpuReason: (repoRoot: string) => readKokoroCpuReason(repoRoot),
+  readKokoroCpuReason: (repoRoot: string, live?: object) => readKokoroCpuReason(repoRoot, live),
 }));
 vi.mock('../tts/runtime-rebuild.js', () => ({
   readRuntimeRebuildInfo: () => readRuntimeRebuildInfo(),
@@ -104,7 +104,16 @@ describe('computeModelsStatus', () => {
     const s = await computeModelsStatus('/repo');
 
     expect(s.runtime.kokoroCpuReason).toBe('not-installed');
-    expect(readKokoroCpuReason).toHaveBeenCalledWith('/repo');
+    expect(readKokoroCpuReason).toHaveBeenCalledWith('/repo', expect.anything());
+  });
+
+  it.each([
+    [{ kokoroPackageInstalled: false }, { packageInstalled: false }],
+    [{ kokoroImportOk: false }, { importOk: false }],
+  ])('hands the Kokoro CPU reader the health signal %j (#6170)', async (body, live) => {
+    probeSidecarHealth.mockResolvedValue({ status: 'reachable', ...body });
+    await computeModelsStatus('/repo');
+    expect(readKokoroCpuReason).toHaveBeenLastCalledWith('/repo', expect.objectContaining(live));
   });
 
   it('sends no Kokoro CPU reason while a runtime job runs (#6170)', async () => {
