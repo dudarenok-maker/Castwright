@@ -131,7 +131,7 @@ Run against a real NVIDIA GPU box with the sidecar venv bootstrapped from `nvidi
 
 1. Activate the sidecar venv: `.venv\Scripts\activate` (Windows) or `source .venv/bin/activate`.
 2. Run `pip install -r server/tts-sidecar/requirements/nvidia-cuda.txt --dry-run` (or a real install).
-3. Expected: resolves cleanly with `qwen-tts-hf` included, `transformers` pinned to a 5.15.x release (verified: 5.15.1), no conflict with `kokoro-onnx`, `faster-whisper`, or `torch==2.8.0`. No `coqui-tts` in the output.
+3. Expected: resolves cleanly with `qwen-tts-hf` included, `transformers` pinned to a 5.15.x release (verified: 5.15.1), no conflict with `kokoro-onnx`, `faster-whisper`, or `torch==2.11.0`. No `coqui-tts` in the output.
 4. Confirm `pip show qwen-tts-hf transformers` after install. Both present; transformers version 5.15.x.
 
 #### B. Repair walkthrough (package-missing → ready)

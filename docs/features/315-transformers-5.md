@@ -6,7 +6,7 @@ owner: null
 
 # Transformers 5 for the voice engine (#1228)
 
-> Status: active (design; not implemented)
+> Status: active (implemented on the branch; on-box checks owed)
 > Key files: `server/tts-sidecar/requirements/{base,speaker-qa,nvidia-cuda,amd-rocm}.txt`, `docker/constraints.txt`, `server/tts-sidecar/scripts/install-qwen3.mjs`, `server/tts-sidecar/scripts/qwen-dist-cleanup.mjs` (new), `server/tts-sidecar/coqui_compat.py` (new), `server/tts-sidecar/scripts/install-coqui.mjs`, `server/src/index.ts`, `server/tts-sidecar/main.py`
 > URL surface: none
 > OpenAPI ops: none
