@@ -4,6 +4,12 @@
 
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { isRealCloser } from './dialogue-structure/parser.js';
+import {
+  isPunctuatedCloser,
+  closesStraightSingle,
+  opensStraightSingle,
+  usesStraightSingleQuotes,
+} from './dialogue-structure/straight-single.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
 const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
@@ -59,6 +65,8 @@ const SENTENCE_END_RE = /(?:[.!?…]|[—–-](?=[”"’']))[”"’'»)\]*_\s]
 const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 const OPENS_DOUBLE_RE = /^[\s\p{Ps}\p{Pd}*_….]*[“"«„]/u;
 const OPENS_SINGLE_RE = /^[\s\p{Ps}\p{Pd}*_….]*‘/u;
+/* #6321 — in a chapter printed in straight single marks. */
+const OPENS_STRAIGHT_RE = /^[\s\p{Ps}\p{Pd}*_….]*['‘]/u;
 const LEADS_IN_RE = /[:—–-]$/u;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
@@ -104,8 +112,9 @@ const BEFORE_OPENER_RE = /[\s\p{Ps}\p{Pi}\p{Pd}"]/u;
 
 /** The quotations still open after `line`, outermost first. Closing one closes what
     was left open inside it. `’` closes only where the parser takes it for a closing
-    mark. A straight `'` counts for nothing: the parser does not read it as a mark. */
-function quotesOpenAfter(open: Quote[], line: string): Quote[] {
+    mark. A straight `'` counts only in a chapter printed in that pair (#6321), where
+    a bare one before a lower-case word is a possessive. */
+function quotesOpenAfter(open: Quote[], line: string, straightSingle: boolean): Quote[] {
   const without = (q: Quote) => open.slice(0, open.indexOf(q));
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
@@ -119,6 +128,16 @@ function quotesOpenAfter(open: Quote[], line: string): Quote[] {
       if (opens && !open.includes('single')) open = [...open, 'single'];
     } else if (c === '’' && open.includes('single') && isRealCloser(line, i, c, QUOTE_OPENERS)) {
       open = without('single');
+    } else if (c === "'" && straightSingle) {
+      if (opensStraightSingle(line, i)) {
+        if (!open.includes('single')) open = [...open, 'single'];
+      } else if (
+        open.includes('single') &&
+        (isPunctuatedCloser(line, i) ||
+          (closesStraightSingle(line, i) && !/^\s+\p{Ll}/u.test(line.slice(i + 1))))
+      ) {
+        open = without('single');
+      }
     }
   }
   return open;
@@ -223,10 +242,12 @@ export function joinWrappedLines(
 
   const furniture = findFurniture(lines);
   const book = wordsOf(body);
+  const straightSingle = conventions.language === 'en' && usesStraightSingleQuotes(body);
+  const opensSingle = straightSingle ? OPENS_STRAIGHT_RE : OPENS_SINGLE_RE;
   let open: Quote[] = [];
   const parts: string[] = [];
   breaks.forEach((b, i) => {
-    open = quotesOpenAfter(open, b.line.bare);
+    open = quotesOpenAfter(open, b.line.bare, straightSingle);
     const join = ((): boolean => {
       if (furniture[i] || furniture[i + 1]) return false;
       if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
@@ -238,7 +259,7 @@ export function joinWrappedLines(
       const leadsIn = LEADS_IN_RE.test(b.line.bare);
       if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || open.includes('double') || leadsIn)) return false;
       const reopens = b.ended && open[0] === 'single';
-      if (OPENS_SINGLE_RE.test(b.next.bare) && (reopens || leadsIn)) return false;
+      if (opensSingle.test(b.next.bare) && (reopens || leadsIn)) return false;
       /* A full line that ends a sentence before a capital, outside a quotation: the
          page does not say which it is. */
       return !b.ended || b.lowercase || open.length > 0;

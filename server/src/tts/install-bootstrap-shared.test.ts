@@ -94,16 +94,11 @@ describe('runChild stall message resume claim (#6045)', () => {
     return ((await p) as Error).message;
   }
 
-  it('install-coqui makes no resume claim (a Coqui retry restarts from zero)', async () => {
-    const msg = await stallMessage({ ...opts, engineLabel: 'install-coqui', downloadsResume: false });
-    expect(msg).toMatch(/stopped as stalled/);
-    expect(msg).not.toMatch(/resume/i);
-    expect(msg).toMatch(/Retry the install/);
-  });
-
-  it('another engine keeps the resume wording by default', async () => {
+  it('tells the user to retry and makes no resume claim', async () => {
     const msg = await stallMessage({ ...opts, engineLabel: 'install-qwen3' });
-    expect(msg).toMatch(/Retry the install \(downloads resume\)/);
+    expect(msg).toMatch(/stopped as stalled/);
+    expect(msg).not.toMatch(/resum/i);
+    expect(msg).toMatch(/Retry the install\.$/);
   });
 });
 

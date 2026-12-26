@@ -7072,6 +7072,25 @@ export interface components {
              *     when both hold one voice. Server-owned like `declinedVoiceFrom`.
              */
             declinedVoiceUuids?: string[];
+            /**
+             * @description This row was given a voice of its own while it shared one (#6283):
+             *     Assign, a preset or Auto pick for this row alone, removing a My
+             *     voices voice, "Don't reuse", or removing or moving the alias that
+             *     named it. While it equals `voiceId`, no write to that `voiceId`
+             *     reaches the row; the id only says where its voice file is. A series
+             *     rebaseline or a hand link to a prior book removes it. Server-owned,
+             *     like `sharedVoiceId`.
+             */
+            ownVoiceId?: string;
+            /**
+             * @description Marks this row's voice link as real: two cast rows of one person
+             *     share the voice written under this id (#6283). It counts only while
+             *     it equals `voiceId`, so any later change of the link voids it. A row
+             *     whose mark counts is not treated as having only borrowed its
+             *     `voiceId`. Server-owned: the whole-roster cast PUT takes it from
+             *     disk and cannot set, change or clear it; re-analysis keeps it.
+             */
+            sharedVoiceId?: string;
             tone?: {
                 warmth?: number;
                 pace?: number;
@@ -7181,8 +7200,10 @@ export interface components {
              *     single-pick field), absent from the row itself. The server works it
              *     out for every row it sends and never stores it. A cast PUT drops each
              *     field that still holds the value named here, then resolves the row
-             *     from its current link, so a save never turns a borrowed voice into
-             *     the row's own.
+             *     from its current link. An earlier save copies the linked voice onto
+             *     the stored row, so while the row's link is unchanged the PUT keeps the
+             *     slot stored there for each borrowed engine sent and, where borrowed
+             *     slots are named here, for each engine neither sent nor named.
              */
             borrowedVoice?: {
                 ttsEngine?: components["schemas"]["Character"]["ttsEngine"];

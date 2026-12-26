@@ -612,6 +612,24 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     color: 'unset',
     ...extra,
   });
+  it('a re-linked row is no longer on a voice of its own, even when nothing else changes (#6283)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    expect((await linkHartwell()).status).toBe(200);
+    const linked = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [{ ...linked, ownVoiceId: 'v_hart' }]);
+    expect((await linkHartwell()).status).toBe(200);
+    expect(savedRow(NEW_BOOK, 'hartwell-brennan-vale')).toEqual(linked);
+  });
+
+  it('a locked row keeps its own voice through a hand link (#6283)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      bareHartwell({ voiceId: 'v_hart', ownVoiceId: 'v_hart', voiceState: 'locked' }),
+    ]);
+    expect((await linkHartwell()).status).toBe(200);
+    expect(savedRow(NEW_BOOK, 'hartwell-brennan-vale')).toMatchObject({ ownVoiceId: 'v_hart' });
+  });
+
   async function expectOneVoiceFile(uuid: string | undefined) {
     const { qwenStorageKey } = await import('../tts/voice-mapping.js');
     const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');

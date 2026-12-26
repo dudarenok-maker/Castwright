@@ -55,6 +55,8 @@ import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../wor
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
+  type BorrowableRow,
+  withOwnVoice,
   hasSlot,
   slotOnLinkFile,
   voiceLinkId,
@@ -254,7 +256,23 @@ export async function persistEmotionVariant(
     return { ...c, overrideTtsVoices: map };
   };
 
+  /* #6283 — a linked row still on the linked voice by its own mark: a write by the shared id
+     passes it over, so its variant is written to it alone. */
+  const rowOnly =
+    !!(character as BorrowableRow).matchedFrom?.bookId &&
+    borrowsVoiceLink(character, cast.characters);
+
   if (seriesFilter) {
+    /* Fresh, series-wide re-check immediately before the write — replaces the
+       caller's stale pre-GPU snapshot. A hit refuses the WHOLE propagation:
+       no book is written. See the qwen-voice spec's "Series-wide check,
+       reused, not reimplemented". */
+    const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter, bookDir);
+    if (stillCloned) return 'skippedClone';
+    if (hasMyVoiceQwenSlot(character)) return 'skippedMyVoice'; // #4948
+  }
+
+  if (seriesFilter && !rowOnly) {
     /* Linked-cast propagation across the series (matches on the linked
        identity `voiceId ?? id`, the same key applyOverrideToCastFiles uses).
        forEachMatchingCastCharacter takes its own per-book cast lock as it
@@ -272,14 +290,6 @@ export async function persistEmotionVariant(
        key). Cross-book propagation staleness is tracked on #2006, not fixed
        here. */
     const baseVoiceId = landedBase;
-
-    /* Fresh, series-wide re-check immediately before the walk — replaces the
-       caller's stale pre-GPU snapshot. A hit refuses the WHOLE propagation:
-       no book is written. See the qwen-voice spec's "Series-wide check,
-       reused, not reimplemented". */
-    const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter, bookDir);
-    if (stillCloned) return 'skippedClone';
-    if (hasMyVoiceQwenSlot(character)) return 'skippedMyVoice'; // #4948
 
     /* Residual-window backstop: the walk still takes nonzero time after the
        scan above passed. Threading the walk's own returned count through
@@ -595,13 +605,25 @@ export async function mintVoiceCopy(sourceKey: string, withVariants: boolean): P
     first, so nothing the design does reaches the character it names:
     - with no Qwen slot the `voiceUuid` goes too: an older design can have stamped the source's;
     - with a slot and no uuid the row renders from the file under the borrowed id, so it gets a copy
-      of that voice, or loses the slot when there is no such file. */
-export async function readRowForDesign(bookDir: string, characterId: string): Promise<CastCharacter | undefined> {
+      of that voice, or loses the slot when there is no such file.
+    A `variant` is added to the voice a row renders, so it leaves a row linked to an earlier book
+    that renders the linked voice (no slot, or one on the link's file) as it is (#6283). */
+export async function readRowForDesign(
+  bookDir: string,
+  characterId: string,
+  variant = false,
+): Promise<CastCharacter | undefined> {
   const read = async () => {
     const cast = await readJson<CastFile>(castJsonPath(bookDir));
     const row = cast?.characters?.find((c) => c.id === characterId);
     const damagedClone = !!row && hasClonedProvenance(row, 'qwen') && !row.overrideTtsVoices?.qwen?.libraryUuid;
-    return { cast, row, repair: !!row && !damagedClone && borrowsVoiceLink(row, cast!.characters) };
+    const linkedVoice =
+      variant &&
+      !!(row as BorrowableRow | undefined)?.matchedFrom?.bookId &&
+      (!hasSlot(row!) || slotOnLinkFile(row!));
+    const repair =
+      !!row && !damagedClone && !linkedVoice && borrowsVoiceLink(row, cast!.characters);
+    return { cast, row, repair };
   };
   const peek = await read();
   if (!peek.repair) return peek.row;
@@ -609,6 +631,9 @@ export async function readRowForDesign(bookDir: string, characterId: string): Pr
     const { cast, row, repair } = await read();
     if (!cast || !row || !repair) return row;
     let next = withoutVoiceLink(row);
+    /* #6283 — a link to an earlier book stays; only the shared id goes. */
+    const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
+    if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     let copy: VoiceCopy | undefined;
     if (!hasSlot(row)) delete next.voiceUuid;
     else if (slotOnLinkFile(row)) {
@@ -838,7 +863,8 @@ export function withDeclineMark(row: MarkedCharacter, fromBookId: string | undef
     delete next.matchedFrom;
     if (row.voiceState !== 'locked' && row.voiceState !== 'tuned') next.voiceState = 'generated';
   }
-  return next;
+  /* #6283 — "Don't reuse" (and a copy onto a linked row) also ends a shared voice. */
+  return fromBookId ? withOwnVoice(next) : next;
 }
 
 /* #3992 — the books a separation must hold: the row's own and those of its
@@ -2685,7 +2711,7 @@ qwenVoiceRouter.post(
       });
     }
     /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice. */
-    const character = await readRowForDesign(bookDir, characterId);
+    const character = await readRowForDesign(bookDir, characterId, !!emotion);
     if (!character) {
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }

@@ -478,6 +478,11 @@ test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via ex
   assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
 });
 
+test('stepTouchedByDiff: a coqui_compat.py diff matches test:scripts via extraFiles (the Coqui probe imports it at runtime, #1228)', () => {
+  const f = 'server/tts-sidecar/coqui_compat.py';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
 test('stepTouchedByDiff: a hook-script diff matches test:hooks via extraFiles', () => {
   const diff = ['scripts/validate-commit-msg.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
@@ -2550,4 +2555,13 @@ test('hasVitestStep returns FALSE for an empty array', () => {
   // false. The default-to-all-steps expansion happens upstream, before this is
   // ever called with the resolved list, so the two never disagree in practice.
   assert.equal(hasVitestStep([]), false, 'empty selection contains no vitest step');
+});
+
+// #1228 — docker-files.test.mjs compares docker/constraints.txt with the Qwen
+// pin in the voice engine requirements, read as TEXT at RUNTIME.
+test('stepTouchedByDiff: a voice engine requirements diff is in scope for test:hooks', () => {
+  assert.equal(
+    stepTouchedByDiff(stepByName['test:hooks'], ['server/tts-sidecar/requirements/nvidia-cuda.txt']),
+    true,
+  );
 });

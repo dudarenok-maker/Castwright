@@ -67,14 +67,18 @@ class _StubCoquiEngine:
     upstream token-length assert."""
 
     XTTS_KEY_PREFIX = "xtts-"
+    FALLBACK_SPEAKER = "Claribel Dervla"
 
     def __init__(self, *, raise_on_long: bool = False, always_raise: BaseException | None = None) -> None:
         self.raise_on_long = raise_on_long
         self.always_raise = always_raise
         self.calls: list[str] = []
 
-    def synthesize(self, model: str, voice: str, text: str) -> main.SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None
+    ) -> main.SynthResult:
         self.calls.append(text)
+        self.language = language
         if self.always_raise is not None:
             raise self.always_raise
         if self.raise_on_long and len(text) > 250:
@@ -152,6 +156,35 @@ def test_engine_absent_reason_does_not_absorb_a_real_failure() -> None:
         RuntimeError("CUDA error: device-side assert triggered")
     ) is None
     assert engine_absent_reason(TypeError("inference() got an unexpected keyword argument")) is None
+
+
+# What a broken (not missing) Coqui raises on Transformers 5 (#1228).
+BROKEN_COQUI = (
+    "Failed to import coqui-tts (cannot import name 'isin_mps_friendly' from "
+    "'transformers.pytorch_utils')."
+)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeError(BROKEN_COQUI),
+        RuntimeError("Failed to import coqui-tts (No module named 'six')."),
+        RuntimeError("No module named 'six'"),
+        ImportError("No module named 'six'"),
+        ImportError("cannot import name 'isin_mps_friendly'"),
+        RuntimeError("PyTorch missing from this venv (DLL load failed)."),
+        RuntimeError("PyTorch missing from this venv (No module named 'torchaudio')."),
+    ],
+)
+def test_engine_absent_reason_fails_a_broken_install(exc: BaseException) -> None:
+    assert engine_absent_reason(exc) is None
+
+
+@pytest.mark.parametrize("package", ["TTS", "kokoro_onnx", "qwen_tts", "torch"])
+def test_engine_absent_reason_skips_each_missing_engine_package(package: str) -> None:
+    assert engine_absent_reason(ModuleNotFoundError(f"No module named '{package}'")) is not None
+    assert engine_absent_reason(RuntimeError(f"wrapped (No module named '{package}').")) is not None
 
 
 def test_synthesise_or_skip_propagates_a_regression() -> None:
@@ -250,6 +283,50 @@ def test_designed_sanity_still_skips_when_the_env_flag_is_absent(monkeypatch) ->
     monkeypatch.delenv("GOLDEN_XTTS_DESIGNED", raising=False)
     with pytest.raises(pytest.skip.Exception):
         sanity.test_xtts_designed_sanity()
+
+
+@pytest.mark.parametrize("check", [sanity.test_coqui_sanity, sanity.test_coqui_sanity_ru])
+def test_coqui_sanity_fails_on_a_broken_coqui(monkeypatch, check) -> None:
+    monkeypatch.setenv("GOLDEN_COQUI", "1")
+    engine = _StubCoquiEngine(always_raise=RuntimeError(BROKEN_COQUI))
+    monkeypatch.setattr(main, "CoquiEngine", lambda: engine)
+
+    _expect_raise(check, RuntimeError, "isin_mps_friendly")
+
+
+@pytest.mark.parametrize("check", [sanity.test_coqui_sanity, sanity.test_coqui_sanity_ru])
+def test_coqui_sanity_still_skips_when_coqui_is_not_installed(monkeypatch, check) -> None:
+    monkeypatch.setenv("GOLDEN_COQUI", "1")
+    engine = _StubCoquiEngine(
+        always_raise=RuntimeError("Failed to import coqui-tts (No module named 'TTS').")
+    )
+    monkeypatch.setattr(main, "CoquiEngine", lambda: engine)
+
+    _expect_skip_containing(check, "engine not installed")
+
+
+@pytest.mark.parametrize(
+    "check, language",
+    [(sanity.test_coqui_sanity, None), (sanity.test_coqui_sanity_ru, "ru")],
+)
+def test_coqui_sanity_passes_on_a_healthy_engine(monkeypatch, check, language) -> None:
+    monkeypatch.setenv("GOLDEN_COQUI", "1")
+    engine = _StubCoquiEngine()
+    monkeypatch.setattr(main, "CoquiEngine", lambda: engine)
+
+    _expect_pass(check)
+
+    assert engine.language == language
+
+
+def test_qwen_sanity_fails_on_a_broken_qwen(monkeypatch) -> None:
+    monkeypatch.setenv("GOLDEN_QWEN_VOICE", "some-designed-voice")
+    engine = _StubCoquiEngine(
+        always_raise=RuntimeError("Failed to import qwen_tts (cannot import name 'x').")
+    )
+    monkeypatch.setattr(main, "QwenEngine", lambda: engine)
+
+    _expect_raise(sanity.test_qwen_sanity, RuntimeError, "Failed to import qwen_tts")
 
 
 # ── content-drift gate (ops-45 / #1911) ────────────────────────────────────

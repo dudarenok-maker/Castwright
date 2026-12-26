@@ -23,11 +23,12 @@ import {
 } from '../verify-cache.mjs';
 import { scrubGitEnvForThrowawayRepo } from '../git-env.mjs';
 import {
-  STEP_BUDGET_PAST_LAUNCH_MS,
   armSurvivorWatch,
   assertHangFixtureKilled,
   gitAt,
   makeGitFixture,
+  readHangPid,
+  runWithHeldStepBudget,
   stepByName,
   writeFlakyFixture,
   writeHangingFixture,
@@ -332,26 +333,40 @@ test('runPipeline: a step exceeding CASTWRIGHT_STEP_TIMEOUT_MIN reports [timeout
   const logs = [];
   const originalLog = console.log;
   console.log = (...args) => logs.push(args.join(' '));
-  const watch = armSurvivorWatch(dir);
-  const start = Date.now();
+  let watch = null;
+  let firedAt;
   try {
-    const result = await runPipeline({
-      argv: ['--steps', 'test:server'],
-      cwd: dir,
-      env: {
-        ...scrubGitEnvForThrowawayRepo(process.env),
-        SKIP_CONTENTION_CHECK: '1',
-        CASTWRIGHT_STEP_TIMEOUT_MIN: String(STEP_BUDGET_PAST_LAUNCH_MS / 60_000), // small, but past npm's launch of the fixture
+    const { code: result, delayMs } = await runWithHeldStepBudget(
+      () =>
+        runPipeline({
+          argv: ['--steps', 'test:server'],
+          cwd: dir,
+          env: {
+            ...scrubGitEnvForThrowawayRepo(process.env),
+            SKIP_CONTENTION_CHECK: '1',
+            LOW_CONCURRENCY: '0', // an ambient '1' would widen the budget asserted below
+            CASTWRIGHT_STEP_TIMEOUT_MIN: '1',
+          },
+        }),
+      {
+        isUp: () => readHangPid(dir) !== null,
+        describe: () => logs.join('\n'),
+        onFired: () => {
+          firedAt = Date.now();
+          watch = armSurvivorWatch(dir);
+        },
       },
-    });
-    const elapsed = Date.now() - start;
+    );
+    // The test fires the timer itself, so check it was armed from the env override.
+    assert.ok(delayMs <= 60_000, `CASTWRIGHT_STEP_TIMEOUT_MIN=1 was not applied: armed ${delayMs}ms`);
+    const elapsed = Date.now() - firedAt; // from the kill, not the spawn: startup is unbounded here
     // Without this, a genuinely broken kill (killStepChildTree() a no-op) is
     // indistinguishable from a real one: the hanging fixture's own 300s
     // self-exit (added for B1, PR #3260 review pass 1 — an orphan-prevention
     // safety net, not the mechanism under test) supplies a clean exit that
     // satisfies every assertion below just as well as a fast kill would,
-    // taking ~300s instead of ~6s to do it; the survivor watch now cuts a
-    // broken kill short at ~25s, and a pass takes ~5-6s (PR #3260 review
+    // taking ~300s to do it; the survivor watch now cuts a
+    // broken kill short ~20s after the budget fires (PR #3260 review
     // pass 2, B4 — this guard mirrors the one runStepProcess's own equivalent test already has
     // a few lines up). The bound sits below the self-exit so it stays
     // falsifiable (#3682).
@@ -368,7 +383,7 @@ test('runPipeline: a step exceeding CASTWRIGHT_STEP_TIMEOUT_MIN reports [timeout
       'must not be reported as a MAX_POOL_ATTEMPTS-exhausted crash-retry outcome',
     );
   } finally {
-    watch.disarm();
+    watch?.disarm();
     console.log = originalLog;
   }
 });

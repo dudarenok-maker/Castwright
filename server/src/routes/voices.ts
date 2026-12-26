@@ -75,7 +75,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink, voiceLinkId, hasSlot, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
@@ -1498,7 +1498,9 @@ export async function applyOverrideToCastFiles(
       /* Always remove the legacy singular field — normaliseCastCharacter
          already folded it into the map. */
       delete replacement.overrideTtsVoice;
-      return replacement;
+      /* #6283 — a voice chosen for one row by its own id is that row's: a later
+         write to the shared id must not overwrite it. */
+      return typeof onlyBook === 'object' ? withOwnVoice(replacement) : replacement;
     },
     onlyBook,
   );

@@ -44,6 +44,12 @@ interface CastJson {
   characters?: FullCastCharacter[];
 }
 
+export interface SeriesScanOptions {
+  /** Called for a book whose files cannot be read, which the walk then passes over. Without it
+      the walk throws. */
+  onUnreadable?: (bookDir: string, err: unknown) => void;
+}
+
 function listDirs(path: string): string[] {
   if (!existsSync(path)) return [];
   try {
@@ -62,24 +68,32 @@ function listDirs(path: string): string[] {
 export async function scanSeriesFullCharacters(
   author: string,
   series: string,
-  opts: { excludeBookId?: string } = {},
+  opts: SeriesScanOptions & { excludeBookId?: string } = {},
 ): Promise<SeriesFullCastEntry[]> {
   ensureWorkspace();
   const out: SeriesFullCastEntry[] = [];
+  const readBook = async (bookDir: string): Promise<void> => {
+    const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+    if (!state || !state.castConfirmed) return;
+    if (state.isStandalone === true) return;
+    if (state.author !== author || state.series !== series) return;
+    if (opts.excludeBookId && state.bookId === opts.excludeBookId) return;
+    const cast = await readJson<CastJson>(castJsonPath(bookDir));
+    if (!cast?.characters?.length) return;
+    for (const c of cast.characters) {
+      if (!c.id) continue;
+      out.push({ bookId: state.bookId, bookTitle: state.title, character: c });
+    }
+  };
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
-        if (!state || !state.castConfirmed) continue;
-        if (state.isStandalone === true) continue;
-        if (state.author !== author || state.series !== series) continue;
-        if (opts.excludeBookId && state.bookId === opts.excludeBookId) continue;
-        const cast = await readJson<CastJson>(castJsonPath(bookDir));
-        if (!cast?.characters?.length) continue;
-        for (const c of cast.characters) {
-          if (!c.id) continue;
-          out.push({ bookId: state.bookId, bookTitle: state.title, character: c });
+        try {
+          await readBook(bookDir);
+        } catch (err) {
+          if (!opts.onUnreadable) throw err;
+          opts.onUnreadable(bookDir, err);
         }
       }
     }
@@ -93,10 +107,14 @@ export async function scanSeriesFullCharacters(
    standalone is in no series, so it has no series-mates to aggregate). */
 export async function scanSeriesFullCharactersForBookId(
   bookId: string,
+  opts: SeriesScanOptions = {},
 ): Promise<SeriesFullCastEntry[]> {
   const resolved = await findAuthorSeriesForBookId(bookId);
   if (!resolved) return [];
-  return scanSeriesFullCharacters(resolved.author, resolved.series, { excludeBookId: bookId });
+  return scanSeriesFullCharacters(resolved.author, resolved.series, {
+    ...opts,
+    excludeBookId: bookId,
+  });
 }
 
 export interface SeriesBook {

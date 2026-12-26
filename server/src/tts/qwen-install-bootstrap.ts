@@ -5,7 +5,7 @@
  * terminal. Differences from the Ollama flow:
  *
  *   - There is no vendor binary to download. `server/tts-sidecar/scripts/
- *     install-qwen3.mjs` already does pip-install qwen-tts + prefetch the Base
+ *     install-qwen3.mjs` already does pip-install qwen-tts-hf + prefetch the Base
  *     and VoiceDesign weights itself; we just spawn it and surface its
  *     `[install-qwen3]` step lines. Progress is therefore STEP-based (no byte
  *     total — the multi-GB HF download has no single content-length).
@@ -257,10 +257,10 @@ export class QwenInstallBootstrap {
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
               'Kokoro cannot load until it is repaired — with the app closed, run ' +
               'server/tts-sidecar/scripts/install-ort.mjs against the sidecar venv python. ' +
-              'Then retry the install (downloads resume).'
+              'Then retry the install.'
             : ort.restoreOutcome === 'cpu-fallback'
-              ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).'
-              : 'The GPU ONNX runtime was checked and is intact. Retry the install (downloads resume).'),
+              ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.'
+              : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
       });
       return;
     }
@@ -286,8 +286,8 @@ export class QwenInstallBootstrap {
       this.transition(job, 'error', {
         error:
           after === 'weights-missing'
-            ? 'Installer finished but the Base weights are still missing — the download may have been interrupted. Retry (downloads resume).'
-            : 'Installer finished but qwen-tts is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
+            ? 'Installer finished but the Base weights are still missing — the download may have been interrupted. Retry.'
+            : 'Installer finished but qwen-tts-hf is still not importable in the sidecar venv. Check the sidecar venv bootstrap.',
       });
     }
   }

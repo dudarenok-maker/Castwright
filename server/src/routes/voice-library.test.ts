@@ -6650,3 +6650,53 @@ describe('POST /api/voice-library/:voiceUuid/assign — the same person across a
     expect(rawCast(picked)).toBe(before);
   });
 });
+
+describe('the shared-voice mark on a My voices assign and unassign (#6283)', () => {
+  const marked = (id: string, extra: object) => ({
+    id,
+    name: id,
+    ttsEngine: 'qwen',
+    voiceId: 'wren',
+    sharedVoiceId: 'wren',
+    ...extra,
+  });
+  const seed = (extra: object = {}) =>
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-mark', [
+      marked('wren-sparrow', extra),
+      marked('wren-other', extra),
+    ]);
+  const rowsOf = async (bookDir: string) =>
+    (await readJson<{ characters: Array<Record<string, unknown>> }>(castJsonPath(bookDir)))!.characters;
+
+  it('assign removes the mark from that row only', async () => {
+    await vl.writeEntry(makeEntry({ voiceUuid: 'mark-1' }));
+    const bookDir = seed();
+    const res = await request(app)
+      .post('/api/voice-library/mark-1/assign')
+      .send({ bookId: 'book-mark', characterId: 'wren-sparrow' });
+    expect(res.status).toBe(200);
+    const [chosen, other] = await rowsOf(bookDir);
+    expect(chosen).not.toHaveProperty('sharedVoiceId');
+    expect(chosen).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
+    expect(other.sharedVoiceId).toBe('wren');
+  });
+
+  it('unassign removes the mark from that row only, and only when it took a voice away', async () => {
+    const bookDir = seed({
+      overrideTtsVoices: { qwen: { name: 'qwen-mark-2', libraryUuid: 'mark-2', provenance: 'designed' } },
+    });
+    const unassign = (uuid: string) =>
+      request(app)
+        .delete(`/api/voice-library/${uuid}/assign`)
+        .query({ bookId: 'book-mark', characterId: 'wren-sparrow' });
+
+    expect((await unassign('not-held')).body).toEqual({ cleared: [] });
+    expect((await rowsOf(bookDir))[0].sharedVoiceId).toBe('wren');
+
+    expect((await unassign('mark-2')).status).toBe(200);
+    const [chosen, other] = await rowsOf(bookDir);
+    expect(chosen).not.toHaveProperty('sharedVoiceId');
+    expect(chosen.ownVoiceId).toBe('wren');
+    expect(other.sharedVoiceId).toBe('wren');
+  });
+});

@@ -61,6 +61,8 @@
    before any job exists, so a running job never has to report a skip and re-attaching to one checks
    nothing new. `refuseGatedSeriesFanOut` (workspace/repaired-series-refusal.ts) is the series-level check;
    the body-named mates of series-patch and voice-override-linked go through `refuseUnreadRepairedBooks`.
+   The alias routes (cast/unlink-alias, cast/repoint-alias) refuse the same way, and only when they would
+   write the gated mate (`refuseGatedBooksNow` under the locks).
 
    The kept twin's manuscriptId, when the sweep had to re-mint the loser's because they shared it, is
    registered too, so `/api/manuscripts/:id/analysis*` (which resolves a book by manuscriptId) is gated by

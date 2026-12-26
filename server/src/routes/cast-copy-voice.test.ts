@@ -614,6 +614,24 @@ describe('POST copy-voice', () => {
     expect(row('Book Two', 'bob')).not.toHaveProperty('matchedFrom');
   });
 
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])(
+    "another character's voice on a marked row drops its shared link, %s a row of that id (#6283)",
+    async (_w, holder) => {
+      const wrenTwo = character('wren', 'Wren', { voiceId: 'wren' });
+      const sparrow = character('wren-sparrow', 'Wren Sparrow', { voiceId: 'wren', sharedVoiceId: 'wren' });
+      books([designedBob()], [...(holder ? [wrenTwo] : []), sparrow]);
+      voice(`${BOB_KEY}.pt`);
+      const res = await copy({ sourceCharacterId: 'bob' }, twoId, 'wren-sparrow');
+      expect(res.status).toBe(200);
+      expect(row('Book Two', 'wren-sparrow')).not.toHaveProperty('voiceId');
+      expect(row('Book Two', 'wren-sparrow')).not.toHaveProperty('sharedVoiceId');
+      if (holder) expect(row('Book Two', 'wren')).toEqual(wrenTwo);
+    },
+  );
+
   it('drops a matchedFrom that names no book from a row under its own id', async () => {
     books([wren()], [bob({ voiceId: 'bob', matchedFrom: { bookTitle: 'Book One' } })]);
     expect((await copy()).status).toBe(200);

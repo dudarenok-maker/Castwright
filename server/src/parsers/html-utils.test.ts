@@ -318,8 +318,8 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
 
   /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION back to 1 or 2, or make the
      default version 2, and this goes red. (8 since #6118; 7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
-  it('exports version 9, and the default version is the legacy extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
+  it('exports version 10, and the default version is the legacy extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(10);
     const html =
       '<section>\r\n  <article>\r\n    <div><p>A</p></div>\r\n  </article>\r\n</section>\r\n<div>&#160;</div>\r\n<blockquote><p>B</p>\n  <p>C</p></blockquote>';
     expect(stripHtml(html, 1)).toBe(stripHtml(html, 1));
@@ -819,6 +819,18 @@ describe('stripRubyReadings (#6245)', () => {
     ['two characters and two kana', '<ruby>※※<rt>にわ</rt></ruby>だ。', 'にわだ。'],
     ['a kanji and an SVG picture, which counts once', '<ruby>森<svg><image href="g.png"/></svg><rt>もり</rt></ruby>だ。', 'もりだ。'],
     ['a part that stays after a part that does not', '<ruby>森<rt>もり</rt>各※背<rt>せ</rt></ruby>だ。', '森各※背せだ。'],
+    ['an empty reading before an image', `<ruby>食<rt>た</rt>べ<rt></rt>${IMG}<rt>もの</rt></ruby>だ。`, '食べものだ。'],
+    ['an empty reading before a ※', '<ruby>お<rt></rt>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a self-closed reading before a ※', '<ruby>お<rt/>※<rt>かし</rt></ruby>', 'おかし'],
+    ['text after a closed <rb>', '<ruby><rb>※</rb>乙<rt>おし</rt></ruby>だ。', 'おし乙だ。'],
+    ['two <rb> and two readings', '<ruby><rb>※</rb><rb>都</rb><rt>きょう</rt><rt>と</rt></ruby>だ。', 'きょうとだ。'],
+    ['an empty <rb>', '<ruby><rb></rb>※<rt>おし</rt></ruby>だ。', 'おしだ。'],
+    ['words before an <rb>', '<ruby>彼はあの<rb>※</rb><rt>おし</rt></ruby>だ。', '彼はあのおしだ。'],
+    ['two <rb> after a part with a reading', '<ruby>山<rt>やま</rt><rb>※</rb><rb>都</rb><rt>きょう</rt><rt>と</rt></ruby>だ。', '山きょうとだ。'],
+    ['an empty <rtc> before an image', `<ruby>食<rt>た</rt>べ<rtc></rtc>${IMG}<rt>もの</rt></ruby>だ。`, '食べものだ。'],
+    ['an empty <rtc> before a ※', '<ruby>お<rtc></rtc>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a self-closed <rtc> before a ※', '<ruby>お<rtc/>※<rt>かし</rt></ruby>', 'おかし'],
+    ['a word after an <rtc> reading', '<ruby>※<rtc>おし</rtc>字</ruby>だ。', 'おし字だ。'],
   ])('loses no word with %s', (_name, html, out) => {
     expect(read(html)).toBe(out);
   });

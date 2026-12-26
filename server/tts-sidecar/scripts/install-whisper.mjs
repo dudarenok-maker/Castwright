@@ -151,7 +151,7 @@ function main() {
     `print("[install-whisper] prefetch ok")`;
   if (run(python, ['-c', code], env) !== 0) {
     step('FAIL: model pre-fetch failed. Check network, disk space, and that');
-    step('      faster-whisper imported cleanly. You can retry; downloads resume.');
+    step('      faster-whisper imported cleanly. You can retry.');
     process.exit(1);
   }
 

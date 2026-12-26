@@ -515,7 +515,7 @@ async function runDesignJob(
        wait for the cast lock: a throw fails this character, not the run. */
     let character: CastCharacter | undefined;
     try {
-      character = await readRowForDesign(job.bookDir, characterId);
+      character = await readRowForDesign(job.bookDir, characterId, !!emotion);
     } catch (e) {
       const reason = itemFailureReason(e, requestFailureMessageFs(e, (e as Error).message));
       job.failures.push({ characterId, name: characterId, error: reason });

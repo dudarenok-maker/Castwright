@@ -46,6 +46,7 @@ import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
 import { markBaseRedesigned, qwenVoicePtPath, withDeclineMark, type MarkedCharacter } from './qwen-voice.js';
+import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
@@ -2177,7 +2178,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         };
         if (confirm) delete next.matchFactors;
 
-        nextCharacters[charIndex] = next;
+        /* #6283 — this row now has a voice of its own. */
+        nextCharacters[charIndex] = withOwnVoice(next);
 
         if (separatedUuid) await recordSeparatedVoice(separatedUuid);
         try {
@@ -2209,7 +2211,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           updated: 1,
           written,
           ...(warning ? { warning } : {}),
-          ...(confirm ? { character: next } : {}),
+          ...(confirm ? { character: nextCharacters[charIndex] } : {}),
           castVoices,
         });
       });
@@ -2321,6 +2323,8 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
       if (cleared.length > 0) {
         const nextCharacters = [...characters];
         nextCharacters[charIndex] = { ...character, overrideTtsVoices: nextSlots };
+        /* #6283 — the voice was taken off this row alone. */
+        nextCharacters[charIndex] = withOwnVoice(nextCharacters[charIndex]);
         await writeJsonAtomic(castJsonPath(located.bookDir), {
           ...cast,
           characters: nextCharacters,
