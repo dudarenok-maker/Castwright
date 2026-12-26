@@ -3,6 +3,7 @@
    figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
 
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { isRealCloser } from './dialogue-structure/parser.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
 const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
@@ -95,12 +96,29 @@ function endsSentence(line: string, abbreviations: readonly string[]): boolean {
   return !word || !(abbreviations.includes(word) || /^\p{Lu}$/u.test(word));
 }
 
-/** Whether a double quotation is still open after `line`. */
-function quoteOpenAfter(open: boolean, line: string): boolean {
-  for (const c of line) {
-    if (c === '“') open = true;
-    else if (c === '”') open = false;
-    else if (c === '"') open = !open;
+type Quote = 'double' | 'single';
+const QUOTE_OPENERS = new Set(['“', '"', '‘']);
+/* What a `‘` stands behind when it opens a quotation. Elsewhere it is a misprint (`it‘s`). */
+const BEFORE_OPENER_RE = /[\s\p{Ps}\p{Pi}\p{Pd}"]/u;
+
+/** The quotations still open after `line`, outermost first. Closing one closes what
+    was left open inside it. `’` closes only where the parser takes it for a closing
+    mark. A straight `'` counts for nothing: the parser does not read it as a mark. */
+function quotesOpenAfter(open: Quote[], line: string): Quote[] {
+  const without = (q: Quote) => open.slice(0, open.indexOf(q));
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '“' || c === '"') {
+      if (!open.includes('double')) open = [...open, 'double'];
+      else if (c === '"') open = without('double');
+    } else if (c === '”') {
+      if (open.includes('double')) open = without('double');
+    } else if (c === '‘') {
+      const opens = i === 0 || BEFORE_OPENER_RE.test(line[i - 1]);
+      if (opens && !open.includes('single')) open = [...open, 'single'];
+    } else if (c === '’' && open.includes('single') && isRealCloser(line, i, c, QUOTE_OPENERS)) {
+      open = without('single');
+    }
   }
   return open;
 }
@@ -151,17 +169,12 @@ function wordsOf(body: string): WordBook {
 function seam(a: string, b: string, { words, breaksWords }: WordBook): string {
   if (!/[\p{L}\p{N}][-‐\u00ad]$/u.test(a) || !/^[\p{L}\p{N}]/u.test(b)) return `${a} `;
   if (a.endsWith('\u00ad')) return a.slice(0, -1);
-  const left = /([\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)*)[-‐]$/u.exec(a)?.[1].toLowerCase();
+  const left = /([\p{L}\p{M}]+)[-‐]$/u.exec(a)?.[1].toLowerCase();
   const right = /^[\p{L}\p{M}]+/u.exec(b)?.[0].toLowerCase();
   if (!left || !right) return a;
-  const lastPart = left.split('-').at(-1)!;
   const drop =
     words.has(left + right) ||
-    words.has(lastPart + right) ||
-    (!words.has(`${left}-${right}`) &&
-      breaksWords &&
-      !/^\p{Lu}/u.test(b) &&
-      !(words.has(lastPart) && words.has(right)));
+    (breaksWords && !/^\p{Lu}/u.test(b) && !(words.has(left) && words.has(right)));
   return drop ? a.slice(0, -1) : a;
 }
 
@@ -209,10 +222,10 @@ export function joinWrappedLines(
 
   const furniture = findFurniture(lines);
   const book = wordsOf(body);
-  let quoteOpen = false;
+  let open: Quote[] = [];
   const parts: string[] = [];
   breaks.forEach((b, i) => {
-    quoteOpen = quoteOpenAfter(quoteOpen, b.line.bare);
+    open = quotesOpenAfter(open, b.line.bare);
     const join = ((): boolean => {
       if (furniture[i] || furniture[i + 1]) return false;
       if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
@@ -222,13 +235,14 @@ export function joinWrappedLines(
       if (!b.ended && b.lowercase) return true;
       if (blankBetween) return true;
       const leadsIn = LEADS_IN_RE.test(b.line.bare);
-      if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || quoteOpen || leadsIn)) return false;
-      if (OPENS_SINGLE_RE.test(b.next.bare) && leadsIn) return false;
+      if (OPENS_DOUBLE_RE.test(b.next.bare) && (b.ended || open.length || leadsIn)) return false;
+      const reopens = b.ended && open[0] === 'single';
+      if (OPENS_SINGLE_RE.test(b.next.bare) && (reopens || leadsIn)) return false;
       /* A full line that ends a sentence before a capital, outside a quotation: the
          page does not say which it is. */
-      return !b.ended || b.lowercase || quoteOpen;
+      return !b.ended || b.lowercase || open.length > 0;
     })();
-    if (!join) quoteOpen = false;
+    if (!join) open = [];
     parts.push(join ? seam(b.line.text, b.next.text, book) : `${b.line.text}\n\n`);
   });
   const text = parts.join('') + lines[lines.length - 1].text;

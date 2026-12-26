@@ -254,7 +254,7 @@ function isSpacedLetter(ch: string | undefined): boolean {
     always `>= start + open.length >= 1`, so `line[k - 1]` always exists) —
     it's kept so the function stays total if that ever changes, not as a
     stand-in for a line-initial `’em`, which isn't reachable either. */
-function isRealCloser(line: string, k: number, closer: string, openers: Set<string>): boolean {
+export function isRealCloser(line: string, k: number, closer: string, openers: Set<string>): boolean {
   if (!APOSTROPHE_SHAPED.has(closer)) return true;
   const before = line[k - 1];
   const after = line[k + 1];

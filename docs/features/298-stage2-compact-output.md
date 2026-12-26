@@ -82,10 +82,16 @@ Where it proves nothing, the model's speaker stays, with reason `wrapped-unprove
 |---|---|---|---|---|---|---|
 | `.txt`, joined | 151 | 23,629 | 64.42% | **0.17%** | 64.42% | 0.17% |
 | `.txt`, refused | 26 | 3,311 | 71.52% | **0.12%** | 71.52% | 0.12% |
-| PDF, joined | 488 | 73,634 | 45.93% | **0.40%** | 45.93% | 0.40% |
+| PDF, joined | 488 | 73,634 | 45.93% | **0.33%** | 45.93% | 0.33% |
 | PDF, refused | 90 | 19,112 | 50.03% | **0.10%** | 48.62% | 0.10% |
 
 The target was at most 1% in each group.
+
+**Per book it is not met everywhere.** Books whose joined chapters stay above 1%, both halves: four PDFs (2.59% of 5,602 spoken pieces, 1.39% of 1,511, 1.27% of 12,012 and 1.15% of 9,045) and one `.txt` (1.18% of 2,369). The PR review, with its own harness, found five PDFs above 1%: 2.6%, 1.6%, 1.4%, 1.3% and 1.2%. The largest cause it traced is step 2 of the rule: a line under 80% of the column always breaks, also inside a quotation.
+
+**Single quotation marks.** The first version followed only double marks from line to line. Speech in `‘…’` then went to the narrator where a full line ended a sentence inside it. In the Coalfall Commission, set in single marks and wrapped at every width from 55 to 85, that was 4.51% (8.43% at the worst width) without blank lines between paragraphs, and 0% with them. Now it is 0% in both layouts, in `‘…’`, `“…”` and `"…"`. The one held-back PDF that prints its dialogue in `‘…’` went from 6.42% to 0.25% (810 pieces); that is the whole change from 0.40% to 0.33% in the table. No other book got worse.
+
+**Speech in straight `'…'` is not found at all.** The English conventions leave that pair out, because a straight mark is also the apostrophe. So all of it goes to the narrator, in intact books as much as in wrapped ones (178 of 178 pieces in the Coalfall Commission). Joining lines cannot change that. It is a gap of its own: #6321.
 
 **What it costs.** With a reply that gives all narration to characters, the engine used to put nearly all of it right. In joined chapters it still does (99.9%). In refused ones it does not:
 
@@ -107,11 +113,12 @@ The target was at most 1% in each group.
 
 Checked once on books not used for that run: 62 of 66 Italian, 40 of 42 Dutch, 33 of 37 Finnish and 71 of 119 Portuguese hard-wrapped chapters are found, and at most 1.5% of the same chapters with whole paragraphs. (These languages have no structure engine; they only test the rule.) Of the owner's Russian books, 94 of 94 PDF chapters are found and 0 of 195 EPUB chapters, where `hasWrappedLines` alone is true for 108.
 
-**Intact English books.** `hasWrappedLines` is true for 450 of 2,483 library EPUB chapters (18%), 22 of 2,370 Standard Ebooks and 592 of 5,699 Gutenberg MOBI chapters. All 450, all 22 and 480 of the 592 keep their old decisions; two are joined and lose nothing. The other 110 count as wrapped: 96 of them are chapters of Shakespeare, 11 of Coleridge's poems. With a reply that gives every piece to a character, they lose 87,509 of 87,580 corrections to the narrator. That is a worst case and mostly not a loss: 76,385 of these are in plays, where all but about 13,900 (speaker names and stage directions) are lines that a character does speak. The remaining 11,124 are verse and non-fiction, where the correction was right.
+**Intact English books.** `hasWrappedLines` is true for 450 of 2,483 library EPUB chapters (18%), 22 of 2,370 Standard Ebooks and 592 of 5,699 Gutenberg MOBI chapters. All 22, 480 of the 592 and all 450 keep their old decisions (at least 21 of the 450 are not intact, see "Remaining misses"); two are joined and lose nothing. The other 110 count as wrapped: 96 of them are chapters of Shakespeare, 11 of Coleridge's poems. With a reply that gives every piece to a character, they lose 87,509 of 87,580 corrections to the narrator. That is a worst case and mostly not a loss: 76,385 of these are in plays, where all but about 13,900 (speaker names and stage directions) are lines that a character does speak. The remaining 11,124 are verse and non-fiction, where the correction was right.
 
 **Remaining misses.** A wrapped chapter that `breaksAreWraps` does not find behaves as before #6303:
 
 - Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4%, French 1%, Russian 1 of 4 (none in the PDFs).
+- Library EPUBs that were made from a line-broken copy: each printed line is a paragraph of its own, with a blank line after it. At least 21 of the 450 chapters above are like this, in 4 books. The rule refuses them (`no-evidence`), and `breaksAreWraps` does not see them, because it leaves out lines with a blank line after them. They lose dialogue to the narrator as before.
 - English PDFs: 49 of 616 refused chapters, in 24 books, mostly because the line width is uneven (39 of the 49). They hold 0.7% of the text of all wrapped PDF chapters and 0.3% of its opening quotation marks. **How much of their dialogue goes to the narrator is not known:** 19 are in books whose EPUB is no reliable truth, and of the others only one could be scored (44 of 107 spoken pieces to the narrator, 41%). Expect the old rate there.
 
 **Unwrapped chapters** decide exactly as before: the old and the new code gave the same engine output and the same notes on every chapter compared for which `hasWrappedLines` is false (9,488 English, about 1,600 in the six other languages).
@@ -148,12 +155,14 @@ One pure function, `joinWrappedLines(body, conventions)`, returns the chapter wi
 4. the next line is indented by two or more columns more: break;
 5. unended, and the next line starts lowercase: join;
 6. blank-line layout: join;
-7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation, or ends in a colon or dash: break. The next line opens with `‘` and this line ends in a colon or dash: break;
+7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation, or ends in a colon or dash: break. The next line opens with `‘`, and this line ends in a colon or dash, or ends a sentence inside a quotation that `‘` opened: break;
 8. unended, or the next line starts lowercase: join;
-9. a double quotation is still open: join;
+9. a quotation is still open, in double marks or in `‘…’`: join;
 10. otherwise (a full line ends a sentence, the next starts with a capital) nothing on the page decides: break.
 
-A kept break becomes one blank line. A join is one space, except after a letter and a hyphen: a soft hyphen goes; if the chapter prints the whole word, the hyphen goes; if it prints the hyphenated word, it stays; it also stays before a capital, when both halves are words of the chapter, or when the chapter does not break words at line ends (no more of its line-end hyphens match a whole word it prints than a hyphenated one).
+**Open quotations (steps 7 and 9).** They are followed from line to line, one inside another; closing one also closes what was left open inside it. `’` closes only where the parser takes it for a closing mark (`isRealCloser`), so `don’t` and `’em` do not count. `‘` opens only at the start of a line or after a space, a dash, an opening bracket or an opening mark: some books misprint the apostrophe as `it‘s`. Every kept break forgets all open quotations, so a mark that is never closed reaches no further than that.
+
+A kept break becomes one blank line. A join is one space, except after a letter and a hyphen: a soft hyphen goes; if the chapter prints the whole word, the hyphen goes; otherwise it stays before a capital, when both halves are words of the chapter, or when the chapter does not break words at line ends (no more of its line-end hyphens match a whole word it prints than a hyphenated one).
 
 **The rule refuses the chapter when any of these hold:**
 
@@ -166,7 +175,7 @@ A kept break becomes one blank line. A join is one space, except after a letter 
 
 - **A paragraph end lost** is the bad one. Two speakers' lines can land in one paragraph, and the structure engine may then give the second line to the first speaker. So a doubtful break is kept.
 - **A wrap kept inside a sentence** gives two sentences, two TTS calls and a pause in the wrong place. The `still-wrapped` gate bounds it.
-- **A wrap kept between two sentences** (step 10) leaves the text of every unit right. What can change is a tag sentence counted as narration. Both go to the narrator, but the tag may no longer name the speaker of the line before it, and that line can then get another voice.
+- **A wrap kept between two sentences** leaves the text of every unit right, but not always its speaker. **Inside a quotation** it cuts the quotation in two: neither part has both its marks, so the structure engine reads narration and the speech goes to the narrator. Step 9 prevents this only on full lines; step 2 breaks at a short line even there. Outside a quotation (step 10), what can change is a tag sentence counted as narration. Both go to the narrator, but the tag may no longer name the speaker of the line before it, and that line can then get another voice.
 
 ### Results
 
@@ -204,6 +213,7 @@ Offline, the product's parsers, no model calls. The rule was frozen before the h
 2. *Lines with no letter or digit* never join (step 1). This came from reading `scene-breaks.ts`, not from the scores, but it lifts PDFs to L1 99.59, L3 98.68 (99.53 without tag against narration). It lowers the blank-line re-wraps to 99.91 at worst. **The result on record for PDFs is the independent check's, above.**
 3. *Acceptance.* The prototype's file had lost the curly quotation marks from one pattern, so its `verse` test refused too much. The product code has the intended pattern. It accepts 780 of 1,075 held-back PDF chapters (72.6%, not 70.2%) and 803 of 1,124 on the develop half (71.4%); L4 still fails. The chapters this lets in are in the #6303 figures, not in the L1 to L3 figures.
 4. *A single quotation mark* after a colon or dash (step 7), found by the independent check.
+5. *Quotations in `‘…’`* (steps 7 and 9), found by the PR review of #6303. On the held-back PDFs scored for #6303 (651 accepted chapters) it moves L2 from 98.92 to 98.93, the raw figure from 95.77 to 95.79 and L3 from 98.70 to 98.73; L1 stays 99.53 and merged speakers stay 20. `.txt` does not move. Of 3,140 joined chapters in all sources, 5 differ.
 
 ### Why PDFs miss, and what would have to change
 
@@ -222,7 +232,7 @@ Verse, plays and lists; chapters with running headers inside sentences; text wit
 - **Stored sentences** hold a space where the book has a line end. `rehydrateUnitsStage2` already collapses whitespace, so this is new only for the hyphens. The book's stored text, its offsets and the parsers do not change, so there is no new extractor version.
 - **Others read the stored body too.** Script review reads it (its notes go through `structureText` since #6303), and so does the search for a chapter's split point, which phase 2 has to check with sentences from the joined text, above all where a hyphen was dropped. `attribution-health.ts` reads it line by line, but only counts.
 - **Repeated paragraphs.** A line that comes up three times next to blank lines counts as page furniture, so a wrapped refrain repeated three times is not joined.
-- **Single quotation marks** do not open a quotation for step 9, because an apostrophe looks the same. In step 7 `‘` counts only after a colon or a dash. Such a book gets more kept breaks, not more joins.
+- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation, and lines may join until its paragraph ends. Straight `'…'` is not followed (#6321).
 
 ### Where it goes in the code
 
@@ -633,7 +643,7 @@ Otherwise the call is today's full-text call, byte-identical. A skip is logged o
 
 In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed. Lines are never joined: some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
 
-`hasWrappedLines(body)` (`stage2-output-shape.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
+`hasWrappedLines(body)` (`wrapped-lines.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
 
 - at least 3 unended lines, and at least 2% of line pairs, are followed by a line that starts lowercase; or
 - at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (wraps before capitals, and verse whose lines have no blank line between them).

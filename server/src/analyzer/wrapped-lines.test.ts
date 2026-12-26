@@ -60,6 +60,82 @@ describe('joinWrappedLines', () => {
     ).toEqual(['“I waited for you by the harbour steps. Then I went home, because it was raining and dark.”']);
   });
 
+  it.each([
+    ['‘', '’'],
+    ['"', '"'],
+  ])('joins inside an open quotation that %s opened', (open, close) => {
+    const said = `${open}I waited for you by the harbour steps.\nThen I went home, because it was raining\nand dark.${close}`;
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
+  it('takes no apostrophe for the end of a quotation in single marks', () => {
+    const said = '‘I don’t know who took ’em off the boat.\nThen I went home, because it was raining\nand dark.’';
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
+  it.each([
+    ['“', '”'],
+    ['‘', '’'],
+    ['"', '"'],
+  ])('ends a quotation that %s opened where %s closes it', (open, close) => {
+    const said = `${open}Come in,${close} said Marta from behind the desk.`;
+    expect(after(`${said}\nThe tide had turned again by then and it\nwas late.`)).toEqual([
+      said,
+      'The tide had turned again by then and it was late.',
+    ]);
+  });
+
+  it('keeps the outer quotation open when the one inside it closes', () => {
+    const british = '‘She said “no” to me, Marta, and she left.\nThen I went home, because it was raining\nand dark.’';
+    const american = '“She said ‘no’ to me, Marta, and she left.\nThen I went home, because it was raining\nand dark.”';
+    expect(after(british)).toEqual([flat(british)]);
+    expect(after(american)).toEqual([flat(american)]);
+  });
+
+  it('closes what is left open inside a quotation together with it', () => {
+    const said = '“‘Tis late, Marta,” he said at the window.';
+    expect(after(`${said}\nThe tide had turned again by then and it\nwas late.`)).toEqual([
+      said,
+      'The tide had turned again by then and it was late.',
+    ]);
+  });
+
+  it.each(['It‘s late, he told her from the window.', '“It is late,”‘ he told her at the window.'])(
+    'takes no ‘ for an opening mark right after a letter or another mark: %s',
+    (line) => {
+      expect(after(`${line}\nThe tide had turned again by then and it\nwas late.`)).toEqual([
+        line,
+        'The tide had turned again by then and it was late.',
+      ]);
+    },
+  );
+
+  it.each([
+    '“She took ‘im along, and she talks about\n‘Arry all day, and so does her sister at\nhome.”',
+    '“She took ‘im along with her on the boat.\n‘Arry was glad, and so was her sister at\nhome.”',
+    '‘She took ’em along, and she talks about\n‘Arry all day, and so does her sister at\nhome.’',
+  ])('does not break a quotation before a dropped letter: %s', (said) => {
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
+  it.each(['“', '‘', '"'])('starts a new paragraph where %s opens the quotation again', (open) => {
+    const first = `${open}I waited for you by the harbour steps.`;
+    expect(after(`${first}\n${open}Then I went home, because it was rainy\nand dark.`)).toEqual([
+      first,
+      `${open}Then I went home, because it was rainy and dark.`,
+    ]);
+  });
+
+  it.each(['“', '‘', '"'])('lets a %s that is never closed reach no further than the next kept break', (open) => {
+    expect(
+      after(`${open}Come in at once.\nHe looked at the clock over the mantel.\nThen he looked at the door again and at\nthe rain.`),
+    ).toEqual([
+      `${open}Come in at once.`,
+      'He looked at the clock over the mantel.',
+      'Then he looked at the door again and at the rain.',
+    ]);
+  });
+
   it('keeps each speaker in a paragraph of their own', () => {
     expect(
       after('“You are late,” said Marta, and she shut\nthe ledger.\n“The road was flooded.”\n“All of it?”'),
@@ -83,6 +159,32 @@ describe('joinWrappedLines', () => {
     ]);
   });
 
+  it.each([
+    ['a sentence end, also before a lowercase letter', 'He looked at the clock over the mantel.', '“and what then?” he said.'],
+    ['an open quotation, also after a comma', '“I will wait for you by the old steps,', '“Then I will go home.”'],
+  ])('starts a new paragraph at a double mark after %s', (_name, line, next) => {
+    expect(after(`${line}\n${next}`)).toEqual([line, next]);
+  });
+
+  it('joins a quoted lowercase word to the lead-in before it', () => {
+    const sign = 'The sign on the office door had one word:\n“closed” and nothing more.';
+    expect(after(sign)).toEqual([flat(sign)]);
+  });
+
+  it('keeps the break before an indented line', () => {
+    const indented = TWO.replace('\n', '\n    ');
+    expect(join([...BASE, indented].join('\n\n'))).toEqual([
+      ...BASE.map(flat),
+      'He looked at the clock over the mantel.',
+      'Then he looked at the door again and at the rain.',
+    ]);
+  });
+
+  it('joins a lowercase line to the quotation that ends before it', () => {
+    const said = '“Is that the time by the office clock?”\nhe asked at the window.';
+    expect(after(said)).toEqual([flat(said)]);
+  });
+
   it('does not take the full stop of an abbreviation or an initial for a sentence end', () => {
     expect(after('She had written twice to the office of Mr.\nHallam and had no reply.')).toEqual([
       'She had written twice to the office of Mr. Hallam and had no reply.',
@@ -102,6 +204,26 @@ describe('joinWrappedLines', () => {
     expect(after('It was only then that Marta saw the gar\u00ad\nden gate, and she took the lamp to look\nout.')).toEqual([
       'It was only then that Marta saw the garden gate, and she took the lamp to look out.',
     ]);
+  });
+
+  /* `harbour` broken at a line end and printed whole in P1: this chapter breaks words. */
+  const BREAKS_WORDS = 'It was only then that Marta saw the har-\nbour lights.';
+  it.each([
+    ['drops the hyphen of a broken word', 'She came back up the steps with the lan-\ntern lit.', 'lantern'],
+    [
+      'drops it from a word printed whole, though both halves are words',
+      'Tom went out with her, not without a sigh.\nShe never went down to the boats with-\nout a lamp.',
+      'boats without',
+    ],
+    [
+      'keeps it between two words of the chapter',
+      'The master was old and fashioned of oak.\nHe had a good coat, but it was an old-\nfashioned one.',
+      'an old-fashioned',
+    ],
+    ['keeps it before a capital', 'He had learned to read it in the Anglo-\nSaxon school.', 'Anglo-Saxon'],
+    ['keeps it between numbers', 'The office was shut for the winter 1914-\n15 only.', '1914-15'],
+  ])('in a chapter that breaks words, %s', (_name, extra, printed) => {
+    expect(flat([after(`${BREAKS_WORDS}\n${extra}`)].flat().join('\n'))).toContain(printed);
   });
 
   it('never joins a line without a letter or digit', () => {

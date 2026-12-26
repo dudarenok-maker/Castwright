@@ -135,6 +135,27 @@ describe('Coalfall with wrapped lines (#6303)', () => {
     expect(spoken).toBeGreaterThan(150);
   });
 
+  it.each([
+    ['‘', '’'],
+    ['"', '"'],
+  ])('keeps every speaker in %s…%s, whatever separates the paragraphs', (open, close) => {
+    const restyle = (text: string) => text.replaceAll('“', open).replaceAll('”', close);
+    /* No blank lines, as in a PDF: only the text tells where a paragraph ends. */
+    for (const width of [55, 60, 66, 72, 85]) {
+      for (const { body: intact } of INTACT) {
+        const curly = intact.replace(/"([^"]*)"/g, '“$1”').replace(/(\p{L})'/gu, '$1’');
+        const reply = rightReply(curly).map((x) => ({ ...x, text: restyle(x.text) }));
+        for (const separator of ['\n', '\n\n']) {
+          const body = wrap(restyle(curly).replace(/\n+/g, '\n\n'), [width]).replace(/\n\n/g, separator);
+          expect(structureText(body, en).body).not.toBe(body);
+          expect(engine(body, toOutput(reply)).examined.sentences.map((x) => x.characterId)).toEqual(
+            reply.map((x) => x.characterId),
+          );
+        }
+      }
+    }
+  });
+
   it('still puts narration given to a character right where the lines were joined', () => {
     const reply = rightReply(INTACT[0].body);
     const wrong = toOutput(reply).map((s) => ({ ...s, characterId: s.characterId === 'narrator' ? 'bliss' : s.characterId }));
