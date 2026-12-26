@@ -197,7 +197,7 @@ The API field is `kokoroCpuReason: 'no-build' | 'not-installed' | null`, on `run
 1. A first install on a machine with no network: the requirements step still fails the install.
 2. A runtime where nothing loads must never be reported as "Kokoro on the CPU": the install fails, and the reader gives null for `none`.
 3. A working GPU runtime whose engine install loses the network: `ortSwapComplete` is true, so nothing runs.
-4. An older NVIDIA runtime without cuDNN now gets the notice. That is right unless a CUDA toolkit on the machine supplies the libraries, and then `cudaVerified: true` hides it.
+4. An older NVIDIA runtime without cuDNN now gets the notice. That is right unless a CUDA toolkit on the machine supplies the libraries. Then `cudaVerified: true` hides it only while Kokoro is loaded: the voice engine reports null before Kokoro loads and after it unloads, so the notice comes back. **Try the GPU again** ends that.
 5. A second run of setup on ARM: the stamp matches, so nothing runs and the notice stays.
 
 ## Manual acceptance walkthrough (the box)
