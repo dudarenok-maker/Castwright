@@ -16,7 +16,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 import { execSync } from 'node:child_process';
-import { createApplySteps } from './apply.js';
+import { applyUpgrade, createApplySteps } from './apply.js';
 import { installCandidatePlanner } from './test-support/candidate-fixture.js';
 
 const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
@@ -41,6 +41,10 @@ function harness(profile: 'nvidia' | 'cpu') {
     }),
     markerWrite: vi.fn(() => {
       calls.push('marker:write');
+    }),
+    ortLoads: vi.fn(async () => {
+      calls.push('load-check');
+      return true;
     }),
   };
   const steps = createApplySteps({ venvDir: '/venv', log: () => {} }, deps);
@@ -95,61 +99,134 @@ describe('pipInstall ORT marker wiring', () => {
     expect(h.calls).not.toContain('marker:write');
   });
 
-  it('deletes and does not write when a swap step throws', async () => {
-    const h = harness('nvidia');
+  /** pip fails on the Nth `--force-reinstall` of a swap step (never on the CPU step). */
+  function failReinstall(h: ReturnType<typeof harness>, nth: number) {
+    let n = 0;
     h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
       h.calls.push(`pip ${args.join(' ')}`);
-      if (args.includes('--force-reinstall')) throw new Error('boom');
+      if (args.includes('--force-reinstall') && args.join(' ') !== CPU_STEP && ++n === nth) {
+        throw new Error('relay failed');
+      }
     });
-    await h.steps.loadPlanner(h.rel);
-    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
-    expect(h.calls.filter((c) => c === 'marker:delete')).toHaveLength(2);
-    expect(h.deps.markerWrite).not.toHaveBeenCalled();
-    expect(h.calls).not.toContain('marker:write');
-  });
+  }
+  const CPU_STEP = '-m pip install --force-reinstall --no-deps onnxruntime';
+  /** The calls after the failing swap step's delete. */
+  const afterFailure = (calls: string[]) => calls.slice(calls.lastIndexOf('marker:delete'));
 
-  it('a failing GPU install (first swap step) leaves plain onnxruntime installed: no uninstall, no repair', async () => {
-    const h = harness('nvidia');
-    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
-      h.calls.push(`pip ${args.join(' ')}`);
-      if (args.includes('--force-reinstall')) throw new Error('boom');
-    });
+  /** applyUpgrade over the real pipInstall, everything else faked. */
+  async function upgrade(h: ReturnType<typeof harness>) {
     await h.steps.loadPlanner(h.rel);
-    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
+    const writeReqHash = vi.fn();
+    const stamp = { pythonTag: 'cp312', profile: 'nvidia', reqHash: 'req-new' };
+    const res = await applyUpgrade(
+      {
+        installRoot: '/install',
+        releasesDir: '/install/releases',
+        stagedZipPath: '/install/incoming.zip',
+        topDir: 'castwright-v1.6.0',
+        candidateVersion: '1.6.0',
+        runningVersion: '1.5.0',
+        oldPid: null,
+      },
+      {
+        ...h.steps,
+        rmDir: async () => {},
+        exists: () => false,
+        extract: async () => {},
+        npmCi: async () => {},
+        loadPlanner: async () => {},
+        pipInstall: () => h.steps.pipInstall(h.rel),
+        readReqHash: () => 'req-old',
+        writeReqHash,
+        readStamp: () => stamp,
+        resolveRequired: () => stamp,
+        flipPointer: async () => {},
+        spawnRestarter: () => {},
+      },
+    );
+    return { res, writeReqHash };
+  }
+
+  it('goes on when step 1 fails and ONNX Runtime loads: no further pip, no marker, hash recorded (#6170)', async () => {
+    const h = harness('nvidia');
+    failReinstall(h, 1);
+    const { res, writeReqHash } = await upgrade(h);
+    expect(res.ok).toBe(true);
+    expect(writeReqHash).toHaveBeenCalledWith('req-new');
+    expect(afterFailure(h.calls)).toEqual(['marker:delete', 'load-check']);
     expect(h.calls.filter((c) => c.includes('uninstall'))).toHaveLength(0);
-    expect(h.calls.filter((c) => c.includes('--force-reinstall'))).toHaveLength(1);
-  });
-
-  it('a failure after the plain uninstall reinstalls the GPU wheel (repair) and rethrows the original', async () => {
-    const h = harness('nvidia');
-    let reinstalls = 0;
-    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
-      h.calls.push(`pip ${args.join(' ')}`);
-      if (args.includes('--force-reinstall') && ++reinstalls === 2) throw new Error('relay failed');
-    });
-    await h.steps.loadPlanner(h.rel);
-    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
-    const swap = h.calls.filter((c) => c.includes('--force-reinstall') || c.includes('uninstall'));
-    expect(swap.map((c) => (c.includes('uninstall') ? 'U' : 'I'))).toEqual(['I', 'U', 'I', 'I']);
     expect(h.deps.markerWrite).not.toHaveBeenCalled();
   });
 
-  it('a failing REPAIR does not mask the original error, and is logged (#5771 pass-2)', async () => {
+  it('goes on when step 3 fails and nothing loads until the plain build is installed (#6170)', async () => {
+    const h = harness('nvidia');
+    failReinstall(h, 2);
+    h.deps.ortLoads.mockImplementationOnce(async () => {
+      h.calls.push('load-check');
+      return false;
+    });
+    const { res, writeReqHash } = await upgrade(h);
+    expect(res.ok).toBe(true);
+    expect(writeReqHash).toHaveBeenCalledWith('req-new');
+    // Exactly the CPU step: no repair of the GPU wheel.
+    expect(afterFailure(h.calls)).toEqual(['marker:delete', 'load-check', `pip ${CPU_STEP}`, 'load-check']);
+    expect(h.deps.markerWrite).not.toHaveBeenCalled();
+  });
+
+  it('rejects with the original error when nothing loads, and records no hash (#6170)', async () => {
+    const h = harness('nvidia');
+    failReinstall(h, 2);
+    h.deps.ortLoads.mockResolvedValue(false);
+    const { res, writeReqHash } = await upgrade(h);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('relay failed');
+    expect(writeReqHash).not.toHaveBeenCalled();
+    expect(h.calls).toContain(`pip ${CPU_STEP}`);
+    expect(h.deps.markerWrite).not.toHaveBeenCalled();
+  });
+
+  it('a failing CPU step does not mask the original error, and is logged (#6170)', async () => {
     const h = harness('nvidia');
     const logs: string[] = [];
     const steps = createApplySteps({ venvDir: '/venv', log: (m) => logs.push(m) }, h.deps);
-    let reinstalls = 0;
+    let n = 0;
     h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
-      if (args.includes('--force-reinstall')) {
-        reinstalls += 1;
-        if (reinstalls === 2) throw new Error('relay failed');
-        if (reinstalls === 3) throw new Error('repair failed');
-      }
+      if (args.join(' ') === CPU_STEP) throw new Error('cpu step failed');
+      if (args.includes('--force-reinstall') && ++n === 2) throw new Error('relay failed');
     });
+    h.deps.ortLoads.mockResolvedValue(false);
     await steps.loadPlanner(h.rel);
     await expect(steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
-    expect(reinstalls).toBe(3); // the repair really ran and threw
-    expect(logs.some((m) => m.includes('ORT repair failed') && m.includes('repair failed'))).toBe(true);
+    expect(logs.some((m) => m.includes('cpu step failed'))).toBe(true);
+    expect(logs.some((m) => m.includes('swap failed') && m.includes('relay failed'))).toBe(true);
+  });
+
+  it('a marker write that throws deletes the marker and goes on while ONNX Runtime loads (#6170)', async () => {
+    const h = harness('nvidia');
+    h.deps.markerWrite.mockImplementation(() => {
+      h.calls.push('marker:write');
+      throw new Error('disk full');
+    });
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    expect(h.calls.slice(-3)).toEqual(['marker:write', 'marker:delete', 'load-check']);
+  });
+
+  it('without an injected load check, runs it with the venv python through run (#6170)', async () => {
+    const h = harness('nvidia');
+    const steps = createApplySteps(
+      { venvDir: '/venv', log: () => {} },
+      { run: h.deps.run, markerDel: h.deps.markerDel, markerWrite: h.deps.markerWrite },
+    );
+    h.deps.run.mockImplementation(async (py: string, args: string[]) => {
+      h.calls.push(`${py} ${args.join(' ')}`);
+      if (args[0] === '-c' || args.includes('--force-reinstall')) throw new Error(args[0] === '-c' ? 'no load' : 'boom');
+    });
+    await steps.loadPlanner(h.rel);
+    await expect(steps.pipInstall(h.rel)).rejects.toThrow('boom');
+    const checks = h.calls.filter((c) => c.includes('import onnxruntime'));
+    expect(checks.length).toBeGreaterThan(0);
+    expect(checks[0]).toMatch(/python(\.exe)? -c import onnxruntime/);
   });
 
   it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {

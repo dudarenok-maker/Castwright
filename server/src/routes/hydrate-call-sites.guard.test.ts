@@ -88,7 +88,7 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   it('book-state.ts (the save-time denormalise): one hydration through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'book-state.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
-      ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })'],
+      ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })', 'bookId'],
     ]);
   });
 

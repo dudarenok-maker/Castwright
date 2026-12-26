@@ -24,6 +24,7 @@ import { PrimaryButton } from './primitives';
 import type { ModelsStatus, RuntimeProcessState } from '../lib/api';
 import type { components as ApiComponents } from '../lib/api-types';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
+import { KOKORO_CPU_SENTENCE } from './kokoro-cpu-notice';
 import { RUNTIME_NAME, installedOptionalEngines, runtimeSizeSentence } from './venv-runtime';
 import { POLL_TIMEOUT_MS, pollRefusal } from '../hooks/use-install-job-poll';
 
@@ -57,7 +58,7 @@ export function VenvBootstrap({
   } & Partial<
     Pick<
       ModelsStatus['runtime'],
-      'wantedProfile' | 'cardUnknown' | 'needsRebuild' | 'fallback' | 'job'
+      'wantedProfile' | 'cardUnknown' | 'needsRebuild' | 'fallback' | 'job' | 'kokoroCpuReason'
     >
   >;
   /** Install states, so a Rebuild can name what it removes. */
@@ -259,6 +260,9 @@ export function VenvBootstrap({
           )}
         </div>
         {fallbackNote}
+        {status.kokoroCpuReason && (
+          <p className="text-xs text-amber-800">{KOKORO_CPU_SENTENCE[status.kokoroCpuReason]}</p>
+        )}
         {(error ?? jobError) && <p className="text-xs text-rose-700">{error ?? jobError}</p>}
         <VenvRebuildDialog
           open={confirming}

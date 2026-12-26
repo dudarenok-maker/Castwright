@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import copiedSlots from '../__fixtures__/manual-link-copied-slots.json' with { type: 'json' };
 
 /* #1981 fix-round Finding 2 — hoisted `vi.mock` (NOT a runtime `vi.spyOn`) so
    the AB/BA deadlock test at the bottom of this file can deterministically
@@ -134,6 +135,11 @@ beforeAll(async () => {
   app = express();
   app.use(express.json());
   app.use('/api/books', castLinkPriorRouter);
+  /* The two ways a row is left with a voiceUuid and no slot (#6304). */
+  const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
+  app.use('/api/books', castDeclineVoiceLinkRouter);
+  const { voiceLibraryRouter } = await import('./voice-library.js');
+  app.use('/api/voice-library', voiceLibraryRouter);
 
   const { bookStateRouter } = await import('./book-state.js');
   putApp = express();
@@ -525,6 +531,265 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     ) as { voiceStyle?: string; overrideTtsVoices?: { qwen?: { name: string } } } | undefined;
     expect(after?.voiceStyle).toBe('my own edited persona');
     expect(after?.overrideTtsVoices?.qwen?.name).toBe('qwen-hart');
+  });
+
+  /* #6304 — the render reads a designed voice from `qwen-<voiceUuid>`, so a
+     copied slot without the uuid resolves to a different file. */
+  const designedHart = (extra: object = {}) => ({
+    id: 'hart',
+    name: 'Hart',
+    role: 'character',
+    color: 'unset',
+    voiceId: 'v_hart',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-hart' } },
+    ...extra,
+  });
+  const linkHartwell = () =>
+    callLink(newBookId, {
+      sourceCharacterId: 'hartwell-brennan-vale',
+      targetBookId: keeperBookId,
+      targetCharacterId: 'hart',
+    });
+  const savedRow = (title: string, id: string) =>
+    readCast(workspaceRoot, AUTHOR, SERIES, title).characters.find((c) => c.id === id) as {
+      id: string;
+      voiceId?: string;
+      voiceUuid?: string;
+      overrideTtsVoices?: { qwen?: { name: string } };
+    };
+
+  it("copies the target's voiceUuid with its designed voice, so both rows render one file (#6304)", async () => {
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    const target = savedRow(KEEPER_BOOK, 'hart');
+    expect(source.voiceUuid).toBe('u1');
+    expect(qwenStorageKey(source, source.id)).toBe(qwenStorageKey(target, target.id));
+  });
+
+  it('writes no voiceUuid key when the target voice has none (#6304)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    expect(source.overrideTtsVoices?.qwen?.name).toBe('qwen-hart');
+    expect(source).not.toHaveProperty('voiceUuid');
+  });
+
+  it("leaves a source's own designed voice and voiceUuid alone (#6304)", async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      {
+        id: 'hartwell-brennan-vale',
+        name: 'Hartwell Brennan Vale',
+        role: 'character',
+        color: 'unset',
+        voiceUuid: 'own-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-own' } },
+      },
+    ]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    expect(source.voiceUuid).toBe('own-uuid');
+    expect(source.overrideTtsVoices?.qwen?.name).toBe('qwen-own');
+  });
+
+  /* #6304 — a row with no slot of its own can still carry a voiceUuid; the copied
+     slot's identity wins over it. */
+  const bareHartwell = (extra: object = {}) => ({
+    id: 'hartwell-brennan-vale',
+    name: 'Hartwell Brennan Vale',
+    role: 'character',
+    color: 'unset',
+    ...extra,
+  });
+  async function expectOneVoiceFile(uuid: string | undefined) {
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    const source = savedRow(NEW_BOOK, 'hartwell-brennan-vale');
+    const target = savedRow(KEEPER_BOOK, 'hart');
+    expect(qwenStorageKey(source, source.id)).toBe(qwenStorageKey(target, target.id));
+    expect(source.voiceUuid).toBe(uuid);
+  }
+
+  it('after "Don\'t reuse" of a wrong match, a hand link lands on the target\'s voice file (#6304)', async () => {
+    const middle = 'Middle Book';
+    const { makeBookId } = await import('../workspace/paths.js');
+    const middleBookId = makeBookId(AUTHOR, SERIES, middle);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    const middleDir = writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, middle, middleBookId, [
+      { id: 'harl', name: 'Harl', role: 'character', color: 'unset', voiceId: 'v_harl' },
+    ]);
+    try {
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+        bareHartwell({
+          voiceId: 'v_harl',
+          voiceState: 'reused',
+          matchedFrom: { bookId: middleBookId, characterId: 'harl', bookTitle: middle, confidence: 1 },
+        }),
+      ]);
+      const declined = await request(app)
+        .post(`/api/books/${newBookId}/cast/hartwell-brennan-vale/decline-voice-link`)
+        .send({ fromBookId: middleBookId });
+      expect(declined.status, JSON.stringify(declined.body)).toBe(200);
+      expect(savedRow(NEW_BOOK, 'hartwell-brennan-vale').voiceUuid).toBeTruthy();
+
+      expect((await linkHartwell()).status).toBe(200);
+      await expectOneVoiceFile('u1');
+    } finally {
+      rmSync(middleDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('after a My voices voice is unassigned, a hand link lands on the target\'s voice file (#6304)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1' }),
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      bareHartwell({
+        voiceUuid: 'u2',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1' } },
+      }),
+    ]);
+    const unassigned = await request(app).delete(
+      `/api/voice-library/lib1/assign?bookId=${newBookId}&characterId=hartwell-brennan-vale`,
+    );
+    expect(unassigned.body.cleared).toEqual(['qwen']);
+
+    expect((await linkHartwell()).status).toBe(200);
+    await expectOneVoiceFile('u1');
+  });
+
+  it('removes a leftover voiceUuid when the target has none, and the next cast save keeps it gone (#6304)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    const before = bareHartwell({ voiceUuid: 'leftover' });
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [before]);
+
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+    await expectOneVoiceFile(undefined);
+    expect(res.body.voice).toEqual({
+      voiceUuid: null,
+      qwen: { name: 'qwen-hart' },
+      movedCharacterIds: [],
+    });
+
+    /* The browser holds the old uuid: it mirrors `voice` as `applyManualMatch`
+       does, then its autosave writes the row. */
+    const client: Record<string, unknown> = {
+      ...before,
+      voiceId: res.body.voiceId,
+      matchedFrom: res.body.matchedFrom,
+      voiceState: 'reused',
+      overrideTtsVoices: { qwen: res.body.voice.qwen },
+    };
+    delete client.voiceUuid;
+    const put = await request(putApp)
+      .put(`/api/books/${newBookId}/state`)
+      .send({ slice: 'cast', patch: { characters: [client] } });
+    expect(put.status).toBe(200);
+    await expectOneVoiceFile(undefined);
+  });
+
+  /* #6304 — the link copies every slot of the target; the browser's next cast
+     save must keep them. The fixture is what cast-slice.test.ts feeds the reducer. */
+  it.each(copiedSlots.cases)(
+    'keeps the copied engine picks through the next cast save, from a browser row with $name (#6304)',
+    async ({ before, after }) => {
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+        designedHart({ voiceUuid: 'u1', ttsEngine: 'kokoro', overrideTtsVoices: copiedSlots.targetSlots }),
+      ]);
+      const row = bareHartwell(before ? { overrideTtsVoices: before } : {});
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [row]);
+
+      const res = await linkHartwell();
+      expect(res.status).toBe(200);
+      expect(res.body.voice).toEqual(copiedSlots.reply);
+
+      const put = await request(putApp)
+        .put(`/api/books/${newBookId}/state`)
+        .send({
+          slice: 'cast',
+          patch: {
+            characters: [
+              {
+                ...row,
+                voiceId: res.body.voiceId,
+                matchedFrom: res.body.matchedFrom,
+                voiceState: 'reused',
+                voiceUuid: res.body.voice.voiceUuid,
+                overrideTtsVoices: after,
+              },
+            ],
+          },
+        });
+      expect(put.status).toBe(200);
+      expect(savedRow(NEW_BOOK, 'hartwell-brennan-vale').overrideTtsVoices).toEqual(after);
+      await expectOneVoiceFile('u1');
+    },
+  );
+
+  /* #6304 — Four follows Three, which declined a wrong match and was then linked
+     by hand: Four has no slot and a leftover uuid, and takes Three's voice. */
+  it('a later book that follows the hand-linked row plays the same voice (#6304)', async () => {
+    const { makeBookId } = await import('../workspace/paths.js');
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
+    const middleBookId = makeBookId(AUTHOR, SERIES, 'Middle Book');
+    const laterBookId = makeBookId(AUTHOR, SERIES, 'Later Book');
+    const link = (bookId: string, characterId: string) => ({
+      voiceId: 'v_harl',
+      voiceState: 'reused',
+      matchedFrom: { bookId, characterId, bookTitle: 'Earlier', confidence: 1 },
+    });
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      designedHart({ voiceUuid: 'u1', overrideTtsVoices: { qwen: { name: 'qwen-u1' } } }),
+    ]);
+    const extra = [
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, 'Middle Book', middleBookId, [
+        { id: 'harl', name: 'Harl', role: 'character', color: 'unset', voiceId: 'v_harl' },
+      ]),
+    ];
+    try {
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+        bareHartwell(link(middleBookId, 'harl')),
+      ]);
+      const four = bareHartwell(link(newBookId, 'hartwell-brennan-vale'));
+      /* A leftover uuid gives way only in a voices folder that can be read. */
+      mkdirSync(join(workspaceRoot, 'voices', 'qwen'), { recursive: true });
+      extra.push(writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, 'Later Book', laterBookId, [four]));
+      const declined = await request(app)
+        .post(`/api/books/${newBookId}/cast/hartwell-brennan-vale/decline-voice-link`)
+        .send({ fromBookId: middleBookId });
+      expect(declined.status, JSON.stringify(declined.body)).toBe(200);
+      const leftover = savedRow('Later Book', 'hartwell-brennan-vale').voiceUuid;
+      expect(leftover).toBeTruthy();
+      expect((await linkHartwell()).status).toBe(200);
+
+      const onDisk = savedRow('Later Book', 'hartwell-brennan-vale');
+      const [played] = await hydrateCastReusedVoices([onDisk]);
+      expect(qwenStorageKey(played, played.id)).toBe('qwen-u1');
+
+      /* Four's own cast save writes that voice, not the leftover. */
+      const put = await request(putApp)
+        .put(`/api/books/${laterBookId}/state`)
+        .send({ slice: 'cast', patch: { characters: [onDisk] } });
+      expect(put.status).toBe(200);
+      expect(savedRow('Later Book', 'hartwell-brennan-vale').voiceUuid).toBe('u1');
+    } finally {
+      for (const dir of extra) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it("falls back to the target's id when the target has no voiceId", async () => {
@@ -1035,6 +1300,39 @@ describe('POST /api/books/:bookId/cast/link-prior — linked clone copies (#5811
     const res = await callLink(newBookId, body());
     expect(res.status).toBe(200);
     expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+  });
+
+  it("copies a library slot without the target's voiceUuid: the slot names its own file (#6304)", async () => {
+    await seedLibraryEntry('designed');
+    seedBooks();
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        voiceId: 'wren',
+        voiceUuid: 'b1-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: linkedSlot() },
+      },
+    ]);
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+    expect(wrenNew()).not.toHaveProperty('voiceUuid');
+  });
+
+  it("keeps the row's own voiceUuid when it copies a library slot (#6304)", async () => {
+    await seedLibraryEntry('designed');
+    seedBooks();
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [
+      { id: 'wren-new', name: 'Wren', role: 'character', color: 'unset', voiceUuid: 'own-uuid' },
+    ]);
+    const res = await callLink(newBookId, body());
+    expect(res.status).toBe(200);
+    expect((wrenNew().overrideTtsVoices as { qwen?: { name: string } }).qwen?.name).toBe('qwen-lib-copy');
+    expect(wrenNew().voiceUuid).toBe('own-uuid');
   });
 
   it('control: no manifest and no bytes (nothing to be a clone of) still denormalises', async () => {

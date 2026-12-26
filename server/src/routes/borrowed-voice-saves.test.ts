@@ -376,6 +376,51 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
     expect(saved.overrideTtsVoices.qwen.name).toBe('qwen-u-other');
   });
 
+  /* #6304 — the second link's copies are the row's own: what the first link only lent goes,
+     so the save does not drop the new slots along with the old mark. */
+  const nextVoice = {
+    voiceUuid: 'u-other',
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { qwen: { name: 'qwen-u-other' }, kokoro: { name: 'am_onyx' } },
+  };
+  it.each([
+    ['a design', {}, nextVoice],
+    ['a design, beside a pick of its own', { overrideTtsVoices: { gemini: { name: 'Puck' } } }, nextVoice],
+    [
+      'a My voices design, beside a pick of its own',
+      { overrideTtsVoices: { gemini: { name: 'Puck' } } },
+      {
+        ...nextVoice,
+        voiceUuid: undefined,
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' },
+          kokoro: { name: 'am_onyx' },
+        },
+      },
+    ],
+  ])('on a manual link to %s that speaks a preset', async (name, own, other) => {
+    const S = `manual-preset-${name}`.replaceAll(' ', '-').replaceAll(',', '');
+    writeBook(S, 'Source', [
+      eliza({
+        voiceId: 'eliza',
+        voiceUuid: 'u-src',
+        overrideTtsVoices: { qwen: { name: 'qwen-u-src' }, kokoro: { name: 'bf_emma' } },
+      }),
+    ]);
+    writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...other })]);
+    writeBook(S, 'Later', [eliza({ ...link(S, 'Source'), ...own })]);
+    const before = await openBook(S, 'Later');
+    const res = await request(app)
+      .post(`/api/books/${idOf(S, 'Later')}/cast/link-prior`)
+      .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, 'Other'), targetCharacterId: 'eliza' });
+    expect(res.status).toBe(200);
+    const [linked] = onDisk(S, 'Later');
+    await save(S, 'Later', reduce(before, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body })));
+    const [saved] = onDisk(S, 'Later');
+    for (const key of ['ttsEngine', 'overrideTtsVoices', 'voiceUuid']) expect(saved[key]).toEqual(linked[key]);
+    expect(await renderVoice(saved, 'kokoro')).toBe('am_onyx');
+  });
+
   it('on a drawer save that drops the link', async () => {
     const S = 'drop';
     books(S);

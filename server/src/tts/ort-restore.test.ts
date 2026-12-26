@@ -2,14 +2,45 @@
    the in-app Qwen installer runs. Real install-ort.mjs helpers against a
    throwaway fake site-packages; only `runPip` is a fake. Pins the three-part
    marker invariant (delete first / delete-on-failure / write last), the
-   healthy-venv skip, and that pip is awaited (async), never assumed. */
-import { describe, it, expect, afterEach } from 'vitest';
+   healthy-venv skip, the CPU fallback after a failed swap (#6170), and that
+   pip is awaited (async), never assumed. */
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { restoreOrtRuntime } from './ort-restore.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
-import { writeOrtMarker, isOurMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { writeOrtMarker, isOurMarker, applyOrtMarkerWrite, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
+
+// The real helpers, with the marker write wrapped so one test can make it throw.
+vi.mock('../../tts-sidecar/scripts/install-ort.mjs', async (importOriginal) => {
+  const actual = await importOriginal<{ applyOrtMarkerWrite: (...a: unknown[]) => void }>();
+  return { ...actual, applyOrtMarkerWrite: vi.fn(actual.applyOrtMarkerWrite) };
+});
+
+const loads = async () => true;
+const loadsNothing = async () => false;
+/** False on the first ask, true after: the plain build had to be installed. */
+function loadsAfterCpuStep() {
+  let asked = 0;
+  return async () => ++asked > 1;
+}
+
+/** A GPU wheel without its NVIDIA libraries, and a pip whose last step lands them. */
+function gpuWithoutLibraries() {
+  const venvDir = fakeOrtVenv({ nvidia: [] });
+  roots.push(venvDir);
+  const sp = join(venvDir, 'Lib', 'site-packages');
+  const pip: string[][] = [];
+  const runPip = async (a: readonly string[]) => {
+    pip.push([...a]);
+    if (a.some((x) => x.includes('cudnn'))) {
+      for (const name of NVIDIA_DISTS) mkdirSync(join(sp, `${name}-1.0.0.dist-info`), { recursive: true });
+    }
+  };
+  return { venvDir, sp, pip, runPip };
+}
 
 const roots: string[] = [];
 afterEach(() => {
@@ -36,6 +67,7 @@ function fakeVenv(owner: 'swap' | 'plain' | 'none'): { venvDir: string; sp: stri
   writeFileSync(join(sp, distInfo, 'METADATA'), `Name: ${pkg}\nVersion: ${owner === 'swap' ? '1.26.0' : '1.29.0'}\n`);
   writeFileSync(join(sp, distInfo, 'INSTALLER'), 'pip\n');
   writeFileSync(join(sp, distInfo, 'RECORD'), 'x\n');
+  if (owner === 'swap') for (const name of NVIDIA_DISTS) mkdirSync(join(sp, `${name}-1.0.0.dist-info`));
   return { venvDir, sp };
 }
 
@@ -50,7 +82,7 @@ describe('restoreOrtRuntime', () => {
     expect(markerDirs(sp)).toHaveLength(1);
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
-      venvDir, profile: 'cpu', platform: 'win32',
+      venvDir, profile: 'cpu', platform: 'win32', ortLoads: loads,
       runPip: async (a) => { pip.push([...a]); },
     });
     expect(outcome).toBe('not-needed');
@@ -62,7 +94,7 @@ describe('restoreOrtRuntime', () => {
     const { venvDir, sp } = fakeVenv('swap');
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
-      venvDir, profile: 'nvidia', platform: 'win32',
+      venvDir, profile: 'nvidia', platform: 'win32', ortLoads: loads,
       runPip: async (a) => { pip.push([...a]); },
     });
     expect(outcome).toBe('already-in-place');
@@ -88,7 +120,7 @@ describe('restoreOrtRuntime', () => {
         writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.0\n');
       }
     };
-    const pending = restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip });
+    const pending = restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads });
     // While the first pip step is still running, nothing further has happened:
     // the restore is genuinely awaiting the subprocess, not racing past it.
     await new Promise((r) => setTimeout(r, 10));
@@ -103,45 +135,78 @@ describe('restoreOrtRuntime', () => {
     expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
   });
 
-  it('a failing pip step rethrows and leaves NO marker behind', async () => {
+  it('a failing pip step with nothing loading rethrows the ORIGINAL error and leaves NO marker behind', async () => {
     const { venvDir, sp } = fakeVenv('plain');
     writeOrtMarker(sp, '1.26.0');
     const runPip = async (a: readonly string[]) => {
-      if (a[0] === 'install') throw new Error('pip install onnxruntime-gpu exited with code 1. network down');
+      if (a[0] === 'install') throw new Error('pip install exited with code 1. network down');
     };
     await expect(
-      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip }),
+      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loadsNothing }),
     ).rejects.toThrow(/network down/);
     expect(markerDirs(sp)).toHaveLength(0);
   });
 
-  it('a failing GPU install (first step) runs NO uninstall and NO repair: the old runtime is untouched', async () => {
-    const { venvDir } = fakeVenv('plain');
+  it('a failing first step while ONNX Runtime still loads: cpu-fallback, no further pip, the failure logged', async () => {
+    const { venvDir, sp } = fakeVenv('plain');
+    writeOrtMarker(sp, '1.26.0');
     const pip: string[][] = [];
+    const logs: string[] = [];
     const runPip = async (a: readonly string[]) => {
       pip.push([...a]);
       throw new Error('network down');
     };
-    await expect(
-      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip }),
-    ).rejects.toThrow(/network down/);
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads, log: (m) => logs.push(m) }),
+    ).toBe('cpu-fallback');
     expect(pip).toHaveLength(1);
     expect(pip.some((a) => a[0] === 'uninstall')).toBe(false);
+    expect(markerDirs(sp)).toHaveLength(0);
+    expect(logs.some((m) => /swap failed/i.test(m) && /network down/.test(m))).toBe(true);
   });
 
-  it('a failure AFTER the plain uninstall reinstalls the GPU wheel (repair) and rethrows the original error', async () => {
+  it('a failing third step with nothing loading: installs the plain build, never uninstalls again, cpu-fallback', async () => {
     const { venvDir } = fakeVenv('plain');
     const pip: string[][] = [];
-    let installs = 0;
     const runPip = async (a: readonly string[]) => {
       pip.push([...a]);
-      if (a[0] === 'install' && ++installs === 2) throw new Error('relay install failed');
+      if (pip.length === 3) throw new Error('relay install failed');
     };
-    await expect(
-      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip }),
-    ).rejects.toThrow(/relay install failed/);
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loadsAfterCpuStep() }),
+    ).toBe('cpu-fallback');
     expect(pip.map((a) => a[0])).toEqual(['install', 'uninstall', 'install', 'install']);
-    expect(pip[3]).toEqual(['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27']);
+    expect(pip[3]).toEqual(ORT_CPU_STEP);
+  });
+
+  it('a later run that succeeds returns swapped and writes the marker', async () => {
+    const { venvDir, sp, runPip } = gpuWithoutLibraries();
+    const offline = async () => {
+      throw new Error('network down');
+    };
+    const deps = { venvDir, profile: 'nvidia', platform: 'win32' as const, ortLoads: loads };
+    expect(await restoreOrtRuntime({ ...deps, runPip: offline })).toBe('cpu-fallback');
+    expect(markerDirs(sp)).toHaveLength(0);
+    expect(await restoreOrtRuntime({ ...deps, runPip })).toBe('swapped');
+    expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+  });
+
+  it('a GPU wheel without cuDNN is not already-in-place: the swap runs', async () => {
+    const { venvDir, pip, runPip } = gpuWithoutLibraries();
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
+    ).toBe('swapped');
+    expect(pip).toHaveLength(4);
+  });
+
+  it('a marker write that throws on a complete runtime returns swapped, not cpu-fallback', async () => {
+    const { venvDir, runPip } = gpuWithoutLibraries();
+    vi.mocked(applyOrtMarkerWrite).mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
+    ).toBe('swapped');
   });
 
   it('nvidia profile, no onnxruntime at all: swaps (the healthy skip needs the GPU build to own the namespace)', async () => {
@@ -154,12 +219,14 @@ describe('restoreOrtRuntime', () => {
         writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
       }
     };
-    expect(await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip })).toBe('swapped');
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
+    ).toBe('swapped');
     expect(pip.map((a) => a[0])).toEqual(['install', 'uninstall', 'install', 'install']);
     expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info'))).toBe(true);
   });
 
-  it('a failing REPAIR does not mask the original error, and is logged (#5771 pass-2)', async () => {
+  it('a failing CPU step does not mask the original error, and is logged (#5771 pass-2)', async () => {
     const { venvDir } = fakeVenv('plain');
     let installs = 0;
     const logs: string[] = [];
@@ -167,13 +234,13 @@ describe('restoreOrtRuntime', () => {
       if (a[0] !== 'install') return;
       installs += 1;
       if (installs === 2) throw new Error('relay install failed');
-      if (installs === 3) throw new Error('repair install failed');
+      if (installs === 3) throw new Error('cpu install failed');
     };
     await expect(
-      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, log: (m) => logs.push(m) }),
+      restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loadsNothing, log: (m) => logs.push(m) }),
     ).rejects.toThrow(/relay install failed/);
-    expect(installs).toBe(3); // the repair really ran and threw
-    expect(logs.some((m) => /repair failed/i.test(m) && /repair install failed/.test(m))).toBe(true);
+    expect(installs).toBe(3); // the CPU step really ran and threw
+    expect(logs.some((m) => /CPU fallback failed/i.test(m) && /cpu install failed/.test(m))).toBe(true);
   });
 
   it('a post-uninstall venv (GPU-only DLL + dist-info, no importable core) is NOT already-in-place: the swap re-runs (#5771 pass-2)', async () => {
@@ -185,7 +252,7 @@ describe('restoreOrtRuntime', () => {
     writeFileSync(join(sp, 'onnxruntime_gpu-1.26.5.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.5\n');
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
-      venvDir, profile: 'nvidia', platform: 'win32',
+      venvDir, profile: 'nvidia', platform: 'win32', ortLoads: loads,
       runPip: async (a) => { pip.push([...a]); },
     });
     expect(outcome).not.toBe('already-in-place');
@@ -197,7 +264,7 @@ describe('restoreOrtRuntime', () => {
     rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
-      venvDir, profile: 'nvidia', platform: 'win32',
+      venvDir, profile: 'nvidia', platform: 'win32', ortLoads: loads,
       runPip: async (a) => {
         pip.push([...a]);
         if (a.includes('--force-reinstall')) {
