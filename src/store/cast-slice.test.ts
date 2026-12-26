@@ -2326,6 +2326,20 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
     expect(bob.overrideTtsVoices?.qwen).toBeUndefined();
   });
 
+  it('a new manual link drops what the old one lent, and keeps a pick of the row (#6304)', () => {
+    const own = { ...linked, overrideTtsVoices: { ...lent.overrideTtsVoices, gemini: { name: 'Puck' } } };
+    const bob = castSlice.reducer(
+      baseState([structuredClone(own)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      castActions.applyManualMatch({
+        characterId: 'bob',
+        matchedFrom: { bookId: 'other', characterId: 'bob', bookTitle: 'Other' },
+      }),
+    ).characters[0];
+    expect(bob.overrideTtsVoices).toEqual({ gemini: { name: 'Puck' } });
+    expect(bob.voiceUuid).toBeUndefined();
+    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({});
+  });
+
   it('a copied voice replaces the mark', () => {
     const row = makeChar('bob', { overrideTtsVoices: { qwen: { name: 'qwen-copy' } } });
     expect(after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).borrowedVoice).toBeUndefined();

@@ -191,6 +191,14 @@ function dropBorrowedSlot(c: Character, engine: TtsEngine): void {
   delete c.borrowedVoice.voiceUuid;
 }
 
+/* #6304 — a new link replaces what the old one lent: the slots and the uuid go, so that what the
+   new link writes is the row's own and the next save keeps it. Runs on an Immer draft. */
+function dropLentVoice(c: Character): void {
+  for (const engine of Object.keys(c.borrowedVoice?.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    dropBorrowedSlot(c, engine);
+  }
+}
+
 /* #6259 — a kept row keeps the mark on what it borrows, and the lent uuid its slot plays from. */
 const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =>
   existing.borrowedVoice
@@ -813,6 +821,7 @@ export const castSlice = createSlice({
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
+        dropLentVoice(c);
       }
       if (voice) {
         const moved = new Set(voice.movedCharacterIds ?? []);
