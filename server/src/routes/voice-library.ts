@@ -2068,6 +2068,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           },
         };
 
+        /* #6283 — this row now has a voice of its own. */
+        delete nextCharacters[charIndex].sharedVoiceId;
         await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
 
         /* GATE 1 [F1] — report WHICH engine slots were actually persisted. The
@@ -2197,6 +2199,8 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
       if (cleared.length > 0) {
         const nextCharacters = [...characters];
         nextCharacters[charIndex] = { ...character, overrideTtsVoices: nextSlots };
+        /* #6283 — the voice was taken off this row alone. */
+        delete nextCharacters[charIndex].sharedVoiceId;
         await writeJsonAtomic(castJsonPath(located.bookDir), {
           ...cast,
           characters: nextCharacters,

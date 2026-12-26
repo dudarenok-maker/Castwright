@@ -614,6 +614,14 @@ describe('POST copy-voice', () => {
     expect(row('Book Two', 'bob')).not.toHaveProperty('matchedFrom');
   });
 
+  it("removes the shared-voice mark of the row it gives a voice, and no other row's (#6283)", async () => {
+    const wrenTwo = character('wren', 'Wren', { voiceId: 'wren' });
+    books([wren()], [wrenTwo, character('wren-sparrow', 'Wren Sparrow', { voiceId: 'wren', sharedVoiceId: 'wren' })]);
+    expect((await copy({}, twoId, 'wren-sparrow')).status).toBe(200);
+    expect(row('Book Two', 'wren-sparrow')).not.toHaveProperty('sharedVoiceId');
+    expect(row('Book Two', 'wren')).toEqual(wrenTwo);
+  });
+
   it('drops a matchedFrom that names no book from a row under its own id', async () => {
     books([wren()], [bob({ voiceId: 'bob', matchedFrom: { bookTitle: 'Book One' } })]);
     expect((await copy()).status).toBe(200);
