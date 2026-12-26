@@ -295,7 +295,6 @@ export class FfmpegInstallBootstrap {
       {
         engineLabel: 'install-ffmpeg',
         childIdleTimeoutMs: this.childIdleTimeoutMs,
-        downloadsResume: false,
       },
     );
     return out;

@@ -392,7 +392,7 @@ describe('KokoroInstallBootstrap', () => {
       expect(job.kokoroUsable).toBe(false);
       expect(job.error).not.toMatch(/will run on the CPU/);
       expect(job.error).not.toMatch(/is intact/);
-      expect(job.error).toContain('Retry the install (downloads resume).');
+      expect(job.error).toContain('Retry the install.');
       expect(verifyImportFn).not.toHaveBeenCalled();
     });
 
@@ -754,6 +754,34 @@ describe('KokoroInstallBootstrap', () => {
     const failingInstaller = (): unknown =>
       makeFakeChild(1, { stderr: 'ERROR: Kokoro weights download failed: connection timeout\n' });
 
+    /* No download here resumes, so no message may say one does (#1228). */
+    it.each([
+      ['restore succeeds', {}],
+      ['restore falls back to CPU', { restoreOrtFn: async () => 'cpu-fallback' as const }],
+      [
+        'restore fails too',
+        {
+          restoreOrtFn: async () => {
+            throw new Error('nothing loads');
+          },
+        },
+      ],
+      ['installer exits 0 without weights', { spawnFn: () => makeFakeChild(0) as never }],
+    ])('a failed install (%s) makes no resume claim', async (_name, seam) => {
+      const b = new KokoroInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => false,
+        spawnFn: () => failingInstaller() as never,
+        ...OFFLINE,
+        ...seam,
+      });
+      const job = b.start();
+      await until(() => b.getJob(job.id)?.status === 'error');
+      const error = b.getJob(job.id)?.error ?? '';
+      expect(error).toMatch(/retry/i);
+      expect(error).not.toMatch(/resum/i);
+    });
+
     it('installer FAILS + restore SUCCEEDS: reports the installer failure, says the runtime is intact, points at a retry', async () => {
       let restoreCalled = false;
       const b = new KokoroInstallBootstrap({
@@ -797,7 +825,7 @@ describe('KokoroInstallBootstrap', () => {
       await until(() => b.getJob(job.id)?.status === 'error');
       const error = b.getJob(job.id)?.error ?? '';
       expect(error).toMatch(/Kokoro weights download failed/);
-      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install (downloads resume).');
+      expect(error).toContain('Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.');
       expect(error).not.toMatch(/is intact/);
     });
 

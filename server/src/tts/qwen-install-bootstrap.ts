@@ -325,7 +325,7 @@ export class QwenInstallBootstrap {
         },
         failure: (code, detail) => `install-qwen3.mjs exited with code ${code}.${detail ? ` ${detail}` : ''}`,
       },
-      { engineLabel: 'install-qwen3', downloadsResume: false, childIdleTimeoutMs: this.childIdleTimeoutMs },
+      { engineLabel: 'install-qwen3', childIdleTimeoutMs: this.childIdleTimeoutMs },
     );
   }
 

@@ -303,7 +303,7 @@ export class WhisperInstallBootstrap {
         },
         failure: (code, detail) => `install-whisper.mjs exited with code ${code}.${detail ? ` ${detail}` : ''}`,
       },
-      { engineLabel: 'install-whisper', downloadsResume: false, childIdleTimeoutMs: this.childIdleTimeoutMs },
+      { engineLabel: 'install-whisper', childIdleTimeoutMs: this.childIdleTimeoutMs },
     );
   }
 

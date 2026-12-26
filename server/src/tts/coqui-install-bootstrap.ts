@@ -340,7 +340,7 @@ export class CoquiInstallBootstrap {
         },
         failure: (code, detail) => `install-coqui.mjs exited with code ${code}.${detail ? ` ${detail}` : ''}`,
       },
-      { engineLabel: 'install-coqui', downloadsResume: false, childIdleTimeoutMs: this.childIdleTimeoutMs },
+      { engineLabel: 'install-coqui', childIdleTimeoutMs: this.childIdleTimeoutMs },
     );
   }
 
