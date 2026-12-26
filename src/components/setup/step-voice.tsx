@@ -237,7 +237,13 @@ export function StepVoice({
             const ordered = [leadId, ...ALL.filter((id) => id !== leadId)];
 
             const CARD: Record<'kokoro' | 'qwen' | 'coqui', () => JSX.Element> = {
-              kokoro: () => <KokoroInstall status={models.engines.kokoro} onInstalled={refetchBoth} />,
+              kokoro: () => (
+                <KokoroInstall
+                  status={models.engines.kokoro}
+                  cpuReason={models.runtime.kokoroCpuReason}
+                  onInstalled={refetchBoth}
+                />
+              ),
               qwen: () => (
                 <QwenInstall
                   status={models.engines.qwen}

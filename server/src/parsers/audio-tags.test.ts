@@ -625,8 +625,8 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
     "'I thought...' said Keiko, and didn't go on.",
   ].join('\n');
 
-  it('tags it from version 9, and leaves a version 8 book as it was', () => {
-    expect(tag(SINGLE, 9)).toBe(
+  it('tags it from version 10, and leaves a version 9 book as it was', () => {
+    expect(tag(SINGLE, 10)).toBe(
       [
         "'[excited] Stop!' said Bliss.",
         'He read the "[excited] Gazette!" twice.',
@@ -634,7 +634,7 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
         "'[hesitant] I thought...' said Keiko, and didn't go on.",
       ].join('\n'),
     );
-    expect(tag(SINGLE, 8)).toBe(SINGLE.replace('"Gazette!"', '"[excited] Gazette!"'));
+    expect(tag(SINGLE, 9)).toBe(SINGLE.replace('"Gazette!"', '"[excited] Gazette!"'));
   });
 
   it.each([
@@ -644,8 +644,8 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
     ],
     ['curly marks', `“Stop!” said Bliss.\n'Stop!' 'Go!' 'No!'`],
     ['too few single-marked lines', "'Stop!' said Bliss.\n'Go!' said Marlow."],
-  ])('gives the same text as version 8 for %s', (_name, text) => {
-    expect(tag(text, 9)).toBe(tag(text, 8));
+  ])('gives the same text as version 9 for %s', (_name, text) => {
+    expect(tag(text, 10)).toBe(tag(text, 9));
   });
 
   /* Three lines, so that the text prints its speech in single marks; then the line under test. */
@@ -654,7 +654,7 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
       ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko.", line].join(
         '\n\n',
       ),
-      9,
+      10,
     )
       .split('\n\n')
       .at(-1);
@@ -690,6 +690,6 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
   });
 
   it('is the current extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(9);
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(10);
   });
 });

@@ -73,7 +73,7 @@ function denormaliseShouting(s: string): string {
    verbatim. Used by all three quote-aware detectors so they share the
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
    nested punctuation). `extractorVersion` is the book's (`version.ts`).
-   From version 9 (#6321) a text that prints its speech in `'…'`, by the structure
+   From version 10 (#6321) a text that prints its speech in `'…'`, by the structure
    engine's own test, has those quotations transformed too. As in the parser, the mark
    that opens first wins, so nothing nested is read twice. */
 function rewriteQuoteSpans(
@@ -83,7 +83,7 @@ function rewriteQuoteSpans(
 ): string {
   // Where each straight single quotation opens, and where it closes.
   const singles = new Map<number, number>();
-  if (extractorVersion >= 9 && usesStraightSingleQuotes(text)) {
+  if (extractorVersion >= 10 && usesStraightSingleQuotes(text)) {
     let lineStart = 0;
     for (const line of text.split('\n')) {
       for (const run of straightSingleRuns(line)) {

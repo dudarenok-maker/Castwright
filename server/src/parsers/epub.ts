@@ -23,6 +23,8 @@ import {
   stripHtml,
   extractFirstHeading,
   stripTitleHeading,
+  labelWithoutReadings,
+  stripRubyReadings,
   GENERIC_NCX_RE,
   decodeNamedEntities,
   decodeNumericEntities,
@@ -161,11 +163,13 @@ async function tryEpub2Parse(filePath: string, opts: EpubOpts): Promise<ParsedMa
           err ? reject(err) : resolve(text ?? ''),
         );
       });
-      const html = epubChapterHtml(epub, entry.id, raw);
+      const chapterHtml = epubChapterHtml(epub, entry.id, raw);
+      // Before the title is read, so a heading loses its reading too (#6245).
+      const html = opts.extractorVersion >= 9 ? stripRubyReadings(chapterHtml) : chapterHtml;
       // Title from the epub2-supplied NCX/spine label, merged with the body
       // heading via the shared resolver (see {@link mergeChapterTitle}).
       const { title: chTitle, synthesized } = mergeChapterTitle(
-        entry.title?.trim() ?? '',
+        labelWithoutReadings(entry.title?.trim() ?? '', chapterHtml, html),
         extractFirstHeading(html),
         chapters.length + 1,
       );
@@ -535,7 +539,9 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
     /* Extract the <body> first — here we have the full document (epub2's
        getChapter trims it for the primary path), so <head>/<title>/<style> text would otherwise leak into the
        prose. */
-    const bodyHtml = htmlBodyOnly(buf.toString('utf8'));
+    const rawBodyHtml = htmlBodyOnly(buf.toString('utf8'));
+    // Before the title is read, so a heading loses its reading too (#6245).
+    const bodyHtml = opts.extractorVersion >= 9 ? stripRubyReadings(rawBodyHtml) : rawBodyHtml;
     /* Title from the NCX navLabel (parity with the epub2 path), merged with
        the body heading. Try the raw and URL-decoded chapter paths — mirrors
        resolveEntry, since the NCX src and the manifest href may differ in
@@ -552,7 +558,7 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
       }
     }
     const { title: chTitle, synthesized } = mergeChapterTitle(
-      ncxTitle,
+      labelWithoutReadings(ncxTitle, rawBodyHtml, bodyHtml),
       extractFirstHeading(bodyHtml),
       chapters.length + 1,
     );

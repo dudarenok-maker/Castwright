@@ -3426,6 +3426,11 @@ export interface paths {
          *     is locked or tuned), the target's designed qwen voice is copied onto a
          *     source with none, and the target's profile fills the source's gaps.
          *
+         *     A first link of a source with no qwen voice moves it onto the target's voice
+         *     with that copy: it takes the target's `voiceUuid` (none when the target has
+         *     none, so a leftover one is removed), except with a My voices slot, and the
+         *     target's slots for other engines under its own.
+         *
          *     A link to a book the character had declined ("Don't reuse") clears that
          *     decline. #4095 / review passes 1-3 — when it clears a decline, or links a
          *     character to the book it already links to (the same character, or another
@@ -8450,6 +8455,16 @@ export interface components {
             } | null;
             /** @description The running runtime bootstrap job, so any page can follow it. */
             job: components["schemas"]["VenvBootstrapJob"] | null;
+            /**
+             * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
+             *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
+             *     `not-installed`: its GPU support is not installed. Null otherwise,
+             *     while Kokoro's voice files are not installed, while the voice engine
+             *     reports the Kokoro package missing or failing to import, while a
+             *     runtime job runs, and when the voice engine verified CUDA.
+             * @enum {string|null}
+             */
+            kokoroCpuReason: "no-build" | "not-installed" | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -15221,7 +15236,7 @@ export interface operations {
                             gender?: components["schemas"]["Character"]["gender"];
                             ageRange?: components["schemas"]["Character"]["ageRange"];
                         };
-                        /** @description Present only when the link moved the character onto the target's voice (#4095). The client mirrors it onto the character and onto `movedCharacterIds`. */
+                        /** @description Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`. */
                         voice?: {
                             /** @description The target's voiceUuid; null when it has none (the character then renders the target's legacy key). */
                             voiceUuid: string | null;
@@ -15237,6 +15252,15 @@ export interface operations {
                                     };
                                 };
                             } | null;
+                            /** @description The target's `overrideTtsVoices` slots for engines other than qwen, when the link copied them onto the character. The client merges them under the character's own slots, not onto `movedCharacterIds`. */
+                            otherSlots?: {
+                                [key: string]: {
+                                    name: string;
+                                    libraryUuid?: string;
+                                    /** @enum {string} */
+                                    provenance?: "designed" | "cloned" | "imported";
+                                };
+                            };
                             /** @description Other characters in the same book that were on the character's voice and moved with it. */
                             movedCharacterIds: string[];
                         };
@@ -15996,6 +16020,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         repairEpoch?: string | null;
+                        /**
+                         * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
+                         * @enum {string|null}
+                         */
+                        kokoroCpuReason?: "no-build" | "not-installed" | null;
                     } & {
                         [key: string]: unknown;
                     };

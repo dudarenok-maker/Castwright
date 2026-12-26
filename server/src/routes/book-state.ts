@@ -227,13 +227,17 @@ const REPLACE_EXT_BY_FORMAT: Record<string, string> = {
    No-op for any character that already owns a qwen voice, isn't a reuse, or
    whose source can't be resolved. Tolerates a non-cast-shaped patch (returns it
    untouched) so the funnel stays generic. */
-async function denormaliseCastReusedVoices(patch: unknown): Promise<unknown> {
+async function denormaliseCastReusedVoices(patch: unknown, bookId: string): Promise<unknown> {
   if (!patch || typeof patch !== 'object' || !Array.isArray((patch as { characters?: unknown }).characters)) {
     return patch;
   }
   const cast = patch as { characters: ReuseHydratable[] };
   /* A SAVE path (the spread voice is written into cast.json): fail closed on an unreadable manifest (#5811). */
-  const characters = await hydrateCastReusedVoices(cast.characters, createWorkspaceCastLoader({ failClosed: true }));
+  const characters = await hydrateCastReusedVoices(
+    cast.characters,
+    createWorkspaceCastLoader({ failClosed: true }),
+    bookId,
+  );
   return { ...cast, characters };
 }
 
@@ -1292,7 +1296,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
             const guarded = await preserveDesignedVoices(bookDir, patch);
-            const denormalised = await denormaliseCastReusedVoices(guarded);
+            const denormalised = await denormaliseCastReusedVoices(guarded, book.state.bookId);
             toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(denormalised));
           } catch (err) {
             if (err instanceof CastVoiceConsentError) {

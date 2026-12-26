@@ -239,6 +239,8 @@ export function readInstalledOrtVersion(sitePackages, ortPackage) {
 // requirements/nvidia-cuda.txt move to a CUDA-13 wheel (e.g., a future cu13x
 // index). Until then, the shipped venv remains CUDA-12-by-construction regardless
 // of what CUDA toolkit is installed system-wide — never bump one without the other.
+// A bump must also check which platforms have a wheel for the new line and then
+// update `kokoroCpuReason` below, which says 'no-build' for every arch but x64 (#6319).
 // This is the ONLY place the constraint can live: it must NOT move into
 // requirements/*.txt, because onnxruntime-gpu can never appear there AT ALL —
 // those overlays are also read on macOS (no onnxruntime-gpu wheel exists for
@@ -496,9 +498,9 @@ export function planOrtSwap(profile, platform) {
     ortPackage,
     marker: { action: 'write' },
     // Index of the first step that can leave the venv WITHOUT a working ORT
-    // (the plain uninstall). A failure before it leaves the old runtime
-    // untouched; a failure at or after it must run `repair` (reinstall the
-    // GPU wheel) before the error is rethrown. See ortRepairSteps.
+    // (the plain uninstall). Only older releases act on it, through
+    // ortRepairSteps; this release asks whether ORT still loads after a failed
+    // step (fallBackToCpuOrt, #6170).
     destructiveFrom: 1,
     steps: [
       // INSTALL BEFORE UNINSTALL (#5771 review): the GPU wheel is laid first, so
@@ -529,6 +531,9 @@ export function planOrtSwap(profile, platform) {
 }
 
 /**
+ * ONLY OLDER RELEASES CALL THIS (their apply.ts, through the cross-release API
+ * above). This release falls back to the CPU instead (fallBackToCpuOrt, #6170).
+ *
  * Pip steps that put a working ORT back after a swap step at or past
  * `plan.destructiveFrom` failed (the plain uninstall may already have deleted
  * the shared `onnxruntime/` files). Empty when the failing step index is
@@ -539,6 +544,69 @@ export function planOrtSwap(profile, platform) {
 export function ortRepairSteps(plan, failedStepIndex) {
   if (plan?.action !== 'swap' || failedStepIndex < plan.destructiveFrom) return [];
   return [['install', '--force-reinstall', '--no-deps', constrainForInstall(plan.ortPackage)]];
+}
+
+/** Run with the venv's python: exit 0 means ONNX Runtime loads. A plain
+ *  `import onnxruntime` is not enough (a gutted package still imports, as an empty
+ *  namespace package), and the version comparison catches a write cut short, with
+ *  one build's library under the other build's Python module. */
+export const ORT_LOAD_CHECK = [
+  '-c',
+  'import onnxruntime as o; o.InferenceSession; assert o.get_version_string() == o.__version__',
+];
+
+/** pip arguments that install the plain (CPU) build over whatever is there. */
+export const ORT_CPU_STEP = ['install', '--force-reinstall', '--no-deps', 'onnxruntime'];
+
+/** Sync. True when ONNX Runtime loads, installing the plain build first if it does
+ *  not. Never uninstalls. Never throws. */
+export function fallBackToCpuOrt({ runPip, ortLoads }) {
+  try {
+    if (ortLoads()) return true;
+    if (!runPip(ORT_CPU_STEP)) return false;
+    return Boolean(ortLoads());
+  } catch {
+    return false;
+  }
+}
+
+/** True when the GPU support is complete: the swap build owns the files, no real
+ *  plain dist-info is left, the swap package's version is readable, and every
+ *  package extraRuntimeSteps installs has a dist-info. False for a missing or
+ *  unreadable venv. */
+export function ortSwapComplete(venvDir, ortPackage) {
+  try {
+    const sp = sitePackagesDir(venvDir);
+    if (!sp || detectOrtOwner(sp) !== 'swap') return false;
+    if (findPlainOrtDistInfos(sp).length > 0) return false;
+    if (readInstalledOrtVersion(sp, ortPackage) === null) return false;
+    const entries = readdirSync(sp);
+    return extraRuntimeSteps(ortPackage)
+      .flatMap((step) => step.slice(1))
+      .every((spec) => {
+        const prefix = `${escapeDistName(spec.split(/[~=<>!]/)[0])}-`;
+        return entries.some((d) => d.startsWith(prefix) && d.endsWith('.dist-info'));
+      });
+  } catch {
+    return false;
+  }
+}
+
+/** Why Kokoro has no GPU support, from the installed files. null when the profile
+ *  wants no swap, on darwin, when ortSwapComplete, or when no ONNX Runtime is
+ *  importable. Otherwise 'no-build' when arch is not 'x64', else 'not-installed'.
+ *  Never throws. */
+export function kokoroCpuReason({ venvDir, profile, platform, arch }) {
+  try {
+    const plan = planOrtSwap(profile, platform);
+    if (plan.action !== 'swap' || platform === 'darwin') return null;
+    if (ortSwapComplete(venvDir, plan.ortPackage)) return null;
+    const sp = sitePackagesDir(venvDir);
+    if (!sp || detectOrtOwner(sp) === 'none') return null;
+    return arch !== 'x64' ? 'no-build' : 'not-installed';
+  } catch {
+    return null;
+  }
 }
 
 /** Delete our marker. Safe on every plan and every venv shape — the failure
@@ -644,9 +712,10 @@ function ortMarkerVersion(sitePackages) {
 }
 
 /** Run a swap plan's pip steps with `python`; returns 0 on success, else the
- *  failing step's exit code - AFTER deleting the marker and running the repair
- *  steps (best-effort, their exit codes ignored: the ORIGINAL code is what the
- *  caller needs). `spawn` is injectable so the loop is testable without pip. */
+ *  failing step's exit code - AFTER deleting the marker and falling back to the
+ *  CPU build if nothing loads. The code stays non-zero either way: the person
+ *  asked for the GPU build. `spawn` is injectable so the loop is testable
+ *  without pip or python. */
 export function runOrtSwapSteps(python, venvDir, plan, spawn = spawnSync) {
   // Delete FIRST, before the first pip call: a stale marker present when the
   // uninstall step below runs would make pip resolve `onnxruntime` against
@@ -654,18 +723,22 @@ export function runOrtSwapSteps(python, venvDir, plan, spawn = spawnSync) {
   // uninstall, leaving the real plain distribution in place. Mirrors
   // bootstrap-venv.mjs's installForProfile and apply.ts's pipInstall.
   applyOrtMarkerDelete(venvDir, plan);
-  for (const [i, step] of plan.steps.entries()) {
+  for (const step of plan.steps) {
     process.stdout.write(`[install-ort] pip ${step.join(' ')}\n`);
     const code = spawn(python, ['-m', 'pip', ...step], { stdio: 'inherit', windowsHide: true }).status ?? 1;
     if (code !== 0) {
       process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
       applyOrtMarkerDelete(venvDir, plan);
-      // Past the plain uninstall the venv may have no ORT at all - best-effort
-      // put the GPU wheel back so the old release still runs.
-      for (const fix of ortRepairSteps(plan, i)) {
-        process.stdout.write(`[install-ort] repair: pip ${fix.join(' ')}\n`);
-        spawn(python, ['-m', 'pip', ...fix], { stdio: 'inherit', windowsHide: true });
-      }
+      const run = (args) => spawn(python, args, { stdio: 'inherit', windowsHide: true }).status === 0;
+      const onCpu = fallBackToCpuOrt({
+        runPip: (args) => run(['-m', 'pip', ...args]),
+        ortLoads: () => run(ORT_LOAD_CHECK),
+      });
+      process.stdout.write(
+        onCpu
+          ? '[install-ort] Kokoro can run on the CPU.\n'
+          : '[install-ort] Kokoro cannot run on the CPU: no ONNX Runtime loads.\n',
+      );
       return code;
     }
   }

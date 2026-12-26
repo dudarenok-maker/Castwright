@@ -18,6 +18,7 @@ import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { REQ_HASH_FILE } from '../diagnostics/venv.js';
 import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { fallBackToCpuOrtAsync, ORT_LOAD_CHECK_ARGS } from '../tts/ort-restore.js';
 import { assertPlansUnderstood, assertTorchPinsPresent, loadCandidatePlanner, readTorchPinSpecs, type CandidatePlanner } from './candidate-planner.js';
 import {
   classifyVenvState,
@@ -321,6 +322,8 @@ export interface ApplyStepDeps {
   run?: (py: string, args: string[], cwd: string) => Promise<void>;
   markerDel?: (venvDir: string, plan: unknown) => void;
   markerWrite?: (venvDir: string, plan: unknown) => void;
+  /** True when ONNX Runtime loads in the venv. Defaults to ORT_LOAD_CHECK_ARGS through `run`. */
+  ortLoads?: () => Promise<boolean>;
   /** Runs `fn` with the TTS sidecar held down. Defaults to `holdForPipDefault`. */
   holdSidecar?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
@@ -449,30 +452,25 @@ export function createApplySteps(
           releaseDir,
         );
         if (plan.action === 'swap') {
-          let stepIndex = 0;
+          const pip = (args: readonly string[]) => runFn(venvPython, ['-m', 'pip', ...args], releaseDir);
           try {
-            for (const [i, step] of (plan.steps as string[][]).entries()) {
-              stepIndex = i;
-              await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
-            }
+            for (const step of plan.steps as string[][]) await pip(step);
+            // Write LAST, only after every swap step succeeded.
+            markerWrite(opts.venvDir, plan);
           } catch (err) {
             markerDel(opts.venvDir, plan);
-            // Past the plain uninstall the shared venv may hold no ORT at all and
-            // the OLD release keeps running on it: best-effort reinstall the GPU
-            // wheel, then surface the ORIGINAL failure.
-            for (const fix of loaded().ortRepairSteps(plan, stepIndex)) {
-              try {
-                await runFn(venvPython, ['-m', 'pip', ...fix], releaseDir);
-              } catch (repairErr) {
-                // best-effort; the original error is what the caller needs - but
-                // leave a trace that the shared venv may be left without an ORT.
-                opts.log?.(`[upgrade] ORT repair failed: ${repairErr instanceof Error ? repairErr.message : String(repairErr)}`);
-              }
-            }
-            throw err;
+            opts.log?.(`[upgrade] ORT swap failed: ${err instanceof Error ? err.message : String(err)}`);
+            // #6170: the update goes on while ONNX Runtime loads (installing the plain
+            // build first if it does not). Only "nothing loads" fails it.
+            const ortLoads =
+              deps.ortLoads ??
+              (() =>
+                runFn(venvPython, [...ORT_LOAD_CHECK_ARGS], releaseDir).then(
+                  () => true,
+                  () => false,
+                ));
+            if (!(await fallBackToCpuOrtAsync({ runPip: pip, ortLoads, log: opts.log }))) throw err;
           }
-          // Write LAST, only after every swap step succeeded.
-          markerWrite(opts.venvDir, plan);
         }
       });
     },
