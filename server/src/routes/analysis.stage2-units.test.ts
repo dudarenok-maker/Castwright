@@ -25,10 +25,12 @@ import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { parsePdf } from '../parsers/pdf.js';
 import { parseText } from '../parsers/text.js';
 import { createStage2ShapeLatch } from '../analyzer/stage2-output-shape.js';
+import { hasWrappedLines, joinWrappedLines } from '../analyzer/wrapped-lines.js';
 import { captureChapterStages } from '../analyzer/attribution-eval/run-eval.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
 import { OpenAIAnalyzer } from '../analyzer/openai.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 import { attributeChapterStage2 } from './analysis.js';
 
 /* The transport reads its retry backoffs at import; without this a re-sent 429 or 500
@@ -791,13 +793,14 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(skipLines()).toEqual([]);
   });
 
-  /* A body with line breaks inside its paragraphs: a unit would end at each. */
+  /* A body with line breaks inside its paragraphs: a unit would end at each. No source is
+     named, so it is not joined (#6301). */
   const WRAPPED_BODY = Array(4)
     .fill('She had never once thought about how in the world she\nwas going to get out again.')
     .join('\n\n');
   const wrappedChapter = { id: 7, title: 'Seven', body: WRAPPED_BODY };
   const wrappedLine = (id: number) =>
-    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id}`;
+    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id} (source)`;
 
   it('runs every chapter of a parsed PDF as full text', async () => {
     const pdf = await parsePdf(
@@ -808,7 +811,11 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     );
     const double = unitsDouble();
     for (const chapter of pdf.chapters.slice(0, 4)) {
-      await run(double.analyzer, { id: chapter.id, title: chapter.title, body: chapter.body });
+      await run(
+        double.analyzer,
+        { id: chapter.id, title: chapter.title, body: chapter.body },
+        { manuscriptFormat: pdf.format },
+      );
     }
 
     expect(double.units).not.toHaveBeenCalled();
@@ -979,5 +986,199 @@ describe('attributeChapterStage2 — output shape with the knob unset (default)'
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #6301 (plan 298, "Joining wrapped lines"): a hard-wrapped plain-text chapter runs the
+   short format on its joined text. */
+describe('attributeChapterStage2 — a chapter with its wrapped lines joined', () => {
+  const en = conventionsFor('en')!;
+  /* A scene break, and a word broken at a line end that the chapter also prints whole. */
+  const INTACT = BODY.replace(/\n\n/, '\n\n* * *\n\n');
+  const WRAPPED = (() => {
+    const text = wrapLines(INTACT);
+    for (const m of text.matchAll(/(?<=\p{Ll})\n(\p{Ll}{6,}) /gu)) {
+      if (text.split(m[1]).length < 3) continue;
+      const at = m.index;
+      return `${text.slice(0, at)} ${m[1].slice(0, 3)}-\n${m[1].slice(3)}${text.slice(at + 1 + m[1].length)}`;
+    }
+    throw new Error('no word to break');
+  })();
+  const JOINED = (joinWrappedLines(WRAPPED, en) as { text: string }).text;
+  const chapter = (body: string) => ({ ...CHAPTER, body });
+  const TXT = { manuscriptFormat: 'plaintext' } as const;
+  const joinedLine = '[analysis:stage2-units] joined wrapped lines ch=1';
+
+  let log: MockInstance<typeof console.log>;
+  const lines = (part: string) =>
+    log.mock.calls.map((args) => String(args[0])).filter((line) => line.includes(part));
+
+  beforeEach(() => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
+    log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('stores whole sentences: no cut at a line end, no line break, no stray hyphen', async () => {
+    expect(hasWrappedLines(WRAPPED)).toBe(true);
+    const intact = await run(unitsDouble().analyzer, chapter(INTACT));
+    const double = unitsDouble();
+    const result = await run(double.analyzer, chapter(WRAPPED), TXT);
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(double.units.mock.calls[0][2]).toContain(JOINED);
+    expect(result.sentences.filter((s) => /\n/.test(s.text))).toEqual([]);
+    /* Text, speaker, confidence and scene break of the book as it was before wrapping. */
+    expect(result.sentences).toEqual(intact.sentences);
+    expect(result.sentences.some((s) => s.sceneBreakBefore)).toBe(true);
+    expect(lines(joinedLine)).toHaveLength(1);
+    expect(lines('skipped:')).toEqual([]);
+  });
+
+  it('keeps the speaker of a quotation that ran over a line end', async () => {
+    const roster = ROSTER;
+    const joinedUnits = buildStage2Units(JOINED, roster, en);
+    const speech = joinedUnits.flatMap((u, i) => (u.kind === 'speech' && u.evidence ? [i] : []));
+    const right: UnitsFn = async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, joinedUnits[i].evidence ?? 'narrator']),
+    });
+    const { sentences } = await run(unitsDouble(right).analyzer, chapter(WRAPPED), TXT);
+
+    expect(speech.length).toBeGreaterThan(3);
+    expect(speech.map((i) => sentences[i].characterId)).toEqual(speech.map((i) => joinedUnits[i].evidence));
+  });
+
+  const refuse = (err: unknown): UnitsFn => async () => {
+    throw err;
+  };
+  /* Every step must read the one joined text, so the chapter runs exactly as a book
+     that was never wrapped. */
+  it.each<[string, () => UnitsFn | undefined, Record<string, string>]>([
+    ['in one call', () => undefined, {}],
+    ['in several sections', () => undefined, { STAGE2_CHUNK_CHAR_BUDGET: '2500' }],
+    [
+      'with a rejected reply redone in the long format',
+      () => async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) }),
+      { STAGE2_CHUNK_CHAR_BUDGET: '2500' },
+    ],
+    ['over the tokens-per-minute limit', () => refuse(new RequestExceedsTpmError('k', 8500, 8000)), {}],
+    [
+      'over a size limit of the provider',
+      () => refuse(Object.assign(new Error('too large'), { status: 413 })),
+      {},
+    ],
+    [
+      'with a cut-off reply, split again',
+      () => {
+        let first = true;
+        return async (_m, _c, _p, call) => {
+          if (first) {
+            first = false;
+            throw new AnalyzerTruncatedError('ollama', 'length', 100);
+          }
+          return goodReply(call.inputBody!);
+        };
+      },
+      {},
+    ],
+    [
+      'with the knob changed to `full` part-way',
+      () => async (_m, _c, _p, call) => {
+        vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+        return goodReply(call.inputBody!);
+      },
+      { STAGE2_CHUNK_CHAR_BUDGET: '2500' },
+    ],
+    ['in shadow mode', () => undefined, { STAGE2_OUTPUT_SHAPE: 'shadow' }],
+  ])('makes the calls and the sentences of a book that was never wrapped: %s', async (_name, reply, env) => {
+    const go = async (body: string, options: SeamOptions) => {
+      vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      const double = unitsDouble(reply());
+      const result = await run(double.analyzer, chapter(body), options);
+      const calls = [double.units, double.full].map((f) => f.mock.calls.map(([, , p, c]) => [p, c.inputBody]));
+      return { calls, sentences: result.sentences };
+    };
+    const got = await go(WRAPPED, TXT);
+    const expected = await go(JOINED, {});
+
+    expect(expected.calls[0].length).toBeGreaterThan(0);
+    expect(got).toEqual(expected);
+  });
+
+  /* What stays long must stay today's call, byte for byte: the stored lines, unjoined. */
+  const stayedLong = async (body: string, options: SeamOptions) => {
+    const double = unitsDouble();
+    const result = await run(double.analyzer, chapter(body), options);
+    const plain = unitsDouble();
+    const expected = await run(plain.analyzer, chapter(body), {
+      ...options,
+      manuscriptFormat: undefined,
+      outputShapeOverride: 'full',
+    });
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full.mock.calls.map(([, , p, c]) => [p, c.inputBody])).toEqual(
+      plain.full.mock.calls.map(([, , p, c]) => [p, c.inputBody]),
+    );
+    expect(double.full.mock.calls[0][2]).toContain(body.trim());
+    expect(result.sentences).toEqual(expected.sentences);
+    expect(lines(joinedLine)).toEqual([]);
+  };
+
+  const paragraphs = INTACT.split('\n\n');
+  const verse = Array.from({ length: 40 }, (_, i) => `The ${i} lamps along the quay\nBurned low above the water\nAnd nobody was there`);
+  it.each<[string, string, SeamOptions]>([
+    ['uneven-width', wrapLines(INTACT, [72, 72, 40, 72, 68]), TXT],
+    ['no-blank-lines', wrapLines(INTACT, [72], '\n'), TXT],
+    ['verse', [...paragraphs.slice(0, 6).map((p) => wrapLines(p)), ...verse].join('\n\n'), TXT],
+    ['source', WRAPPED, { manuscriptFormat: 'pdf' }],
+    ['source', WRAPPED, { manuscriptFormat: 'markdown' }],
+    ['source', WRAPPED, { manuscriptFormat: 'epub' }],
+    ['source', WRAPPED, { manuscriptFormat: 'mobi' }],
+    ['source', WRAPPED, {}],
+  ])('sends the present long prompt when the chapter is not joined: %s (%#)', async (reason, body, options) => {
+    await stayedLong(body, options);
+    expect(lines('skipped:')).toEqual([
+      `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=1 (${reason})`,
+    ]);
+  });
+
+  it.each<[string, SeamOptions, Record<string, string>]>([
+    ['the knob is `full`', {}, { STAGE2_OUTPUT_SHAPE: 'full' }],
+    ['the caller pins `full`', { outputShapeOverride: 'full' }, {}],
+    ['the book is Russian', { stageCall: { language: 'ru' } as StageCall }, {}],
+    ['Gemini serves the chapter', { analyzerEngine: 'gemini' }, {}],
+    ['the structure engine is off', {}, { STRUCTURE_ENGINE: 'false' }],
+  ])('sends the present long prompt, unjoined, when %s', async (_name, options, env) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    await stayedLong(WRAPPED, { ...TXT, ...options });
+    expect(lines('line breaks inside paragraphs')).toEqual([]);
+  });
+
+  it('sends the present long prompt, unjoined, with a forked attribution prompt', async () => {
+    vi.mocked(readPrompt).mockResolvedValueOnce({
+      id: 'prompt.sentenceAttribution',
+      text: 'mine',
+      defaultText: 't',
+      isForked: true,
+    } as Awaited<ReturnType<typeof readPrompt>>);
+    await stayedLong(WRAPPED, TXT);
+  });
+
+  it('sends the present long prompt, unjoined, to an analyzer without the units method', async () => {
+    const full = vi.fn<Analyzer['runStage2Chapter']>(async (_m, _c, _p, call) => ({
+      sentences: paragraphSentences(call.inputBody!),
+    }));
+    await run(baseDouble(full), chapter(WRAPPED), TXT);
+
+    expect(full.mock.calls[0][3].inputBody).toBe(WRAPPED);
+  });
+
+  it('leaves a plain-text chapter without wrapped lines as it is', async () => {
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER, TXT);
+
+    expect(double.units.mock.calls[0][3].inputBody).toBe(renderUnitLines(BODY, UNITS));
+    expect(lines('wrapped lines')).toEqual([]);
   });
 });

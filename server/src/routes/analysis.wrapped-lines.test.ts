@@ -12,6 +12,7 @@ import { buildStage2Units } from '../analyzer/stage2-units.js';
 import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { parseText } from '../parsers/text.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 import { attributeChapterStage2, runStructureEngine } from './analysis.js';
 
 const en = conventionsFor('en')!;
@@ -26,27 +27,6 @@ const CHARACTERS = NAMES.map((name) => ({
 }));
 const STAGE1: Stage1Output = { characters: CHARACTERS, chapters: [{ id: 1, title: 'One' }] };
 
-/** Every paragraph of the manuscript wrapped, the column taken from `widths` in turn. */
-function wrap(markdown: string, widths: number[]): string {
-  let n = 0;
-  return markdown
-    .split(/\n\s*\n/)
-    .map((para) => {
-      if (para.startsWith('#')) return para;
-      const lines: string[] = [];
-      let line = '';
-      for (const word of para.split(/\s+/)) {
-        if (line && `${line} ${word}`.length > widths[n % widths.length]) {
-          lines.push(line);
-          line = word;
-          n++;
-        } else line = line ? `${line} ${word}` : word;
-      }
-      return [...lines, line].join('\n');
-    })
-    .join('\n\n');
-}
-
 /* The title page is a few words; nothing in it can wrap. */
 const chaptersOf = (markdown: string) =>
   parseText(markdown, {
@@ -55,9 +35,9 @@ const chaptersOf = (markdown: string) =>
   }).chapters.filter((c) => c.body.length > 2000);
 
 const INTACT = chaptersOf(COALFALL);
-const FIXED = chaptersOf(wrap(COALFALL, [72]));
+const FIXED = chaptersOf(wrapLines(COALFALL, [72]));
 /* A width that is not steady enough for the join rule. */
-const UNEVEN = chaptersOf(wrap(COALFALL, [72, 72, 40, 72, 68]));
+const UNEVEN = chaptersOf(wrapLines(COALFALL, [72, 72, 40, 72, 68]));
 
 /** What a model that gets everything right answers: whole sentences of the intact text.
     A spoken line goes to the character its tag names, otherwise to the last speaker. */
@@ -146,7 +126,7 @@ describe('Coalfall with wrapped lines (#6303)', () => {
         const curly = intact.replace(/"([^"]*)"/g, '“$1”').replace(/(\p{L})'/gu, '$1’');
         const reply = rightReply(curly).map((x) => ({ ...x, text: restyle(x.text) }));
         for (const separator of ['\n', '\n\n']) {
-          const body = wrap(restyle(curly).replace(/\n+/g, '\n\n'), [width]).replace(/\n\n/g, separator);
+          const body = wrapLines(restyle(curly).replace(/\n+/g, '\n\n'), [width]).replace(/\n\n/g, separator);
           expect(structureText(body, en).body).not.toBe(body);
           expect(engine(body, toOutput(reply)).examined.sentences.map((x) => x.characterId)).toEqual(
             reply.map((x) => x.characterId),

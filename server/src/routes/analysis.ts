@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
-import type { ManuscriptRecord } from '../store/manuscripts.js';
+import type { ManuscriptFormat, ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
@@ -276,6 +276,7 @@ import {
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
 import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
+import { joinForUnits } from '../analyzer/stage2-wrapped.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3943,6 +3944,10 @@ export async function attributeChapterStage2(opts: {
      the units gate is not consulted, whatever the knob says. 'units' (#6180, no
      app caller): skips the knob and the language list only. */
   outputShapeOverride?: 'full' | 'units';
+  /* #6301 — where the text came from: a chapter with line breaks inside its paragraphs
+     gets the short format only from a source the join rule is good enough for. Omitted:
+     such a chapter runs full text. */
+  manuscriptFormat?: ManuscriptFormat;
   /* #6180 — told why a units reply was rejected, with the fallback log line. */
   onUnitsFallback?: (reason: string) => void;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
@@ -4006,9 +4011,39 @@ export async function attributeChapterStage2(opts: {
      below: units output must never reach the narrator default. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
+  const resolveShape = async () => {
+    const shape =
+      opts.outputShapeOverride === 'full'
+        ? 'full'
+        : await resolveStage2Shape(
+            configValue<string>('analyzer.stage2.outputShape'),
+            opts.stageCall.language,
+            opts.analyzerEngine,
+            structureEnabled,
+            shapeLatch,
+            opts.outputShapeOverride,
+          );
+    return opts.analyzer.runStage2ChapterUnits ? shape : 'full';
+  };
   /* Read off the whole body, so every chunk of the chapter agrees. */
-  const wrapped = hasWrappedLines(opts.chapter.body);
-  let wrappedLogged = false;
+  let wrapped = hasWrappedLines(opts.chapter.body);
+  /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
+     its body again: with its lines joined when it gets the short format, else as stored.
+     A later full-text call of the chapter (fallback, knob change) reads the same text. */
+  let chapter = opts.chapter;
+  if (wrapped && fpConventions && (await resolveShape()) !== 'full') {
+    const joined = joinForUnits(chapter.body, fpConventions, opts.manuscriptFormat);
+    if ('text' in joined) {
+      chapter = { ...chapter, body: joined.text };
+      wrapped = false;
+    }
+    console.log(
+      'text' in joined
+        ? `[analysis:stage2-units] joined wrapped lines ch=${chapter.id}`
+        : `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${chapter.id} (${joined.reason})`,
+    );
+  }
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4016,12 +4051,12 @@ export async function attributeChapterStage2(opts: {
     callSeq: number | undefined,
   ): Promise<Stage2ChapterOutput> => {
     const buildPrompt = (unitLines?: string) =>
-      preceding === null && subBody === opts.chapter.body
+      preceding === null && subBody === chapter.body
         ? buildStage2ChapterInbox(
             opts.manuscriptId,
             opts.title,
             stage1,
-            opts.chapter,
+            chapter,
             firstPersonId,
             unitLines,
           )
@@ -4029,7 +4064,7 @@ export async function attributeChapterStage2(opts: {
             opts.manuscriptId,
             opts.title,
             stage1,
-            opts.chapter,
+            chapter,
             subBody,
             preceding,
             firstPersonId,
@@ -4054,32 +4089,8 @@ export async function attributeChapterStage2(opts: {
         stageCall(subBody),
       );
 
-    /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
-    const shape =
-      opts.outputShapeOverride === 'full'
-        ? 'full'
-        : await resolveStage2Shape(
-            configValue<string>('analyzer.stage2.outputShape'),
-            opts.stageCall.language,
-            opts.analyzerEngine,
-            structureEnabled,
-            shapeLatch,
-            opts.outputShapeOverride,
-          );
-    if (
-      (shape !== 'units' && shape !== 'shadow') ||
-      !fpConventions ||
-      !opts.analyzer.runStage2ChapterUnits
-    ) {
-      return fullText();
-    }
-    if (wrapped) {
-      if (!wrappedLogged) {
-        wrappedLogged = true;
-        console.log(
-          `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${opts.chapter.id}`,
-        );
-      }
+    const shape = await resolveShape();
+    if (shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
@@ -4149,8 +4160,8 @@ export async function attributeChapterStage2(opts: {
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
-    body: opts.chapter.body,
-    charBudget: resolveStage2ChunkCharBudget(opts.capacity, opts.chapter.body),
+    body: chapter.body,
+    charBudget: resolveStage2ChunkCharBudget(opts.capacity, chapter.body),
     coverageRetries: resolveStage2CoverageRetries(),
     /* #2325 — the language's own dialogue marker, so a section that hands every
        spoken line to the narrator fails the coverage guard and is retried
@@ -4201,7 +4212,7 @@ export async function attributeChapterStage2(opts: {
   if (structureEnabled && conventions) {
     const { examined, body: structureBody, paras, alignment, rosterIds } = runStructureEngine({
       sentences: result.sentences,
-      body: opts.chapter.body,
+      body: chapter.body,
       stage1,
       conventions,
       structureOptions: opts.structureOptions,
@@ -4295,7 +4306,7 @@ export async function attributeChapterStage2(opts: {
      applyNarratorDefault branches converge) so dividers populate on every
      chapter regardless of language or structure-engine state. Mutates only the
      sceneBreakBefore flag. */
-  annotateSceneBreaks(result.sentences, opts.chapter.body, conventions?.dialogueOpen != null);
+  annotateSceneBreaks(result.sentences, chapter.body, conventions?.dialogueOpen != null);
   if (opts.onStages && rawSnapshot) {
     opts.onStages({
       raw: rawSnapshot,
@@ -8711,6 +8722,7 @@ async function runMainAnalyzerJobBody(
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity(serving),
         analyzerEngine: serving.engine,
+        manuscriptFormat: recordRef.format,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11326,6 +11338,7 @@ async function runSubsetAnalyzerJobBody(
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity(serving),
           analyzerEngine: serving.engine,
+          manuscriptFormat: record.format,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,

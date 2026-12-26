@@ -1069,11 +1069,30 @@ export function applyMerge(
 
 /* -- split ---------------------------------------------------------- */
 
+/** What a sentence can lack or have extra against the body it was read from: a line end,
+    and the hyphen that broke a word there (#6301). */
+const LAYOUT_CHAR_RE = /[\s\-\u2010\u00AD]/;
+
+/** Where the one occurrence of `locator` in `body` ends, or -1 when there is none or more
+    than one. The exact text is tried first, then the text without `LAYOUT_CHAR_RE`. */
+function endOfUniqueMatch(body: string, locator: string): number {
+  const exact = body.indexOf(locator);
+  if (exact !== -1) return exact === body.lastIndexOf(locator) ? exact + locator.length : -1;
+
+  const kept: number[] = [];
+  for (let i = 0; i < body.length; i++) if (!LAYOUT_CHAR_RE.test(body[i])) kept.push(i);
+  const bare = kept.map((i) => body[i]).join('');
+  const wanted = [...locator].filter((c) => !LAYOUT_CHAR_RE.test(c)).join('');
+  const at = bare.indexOf(wanted);
+  if (at === -1 || at !== bare.lastIndexOf(wanted)) return -1;
+  return kept[at + wanted.length - 1] + 1;
+}
+
 /** Compute where to split the chapter body. The user picked "split after
     sentence N"; we locate the byte index in `body` corresponding to the
     end of sentence N, then snap forward to the next paragraph break.
     Falls back to paragraph-count bisection if the locator can't find a
-    unique match (e.g. analyzer normalised whitespace away). */
+    unique match. */
 export function computeBodySplitIndex(
   body: string,
   prefixSentences: readonly RestructureSentence[],
@@ -1085,15 +1104,11 @@ export function computeBodySplitIndex(
   const fullPrefixText = prefixSentences.map((s) => s.text).join(' ').trim();
   const locator = fullPrefixText.slice(Math.max(0, fullPrefixText.length - 80));
 
-  if (locator.length > 0) {
-    const firstHit = body.indexOf(locator);
-    const lastHit = body.lastIndexOf(locator);
-    if (firstHit !== -1 && firstHit === lastHit) {
-      // Unique match → split after this locator
-      const splitAt = firstHit + locator.length;
-      const nextBreak = body.indexOf('\n\n', splitAt);
-      return nextBreak === -1 ? splitAt : nextBreak;
-    }
+  const splitAt = endOfUniqueMatch(body, locator);
+  if (splitAt !== -1) {
+    // Unique match → split after this locator
+    const nextBreak = body.indexOf('\n\n', splitAt);
+    return nextBreak === -1 ? splitAt : nextBreak;
   }
 
   // Fallback: paragraph-count bisection

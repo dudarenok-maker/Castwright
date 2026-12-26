@@ -10,7 +10,7 @@
  *   collision-risk in audio op emission.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   applyMerge,
   applySplit,
@@ -382,6 +382,48 @@ describe('computeBodySplitIndex', () => {
     // 2/4 ratio → split at paragraph 2 (after 'Para2 stuff.')
     expect(body.slice(0, idx)).toBe('Para1 stuff.\n\nPara2 stuff.');
     warnSpy.mockRestore();
+  });
+
+  /* #6301 — sentences of a chapter analysed with its wrapped lines joined hold a space
+     where the body has a line end, and the whole word where a line end broke it. */
+  describe('with sentences joined across the line ends of the body', () => {
+    const body = [
+      'The lamp in the harbour office had been\nburning since four, and nobody had come\nto put it out.',
+      'Marta saw the har-\nbour lights and ran a well-known\nroad.',
+      'Outside, the tide had turned.',
+      'It rained.',
+      'It rained again.',
+      'It stopped.',
+    ].join('\n\n');
+    const joined = [
+      'The lamp in the harbour office had been burning since four, and nobody had come to put it out.',
+      'Marta saw the harbour lights and ran a well-known road.',
+    ];
+    const prefix = joined.map((text, i) => s(i + 1, 1, 'n', text));
+    let warnSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warnSpy.mockRestore());
+
+    it.each([1, 2])('splits after the paragraph of sentence %i', (n) => {
+      /* The total puts the paragraph count (the fallback) somewhere else. */
+      const idx = computeBodySplitIndex(body, prefix.slice(0, n), 3 * n - 2);
+      expect(body.slice(0, idx)).toBe(body.split('\n\n').slice(0, n).join('\n\n'));
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([joined[0], 'It stopped.'])('does not guess when the body holds the sentence twice: %s', (text) => {
+      const twice = `${body}\n\n${body}`;
+      const idx = computeBodySplitIndex(twice, [s(1, 1, 'n', text)], 4);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(twice.slice(0, idx).split('\n\n')).toHaveLength(3);
+    });
+
+    it('does not take a sentence without letters for a match', () => {
+      computeBodySplitIndex(body, [s(1, 1, 'n', '- -')], 4);
+      expect(warnSpy).toHaveBeenCalled();
+    });
   });
 });
 
