@@ -31,31 +31,17 @@ from typing import Any, Optional
 
 import pytest
 
-# Substrings of the RuntimeError `CoquiEngine._ensure_loaded` raises when the
-# engine's Python packages are missing from this venv (main.py — "Failed to
-# import coqui-tts (...)" / "PyTorch missing from this venv (...)"), plus the
-# stdlib phrasing of a bare missing module. Matched case-insensitively on the
-# message because `_ensure_loaded` re-wraps the original ImportError in a
-# plain RuntimeError, so the exception TYPE alone can't distinguish
-# "coqui-tts isn't installed" from "the render failed".
+# The stdlib phrasing of a missing engine package, matched case-insensitively on
+# the message because the engines re-wrap the original ImportError in a plain
+# RuntimeError ("Failed to import coqui-tts (No module named 'TTS')"), so the
+# exception TYPE alone can't tell "not installed" from "the render failed".
 #
-# Kokoro has no dedicated marker of its own — it relies solely on the
-# generic "no module named" entry, which matches ONLY the specific case
-# where the `kokoro_onnx` package itself is absent from this venv (the
-# underlying ImportError reads "No module named 'kokoro_onnx'"). A box
-# where the package IS installed but a downstream native dependency is
-# broken (observed: a corrupt onnxruntime provider raising "Failed to
-# import kokoro-onnx (DLL load failed while importing
-# onnxruntime_pybind11_state...)") matches no marker here and so FAILS
-# rather than skips. That is deliberate, not a gap: #1987's whole point is
-# that a broken install must read as a real failure, not a green SKIP, so
-# `_make_kokoro` propagating it (via `synthesise_or_skip`, same as here) is
-# the intended behaviour for the opt-in golden tier -- this comment
-# previously implied blanket Kokoro coverage, which overstated it.
-_ENGINE_ABSENT_MARKERS = (
-    "failed to import coqui-tts",
-    "pytorch missing from this venv",
-    "no module named",
+# Only the engines' own packages count, and the closing quote is part of the
+# marker, so `torchaudio` does not match `torch`. Anything else is a broken
+# install and must FAIL: a missing dependency such as `six`, a name that a newer
+# Transformers removed, or a damaged torch or onnxruntime (#1228, #1987).
+_ENGINE_ABSENT_MARKERS = tuple(
+    f"no module named '{package}'" for package in ("tts", "kokoro_onnx", "qwen_tts", "torch")
 )
 
 
@@ -67,9 +53,8 @@ def engine_absent_reason(exc: BaseException) -> Optional[str]:
     Note what is deliberately NOT here: `VoiceNotDesignedError` (a
     `RuntimeError` subclass, so type-based matching would have swept it in),
     `AssertionError`, and every CUDA/runtime error. Those are results, not
-    missing prerequisites."""
-    if isinstance(exc, ImportError):
-        return f"engine package not installed on this box: {exc}"
+    missing prerequisites. A bare `ImportError` is judged by its message like
+    any other exception."""
     message = str(exc).lower()
     for marker in _ENGINE_ABSENT_MARKERS:
         if marker in message:
@@ -77,7 +62,7 @@ def engine_absent_reason(exc: BaseException) -> Optional[str]:
     return None
 
 
-def synthesise_or_skip(engine: Any, model: str, voice: str, text: str) -> Any:
+def synthesise_or_skip(engine: Any, model: str, voice: str, text: str, **kwargs: Any) -> Any:
     """`engine.synthesize(...)`, skipping ONLY if the engine is absent.
 
     Use this for the FIRST synth in a golden test — the one whose failure can
@@ -87,7 +72,7 @@ def synthesise_or_skip(engine: Any, model: str, voice: str, text: str) -> Any:
     has succeeded the engine is demonstrably present, so a second failure is
     a regression by definition and must not be skippable."""
     try:
-        return engine.synthesize(model, voice, text)
+        return engine.synthesize(model, voice, text, **kwargs)
     except Exception as exc:
         reason = engine_absent_reason(exc)
         if reason is None:

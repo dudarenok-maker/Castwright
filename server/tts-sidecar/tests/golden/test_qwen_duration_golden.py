@@ -177,7 +177,7 @@ def _qwen_tts_version() -> Optional[str]:
     try:
         import importlib.metadata as md
 
-        return md.version("qwen-tts")
+        return md.version("qwen-tts-hf")
     except Exception:  # pragma: no cover
         return None
 

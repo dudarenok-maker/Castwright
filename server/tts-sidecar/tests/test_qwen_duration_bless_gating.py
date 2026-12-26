@@ -549,3 +549,10 @@ def test_assertion_loop_warms_up_before_missing_entry_check(monkeypatch) -> None
     )
 
 
+def test_bless_records_the_version_of_the_installed_qwen_package(monkeypatch) -> None:
+    """#1228: the installed distribution is `qwen-tts-hf`."""
+    import importlib.metadata as md
+
+    monkeypatch.setattr(md, "version", {"qwen-tts-hf": "9.9.9"}.__getitem__)
+
+    assert qwen._qwen_tts_version() == "9.9.9"
