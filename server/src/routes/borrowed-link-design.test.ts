@@ -176,6 +176,7 @@ beforeAll(async () => {
   const { voicesRouter } = await import('./voices.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { castTierRouter } = await import('./cast-tier.js');
+  const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   ({ readRowForDesign } = await import('./qwen-voice.js'));
   app = express();
@@ -185,6 +186,7 @@ beforeAll(async () => {
   app.use('/api/books', qwenVoiceRouter);
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', castTierRouter);
+  app.use('/api/books', voiceOverrideLinkedRouter);
   app.use('/api/voices', voicesRouter);
 });
 
@@ -774,5 +776,66 @@ describe('readRowForDesign on a slot with no uuid (#6243)', () => {
     const bob = readRow('Book One', 'bob');
     expect(bob.overrideTtsVoices.qwen.name).toBe(`qwen-${bob.voiceUuid}`);
     expect(readPt(`qwen-${bob.voiceUuid}`)).toBe('OLD-VOICE');
+  });
+});
+
+describe('rows a series rebaseline put on one voice (#6283)', () => {
+  const KEY = 'qwen-wren-uuid';
+  const kokoro = { engine: 'kokoro', name: 'af_heart' };
+  /* One person as two rows, and a third row an old Assign left on the same id. */
+  const rebaselined = async () => {
+    writePt(KEY, 'WREN-VOICE');
+    writeBook('Book One', 1, [
+      row('wren', {
+        name: 'Wren',
+        aliases: ['Wren Sparrow'],
+        voiceUuid: 'wren-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: KEY } },
+      }),
+      row('wren-sparrow', { name: 'Wren Sparrow' }),
+      row('cal', { voiceId: 'wren' }),
+    ]);
+    const res = await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    expect(res.status).toBe(200);
+  };
+  const both = () => [readRow('Book One', 'wren'), readRow('Book One', 'wren-sparrow')];
+
+  it('a preset pick, Auto and an emotion variant on wren reach both rows, and not an old Assign row', async () => {
+    await rebaselined();
+    expect(readRow('Book One', 'wren-sparrow')).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
+    expect(readRow('Book One', 'wren')).not.toHaveProperty('sharedVoiceId');
+    const cal = readRow('Book One', 'cal');
+
+    expect((await override('wren', kokoro)).status).toBe(204);
+    for (const r of both()) expect(r.overrideTtsVoices?.kokoro).toEqual({ name: 'af_heart' });
+    expect((await override('wren', null)).status).toBe(204);
+    for (const r of both()) expect(r.overrideTtsVoices).toBeUndefined();
+
+    const res = await post('Book One', 'wren/design-voice', {
+      sampleVoiceId: 'wren',
+      modelKey: QWEN_KEY,
+      emotion: 'angry',
+    });
+    expect(res.status).toBe(200);
+    for (const r of both()) expect(r.overrideTtsVoices?.qwen?.variants?.angry).toEqual({ name: `${KEY}__angry` });
+    expect(readRow('Book One', 'wren-sparrow').sharedVoiceId).toBe('wren');
+    expect(readRow('Book One', 'cal')).toEqual(cal);
+  });
+
+  it.each([
+    ['a preset pick', kokoro],
+    ['Auto', null],
+  ])('%s on wren-sparrow by its own id changes that row alone for good', async (_label, value) => {
+    await rebaselined();
+    const wren = readRow('Book One', 'wren');
+
+    expect((await overrideRow('wren-sparrow', value)).status).toBe(200);
+    const sparrow = readRow('Book One', 'wren-sparrow');
+    expect(sparrow).not.toHaveProperty('sharedVoiceId');
+    expect(readRow('Book One', 'wren')).toEqual(wren);
+
+    expect((await override('wren', { engine: 'kokoro', name: 'bm_george' })).status).toBe(204);
+    expect(readRow('Book One', 'wren-sparrow')).toEqual(sparrow);
   });
 });

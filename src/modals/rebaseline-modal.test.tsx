@@ -612,6 +612,37 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(marlow.voiceStyle).toBeUndefined();
   });
 
+  it('marks the row it puts on another row\'s id, and no row on its own id (#6283)', async () => {
+    targetCast();
+    setVoiceOverrideLinked.mockImplementation(async (_b: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated:
+        characterId === 'marlow'
+          ? ['marlow', 'marlow-two'].map((id) => ({
+              bookId: 'book-1',
+              bookTitle: 'Book One',
+              characterId: id,
+            }))
+          : [],
+      failed: [],
+    }));
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        { ...char('marlow', 'Marlow', 60), sharedVoiceId: 'old-mark' },
+        char('marlow-two', 'Marlow Two', 5),
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-1' },
+    );
+    const first = await approve(store, 'book-2');
+    const second = store.getState().cast.characters.find((c) => c.id === 'marlow-two')!;
+    expect(second.voiceId).toBe('marlow');
+    expect(second.sharedVoiceId).toBe('marlow');
+    expect(first.voiceId).toBe('marlow');
+    expect(first.sharedVoiceId).toBeUndefined();
+  });
+
   /* The server writes `{ ...slot, name }` (voice-override-linked.ts), so the slot's
      variants/libraryUuid/provenance survive; the mirror must not rebuild it as
      `{ name }` or the next whole-roster PUT deletes the takes on disk. */

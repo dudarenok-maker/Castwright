@@ -530,6 +530,9 @@ async function applyToBookLocked(
       if (!hasSlot(c)) delete own.voiceUuid;
     }
     const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
+    /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
+    if (canonicalVoiceId === c.id) delete next.sharedVoiceId;
+    else next.sharedVoiceId = canonicalVoiceId;
     if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;
     if (override === null) {
       delete next.overrideTtsVoices;

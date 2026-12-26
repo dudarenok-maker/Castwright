@@ -2432,6 +2432,50 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     );
   });
 
+  const sharedMark = (store: ReturnType<typeof renderDrawer>['store']) =>
+    store.getState().cast.characters.find((c) => c.id === 'halloran')?.sharedVoiceId;
+  const markedRow: Character = {
+    ...baseChar,
+    ttsEngine: 'qwen',
+    voiceId: 'v_hal',
+    sharedVoiceId: 'v_hal',
+  };
+
+  it('a "My voices" assign removes the shared-voice mark from the row (#6283)', async () => {
+    assignLibraryVoice.mockResolvedValue({ updated: 1, written: ['qwen'] });
+    const { store } = renderDrawer(markedRow, {
+      bookId: 'book-1',
+      myVoices: myVoicesFixture,
+      live: true,
+    });
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    await waitFor(() => expect(assignLibraryVoice).toHaveBeenCalled());
+    await waitFor(() => expect(sharedMark(store)).toBeUndefined());
+  });
+
+  it.each([
+    ['removes the mark when it took a voice away', ['qwen' as const], undefined],
+    ['keeps the mark when it took nothing', [], 'v_hal'],
+  ])('a "My voices" removal %s (#6283)', async (_what, cleared, mark) => {
+    unassignLibraryVoice.mockResolvedValue({ cleared });
+    const { store } = renderDrawer(
+      {
+        ...markedRow,
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib1', libraryUuid: 'lib1', provenance: 'designed' },
+        },
+      },
+      { bookId: 'book-1', myVoices: myVoicesFixture, live: true },
+    );
+    fireEvent.click(screen.getByTestId('profile-drawer-remove-my-voice'));
+    await waitFor(() => expect(unassignLibraryVoice).toHaveBeenCalled());
+    /* The button is busy until the handler has applied the answer. */
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sharedMark(store)).toBe(mark);
+  });
+
   it('shows "Save to my voices" once the character has a designed Qwen voice', () => {
     renderDrawer(
       {
@@ -3945,6 +3989,14 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
       expect(next.matchFactors).toBeUndefined();
     },
   );
+
+  it('that save, to the row by its own id, takes its shared-voice mark off (#6283)', async () => {
+    const { store, save } = open({ ...row, sharedVoiceId: 'v_old' }, [sourceRow]);
+    await design(store);
+
+    expect(save().sharedVoiceId).toBeUndefined();
+    expect(setVoiceOverride.mock.calls[0][0]).toBe('halloran');
+  });
 
   /* A title-only row with its own slot and no uuid renders from the file under `voiceId`. */
   const ownSlotRow: Character = {

@@ -9,6 +9,8 @@ import { qwenVoicePtPath } from './paths.js';
 export interface BorrowableRow {
   id: string;
   voiceId?: string;
+  /** #6283: marks the link as real while it equals `voiceId`. */
+  sharedVoiceId?: string;
   voiceUuid?: string;
   voiceState?: string;
   matchedFrom?: { bookId?: string } | null;
@@ -25,10 +27,11 @@ export const hasSlot = (r: BorrowableRow): boolean =>
     (r.overrideTtsVoice?.engine === 'qwen' && r.overrideTtsVoice.name)
   );
 
-/** Does this row carry a link it only borrowed? Never true for a link that names a book, or for a
-    row whose link id is its own.
+/** Does this row carry a link it only borrowed? Never true for a link that names a book, for a
+    row whose link id is its own, or for a row whose shared-voice mark names its link id.
     The browser has the same rule (src/lib/voice-status.ts). */
 export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boolean {
+  if (row.sharedVoiceId && row.sharedVoiceId === row.voiceId) return false;
   if (row.matchedFrom?.bookId || (row.voiceId ?? row.id) === row.id) return false;
   if (row.matchedFrom) return true;
   return rows.some(
@@ -45,6 +48,7 @@ export function borrowsVoiceLink(row: BorrowableRow, rows: BorrowableRow[]): boo
 export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   const next = { ...row };
   delete next.voiceId;
+  delete next.sharedVoiceId;
   delete next.matchedFrom;
   delete next.matchFactors;
   if (next.voiceState === 'reused') next.voiceState = 'generated';

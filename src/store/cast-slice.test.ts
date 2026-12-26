@@ -2319,3 +2319,41 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
     expect(after(action)).toMatchObject({ ...lent, borrowedVoice: lent });
   });
 });
+
+describe('castSlice — the shared-voice mark (#6283)', () => {
+  const marked = makeChar('bob', { voiceId: 'v', sharedVoiceId: 'v' });
+  const after = (action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState([structuredClone(marked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters[0];
+
+  it('a copied voice takes the mark from the answered row', () => {
+    const row = makeChar('bob', { voiceUuid: 'u' });
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).sharedVoiceId,
+    ).toBeUndefined();
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row: marked })).sharedVoiceId,
+    ).toBe('v');
+  });
+
+  it('clearSharedVoiceMark removes it from that row only', () => {
+    const next = castSlice.reducer(
+      baseState([marked, { ...marked, id: 'other' }]) as unknown as ReturnType<
+        typeof castSlice.reducer
+      >,
+      castActions.clearSharedVoiceMark({ characterId: 'bob' }),
+    ).characters;
+    expect(next.map((c) => c.sharedVoiceId)).toEqual([undefined, 'v']);
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+    ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
+  ])('%s keeps the mark with the voice id', (_name, action) => {
+    expect(after(action)).toMatchObject({ voiceId: 'v', sharedVoiceId: 'v' });
+  });
+});

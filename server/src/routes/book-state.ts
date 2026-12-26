@@ -176,6 +176,7 @@ import {
   preserveDeclinedVoiceFromOnCastWrite,
   preserveDesignedVoicesOnCastWrite,
   preserveNotLinkedToOnCastWrite,
+  preserveSharedVoiceIdOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
 import { voiceLinkId, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
@@ -262,11 +263,14 @@ async function preserveDesignedVoices(bookDir: string, patch: unknown): Promise<
      Runs BEFORE preserveDesignedVoicesOnCastWrite, whose slot-blind
      fill-the-gap pass only ever restores a wholly-absent map. */
   const restored = preserveClonedSlotsOnCastWrite(existingChars, cast.characters);
-  const characters = preserveDeclinedVoiceFromOnCastWrite(
+  const characters = preserveSharedVoiceIdOnCastWrite(
     existingChars,
-    preserveNotLinkedToOnCastWrite(
+    preserveDeclinedVoiceFromOnCastWrite(
       existingChars,
-      preserveDesignedVoicesOnCastWrite(existingChars, restored),
+      preserveNotLinkedToOnCastWrite(
+        existingChars,
+        preserveDesignedVoicesOnCastWrite(existingChars, restored),
+      ),
     ),
   );
   return { ...cast, characters };

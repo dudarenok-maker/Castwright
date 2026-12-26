@@ -801,6 +801,44 @@ describe('book-state PUT cast — declinedVoiceFrom is server-owned (#3992)', ()
   });
 });
 
+/* #6283 — `sharedVoiceId` is server-owned: the cast save takes it from disk. */
+describe('book-state PUT cast — sharedVoiceId is server-owned (#6283)', () => {
+  const char = (extra: Record<string, unknown> = {}) => ({
+    id: 'wren-sparrow',
+    name: 'Wren Sparrow',
+    role: 'character',
+    color: '#abc',
+    voiceId: 'wren',
+    ...extra,
+  });
+  const put = (characters: object[]) =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({ slice: 'cast', patch: { characters } });
+
+  it('keeps the on-disk mark when the client omits it', async () => {
+    writeBook(bookDir, bookId, [char({ sharedVoiceId: 'wren' })]);
+    const res = await put([char({ name: 'Renamed' })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0]).toMatchObject({ name: 'Renamed', sharedVoiceId: 'wren' });
+  });
+
+  it.each(['HIJACK', '', null])('ignores a client that changes or clears the mark (%j)', async (value) => {
+    writeBook(bookDir, bookId, [char({ sharedVoiceId: 'wren' })]);
+    const res = await put([char({ sharedVoiceId: value })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0].sharedVoiceId).toBe('wren');
+  });
+
+  it('cannot add a mark to a row that has none', async () => {
+    writeBook(bookDir, bookId, [char()]);
+    const res = await put([char({ sharedVoiceId: 'wren' })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0]).not.toHaveProperty('sharedVoiceId');
+  });
+});
+
 /* #3992 pass-3 — a fork drops the forked row's qwen `variants` on disk, but the
    redux row the client still holds carries them. The whole-roster cast PUT must
    not write them back under the NEW uuid (the render key `qwen-<new>__<emotion>`

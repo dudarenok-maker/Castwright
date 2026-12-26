@@ -507,3 +507,26 @@ describe('borrowsVoiceLink (#6243)', () => {
     expect(borrowsVoiceLink(rows[1], rows)).toBe(borrows);
   });
 });
+
+/* #6283 -- the saved shared-voice mark, the same cases as the server's. */
+describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
+  const other = {
+    id: 'v',
+    voiceId: 'v',
+    overrideTtsVoices: { qwen: { name: 'qwen-u' } },
+  } as unknown as Character;
+  const borrows = (row: object) => borrowsVoiceLink(row as Character, [other, row as Character]);
+
+  it.each([
+    ["another row's id as voiceId", { id: 'bob', voiceId: 'v' }],
+    ['a title-only matchedFrom', { id: 'bob', voiceId: 'v', matchedFrom: {} }],
+  ])('%s: a mark equal to voiceId means not borrowed', (_what, row) => {
+    expect(borrows(row)).toBe(true);
+    expect(borrows({ ...row, sharedVoiceId: 'v' })).toBe(false);
+  });
+
+  it('a mark that differs from voiceId changes nothing', () => {
+    expect(borrows({ id: 'bob', voiceId: 'v', sharedVoiceId: 'w' })).toBe(true);
+    expect(borrows({ id: 'bob', voiceId: 'bob', sharedVoiceId: 'w' })).toBe(false);
+  });
+});

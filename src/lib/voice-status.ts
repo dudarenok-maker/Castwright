@@ -96,9 +96,11 @@ export const hasSlot = (c: Character): boolean => {
 };
 
 /** #6243: does this row only borrow its voice link (an old Assign put another character's
-    `voiceId` on it, or a `matchedFrom` that names no book)? The same rule as the server's
+    `voiceId` on it, or a `matchedFrom` that names no book)? Never true for a row whose
+    shared-voice mark names its link id (#6283). The same rule as the server's
     `borrowsVoiceLink` (server/src/workspace/borrowed-voice-link.ts). */
 export function borrowsVoiceLink(c: Character, cast: Character[]): boolean {
+  if (c.sharedVoiceId && c.sharedVoiceId === c.voiceId) return false;
   if (c.matchedFrom?.bookId || (c.voiceId ?? c.id) === c.id) return false;
   if (c.matchedFrom) return true;
   return cast.some(

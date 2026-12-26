@@ -6,6 +6,7 @@ import { renderedChaptersForCharacter } from '../lib/stale-chapters';
 import type { BaseVoice, TtsEngine } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 import { stageBookId } from './book-busy-slice';
+import { castActions } from './cast-slice';
 import { takeCastVoices } from './take-cast-voices';
 import { selectHoldsBook } from './open-book';
 import { flushBookPersistence, type BookFlushOutcome } from './persistence-middleware';
@@ -44,6 +45,8 @@ export function saveVoiceOverride(
     const before = getState().cast.characters;
     const { castVoices } = await api.setVoiceOverride(voiceId, override, opts);
     if (!selectHoldsBook(getState(), opts.bookId)) return false;
+    /* #6283 — `scope: 'book'` writes one row, named by its own id, and removes its mark. */
+    if (opts.scope === 'book') dispatch(castActions.clearSharedVoiceMark({ characterId: voiceId }));
     dispatch(takeCastVoices(before, castVoices));
     return true;
   };

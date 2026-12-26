@@ -1462,6 +1462,9 @@ export async function applyOverrideToCastFiles(
       /* Always remove the legacy singular field — normaliseCastCharacter
          already folded it into the map. */
       delete replacement.overrideTtsVoice;
+      /* #6283 — a voice chosen for one row by its own id is that row's: a later
+         write to the shared id must not overwrite it. */
+      if (typeof onlyBook === 'object') delete replacement.sharedVoiceId;
       return replacement;
     },
     onlyBook,

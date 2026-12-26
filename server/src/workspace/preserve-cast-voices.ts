@@ -142,6 +142,24 @@ export function preserveDeclinedVoiceFromOnCastWrite<T extends { id: string }>(
   });
 }
 
+/* #6283 — `sharedVoiceId` is server-owned, like `declinedVoiceFrom` above: the
+   whole-roster cast PUT takes it from disk, absent included. */
+export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
+  existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  incoming: T[],
+): T[] {
+  if (!existing.length) return incoming;
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  return incoming.map((inc) => {
+    const old = byId.get(inc.id);
+    if (!old) return inc;
+    const merged = { ...(inc as Record<string, unknown>) };
+    if (old.sharedVoiceId === undefined) delete merged.sharedVoiceId;
+    else merged.sharedVoiceId = old.sharedVoiceId;
+    return merged as T;
+  });
+}
+
 /** [#1899] — reject a client-supplied clone-capable engine slot that would
     redirect rendering to an artifact this exact character didn't already
     own on disk. `voice-mapping.ts`'s `pickVoiceForEngine` resolves the

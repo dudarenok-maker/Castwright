@@ -892,6 +892,27 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     await waitFor(() => expect(store.getState().cast.characters[0]).toEqual({ ...marlow, ...own }));
   });
 
+  it.each([
+    ['with the rows in the answer', [{ id: 'marlow', voiceUuid: 'u-new' }]],
+    ['with none', undefined],
+  ])('an assign removes the shared-voice mark, %s (#6283)', async (_what, castVoices) => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'], castVoices });
+    const marked: Character = { ...marlow, voiceId: 'v', sharedVoiceId: 'v' };
+    const store = makeVoiceLibraryStore([entry]);
+    store.dispatch(castActions.setCharacters([marked]));
+    rtlRender(
+      <Provider store={store}>
+        <VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marked]} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.qwen?.name ?? store.getState().cast.characters[0].voiceUuid).toBeTruthy(),
+    );
+    expect(store.getState().cast.characters[0].sharedVoiceId).toBeUndefined();
+  });
+
   /* #1896 — the panel's assign dispatch was fire-and-forget: a server
      rejection (revoked / not-ready / wrong-engine 409) vanished silently,
      with nothing telling the user their assign didn't happen. Mirrors

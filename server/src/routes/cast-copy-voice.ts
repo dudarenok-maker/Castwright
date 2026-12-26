@@ -186,6 +186,8 @@ castCopyVoiceRouter.post(
           };
           if (!next.voiceStyle) delete next.voiceStyle;
           delete next.matchFactors;
+          /* #6283 — this row now has a voice of its own. */
+          delete next.sharedVoiceId;
           delete (next as CastCharacter).overrideTtsVoice;
           cast.characters[i] = next;
           try {
