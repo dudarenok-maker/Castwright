@@ -476,7 +476,18 @@ If a model download stops moving, add `HF_HUB_DISABLE_XET=1` to `server/.env`, r
 
 ### Qwen fails to load after `pip uninstall qwen-tts`
 
-The old `qwen-tts` package and `qwen-tts-hf` use the same folder, so uninstalling `qwen-tts` by hand deletes the files Qwen now runs on, and **Repair** cannot fix it because `qwen-tts-hf` still reads as installed. From the Castwright folder, run this and then restart:
+The old `qwen-tts` package and `qwen-tts-hf` use the same folder, so uninstalling `qwen-tts` by hand deletes the files Qwen now runs on, and **Repair** cannot fix it because `qwen-tts-hf` still reads as installed. Run the command for your kind of install, then restart.
+
+An installed release (the [versioned layout](#updating) with `releases/` and `venv/`), from the install folder:
+
+```
+# Windows
+venv\Scripts\python.exe -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+# macOS / Linux
+venv/bin/python -m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1
+```
+
+A source checkout (including Pinokio), from the Castwright folder:
 
 ```
 # Windows
