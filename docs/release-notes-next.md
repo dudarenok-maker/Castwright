@@ -52,7 +52,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 - **A chapter after an analyzer fallback is sized for the engine that will run it (#6263).** In both analysis jobs, the first phase 1 chapter after phase 0 had already switched (or after a switch during the local context warm-up) was chunked for the failed local or endpoint model, so a small window cut it into more sections than the fallback needs. In the whole-book job, the same applied to the first phase 0 chapter after phase 1 made the switch, which could also trim its cast list and raise a small-window warning for the model no longer in use. Sizing and the stage 2 format now come from one reading of the engine and model in use.
 
-- **An analyzer fallback is recorded in the book state (#6266).** When an analysis run switches to its fallback analyzer, `state.json`'s `analysisProvenance` gains `fallbacks`: one entry per phase (0 = cast, 1 = sentences) with the target engine and model and the reason. `engine` and `model` stay the configured ones, a run without a switch writes no `fallbacks`, and nothing in the app reads it.
+- **An analyzer fallback is recorded in the book state (#6266).** When an analysis run switches to its fallback analyzer, `state.json`'s `analysisProvenance` gains `fallbacks`: one entry per phase (0 = cast, 1 = sentences) with the target engine and model and the reason. `engine` and `model` stay the configured ones, a run without a switch writes no `fallbacks`, and nothing in the app reads it. The list covers only the run that finished: a resumed run does not carry an earlier run's switch, even for chapters it reuses. The front-matter check's switch is logged but not listed.
 
 ## 🛠️ Fixes
 

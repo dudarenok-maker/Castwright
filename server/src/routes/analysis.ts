@@ -4777,10 +4777,11 @@ function servingModelId(selection: AnalyzerSelection, current: string, servedBy?
 }
 
 /* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first.
-   #6266 — it is also recorded once per phase (the first wins), for analysisProvenance. */
-function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, phase: 0 | 1, selection: AnalyzerSelection, reason: string): void {
+   #6266 — it is also recorded once per phase (the first wins), for analysisProvenance. A null phase
+   (the front-matter check, neither cast detection nor sentence attribution) is logged only. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, phase: 0 | 1 | null, selection: AnalyzerSelection, reason: string): void {
   const { fallbackEngine: engine, fallbackModel: model } = selection;
-  if (engine && model && !job.fallbacks?.some((f) => f.phase === phase)) (job.fallbacks ??= []).push({ phase, engine, model, reason });
+  if (phase !== null && engine && model && !job.fallbacks?.some((f) => f.phase === phase)) (job.fallbacks ??= []).push({ phase, engine, model, reason });
   if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
@@ -9317,7 +9318,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis', manuscriptId, 0, selection, reason);
+        logFallbackSwitch(job, 'analysis', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -11676,7 +11677,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis-subset', manuscriptId, 0, selection, reason);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -12082,7 +12083,7 @@ async function runSubsetAnalyzerJobBody(
                   /* #2267/#2275 C3 — see the matching comment at the main
                      route's persist site above. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(subsetPerChapterMaxMergedTurns),
-                  ...(job.fallbacks?.length ? { fallbacks: [...job.fallbacks].sort((a, b) => a.phase - b.phase) } : {}),
+                  ...(job.fallbacks?.length ? { fallbacks: job.fallbacks } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };

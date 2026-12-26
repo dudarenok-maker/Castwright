@@ -358,8 +358,10 @@ export interface BookStateJson {
     maxMergedTurnsInParagraph?: number;
     /** #6266 — the phases that switched to the fallback analyzer in this run
         (0 = cast, 1 = sentences), at most one entry per phase, with the target
-        and the reason. Optional/additive: absent means this run did not switch,
-        or the file is older than the field; no reader may require it. */
+        and the reason. The list covers only the run that finished: a resumed run
+        does not carry an earlier run's switch, even for chapters it reuses.
+        Optional/additive: absent means this run did not switch, or the file is
+        older than the field; no reader may require it. */
     fallbacks?: Array<{ phase: 0 | 1; engine: string; model: string; reason: string }>;
   };
 }
