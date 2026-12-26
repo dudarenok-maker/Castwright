@@ -1311,3 +1311,42 @@ describe('epubChapterHtml — a manifest href that throws, as in epub2 getChapte
     expect(outcome(() => epubChapterHtml(book, 'c1', raw))).toBe(outcome(() => real(book, raw)));
   });
 });
+
+/* #6245 — ruby readings are dropped from version 9 on both EPUB paths. The second
+   chapter link (<a href="">) sends the book through the raw-zip reader. */
+describe('parseEpub — Japanese ruby readings by extractorVersion (#6245)', () => {
+  const chapter = (extra: string) =>
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
+    '<h1><ruby>漢<rt>かん</rt></ruby>字の話</h1>' +
+    `<p>彼は<ruby>漢字<rt>かんじ</rt></ruby>を読んだ。${extra}</p></body></html>`;
+
+  it.each([
+    ['epub2', '', ''],
+    ['raw-zip', '<a href="">注</a>', '注'],
+  ])('%s path: drops the readings at 9 and keeps version 8 output', async (_path, extra, tail) => {
+    const buf = await buildSingleChapterEpub(chapter(extra), 'Chapter 1');
+    const v9 = await parseEpub(buf, { fileName: 'ruby.epub', extractorVersion: 9 });
+    expect(v9.chapters[0].title).toBe('Chapter 1 — 漢字の話');
+    expect(v9.chapters[0].body).toBe(`彼は漢字を読んだ。${tail}`);
+    const v8 = await parseEpub(buf, { fileName: 'ruby.epub', extractorVersion: 8 });
+    expect(v8.chapters[0].title).toBe('Chapter 1 — 漢 かん 字の話');
+    expect(v8.chapters[0].body).toBe(`彼は漢字かんじを読んだ。${tail}`);
+  });
+
+  /* A publisher writes a contents-list label with the readings run into it. */
+  it.each([
+    ['epub2', ''],
+    ['raw-zip', '<a href="">注</a>'],
+  ])('%s path: takes the readings out of a label that is the heading\'s own text', async (_path, extra) => {
+    const html =
+      '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
+      '<h1><ruby>灯台<rt>とうだい</rt></ruby>の<ruby>夜<rt>よる</rt></ruby></h1>' +
+      `<p>彼は来た。${extra}</p></body></html>`;
+    const buf = await buildSingleChapterEpub(html, '灯台とうだいの夜よる');
+    const v9 = await parseEpub(buf, { fileName: 'ruby.epub', extractorVersion: 9 });
+    expect(v9.chapters[0].title).toBe('灯台の夜');
+    expect(v9.chapters[0].body).not.toContain('灯台');
+    const v8 = await parseEpub(buf, { fileName: 'ruby.epub', extractorVersion: 8 });
+    expect(v8.chapters[0].title).toBe('灯台とうだいの夜よる');
+  });
+});

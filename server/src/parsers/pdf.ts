@@ -24,7 +24,7 @@
    vM"). */
 
 import { PDFParse } from 'pdf-parse';
-import { parseText, parseSeriesFromTitle, isNumberedChapterHeading } from './text.js';
+import { parseText, parseSeriesFromTitle, isNumberedChapterHeading, readingNoteCleaner } from './text.js';
 import type { ParsedManuscript } from './text.js';
 import { isLikelyFrontMatterTitle } from './front-matter.js';
 import {
@@ -678,12 +678,13 @@ export async function parsePdf(
        titles rather than risk labelling chapter 5's audio as "The
        Beginning". */
     let chs = parsedText.chapters;
+    const clean = readingNoteCleaner(t, opts.extractorVersion);
     /* The titles as the text gives them: what rule C's half-of-the-titles check compares. */
     let own = chs;
     if (located) {
       /* The located titles go back by the heading each chapter came from, not by
          position: parseText drops a body-less heading and adds a preamble chapter. */
-      chs = own = restoreOutlineTitles(chs, from, located);
+      chs = own = restoreOutlineTitles(chs, from, located, clean);
     } else {
       const outlineTitles = extractOutlineTitles(outline);
       if (outlineTitles && outlineTitles.length === chs.length) {
@@ -691,7 +692,7 @@ export async function parsePdf(
            `titleSynthesized` flag no longer applies. */
         chs = chs.map((c, i) => {
           const { titleSynthesized: _drop, ...rest } = c;
-          return { ...rest, title: outlineTitles[i] };
+          return { ...rest, title: clean(outlineTitles[i]) };
         });
       }
     }
@@ -724,9 +725,11 @@ export async function parsePdf(
       const heads = detectAnywhereHeadings(typography, TYPO_DEFAULTS);
       const usable = heads.filter((h) => !BARE_NUMERAL_RE.test(h.text.trim()));
       if (usable.length < 2) return base;
+      /* The base titles are cleaned by parseText, so the headings are too before they are compared. */
+      const clean = readingNoteCleaner(text, opts.extractorVersion);
       const anywhere = viaEntries(usable.map((h) => ({ title: h.text, pageIndex: h.pageIndex, children: [] })));
       if (!more(anywhere)) return base;
-      return base.chapters.length > 3 && keptShare(base.own, heads) < 0.5 ? base : anywhere;
+      return base.chapters.length > 3 && keptShare(base.own, heads.map((h) => ({ text: clean(h.text) }))) < 0.5 ? base : anywhere;
     } catch {
       /* the typography read failed: the rule declines */
       return base;

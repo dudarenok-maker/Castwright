@@ -46,6 +46,7 @@ const base = {
     needsRebuild: null,
     fallback: null,
     job: null,
+    kokoroCpuReason: null,
   },
   info: { gpu: 'cuda · 4/8 GB reserved', vramTotalMb: 8192 },
 };

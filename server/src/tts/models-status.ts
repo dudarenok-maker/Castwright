@@ -5,6 +5,7 @@
    runtime (venv/process) axis and GPU info, and composes over the small
    voice-engine registry. Pure over injected probe results (fs/network I/O lives
    in the route handler, mirroring setup-diagnosis.ts). */
+import type { KokoroCpuReason } from './kokoro-cpu-reason.js';
 import type { RuntimeRebuildInfo } from './runtime-rebuild.js';
 import type { VenvBootstrapJob } from './venv-bootstrap.js';
 import { VOICE_ENGINES, type VoiceEngineId } from './voice-engine-registry.js';
@@ -27,6 +28,8 @@ export interface RuntimeStatus {
   fallback: RuntimeRebuildInfo['fallback'];
   /** The running runtime bootstrap job, or null. */
   job: VenvBootstrapJob | null;
+  /** Why Kokoro has no GPU support, or null. See kokoro-cpu-reason.ts. */
+  kokoroCpuReason: KokoroCpuReason | null;
 }
 
 /** #2533 — this module's own `state` field stays the disk-only/coarse 4-value

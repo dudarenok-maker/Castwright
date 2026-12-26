@@ -37,7 +37,14 @@ import {
 } from './venv-migration.mjs';
 import { resolveInstallProfile } from './accelerator-profile.mjs';
 import { planTorchPreinstall } from './install-torch.mjs';
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite } from './install-ort.mjs';
+import {
+  planOrtSwap,
+  applyOrtMarkerDelete,
+  applyOrtMarkerWrite,
+  fallBackToCpuOrt,
+  ortSwapComplete,
+  ORT_LOAD_CHECK,
+} from './install-ort.mjs';
 import { coquiPipInstallSteps } from './install-coqui.mjs';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
@@ -166,9 +173,10 @@ function writeFallbackMarker(venvDir, requested, effective, reason) {
  * ROCm wheels are alpha previews, so if any amd step fails it FALLS BACK to a CPU
  * install — the app still works (degraded to CPU, surfaced via the fallback marker
  * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. nvidia/cpu/
- * apple install their overlay directly (a failure there is fatal → throws). The
- * torch/ort steps use the same pure planners as the standalone install scripts.
- * `runPip` is injectable for tests.
+ * apple install their overlay directly (a failure there is fatal → throws). A
+ * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
+ * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
+ * standalone install scripts. `runPip` and `ortLoads` are injectable for tests.
  * @returns {string} the effective profile ('amd', or 'cpu' on an amd→cpu fallback)
  */
 export function installForProfile(
@@ -185,6 +193,12 @@ export function installForProfile(
   platform = process.platform,
   venvDir = null,
   marker = REAL_MARKER,
+  ortLoads = () => {
+    if (process.env.VITEST) {
+      throw new Error('installForProfile: real load check refused under vitest (#3712); inject ortLoads');
+    }
+    return spawnSync(venvPy, ORT_LOAD_CHECK, { stdio: 'inherit', windowsHide: true }).status === 0;
+  },
 ) {
   const plan = planOrtSwap(profile, platform);
   // Delete FIRST: cpu.txt carries an explicit `onnxruntime` line, and the
@@ -259,14 +273,15 @@ export function installForProfile(
   // Put the right Kokoro ONNX runtime in place. The overlay lands plain
   // `onnxruntime` (kokoro-onnx's core dep); nvidia swaps it for onnxruntime-gpu so
   // CUDAExecutionProvider is actually available (a missing swap = silent CPU-only
-  // Kokoro on a GPU box). A swap failure is fatal here — better to fail the install
-  // loudly than ship a GPU box that quietly synthesises on the CPU.
+  // Kokoro on a GPU box). A failed swap does not fail the install: Kokoro runs on
+  // the CPU and the install says so. Only a runtime where no ONNX Runtime loads is
+  // fatal (#6170).
   const ort = plan;
   if (ort.action === 'swap') {
     log(`swapping ONNX runtime → the ${profile} GPU build`);
+    let failure = null;
     for (const step of ort.steps) {
       if (!runPip(step)) {
-        if (venvDir) marker.del(venvDir, ort);
         // Pass 3 review finding N8 (PR #2617): a failure of the cuDNN/cublas
         // step (extraRuntimeSteps, #2600) used to be reported as "ONNX
         // runtime swap failed" too -- the same headline the actual
@@ -276,10 +291,31 @@ export function installForProfile(
         // hiccup on the cuDNN download doesn't read as an ORT-swap problem.
         const isRuntimeDepsStep = step.some((arg) => arg.startsWith('nvidia-'));
         const label = isRuntimeDepsStep ? 'cuDNN/cublas runtime install' : 'ONNX runtime swap';
-        throw new Error(`${label} failed (pip ${step.join(' ')}) for the ${profile} overlay`);
+        failure = new Error(`${label} failed (pip ${step.join(' ')}) for the ${profile} overlay`);
+        log(failure.message);
+        break;
       }
     }
-    if (venvDir) marker.write(venvDir, ort);
+    if (!failure && venvDir) {
+      try {
+        marker.write(venvDir, ort);
+      } catch (err) {
+        failure = err;
+        // The detail can carry a path, so it stays off the progress line.
+        log('ONNX runtime marker write failed');
+        process.stderr.write(`${err instanceof Error ? err.message : err}\n`);
+      }
+    }
+    if (failure) {
+      if (venvDir) marker.del(venvDir, ort);
+      if (!fallBackToCpuOrt({ runPip, ortLoads })) throw failure;
+      if (!(venvDir && ortSwapComplete(venvDir, ort.ortPackage))) {
+        log(
+          'Kokoro will run on the CPU, which is slower: its GPU support could not be installed. ' +
+            'The other voice engines still use the graphics card.',
+        );
+      }
+    }
   }
   return profile;
 }
@@ -331,9 +367,9 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
   }
 }
 
-/** `runPip` (see installForProfile) and `runPython` (the Coqui update) are
-    injectable for tests. */
-export function main({ runPip, runPython } = {}) {
+/** `runPip` and `ortLoads` (see installForProfile) and `runPython` (the Coqui
+    update) are injectable for tests. */
+export function main({ runPip, runPython, ortLoads } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -369,7 +405,7 @@ export function main({ runPip, runPython } = {}) {
     const venvPy = venvPythonPath(venvDir, platform);
     // installForProfile returns the EFFECTIVE profile — amd may degrade to cpu if
     // the ROCm install fails, so re-stamp the profile + its reqHash accordingly.
-    const effective = runInstall(venvPy, profile, venvDir, runPip);
+    const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads);
     const constraintList = process.env.PIP_CONSTRAINT;
     if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
     const effReq = resolveRequired(SIDECAR_DIR, effective);
@@ -399,7 +435,7 @@ export function main({ runPip, runPython } = {}) {
 
   const venvPy = venvPythonPath(venvDir, platform);
   // Effective profile — amd may degrade to cpu on a ROCm-install failure.
-  const effective = runInstall(venvPy, profile, venvDir, runPip);
+  const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads);
 
   // Stamp the tag of the REAL interpreter, not the required tag, so a
   // mis-supplied 3.11 python stamps cp311 (a later run then flags it). Stamp the
@@ -419,9 +455,17 @@ export function main({ runPip, runPython } = {}) {
 
 /** Wrap installForProfile so a hard (non-fallback) failure prints a clean message
     and exits non-zero instead of dumping a stack — preserving the prior CLI UX. */
-function runInstall(venvPy, profile, venvDir, runPip) {
+function runInstall(venvPy, profile, venvDir, runPip, ortLoads) {
   try {
-    return installForProfile(venvPy, profile, runPip, process.platform, venvDir);
+    return installForProfile(
+      venvPy,
+      profile,
+      runPip,
+      process.platform,
+      venvDir,
+      undefined,
+      ortLoads,
+    );
   } catch (err) {
     process.stderr.write(`[bootstrap-venv] FAIL: ${err instanceof Error ? err.message : err}\n`);
     process.exit(1);
