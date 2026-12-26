@@ -67,6 +67,9 @@ export const characterSchema = z
     /* The voiceUuids that were declined, recorded with the books above: "not THIS
      voice" also excludes another book holding the same uuid. Same ownership. */
     declinedVoiceUuids: z.array(z.string().min(1)).optional(),
+    /* #6283 — the shared-voice mark: it counts only while it equals `voiceId`.
+     Server-owned. Optional + additive. */
+    sharedVoiceId: z.string().optional(),
     tone: toneSchema.optional(),
     /* Optional voice-shaping hints. The skill prompt asks for these so the
      TTS picker doesn't have to scrape pronouns out of the description. Kept
@@ -331,8 +334,8 @@ export const analyzerCharacterSchema = characterSchema
      writer); the analyzer is never asked for it, so it stays out of the grammar.
      #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
      overlay and the not-linked-to route) writes it, so the grammar's entry shape
-     omits it. */
-  .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true })
+     omits it. #6283 — `sharedVoiceId` is server-owned too. */
+  .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true, sharedVoiceId: true })
   .extend({
     tone: requiredToneSchema,
     gender: z.enum(['male', 'female', 'neutral']),

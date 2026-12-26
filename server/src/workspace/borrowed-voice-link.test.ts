@@ -1,7 +1,12 @@
 /* #6243 -- which rows only borrowed their voice link. src/lib/voice-status.test.ts holds the same
    table for the browser's copy of the rule: change both. */
 import { describe, expect, it, vi } from 'vitest';
-import { borrowsVoiceLink, withoutDeadSlots, type BorrowableRow } from './borrowed-voice-link.js';
+import {
+  borrowsVoiceLink,
+  withoutDeadSlots,
+  withoutVoiceLink,
+  type BorrowableRow,
+} from './borrowed-voice-link.js';
 
 /* The voices folder opens; `statCode` is what a look at the voice file fails with. */
 const fsFault = vi.hoisted(() => ({ statCode: 'ENOENT' }));
@@ -83,5 +88,30 @@ describe('withoutDeadSlots (#6243)', () => {
     fsFault.statCode = code;
     const rows: Row[] = [{ id: 'v' }, { id: 'bob', voiceId: 'v', ...slot }];
     expect(!!(await withoutDeadSlots(rows))[1].overrideTtsVoices?.qwen).toBe(served);
+  });
+});
+
+/* #6283 -- the saved shared-voice mark. It counts only while it equals `voiceId`. */
+describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
+  const other: Row = { id: 'v', voiceId: 'v', ...slot };
+
+  it.each<[string, Row]>([
+    ["another row's id as voiceId", { id: 'bob', voiceId: 'v' }],
+    ['a title-only matchedFrom', { id: 'bob', voiceId: 'v', matchedFrom: {} }],
+  ])('%s: a mark equal to voiceId means not borrowed', (_what, row) => {
+    expect(borrowsVoiceLink(row, [other, row])).toBe(true);
+    const marked: Row = { ...row, sharedVoiceId: 'v' };
+    expect(borrowsVoiceLink(marked, [other, marked])).toBe(false);
+  });
+
+  it('a mark that differs from voiceId changes nothing', () => {
+    const row: Row = { id: 'bob', voiceId: 'v', sharedVoiceId: 'w' };
+    expect(borrowsVoiceLink(row, [other, row])).toBe(true);
+    const own: Row = { id: 'bob', voiceId: 'bob', sharedVoiceId: 'w' };
+    expect(borrowsVoiceLink(own, [other, own])).toBe(false);
+  });
+
+  it('withoutVoiceLink drops the mark', () => {
+    expect(withoutVoiceLink<Row>({ id: 'bob', voiceId: 'v', sharedVoiceId: 'w' })).toEqual({ id: 'bob' });
   });
 });

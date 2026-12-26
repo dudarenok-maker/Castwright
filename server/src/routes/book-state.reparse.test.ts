@@ -377,6 +377,7 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
             ttsEngine: 'qwen',
             voiceStyle: 'warm, earnest',
             notLinkedTo: [{ bookId: 'b1', characterId: 'wren-teen' }],
+            sharedVoiceId: 'wren',
             // analyzer-owned fields that must NOT be snapshotted:
             lines: 99,
             evidence: ['something'],
@@ -405,6 +406,7 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
       ttsEngine: 'qwen',
       voiceStyle: 'warm, earnest',
       notLinkedTo: [{ bookId: 'b1', characterId: 'wren-teen' }],
+      sharedVoiceId: 'wren',
     });
     // analyzer-owned data is NOT carried.
     expect(c.lines).toBeUndefined();
