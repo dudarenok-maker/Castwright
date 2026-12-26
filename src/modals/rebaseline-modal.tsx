@@ -494,12 +494,15 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           const cur = withoutBorrowedVoice(row);
           /* #6243: the server drops a borrowed link from a row it writes. */
           const borrowed = borrowsVoiceLink(cur, castBefore);
+          const voiceId = linked.canonicalVoiceId ?? cur.voiceId;
           dispatch(
             castActions.updateCharacter({
               ...cur,
               ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
               ...(borrowed && !hasSlot(cur) ? { voiceUuid: undefined } : {}),
-              voiceId: linked.canonicalVoiceId ?? cur.voiceId,
+              voiceId,
+              /* #6283 — another row's id as `voiceId` reads as borrowed without the mark. */
+              sharedVoiceId: voiceId !== id ? voiceId : undefined,
               ttsEngine: 'qwen',
               ...(id === character.id && homeBookId === loadedBookId ? { voiceStyle: p.persona } : {}),
               overrideTtsVoices: {

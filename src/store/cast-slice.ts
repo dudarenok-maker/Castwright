@@ -20,6 +20,7 @@ const COPIED_VOICE_KEYS = [
   'declinedVoiceFrom',
   'declinedVoiceUuids',
   'borrowedVoice',
+  'sharedVoiceId',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -62,6 +63,10 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+/* #6283 — the shared-voice mark stays with the `voiceId` a kept row keeps. */
+const keptMark = (existing: Character): Partial<Character> =>
+  existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {};
+
 /* Overlay locally-known voice / design fields onto a fresh analyser-snapshot
    entry, matched by id. The analyser doesn't know about the user's voice
    matches, designed Qwen voices, "not the same person" decisions or manually-
@@ -81,6 +86,7 @@ function overlaySnapshotEntry(existing: Character | undefined, inc: Character): 
     ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
     voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
     ...keptBorrowed(existing, inc),
+    ...keptMark(existing),
     notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
     aliases: unionAliases(existing.aliases, inc.aliases),
   };
@@ -314,6 +320,12 @@ export const castSlice = createSlice({
         if (a.payload.row[key] === undefined) delete c[key];
         else Object.assign(c, { [key]: a.payload.row[key] });
       }
+    },
+    /* #6283 — mirror of a route that gave this one row a voice, or took it off, and so removed
+       its shared-voice mark. Local-only, no persist rule: the cast save takes it from disk. */
+    clearSharedVoiceMark: (s, a: PayloadAction<{ characterId: string }>) => {
+      const c = s.characters.find((x) => x.id === a.payload.characterId);
+      if (c) delete c.sharedVoiceId;
     },
     /* Pin a character's voice so subsequent regenerates preserve it. The
        Profile Drawer's Lock button dispatches this; the change-log slice
@@ -556,6 +568,7 @@ export const castSlice = createSlice({
             ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
             voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
             ...keptBorrowed(existing, inc),
+            ...keptMark(existing),
             notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
             aliases: unionAliases(existing.aliases, inc.aliases),
           };
@@ -640,6 +653,7 @@ export const castSlice = createSlice({
           ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
           voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
           ...keptBorrowed(existing, inc),
+          ...keptMark(existing),
           notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
           aliases: unionAliases(existing.aliases, inc.aliases),
         };

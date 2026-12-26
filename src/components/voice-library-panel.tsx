@@ -315,6 +315,8 @@ export function VoiceLibraryPanel({
                           );
                         }
                       };
+                      /* #6283 — this row now has a voice of its own. */
+                      dispatch(castActions.clearSharedVoiceMark({ characterId }));
                       dispatch(takeCastVoices(before, castVoices, mirror));
                       /* Only reachable for coqui in practice — qwen is
                          unconditional, and coqui is the only OTHER

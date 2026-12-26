@@ -561,6 +561,9 @@ export function ProfileDrawer({
           );
         }
       };
+      /* #6283 — this row now has a voice of its own. Before the answer is taken, which keeps
+         every field it does not carry. */
+      dispatch(castActions.clearSharedVoiceMark({ characterId: character.id }));
       dispatch(takeCastVoices(before, castVoices, mirror));
       /* designedVoiceId/stagedVoiceUuid feed Qwen-only derived state
          (sample-subject construction, redesign/compare gating) elsewhere in
@@ -617,6 +620,10 @@ export function ProfileDrawer({
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
+      /* #6283 — the server removes the mark only when it took a voice away. */
+      if (cleared.length > 0) {
+        dispatch(castActions.clearSharedVoiceMark({ characterId: character.id }));
+      }
       for (const engine of cleared) {
         dispatch(
           castActions.clearOverrideVoiceSlot({
@@ -2398,6 +2405,7 @@ export function ProfileDrawer({
                 /* #6243 — its own id may name another character in another book, so a row
                    that borrowed its link is written here and nowhere else. */
                 const ownRowOnly = borrowsLink;
+                if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
