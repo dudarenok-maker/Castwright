@@ -7545,6 +7545,9 @@ class QwenEngine(Engine):
         # `low_cpu_mem_usage`, so no load kwarg guards against it; the retry loop
         # below recovers it in-process.
         common = {"dtype": torch.bfloat16}
+        # Given a model name, the library retries every lookup for about two
+        # minutes with no network before it uses the same cached files (#6342).
+        model_source = _local_qwen_snapshot(model_id)
         # Reclaim-on-failure (side-11 / 2026-05-31): a load that raises AFTER it
         # has materialised weights — most commonly `inner.to(device)` hitting a
         # CUDA OOM partway through the move when the card is already pressured —
@@ -7570,7 +7573,7 @@ class QwenEngine(Engine):
                 try:
                     with _suppress_code_predictor_log():
                         model = Qwen3TTSModel.from_pretrained(
-                            model_id, attn_implementation=attn_impl, **common
+                            model_source, attn_implementation=attn_impl, **common
                         )
                 except (ValueError, TypeError) as e:
                     # Only an old transformers/qwen_tts build that doesn't know the
@@ -7582,7 +7585,7 @@ class QwenEngine(Engine):
                         attn_impl, e,
                     )
                     with _suppress_code_predictor_log():
-                        model = Qwen3TTSModel.from_pretrained(model_id, **common)
+                        model = Qwen3TTSModel.from_pretrained(model_source, **common)
                 # Move the inner nn.Module to the device and resync the wrapper's cached
                 # device (the wrapper has no `.to()` — see docstring point 1).
                 inner = getattr(model, "model", None)
@@ -12112,6 +12115,41 @@ def _qwen_hub_cache_dir() -> str:
         return os.path.join(home, "hub")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(base, "huggingface", "hub")
+
+
+# Every file a Qwen3TTSModel load reads.
+_QWEN_SNAPSHOT_FILES = (
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "speech_tokenizer/config.json",
+    "speech_tokenizer/model.safetensors",
+    "speech_tokenizer/preprocessor_config.json",
+)
+
+
+def _local_qwen_snapshot(model_id: str) -> str:
+    """The cached snapshot folder of `model_id` when every file a load needs is
+    in it; otherwise `model_id` unchanged, so the library downloads what is
+    missing."""
+    repo_dir = os.path.join(
+        _qwen_hub_cache_dir(), "models--" + model_id.replace("/", "--")
+    )
+    try:
+        with open(os.path.join(repo_dir, "refs", "main"), encoding="utf-8") as fh:
+            snapshot = os.path.join(repo_dir, "snapshots", fh.read().strip())
+        if all(
+            os.path.isfile(os.path.join(snapshot, name))
+            for name in _QWEN_SNAPSHOT_FILES
+        ):
+            return snapshot
+    except OSError:
+        pass
+    return model_id
 
 
 _QWEN_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".gguf", ".pt")
