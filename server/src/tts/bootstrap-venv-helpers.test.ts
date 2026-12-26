@@ -383,6 +383,12 @@ describe('installForProfile: Kokoro falls back to the CPU (#6170)', () => {
     expect(ORT_LOAD_CHECK[0]).toBe('-c');
   });
 
+  /* A gutted package still imports, as an empty namespace package (plan 311). */
+  it('the load check asks for more than a plain import', () => {
+    expect(ORT_LOAD_CHECK[1]).toContain('o.InferenceSession');
+    expect(ORT_LOAD_CHECK[1]).toContain('assert o.get_version_string() == o.__version__');
+  });
+
   it('main() writes the stamp with profile nvidia after a fallback', () => {
     const d = venv({ owner: 'plain' });
     const py = venvPythonPath(d, process.platform);

@@ -73,6 +73,8 @@ describe('readKokoroCpuReason', () => {
 
   it('is null when the runtime is unfinished', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    // Without a stamp the profile resolves to 'cpu', which is null by itself.
+    vi.stubEnv('ACCELERATOR', 'nvidia');
     runtime({ owner: 'plain' }, null);
     expect(readKokoroCpuReason('/repo')).toBeNull();
   });
