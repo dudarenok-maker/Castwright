@@ -494,3 +494,36 @@ describe('parseMobi - legacy filepos TOC titles (#5734)', () => {
     expect((await run(4)).chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2']);
   });
 });
+
+/* #6245 — the shape a Calibre-made AZW3 hands over (ruby tags intact). Calibre's
+   legacy MOBI output has no ruby tags left, so the `.mobi` rows cover a legacy
+   file that does keep them. */
+describe.each(['book.mobi', 'book.azw3'])('parseMobi — Japanese ruby readings in %s (#6245)', (fileName) => {
+  const parse = (extractorVersion: number) =>
+    parseMobi(mobiBufferWithEncryption(0), { extractorVersion, fileName });
+  const japanese =
+    '<h1><ruby>朝<rp>（</rp><rt>あさ</rt><rp>）</rp></ruby>の<ruby>庭<rt>にわ</rt></ruby></h1>' +
+    '<p>弟は<ruby>学校<rt>がっこう</rt></ruby>へ歩いた。</p>' +
+    '<p>母は<ruby>料<rt>りょう</rt>理<rt>り</rt></ruby>が好きです。</p>';
+
+  it('drops the readings from the title and body at version 9', async () => {
+    chaptersMock = [{ id: 'c1', html: japanese }];
+    const out = await parse(9);
+    expect(out.chapters[0].title).toBe('朝の庭');
+    expect(out.chapters[0].body).toBe('弟は学校へ歩いた。\n\n母は料理が好きです。');
+  });
+
+  it('keeps the readings at version 8', async () => {
+    chaptersMock = [{ id: 'c1', html: japanese }];
+    const out = await parse(8);
+    expect(out.chapters[0].title).toBe('朝 （ あさ ） の 庭 にわ');
+    expect(out.chapters[0].body).toBe('弟は学校がっこうへ歩いた。\n\n母は料りょう理りが好きです。');
+  });
+
+  it('leaves a Chinese chapter unchanged at version 9', async () => {
+    chaptersMock = [{ id: 'c1', html: '<h1>第一章</h1><p>他去<ruby>学校<rt>xué xiào</rt></ruby>。</p>' }];
+    const out = await parse(9);
+    expect(out.chapters).toEqual((await parse(8)).chapters);
+    expect(out.chapters[0].body).toContain('xué xiào');
+  });
+});
