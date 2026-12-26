@@ -13,6 +13,7 @@
 import { useState } from 'react';
 import { PrimaryButton } from './primitives';
 import { useInstallJobPoll } from '../hooks/use-install-job-poll';
+import type { KokoroCpuReason } from './kokoro-cpu-notice';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface KokoroInstallJob {
@@ -20,15 +21,20 @@ export interface KokoroInstallJob {
   status: 'detecting' | 'installing' | 'installed' | 'error';
   step: string | null;
   error: string | null;
+  /** What the ONNX runtime restore did (#6170). */
+  ortOutcome?: 'not-needed' | 'already-in-place' | 'swapped' | 'cpu-fallback' | null;
   startedAt: number;
   updatedAt: number;
 }
 
 export function KokoroInstall({
   status,
+  cpuReason,
   onInstalled,
 }: {
   status: { state: EngineHealthState; packageBroken: boolean; packageFault: PackageFault };
+  /** Why Kokoro runs on the CPU, or null when it does not (#6170). */
+  cpuReason?: KokoroCpuReason | null;
   onInstalled?: () => void;
 }) {
   const [job, setJob] = useState<KokoroInstallJob | null>(null);
@@ -53,12 +59,22 @@ export function KokoroInstall({
 
   const ready = (status.state === 'ready' || status.state === 'loaded') && !status.packageBroken;
 
+  /* Only `not-installed` can be retried: on ARM (`no-build`) every install ends
+     `cpu-fallback`, and trying again cannot help. */
+  const gpuSupportFailed =
+    cpuReason === 'not-installed' && job?.ortOutcome === 'cpu-fallback' ? (
+      <p className="text-xs text-amber-800">
+        The GPU support could not be installed. Check your internet connection and free disk space,
+        then try again. The server log has the details.
+      </p>
+    ) : null;
+
   if (!job || job.status === 'installed') {
     if (ready) {
       return (
         <div
           data-testid="kokoro-install-ready"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4"
+          className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 space-y-2"
         >
           <div className="flex items-center gap-3">
             <span className="w-2 h-2 rounded-full bg-emerald-600" />
@@ -77,6 +93,24 @@ export function KokoroInstall({
               Re-check
             </button>
           </div>
+          {cpuReason === 'no-build' && (
+            <p className="text-xs text-amber-800">It runs on the CPU on this machine.</p>
+          )}
+          {cpuReason === 'not-installed' && (
+            <div className="flex items-center gap-3 flex-wrap">
+              <p className="flex-1 text-xs text-amber-800">It runs on the CPU for now.</p>
+              <button
+                type="button"
+                onClick={() => void startInstall()}
+                disabled={busy}
+                className="min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs font-semibold text-ink hover:bg-ink/5 disabled:opacity-50"
+              >
+                {busy ? 'Starting…' : 'Try the GPU again'}
+              </button>
+            </div>
+          )}
+          {gpuSupportFailed}
+          {error && <p className="text-xs text-rose-700">{error}</p>}
         </div>
       );
     }
@@ -228,6 +262,7 @@ export function KokoroInstall({
     >
       <p className="text-sm font-semibold text-rose-900">Kokoro install failed</p>
       <p className="text-xs text-rose-900/80">{job.error ?? 'Install failed.'}</p>
+      {gpuSupportFailed}
       <PrimaryButton variant="dark" onClick={startInstall} icon={false}>
         {busy ? 'Retrying…' : 'Try again'}
       </PrimaryButton>

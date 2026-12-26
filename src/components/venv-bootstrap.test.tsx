@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { VenvBootstrap } from './venv-bootstrap';
+import { KOKORO_CPU_SENTENCE } from './kokoro-cpu-notice';
 
 const fetchMock = vi.fn();
 
@@ -308,5 +309,20 @@ describe('VenvBootstrap — card not checked yet (#6264)', () => {
     fireEvent.click(screen.getByRole('button', { name: /rebuild the runtime/i }));
     expect(screen.queryByText(/The CPU runtime takes/)).not.toBeInTheDocument();
     expect(screen.getByText(/8 GB of disk space for NVIDIA/)).toBeInTheDocument();
+  });
+});
+
+/* #6170 — the runtime card says why Kokoro is on the CPU. */
+describe('VenvBootstrap — Kokoro on the CPU', () => {
+  const ready = { installedOnDisk: true, pythonFound: true, process: 'ready' } as const;
+
+  it.each(['no-build', 'not-installed'] as const)('shows the %s sentence in the ready state', (reason) => {
+    render(<VenvBootstrap status={{ ...ready, kokoroCpuReason: reason }} />);
+    expect(screen.getByText(KOKORO_CPU_SENTENCE[reason])).toBeInTheDocument();
+  });
+
+  it('shows no sentence for a null reason', () => {
+    render(<VenvBootstrap status={{ ...ready, kokoroCpuReason: null }} />);
+    expect(screen.queryByText(/Kokoro runs on the CPU/)).not.toBeInTheDocument();
   });
 });

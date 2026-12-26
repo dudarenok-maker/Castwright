@@ -139,3 +139,73 @@ describe('KokoroInstall — install job', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
 });
+
+/* #6170 — Kokoro on the CPU. */
+describe('KokoroInstall — Kokoro on the CPU', () => {
+  const ready = { state: 'ready', packageBroken: false, packageFault: 'ok' } as const;
+  const couldNot =
+    'The GPU support could not be installed. Check your internet connection and free disk space, then try again. The server log has the details.';
+  const tryAgain = { name: 'Try the GPU again' };
+
+  function stubJob(ortOutcome: string, status: 'installed' | 'error' = 'installed') {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        jsonResponse({ id: '1', status, step: null, error: status === 'error' ? 'download failed' : null, ortOutcome }),
+      ),
+    );
+  }
+
+  it('says it runs on the CPU on this machine for no-build, with no button', () => {
+    render(<KokoroInstall status={ready} cpuReason="no-build" />);
+    expect(screen.getByText('It runs on the CPU on this machine.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', tryAgain)).not.toBeInTheDocument();
+  });
+
+  it('says it runs on the CPU for now for not-installed, with the button', () => {
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    expect(screen.getByText('It runs on the CPU for now.')).toBeInTheDocument();
+    expect(screen.getByRole('button', tryAgain)).toHaveClass('min-h-[44px]');
+  });
+
+  it('says nothing about the CPU for a null reason', () => {
+    render(<KokoroInstall status={ready} cpuReason={null} />);
+    expect(screen.queryByText(/runs on the CPU/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', tryAgain)).not.toBeInTheDocument();
+  });
+
+  it('Try the GPU again POSTs the install job', async () => {
+    stubJob('swapped');
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/kokoro/install', { method: 'POST' }),
+    );
+  });
+
+  it('shows why a retry failed when the job cannot start', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, { status: 500 }));
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    expect(await screen.findByText('start failed: HTTP 500')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['not-installed', 'cpu-fallback', true],
+    ['not-installed', 'swapped', false],
+    ['no-build', 'cpu-fallback', false],
+  ] as const)('after a %s job that ended %s, the failure sentence shows: %s', async (reason, outcome, shown) => {
+    stubJob(outcome);
+    const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    await waitFor(() => expect(screen.getByRole('button', tryAgain)).toBeEnabled());
+    rerender(<KokoroInstall status={ready} cpuReason={reason} />);
+    expect(screen.queryByText(couldNot) !== null).toBe(shown);
+  });
+
+  it('adds the failure sentence to a failed job that ended cpu-fallback', async () => {
+    stubJob('cpu-fallback', 'error');
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    expect(await screen.findByText(couldNot)).toBeInTheDocument();
+  });
+});

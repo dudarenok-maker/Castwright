@@ -1477,3 +1477,22 @@ describe('ModelManagerView voice engine runtime (#433)', () => {
     }
   });
 });
+
+/* #6170 — the Model Manager passes the reason to both cards. */
+describe('ModelManagerView — Kokoro on the CPU', () => {
+  it.each(['no-build', 'not-installed', null] as const)('tells both cards about %s', async (reason) => {
+    vi.mocked(api.getModelsStatus).mockResolvedValue({
+      ...MODELS_STATUS,
+      runtime: { ...MODELS_STATUS.runtime, kokoroCpuReason: reason },
+    });
+    renderManager();
+    const kokoro = await screen.findByTestId('model-row-kokoro');
+    fireEvent.click(within(kokoro).getByTestId('model-install-toggle-kokoro'));
+    await within(kokoro).findByText('Kokoro is installed');
+    await screen.findByTestId('venv-bootstrap-ready');
+    expect(screen.queryAllByText(/runs on the CPU/)).toHaveLength(reason ? 2 : 0);
+    expect(screen.queryAllByRole('button', { name: 'Try the GPU again' })).toHaveLength(
+      reason === 'not-installed' ? 1 : 0,
+    );
+  });
+});

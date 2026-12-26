@@ -401,3 +401,18 @@ describe('StepVoice — card not checked yet (#6264)', () => {
     }
   });
 });
+
+/* #6170 — the wizard passes the reason to both cards. */
+describe('StepVoice — Kokoro on the CPU', () => {
+  it.each(['no-build', 'not-installed', null] as const)('tells both cards about %s', async (reason) => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
+      modelsStatus({ runtime: { ...modelsStatus().runtime, kokoroCpuReason: reason } }),
+    );
+    renderStepVoice();
+    await screen.findByText(/Kokoro is installed/i);
+    expect(screen.queryAllByText(/runs on the CPU/)).toHaveLength(reason ? 2 : 0);
+    expect(screen.queryAllByRole('button', { name: 'Try the GPU again' })).toHaveLength(
+      reason === 'not-installed' ? 1 : 0,
+    );
+  });
+});
