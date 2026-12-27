@@ -55,7 +55,9 @@ export interface LanguageConventions {
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
-      PRESENCE also makes a tag that ends in a colon read its own last clause only.
+      PRESENCE also marks a language that names the speaker before the speech: a tag
+      ending in a colon reads its own last clause only, and only a comma (not a speech
+      verb) puts a following tag ahead of it. See `anchorSpansFromTags`.
       Not `addresseePrepositions`: findSubjectName needs spaces between words. */
   colonAddresseeMarkers?: string[];
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without

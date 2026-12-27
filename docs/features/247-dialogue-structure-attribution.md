@@ -176,14 +176,29 @@ full commit history):
    `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
 6. **A tag that ends in a colon introduces the speech after it (#6491).** In a quote paragraph,
    `anchorSpansFromTags` gives such a tag (`X道：“…”`, `Anne répondit : « … »`) to the following
-   speech and never to the one before, ahead of any tag that follows that speech. All languages.
-   A tag without a colon anchors as before, and so does a dash-paragraph tag that ends in a colon
-   (no quotation follows it). The colon test is `endsInColon`, shared with the tag-clause guard
-   (#2427). For a language that sets `colonAddresseeMarkers` (Chinese), the name and pronoun are
-   read from the tag's last clause only, and a name behind a marker (`A对B道：`) is the person
-   addressed; a clause that names nobody leaves the speech to the model. Not covered: a colon tag
-   alone at the end of a paragraph with the speech in the next one anchors nothing (anchoring is
-   per paragraph).
+   speech. The colon test is `endsInColon`, shared with the tag-clause guard (#2427). A
+   dash-paragraph tag that ends in a colon stands before no quotation and is an ordinary tag.
+   What stays with the speech BEFORE, or goes ahead of the colon tag:
+   - A tag behind the introduced speech that is joined to it (the speech ends in a comma, or the
+     tag opens with a comma or a lowercase letter) keeps it: `Tom waited: “No,” said Anne.`
+     Without `colonAddresseeMarkers` so does any tag with a speech verb in its first sentence
+     (`“No!” Anne said.`). A beat there does not.
+   - One gap can hold both tags. `“A,” said Tom, and Anne replied: “B”` gives A to Tom and B to
+     Anne. Without the markers the last clause is its own tag only if the words before it hold a
+     speech or beat verb and it names somebody before a speech verb; otherwise the whole gap is
+     one tag (`said Tom, turning to Anne:`, `und er fragte Anna:`). The speech before gets the
+     gap when joined to it or when its first sentence has a speech or beat verb. In Chinese it
+     gets the words before the last clause, and only when joined by a comma.
+   - An earlier tag's continuation never takes a speech that a later colon tag stands behind.
+
+   For a language that sets `colonAddresseeMarkers` (Chinese), the name and pronoun of an
+   introducing tag are read from its last clause only (`、` does not end a clause), and a name
+   behind a marker (`A对B道：`, `A对着B道：`, `A告诉B：`) is the person addressed; a clause that
+   names nobody leaves the speech to the model. Not covered: a colon tag alone at the end of a
+   paragraph with the speech in the next one anchors nothing (anchoring is per paragraph); a
+   speech that ends in `!` or `?` followed by two tags with no comma between them
+   (`„Halt!“ rief Tom und Anna antwortete:`) gives both speeches to Tom; a beat with no listed
+   verb before a colon tag (`“A.” Tom turned away. Anne replied:`) can leave A untagged.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 

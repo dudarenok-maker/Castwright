@@ -1968,6 +1968,37 @@ describe('parser — a tag ending in a colon introduces the next speech (#6491)'
     },
   );
 
+  it('records no pronoun from the person addressed', () => {
+    const [speech] = spansOf(parseChapterStructure('对她说道：“好。”', zhIdx)).filter(
+      (s) => s.kind === 'speech',
+    );
+    expect(speech).not.toHaveProperty('pendingPronoun');
+  });
+
+  it.each([
+    '对', '對', '向', '朝', '冲', '衝', '跟', '给', '給', '问', '問', '看着', '看著', '望着', '望著',
+    '对着', '對著', '冲着', '衝著', '朝着', '朝著', '向着', '向著', '告诉', '告訴', '指着', '指著',
+    '盯着', '盯著', '瞪着', '瞪著',
+  ])('does not take the name behind %s for the speaker', (marker) => {
+    expect(speakersIn(`他${marker}李华说道：“好。”`)).toEqual([undefined]);
+  });
+
+  it('keeps a list of addressed people in one clause', () => {
+    expect(speakersIn('王明对赵云、李华说道：“好。”')).toEqual(['wang']);
+  });
+
+  it('takes the first of two listed speakers', () => {
+    expect(speakersIn('王明、李华说道：“好。”')).toEqual(['wang']);
+  });
+
+  it('passes over a name inside the name of the person addressed', () => {
+    const nested = buildNameIndex(
+      [{ id: 'xiaoming', name: '王小明' }, { id: 'ming', name: '小明' }],
+      conventionsFor('zh')!,
+    );
+    expect(speakersIn('他对王小明说道：“好。”', nested)).toEqual([undefined]);
+  });
+
   it('binds a French colon tag forwards too', () => {
     const fr = buildNameIndex(
       [{ id: 'paul', name: 'Paul' }, { id: 'anne', name: 'Anne' }],

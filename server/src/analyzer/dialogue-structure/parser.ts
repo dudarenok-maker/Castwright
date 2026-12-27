@@ -47,10 +47,10 @@ function endsInColon(text: string): boolean {
   return /[:：]\s*$/u.test(text);
 }
 
-/* #6491 — a quotation mark ends a clause too: a tag can open behind a nested one. */
-const CLAUSE_BREAK_RE = /[。！？…，、；.,!?;—\n”」』]/u;
+/* `、` is left out: it parts the items of a list (`A对B、C道`), not two clauses. */
+const CLAUSE_BREAK_RE = /[。！？…，；.,!?;—]/u;
 
-/** #6491 — the clause of an introducing tag that stands before its colon. */
+/** #6491 — the last clause of an introducing tag, the one before its colon. */
 function introducingClause(text: string): string {
   const clauses = text.replace(/[:：]\s*$/u, '').split(CLAUSE_BREAK_RE);
   return clauses.filter((c) => c.trim()).at(-1) ?? '';
@@ -58,19 +58,21 @@ function introducingClause(text: string): string {
 
 /** Anchor `tag` spans onto adjacent `speech` spans within one paragraph's
     span list (dash-dialogue spans, or a quote-run's interior spans, or the
-    top-level quote+narration/tag span list). Two-phase, highest-precedence
-    first, so a tag can never claim a span that rightfully belongs to a
-    DIFFERENT, later tag in the same paragraph:
-      Phase 0 (#6491, quote paragraphs only — `beforeQuotes`): a tag that ends in a
-      colon introduces the speech right after it, and takes no part in phase 1. In
-      Chinese the speaker is named there, so only its last clause is read. A dash
-      tag ending in a colon stands before no quotation and stays a trailing tag.
-      Phase 1: each other tag anchors its immediately-PRECEDING speech span (its
-      `target`) — this is unambiguous, the tag always belongs to that span.
-      Phase 2: each tag anchors FOLLOWING speech spans, but only up to
-      (exclusive) the next tag in the paragraph, and only spans phase 1 left
-      unanchored (the single-tag continuation case, e.g. "— Привет, —
-      сказал Антон. — Как дела?"). */
+    top-level quote+narration/tag span list). The first tag to name a speech keeps
+    it, so the passes run from the strongest claim to the weakest. A "colon tag"
+    (#6491, quote paragraphs only — `beforeQuotes`) ends in a colon and so
+    introduces the speech right after it; a dash tag ending in a colon stands
+    before no quotation and is an ordinary tag.
+      1. A colon tag's words about the speech BEFORE it: `"A," said Tom, and Anne
+         replied: "B"` holds two tags, split before the last clause.
+    Only the first sentence behind a speech can be its tag without a joint.
+      2. A tag joined to the speech before it (a comma, or a lowercase start); in
+         a language without `colonAddresseeMarkers` also one with a speech verb.
+      3. A colon tag names the speech after it.
+      4. Every other tag anchors its immediately-PRECEDING speech span.
+      5. Each tag anchors FOLLOWING speech spans, up to the next tag, that are
+         still unanchored (`"— Привет, — сказал Антон. — Как дела?"`), but not one
+         that a later colon tag stands behind. */
 export function anchorSpansFromTags(
   spans: SpanEvidence[],
   line: string,
@@ -79,15 +81,13 @@ export function anchorSpansFromTags(
   beforeQuotes = false,
 ): void {
   const conv = index.conventions;
-  const tagText = (tag: SpanEvidence) => line.slice(tag.start - base, tag.end - base);
-  const introduces = (tag: SpanEvidence) => beforeQuotes && endsInColon(tagText(tag));
-  const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null) => {
+  const markers = conv.colonAddresseeMarkers;
+  const spanText = (s: SpanEvidence) => line.slice(s.start - base, s.end - base);
+  const introduces = (tag: SpanEvidence) => beforeQuotes && endsInColon(spanText(tag));
+  const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null, text: string) => {
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
-    let text = tagText(tag);
-    const markers = introduces(tag) ? conv.colonAddresseeMarkers : undefined;
     let name: string | null;
-    if (markers) {
-      text = introducingClause(text);
+    if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
       for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]们?`, 'gu'), '');
@@ -108,18 +108,55 @@ export function anchorSpansFromTags(
     for (let j = i - 1; j >= 0; j--) if (spans[j].kind === 'speech') return spans[j];
     return null;
   };
+  /* The tag goes on with the sentence of the speech before it. */
+  const joined = (i: number) =>
+    spans[i - 1]?.kind === 'speech' &&
+    (/[,，]\s*$/u.test(spanText(spans[i - 1])) || /^\s*(?:[,，]|\p{Ll})/u.test(spanText(spans[i])));
+  /* The words up to the first full stop: a verb further on is not about this speech. */
+  const opening = (text: string) => text.split(/[.!?…。！？]/u).find((t) => t.trim()) ?? '';
+  /* What a colon tag says about the speech before it (`back`, null: nothing) and about
+     the speech it introduces (`forward`). */
+  const readColonTag = (i: number): { back: string | null; forward: string } => {
+    const whole = spanText(spans[i]);
+    const last = introducingClause(whole);
+    const head = whole.slice(0, whole.lastIndexOf(last));
+    if (markers) return { back: joined(i) ? head || last : null, forward: last };
+    const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+    /* The last clause is a tag of its own only when it names somebody BEFORE its
+       speech verb: in `and he asked Anne:` she is the one spoken to. */
+    const verbAt = conv.speechVerbStems
+      .map((v) => last.toLowerCase().indexOf(v))
+      .filter((at) => at >= 0);
+    const own =
+      hasStem(head, verbs) &&
+      verbAt.length > 0 &&
+      findRosterName(last.slice(0, Math.min(...verbAt)), index) !== null;
+    if (own) return { back: head, forward: last };
+    return { back: joined(i) || hasStem(opening(head), verbs) ? whole : null, forward: whole };
+  };
   const tagIdx = spans.reduce<number[]>((acc, s, i) => {
     if (s.kind === 'tag') acc.push(i);
     return acc;
   }, []);
-  for (const i of tagIdx) {
-    if (introduces(spans[i]) && spans[i + 1]?.kind === 'speech') applyTag(spans[i], spans[i + 1]);
-  }
-  for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
+  const colonTags = new Map(
+    tagIdx.filter((i) => introduces(spans[i])).map((i) => [i, readColonTag(i)]),
+  );
+  const applyBack = (i: number) => applyTag(spans[i], precedingSpeech(i), spanText(spans[i]));
+  const plain = tagIdx.filter((i) => !colonTags.has(i));
+  for (const [i, { back }] of colonTags)
+    if (back !== null) applyTag(spans[i], precedingSpeech(i), back);
+  for (const i of plain)
+    if (joined(i) || (!markers && hasStem(opening(spanText(spans[i])), conv.speechVerbStems)))
+      applyBack(i);
+  for (const [i, { forward }] of colonTags)
+    if (spans[i + 1]?.kind === 'speech') applyTag(spans[i], spans[i + 1], forward);
+  for (const i of plain) applyBack(i);
+  const beforeColonTag = new Set([...colonTags.keys()].map((i) => precedingSpeech(i)));
   for (const i of tagIdx) {
     const nextTagIdx = tagIdx.find((j) => j > i) ?? spans.length;
     const following = spans.slice(i + 1, nextTagIdx).filter((x) => x.kind === 'speech');
-    for (const sp of following) applyTag(spans[i], sp);
+    const text = colonTags.get(i)?.forward ?? spanText(spans[i]);
+    for (const sp of following) if (!beforeColonTag.has(sp)) applyTag(spans[i], sp, text);
   }
 }
 
