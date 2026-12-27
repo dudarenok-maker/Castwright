@@ -6,7 +6,7 @@
 
    POST /api/import/portable
         → multipart/form-data with `file` carrying the bundle.
-        → 201 { bookId, targetPath, importedFiles } on success.
+        → 201 { bookId, targetPath, importedFiles, restored } on success.
         → 400 with { error, reason } on a malformed bundle.
         → 409 with { error, code: 'take_repair_pending' } when a pending chapter
               take of the overwrite's target cannot be moved into place.

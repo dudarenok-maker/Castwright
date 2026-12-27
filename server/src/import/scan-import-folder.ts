@@ -24,6 +24,10 @@
      - 'fail'                — throws BundleConflictError without touching
                               disk.
 
+   #6396 (plan 316 §3) — a fresh/`rename` import restores the cast files and
+   manuscript-edits.json byte for byte, and `restored` says how complete the
+   restore is. An 'overwrite' ignores those files.
+
    #3711 — bookIds are unique: a bundle's own id is kept only when nothing in
    the workspace carries it; otherwise a fresh one is minted (`mintBookId`).
 
@@ -104,6 +108,13 @@ import {
   PORTABLE_SCHEMA_VERSION,
   type PortableBundleManifest,
 } from '../export/build-portable-book.js';
+import {
+  PORTABLE_CAST_FILES,
+  PORTABLE_EDITS_FILE,
+  checkPortableCast,
+  checkPortableEdits,
+  isPortableJson,
+} from '../workspace/portable-files.js';
 
 export type ConflictStrategy = 'rename' | 'overwrite' | 'fail';
 
@@ -116,7 +127,12 @@ export interface ImportPortableBundleResult {
   targetPath: string;
   importedFiles: number;
   conflict?: { strategy: ConflictStrategy; renamedTo?: string };
+  restored: RestoredLevel;
 }
+
+/** How complete the restore is: `no-cast` = a confirmed book whose bundle has no
+    cast.json; `not-confirmed` = the cast was never confirmed. */
+export type RestoredLevel = 'complete' | 'no-cast' | 'not-confirmed';
 
 export class BundleConflictError extends Error {
   readonly existingPath: string;
@@ -304,6 +320,20 @@ export async function importPortableBundle(
     );
   }
 
+  /* #6396 -- checked on the entries, so a refused bundle writes nothing. */
+  const cast = entries.get('cast.json');
+  const castProblem = cast && checkPortableCast(cast);
+  if (castProblem) {
+    throw new InvalidBundleError('malformed_cast', `cast.json ${castProblem}.`);
+  }
+  const edits = entries.get(PORTABLE_EDITS_FILE);
+  const editsProblem = edits && checkPortableEdits(edits);
+  if (editsProblem) {
+    throw new InvalidBundleError('malformed_edits', `${PORTABLE_EDITS_FILE} ${editsProblem}.`);
+  }
+  const restored: RestoredLevel =
+    state.castConfirmed !== true ? 'not-confirmed' : cast ? 'complete' : 'no-cast';
+
   const author = state.author;
   const series = state.series || STANDALONES_SERIES;
   const baseTitle = state.title;
@@ -351,15 +381,18 @@ export async function importPortableBundle(
     }
     await stageFile(state.manuscriptFile, manuscriptBuf);
 
-    /* Optional top-level entries: cover.{jpg,png,…}, change-log.json and
-       manuscript-hints.json. */
+    /* Optional top-level entries: cover.{jpg,png,…}, change-log.json,
+       manuscript-hints.json, the cast files and manuscript-edits.json. */
+    const castAndEditsNames: readonly string[] = [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE];
+    /* Their staged paths: the overwrite leaves them out. */
+    const castAndEditsRel = new Set<string>();
     const coverEntries: [string, Buffer][] = [];
     for (const [name, buf] of entries.entries()) {
       if (name === 'MANIFEST.json' || name === 'state.json') continue;
       if (name === state.manuscriptFile) continue;
       if (name.startsWith('audio/')) continue;
-      /* Cover, change-log and manuscript-hints land in .audiobook/, everything
-         else top-level is unexpected — log + skip rather than fail, so a
+      /* Cover, change-log, manuscript-hints, the cast files and the edits land
+         in .audiobook/, everything else top-level is unexpected — log + skip rather than fail, so a
          forward-compat writer adding fields doesn't break older importers. */
       if (name === 'change-log.json') {
         await stageFile(relative(stage, join(dotAudiobook(stage), 'change-log.json')), buf);
@@ -370,6 +403,17 @@ export async function importPortableBundle(
           relative(stage, join(dotAudiobook(stage), 'manuscript-hints.json')),
           buf,
         );
+        continue;
+      }
+      if (castAndEditsNames.includes(name)) {
+        /* cast.json and the edits passed their check above. */
+        if (!isPortableJson(buf)) {
+          console.warn(`[import] skipping ${name}: not valid JSON`);
+          continue;
+        }
+        const rel = relative(stage, join(dotAudiobook(stage), name));
+        await stageFile(rel, buf);
+        castAndEditsRel.add(rel);
         continue;
       }
       if (name.startsWith('cover.')) {
@@ -425,7 +469,8 @@ export async function importPortableBundle(
       title: string,
       manuscriptId: string | undefined = state.manuscriptId,
       /* Plan 290 -- the overwrite leaves a local manuscript-edits.json beside the
-         bundle's chapter list; stamp the stale-evidence marker. */
+         bundle's chapter list, and a fresh import keeps the bundle's own marker
+         when it carries the edits the marker describes (#6396). */
       sentencesPredateChapters = false,
     ): Promise<void> =>
       writeFile(
@@ -441,9 +486,9 @@ export async function importPortableBundle(
             manuscriptId,
             language: state.language ?? null,
             editEpoch: mintEditEpoch(),
-            /* Plan 290 -- server-only like editEpoch: a marker the bundle's own
-               state.json carries is dropped (undefined is not serialised), so
-               only this import's stamp decides. */
+            /* Plan 290 -- server-only like editEpoch: only the caller decides
+               (undefined is not serialised), whatever the bundle's state.json
+               carries. */
             sentencesPredateChapters: sentencesPredateChapters ? (true as const) : undefined,
           },
           null,
@@ -461,7 +506,8 @@ export async function importPortableBundle(
        validating (`manuscriptId` mismatch -> re-parse). A hints file the reader
        would reject anyway (unparseable, no `entries` array) is dropped instead:
        the copy re-parses, as it would have; a non-object entry is left alone.
-       Analysis state / edits / the analyzer cache are not in a bundle. */
+       Analysis state and the analyzer cache are not in a bundle; the edits are
+       (#6396) and are not keyed by the id. */
     const freshManuscriptId = async (
       ids: TakenIds,
     ): Promise<string | undefined> => {
@@ -521,7 +567,12 @@ export async function importPortableBundle(
         const ids = await takenBookIds();
         const bookId = idForNewBook(ids, title, renamedTo === undefined);
         const manuscriptId = await freshManuscriptId(ids);
-        await writeStagedState(bookId, title, manuscriptId);
+        await writeStagedState(
+          bookId,
+          title,
+          manuscriptId,
+          edits !== undefined && state.sentencesPredateChapters === true,
+        );
         await mkdir(dirname(bookDir), { recursive: true });
         /* Placed under the target's state-json lock too (#3625: every bundle
            promotion holds it), so no state.json writer of that path interleaves. */
@@ -530,6 +581,7 @@ export async function importPortableBundle(
           bookId,
           targetPath: bookDir,
           importedFiles: stagedRel.length,
+          restored,
           ...(renamedTo ? { conflict: { strategy: 'rename' as const, renamedTo } } : {}),
         };
       });
@@ -565,8 +617,8 @@ export async function importPortableBundle(
           state.manuscriptId && live?.manuscriptId === state.manuscriptId
             ? state.manuscriptId
             : await freshManuscriptId(ids);
-        /* Plan 290 (#3837, round 10) -- a bundle never carries manuscript-edits.json
-           and the overwrite leaves the local one in place. Its saved sentences are
+        /* Plan 290 (#3837, round 10) -- the overwrite ignores a bundle's
+           manuscript-edits.json (#6396) and leaves the local one in place. Its saved sentences are
            stale only if the bundle's chapter list or extractor stamp (#4217) differs
            from the one they are keyed to (the target's current state, `live`, read
            above under this same hold), or the target is already marked. Read under this hold
@@ -592,11 +644,15 @@ export async function importPortableBundle(
           stateRel,
           ...(bundleHasHints ? [hintsRel] : []),
           ...stagedRel.filter(
-            (rel) => rel !== stateRel && rel !== hintsRel && !rel.startsWith(stagedAudioPrefix),
+            (rel) =>
+              rel !== stateRel &&
+              rel !== hintsRel &&
+              !castAndEditsRel.has(rel) &&
+              !rel.startsWith(stagedAudioPrefix),
           ),
         ];
         const takeFiles = bundleTakes.reduce((n, t) => n + t.parts.length, 0);
-        const skipped = stagedRel.length - order.length - takeFiles;
+        const skipped = stagedRel.length - order.length - castAndEditsRel.size - takeFiles;
         if (skipped > 0) {
           console.warn(`[import] ${skipped} audio entries are not part of a chapter take; not installed`);
         }
@@ -637,7 +693,7 @@ export async function importPortableBundle(
              a failure here cannot skip the record drops. */
           if (editsPredate && stateLanded && manuscriptId) await clearAnalysisCacheWithRetry(manuscriptId);
         }
-        return { bookId, targetPath: targetDir, importedFiles: order.length + takeFiles };
+        return { bookId, targetPath: targetDir, importedFiles: order.length + takeFiles, restored };
       });
 
     const targetDir = bookDirByDisplay(author, series, baseTitle);

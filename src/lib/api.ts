@@ -9229,6 +9229,7 @@ export interface PortableImportResult {
   targetPath: string;
   importedFiles: number;
   conflict?: { strategy: 'rename' | 'overwrite' | 'fail'; renamedTo?: string };
+  restored: 'complete' | 'no-cast' | 'not-confirmed';
 }
 
 async function realExportPortable(bookId: string): Promise<Blob> {
@@ -9268,6 +9269,7 @@ async function mockImportPortable(file: File): Promise<PortableImportResult> {
     targetPath: `(mock workspace)/${baseTitle}`,
     importedFiles: 5,
     conflict: { strategy: 'rename', renamedTo: `${baseTitle} (imported)` },
+    restored: 'complete',
   };
 }
 

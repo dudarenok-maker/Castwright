@@ -412,6 +412,109 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
   });
 });
 
+describe('export, delete, import (#6396)', () => {
+  it('brings the cast and a corrected sentence back, byte for byte', async () => {
+    const [{ bookStateRouter }, { makeBookId }] = await Promise.all([
+      import('./book-state.js'),
+      import('../workspace/paths.js'),
+    ]);
+    const title = 'Restored Book';
+    const id = makeBookId(AUTHOR, SERIES, title);
+    const dir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
+    const file = (name: string): string => join(dir, '.audiobook', name);
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(join(dir, 'manuscript.txt'), 'Chapter One\nSomebody speaks.');
+    writeFileSync(
+      file('state.json'),
+      JSON.stringify({
+        bookId: id,
+        manuscriptId: 'mns_restored',
+        title,
+        author: AUTHOR,
+        series: SERIES,
+        seriesPosition: null,
+        isStandalone: true,
+        manuscriptFile: 'manuscript.txt',
+        castConfirmed: true,
+        chapters: [{ id: 1, title: 'Chapter One', slug: '01-chapter-one' }],
+        coverGradient: ['#abc', '#def'],
+        createdAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-01-01T00:00:00Z',
+      }),
+    );
+    const cast = JSON.stringify({
+      characters: [
+        { id: 'narrator', name: 'Narrator' },
+        { id: 'ann', name: 'Ann' },
+        { id: 'bob', name: 'Bob' },
+      ],
+    });
+    const edits = JSON.stringify({
+      sentences: [{ id: 1, chapterId: 1, characterId: 'bob', text: 'Somebody speaks.' }],
+    });
+    writeFileSync(file('cast.json'), cast);
+    writeFileSync(file('manuscript-edits.json'), edits);
+
+    const exported = await request(app)
+      .get(`/api/books/${encodeURIComponent(id)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(exported.status).toBe(200);
+    const zipPath = join(workspaceRoot, 'restore-upload.zip');
+    writeFileSync(zipPath, exported.body as Buffer);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+    const imported = await request(app).post('/api/import/portable').attach('file', zipPath);
+    expect(imported.status).toBe(201);
+    expect(imported.body.restored).toBe('complete');
+    expect(imported.body.bookId).toBe(id);
+    expect(readFileSync(file('cast.json'), 'utf8')).toBe(cast);
+    expect(readFileSync(file('manuscript-edits.json'), 'utf8')).toBe(edits);
+
+    const stateApp = express();
+    stateApp.use('/api/books', bookStateRouter);
+    const state = await request(stateApp).get(`/api/books/${encodeURIComponent(id)}/state`);
+    expect(state.status).toBe(200);
+    expect(state.body.state.castConfirmed).toBe(true);
+    expect(state.body.cast.characters.map((c: { id: string }) => c.id)).toEqual([
+      'narrator',
+      'ann',
+      'bob',
+    ]);
+    expect(state.body.manuscriptEdits.sentences).toEqual(JSON.parse(edits).sentences);
+  });
+
+  it.each([
+    ['cast.json', 'malformed_cast'],
+    ['manuscript-edits.json', 'malformed_edits'],
+  ])('answers 400 for a broken %s (%s)', async (name, reason) => {
+    const bytes = await new Promise<Buffer>((resolve, reject) => {
+      const zip = new ZipFile();
+      const chunks: Buffer[] = [];
+      zip.outputStream.on('data', (c: Buffer) => chunks.push(c));
+      zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+      zip.outputStream.on('error', reject);
+      const state = { title: 'Refused', author: AUTHOR, manuscriptFile: 'manuscript.txt' };
+      zip.addBuffer(Buffer.from(JSON.stringify({ schemaVersion: 1 })), 'MANIFEST.json');
+      zip.addBuffer(Buffer.from(JSON.stringify(state)), 'state.json');
+      zip.addBuffer(Buffer.from('body'), 'manuscript.txt');
+      zip.addBuffer(Buffer.from('{ broken'), name);
+      zip.end();
+    });
+    const zipPath = join(workspaceRoot, 'broken-upload.zip');
+    writeFileSync(zipPath, bytes);
+    const res = await request(app).post('/api/import/portable').attach('file', zipPath);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_bundle', reason });
+    expect(existsSync(join(workspaceRoot, 'books', AUTHOR, SERIES, 'Refused'))).toBe(false);
+  });
+});
+
 describe('POST /api/import/portable', () => {
   it('accepts a multipart bundle and writes it under a renamed target dir', async () => {
     /* Export the existing fixture, then post the bytes back. The default

@@ -60,6 +60,7 @@ import {
   PORTABLE_EDITS_FILE,
   checkPortableCast,
   checkPortableEdits,
+  isPortableJson,
 } from '../workspace/portable-files.js';
 import { liveTakeParts } from '../workspace/chapter-take.js';
 
@@ -187,16 +188,6 @@ async function readIfPresent(path: string): Promise<Buffer | null> {
   }
 }
 
-function isJson(buf: Buffer): boolean {
-  try {
-    const text = buf.toString('utf8');
-    JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Throws when `cast.json` or the edits fail their check: a backup never drops
     them silently and never contains what the import would refuse. The other
     files ship as they are. */
@@ -222,7 +213,7 @@ export async function readPortableSnapshot(bookDir: string): Promise<PortableSna
     { name: 'change-log.json', buf: changeLog },
     { name: 'manuscript-hints.json', buf: manuscriptHints },
   ]) {
-    if (file.buf && !isJson(file.buf)) {
+    if (file.buf && !isPortableJson(file.buf)) {
       console.warn(`[portable-export] ${file.name} is not valid JSON; packed as it is`);
     }
   }

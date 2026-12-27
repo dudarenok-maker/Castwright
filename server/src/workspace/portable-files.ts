@@ -29,6 +29,17 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** The test for the files that are not checked: valid JSON, BOM allowed. */
+export function isPortableJson(bytes: Buffer): boolean {
+  try {
+    const text = bytes.toString('utf8');
+    JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** null = fine, else what is wrong. */
 export function checkPortableCast(bytes: Buffer): string | null {
   const read = parseObject(bytes);

@@ -2880,7 +2880,8 @@ export interface paths {
          *                             library scan picks up a distinct entry.
          *     - `overwrite` — writes into the existing directory, preserving
          *                     files not in the bundle (e.g. the user's
-         *                     listen-progress.json).
+         *                     listen-progress.json). The bundle's cast files and
+         *                     text corrections are ignored.
          *     - `fail`      — returns 409 without touching disk.
          *
          *     Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
@@ -14169,6 +14170,11 @@ export interface operations {
                             strategy?: "rename" | "overwrite" | "fail";
                             renamedTo?: string;
                         };
+                        /**
+                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
+                         * @enum {string}
+                         */
+                        restored: "complete" | "no-cast" | "not-confirmed";
                     };
                 };
             };

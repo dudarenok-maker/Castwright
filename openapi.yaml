@@ -4697,7 +4697,8 @@ paths:
                                 library scan picks up a distinct entry.
         - `overwrite` — writes into the existing directory, preserving
                         files not in the bundle (e.g. the user's
-                        listen-progress.json).
+                        listen-progress.json). The bundle's cast files and
+                        text corrections are ignored.
         - `fail`      — returns 409 without touching disk.
 
         Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
@@ -4725,7 +4726,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [bookId, targetPath, importedFiles]
+                required: [bookId, targetPath, importedFiles, restored]
                 properties:
                   bookId: { type: string }
                   targetPath:
@@ -4737,6 +4738,13 @@ paths:
                     properties:
                       strategy: { type: string, enum: [rename, overwrite, fail] }
                       renamedTo: { type: string }
+                  restored:
+                    type: string
+                    enum: [complete, no-cast, not-confirmed]
+                    description: >-
+                      How complete the restore is. `no-cast`: the book's cast was
+                      confirmed but the bundle has no cast.json. `not-confirmed`:
+                      the cast was not confirmed, so the book is analysed again.
         '400':
           description: Bundle is malformed or missing required entries
           content:
