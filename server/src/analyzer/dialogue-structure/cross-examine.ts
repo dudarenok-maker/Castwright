@@ -371,7 +371,7 @@ function decideTagSpanOnly(): Decision {
     matching the old code's exact behaviour. */
 function decideNarrationOnly(modelId: string, block: { active: boolean }): Decision {
   if (NARRATOR_CHARACTER_IDS.includes(modelId)) {
-    return { characterId: modelId, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
+    return { characterId: NARRATOR_ID, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
   }
   if (!block.active) {
     block.active = true;
@@ -482,7 +482,7 @@ export function crossExamine(alignment: AlignmentResult, opts: CrossExamineOpts)
          floor, so no corpus measurement would ever show it. */
       if (
         isPureNarrationAligned(as) &&
-        !NARRATOR_CHARACTER_IDS.includes(as.sentence.characterId) &&
+        as.sentence.characterId !== NARRATOR_ID &&
         !isConventionRescue(as, opts) &&
         !isUnproven(as, opts)
       ) {

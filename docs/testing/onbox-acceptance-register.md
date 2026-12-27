@@ -865,7 +865,8 @@ The analysis now keeps a cast member the model named when a tag, a pronoun or tu
 
 **Owed:**
 
-- Analyse an English book so that it has lines marked `tag-keep-flag`, then run script review on it. Count how many of those lines the review proposes to reassign (each such op cites `structure names` in its rationale), and read each proposal against the text: how many of them are right. Record the review model, the build, the number of lines that carried the hint, the number reassigned and the number right.
+- Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In `server/handoff/inbox/<manuscript>-stagereview-ch<N>.md`, count the lines that hold `structure names` (`grep -c "structure names"` on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.
+- The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.
 
 **Setup:** A local Ollama analyzer (model recorded) with the structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library.
 

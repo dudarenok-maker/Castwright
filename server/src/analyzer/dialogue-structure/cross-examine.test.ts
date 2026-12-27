@@ -618,7 +618,7 @@ describe('#2253 — flagged splits into flagged (conflict) and unresolved (no ve
 
 /* #6491 — the seam: parser anchoring through the aligner into the verdict. */
 describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
-  it('keeps the model\u2019s speaker on each introduced speech', () => {
+  it('gives each introduced speech to its tag where the model said narrator', () => {
     const zh = conventionsFor('zh')!;
     const zhIdx = buildNameIndex(
       [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }],
@@ -626,8 +626,8 @@ describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
     );
     const body = '王明说道：“你来了。”李华答道：“我来了。”';
     const sentences = [
-      { id: 1, chapterId: 1, characterId: 'wang', text: '你来了。' },
-      { id: 2, chapterId: 1, characterId: 'li', text: '我来了。' },
+      { id: 1, chapterId: 1, characterId: 'narrator', text: '你来了。' },
+      { id: 2, chapterId: 1, characterId: 'narrator', text: '我来了。' },
     ] as SentenceOutput[];
     const alignment = alignSentences(sentences, parseChapterStructure(body, zhIdx), body);
     const result = crossExamine(alignment, {
@@ -719,11 +719,10 @@ describe('crossExamine — a sentence already with char-narrator (#6492)', () =>
   const only = (spans: SpanEvidence[], alignedPct = 100) =>
     run([aligned(mkSentence('char-narrator'), spans)], alignedPct, opts);
 
-  it('a narration line is confirmed and keeps its id', () => {
+  it('a narration line is confirmed and written as narrator', () => {
     const res = only([narrationSpan()]);
     expect(res.reasons[0]).toMatchObject({ reason: 'narration-confirm', bucket: 'confirmed' });
-    expect(res.sentences[0].characterId).toBe('char-narrator');
-    expect(res.sentences[0].priorCharacterId).toBeUndefined();
+    expect(res.sentences[0].characterId).toBe('narrator');
     expect(res.flags).toEqual([]);
   });
 
@@ -733,9 +732,9 @@ describe('crossExamine — a sentence already with char-narrator (#6492)', () =>
     expect(res.flags).toEqual([]);
   });
 
-  it('below the alignment floor it passes through, not through the narration demote', () => {
+  it('below the alignment floor it is confirmed as narrator too, not demoted', () => {
     const res = only([narrationSpan()], 10);
-    expect(res.reasons[0].reason).toBe('flag-only-floor');
-    expect(res.sentences[0].characterId).toBe('char-narrator');
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.sentences[0].characterId).toBe('narrator');
   });
 });

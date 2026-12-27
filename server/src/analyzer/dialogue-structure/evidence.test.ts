@@ -56,7 +56,7 @@ describe('buildStructureEvidence', () => {
     expect(out.get(last)).toBe('[structure: speech, structure names Tom]');
   });
 
-  it.each(['narrator', 'char-narrator', 'unknown-male', 'stranger'])(
+  it.each(['narrator', 'char-narrator', 'unknown-male', 'unknown-female', 'stranger'])(
     '(#6492) keeps tag→<Name> when the current speaker is %s',
     (current) => {
       const out = buildStructureEvidence(
@@ -67,6 +67,7 @@ describe('buildStructureEvidence', () => {
           { id: 'narrator', name: 'Narrator' },
           { id: 'char-narrator', name: 'Narrator' },
           { id: 'unknown-male', name: 'Unknown' },
+          { id: 'unknown-female', name: 'Unknown' },
         ],
         'ru',
       );

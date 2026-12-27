@@ -44,7 +44,7 @@ function genderMapOf(roster: EvidenceRosterChar[]): WindowRoster {
    analysis.ts) — so we must surface no hints either. */
 const ALIGNMENT_FLOOR_PCT = 80;
 
-/** Pure classifier: returns exactly one of the three annotation strings, or
+/** Pure classifier: returns exactly one of the four annotation strings, or
     null when structure agrees with the current attribution (or the sentence
     didn't align at all, or is a lumped speech+tag sentence — the plan defines
     no annotation string for either case). */
