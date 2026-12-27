@@ -1,6 +1,6 @@
 /* #6283 -- every write path over a row carrying a shared-voice mark, with and without a link to
    an earlier book. The expected outcomes are those of main, except where noted. */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,13 +48,18 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
 });
 
 /* Lets one test act between a read of the holders or of the book's stamp and the write after it. */
-const forkHook = vi.hoisted(() => ({ at: '', run: undefined as undefined | (() => Promise<void>) }));
+const forkHook = vi.hoisted(() => ({
+  at: '',
+  run: undefined as undefined | (() => Promise<void>),
+  scans: 0,
+}));
 vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
   const hooked =
     <A extends unknown[], R>(name: string, fn: (...args: A) => Promise<R>) =>
     async (...args: A): Promise<R> => {
       const out = await fn(...args);
+      if (name === 'scanVoiceHolders') forkHook.scans++;
       if (forkHook.at === name) {
         forkHook.at = '';
         await forkHook.run!();
@@ -1458,4 +1463,617 @@ describe('a design that overlaps other work (#6392)', () => {
     expect(existsSync(bookDir('Book Two'))).toBe(false);
     expect(readRows('Book Two Renamed').map((r) => r.id)).toContain('wren-sparrow');
   });
+});
+
+/* #6429 -- the other direction: a design of Wren writes the file a row that left her voice still
+   renders, so that row moves to a copy of its own just before the file changes. */
+describe('a design of the other character and a row that left her voice (#6429)', () => {
+  const angry = { qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } } };
+  const run = <T>(p: PromiseLike<T>) => Promise.resolve(p.then((x) => x));
+  const isDesignCall = (url: unknown) => /\/qwen\/(design-voice|mint-variant)/.test(String(url));
+  const start = (here = false, extra: Row = {}) => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here }, { overrideTtsVoices: angry, ...extra });
+    writePt(`${KEY}__angry`, 'WREN-ANGRY');
+    const holder = here ? 'Book Two' : 'Book One';
+    return { holder, row: sparrowRow(), files: voiceFiles(), wren: readRow(holder, 'wren') };
+  };
+  const wrenDesign = (holder: string, extra: Row = {}) =>
+    post(holder, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...extra });
+  const wrenKeep = (holder: string, previewVoiceId: string, extra: Row = {}) =>
+    post(holder, 'wren/promote-voice', {
+      previewVoiceId,
+      sampleVoiceId: 'wren',
+      modelKey: QWEN_KEY,
+      ...extra,
+    });
+  const wrenPreview = async (holder: string) => {
+    const res = await wrenDesign(holder, { preview: true });
+    expect(res.status).toBe(200);
+    return res.body.voiceId as string;
+  };
+  const rowFile = (r: Row) => `qwen-${r.voiceUuid}`;
+  function expectOwnCopy(r: Row = sparrowRow()) {
+    expect(r.voiceUuid).toBeTruthy();
+    expect(r.voiceUuid).not.toBe('wren-uuid');
+    expect(r).not.toHaveProperty('voiceId');
+    expect(r).not.toHaveProperty('ownVoiceId');
+    expect(r.overrideTtsVoices.qwen).toEqual({
+      name: rowFile(r),
+      variants: { angry: { name: `${rowFile(r)}__angry` } },
+    });
+    expect(readPt(rowFile(r))).toBe('WREN-VOICE');
+    expect(readPt(`${rowFile(r)}__angry`)).toBe('WREN-ANGRY');
+  }
+
+  const writes: Record<string, { key: string; run: (holder: string) => Promise<unknown> }> = {
+    'the JSON design': {
+      key: KEY,
+      run: async (h) => expect((await wrenDesign(h)).status).toBe(200),
+    },
+    'the single-design stream': {
+      key: KEY,
+      run: async (h) =>
+        expect(
+          (
+            await post(h, 'wren/design-voice/stream', {
+              persona: 'a bright voice',
+              sampleVoiceId: 'wren',
+              modelKey: QWEN_KEY,
+            })
+          ).text,
+        ).toContain('"designed"'),
+    },
+    'an emotion variant': {
+      key: `${KEY}__angry`,
+      run: async (h) => expect((await wrenDesign(h, { emotion: 'angry' })).status).toBe(200),
+    },
+    'the full-cast job': {
+      key: `${KEY}__angry`,
+      run: async (h) =>
+        expect(
+          (
+            await post(h, 'design', {
+              modelKey: QWEN_KEY,
+              scope: 'variants',
+              variantTasks: [{ characterId: 'wren', emotions: ['angry'] }],
+            })
+          ).status,
+        ).toBe(200),
+    },
+    'Keep of a preview': {
+      key: KEY,
+      run: async (h) => expect((await wrenKeep(h, await wrenPreview(h))).status).toBe(200),
+    },
+  };
+
+  it.each(books.flatMap((here) => Object.keys(writes).map((way) => [here, way] as const)))(
+    'holder here %s, %s: she keeps the voice she had',
+    async (here, way) => {
+      const before = start(here);
+      /* The variant paths read the holder's own angry take. */
+      await writes[way].run(before.holder);
+      expectOwnCopy();
+      expect(readRow(before.holder, 'wren').voiceUuid).toBe('wren-uuid');
+      expect(readPt(writes[way].key)).toBe('STAGED-BY-SIDECAR');
+    },
+  );
+
+  it('holders in two other books each get a copy, from one scan of the library', async () => {
+    const before = start();
+    writeBook('Book Three', 3, [
+      row('wren-sparrow', {
+        voiceId: 'wren',
+        ownVoiceId: 'wren',
+        voiceUuid: 'wren-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: angry,
+      }),
+    ]);
+    forkHook.scans = 0;
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    expect(forkHook.scans).toBe(1);
+    expectOwnCopy();
+    expectOwnCopy(readRow('Book Three', 'wren-sparrow'));
+  });
+
+  it('an ordinary series on one uuid does not split', async () => {
+    writePt(KEY, 'WREN-VOICE');
+    const wren = () => designed('wren', 'wren-uuid', { name: 'Wren' });
+    writeBook('Book One', 1, [wren()]);
+    writeBook('Book Two', 2, [wren()]);
+    writeBook('Book Three', 3, [
+      designed('wren-later', 'wren-uuid', { voiceId: 'wren', sharedVoiceId: 'wren' }),
+    ]);
+    const others = () => [readRows('Book Two'), readRows('Book Three')];
+    const before = { others: others(), files: voiceFiles() };
+    expect((await wrenDesign('Book One')).status).toBe(200);
+    expect(others()).toEqual(before.others);
+    expect(voiceFiles()).toEqual(before.files);
+    expect(readPt(KEY)).toBe('STAGED-BY-SIDECAR');
+  });
+
+  const nothing: Record<string, (holder: string) => Promise<unknown>> = {
+    'a preview and its cancel': async (h) => {
+      const previewVoiceId = await wrenPreview(h);
+      await post(h, 'wren/discard-voice', { previewVoiceId, sampleVoiceId: 'wren', modelKey: QWEN_KEY });
+    },
+    'a design with the engine down': async (h) => {
+      engineDown();
+      expect((await wrenDesign(h)).status).toBe(502);
+    },
+    'a variant with the engine down': async (h) => {
+      engineDown();
+      expect((await wrenDesign(h, { emotion: 'angry' })).status).toBe(502);
+    },
+    'a Keep with no sample id': async (h) => {
+      const previewVoiceId = await wrenPreview(h);
+      expect((await wrenKeep(h, previewVoiceId, { sampleVoiceId: '' })).status).toBe(400);
+      rmSync(qwenVoicePtPath(previewVoiceId));
+    },
+    'a Keep with no preview waiting': async (h) => {
+      const previewVoiceId = await wrenPreview(h);
+      rmSync(qwenVoicePtPath(previewVoiceId));
+      expect((await wrenKeep(h, previewVoiceId)).status).toBe(409);
+    },
+    'a render the engine did not save': async (h) => {
+      fetchMock.mockImplementation(async (url: unknown) => {
+        if (isDesignCall(url)) {
+          const dir = dirname(qwenVoicePtPath(KEY));
+          setImmediate(() => {
+            for (const f of readdirSync(dir))
+              if (f.startsWith('qwen-staging-')) rmSync(join(dir, f), { force: true });
+          });
+        }
+        return okAudio();
+      });
+      expect((await wrenDesign(h)).status).not.toBe(200);
+    },
+  };
+  it.each(Object.keys(nothing))('%s moves nothing', async (way) => {
+    const before = start();
+    await nothing[way](before.holder);
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it('a full-cast job that skips a row given a voice during its render moves nothing', async () => {
+    const before = start();
+    const unslotted = () =>
+      readRows('Book One').map(({ overrideTtsVoices: _drop, ...r }) => r);
+    const cast = join(bookDir('Book One'), '.audiobook', 'cast.json');
+    writeFileSync(cast, JSON.stringify({ characters: unslotted() }));
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (isDesignCall(url))
+        writeFileSync(cast, JSON.stringify({ characters: [before.wren] }));
+      return okAudio();
+    });
+    await post('Book One', 'design', { modelKey: QWEN_KEY, characterIds: ['wren'] });
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+  });
+
+  it('a holder whose voice cannot be copied refuses the design', async () => {
+    const before = start();
+    mkdirSync(qwenVoicePtPath(KEY).replace(/\.pt$/, '.json'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await wrenDesign(before.holder);
+    error.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('could not be kept apart');
+    expect(res.body.error).not.toContain(workspaceRoot);
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it('a series book that cannot be read refuses a redesign', async () => {
+    const before = start();
+    writeFileSync(join(bookDir('Book Three'), '.audiobook', 'cast.json'), '{ not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await wrenDesign(before.holder);
+    warn.mockRestore();
+    error.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('could not be read');
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it('a series book that cannot be read does not refuse a first design', async () => {
+    const before = start();
+    rmSync(qwenVoicePtPath(KEY));
+    writeBook('Book Two', 2, [row('bob')]);
+    writeFileSync(join(bookDir('Book Three'), '.audiobook', 'cast.json'), '{ not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    warn.mockRestore();
+  });
+
+  it('a holder given another voice after the scan is left alone', async () => {
+    const before = start();
+    writePt('qwen-own-uuid', 'OWN-VOICE');
+    const changed = {
+      ...before.row,
+      voiceUuid: 'own-uuid',
+      overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
+    };
+    forkHook.at = 'scanVoiceHolders';
+    forkHook.run = async () => {
+      writeFileSync(
+        join(bookDir('Book Two'), '.audiobook', 'cast.json'),
+        JSON.stringify({ characters: [changed] }),
+      );
+    };
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    expect(sparrowRow()).toEqual(changed);
+  });
+
+  it('a My voices row with no uuid is not a holder of the name-based voice', async () => {
+    writePt('qwen-wren', 'WREN-VOICE');
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    writeBook('Book One', 1, [
+      row('wren', { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-wren' } } }),
+    ]);
+    writeBook('Book Two', 2, [
+      row('wren-sparrow', { voiceId: 'wren', ownVoiceId: 'wren', ...libSlot }),
+    ]);
+    const before = sparrowRow();
+    expect((await wrenDesign('Book One', { emotion: 'angry' })).status).toBe(200);
+    expect(sparrowRow()).toEqual(before);
+  });
+
+  it('a Keep of another preview id that has a file moves nothing', async () => {
+    const before = start();
+    const { previewVoiceIdFor } = await import('./qwen-voice.js');
+    const other = previewVoiceIdFor('qwen-other', bookId(before.holder), 'wren');
+    writePt(other, 'OTHER');
+    expect((await wrenKeep(before.holder, other)).status).toBe(400);
+    expect(sparrowRow()).toEqual(before.row);
+  });
+
+  it('a borrowing row with no own mark keeps following Wren', async () => {
+    const before = start(true, { ownVoiceId: undefined });
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    expect(sparrowRow()).toEqual(before.row);
+  });
+
+  it('the move re-checks under the cast lock that she still renders that voice', async () => {
+    const before = start();
+    const { readRowForDesign } = await import('./qwen-voice.js');
+    await readRowForDesign(bookDir('Book Two'), 'wren-sparrow', false, false, {
+      key: 'qwen-some-other-voice',
+      bookId: bookId('Book Two'),
+    });
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+  });
+
+  it('a holder on a My voices slot keeps it and loses only the shared uuid', async () => {
+    const before = start(false, libSlot);
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    expect(sparrowRow()).not.toHaveProperty('voiceUuid');
+    expect(sparrowRow()).not.toHaveProperty('voiceId');
+    expect(sparrowRow().overrideTtsVoices).toEqual(libSlot.overrideTtsVoices);
+  });
+
+  it.each(['emotion variant', 'Keep'])(
+    'a voice with no uuid, %s of Wren leaves the holder on a copy',
+    async (way) => {
+      const legacy = { qwen: { name: 'qwen-wren' } };
+      writePt('qwen-wren', 'WREN-VOICE');
+      writeBook('Book One', 1, [row('wren', { ttsEngine: 'qwen', overrideTtsVoices: legacy })]);
+      writeBook('Book Two', 2, [
+        row('wren-sparrow', {
+          voiceId: 'wren',
+          ownVoiceId: 'wren',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: legacy,
+        }),
+      ]);
+      if (way === 'Keep') {
+        /* A preview now gives Wren a uuid; one staged before that sits on the name-based key. */
+        const { previewVoiceIdFor } = await import('./qwen-voice.js');
+        const id = previewVoiceIdFor('qwen-wren', bookId('Book One'), 'wren');
+        writePt(id, 'KEPT');
+        expect((await wrenKeep('Book One', id)).status).toBe(200);
+        expect(readPt('qwen-wren')).toBe('KEPT');
+      } else {
+        expect((await wrenDesign('Book One', { emotion: 'angry' })).status).toBe(200);
+      }
+      expect(sparrowRow()).not.toHaveProperty('voiceId');
+      expect(readPt(rowFile(sparrowRow()))).toBe('WREN-VOICE');
+    },
+  );
+
+  it.each(['design', 'Keep'])(
+    'an unconfirmed book: a holder in it keeps her variants through a %s of Wren',
+    async (way) => {
+      const before = start(true);
+      writeBook('Book Three', 3, [designed('wren-later', 'wren-uuid')]);
+      const state = join(bookDir('Book Two'), '.audiobook', 'state.json');
+      writeFileSync(
+        state,
+        JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }),
+      );
+      if (way === 'Keep') {
+        const id = await wrenPreview(before.holder);
+        expect((await wrenKeep(before.holder, id)).status).toBe(200);
+      } else {
+        expect((await wrenDesign(before.holder)).status).toBe(200);
+      }
+      expectOwnCopy();
+      expect(readRow('Book Two', 'wren').voiceUuid).not.toBe(sparrowRow().voiceUuid);
+      expect(readRow('Book Three', 'wren-later').voiceUuid).toBe('wren-uuid');
+      expect(readPt(KEY)).toBe('WREN-VOICE');
+    },
+  );
+
+  it('a series rebaseline puts the two on one voice again', async () => {
+    const before = start();
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    const res = await post(before.holder, 'wren/voice-override-linked', {
+      override: { engine: 'qwen', name: KEY },
+    });
+    expect(res.status).toBe(200);
+    expect(sparrowRow().voiceUuid).toBe('wren-uuid');
+  });
+
+  it("a row marked Don't reuse stays apart", async () => {
+    const before = start();
+    expect((await PATHS["Don't reuse"].run('Book One')).status).toBe(200);
+    const declined = sparrowRow();
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    expect(sparrowRow()).toEqual(declined);
+  });
+
+  it('a preview the holder has waiting can still be kept', async () => {
+    const before = start();
+    const res = await jsonDesign({ preview: true });
+    const previewVoiceId = res.body.voiceId as string;
+    writeFileSync(qwenVoicePtPath(previewVoiceId).replace(/\.pt$/, '.json'), '{}');
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    const kept = await post('Book Two', 'wren-sparrow/promote-voice', {
+      previewVoiceId,
+      sampleVoiceId: 'wren-sparrow',
+      modelKey: QWEN_KEY,
+    });
+    expect(kept.status).toBe(200);
+    expect(ptOf(sparrowRow())).toBe('STAGED-BY-SIDECAR');
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+  });
+
+  /** Holds the first design call until `release`. */
+  function holdFirst() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (isDesignCall(url) && ++calls === 1) await gate;
+      return okAudio();
+    });
+    return { release, started: () => vi.waitFor(() => expect(calls).toBeGreaterThan(0)) };
+  }
+
+  it('her full design running while Wren is designed still lands on her own voice', async () => {
+    const before = start();
+    const held = holdFirst();
+    const hers = run(jsonDesign());
+    await held.started();
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    held.release();
+    expect((await hers).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(ptOf(sparrowRow())).toBe('STAGED-BY-SIDECAR');
+    expect(readRow(before.holder, 'wren').voiceUuid).toBe('wren-uuid');
+  });
+
+  it('her variant rendering while Wren is designed is discarded, not built on the new voice', async () => {
+    const before = start();
+    const held = holdFirst();
+    const hers = run(variant('angry'));
+    await held.started();
+    expect((await wrenDesign(before.holder)).status).toBe(200);
+    held.release();
+    expect((await hers).status).toBe(500);
+    expectOwnCopy();
+  });
+
+  it('a Keep that would write a repaired book moves nothing until the page reloads', async () => {
+    const gate = await import('../workspace/repaired-book-gate.js');
+    gate.__resetRepairedBookGateForTest();
+    const before = start();
+    const previewVoiceId = await wrenPreview(before.holder);
+    await gate.registerRepairedBook(bookId('Book Two'), null);
+    const res = await wrenKeep(before.holder, previewVoiceId);
+    gate.__resetRepairedBookGateForTest();
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(gate.BOOK_REPAIRED_RELOAD);
+    expect(sparrowRow()).toEqual(before.row);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+});
+
+/* #6429 -- Keep carries a preview staged under a key the row has left, but only one that exists. */
+describe('Keep and another preview id on a row with no base file (#6429)', () => {
+  async function start() {
+    const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
+    const { previewVoiceIdFor } = await import('./qwen-voice.js');
+    writeBook('Book Two', 2, [row('wren-sparrow', { voiceUuid: 'own-uuid', ttsEngine: 'qwen' })]);
+    await recordSeparatedVoice('own-uuid', { bookId: bookId('Book Two'), editEpoch: '' });
+    const id = (key: string) => previewVoiceIdFor(key, bookId('Book Two'), 'wren-sparrow');
+    const keep = (previewVoiceId: string) =>
+      post('Book Two', 'wren-sparrow/promote-voice', {
+        previewVoiceId,
+        sampleVoiceId: 'wren-sparrow',
+        modelKey: QWEN_KEY,
+      });
+    return { id, keep };
+  }
+
+  it('an id with no file behind it answers 400 and leaves the waiting preview', async () => {
+    const { id, keep } = await start();
+    writePt(id('qwen-own-uuid'), 'WAITING');
+    expect((await keep(id('qwen-other'))).status).toBe(400);
+    expect(readPt(id('qwen-own-uuid'))).toBe('WAITING');
+    expect(existsSync(qwenVoicePtPath('qwen-own-uuid'))).toBe(false);
+  });
+
+  it('a preview still waiting under the key the row left is carried', async () => {
+    const { id, keep } = await start();
+    writePt(id('qwen-wren-sparrow'), 'EARLIER');
+    expect((await keep(id('qwen-wren-sparrow'))).status).toBe(200);
+    expect(readPt('qwen-own-uuid')).toBe('EARLIER');
+  });
+});
+
+describe('a Save of a My voices name and the entry it names (#6456)', () => {
+  const LIB = 'qwen-lib-1';
+  const libSlotOf = (provenance: string) => ({ name: LIB, libraryUuid: 'lib-1', provenance });
+  const consent = {
+    personName: 'Della',
+    relationship: 'self',
+    permittedUse: 'personal',
+    attestedAt: new Date().toISOString(),
+    attestedBy: 'Della',
+  };
+  const badRow = () => designed('wren', 'lib-1');
+
+  async function entry(extra: Row = {}) {
+    await writeEntry({
+      voiceUuid: 'lib-1',
+      name: 'Library Wren',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ...extra,
+    });
+    writePt(LIB, 'LIB-VOICE');
+  }
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const save = (t: string, name = LIB, scope = 'series') =>
+    request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'qwen', name }, scope, bookId: bookId(t) });
+  const design = (t: string, body: Row = {}) =>
+    post(t, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+  const wrenIn = (t: string) => readRow(t, 'wren');
+
+  async function assignedAndSaved(other: Row = row('wren')) {
+    await entry();
+    writeBook('Book One', 1, [row('wren')]);
+    writeBook('Book Two', 2, [other]);
+    const assigned = await request(app)
+      .post('/api/voice-library/lib-1/assign')
+      .send({ bookId: bookId('Book One'), characterId: 'wren' });
+    expect(assigned.status).toBe(200);
+    expect((await save('Book One')).status).toBe(204);
+  }
+
+  it('gives a row with no voice the whole My voice slot and no uuid', async () => {
+    await assignedAndSaved();
+    for (const t of ['Book One', 'Book Two']) {
+      expect(wrenIn(t).overrideTtsVoices.qwen).toEqual(libSlotOf('designed'));
+      expect(wrenIn(t)).not.toHaveProperty('voiceUuid');
+    }
+  });
+
+  it.each(['base', 'angry'])(
+    'a %s design in the other book leaves the library file as it was',
+    async (kind) => {
+      await assignedAndSaved();
+      await design('Book Two', kind === 'base' ? {} : { emotion: kind });
+      expect(readPt(LIB)).toBe('LIB-VOICE');
+      expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
+    },
+  );
+
+  it('a book-scoped pick on a row with a preset writes the whole slot and no uuid', async () => {
+    await entry();
+    writeBook('Book Two', 2, [
+      row('wren', { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } }),
+    ]);
+    expect((await save('Book Two', LIB, 'book')).status).toBeLessThan(300);
+    expect(wrenIn('Book Two').overrideTtsVoices.qwen).toEqual(libSlotOf('designed'));
+    expect(wrenIn('Book Two')).not.toHaveProperty('voiceUuid');
+  });
+
+  it('leaves a row with a voice of its own alone when met by voice id', async () => {
+    const own = row('wren', {
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+    });
+    await assignedAndSaved(own);
+    expect(wrenIn('Book Two')).toEqual(own);
+  });
+
+  it.each(['design', 'angry', 'Keep'])(
+    'a row already holding the entry uuid: its next %s writes a copy of its own',
+    async (way) => {
+      await entry();
+      writeBook('Book Two', 2, [badRow()]);
+      if (way === 'Keep') {
+        const preview = await design('Book Two', { preview: true });
+        expect(preview.status).toBe(200);
+        const kept = await post('Book Two', 'wren/promote-voice', {
+          previewVoiceId: preview.body.voiceId,
+          sampleVoiceId: 'wren',
+          modelKey: QWEN_KEY,
+        });
+        expect(kept.status).toBe(200);
+      } else {
+        expect((await design('Book Two', way === 'design' ? {} : { emotion: way })).status).toBe(200);
+      }
+      expect(readPt(LIB)).toBe('LIB-VOICE');
+      expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
+      const after = wrenIn('Book Two');
+      expect(after.voiceUuid).toBeTruthy();
+      expect(after.voiceUuid).not.toBe('lib-1');
+      if (way === 'angry') expect(readPt(`qwen-${after.voiceUuid}`)).toBe('LIB-VOICE');
+    },
+  );
+
+  it('a series row holding the entry uuid keeps its link through the move', async () => {
+    await entry();
+    const link = { voiceId: 'series-wren', sharedVoiceId: 'series-wren' };
+    writeBook('Book Two', 2, [{ ...badRow(), ...link }]);
+    expect((await design('Book Two')).status).toBe(200);
+    expect(readPt(LIB)).toBe('LIB-VOICE');
+    expect(wrenIn('Book Two')).toMatchObject(link);
+    expect(wrenIn('Book Two').voiceUuid).not.toBe('lib-1');
+  });
+
+  it('does not hand a cloned voice to another row', async () => {
+    await entry({ provenance: 'cloned', consent });
+    writeBook('Book Two', 2, [row('wren')]);
+    expect((await save('Book Two')).status).toBe(404); // nothing to write
+    expect(wrenIn('Book Two')).toEqual(row('wren'));
+  });
+
+  it('leaves a row alone when the entry cannot be read', async () => {
+    await entry();
+    writeFileSync(join(workspaceRoot, 'voice-library', 'lib-1', 'voice.json'), '{');
+    writeBook('Book Two', 2, [row('wren')]);
+    expect((await save('Book Two')).status).toBe(404); // nothing to write
+    expect(wrenIn('Book Two')).toEqual(row('wren'));
+  });
+
+  it.each(['cloned', 'unreadable'])(
+    'a row already holding the uuid of a %s entry copies nothing and is refused',
+    async (kind) => {
+      await entry(kind === 'cloned' ? { provenance: 'cloned', consent } : {});
+      if (kind === 'unreadable')
+        writeFileSync(join(workspaceRoot, 'voice-library', 'lib-1', 'voice.json'), '{');
+      writeBook('Book Two', 2, [badRow()]);
+      const before = voiceFiles();
+      expect((await design('Book Two')).status).toBe(500);
+      expect(voiceFiles()).toEqual(before);
+      expect(wrenIn('Book Two')).toEqual(badRow());
+    },
+  );
 });
