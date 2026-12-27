@@ -59,17 +59,20 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 ## Revision 2026-12-28: a reply that is right but written differently (#6490)
 
-A repeat in the long format costs about two minutes, so these replies are now read. Where an older section disagrees, this one wins.
+A repeat in the long format cost 112 to 148 seconds a passage in the PDF run of #6301 (a passage answered in one call took 20 to 24), so these replies are now read. Where an older section disagrees, this one wins.
 
-- **A mark as echo (U5).** An echo with no word is `own` when its unit opens with that mark. If a neighbouring unit opens with it too, it counts neither for nor against.
-- **Broken brackets.** A reply that does not parse or does not validate is read line by line, before the second request (`readUnitsLineByLine`): every number exactly once, every id clean, and the text ending in `]` or `}` so a cut-off reply is never complete. All later checks still run.
-- **A split that splits nothing (U3)** is ignored: it starts at its own line's start or the next line's, or both speakers are the same. The line keeps its own `who`.
+- **A mark as echo (U5).** An echo with no word is `own` when its unit opens with that mark. If a neighbouring unit opens with it too, it proves nothing and counts neither for nor against, but only in runs of at most 3 (`SILENT_RUN_LENGTH`) and on at most a fifth of the call's units or 3, whichever is more (`SILENT_SHARE`). Beyond either limit these echoes are strays.
+- **Broken brackets.** A reply that does not parse or does not validate is read line by line, before the second request (`readUnitsLineByLine`): every number exactly once, every id clean, and the text ending in `]` or `}` so a cut-off reply is never complete. A line with `e` or `c` written after its split is not read. All later checks still run.
+- **A split that splits nothing (U3)** is ignored: it starts as its own line or the next line starts, or both speakers are the same. A start longer than that line must be how the text goes on. The line keeps its own `who`.
 - **A split found nowhere (U3)** is dropped, within `echoStrayLimit(N)` per call, and its line is marked for review (confidence 0.5, set after the structure engine). Beyond the limit the reply is rejected `split-not-found`.
-- **A speaker who is not in the roster (U2)** no longer rejects the reply. The id goes on as a long reply's would, and the line is marked for review. The reply is rejected `unknown-speaker` only when more than half of the units, and more than `echoStrayLimit(N)`, name unknown speakers. The long repeat lacks the same person.
+- **A speaker who is not in the roster (U2)** no longer rejects the reply. The line goes to `narrator` at once, which is where `reconcileSentenceCharacterIds` would put it, so it does not count towards `attributionDriftExceeded`. Tags, turn-taking and the second pass can still give it to a cast member; if it stays with the narrator it is marked for review. One log line per call names the unknown ids and their line counts. The reply is rejected `unknown-speaker` when unknown people hold more than two thirds of the spoken units (those not given to `narrator`; `UNKNOWN_SPOKEN_SHARE`) and more than `echoStrayLimit(N)`: the cast is then broken, and the long reply and the drift check apply as before. The highest share seen on a saved reply that was right was 22 of 35.
 
-Replayed on the saved replies of #6180, merged with the zh/ja units, without #6491: rejections fall from 30 to 14 of 411 (local) and from 113 to 37 of 366 (Gemini). No reply accepted before is rejected or changes a speaker. Shifts of 5 or more lines are caught at 99.6% or better over all languages; per language, French is 98.3% and Spanish 99.2% at 5 lines. At 3 lines the catch is 97.6% (was 98.7%): English 98.6, German 98.5, Spanish 92.7, French 92.1, Chinese 100, Japanese 99.1.
+Measured on the saved English, German, Spanish and French replies of #6180 (Chinese and Japanese units are not on this branch), this branch against its base:
 
-Left out: the zh/ja echo with one of its two characters right. zh/ja units are not on this branch. On the merged tree it saves 4 Japanese replies and catches 99% or better at 5 lines; accepting any one-character echo does not (80% to 93% at 3 lines).
+- Rejections fall from 20 to 7 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected or changes a speaker or a sentence.
+- No accepted short reply has more than 5% of its sentences demoted, with the second pass off or answering.
+- Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%) and 99.8% at 5 (base 99.8%). On the newly accepted replies alone: 91.7% at 3 lines and 100% at 5.
+- The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 
@@ -385,7 +388,7 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U1, replaced.** The set of `n` must be exactly 1..N, each once. Entries are then ordered by `n`. Otherwise the reply is rejected `unit-numbers`; the detail lists the missing, repeated and out-of-range numbers, at most five of each. As before, `evRun` and `echo` are null when U1 fails.
 
-**U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. Since #6490 the reply is rejected `unknown-speaker`, with the first unit and id, only when that count is more than half of N and more than `echoStrayLimit(N)`.
+**U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. Since #6490 the reply is rejected `unknown-speaker`, with the first unit and id, only when that count is more than two thirds of the spoken units and more than `echoStrayLimit(N)` ("Revision 2026-12-28").
 
 **A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
 
@@ -632,7 +635,7 @@ A reply is accepted whole or rejected whole.
 | Rule | Check | Reject reason |
 |---|---|---|
 | U1 | The `u` array has exactly N entries, and every entry is well-formed (2 or 3 elements, strings first, extras well-typed; enforced by `stage2UnitsSchema` before the rebuild, so a malformed entry surfaces as `AnalyzerInvalidOutputError`). **The length check alone cannot see a dropped entry balanced by an extra one elsewhere:** the entries between them each hold a neighbour's answer, which U5 catches (two consecutive neighbour echoes, or neighbour echoes over the limit) and U4 may catch. | `length-mismatch` |
-| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id that is still not on the roster after "A shortened name is read first" (#6489) rejects only on most of the units (#6490, above); otherwise it is marked for review, goes on as `characterId` and `reconcileSentenceCharacterIds` (`analysis.ts:2902`) demotes it downstream, as for a full-text reply. | `empty-speaker` |
+| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id that is still not on the roster after "A shortened name is read first" (#6489) rejects only when such ids hold most of the spoken units (#6490, "Revision 2026-12-28"); otherwise its sentences go to `narrator` at once, marked for review. | `empty-speaker` |
 | U3 | A `split.start` is found inside its own unit's text in exactly one place, and not at the unit's first word. Matching is on word tokens (`WORD_TOKEN_RE`, `stage2-compact.ts:54`), ignoring punctuation, quotes, spacing and tag words. No fuzzy match. Zero matches is `split-not-found`; two or more is `split-ambiguous`. Since #6490 a split that splits nothing is ignored, and a few splits found nowhere are dropped ("Revision 2026-12-28"). | `split-not-found` / `split-ambiguous` |
 | U5 | The drift echo (below): no 2 consecutive units whose echo is "neighbour", and at most `max(1, floor(0.05 × N))` of the call's N units "neighbour" or "stray" together. Checked before U4. | `shifted` / `echo-mismatch` |
 | U4 | The evidence shift check (EV-RUN, next section) does not fire. An independent second check. | `shifted` |
