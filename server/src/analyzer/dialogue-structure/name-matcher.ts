@@ -91,7 +91,8 @@ export function findRosterName(text: string, index: NameIndex): string | null {
 
 /** #6491 — the first CJK roster name in a clause that introduces speech, passing over
     a name that stands behind an addressee marker. First, not longest: the subject
-    opens the clause (`A对B道`). A name inside a passed-over one is passed over too. */
+    opens the clause (`A对B道`). A name inside a passed-over one is passed over too, and
+    so is one listed with it (`对A、B道`). */
 export function findIntroducerName(clause: string, index: NameIndex, markers: string[]): string | null {
   const hits: Array<{ at: number; end: number; id: string }> = [];
   for (const [stem, id] of index.stems) {
@@ -104,7 +105,8 @@ export function findIntroducerName(clause: string, index: NameIndex, markers: st
   let passed = 0;
   for (const hit of hits) {
     if (hit.at < passed) continue;
-    if (!markers.some((m) => clause.slice(0, hit.at).endsWith(m))) return hit.id;
+    const listed = /^[、和与與及]$/u.test(clause.slice(passed, hit.at));
+    if (!listed && !markers.some((m) => clause.slice(0, hit.at).endsWith(m))) return hit.id;
     passed = hit.end;
   }
   return null;

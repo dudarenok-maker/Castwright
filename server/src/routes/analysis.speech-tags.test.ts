@@ -27,6 +27,16 @@ const CASES: Case[] = [
   ['both tags', 'zh', '“走吧，”王明说道，李华答道：“好。”', ['tom', 'anne']],
   ['joined colon tag', 'zh', '“你来了，”王明说道：“坐吧。”', ['tom', 'tom']],
   ['an earlier tag', 'zh', '王明说道：“停。”一片寂静。“什么？”李华答道：“没有。”', ['tom', null, 'anne']],
+  // A comma does not take a speech from the colon tag that introduces it, and the
+  // speech before hears the first clause only.
+  ['comma behind a colon', 'zh', '王明说道：“好，”李华答道：“是。”', ['tom', 'anne']],
+  ['first clause only', 'zh', '“走吧，”他说道，李华答道：“好。”', [null, 'anne']],
+  ['behind a colon, no verb', 'zh', '王明：“好，”李华答道：“是。”', [null, 'anne']],
+  ['dash in front of the clause', 'zh', '“走吧，”——王明说道：“快。”', ['tom', 'tom']],
+  // A gap ending in a colon stops an earlier tag, with or without a listed verb.
+  ['unlisted verb', 'zh', '王明問道：「好嗎？」李华說：「好。」', ['tom', null]],
+  ['no verb', 'zh', '王明说道：“走吧。”李华：“好。”', ['tom', null]],
+  ['no colon', 'zh', '王明说道：“走吧。”天很黑。“快。”', ['tom', 'tom']],
   // Every other language has no colon rule: the answers below are the ones from
   // before #6491, right or not.
   ['unchanged', 'en', 'Tom waited for the answer: "No," said Anne.', ['anne']],
@@ -40,6 +50,7 @@ const CASES: Case[] = [
     'Anne called: "Stop." It was quiet. "What?" asked Tom, and she answered: "Nothing."',
     ['anne', 'tom', 'tom'],
   ],
+  ['unchanged', 'en', '"Go," said Anne. "Wait." He turned away: "Now."', ['anne', 'anne', 'anne']],
   ['unchanged', 'fr', '« Viens. » Anne répondit : « Non. »', ['anne', 'anne']],
 ];
 
@@ -58,8 +69,8 @@ describe('speech tags on both sides of a speech (#6491)', () => {
     );
     expect(speech.map((s) => s.speaker?.characterId ?? null)).toEqual(expected);
 
-    /* The model answers as the tags read; where they name nobody it answers `tom`. */
-    const answers = expected.map((id) => id ?? 'tom');
+    /* The model answers as the tags read; where they name nobody it answers `anne`. */
+    const answers = expected.map((id) => id ?? 'anne');
     const sentences = speech.map((s, i) => ({
       id: i + 1,
       chapterId: 1,
