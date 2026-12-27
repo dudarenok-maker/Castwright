@@ -29,6 +29,7 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from tests.arrival_lock import ArrivalLock  # noqa: E402
 
 
 class _CountingGc:
@@ -299,13 +300,11 @@ def test_should_restart():
     assert main._should_restart(99999, 0) is False  # disabled ceiling
 
 
-def test_schedule_restart_is_idempotent(monkeypatch):
+def test_schedule_restart_is_idempotent(monkeypatch, drain):
     """Two over-ceiling ticks schedule exactly ONE exit (the flag guards it).
-    `_restart_now` is patched so the timer can't actually kill pytest; we
-    wait past the flush delay to confirm it fired once. With nothing in flight
-    (srv-17c) the drain returns immediately, so this is also the no-wait path."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
+    The `drain` fixture patches `_restart_now` so the timer can't actually kill
+    pytest. With nothing in flight (srv-17c) the drain returns immediately, so
+    this is also the no-wait path."""
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)  # nothing to drain → exits at once
@@ -315,10 +314,7 @@ def test_schedule_restart_is_idempotent(monkeypatch):
     assert main._restart_scheduled is True
     assert main._restart_pending is True  # new synth now fast-fails 503
 
-    # Let the single scheduled timer fire (into the patched no-op) before the
-    # monkeypatch is torn down — otherwise a late real exit would kill the suite.
-    time.sleep(main._POISON_EXIT_DELAY_MS / 1000.0 + 0.5)
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
 
 
 # --- srv-17c: drain in-flight synth before the recycle self-exit ---
@@ -356,54 +352,46 @@ def test_max_text_length_parsing(monkeypatch):
     assert main._max_text_length() == 0
 
 
-def test_drain_waits_for_inflight_then_exits(monkeypatch):
+def test_drain_waits_for_inflight_then_exits(monkeypatch, drain):
     """The drain holds the exit while a synth is in flight, then fires `_restart_now`
     once the counter reaches 0 — so the in-flight chapter finishes on its worker
     instead of failing."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # one chapter mid-synth
 
-    t = threading.Thread(target=main._drain_then_restart, args=(5000,), daemon=True)
+    def finish_synth_on_second_poll():
+        if len(drain.polls) == 2:
+            monkeypatch.setattr(main, "_inflight_synth", 0)
+
+    drain.on_poll = finish_synth_on_second_poll
+    t = threading.Thread(target=main._drain_then_restart, args=(60000,), daemon=True)
     t.start()
 
-    time.sleep(0.3)
-    assert calls == []  # still draining — must NOT have exited yet
-
-    monkeypatch.setattr(main, "_inflight_synth", 0)  # synth finished
-    time.sleep(0.6 + 0.05 + 0.25)  # one poll + flush + margin
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == [(0.5, False), (0.5, False)], "must keep draining, without exiting, while synth is in flight"
 
 
-def test_drain_grace_expiry_exits_anyway(monkeypatch):
+def test_drain_grace_expiry_exits_anyway(monkeypatch, drain):
     """If the grace expires with a synth STILL in flight, exit regardless — the
     server's in-worker recovery re-renders that chapter (best-effort drain)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # never drains
 
     t = threading.Thread(target=main._drain_then_restart, args=(600,), daemon=True)
     t.start()
 
-    time.sleep(1.0 + 0.05 + 0.35)  # ~2 polls (grace) + flush + margin
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == [(0.5, False), (0.5, False)]  # 600ms grace at 500ms a poll
 
 
-def test_drain_disabled_exits_immediately(monkeypatch):
+def test_drain_disabled_exits_immediately(monkeypatch, drain):
     """SIDECAR_DRAIN_GRACE_MS=0 → draining disabled: exit at once even with synth
     in flight (the pre-srv-17c immediate-recycle behaviour)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 5)  # would block if draining
 
     t = threading.Thread(target=main._drain_then_restart, args=(0,), daemon=True)
     t.start()
 
-    time.sleep(0.05 + 0.25)  # flush + margin — NO drain wait
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == []  # NO drain wait
 
 
 def test_synthesize_fast_fails_503_while_recycling(monkeypatch):
@@ -939,13 +927,10 @@ def test_health_reports_recycle_pending(monkeypatch):
         assert client.get("/health").json()["recycle_pending"] is True
 
 
-def test_recycle_endpoint_schedules_clean_exit(monkeypatch):
+def test_recycle_endpoint_schedules_clean_exit(monkeypatch, drain):
     """POST /recycle reuses the drain->exit path: 202 + `recycling`, flips
     `_restart_pending`, fires exactly ONE exit, and a second POST is a no-op
     (idempotent via `_restart_scheduled`)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)  # nothing to drain → immediate
@@ -959,27 +944,26 @@ def test_recycle_endpoint_schedules_clean_exit(monkeypatch):
 
     asyncio.run(main.recycle())  # second POST must NOT schedule a second exit
 
-    time.sleep(main._POISON_EXIT_DELAY_MS / 1000.0 + 0.4)
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
 
 
-def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch):
+def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch, drain):
     """A /recycle while a synth is in flight holds the exit (the drain fence)
     until the in-flight count reaches 0 — the in-flight chapter finishes here."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
+    monkeypatch.delenv("SIDECAR_DRAIN_GRACE_MS", raising=False)
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # one chapter mid-synth
 
-    asyncio.run(main.recycle())
-    time.sleep(0.3)
-    assert calls == [], "must still be draining — no exit while synth in flight"
+    def finish_synth_on_second_poll():
+        if len(drain.polls) == 2:
+            monkeypatch.setattr(main, "_inflight_synth", 0)
 
-    monkeypatch.setattr(main, "_inflight_synth", 0)  # synth finished
-    time.sleep(0.6 + 0.05 + 0.25)  # one poll + flush + margin
-    assert calls == [1]
+    drain.on_poll = finish_synth_on_second_poll
+    asyncio.run(main.recycle())
+
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == [(0.5, False), (0.5, False)], "must keep draining, without exiting, while synth is in flight"
 
 
 # --- plan 161: VRAM-keyed recycle + non-leaky reload ---
@@ -1247,8 +1231,8 @@ def test_qwen_unload_waits_for_synth_lock(monkeypatch):
     drop the model out from under an in-flight forward. Without the lock the
     running forward keeps the old model alive past the null → its VRAM can't be
     reclaimed → the next /load stacks a SECOND copy (the 2026-06-01 reload spill).
-    Mirrors the drain-fence test: hold the lock, confirm unload blocks, release,
-    confirm it completes."""
+    Hold the lock, confirm unload reaches it and blocks, release, confirm it
+    completes."""
     counting = _CountingGc(main.gc)
     monkeypatch.setattr(main, "gc", counting)
     # Avoid a real CUDA call in the delta-log + keep it deterministic.
@@ -1257,18 +1241,27 @@ def test_qwen_unload_waits_for_synth_lock(monkeypatch):
     engine = main.QwenEngine()
     engine._base = object()
 
-    engine._synth_lock.acquire()  # simulate a forward in flight
     done: list[int] = []
-    t = threading.Thread(target=lambda: (engine.unload(), done.append(1)))
-    t.start()
+    arrived = threading.Event()  # at `_synth_lock`, or (if unguarded) already done
+
+    def run_unload() -> None:
+        engine.unload()
+        done.append(1)
+        arrived.set()
+
+    forward_lock = engine._synth_lock
+    engine._synth_lock = ArrivalLock(forward_lock, "unload", arrived)
+    t = threading.Thread(target=run_unload, name="unload", daemon=True)
+    forward_lock.acquire()  # simulate a forward in flight
     try:
-        time.sleep(0.2)
+        t.start()
+        assert arrived.wait(timeout=30), "unload() never got as far as the lock"
         assert engine._base is not None, "unload must BLOCK while _synth_lock is held"
         assert done == []
     finally:
-        engine._synth_lock.release()
+        forward_lock.release()
+        t.join(timeout=30)
 
-    t.join(timeout=2)
     assert engine._base is None, "unload completes once the forward releases the lock"
     assert done == [1]
     assert counting.collect_calls >= 1
@@ -1541,19 +1534,21 @@ def test_debug_memory_inflight_synth_tracks_busy_synth(monkeypatch):
     engine = main.CoquiEngine()
     monkeypatch.setitem(main.ENGINES, "coqui", engine)
 
-    # Stub synthesize to sleep so we have time to probe while it's in flight.
-    slow_sleep_sec = 0.5
+    # Stub synthesize to hold until released, so we can probe while it's in flight.
+    entered = threading.Event()
+    release = threading.Event()
     original_synthesize = engine.synthesize
 
-    def fake_slow_synthesize(model, voice, text, language=None):
-        time.sleep(slow_sleep_sec)
+    def fake_held_synthesize(model, voice, text, language=None):
+        entered.set()
+        release.wait(timeout=30)  # released by the test; the timeout only stops a hang
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
-    engine.synthesize = fake_slow_synthesize
+    engine.synthesize = fake_held_synthesize
 
     try:
         with TestClient(main.app) as client:
-            # Start a slow synthesize in a background thread.
+            # Start a held synthesize in a background thread.
             synth_thread = threading.Thread(
                 target=lambda: client.post(
                     "/synthesize",
@@ -1567,24 +1562,27 @@ def test_debug_memory_inflight_synth_tracks_busy_synth(monkeypatch):
                 daemon=True,
             )
             synth_thread.start()
-            # Tiny grace so synthesize is actually running when we probe.
-            time.sleep(0.05)
+            try:
+                assert entered.wait(timeout=30), "synthesize() was never entered"
 
-            # Mid-synth: /debug/memory must show inflight_synth > 0.
-            r_busy = client.get("/debug/memory")
-            assert r_busy.status_code == 200, "debug/memory failed while synth was running"
-            body_busy = r_busy.json()
-            assert "inflight_synth" in body_busy, (
-                "inflight_synth missing from /debug/memory during busy synth"
-            )
-            inflight_busy = body_busy["inflight_synth"]
-            assert inflight_busy > 0, (
-                f"inflight_synth should be > 0 during synthesize, got {inflight_busy}. "
-                "Did /synthesize stop incrementing _inflight_synth?"
-            )
+                # Mid-synth: /debug/memory must show inflight_synth > 0.
+                r_busy = client.get("/debug/memory")
+                assert r_busy.status_code == 200, "debug/memory failed while synth was running"
+                body_busy = r_busy.json()
+                assert "inflight_synth" in body_busy, (
+                    "inflight_synth missing from /debug/memory during busy synth"
+                )
+                inflight_busy = body_busy["inflight_synth"]
+                assert inflight_busy > 0, (
+                    f"inflight_synth should be > 0 during synthesize, got {inflight_busy}. "
+                    "Did /synthesize stop incrementing _inflight_synth?"
+                )
+            finally:
+                release.set()
+                # Join before leaving `TestClient`, also on a failed assert: its
+                # exit hangs on a request that is still in flight.
+                synth_thread.join(timeout=30)
 
-            # Wait for synth to finish.
-            synth_thread.join(timeout=5.0)
             assert not synth_thread.is_alive(), "synth thread never finished"
 
             # After synth: /debug/memory must show inflight_synth == 0.

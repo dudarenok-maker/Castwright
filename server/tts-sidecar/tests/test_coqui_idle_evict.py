@@ -8,6 +8,7 @@ import importlib, os, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 main = importlib.import_module("main")
+ArrivalLock = importlib.import_module("tests.arrival_lock").ArrivalLock
 
 
 class _FakeTts:
@@ -30,7 +31,7 @@ class _FakeTts:
         if self.on_enter is not None:
             self.on_enter()
         if self.release is not None:
-            self.release.wait(timeout=5)
+            self.release.wait(timeout=30)  # the timeout only stops a hang
         return [0.0, 0.1, -0.1]
 
 
@@ -65,27 +66,32 @@ def test_unload_waits_for_an_in_flight_synth(monkeypatch):
         except BaseException as e:  # noqa: BLE001 - we assert on it
             errors.append(e)
 
-    t = threading.Thread(target=run_synth)
-    t.start()
-    # Wait for the forward to actually START rather than sleeping — a sleep
-    # flakes on a loaded box, and if the synth hasn't entered yet then unload()
-    # completes immediately and the assertion below fails for the wrong reason.
-    assert entered.wait(timeout=5), "synth never entered the forward"
-
     unloaded = threading.Event()
+    unload_arrived = threading.Event()  # at `_synth_lock`, or (if unguarded) already done
 
     def run_unload():
         eng.unload()
         unloaded.set()
+        unload_arrived.set()
 
-    u = threading.Thread(target=run_unload)
-    u.start()
-    # unload must be BLOCKED on the lock while the forward is open.
-    assert not unloaded.wait(timeout=0.3), "unload() did not wait for the synth"
-
-    release.set()
-    t.join(timeout=5)
-    u.join(timeout=5)
+    eng._synth_lock = ArrivalLock(eng._synth_lock, "unload", unload_arrived)
+    t = threading.Thread(target=run_synth, daemon=True)
+    u = threading.Thread(target=run_unload, name="unload", daemon=True)
+    t.start()
+    try:
+        # Wait for the forward to actually START rather than sleeping — if the
+        # synth hasn't entered yet then unload() completes immediately and the
+        # assertions below fail for the wrong reason.
+        assert entered.wait(timeout=30), "synth never entered the forward"
+        assert eng._synth_lock.locked(), "the forward is running without _synth_lock"
+        u.start()
+        assert unload_arrived.wait(timeout=30), "unload() never got as far as the lock"
+        # unload must be BLOCKED on the lock while the forward is open.
+        assert not unloaded.is_set(), "unload() did not wait for the synth"
+    finally:
+        release.set()
+    t.join(timeout=30)
+    u.join(timeout=30)
 
     assert errors == [], f"synth raised while unload raced it: {errors!r}"
     assert eng._tts is None  # the unload still happened, just afterwards
