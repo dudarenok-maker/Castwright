@@ -22,6 +22,7 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
+import filecmp
 import functools
 import gc
 import hashlib
@@ -3461,67 +3462,112 @@ class CoquiEngine(Engine):
                 self._last_used = time.monotonic()
 
 
-# eSpeak (Kokoro's pronunciation) keeps its data path in a fixed buffer: 160
-# characters on macOS and Linux, 230 on Windows. A longer path is cut, the data
-# is not found and eSpeak calls exit(), which ends the whole sidecar (#6394).
-ESPEAK_DATA_PATH_MAX_BYTES = 220 if sys.platform == "win32" else 150
+# eSpeak (Kokoro's pronunciation) calls exit(), which ends the whole sidecar,
+# when it cannot open its data path (#6394). It keeps the path in a fixed buffer
+# (160 characters on macOS and Linux, 230 on Windows), and on Windows it cannot
+# open a path with a character outside ASCII, however short.
+def _espeak_max_bytes() -> int:
+    return 220 if sys.platform == "win32" else 150
+
+
+def _espeak_can_open(path: os.PathLike[str] | str) -> bool:
+    text = str(path)
+    if sys.platform == "win32" and not text.isascii():
+        return False
+    return len(text.encode("utf-8")) <= _espeak_max_bytes()
 
 
 def _short_espeak_data_path() -> Optional[str]:
     """The folder eSpeak must be given instead of espeakng-loader's own.
 
-    None when the installed path fits. Otherwise a copy of the data under
-    `~/.castwright`, made once. A copy, not a link: phonemizer resolves the
-    path, which would turn a link back into the long one."""
+    None when eSpeak can open the installed path. Otherwise a copy of the data
+    (about 18 MB) in the first folder it can open. A copy, not a link:
+    phonemizer resolves the path, which would turn a link back into the
+    installed one."""
     try:
         import espeakng_loader  # type: ignore
     except ImportError:
         return None
     source = Path(espeakng_loader.get_data_path()).resolve()
-    if len(str(source).encode("utf-8")) <= ESPEAK_DATA_PATH_MAX_BYTES:
+    if _espeak_can_open(source):
         return None
+    message = (
+        "Kokoro could not prepare its pronunciation data. "
+        "Check that the disk has free space, then try again."
+    )
     try:
-        return _copy_espeak_data(source)
+        places = [p for p in _espeak_copy_places() if _espeak_can_open(p)]
+        if not places:
+            message = (
+                "Kokoro cannot start from this folder. Move Castwright to a folder "
+                "with a short path without accents or other special letters, then "
+                "start it again."
+            )
+            raise OSError(f"eSpeak can open neither {source} nor a folder for a copy")
+        for target in places:
+            try:
+                _copy_espeak_data(source, target)
+                return str(target)
+            except OSError as e:
+                if target == places[-1]:
+                    raise
+                log.warning("Could not copy eSpeak's data to %s: %s", target, e, exc_info=True)
     except Exception as e:
-        log.error("Could not give eSpeak a short data path: %s", e, exc_info=True)
+        log.error("Could not give eSpeak a data path it can open: %s", e, exc_info=True)
         if os.environ.get("ESPEAK_DATA_PATH"):
             return None
-        raise RuntimeError(
-            "Kokoro cannot start from this folder because its path is too long. "
-            "Move Castwright to a folder with a shorter path, then start it again."
-        ) from e
+        raise RuntimeError(message) from e
 
 
-def _copy_espeak_data(source: Path) -> str:
-    """Copy eSpeak's data (about 18 MB) to the short folder and return it.
-    Raises when the copy cannot be made or its path is over the limit too."""
+def _espeak_copy_places() -> list[Path]:
+    """Where a copy of eSpeak's data may go, in order of preference. ProgramData
+    is for a Windows home folder that eSpeak cannot open either."""
     version = importlib.metadata.version("espeakng-loader")
-    target = (Path.home() / ".castwright" / "espeak" / version / "espeak-ng-data").resolve()
-    if len(str(target).encode("utf-8")) > ESPEAK_DATA_PATH_MAX_BYTES:
-        raise OSError(f"the path of the copy is too long as well: {target}")
+    roots = [Path.home() / ".castwright"]
+    if sys.platform == "win32" and os.environ.get("ProgramData"):
+        roots.append(Path(os.environ["ProgramData"]) / "Castwright")
+    return [(root / "espeak" / version / "espeak-ng-data").resolve() for root in roots]
 
-    def is_copy() -> bool:
-        return (target / "phontab").is_file()
 
-    if is_copy():
-        return str(target)
+def _is_espeak_copy(source: Path, target: Path) -> bool:
+    """Whether every file of `source` is in `target` with the same bytes. A file
+    that a scanner removed or a power cut zeroed would end the process too."""
+    files = [f for f in source.rglob("*") if f.is_file()]
+    try:
+        return bool(files) and all(
+            filecmp.cmp(f, target / f.relative_to(source), shallow=False) for f in files
+        )
+    except OSError:
+        return False
+
+
+def _copy_espeak_data(source: Path, target: Path) -> None:
+    """Make `target` a copy of `source`, keeping one that is already there."""
+    if _is_espeak_copy(source, target):
+        return
     target.parent.mkdir(parents=True, exist_ok=True)
     # Copied to a side name and renamed into place, so a half-made copy never
     # carries the final name. The side name is no longer than the final one.
     side = target.with_name(f"tmp-{uuid.uuid4().hex[:8]}")
     try:
         shutil.copytree(source, side)
-        try:
-            os.rename(side, target)
-        except OSError:
-            # Something is there already: another process's copy, which is
-            # used as it is, or a folder that is not a copy and is replaced.
-            if not is_copy():
-                shutil.rmtree(target)
+        # Windows refuses the rename while a virus scanner holds a new file.
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                # Looked at again each time: another process may have made it.
+                if os.path.lexists(target):
+                    if _is_espeak_copy(source, target):
+                        return
+                    shutil.rmtree(target)
                 os.rename(side, target)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
     finally:
         shutil.rmtree(side, ignore_errors=True)
-    return str(target)
 
 
 def _espeak_config_kwargs(data_path: Optional[str]) -> dict[str, Any]:

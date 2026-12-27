@@ -14,6 +14,27 @@ for _name in ("SIDECAR_PARENT_PID", "SIDECAR_PARENT_START_MS"):
     os.environ.pop(_name, None)
 
 
+@pytest.fixture
+def real_espeak_data_path(monkeypatch, tmp_path):
+    """For a test of `_short_espeak_data_path` itself. Without this fixture it
+    answers None. The home and ProgramData folders are temporary ones."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "programdata"))
+
+
+@pytest.fixture(autouse=True)
+def _no_espeak_copy(request, monkeypatch):
+    """A Kokoro load on a long checkout path must not copy eSpeak's data into the
+    real home or ProgramData folder (#6394). The golden tier runs the real one."""
+    if request.node.get_closest_marker("golden"):
+        return
+    if "real_espeak_data_path" not in request.fixturenames:
+        import main
+
+        monkeypatch.setattr(main, "_short_espeak_data_path", lambda: None)
+
+
 class _Drain:
     """A recycle drain under test. Its poll sleeps are recorded and cut to 1ms,
     so no result depends on how fast the machine is."""

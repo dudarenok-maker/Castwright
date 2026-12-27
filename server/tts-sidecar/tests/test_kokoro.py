@@ -2615,12 +2615,17 @@ def test_cuda_verification_state_isolation_across_tests(
 
 # ── eSpeak data path (#6394) ─────────────────────────────────────────────
 #
-# eSpeak keeps its data path in a fixed buffer and calls exit() when the path
-# does not fit, so Kokoro is handed a copy in a short folder instead.
+# eSpeak calls exit() on a data path it cannot open: one too long for its fixed
+# buffer, or on Windows one with a character outside ASCII. Kokoro is handed a
+# copy in a plain folder instead.
 
-_TOO_LONG = (
-    "Kokoro cannot start from this folder because its path is too long. "
-    "Move Castwright to a folder with a shorter path, then start it again."
+_NO_PLACE = (
+    "Kokoro cannot start from this folder. Move Castwright to a folder with a "
+    "short path without accents or other special letters, then start it again."
+)
+_NOT_PREPARED = (
+    "Kokoro could not prepare its pronunciation data. "
+    "Check that the disk has free space, then try again."
 )
 
 
@@ -2667,7 +2672,8 @@ def _tree(folder) -> dict:
 
 
 class _EspeakBox:
-    """A temporary home folder, eSpeak data folder and path limit."""
+    """A temporary home folder, ProgramData folder, eSpeak data folder and path
+    limit."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         import importlib.metadata
@@ -2678,11 +2684,12 @@ class _EspeakBox:
         # Relative to the temporary folder, so the tests do not depend on how
         # long it is. A copy under the short home fits; `long` folders do not.
         self.limit = len(str(self.tmp).encode("utf-8")) + 60
-        monkeypatch.setattr(main, "ESPEAK_DATA_PATH_MAX_BYTES", self.limit, raising=False)
+        monkeypatch.setattr(main, "_espeak_max_bytes", lambda: self.limit, raising=False)
         monkeypatch.delenv("ESPEAK_DATA_PATH", raising=False)
         monkeypatch.delenv("KOKORO_DEVICE", raising=False)
         monkeypatch.setenv("KOKORO_ORT_PROVIDERS", '["CPUExecutionProvider"]')
         self.set_home("h")
+        self.set_program_data("pd")
 
         real_version = importlib.metadata.version
         monkeypatch.setattr(
@@ -2702,10 +2709,21 @@ class _EspeakBox:
         self.monkeypatch.setenv("USERPROFILE", str(home))
         self.copy = home / ".castwright" / "espeak" / "0.2.4" / "espeak-ng-data"
 
+    def set_program_data(self, name: str) -> None:
+        self.monkeypatch.setenv("ProgramData", str(self.tmp / name))
+        self.shared_copy = (
+            self.tmp / name / "Castwright" / "espeak" / "0.2.4" / "espeak-ng-data"
+        )
+
+    def platform(self, name: str) -> None:
+        """Only for a direct call of `_short_espeak_data_path`, not for a load."""
+        self.monkeypatch.setattr(sys, "platform", name)
+
     def install_data(self, name: str) -> None:
         self.source = self.tmp / name / "espeak-ng-data"
         (self.source / "lang").mkdir(parents=True)
-        (self.source / "phontab").write_bytes(b"phontab")
+        for data_file in ("phontab", "phondata", "en_dict"):
+            (self.source / data_file).write_bytes(data_file.encode())
         (self.source / "lang" / "en").write_bytes(b"english")
         loader = types.ModuleType("espeakng_loader")
         loader.get_data_path = lambda: str(self.source)  # type: ignore[attr-defined]
@@ -2734,7 +2752,7 @@ class _EspeakBox:
 
 
 @pytest.fixture
-def espeak_box(monkeypatch, tmp_path, fake_weight_files):
+def espeak_box(real_espeak_data_path, monkeypatch, tmp_path, fake_weight_files):
     return _EspeakBox(monkeypatch, tmp_path)
 
 
@@ -2755,12 +2773,150 @@ def test_espeak_long_data_path_gets_a_short_copy(espeak_box) -> None:
 
 
 def test_espeak_data_path_is_measured_in_bytes(espeak_box) -> None:
+    espeak_box.platform("linux")
     espeak_box.install_data("é" * 35)
     assert len(str(espeak_box.source)) <= espeak_box.limit
     assert len(str(espeak_box.source).encode("utf-8")) > espeak_box.limit
-    builds = espeak_box.kokoro()
-    espeak_box.load()
-    espeak_box.assert_short_copy(builds[0])
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_espeak_special_letters_need_a_copy_on_windows_only(espeak_box, platform) -> None:
+    espeak_box.platform(platform)
+    espeak_box.install_data("Müller")
+    assert len(str(espeak_box.source).encode("utf-8")) <= espeak_box.limit
+    expected = str(espeak_box.copy) if platform == "win32" else None
+    assert main._short_espeak_data_path() == expected
+
+
+def test_espeak_home_with_special_letters_uses_program_data(espeak_box) -> None:
+    espeak_box.platform("win32")
+    espeak_box.install_data("d" * 70)
+    espeak_box.set_home("Müller")
+    assert main._short_espeak_data_path() == str(espeak_box.shared_copy)
+    assert _tree(espeak_box.shared_copy) == _tree(espeak_box.source)
+    assert not espeak_box.copy.parent.exists()
+
+
+def test_espeak_program_data_is_for_windows_only(espeak_box) -> None:
+    espeak_box.platform("linux")
+    espeak_box.install_data("d" * 70)
+    espeak_box.set_home("h" * 70)
+    with pytest.raises(RuntimeError) as excinfo:
+        main._short_espeak_data_path()
+    assert str(excinfo.value) == _NO_PLACE
+    assert not espeak_box.shared_copy.parent.exists()
+
+
+@pytest.mark.parametrize("home_fails", [True, False])
+def test_espeak_copy_that_fails_tries_the_next_place(espeak_box, home_fails) -> None:
+    import shutil
+
+    espeak_box.platform("win32")
+    espeak_box.install_data("d" * 70)
+    real_copytree = shutil.copytree
+    places: list[Path] = []
+
+    def copytree(src, dst, *args, **kwargs):
+        if Path(src) == espeak_box.source:  # not the calls for its subfolders
+            places.append(Path(dst).parent)
+        if not home_fails or len(places) == 1:
+            raise OSError("no space left on device")
+        return real_copytree(src, dst, *args, **kwargs)
+
+    espeak_box.monkeypatch.setattr(main.shutil, "copytree", copytree)
+    if home_fails:
+        assert main._short_espeak_data_path() == str(espeak_box.shared_copy)
+    else:
+        with pytest.raises(RuntimeError) as excinfo:
+            main._short_espeak_data_path()
+        assert str(excinfo.value) == _NOT_PREPARED
+    assert places == [espeak_box.copy.parent, espeak_box.shared_copy.parent]
+
+
+@pytest.mark.parametrize("damage", ["no phondata", "no en_dict", "zeroed phontab"])
+def test_espeak_damaged_copy_is_repaired(espeak_box, damage) -> None:
+    espeak_box.install_data("d" * 70)
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
+    if damage == "zeroed phontab":
+        phontab = espeak_box.copy / "phontab"
+        phontab.write_bytes(bytes(phontab.stat().st_size))
+    else:
+        (espeak_box.copy / damage.removeprefix("no ")).unlink()
+
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
+    assert _tree(espeak_box.copy) == _tree(espeak_box.source)
+    assert os.listdir(espeak_box.copy.parent) == ["espeak-ng-data"]
+
+
+def _fake_clock(monkeypatch) -> list[float]:
+    """Stand in for `main.time`, so that waiting costs nothing. Returns the
+    seconds asked for."""
+    slept: list[float] = []
+    clock = types.SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append)
+    monkeypatch.setattr(main, "time", clock)
+    return slept
+
+
+def test_espeak_refused_rename_is_tried_again(espeak_box) -> None:
+    espeak_box.install_data("d" * 70)
+    _fake_clock(espeak_box.monkeypatch)
+    real_rename = os.rename
+    refused: list[str] = []
+
+    def rename(src, dst):
+        if len(refused) < 2:
+            refused.append(src)
+            raise PermissionError("Access is denied")
+        real_rename(src, dst)
+
+    espeak_box.monkeypatch.setattr(main.os, "rename", rename)
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
+    assert len(refused) == 2
+    assert _tree(espeak_box.copy) == _tree(espeak_box.source)
+    assert os.listdir(espeak_box.copy.parent) == ["espeak-ng-data"]
+
+
+def test_espeak_rename_is_given_up_after_a_short_time(espeak_box) -> None:
+    espeak_box.platform("linux")
+    espeak_box.install_data("d" * 70)
+    slept = _fake_clock(espeak_box.monkeypatch)
+
+    def refused(_src, _dst):
+        raise PermissionError("Access is denied")
+
+    espeak_box.monkeypatch.setattr(main.os, "rename", refused)
+    with pytest.raises(RuntimeError) as excinfo:
+        main._short_espeak_data_path()
+    assert str(excinfo.value) == _NOT_PREPARED
+    assert 2.5 <= sum(slept) <= 3.5
+    assert os.listdir(espeak_box.copy.parent) == []
+
+
+@pytest.mark.parametrize(
+    "platform, limit", [("win32", 220), ("linux", 150), ("darwin", 150)]
+)
+def test_espeak_real_path_limits(monkeypatch, platform, limit) -> None:
+    # eSpeak's own limits are 230 on Windows and 160 elsewhere.
+    monkeypatch.setattr(sys, "platform", platform)
+    assert main._espeak_can_open("/" + "a" * (limit - 1))
+    assert not main._espeak_can_open("/" + "a" * limit)
+
+
+def test_espeak_source_path_is_resolved(espeak_box) -> None:
+    loader = sys.modules["espeakng_loader"]
+    detour = espeak_box.tmp / ("x" * 70)
+    detour.mkdir()
+    loader.get_data_path = lambda: str(detour / ".." / "s" / "espeak-ng-data")
+    assert main._short_espeak_data_path() is None
+
+
+def test_espeak_home_path_is_resolved(espeak_box) -> None:
+    espeak_box.install_data("d" * 70)
+    (espeak_box.tmp / ("x" * 70)).mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        espeak_box.monkeypatch.setenv(name, str(espeak_box.tmp / ("x" * 70) / ".." / "h"))
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
 
 
 def test_espeak_short_copy_reaches_the_constructor_without_a_session(espeak_box) -> None:
@@ -2833,7 +2989,7 @@ def test_espeak_copy_made_first_by_another_process_is_used(espeak_box) -> None:
     assert os.listdir(espeak_box.copy.parent) == ["espeak-ng-data"]
 
 
-@pytest.mark.parametrize("cause", ["copy fails", "home folder too long"])
+@pytest.mark.parametrize("cause", ["copy fails", "no usable place"])
 def test_espeak_without_a_short_copy_the_load_fails(espeak_box, caplog, cause) -> None:
     import shutil
 
@@ -2848,11 +3004,12 @@ def test_espeak_without_a_short_copy_the_load_fails(espeak_box, caplog, cause) -
         espeak_box.monkeypatch.setattr(main.shutil, "copytree", no_space)
     else:
         espeak_box.set_home("h" * 70)
+        espeak_box.set_program_data("p" * 70)
 
     engine = main.KokoroEngine()
     with pytest.raises(RuntimeError) as excinfo:
         engine._ensure_loaded("v1")
-    assert str(excinfo.value) == _TOO_LONG
+    assert str(excinfo.value) == (_NOT_PREPARED if cause == "copy fails" else _NO_PLACE)
     assert builds == []
     assert engine._kokoro is None
     espeak_box.session_builder.assert_not_called()
