@@ -315,6 +315,7 @@ export const FAILURE_SIGNATURES: FailureSignature[] = [
     code: 'sidecar-unreachable',
     fatal: true,
     source: 'generation',
+    matchName: 'SidecarDownError',
     match: (raw) => /sidecar not reachable|ECONNREFUSED|fetch failed/i.test(raw),
   },
   /* C3 (Wave 3) — the named recycle-storm signal from synthesise-chapter.ts
