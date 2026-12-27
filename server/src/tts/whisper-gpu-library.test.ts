@@ -98,7 +98,12 @@ describe.each(['cpu', 'cuda'])('whisperGpuLibrary with ASR_DEVICE=%s', (device) 
     expect(whisperGpuLibrary(repoRoot, deps)).toBe('missing');
     mkdirSync(join(sitePackages(platform), 'nvidia_cublas_cu12-12.8.4.1.dist-info'));
     expect(whisperGpuLibrary(repoRoot, deps)).toBe('missing'); // folder without RECORD
-    rmSync(join(sitePackages(platform), 'nvidia'), { recursive: true, force: true });
+    rmSync(join(sitePackages(platform), 'nvidia'), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
     addRecord(platform);
     addFiles(platform, [NAMES[platform][1]]); // one of the two files
     expect(whisperGpuLibrary(repoRoot, deps)).toBe('missing');
