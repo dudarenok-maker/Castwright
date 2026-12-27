@@ -2,7 +2,7 @@
    needs cuBLAS 12 beside the CUDA 13 libraries. It is not part of the runtime:
    the Whisper install job adds it. These checks read files and config only. */
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { configValue } from '../config/resolver.js';
@@ -31,6 +31,9 @@ function sitePackagesDirs(venvDir: string, platform: NodeJS.Platform): string[] 
   }
 }
 
+const isLibraryDistInfo = (entry: string): boolean =>
+  entry.startsWith('nvidia_cublas_cu12-') && entry.endsWith('.dist-info');
+
 /** pip writes `RECORD` last, so a half-written package does not count. The
     voice engine reads the same files (`_cublas_package_files`, main.py). */
 function libraryIn(sitePackages: string, platform: NodeJS.Platform): boolean {
@@ -40,11 +43,19 @@ function libraryIn(sitePackages: string, platform: NodeJS.Platform): boolean {
       : ['lib', 'libcublasLt.so.12', 'libcublas.so.12'];
   if (!names.every((n) => existsSync(join(sitePackages, 'nvidia', 'cublas', sub, n)))) return false;
   return readdirSync(sitePackages).some(
-    (entry) =>
-      entry.startsWith('nvidia_cublas_cu12-') &&
-      entry.endsWith('.dist-info') &&
-      existsSync(join(sitePackages, entry, 'RECORD')),
+    (entry) => isLibraryDistInfo(entry) && existsSync(join(sitePackages, entry, 'RECORD')),
   );
+}
+
+/** Run before the pip step: an old `RECORD` left in place would vouch for a
+    step that stopped with the files half written. */
+export function forgetWhisperGpuLibraryRecord(repoRoot: string): void {
+  for (const dir of sitePackagesDirs(resolveSidecarVenvDir(repoRoot), process.platform)) {
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir).filter(isLibraryDistInfo)) {
+      rmSync(join(dir, entry, 'RECORD'), { force: true });
+    }
+  }
 }
 
 /** What this machine and its files say, whatever the Whisper device setting is. */

@@ -708,6 +708,7 @@ describe('the graphics card library (#6319)', () => {
     noRecord = false,
   } = {}) {
     vi.stubEnv('ASR_DEVICE', device);
+    vi.stubEnv('SIDECAR_VENV_DIR', ''); // never a real runtime
     const calls: string[] = [];
     const pips: string[][] = [];
     const steps: (string | null)[] = [];
@@ -838,6 +839,47 @@ describe('the graphics card library (#6319)', () => {
     const job = await finished(b, b.start().id);
     expect(job.error).toBeNull();
     expect(job.libraryStep).toBe('done');
+  });
+
+  /* pip writes RECORD last, so an old one left in place would vouch for a step
+     that stopped with the files half written. */
+  it('removes the old RECORD of the library before pip, and of nothing else', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const repoRoot = mkdtempSync(join(tmpdir(), 'whisper-record-'));
+    const venvDir = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+    const sp =
+      process.platform === 'win32'
+        ? join(venvDir, 'Lib', 'site-packages')
+        : join(venvDir, 'lib', 'python3.12', 'site-packages');
+    const record = (name: string) => {
+      mkdirSync(join(sp, `${name}.dist-info`), { recursive: true });
+      writeFileSync(join(sp, `${name}.dist-info`, 'RECORD'), 'x\n');
+      return join(sp, `${name}.dist-info`, 'RECORD');
+    };
+    const library = record('nvidia_cublas_cu12-12.8.4.1');
+    const others = [record('nvidia_cublas-13.4.1.3'), record('nvidia_cudnn_cu13-9.24.0.43')];
+    try {
+      vi.stubEnv('SIDECAR_VENV_DIR', '');
+      vi.stubEnv('ASR_DEVICE', 'cuda');
+      let atPip: boolean | null = null;
+      const { fn: detectFn } = detectSequence(['ready']);
+      const b = new WhisperInstallBootstrap({
+        repoRoot,
+        detectFn,
+        gpuLibraryFn: () => 'missing',
+        spawnFn: () => {
+          atPip = existsSync(library);
+          return makeFakeChild(1, { stderr: 'ERROR: stopped half way\n' }) as never;
+        },
+      });
+      const job = await finished(b, b.start().id);
+      expect(job.libraryStep).toBe('failed');
+      expect(atPip).toBe(false);
+      expect(existsSync(library)).toBe(false);
+      expect(others.map((path) => existsSync(path))).toEqual([true, true]);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   describe('startGpuLibrary()', () => {

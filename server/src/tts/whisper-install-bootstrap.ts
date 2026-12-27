@@ -47,6 +47,7 @@ import {
 import {
   WHISPER_GPU_LIBRARY_PIP,
   whisperGpuLibrary,
+  forgetWhisperGpuLibraryRecord,
   whisperWantsGpu,
   type WhisperGpuLibrary,
 } from './whisper-gpu-library.js';
@@ -231,6 +232,7 @@ export class WhisperInstallBootstrap {
   private async installGpuLibrary(job: WhisperInstallJob, done: string): Promise<void> {
     this.transition(job, 'installing', { step: LIBRARY_STEP, libraryStep: 'running' });
     try {
+      forgetWhisperGpuLibraryRecord(this.repoRoot);
       await this.runPip(WHISPER_GPU_LIBRARY_PIP, 'pip-whisper-gpu');
       if (this.gpuLibraryFn() === 'missing') {
         throw new Error('pip finished, but the library files are still missing.');
