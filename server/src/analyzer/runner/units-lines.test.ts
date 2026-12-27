@@ -30,6 +30,13 @@ describe('readUnitsLineByLine', () => {
     );
   });
 
+  it('keeps a delivery inside its split’s braces on the split', () => {
+    const three = '[3,"He","narrator",{"split":{"start":"left","who":"wren","e":"sad"}}]';
+    expect(read(`{"u":[${ONE}],${TWO},${three}]}`)?.u[2][3]).toEqual({
+      split: { start: 'left', who: 'wren', e: 'sad' },
+    });
+  });
+
   it('keeps a line’s extras, the split included', () => {
     expect(read(`{"u":[${ONE}],${TWO},${THREE}]}`)?.u[2]).toEqual(ENTRIES[2]);
   });
@@ -51,6 +58,14 @@ describe('readUnitsLineByLine', () => {
     [
       'writes a confidence after its split, inside the extras',
       `{"u":[${ONE}],${TWO},[3,"He","narrator",{"split":{"start":"left","who":"wren"},"c":0.5}]]}`,
+    ],
+    [
+      'writes a delivery after a split whose braces are wrong',
+      `{"u":[${ONE}],${TWO},[3,"He","narrator",{"split":{"start":"left","who":"wren"],"e":"sad"}]]}`,
+    ],
+    [
+      'writes a delivery after a split that was never closed',
+      `{"u":[${ONE}],${TWO},[3,"He","narrator",{"split":{"start":"left","who":"wren","e":"sad"}]]}`,
     ],
   ])('reads nothing of a reply that %s', (_name, raw) => {
     expect(read(raw)).toBeNull();

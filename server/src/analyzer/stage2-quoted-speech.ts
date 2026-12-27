@@ -17,12 +17,6 @@ import { structureText } from './wrapped-lines.js';
 export const STAGE2_MIN_QUOTED_SPANS = 8;
 export const STAGE2_MAX_NARRATED_QUOTED_PCT = 90;
 
-/** Whether the reply itself gave a line to `narrator`. A line of a speaker the cast lacks
-    is narrated by the units rebuild, marked `review: 'speaker'` (#6490): the model named
-    somebody for it, so neither collapse measure counts it. */
-export const narratedByReply = (s: { characterId?: string; review?: string }): boolean =>
-  s.characterId === 'narrator' && s.review !== 'speaker';
-
 export interface NarratedQuotesShare {
   /** clear spoken spans the reply's sentences were placed on. */
   spans: number;
@@ -59,7 +53,7 @@ function clearSpokenSpans(body: string, conventions: LanguageConventions): SpanE
     left out. */
 export function narratedQuotesShare(
   body: string,
-  sentences: ReadonlyArray<{ text: string; characterId?: string; review?: string }>,
+  sentences: ReadonlyArray<{ text: string; characterId?: string }>,
   conventions: LanguageConventions,
 ): NarratedQuotesShare {
   /* With wrapped lines joined, so that speech running over a line end is found (#6303). */
@@ -71,10 +65,7 @@ export function narratedQuotesShare(
       sentences.map((s) => ({ text: s.text.replace(TAG_RE, '') })),
       text,
     ).forEach((range, i) => {
-      const s = sentences[i];
-      /* '' stands for somebody, whoever it is. */
-      const who = s.characterId === 'narrator' && !narratedByReply(s) ? '' : s.characterId;
-      if (range) speaker.fill(who, range.start, range.end);
+      if (range) speaker.fill(sentences[i].characterId, range.start, range.end);
     });
   }
   let spans = 0;

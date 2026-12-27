@@ -849,72 +849,31 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
 });
 
 describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
-  /* Twelve lines: the first nine spoken, the last three the narrator's. */
-  const set = synthetic(12);
-  const speakers = (who: (i: number) => string): Entry[] =>
-    set.reply.map((entry, i): Entry => [entry[0], entry[1], i < 9 ? who(i) : 'narrator']);
-  const strangers = (count: number) => speakers((i) => (i < count ? 'stranger' : 'a'));
+  const { units, reply } = coalfall;
+  const limit = echoStrayLimit(units.length);
+  /* `reply` with `count` speakers outside the roster, from unit 1 on. */
+  const strangers = (count: number): Entry[] =>
+    reply.map((entry, i): Entry => (i < count ? [entry[0], entry[1], `stranger-${i + 1}`] : entry));
 
-  it('gives a person the roster lacks to the narrator at once and marks the line (#6490)', () => {
-    const result = accepted(rebuild(set.body, set.units, strangers(2)));
-    expect(result.unknownSpeakers).toBe(2);
-    expect(result.narrated).toEqual({ stranger: 2 });
-    expect(result.sentences.slice(0, 3).map((s) => s.characterId)).toEqual([
-      'narrator',
-      'narrator',
-      'a',
-    ]);
-    applyReviewMarks(result.sentences);
-    expect(result.sentences.slice(0, 3).map((s) => s.confidence)).toEqual([0.5, 0.5, 0.9]);
-    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  it('accepts one id outside the roster, keeps it and counts it', () => {
+    const result = accepted(rebuild(coalfallBody, units, strangers(1)));
+    expect(result.unknownSpeakers).toBe(1);
+    expect(result.sentences[0].characterId).toBe('stranger-1');
   });
 
-  it('drops the mark of an unknown speaker’s line that was later given to somebody', () => {
-    const result = accepted(rebuild(set.body, set.units, strangers(1)));
-    Object.assign(result.sentences[0], { characterId: 'b', confidence: 0.95 });
-    applyReviewMarks(result.sentences);
-    expect(result.sentences[0].confidence).toBe(0.95);
-    expect('review' in result.sentences[0]).toBe(false);
+  it('accepts as many unknown units as the limit', () => {
+    expect(accepted(rebuild(coalfallBody, units, strangers(limit))).unknownSpeakers).toBe(limit);
   });
 
-  it('gives only the unknown part of a split to the narrator', () => {
-    const { body, units: one } = lineUnits(['Go now, then stay.']);
-    const u: Entry[] = [[1, 'Go', 'a', { split: { start: 'then', who: 'stranger' } }]];
-    const result = accepted(rebuild(body, one, u));
-    expect(result.sentences.map((s) => [s.characterId, 'review' in s])).toEqual([
-      ['a', false],
-      ['narrator', true],
-    ]);
-  });
-
-  it('accepts unknown speakers on two thirds of the spoken lines and rejects one line more', () => {
-    expect(accepted(rebuild(set.body, set.units, strangers(6))).unknownSpeakers).toBe(6);
-    expect(rejected(rebuild(set.body, set.units, strangers(7)))).toMatchObject({
+  it('rejects one more than the limit, counting split.who, as unknown-speaker', () => {
+    const u = strangers(limit);
+    const [n, w, who] = u[limit];
+    u[limit] = [n, w, who, { split: { start: 'unused', who: 'stranger-split' } }];
+    expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
       reason: 'unknown-speaker',
-      detail: 'unit 1 "stranger"',
-      unknownSpeakers: 7,
+      detail: `unit ${units[0].id} "stranger-1"`,
+      unknownSpeakers: limit + 1,
     });
-  });
-
-  it('counts a line spoken only in its split as a spoken line', () => {
-    const u = strangers(6);
-    u[9] = [10, 'Word9', 'narrator', { split: { start: 'said', who: 'stranger' } }];
-    u[10] = [11, 'Word10', 'narrator', { split: { start: 'said', who: 'a' } }];
-    /* Seven unknown of eleven spoken lines. */
-    expect(accepted(rebuild(set.body, set.units, u)).unknownSpeakers).toBe(7);
-  });
-
-  it('accepts one unknown speaker on the only spoken line', () => {
-    const u = set.reply.map((entry, i): Entry => [entry[0], entry[1], i ? 'narrator' : 'stranger']);
-    expect(accepted(rebuild(set.body, set.units, u)).unknownSpeakers).toBe(1);
-  });
-
-  it('still rejects a drifted reply that names unknown speakers', () => {
-    const many = synthetic(10);
-    const u = many.reply.map(
-      (entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, i < 4 ? 'stranger' : 'a'],
-    );
-    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 
   const short = synthetic(10);
@@ -931,9 +890,9 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
   });
 
   it('leaves a blank speaker as empty-speaker', () => {
-    const u = strangers(7);
-    u[7] = [8, 'Word7', ' '];
-    expect(rejected(rebuild(set.body, set.units, u)).reason).toBe('empty-speaker');
+    const u = strangers(limit + 1);
+    u[limit + 1] = [u[limit + 1][0], u[limit + 1][1], ' '];
+    expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
   });
 });
 
@@ -956,9 +915,7 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     accepted(rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), cast));
   const speakerOf = (who: string, cast = CAST) => {
     const result = rebuildWith(cast, [[1, 'Word0', who], ...short.reply.slice(1)]);
-    /* An id the roster lacks is narrated (#6490); `narrated` keeps what the reply wrote. */
-    const [unknown] = Object.keys(result.narrated);
-    return [unknown ?? result.sentences[0].characterId, result.unknownSpeakers];
+    return [result.sentences[0].characterId, result.unknownSpeakers];
   };
 
   it.each([
@@ -1141,6 +1098,29 @@ describe('classifyEchoes of a line that opens with punctuation (#6490)', () => {
     const block = (i: number) => [`“Go${i}.”`, `“No${i}.”`, `Line${i} was read.`];
     const lines = Array.from({ length: 6 }, (_, i) => block(i)).flat();
     expect(kinds(lines).filter((k) => k === 'stray')).toHaveLength(12);
+  });
+
+  /* Two quoted lines, then a narrated one, `blocks` times, padded with narration to `total`. */
+  const pairs = (blocks: number, total: number) => {
+    const lines = Array.from({ length: blocks }, (_, i) => [
+      `“Go${i}.”`,
+      `“No${i}.”`,
+      `Line${i} was read.`,
+    ]).flat();
+    while (lines.length < total) lines.push(`Pad${lines.length} was read.`);
+    return kinds(lines).filter((k) => k === 'silent').length;
+  };
+
+  it('allows a fifth of the lines and no more', () => {
+    expect(pairs(4, 40)).toBe(8);
+    expect(pairs(5, 40)).toBe(0);
+  });
+
+  it('allows three in a call too short for its fifth to be three', () => {
+    const lines = ['“Go.”', '“No.”', 'He left.', '“Now.”', 'She sat.', 'It rained.'];
+    expect(kinds(lines).filter((k) => k === 'silent')).toHaveLength(2);
+    expect(kinds(['“A.”', '“B.”', '“C.”', 'He left.']).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds(['“A.”', '“B.”', 'He left.', '“C.”', '“D.”']).filter((k) => k === 'stray')).toHaveLength(4);
   });
 
   it('rejects a long run of dialogue moved by one line that echoes only quote marks', () => {

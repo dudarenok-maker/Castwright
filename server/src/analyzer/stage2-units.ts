@@ -415,19 +415,16 @@ export function mapFullSpeakersOntoUnits(
 /* #6490 — below the UI's low-confidence line (0.75). */
 const REVIEW_CONFIDENCE = 0.5;
 
-/** A rebuilt sentence a person should check: its `split` was dropped, or its `speaker`
-    is not in the roster. The mark travels with the sentence until `applyReviewMarks`. */
-export type ReviewSentence = SentenceOutput & { review?: 'split' | 'speaker' };
+/** A rebuilt sentence a person should check: its `split` was dropped. The mark travels
+    with the sentence until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: 'split' };
 
 /** Lowers the confidence of the marked sentences and drops the mark. It runs after the
-    structure engine, which sets a confidence of its own; a `speaker` line it gave to
-    somebody keeps that confidence. */
+    structure engine, which sets a confidence of its own. */
 export function applyReviewMarks(sentences: ReviewSentence[]): void {
   for (const sentence of sentences) {
     if (!sentence.review) continue;
-    if (sentence.review === 'split' || sentence.characterId === 'narrator') {
-      sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
-    }
+    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
     delete sentence.review;
   }
 }
@@ -452,7 +449,6 @@ export type UnitsRehydrateResult =
       evRun: ShiftRun;
       echo: EchoCounts;
       unknownSpeakers: number;
-      narrated: Record<string, number>;
     }
   | {
       ok: false;
@@ -677,9 +673,6 @@ export function resolveSentenceSpeakers(
   return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
 }
 
-/** #6490 — the most spoken lines unknown people may hold before a reply is rejected. */
-export const UNKNOWN_SPOKEN_SHARE = 2 / 3;
-
 /** Rebuild full sentences from a units reply and the body its units were cut
     from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
     the call's prompt; `narrator` counts as on it. The reply is accepted whole or
@@ -736,12 +729,7 @@ export function rehydrateUnitsStage2(
     ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
-  /* #6490 — a person the roster lacks is missing from a full-text reply's prompt too.
-     Unknown people holding most of the spoken lines is not such a gap: the cast is broken. */
-  const spoken = entries.filter(
-    ([, , who, extras]) => who !== 'narrator' || (extras?.split?.who ?? 'narrator') !== 'narrator',
-  ).length;
-  if (unknownSpeakers > Math.max(echoStrayLimit(units.length), spoken * UNKNOWN_SPOKEN_SHARE)) {
+  if (unknownSpeakers > echoStrayLimit(units.length)) {
     return reject('unknown-speaker', `unit ${unknown[0].unit} ${JSON.stringify(unknown[0].id)}`);
   }
 
@@ -784,8 +772,6 @@ export function rehydrateUnitsStage2(
   }
 
   const sentences: ReviewSentence[] = [];
-  /* #6490 — per id the roster lacks, the sentences given to the narrator instead. */
-  const narrated: Record<string, number> = {};
   let serverStampedEmotions = 0;
   const add = (
     from: number,
@@ -794,10 +780,6 @@ export function rehydrateUnitsStage2(
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
     dropped = false,
   ): void => {
-    /* Where `reconcileSentenceCharacterIds` would put it, without counting as drift. */
-    const known = rosterIds.has(characterId);
-    if (!known) narrated[characterId] = (narrated[characterId] ?? 0) + 1;
-    const review = !known ? 'speaker' : dropped ? 'split' : undefined;
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
     if (emotion && !given.e) serverStampedEmotions++;
@@ -806,11 +788,11 @@ export function rehydrateUnitsStage2(
     sentences.push({
       id: sentences.length + 1,
       chapterId,
-      characterId: known ? characterId : 'narrator',
+      characterId,
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
-      ...(review ? { review } : {}),
+      ...(dropped ? { review: 'split' as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
@@ -826,7 +808,6 @@ export function rehydrateUnitsStage2(
     evRun,
     echo,
     unknownSpeakers,
-    narrated,
   };
 }
 

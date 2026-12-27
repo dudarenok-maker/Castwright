@@ -11,7 +11,6 @@ import {
   isBetterCoverage,
   runStage2WithCoverageGuard,
   validateStage2Coverage,
-  narratedSpeechShare,
 } from './stage2-coverage.js';
 import { runStage2ChapterChunked } from './stage2-chunk.js';
 
@@ -211,22 +210,5 @@ describe('the coverage retry', () => {
     });
     expect(callForBody).toHaveBeenCalledTimes(4);
     expect(onDeterministicSplit).not.toHaveBeenCalled();
-  });
-});
-
-/* #6490 — a line the units rebuild gave to the narrator because its speaker is not in
-   the cast carries `review: 'speaker'`. */
-describe('a line of a speaker the cast lacks', () => {
-  const marked = (body: string) => narrated(body).map((s) => ({ ...s, review: 'speaker' as const }));
-
-  it('is not counted as narrated, quoted or behind a dash', () => {
-    const quoted = repeat(EN, 10);
-    expect(share(quoted, marked(quoted))).toEqual({ spans: 10, narrated: 0, pct: 0 });
-    const dash = repeat('— Мы уходим завтра, — сказала Анна.', 25);
-    const ru = conventionsFor('ru')!;
-    expect(narratedSpeechShare(marked(dash), ru.dialogueOpen!)).toMatchObject({
-      speechHalves: 25,
-      narrated: 0,
-    });
   });
 });

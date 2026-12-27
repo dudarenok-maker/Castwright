@@ -103,7 +103,6 @@ import { configValue } from '../config/resolver.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 import {
   isNarratedQuotesBreach,
-  narratedByReply,
   narratedQuotesShare,
   STAGE2_MAX_NARRATED_QUOTED_PCT,
   type NarratedQuotesShare,
@@ -232,7 +231,7 @@ export function narratedSpeechShare(
     if (typeof s.characterId !== 'string') continue;
     if (classifyDialogueLine(s.text, dialogueOpen) !== 'speech') continue;
     speechHalves += 1;
-    if (narratedByReply(s)) narrated += 1;
+    if (s.characterId === 'narrator') narrated += 1;
   }
   return {
     speechHalves,

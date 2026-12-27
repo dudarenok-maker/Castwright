@@ -17,20 +17,26 @@ const LINE_RE = new RegExp(
   String.raw`^(\d+),(${STRING}),(${STRING})${PAIRS}(?:,"split":,?"start":(${STRING}),"who":(${STRING})${PAIRS})?,*$`,
 );
 
-/* A delivery or confidence after the split's closing brace is the line's own, which the
-   bracket-free reading would give to the split. */
-const AFTER_SPLIT_RE = new RegExp(
-  String.raw`"split"\s*:\s*\{(?:${STRING}|[^"{}])*\}[\s\]}]*,\s*"[ec]"\s*:`,
-);
+/* A split object whose braces are right, with the brace that closes the extras. */
+const SPLIT_OBJECT_RE = new RegExp(String.raw`"split"\s*:\s*\{(?:${STRING}|[^"{}\[\]])*\}\s*\}`);
+const OWN_KEY_RE = /"[ec]"\s*:/;
+
+/* A delivery or confidence after `split` is the split's only inside its braces: after them
+   it is the line's own, and with wrong braces nothing says whose it is. The bracket-free
+   reading would give it to the split either way. */
+function inSplitBraces(chunk: string): boolean {
+  const object = SPLIT_OBJECT_RE.exec(chunk);
+  return !!object && !OWN_KEY_RE.test(chunk.slice(object.index + object[0].length));
+}
 
 type Entry = Stage2UnitsOutput['u'][number];
 
 /** One line's tuple, read whatever its brackets are. */
 function readEntry(chunk: string): Entry | null {
-  if (AFTER_SPLIT_RE.test(chunk)) return null;
   const line = LINE_RE.exec(chunk.replace(BRACKET_RE, '$1'));
   if (!line) return null;
   const [, n, echo, who, own, start, splitWho, splitOwn] = line;
+  if (splitOwn && !inSplitBraces(chunk)) return null;
   const split = start && `"split":{"start":${start},"who":${splitWho}${splitOwn}}`;
   const extras = [own.slice(1), split].filter(Boolean).join();
   try {
