@@ -75,7 +75,7 @@ const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
 const STARTS_BLOCK_RE = /^(?:#{1,6}\s|\|)/;
 /* A list mark. A mark that repeats (`* * *`, `- - -`) is a scene break or an omission.
    A number has two digits at most, so that a year is not one. */
-const LIST_ITEM_RE = /^(?:([-*+])\s(?!\s*\1)|\d{1,2}[.)]\s)/;
+const LIST_ITEM_RE = /^(?:([-*+])\s(?!\s*\1(?:\s|$))|\d{1,2}[.)]\s)/;
 const ENDS_BLOCK_RE = /^(?:#{1,6}\s|\|.*\|$)/;
 
 interface Line {

@@ -24,7 +24,7 @@
    injected via `callForBody`, mirroring stage2-coverage.ts / roster-coverage.ts. */
 
 import type { SentenceOutput } from '../handoff/schemas.js';
-import type { EngineReport } from './dialogue-structure/types.js';
+import type { EngineReport, LanguageConventions } from './dialogue-structure/types.js';
 import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
@@ -321,6 +321,10 @@ export interface Stage2ChunkRunOptions {
       is judged against the WHOLE chapter's title + body (`body`), not its own
       span, since its sentences may carry the preceding context. */
   groundingTitle?: string;
+  /** #6494 — the language's conventions, enabling the narrated-quotes check. A
+      section that fails it is retried but never re-split: a passage that really
+      is all narration must cost no more than the retries. */
+  quotedSpeech?: LanguageConventions;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired when a chunk's coverage retry stopped early because the failure
       reproduced exactly — deterministic, so the remaining budget cannot help. */
@@ -440,6 +444,7 @@ export async function runStage2ChapterChunked(
         dialogueOpen: opts.dialogueOpen,
         groundingTitle: opts.groundingTitle,
         groundingBody: opts.body,
+        quotedSpeech: opts.quotedSpeech,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });
@@ -460,7 +465,7 @@ export async function runStage2ChapterChunked(
        be generated correctly from that chapter. Depth-guarded, and falls back to
        the best take when the span will not divide — so a genuinely irreducible
        failure is still reported, never silently accepted. */
-    if (guarded.deterministicFailure && depth < maxSplitDepth) {
+    if (guarded.deterministicFailure && !guarded.coverage.narratedQuotes && depth < maxSplitDepth) {
       const sub = splitSpanForRetry(span);
       if (sub.length > 1) {
         opts.onDeterministicSplit?.({ parts: sub.length, chars: span.length, depth });
@@ -495,6 +500,8 @@ export async function runStage2ChapterChunked(
       opts.coverageThresholds,
       opts.dialogueOpen,
       opts.groundingTitle,
+      undefined,
+      opts.quotedSpeech,
     );
     return { sentences, coverage, chunkCount: chunks.length };
   };
@@ -550,6 +557,7 @@ export async function runStage2ChapterChunked(
         thresholds: opts.coverageThresholds,
         dialogueOpen: opts.dialogueOpen,
         groundingTitle: opts.groundingTitle,
+        quotedSpeech: opts.quotedSpeech,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });
@@ -561,7 +569,7 @@ export async function runStage2ChapterChunked(
          wired only into `attributeSpan` is a fix almost nothing reaches — the
          chapter would keep its partial take while the operator log claimed a
          re-split that never ran. */
-      if (deterministicFailure) {
+      if (deterministicFailure && !coverage.narratedQuotes) {
         const forced = splitSpanForRetry(opts.body);
         if (forced.length > 1) {
           opts.onDeterministicSplit?.({ parts: forced.length, chars: opts.body.length, depth: 0 });

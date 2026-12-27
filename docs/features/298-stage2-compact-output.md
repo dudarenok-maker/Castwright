@@ -67,12 +67,58 @@ A repeat in the long format cost 112 to 148 seconds a passage in the PDF run of 
 - **A split found nowhere (U3)** is dropped, within `echoStrayLimit(N)` per call, and its line is marked for review (confidence 0.5, set after the structure engine). Beyond the limit the reply is rejected `split-not-found`.
 - **A speaker who is not in the roster (U2)** no longer rejects the reply. The line goes to `narrator` at once, which is where `reconcileSentenceCharacterIds` would put it, so it does not count towards `attributionDriftExceeded`. Tags, turn-taking and the second pass can still give it to a cast member; if it stays with the narrator it is marked for review. One log line per call names the unknown ids and their line counts. The reply is rejected `unknown-speaker` when unknown people hold more than two thirds of the spoken units (those not given to `narrator`; `UNKNOWN_SPOKEN_SHARE`) and more than `echoStrayLimit(N)`: the cast is then broken, and the long reply and the drift check apply as before. The highest share seen on a saved reply that was right was 22 of 35.
 
+- **The collapse checks** ("All dialogue given to the narrator" below, and the #2325 dash guard) do not count a line of an unknown speaker as narrated: the model named somebody for it, as a long reply would have (`narratedByReply`). A person missing from the cast therefore cannot cause a long repeat there, and a reply that itself narrates nearly every line is still caught.
+
 Measured on the saved English, German, Spanish and French replies of #6180 (Chinese and Japanese units are not on this branch), this branch against its base:
 
 - Rejections fall from 20 to 7 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected or changes a speaker or a sentence.
 - No accepted short reply has more than 5% of its sentences demoted, with the second pass off or answering.
 - Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%) and 99.8% at 5 (base 99.8%). On the newly accepted replies alone: 91.7% at 3 lines and 100% at 5.
 - The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
+
+## All dialogue given to the narrator (#6494)
+
+Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`); the dash guard, its numbers and its tests are unchanged.
+
+**The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends in punctuation (which leaves out quoted titles and terms inside narration). A span goes to whoever speaks most of its letters in the reply. **Breach: at least 8 such spans, and more than 90% of them on `narrator`.** It is off for a language with no conventions table and for a cast of only the narrator, and adds nothing to a take the dash guard, truncation or excess already fails.
+
+**Which text it reads.** The text the joiner ("Revision 2026-12-26", below) gives, so that speech running over a line end is counted. By path:
+
+- short format, lines joined (English wrapped chapter): the joined body;
+- the long format after that (fallback, knob change): the same joined body, which is also what the model was sent;
+- long format from the start: the model is sent the stored body, and the check joins a copy of it (English only);
+- not joinable (another language, or the joiner refuses): the stored lines, where a quotation that runs over a line end is not counted;
+- chunked chapter: each section by the same rules on its own text, then the stitched sentences against the whole chapter.
+
+**What happens on a breach.**
+
+- A short reply runs again in full text (`fallback reason=narrated-dialogue`). Retries of that span go straight to full text.
+- A full-text reply is retried by the coverage guard, at most `STAGE2_COVERAGE_RETRIES` times, stopping early when a retry repeats the failure. The span is **not** re-split. The best take is then kept and the chapter flagged `attribution-collapse`, as for the dash guard. In a chapter of several sections the check also runs on the stitched chapter, where one failed section among good ones does not flag it.
+
+**Why the full format and not a second short call.** On the passage that fails most (R-13-2) a second short call succeeded about 1 time in 3 and costs about 22 s; all three saved full-format replies of it were good, at about 110 s. Two short tries that fail would still need the full format, and the fallback already exists.
+
+**Calibration** (1639 saved replies of #6180 and #6301, local and Gemini, both formats, en, de, es, fr, ja, zh). Replies by share of clear spoken spans on the narrator:
+
+| Replies with | 60% or less | 60-70% | 70-80% | 80-90% | over 90% |
+|---|---|---|---|---|---|
+| 8 or more clear spans (1391) | 1359 | 6 | 3 | 5 | 18 |
+
+248 replies had fewer than 8 and are never judged. The 18 over 90%:
+
+| Passage | Replies | Narrated / spans | Judged |
+|---|---|---|---|
+| R-13-2 (en, short) | 6 | 32/32 | failed: the full format gives 1/32 |
+| ja-32941-03, -06, -34013-06, -34158-03 | 5 | 12/12 to 29/29 | failed: other replies give speakers |
+| zh-23910-02 (Gemini, full) | 2 | 44/45, 45/45 | failed: local gives 2/45 |
+| fr-2419-05 (local) | 2 | 18/18 | failed: Gemini gives 0/18 |
+| zh-25187-05 (local) | 2 | 14/14 | unsure: Gemini names a speaker for 3 of 14 in one format |
+| R-17-11 (en, short) | 1 | 18/18 | rightly narrated: quoted text that is not dialogue |
+
+Below the limit the highest passage is R-17-11 in its other replies, at 88.9% and 90.0%.
+
+**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), and a reply that names a speaker for more than a tenth of the lines (R-13-2 once at 80.6%).
+
+**Cost of a false alarm.** One full-text call for a short reply, plus the retry the guard makes: about 2 to 4 minutes for one section, on about 1 passage in several hundred in the saved data.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 
@@ -394,17 +440,19 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 - An exact id stands.
 - A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
-- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`, an id with a lone `s` that no name or alias explains), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
 - The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
-- The word lists are English, with the commonest French, German, Italian and Spanish titles.
-- Another member who has all the words in any form that is not relational makes them ambiguous, though that form could not match. Nobody, or more than one member: unchanged, and counted unknown.
+- The word lists (titles, relations, roles) cover English and some French, German, Italian and Spanish titles.
+- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody, or more than one member: unchanged, and counted unknown.
 - The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
 
 This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
 
-Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 193 names in 12 replies change (181 of them Gemini's); the 144 with a label are all right.
+**Known limit: a title the cast does not list is trusted.** With George Knightley and Mr. John Knightley in the cast, `mr-knightley` is read as John, the only one whose name holds both words.
 
-Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 829 read as that member, 2,198 stay unknown and 23 read as someone else: all 23 are a description's owner read as the owner (`sam` as Sam Brace, not as "Sam Brace's wife"). With the member **removed** from the cast, 154 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
+Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 190 names in 11 replies change (178 of them Gemini's); the 141 with a label are all right.
+
+Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 815 read as that member, 2,235 stay unknown and none reads as someone else. With the member **removed** from the cast, 141 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
 
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
@@ -745,7 +793,7 @@ The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default
 | Duplicated block (J4) | **Can occur today, on both shapes:** `findDuplicatedBlock` (`stage2-coverage.ts:267-298`, called at `:381`) flags 4 or more consecutive sentences repeating earlier text at a constant offset, and a body that itself repeats a passage (a refrain) produces exactly that from server-cut text, on every retry. Task 9 makes a repeated sentence count toward a run only when the output holds its text more times than the body does. After that, it cannot occur on an accepted units reply. |
 | Ending present (J3) | Always true by tiling. |
 | Markers lost (J5) | The leading marker belongs to its unit by the glyph rule, so the sentence opens with the body's own marker. The check stays live as a backstop. |
-| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none, so it is off for English today and stays off. |
+| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none. Since #6494 quoted dialogue has its own measure (see "All dialogue given to the narrator"). |
 | Grounding (J6) | Trivially grounded: every sentence is a body slice. |
 | Deterministic stop and re-split | Unchanged. |
 

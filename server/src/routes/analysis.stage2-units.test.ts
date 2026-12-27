@@ -75,12 +75,22 @@ const FULL: SentenceOutput[] = stage2Schema.parse(
   JSON.parse(read('../analyzer/__fixtures__/stage2-compact/coalfall-ch1.full.json')),
 ).sentences;
 
-/** A full-text reply that covers any span: one narrator sentence per paragraph. */
-const paragraphSentences = (text: string): SentenceOutput[] =>
+/* #6494 — a double's reply must use the cast on spoken lines, or it is refused. */
+const speakerOf = (line: string, spoken: string): string => (/[“"]/.test(line) ? spoken : 'narrator');
+
+/** A full-text reply that covers any span: one sentence per paragraph, `spoken`
+    speaking those with a quote mark and the narrator the rest. */
+const paragraphSentences = (text: string, spoken = 'wren'): SentenceOutput[] =>
   text
     .split(/\n+/)
     .filter((line) => /[\p{L}\p{N}]/u.test(line))
-    .map((line, i) => ({ id: i + 1, chapterId: 1, characterId: 'narrator', confidence: 0.9, text: line }));
+    .map((line, i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId: speakerOf(line, spoken),
+      confidence: 0.9,
+      text: line,
+    }));
 
 function baseDouble(runStage2Chapter: Analyzer['runStage2Chapter']): Analyzer {
   return {
@@ -131,6 +141,8 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
     ['a chunked chapter', '2500', undefined],
   ] as const)('keeps the prompt, handoff key and sentences of %s', async (_name, budget, reply) => {
     if (budget) vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', budget);
+    /* The all-narrator reply the snapshot holds would now be retried (#6494). */
+    vi.stubEnv('STAGE2_COVERAGE_RETRIES', '0');
     const calls: Array<{ prompt: string; handoffKey: string; inputBody: string | undefined }> = [];
     const result = await run(
       baseDouble(async (_manuscriptId, chapterId, prompt, call) => {
@@ -139,7 +151,7 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
           handoffKey: stage2HandoffKey(chapterId, call.stage2CallSeq),
           inputBody: call.inputBody,
         });
-        return { sentences: structuredClone(reply ?? paragraphSentences(call.inputBody!)) };
+        return { sentences: structuredClone(reply ?? paragraphSentences(call.inputBody!, 'narrator')) };
       }),
     );
     expect(calls.length).toBeGreaterThanOrEqual(budget ? 2 : 1);
@@ -157,15 +169,16 @@ const ROSTER = dedupeRosterByName(STAGE1.characters, [], {
 
 const UNITS = buildStage2Units(BODY, ROSTER, conventionsFor('en')!);
 
-/** A units reply that passes U1 to U5: each line's first word, all narrator. */
-const goodReply = (inputBody: string): { u: Array<[number, string, string]> } => ({
+/** A units reply that passes U1 to U5: each line's first word; `spoken` speaks
+    the lines with a quote mark. */
+const goodReply = (inputBody: string, spoken = 'wren'): { u: Array<[number, string, string]> } => ({
   u: inputBody
     .split('\n')
     .filter(Boolean)
     .map((line) => [
       Number(/^(\d+): /.exec(line)![1]),
       cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
-      'narrator',
+      speakerOf(line, spoken),
     ]),
 });
 
@@ -279,7 +292,8 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     const asWren = async (c: StageCall) => ({
       sentences: paragraphSentences(c.inputBody!).map((s) => ({ ...s, characterId: 'wren' })),
     });
-    await run(shadowDouble({ fullA: asWren, fullB: asWren }).analyzer);
+    const units: UnitsFn = async (_m, _c, _p, call) => goodReply(call.inputBody!, 'narrator');
+    await run(shadowDouble({ units, fullA: asWren, fullB: asWren }).analyzer);
     const { lostSpeakers } = await readRecord();
 
     expect(lostSpeakers).toHaveLength(1);

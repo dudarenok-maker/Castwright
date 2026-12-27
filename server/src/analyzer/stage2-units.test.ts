@@ -964,7 +964,7 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
   it.each([
     ['harriet', 'harriet-smith'],
     ['Harriet-Smith', 'harriet-smith'],
-    ['noah', 'noah-claypole'],
+    ['claypole', 'noah-claypole'],
     ['mrs-archer', 'mrs-adeline-archer'],
     ['adeline', 'mrs-adeline-archer'],
     ['gorse', 'old-man-gorse'],
@@ -979,6 +979,7 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
 
   it.each([
     'archer', // two people
+    'noah', // Noah Claypole, and in `Noah's mother`
     'mrs', // a title, though one member alone has it
     'the-old-man', // titles and articles alone
     'mr-archer', // nobody has that title
@@ -1017,10 +1018,10 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     ['harriet', 'quill', 'Friend of Harriet'],
     ['james', 'quill', "James' wife"],
     ['collins', 'mr-collins-father', 'Mr Collins Father'],
+    ['harriet', 'harriet-s-spaniel', "Harriet's Spaniel"], // the id has lost the apostrophe
     ['walter', 'quill', 'The Walter Cousin'],
     ['walter', 'quill', 'Walter Cousin'], // ends in a relation
     ['cheshire', 'quill', 'The Cheshire Cat'],
-    ['walter', 'sam-walter-s-hound', 'Hound'], // an id `-s-` no name or alias explains
   ])('does not take %j for the %s, known as %j', (who, id, alias) => {
     expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
   });
@@ -1073,26 +1074,38 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(speakerOf(who, [a, b])).toEqual([who, 1]);
   });
 
-  it('reads a given name as its owner though a relative is also in the cast', () => {
-    const cast = [person('sam-brace', 'Sam Brace'), person('sam-brace-s-wife', "Sam Brace's Wife")];
-    expect(speakerOf('sam', cast)).toEqual(['sam-brace', 0]);
+  /* A member a form cannot name still has its words: leaving them out would hand the
+     name to whoever is left. */
+  it.each([
+    ['anne', person('anne-of-cleves', 'Anne of Cleves'), person('anne-boleyn', 'Anne Boleyn')],
+    ['james', person('james-fingers-malone', "James 'Fingers' Malone"), person('james-carter', 'James Carter')],
+    ['tom', person('quill', "Tom (Harriet's brother)"), person('tom-jones', 'Tom Jones')],
+    ['vicar', person('vicar-of-st-peter-s', "Vicar of St Peter's"), person('the-vicar', 'The Vicar')],
+    [
+      'solicitor',
+      person('brenda-s-solicitor', "Brenda's Solicitor"),
+      person('the-soliciter', 'The Soliciter', 'The Solicitor'),
+    ],
+    ['sam', person('sam-brace', 'Sam Brace'), person('sam-brace-s-wife', "Sam Brace's Wife")],
+  ])('leaves %j, which two members have, one of them in a description', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
   });
 
   it('resolves split.who too', () => {
     const u: Entry[] = [
-      [1, 'Word0', 'harriet', { split: { start: 'said', who: 'noah' } }],
+      [1, 'Word0', 'harriet', { split: { start: 'said', who: 'gorse' } }],
       ...short.reply.slice(1),
     ];
     const result = rebuildWith(CAST, u);
     expect(result.sentences.slice(0, 2).map((s) => s.characterId)).toEqual([
       'harriet-smith',
-      'noah-claypole',
+      'old-man-gorse',
     ]);
     expect(result.unknownSpeakers).toBe(0);
   });
 
   it('compares tag evidence with the resolved id', () => {
-    const who = (i: number) => (i % 2 ? 'noah' : 'harriet');
+    const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
     const units = short.units.map((unit, i) => ({
       ...unit,
       evidence: i % 2 ? 'harriet-smith' : 'noah-claypole',
