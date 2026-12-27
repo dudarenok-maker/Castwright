@@ -540,7 +540,7 @@ const withoutArticle = (words: string[]): string[] =>
 
 interface ReplyForm {
   words: string[];
-  /* It says whose somebody is (a possessive, `of`): its words are another's. */
+  /* It says whose somebody is (a possessive, `of`): it names its member whole only. */
   relational: boolean;
 }
 
@@ -568,17 +568,17 @@ function replyForms(member: RosterEntry): ReplyForm[] {
   });
   const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
   if (member.id === 'narrator') return named;
+  /* An id that a name or alias spells is covered by that form, which kept its
+     apostrophes. */
   const words = idWords(member.id);
-  const spelled = named.find((f) => f.words.join('-') === words.join('-'));
-  /* An id has lost its apostrophes: a lone `s` that no name or alias explains may be one. */
-  const id = spelled ?? { words, relational: words.includes('s') || words.includes('of') };
-  return [id, ...named];
+  const spelled = named.some((f) => f.words.join('-') === words.join('-'));
+  return spelled ? named : [form(words, ''), ...named];
 }
 
 /** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
     read as the one roster member it names: a whole id, name or alias (a leading article
     aside), or words of a personal name of theirs. No other member may have those words
-    in any form that is not relational. The narrator is reached by name or alias only. An
+    in any form, one that could not match included. The narrator is reached by name or alias only. An
     exact id stands, and so does one that names nobody or several. A wrong person is worse
     than an unknown one.
     This reads a model reply against its own prompt's roster, before anything is saved;
@@ -594,9 +594,7 @@ export function resolveReplySpeakers(
     const words = idWords(who);
     if (!words.length) return who;
     const holders = members.filter((m) =>
-      m.forms.some(
-        (f) => sameWords(words, f.words) || (!f.relational && hasWords(words, f.words)),
-      ),
+      m.forms.some((f) => sameWords(words, f.words) || hasWords(words, f.words)),
     );
     const [only] = holders;
     return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
