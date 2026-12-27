@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react';
 import { manuscriptSlice } from '../store/manuscript-slice';
 import { changeLogSlice } from '../store/change-log-slice';
 import { uiSlice } from '../store/ui-slice';
@@ -18,7 +18,8 @@ import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { ManuscriptView } from './manuscript';
 import type { Chapter, Character, Sentence } from '../lib/types';
 
-const { detectEmotions, detectInstruct } = vi.hoisted(() => ({
+const { detectEmotions, detectInstruct, reviewScript } = vi.hoisted(() => ({
+  reviewScript: vi.fn().mockResolvedValue(undefined),
   detectEmotions: vi.fn().mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 }),
   detectInstruct: vi.fn().mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 }),
 }));
@@ -30,13 +31,18 @@ vi.mock('../lib/api', async (importOriginal) => {
       ...(actual as { api: object }).api,
       detectEmotions,
       detectInstruct,
+      reviewScript,
       putBookState: vi.fn(async () => ({})),
       getScriptReviewState: vi.fn(async () => ({ kind: 'ledger', entries: {} })),
     },
   };
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
 
 const characters: Character[] = [
   { id: 'narrator', name: 'Narrator', role: 'Narrator', color: 'narrator' },
@@ -61,8 +67,50 @@ const sentencesFor = (chapters: Chapter[]): Sentence[] =>
     text: `Body of chapter ${c.id}.`,
   }));
 
-function renderView(chapters: Chapter[], requested: number) {
-  const sentences = sentencesFor(chapters);
+/* Chapter 1 gets a second speaker on a low-confidence line. */
+const withSecondSpeaker = (chapters: Chapter[]): Sentence[] => {
+  const [first, ...rest] = sentencesFor(chapters);
+  return [
+    first,
+    { id: 2, chapterId: 1, characterId: 'halloran', text: 'Second line.', confidence: 0.4 },
+    ...rest,
+  ];
+};
+
+/* jsdom has no scrollIntoView; this records which elements were asked. */
+function stubScrollIntoView() {
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
+  return scrolled;
+}
+
+/* Selects the first `length` characters (default: all) of sentence `id` and
+   assigns them to Halloran through the popover. */
+function selectAndAssignToHalloran(id: number, length?: number) {
+  const textNode = document.querySelector(`[data-sentence-id="${id}"] [data-text-offset]`)
+    ?.firstChild as Text;
+  expect(textNode).toBeTruthy();
+  vi.spyOn(window, 'getSelection').mockReturnValue({
+    isCollapsed: false,
+    rangeCount: 1,
+    removeAllRanges: () => {},
+    getRangeAt: () => ({
+      startContainer: textNode,
+      endContainer: textNode,
+      startOffset: 0,
+      endOffset: length ?? textNode.length,
+      getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }),
+    }),
+  } as unknown as Selection);
+  fireEvent(document, new Event('selectionchange'));
+  const popover = screen.getByText(/assign selection to/i).parentElement as HTMLElement;
+  fireEvent.mouseDown(within(popover).getByRole('button', { name: /Halloran/ }));
+}
+
+function renderView(chapters: Chapter[], requested: number, fixture = sentencesFor) {
+  const sentences = fixture(chapters);
   const store = configureStore({
     reducer: {
       manuscript: manuscriptSlice.reducer,
@@ -128,24 +176,7 @@ describe('ManuscriptView — a requested chapter the book lacks (#6398)', () => 
 
   it('stores an edit of a sentence under chapter 1', () => {
     const { store } = renderView(twoChapters(), 3);
-    const textNode = document.querySelector('[data-sentence-id="1"] [data-text-offset]')
-      ?.firstChild as Text;
-    expect(textNode).toBeTruthy();
-    vi.spyOn(window, 'getSelection').mockReturnValue({
-      isCollapsed: false,
-      rangeCount: 1,
-      removeAllRanges: () => {},
-      getRangeAt: () => ({
-        startContainer: textNode,
-        endContainer: textNode,
-        startOffset: 0,
-        endOffset: textNode.length,
-        getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }),
-      }),
-    } as unknown as Selection);
-    fireEvent(document, new Event('selectionchange'));
-    const popover = screen.getByText(/assign selection to/i).parentElement as HTMLElement;
-    fireEvent.mouseDown(within(popover).getByRole('button', { name: /Halloran/ }));
+    selectAndAssignToHalloran(1);
     expect(
       store.getState().manuscript.sentences.map((s) => [s.chapterId, s.characterId]),
     ).toEqual([
@@ -192,5 +223,114 @@ describe('ManuscriptView — a requested chapter the book lacks (#6398)', () => 
 
   it('does not crash on an empty chapter list', () => {
     expect(() => renderView([], 3)).not.toThrow();
+  });
+
+  it('counts chapter 1’s speakers and low-confidence lines', () => {
+    renderView(twoChapters(), 3, withSecondSpeaker);
+    expect(screen.getByText('2 speakers')).toBeInTheDocument();
+    expect(screen.getByText('1 low-confidence')).toBeInTheDocument();
+    for (const id of ['narrator', 'halloran']) {
+      const speaker = document.querySelector(`[data-character-id="${id}"]`) as HTMLElement;
+      expect(within(speaker).getByText('1')).toBeInTheDocument();
+    }
+  });
+
+  it.each(['j', 'k'])('reaches chapter 1’s low-confidence line with %s', (key) => {
+    const scrolled = stubScrollIntoView();
+    renderView(twoChapters(), 3, withSecondSpeaker);
+    scrolled.length = 0;
+    fireEvent.keyDown(window, { key });
+    expect(scrolled).toEqual([document.querySelector('[data-sentence-id="2"]')]);
+  });
+
+  it('offers chapter 1’s first line as its title', () => {
+    renderView(twoChapters(), 3, withSecondSpeaker);
+    const button = screen.getByTestId('promote-first-sentence-button');
+    expect(button).not.toBeDisabled();
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Use first line as title' })).toHaveTextContent(
+      'Body of chapter 1',
+    );
+  });
+
+  it('sends chapter 1 to Review Script', async () => {
+    renderView(twoChapters(), 3, withSecondSpeaker);
+    const button = screen.getByTestId('review-script-chapter');
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(reviewScript).toHaveBeenCalledWith('b1', expect.objectContaining({ chapterId: 1 })),
+    );
+  });
+
+  it('asks about chapter 1’s unresolved suggestions before Review Script', async () => {
+    const { store } = renderView(twoChapters(), 3, withSecondSpeaker);
+    const button = screen.getByTestId('review-script-chapter');
+    await waitFor(() => expect(button).not.toBeDisabled());
+    act(() => {
+      store.dispatch(
+        scriptReviewSlice.actions.setReview({
+          bookId: 'b1',
+          ops: [{ id: 1, op: 'strip_tag', chapterId: 1, newText: 'Body.', rationale: 'r' }],
+          unappliable: [],
+          manuscriptId: 'm1',
+          versionByChapter: { 1: 1 },
+        }),
+      );
+    });
+    fireEvent.click(button);
+    expect(screen.getByTestId('review-script-confirm-gate')).toHaveTextContent(
+      '1 unresolved suggestion in chapter 1',
+    );
+    expect(reviewScript).not.toHaveBeenCalled();
+  });
+
+  it('stores a boundary move under chapter 1', () => {
+    const { store } = renderView(twoChapters(), 3, withSecondSpeaker);
+    const handle = document.querySelector('[data-tour-id="chapter-boundary"]') as HTMLElement;
+    const target = document.querySelector('[data-sentence-id="2"]') as HTMLElement;
+    /* jsdom does no layout, so say which sentence is under the pointer. */
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => target,
+    });
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true }));
+    fireEvent(window, new MouseEvent('pointermove'));
+    fireEvent(window, new MouseEvent('pointerup'));
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+    expect(
+      store.getState().manuscript.sentences.map((s) => [s.chapterId, s.id, s.characterId]),
+    ).toEqual([
+      [1, 1, 'narrator'],
+      [1, 2, 'narrator'],
+      [2, 1, 'narrator'],
+    ]);
+  });
+
+  it('stores a split of part of a sentence under chapter 1', () => {
+    const { store } = renderView(twoChapters(), 3, withSecondSpeaker);
+    selectAndAssignToHalloran(1, 4);
+    expect(
+      store
+        .getState()
+        .manuscript.sentences.filter((s) => s.chapterId === 1)
+        .map((s) => [s.text, s.characterId]),
+    ).toEqual([
+      ['Body', 'halloran'],
+      [' of chapter 1.', 'narrator'],
+      ['Second line.', 'halloran'],
+    ]);
+  });
+
+  it('scrolls the marked row into view', () => {
+    const scrolled = stubScrollIntoView();
+    renderView(twoChapters(), 3);
+    expect(scrolled).toEqual([row(1)]);
+  });
+
+  it('shows chapter 1 as excluded when every chapter is', () => {
+    renderView([chapter(1, { excluded: true }), chapter(2, { excluded: true })], 3);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Chapter 1');
+    expect(screen.getByText('This chapter was excluded at import.')).toBeInTheDocument();
   });
 });
