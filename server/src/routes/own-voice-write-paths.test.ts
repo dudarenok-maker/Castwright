@@ -1943,7 +1943,7 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     writePt(LIB, 'LIB-VOICE');
   }
   afterEach(() => {
-    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   const save = (t: string, name = LIB, scope = 'series') =>
     request(app)

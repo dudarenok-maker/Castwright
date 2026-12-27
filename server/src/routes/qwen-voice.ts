@@ -749,7 +749,8 @@ async function moveOwnVoiceHolders(
     if (rows.some((c) => c.id !== writer.characterId && holds(c))) bookIds.push(writer.bookId);
     const self = rows.find((c) => c.id === writer.characterId);
     if (!opts.sameBookOnly && self) {
-      const scan = await scanVoiceHolders(writer.bookDir, self, holds);
+      /* The scan's rows are the parsed cast.json rows, every field on them. */
+      const scan = await scanVoiceHolders(writer.bookDir, self, (y) => holds(y as unknown as CastCharacter));
       if (scan.unreadableMayHold && !(await ownsUuid(writer.bookDir, self.voiceUuid)) && (await exists(qwenVoicePtPath(key)))) {
         throw new RetryableForkError(
           'A book in this series could not be read, so the new voice was not saved over one it may use. Try again.',
