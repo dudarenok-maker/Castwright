@@ -6,6 +6,7 @@ import {
   opensStraightSingle,
   usesStraightSingleQuotes,
 } from './straight-single.js';
+import { NARRATOR_CHARACTER_IDS } from '../narrator-identity.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -94,7 +95,7 @@ function modelConfidence(s: SentenceOutput): number {
 }
 
 function isNarratorOrUnknown(id: string, opts: CrossExamineOpts): boolean {
-  return id === NARRATOR_ID || opts.unknownBucketIds.has(id);
+  return NARRATOR_CHARACTER_IDS.includes(id) || opts.unknownBucketIds.has(id);
 }
 
 /** The chapter-wide flag-only fallback (§5.2): below the alignment floor,
@@ -134,7 +135,7 @@ function decideUnanchoredSpeech(modelId: string, opts: CrossExamineOpts): Decisi
 /** A speech span WITH speaker evidence — the `tag-name` / `tag-pronoun` /
     `alternation` rows. On disagreement a `tag-name` only fills a missing
     speaker (#6492): a cast member the model named is kept and flagged, because
-    a tag often names somebody else ("said Mara, touching Tom's knee"). A WEAK
+    a tag can be read as naming somebody else ("said Tom's sister Mara"). A WEAK
     `tag-name` (Wave 3 A2) does not even fill. */
 function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossExamineOpts): Decision {
   const { characterId: x, source } = span.speaker!;

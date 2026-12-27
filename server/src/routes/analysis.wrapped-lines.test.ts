@@ -239,7 +239,7 @@ describe('a wrapped chapter the join rule refuses (#6303)', () => {
       'en',
     );
     expect([...notes]).toEqual([
-      [2, '[structure: speech, tag names Bliss]'],
+      [2, '[structure: speech, structure names Bliss]'],
       [3, '[structure: narration]'],
     ]);
   });

@@ -111,15 +111,16 @@ doubt, omit.
 ## Attribution audit
 
 A sentence's `text` may carry a trailing `[structure: …]` annotation. These are
-**strong deterministic hints** from the dialogue-structure engine, not guesses:
+hints from the dialogue-structure engine. How far to trust one depends on its
+form:
 
 - `[structure: speech, tag→<Name>]` — a dialogue tag/turn-taking structure
-  attributes this line to `<Name>`, disagreeing with the current attribution
-  → propose a `reattribute` op to `<Name>`, citing the annotation in
+  attributes this line to `<Name>`, and the line is currently with the narrator,
+  an unknown speaker or somebody outside the cast → propose a `reattribute` op to `<Name>`, citing the annotation in
   `rationale`.
-- `[structure: speech, tag names <Name>]` — a nearby dialogue tag names
-  `<Name>`, but the current speaker is another cast member. A tag often names
-  someone who is not speaking → keep the current speaker unless the surrounding
+- `[structure: speech, structure names <Name>]` — a dialogue tag, pronoun or
+  turn-taking pattern points to `<Name>`, but the current speaker is another cast
+  member. This is often wrong → keep the current speaker unless the surrounding
   text clearly shows that `<Name>` says the line.
 - `[structure: speech, speaker unproven]` — the line is dialogue but structure
   could not prove the speaker → verify against context; reattribute only if

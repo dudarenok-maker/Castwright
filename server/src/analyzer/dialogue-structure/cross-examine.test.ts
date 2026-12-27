@@ -672,6 +672,16 @@ describe('crossExamine — a tag against the model (#6492)', () => {
     expect(res.report).toMatchObject({ flagged: 1, corrected: 0 });
   });
 
+  it('strong tag, model says char-narrator (the other narrator id) -> the tag fills the speaker', () => {
+    const res = run(
+      [aligned(mkSentence('char-narrator'), [speechSpan({ characterId: 'anton', source: 'tag-name' })])],
+      100,
+      { ...cast, rosterIds: new Set([...cast.rosterIds, 'char-narrator']) },
+    );
+    expect(res.sentences[0].characterId).toBe('anton');
+    expect(res.reasons[0].reason).toBe('tag-correct:anton');
+  });
+
   it.each(['narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID, 'stranger'])(
     'strong tag, model says %s -> the tag fills the speaker',
     (model) => {

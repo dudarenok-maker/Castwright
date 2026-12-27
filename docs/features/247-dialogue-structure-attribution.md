@@ -28,8 +28,9 @@ owner: null
 
 - **User:** Full-book dialogue attribution — worst today on Russian, but shared across every
   supported language (en/es/fr/de/ru) — becomes fixable in one triage sitting instead of
-  unreviewable. Tag-provable mistakes (the text names the speaker) are corrected before the user
-  ever looks; what the evidence genuinely can't decide lands as an honestly-low-confidence flag
+  unreviewable. A line the model left without a speaker takes the one the text's tag names before
+  the user ever looks; where the model named a cast member and the evidence disagrees, or the
+  evidence can't decide, the line lands as an honestly-low-confidence flag
   in the existing manuscript low-confidence navigator, which today never fires at all (every one
   of 14,065 sentences on the measured book self-reported confidence ≥ 0.8).
 - **Technical:** Model self-reported confidence is discarded and replaced with a derived value
@@ -123,13 +124,15 @@ full commit history):
    When the model named `narrator`, an unknown bucket or nobody in the cast, the tag still fills in
    the speaker (`tag-correct`). All languages, both reply formats. Escalation neither queries nor
    marks a `tag-keep-flag` line, so the mark costs no model call, and it never fills a line that
-   has a `tag-name` speaker. Script review is told `tag names <Name>` (keep the current speaker
-   unless the text clearly says otherwise) instead of `tag→<Name>` for such a line.
+   has a `tag-name` speaker. When the current speaker is a cast member, script review is told
+   `structure names <Name>` (keep the current speaker unless the text clearly shows otherwise)
+   instead of `tag→<Name>`, whether the evidence is a tag, a pronoun or turn-taking.
+   `char-narrator` counts as the narrator, like `narrator`.
 
-   Why: on the #6180 saved replies for 112 labelled English passages (54,923 spoken words),
+   Why: on the #6180 saved replies for 120 labelled English passages (54,923 spoken words),
    replacing was nearly always wrong. Right speaker before -> after this rule: local long
-   89.88 -> 92.07, local short 91.05 -> 93.79, Gemini long 91.63 -> 94.21, Gemini short
-   89.68 -> 92.16.
+   89.87 -> 92.07, local short 91.04 -> 93.79, Gemini long 91.61 -> 94.21, Gemini short
+   89.66 -> 92.16.
 
    > **Updated 2026-07-21 (deterministic tuning — spec/plan
    > `docs/superpowers/{specs,plans}/2026-07-21-attribution-deterministic-tuning*`).** The

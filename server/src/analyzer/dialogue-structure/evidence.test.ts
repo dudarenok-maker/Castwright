@@ -36,17 +36,38 @@ describe('buildStructureEvidence', () => {
       mkSentence(2, 'marina', 'Хорошо'), // correct — agrees with structure
     ];
     const out = buildStructureEvidence(body, sentences, RU_ROSTER, 'ru');
-    expect(out.get(1)).toBe('[structure: speech, tag names Антон]');
+    expect(out.get(1)).toBe('[structure: speech, structure names Антон]');
     expect(out.has(2)).toBe(false); // agreement — not in the map (test 5)
   });
 
-  it.each(['narrator', 'unknown-male', 'stranger'])(
+  it.each([
+    ['a pronoun', ['"No," said Tom.', '"Four," he said.']],
+    ['turn-taking', ['"Ready?" said Tom.', '"Yes," said Mara.', '"Go."']],
+  ])('(#6492) gives no redirect arrow against a cast member on the evidence of %s', (_kind, lines) => {
+    const roster: EvidenceRosterChar[] = [
+      { id: 'tom', name: 'Tom', gender: 'male' },
+      { id: 'mara', name: 'Mara', gender: 'female' },
+    ];
+    const last = lines.length;
+    const sentences = lines.map((line, i) =>
+      mkSentence(i + 1, i + 1 === last ? 'mara' : i === 0 ? 'tom' : 'mara', line.split('"')[1]),
+    );
+    const out = buildStructureEvidence(lines.join('\n'), sentences, roster, 'en');
+    expect(out.get(last)).toBe('[structure: speech, structure names Tom]');
+  });
+
+  it.each(['narrator', 'char-narrator', 'unknown-male', 'stranger'])(
     '(#6492) keeps tag→<Name> when the current speaker is %s',
     (current) => {
       const out = buildStructureEvidence(
         '— Да, — сказал Антон.',
         [mkSentence(1, current, 'Да')],
-        [...RU_ROSTER, { id: 'narrator', name: 'Narrator' }, { id: 'unknown-male', name: 'Unknown' }],
+        [
+          ...RU_ROSTER,
+          { id: 'narrator', name: 'Narrator' },
+          { id: 'char-narrator', name: 'Narrator' },
+          { id: 'unknown-male', name: 'Unknown' },
+        ],
         'ru',
       );
       expect(out.get(1)).toBe('[structure: speech, tag→Антон]');
@@ -99,7 +120,7 @@ describe('buildStructureEvidence', () => {
     // no annotation ever NAMES the absent character
     expect([...out.values()].some((v) => v.includes('Fenn'))).toBe(false);
     // a genuine strong-tag redirect is unaffected
-    expect(out.get(2)).toBe('[structure: speech, tag names Sam]');
+    expect(out.get(2)).toBe('[structure: speech, structure names Sam]');
     // the phantom is gone at the root: structure fabricates nothing for line 3
     expect(out.has(3)).toBe(false);
   });
@@ -126,8 +147,8 @@ describe('buildStructureEvidence', () => {
     ];
     const out = buildStructureEvidence(body, sentences, roster, 'en');
     expect([...out.values()].some((v) => v.includes('Fenn'))).toBe(false);
-    expect(out.get(2)).toBe('[structure: speech, tag names Sam]'); // genuine disagreement intact
-    expect(out.get(3)).toBe('[structure: speech, tag→Nora]'); // "she" → the only present female
+    expect(out.get(2)).toBe('[structure: speech, structure names Sam]'); // genuine disagreement intact
+    expect(out.get(3)).toBe('[structure: speech, structure names Nora]'); // "she" → the only present female
   });
 
   it('(#1774 Facet 2, accepted) the #1768 guard still downgrades a genuine weak-only name anchor to unproven', () => {
