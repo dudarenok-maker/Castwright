@@ -254,7 +254,14 @@ export class VenvBootstrap {
   start({
     mode = 'install',
     hold = false,
-  }: { mode?: VenvBootstrapMode; hold?: boolean } = {}): VenvBootstrapJob {
+    busyRefusal,
+  }: {
+    mode?: VenvBootstrapMode;
+    hold?: boolean;
+    /** Why a rebuild must not stop the voice engine now, or null. Asked again
+        after the driver check, which takes long enough for work to start. */
+    busyRefusal?: () => string | null;
+  } = {}): VenvBootstrapJob {
     const existing = this.getRunningJob();
     if (existing) return existing;
     const id = String(this.nextId++);
@@ -272,7 +279,7 @@ export class VenvBootstrap {
     if (mode === 'update') this.updates.add(id);
     const done =
       mode === 'rebuild'
-        ? this.rebuild(job)
+        ? this.rebuild(job, busyRefusal)
         : mode === 'update'
           ? this.runUpdate(job, hold)
           : this.run(job);
@@ -362,7 +369,10 @@ export class VenvBootstrap {
     }
   }
 
-  private async rebuild(job: VenvBootstrapJob): Promise<void> {
+  private async rebuild(
+    job: VenvBootstrapJob,
+    busyRefusal?: () => string | null,
+  ): Promise<void> {
     /* Before anything stops: never remove a runtime that cannot be rebuilt. */
     const python = this.findPythonFn();
     if (python === null) {
@@ -371,6 +381,12 @@ export class VenvBootstrap {
     }
     /* The same for a driver the new runtime would refuse (#6319). */
     await this.checkDriver(job);
+    /* Nothing may be awaited between this and the hold. */
+    const refusal = busyRefusal?.();
+    if (refusal) {
+      this.transition(job, 'error', { error: refusal });
+      return;
+    }
     const supervisor = this.getSupervisorFn();
     this.transition(job, 'bootstrapping', { step: 'Stopping the voice engine…' });
     const replace = () => this.replaceRuntime(job, python, supervisor);

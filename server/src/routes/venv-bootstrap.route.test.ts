@@ -274,6 +274,33 @@ describe('POST /api/setup/venv/bootstrap { rebuild: true }', () => {
     expect(spawnFn).not.toHaveBeenCalled();
     expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
   });
+
+  it.each([
+    ['a generation', () => (busy.books = ['book-1'])],
+    ['a voice design', () => (busy.design = true)],
+    ['an analysis', () => (busy.analysis = true)],
+  ])('ends the job when %s starts during the driver check, removing nothing', async (_n, set) => {
+    const { dir, kill, spawnFn } = await setUp();
+    let check: EventEmitter | undefined;
+    spawnFn.mockImplementation(() => {
+      const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      check = child;
+      return child as never;
+    });
+    const app = makeApp();
+    const start = await request(app).post('/api/setup/venv/bootstrap').send({ rebuild: true });
+    expect(start.status).toBe(202);
+    set();
+    check!.emit('close', 0);
+    const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
+    expect(done.status).toBe('error');
+    expect(done.error).toMatch(/rebuild the voice engine runtime when the queue is idle/);
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(kill).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+  });
 });
 
 /* Plan 307 task 6 (#433) — `{ update: true }`, the Retry after a failed update. */

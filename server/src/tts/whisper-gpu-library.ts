@@ -10,11 +10,13 @@ import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
 
 export type WhisperGpuLibrary = 'not-needed' | 'present' | 'missing' | 'unsupported';
 
-/** The pip arguments that install the library, and nothing else with it. */
+/** The pip arguments that install the library, and nothing else with it.
+    `--ignore-installed` writes over the files: a reinstall would uninstall
+    first, which pip refuses for a package a killed pip left without `RECORD`. */
 export const WHISPER_GPU_LIBRARY_PIP: readonly string[] = [
   'install',
   '--no-deps',
-  '--force-reinstall',
+  '--ignore-installed',
   'nvidia-cublas-cu12~=12.8.0',
 ];
 

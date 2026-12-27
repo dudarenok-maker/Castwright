@@ -126,7 +126,7 @@ it('the pip step is the one library, without dependencies', () => {
   expect(WHISPER_GPU_LIBRARY_PIP).toEqual([
     'install',
     '--no-deps',
-    '--force-reinstall',
+    '--ignore-installed',
     'nvidia-cublas-cu12~=12.8.0',
   ]);
 });

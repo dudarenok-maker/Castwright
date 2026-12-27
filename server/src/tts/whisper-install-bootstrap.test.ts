@@ -705,6 +705,7 @@ describe('the graphics card library (#6319)', () => {
     pipLands = true,
     generating = false,
     neverCloses = false,
+    noRecord = false,
   } = {}) {
     vi.stubEnv('ASR_DEVICE', device);
     const calls: string[] = [];
@@ -746,6 +747,11 @@ describe('the graphics card library (#6319)', () => {
           open.stdout = new EventEmitter();
           open.stderr = new EventEmitter();
           return open as never;
+        }
+        /* pip 25: it replaces a package by uninstalling it first, which a
+           dist-info without RECORD refuses. --ignore-installed does not. */
+        if (noRecord && !args.includes('--ignore-installed')) {
+          return makeFakeChild(1, { stderr: 'error: uninstall-no-record-file\n' }) as never;
         }
         if (pipExit === 0 && pipLands) current = 'present';
         return makeFakeChild(pipExit, {
@@ -824,6 +830,14 @@ describe('the graphics card library (#6319)', () => {
     expect(job.status).toBe('error');
     expect(job.libraryStep).toBe('failed');
     expect(job.error).toBe(ERROR);
+  });
+
+  it('replaces a package that a killed pip left without a RECORD', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { b } = setUp({ noRecord: true });
+    const job = await finished(b, b.start().id);
+    expect(job.error).toBeNull();
+    expect(job.libraryStep).toBe('done');
   });
 
   describe('startGpuLibrary()', () => {

@@ -301,7 +301,7 @@ export function extractRelease(zipPath: string, releaseDir: string, topDir: stri
 
 /** Only `.cmd`/`.bat` launchers (npm.cmd) need a shell on Windows; Node refuses
  *  to spawn them without one. A real exe (venv python.exe) must NOT get one:
- *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.26,<1.27` as
+ *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.32,<1.33` as
  *  redirection (#5771). */
 export function needsShell(cmd: string, platform: NodeJS.Platform = process.platform): boolean {
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);

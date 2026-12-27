@@ -55,6 +55,17 @@ venvBootstrapRouter.get('/detect', (_req: Request, res: Response) => {
   return res.json(bootstrap.detect());
 });
 
+/** Why a rebuild or update must not take the voice engine away now, or null. */
+function busyRefusal(verb: 'rebuild' | 'update'): string | null {
+  if (activeGenerationBooks().length === 0 && !isAnyDesignBusy() && !isAnyAnalysisBusy()) {
+    return null;
+  }
+  return (
+    'A generation, voice-design, or analysis job is running — ' +
+    `${verb} the voice engine runtime when the queue is idle.`
+  );
+}
+
 venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
   /* Install, rebuild and update alike. */
   if (isBootInRuntime()) {
@@ -68,13 +79,9 @@ venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
   if (rebuild || update) {
     /* Refused before any hold: both take the voice engine away. */
     const busyBooks = activeGenerationBooks();
-    if (busyBooks.length > 0 || isAnyDesignBusy() || isAnyAnalysisBusy()) {
-      return res.status(409).json({
-        error:
-          'A generation, voice-design, or analysis job is running — ' +
-          `${rebuild ? 'rebuild' : 'update'} the voice engine runtime when the queue is idle.`,
-        busyBooks,
-      });
+    const refusal = busyRefusal(rebuild ? 'rebuild' : 'update');
+    if (refusal) {
+      return res.status(409).json({ error: refusal, busyBooks });
     }
     // #6319 — a Whisper job runs pip in the runtime these replace or update.
     if (getWhisperInstall()?.getRunningJob()) {
@@ -87,7 +94,11 @@ venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
     }
   }
   const job = bootstrap.start(
-    update ? { mode: 'update', hold: true } : { mode: rebuild ? 'rebuild' : 'install' },
+    update
+      ? { mode: 'update', hold: true }
+      : rebuild
+        ? { mode: 'rebuild', busyRefusal: () => busyRefusal('rebuild') }
+        : { mode: 'install' },
   );
   return res.status(202).json(jobForClient(req, job));
 });
