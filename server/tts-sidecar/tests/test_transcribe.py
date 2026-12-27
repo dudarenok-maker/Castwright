@@ -17,6 +17,7 @@ Pins the load-bearing srv-31 invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 import threading
 import types
@@ -920,3 +921,261 @@ def test_health_load_failure_carries_no_exception_text(asr_client, monkeypatch) 
     r = client.get("/health")
     assert "SECRET-MARKER-2131" not in r.text
     assert r.json()["asr_load_failed_model"] == "basee"
+
+
+# ── Whisper on the CPU when it cannot use the card (#6319) ───────────────
+
+_WIN_FILES = ("bin", "cublasLt64_12.dll", "cublas64_12.dll")
+_LINUX_FILES = ("lib", "libcublasLt.so.12", "libcublas.so.12")
+
+
+class _FakeGpuHost:
+    """Stubs everything `gpu_ready()` reads: CTranslate2, the environment's
+    site-packages, and the shared-library loader."""
+
+    def __init__(self, root: Path) -> None:
+        self.site = root
+        self.cuda_count: int = 1
+        self.count_error: Optional[BaseException] = None
+        self.count_calls = 0
+        self.loads: list[tuple[str, Any]] = []
+        self.broken: set[str] = set()  # library file names that fail to load
+        self.system: set[str] = set()  # names the machine's own toolkit provides
+        self.finds: list[str] = []
+
+    def install_package(self, record: bool = True) -> None:
+        sub, *names = _WIN_FILES if sys.platform == "win32" else _LINUX_FILES
+        folder = self.site / "nvidia" / "cublas" / sub
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (folder / name).write_bytes(b"")
+        if record:
+            info = self.site / "nvidia_cublas_cu12-12.8.0.dist-info"
+            info.mkdir(exist_ok=True)
+            (info / "RECORD").write_text("", encoding="utf-8")
+
+    # ctranslate2
+    def get_cuda_device_count(self) -> int:
+        self.count_calls += 1
+        if self.count_error is not None:
+            raise self.count_error
+        return self.cuda_count
+
+    # ctypes.CDLL
+    def cdll(self, path: str, mode: Any = 0) -> object:
+        self.loads.append((path, mode))
+        name = Path(path).name
+        on_system = path == name or path.startswith("system:")
+        key = name.removeprefix("system:")
+        if key in self.broken or (on_system and Path(key).stem not in self.system and key not in self.system):
+            raise OSError(f"cannot load {name}")
+        return object()
+
+    # ctypes.util.find_library
+    def find_library(self, name: str) -> Optional[str]:
+        self.finds.append(name)
+        return f"system:{name}" if name in self.system else None
+
+
+@pytest.fixture
+def gpu_host(monkeypatch, tmp_path):
+    host = _FakeGpuHost(tmp_path)
+    ct2 = types.ModuleType("ctranslate2")
+    ct2.get_cuda_device_count = host.get_cuda_device_count  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ctranslate2", ct2)
+    fake_ctypes = types.SimpleNamespace(
+        CDLL=host.cdll,
+        RTLD_GLOBAL=0x100,
+        util=types.SimpleNamespace(find_library=host.find_library),
+    )
+    monkeypatch.setattr(main, "ctypes", fake_ctypes, raising=False)
+    monkeypatch.setattr(main, "_site_packages_dir", lambda: str(tmp_path), raising=False)
+    monkeypatch.setenv("ASR_DEVICE", "cuda")
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    monkeypatch.delenv("ASR_COMPUTE_TYPE", raising=False)
+    return host
+
+
+@pytest.fixture
+def gpu_client(monkeypatch, gpu_host, fake_whisper_module):
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "0")
+    monkeypatch.setattr(main, "_process_poisoned", False, raising=False)
+    monkeypatch.setattr(main, "_restart_pending", False, raising=False)
+    engine = main.WhisperEngine()
+    monkeypatch.setattr(main, "ASR", engine)
+    with TestClient(main.app) as c:
+        yield c, engine
+
+
+def _asr_gpu_ready(client: TestClient):
+    return client.get("/health").json()["asr_gpu_ready"]
+
+
+def test_missing_library_runs_on_the_cpu_with_int8(gpu_client, fake_whisper_module, monkeypatch) -> None:
+    client, engine = gpu_client
+    monkeypatch.setenv("ASR_COMPUTE_TYPE", "int8_float16")
+    r = _post_transcribe(client)
+    assert r.status_code == 200
+    model = fake_whisper_module.instances[-1]
+    assert (model.device, model.compute_type) == ("cpu", "int8")
+    assert engine._requested_device == "cuda"  # the person's choice is kept
+
+
+@pytest.mark.parametrize("count,error", [(0, None), (1, RuntimeError("no CUDA"))])
+def test_ctranslate2_without_cuda_runs_on_the_cpu(
+    gpu_client, gpu_host, fake_whisper_module, count, error
+) -> None:
+    client, engine = gpu_client
+    gpu_host.cuda_count, gpu_host.count_error = count, error
+    gpu_host.install_package()
+    assert _post_transcribe(client).status_code == 200
+    assert fake_whisper_module.instances[-1].device == "cpu"
+    assert engine.gpu_ready() is False
+    assert _asr_gpu_ready(client) is False
+    assert gpu_host.loads == []
+
+
+def test_ctranslate2_without_cuda_and_no_package_reports_false(gpu_client, gpu_host) -> None:
+    client, _engine = gpu_client
+    gpu_host.cuda_count = 0
+    assert _post_transcribe(client).status_code == 200
+    assert _asr_gpu_ready(client) is False
+
+
+def test_a_package_without_record_is_never_loaded(gpu_host) -> None:
+    gpu_host.install_package(record=False)
+    engine = main.WhisperEngine()
+    assert engine.gpu_ready() is False
+    assert [p for p, _ in gpu_host.loads if str(gpu_host.site) in p] == []
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_package_libraries_load_lt_first(gpu_host, monkeypatch, platform) -> None:
+    monkeypatch.setattr(main.sys, "platform", platform)
+    gpu_host.install_package()
+    assert main.WhisperEngine().gpu_ready() is True
+    sub, first, second = _WIN_FILES if platform == "win32" else _LINUX_FILES
+    folder = gpu_host.site / "nvidia" / "cublas" / sub
+    assert [Path(p) for p, _ in gpu_host.loads] == [folder / first, folder / second]
+    if platform == "linux":
+        assert [mode for _, mode in gpu_host.loads] == [0x100, 0x100]
+
+
+@pytest.mark.parametrize(
+    "platform,names",
+    [
+        ("win32", ["system:cublasLt64_12", "system:cublas64_12"]),
+        ("linux", ["libcublasLt.so.12", "libcublas.so.12"]),
+    ],
+)
+def test_a_system_toolkit_is_used_when_the_package_is_missing(
+    gpu_host, monkeypatch, platform, names
+) -> None:
+    monkeypatch.setattr(main.sys, "platform", platform)
+    gpu_host.system = {"cublasLt64_12", "cublas64_12", "libcublasLt.so.12", "libcublas.so.12"}
+    assert main.WhisperEngine().gpu_ready() is True
+    assert [p for p, _ in gpu_host.loads] == names
+
+
+def test_asr_on_the_cpu_never_loads_a_library(gpu_client, gpu_host, monkeypatch) -> None:
+    client, _engine = gpu_client
+    monkeypatch.setenv("ASR_DEVICE", "cpu")
+    engine = main.WhisperEngine()
+    monkeypatch.setattr(main, "ASR", engine)
+    gpu_host.install_package()
+    assert _post_transcribe(client).status_code == 200
+    assert engine.gpu_ready() is None
+    assert engine.device_for_request() == "cpu"
+    assert (gpu_host.loads, gpu_host.finds, gpu_host.count_calls) == ([], [], 0)
+    assert _asr_gpu_ready(client) is None
+
+
+def test_cuda_index_is_kept(gpu_host, gpu_client, fake_whisper_module, monkeypatch) -> None:
+    client, _engine = gpu_client
+    gpu_host.install_package()
+    monkeypatch.setenv("ASR_DEVICE", "cuda:1")
+    engine = main.WhisperEngine()
+    monkeypatch.setattr(main, "ASR", engine)
+    assert engine.device_for_request() == "cuda:1"
+    assert _post_transcribe(client).status_code == 200
+    model = fake_whisper_module.instances[-1]
+    assert (model.device, model.kwargs.get("device_index")) == ("cuda", 1)
+
+
+def test_health_is_null_until_the_first_transcription(gpu_client, gpu_host) -> None:
+    client, _engine = gpu_client
+    gpu_host.install_package()
+    assert _asr_gpu_ready(client) is None
+    assert (gpu_host.loads, gpu_host.count_calls) == ([], 0)  # /health only reports
+    assert _post_transcribe(client).status_code == 200
+    assert _asr_gpu_ready(client) is True
+
+
+def test_health_is_false_when_the_package_does_not_load(gpu_client, gpu_host) -> None:
+    client, _engine = gpu_client
+    gpu_host.install_package()
+    gpu_host.broken = {_WIN_FILES[1], _LINUX_FILES[1]}
+    assert _post_transcribe(client).status_code == 200
+    assert _asr_gpu_ready(client) is False
+
+
+def test_health_is_null_when_only_the_package_is_missing(gpu_client, gpu_host) -> None:
+    """The machine's own copy is found and raises: still `null`, because the
+    download can repair it."""
+    client, engine = gpu_client
+    gpu_host.system = {"cublasLt64_12", "cublas64_12"}
+    gpu_host.broken = {"cublasLt64_12", "libcublasLt.so.12"}
+    assert _post_transcribe(client).status_code == 200
+    assert engine.gpu_ready() is False
+    assert _asr_gpu_ready(client) is None
+    # The files arrive and nothing is transcribed: /health does not look.
+    gpu_host.install_package()
+    assert _asr_gpu_ready(client) is None
+
+
+def test_a_failure_is_asked_again_and_a_success_is_remembered(gpu_host) -> None:
+    engine = main.WhisperEngine()
+    assert engine.gpu_ready() is False
+    gpu_host.install_package()
+    assert engine.gpu_ready() is True
+    loads = len(gpu_host.loads)
+    gpu_host.cuda_count = 0
+    assert engine.gpu_ready() is True
+    assert len(gpu_host.loads) == loads
+
+
+def test_a_library_marked_as_failed_stays_off(gpu_host) -> None:
+    gpu_host.install_package()
+    engine = main.WhisperEngine()
+    assert engine.gpu_ready() is True
+    engine._gpu_library_failed = True
+    assert engine.gpu_ready() is False
+    assert engine._gpu_health is False
+    assert engine.device_for_request() == "cpu"
+
+
+def test_a_loaded_model_keeps_its_own_device(gpu_host, fake_whisper_module) -> None:
+    engine = main.WhisperEngine()
+    engine._ensure_loaded(device="cpu")
+    gpu_host.install_package()
+    assert engine.device_for_request() == "cpu"
+    assert engine.unload() is True
+    assert engine.device_for_request() == "cuda"
+
+
+def test_transcribe_asks_for_the_device_off_the_event_loop(gpu_client, monkeypatch) -> None:
+    client, engine = gpu_client
+    on_loop: list[bool] = []
+    real = engine.gpu_ready
+
+    def _spy():
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real()
+
+    monkeypatch.setattr(engine, "gpu_ready", _spy)
+    assert _post_transcribe(client).status_code == 200
+    assert on_loop and not any(on_loop)

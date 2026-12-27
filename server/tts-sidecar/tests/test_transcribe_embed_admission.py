@@ -87,9 +87,12 @@ def asr_client(monkeypatch, fake_whisper_module):
 def _swap_asr(monkeypatch, device: str) -> "main.WhisperEngine":
     """Construct a fresh WhisperEngine with ASR_DEVICE=device (mirrors how
     the real engine reads its device at __init__ time) and install it as the
-    module-level ASR singleton the route calls."""
+    module-level ASR singleton the route calls. A cuda engine is told the card
+    is usable (#6319), whatever this machine has."""
     monkeypatch.setenv("ASR_DEVICE", device)
     engine = main.WhisperEngine()
+    if device.startswith("cuda"):
+        monkeypatch.setattr(engine, "gpu_ready", lambda: True)
     monkeypatch.setattr(main, "ASR", engine)
     return engine
 
@@ -482,3 +485,19 @@ def test_spk_ensure_loaded_normalises_admitted_rocm_device_and_the_guard_fires(
     # raw "rocm:0" the pre-fix `== "cuda"` gate would have silently skipped.
     assert eng.device == "cpu"
     assert captured["device"] == "cpu"
+
+
+def test_transcribe_cpu_fallback_never_asks_for_admission(monkeypatch, asr_client) -> None:
+    """#6319: ASR_DEVICE=cuda on a machine where Whisper cannot use the card
+    runs on the CPU with no probe and no error."""
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    engine = _swap_asr(monkeypatch, "cuda")
+    monkeypatch.setattr(engine, "gpu_ready", lambda: False, raising=False)
+    probe_calls: list[int] = []
+    monkeypatch.setattr(main._placement, "probe", lambda: probe_calls.append(1) or NO_FIT_PROBE)
+
+    r = asr_client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
+
+    assert r.status_code == 200
+    assert probe_calls == []
+    assert engine._model.device == "cpu"
