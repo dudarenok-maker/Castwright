@@ -2,12 +2,16 @@
 // `state` is derived in pinokio.js from Pinokio's runtime accessors.
 // Item shape (icon/default/text/href) matches shipping Pinokio apps.
 //
-// @param {{installed:boolean, running:boolean, url:string|null, installing?:boolean, updating?:boolean}} state
+// @param {{installed:boolean, running:boolean, url:string|null, installing?:boolean, updating?:boolean, resetting?:boolean}} state
 // @returns {Array<{default?:boolean, icon:string, text:string, href:string}>}
 function buildMenu(state) {
-  // While Install or Update runs, offer only its Terminal: a Start launched mid-Update
-  // breaks `npm ci` and leaves node_modules half-removed (#6460). Checked before
-  // !installed because a running Install has no node_modules yet.
+  // While Reset, Install or Update runs, offer only its Terminal: a Start launched
+  // mid-run breaks `npm ci` and leaves node_modules half-removed (#6460). Checked before
+  // !installed because a running Install has no node_modules yet. Reset comes first
+  // because reset.js launches install.js, so both can report running.
+  if (state.resetting) {
+    return [{ default: true, icon: 'fa-solid fa-terminal', text: 'Resetting…', href: 'pinokio-scripts/reset.js' }];
+  }
   if (state.installing) {
     return [{ default: true, icon: 'fa-solid fa-terminal', text: 'Installing…', href: 'pinokio-scripts/install.js' }];
   }

@@ -37,6 +37,7 @@ test('pinokio.js menu() delegates to buildMenu with derived state', async () => 
 for (const [script, text] of [
   ['pinokio-scripts/update.js', 'Updating…'],
   ['pinokio-scripts/install.js', 'Installing…'],
+  ['pinokio-scripts/reset.js', 'Resetting…'],
 ]) {
   test(`pinokio.js menu() shows ${text} while ${script} runs`, async () => {
     delete require.cache[require.resolve('../../pinokio.js')];

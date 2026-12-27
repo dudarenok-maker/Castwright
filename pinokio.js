@@ -26,6 +26,7 @@ module.exports = {
     const url = (local && local.url) || null;
     const installing = info.running('pinokio-scripts/install.js');
     const updating = info.running('pinokio-scripts/update.js');
-    return buildMenu({ installed, running, url, installing, updating });
+    const resetting = info.running('pinokio-scripts/reset.js');
+    return buildMenu({ installed, running, url, installing, updating, resetting });
   },
 };

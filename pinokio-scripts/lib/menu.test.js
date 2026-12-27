@@ -45,6 +45,19 @@ test('installed + running, url not captured yet → Terminal (primary), Stop —
 
 const installingMenu = [{ default: true, icon: 'fa-solid fa-terminal', text: 'Installing…', href: 'pinokio-scripts/install.js' }];
 const updatingMenu = [{ default: true, icon: 'fa-solid fa-terminal', text: 'Updating…', href: 'pinokio-scripts/update.js' }];
+const resettingMenu = [{ default: true, icon: 'fa-solid fa-terminal', text: 'Resetting…', href: 'pinokio-scripts/reset.js' }];
+
+test('resetting → only the Resetting… terminal, installed or not', () => {
+  assert.deepEqual(buildMenu({ installed: true, running: false, url: null, resetting: true }), resettingMenu);
+  assert.deepEqual(buildMenu({ installed: false, running: false, url: null, resetting: true }), resettingMenu);
+});
+
+test('resetting wins over installing and updating (reset.js launches install.js)', () => {
+  assert.deepEqual(
+    buildMenu({ installed: false, running: false, url: null, resetting: true, installing: true, updating: true }),
+    resettingMenu,
+  );
+});
 
 test('installing → only the Installing… terminal', () => {
   assert.deepEqual(buildMenu({ installed: false, running: false, url: null, installing: true }), installingMenu);
