@@ -83,6 +83,13 @@ export async function confirmCastAndReachManuscript(page: Page): Promise<void> {
   await expect(page).toHaveURL(/#\/books\/.+\/manuscript/, { timeout: 5_000 });
 }
 
+/* #6488 — the Manuscript opens on chapter 1, but the canned analysis puts every
+ * sentence in chapter 3, so specs that work on text pick its sidebar row. */
+export async function openChapter3(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^CH 03/ }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Chapter 3');
+}
+
 /* Plan 89 C5 — DelayedSpinner paints at +150 ms while a React.lazy chunk
  * is in flight. Waiting for it to detach gives the lazy view a determi-
  * nistic mount point regardless of cache warmth. Warm cache: spinner
