@@ -817,6 +817,53 @@ describe('a design of a row with a voice of its own (#6392)', () => {
   });
 });
 
+/* The open page keeps `voiceId` and `ownVoiceId` through a design, and a cast save sends them. */
+describe('a cast save from a page open through a design (#6413)', () => {
+  const save = (characters: Row[]) =>
+    request(app)
+      .put(`/api/books/${bookId('Book Two')}/state`)
+      .send({ slice: 'cast', patch: { characters } });
+  /* A shared id with no uuid to copy: the design has nothing to move but the link. */
+  const own = () =>
+    world({ linked: false, mark: 'ownVoiceId', slot: false, here: false }, { voiceState: 'generated' });
+
+  it('does not put her back within reach of the shared id', async () => {
+    own();
+    const page = sparrowRow();
+    expect((await jsonDesign()).status).toBe(200);
+    const designed = sparrowRow();
+    expect((await save([{ ...page, voiceUuid: designed.voiceUuid }, readRow('Book Two', 'bob')])).status).toBe(200);
+    expect(sparrowRow()).not.toHaveProperty('voiceId');
+
+    await PATHS['a preset for the series on the shared id'].run('Book One');
+    expect(sparrowRow().overrideTtsVoices?.kokoro).toBeUndefined();
+  });
+
+  it('keeps a hand link made after the design', async () => {
+    own();
+    await jsonDesign();
+    expect((await PATHS['hand link'].run('Book One')).status).toBe(200);
+    const linked = sparrowRow();
+    expect(linked.voiceId).toBeDefined();
+    expect((await save([linked, readRow('Book Two', 'bob')])).status).toBe(200);
+    expect(sparrowRow().voiceId).toBe(linked.voiceId);
+  });
+
+  it('keeps the variants copied to her when the page dropped them with the old uuid', async () => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: false }, {
+      overrideTtsVoices: { qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } } },
+    });
+    writePt(`${KEY}__angry`, 'WREN-ANGRY');
+    const page = sparrowRow();
+    expect((await jsonDesign({ preview: true })).status).toBe(200);
+    const uuid = sparrowRow().voiceUuid;
+    /* What the page holds after a changed uuid (cast-slice forkRow). */
+    const stale = { ...page, voiceUuid: uuid, overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } } };
+    expect((await save([stale, readRow('Book Two', 'bob')])).status).toBe(200);
+    expect(variantNames(sparrowRow())).toEqual(['angry']);
+  });
+});
+
 /* Two books whose "wren" rows share an id; only the first has a uuid. */
 describe('a redesign and a same-id row in another book (#6409)', () => {
   const kokoro = { overrideTtsVoices: { kokoro: { name: 'af_heart' } }, ttsEngine: 'kokoro' };

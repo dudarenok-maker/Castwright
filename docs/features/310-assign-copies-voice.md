@@ -486,6 +486,7 @@ A series rebaseline can put two rows of one person on one `voiceId`. Two server-
 - A row rebaselined before #6283 has no mark until the next rebaseline.
 - A design of a row that left the share writes a voice of its own (#6392). `readRowForDesign` copies her base and variants to a new `voiceUuid` when another character holds the one she has (a library slot only loses the uuid, as it renders from its own file). A row still on the share is not borrowing, so a design there changes both.
 - A redesign gives a same-id row with no voice the name and the `voiceUuid` together, and leaves a row with a voice of its own alone (#6409, `applyOverrideToCastFiles`; a write naming the row itself still reaches it).
+- A design drops `voiceId` and `ownVoiceId`, and an open page still sends both, so the cast save drops a `voiceId` that the stored row lacks and that equals the incoming mark (#6413). The save also keeps the variants of a slot the page sends without any: the page drops them when a uuid changes.
 - Not covered: an emotion variant on a linked row that renders the linked voice is still added to that voice, so it can replace the linked character's variant of the same emotion.
 
 ## Test plan
