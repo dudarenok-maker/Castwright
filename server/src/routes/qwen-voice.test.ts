@@ -1486,8 +1486,9 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
          second writer only starts once it is parked. Pass 12: a series book's
          promote first reads the row lock-free to find the books holding a
          never-designed key, and #6392 one before that to see whether Keep has a
-         row to move, so the in-lock read is the third. */
-      if (callsForCastPath === 3) {
+         row to move. #6429 reads it twice more (the row Keep is about to write, then the rows of
+         its book that may have to move first), so the in-lock read is the fifth. */
+      if (callsForCastPath === 5) {
         interceptedSecondRead = true;
         signalSecondRead();
         const value = await actual.readJson(path); // real bytes, now — happens-before the second writer's write
