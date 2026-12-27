@@ -1541,19 +1541,21 @@ def test_debug_memory_inflight_synth_tracks_busy_synth(monkeypatch):
     engine = main.CoquiEngine()
     monkeypatch.setitem(main.ENGINES, "coqui", engine)
 
-    # Stub synthesize to sleep so we have time to probe while it's in flight.
-    slow_sleep_sec = 0.5
+    # Stub synthesize to hold until released, so we can probe while it's in flight.
+    entered = threading.Event()
+    release = threading.Event()
     original_synthesize = engine.synthesize
 
-    def fake_slow_synthesize(model, voice, text, language=None):
-        time.sleep(slow_sleep_sec)
+    def fake_held_synthesize(model, voice, text, language=None):
+        entered.set()
+        release.wait(timeout=30)  # released by the test; the timeout only stops a hang
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
-    engine.synthesize = fake_slow_synthesize
+    engine.synthesize = fake_held_synthesize
 
     try:
         with TestClient(main.app) as client:
-            # Start a slow synthesize in a background thread.
+            # Start a held synthesize in a background thread.
             synth_thread = threading.Thread(
                 target=lambda: client.post(
                     "/synthesize",
@@ -1567,24 +1569,26 @@ def test_debug_memory_inflight_synth_tracks_busy_synth(monkeypatch):
                 daemon=True,
             )
             synth_thread.start()
-            # Tiny grace so synthesize is actually running when we probe.
-            time.sleep(0.05)
+            try:
+                assert entered.wait(timeout=30), "synthesize() was never entered"
 
-            # Mid-synth: /debug/memory must show inflight_synth > 0.
-            r_busy = client.get("/debug/memory")
-            assert r_busy.status_code == 200, "debug/memory failed while synth was running"
-            body_busy = r_busy.json()
-            assert "inflight_synth" in body_busy, (
-                "inflight_synth missing from /debug/memory during busy synth"
-            )
-            inflight_busy = body_busy["inflight_synth"]
-            assert inflight_busy > 0, (
-                f"inflight_synth should be > 0 during synthesize, got {inflight_busy}. "
-                "Did /synthesize stop incrementing _inflight_synth?"
-            )
+                # Mid-synth: /debug/memory must show inflight_synth > 0.
+                r_busy = client.get("/debug/memory")
+                assert r_busy.status_code == 200, "debug/memory failed while synth was running"
+                body_busy = r_busy.json()
+                assert "inflight_synth" in body_busy, (
+                    "inflight_synth missing from /debug/memory during busy synth"
+                )
+                inflight_busy = body_busy["inflight_synth"]
+                assert inflight_busy > 0, (
+                    f"inflight_synth should be > 0 during synthesize, got {inflight_busy}. "
+                    "Did /synthesize stop incrementing _inflight_synth?"
+                )
+            finally:
+                release.set()
 
             # Wait for synth to finish.
-            synth_thread.join(timeout=5.0)
+            synth_thread.join(timeout=30)
             assert not synth_thread.is_alive(), "synth thread never finished"
 
             # After synth: /debug/memory must show inflight_synth == 0.

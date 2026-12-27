@@ -17,7 +17,6 @@ import os
 import pickle
 import sys
 import threading
-import time
 import types
 from pathlib import Path
 from typing import Any
@@ -292,6 +291,25 @@ def _make_engine(monkeypatch, tmp_path: Path, **kwargs: Any) -> tuple[main.Coqui
     return eng, Path(eng._voices_dir), tts_instance
 
 
+class _ArrivalLock:
+    """Stands in for `eng._synth_lock` and sets `arrived` when the thread named
+    `watched` is about to block on it, so a race test knows the second caller
+    got there without guessing how long that takes."""
+
+    def __init__(self, inner: Any, watched: str, arrived: threading.Event) -> None:
+        self._inner = inner
+        self._watched = watched
+        self._arrived = arrived
+
+    def __enter__(self) -> Any:
+        if threading.current_thread().name == self._watched:
+            self._arrived.set()
+        return self._inner.__enter__()
+
+    def __exit__(self, *exc: Any) -> Any:
+        return self._inner.__exit__(*exc)
+
+
 def _ref_audio(n: int = 4800) -> np.ndarray:
     return np.zeros(n, dtype=np.float32)
 
@@ -562,6 +580,11 @@ def test_clone_voice_and_synthesize_never_interleave_on_shared_model(
     events: list[tuple[str, str]] = []
     events_lock = threading.Lock()
 
+    synth_entered = threading.Event()
+    release_synth = threading.Event()
+    clone_arrived = threading.Event()  # at `_synth_lock`, or (if unguarded) in the derive
+    clone_entered = threading.Event()
+
     def _record(label: str, phase: str) -> None:
         with events_lock:
             events.append((label, phase))
@@ -581,7 +604,8 @@ def test_clone_voice_and_synthesize_never_interleave_on_shared_model(
             load_sr: int = 22050,
         ) -> tuple[str, str]:
             _record("clone", "enter")
-            time.sleep(0.05)
+            clone_entered.set()
+            clone_arrived.set()
             result = super().get_conditioning_latents(
                 audio_path,
                 max_ref_length=max_ref_length,
@@ -597,7 +621,8 @@ def test_clone_voice_and_synthesize_never_interleave_on_shared_model(
     class _SlowFakeTTS(_FakeTTS):
         def tts(self, text: str, speaker: str, language: str) -> list[float]:
             _record("synth", "enter")
-            time.sleep(0.05)
+            synth_entered.set()
+            release_synth.wait(timeout=30)  # the timeout only stops a hang
             _record("synth", "exit")
             return [0.0, 0.0]
 
@@ -619,13 +644,23 @@ def test_clone_voice_and_synthesize_never_interleave_on_shared_model(
             "xtts-interleave", _ref_audio(), 24000, "an audition line"
         )
 
-    t_synth = threading.Thread(target=_do_synth)
-    t_clone = threading.Thread(target=_do_clone)
+    eng._synth_lock = _ArrivalLock(eng._synth_lock, "clone", clone_arrived)
+    t_synth = threading.Thread(target=_do_synth, daemon=True)
+    t_clone = threading.Thread(target=_do_clone, name="clone", daemon=True)
     t_synth.start()
-    time.sleep(0.02)  # let the synth forward begin before the clone races in
-    t_clone.start()
-    t_synth.join(timeout=5)
-    t_clone.join(timeout=5)
+    try:
+        assert synth_entered.wait(timeout=30), "the synth forward never started"
+        t_clone.start()
+        assert clone_arrived.wait(timeout=30), "clone_voice never got as far as the forward"
+        # A short wait is the only way to show the clone is blocked: it must
+        # still not have entered the derive while the synth forward is held.
+        assert not clone_entered.wait(timeout=0.2), (
+            f"clone_voice's derive ran during the synth forward: {events}"
+        )
+    finally:
+        release_synth.set()
+    t_synth.join(timeout=30)
+    t_clone.join(timeout=30)
 
     assert "synth" in outcome and "clone" in outcome, "one of the two calls did not complete"
     assert len(events) == 4, f"expected exactly 2 enter/exit pairs, got {events}"
@@ -1846,6 +1881,7 @@ def test_unload_blocks_until_inflight_forward_completes_and_no_attribute_error(
     never actually interleaves, which this handshake rules out."""
     tts_entered = threading.Event()
     proceed_with_tts = threading.Event()
+    unload_arrived = threading.Event()  # at `_synth_lock`, or (if unguarded) already done
     events: list[str] = []
     events_lock = threading.Lock()
 
@@ -1854,7 +1890,7 @@ def test_unload_blocks_until_inflight_forward_completes_and_no_attribute_error(
             with events_lock:
                 events.append("forward:enter")
             tts_entered.set()
-            assert proceed_with_tts.wait(timeout=5), "test stalled waiting to release the forward"
+            assert proceed_with_tts.wait(timeout=30), "test stalled waiting to release the forward"
             with events_lock:
                 events.append("forward:tts-returns")
             return [0.0, 0.0]
@@ -1880,19 +1916,25 @@ def test_unload_blocks_until_inflight_forward_completes_and_no_attribute_error(
         eng.unload()
         with events_lock:
             events.append("unload:done")
+        unload_arrived.set()
 
-    t_synth = threading.Thread(target=_do_synth)
+    eng._synth_lock = _ArrivalLock(eng._synth_lock, "unload", unload_arrived)
+    t_synth = threading.Thread(target=_do_synth, daemon=True)
+    t_unload = threading.Thread(target=_do_unload, name="unload", daemon=True)
     t_synth.start()
-    assert tts_entered.wait(timeout=5), "the forward never entered tts()"
-
-    t_unload = threading.Thread(target=_do_unload)
-    t_unload.start()
-    time.sleep(0.1)  # give unload() every chance to race in while the forward blocks in tts()
-    assert eng._tts is not None, "unload() must not null the model while the forward still holds _synth_lock"
-
-    proceed_with_tts.set()
-    t_synth.join(timeout=5)
-    t_unload.join(timeout=5)
+    try:
+        assert tts_entered.wait(timeout=30), "the forward never entered tts()"
+        t_unload.start()
+        assert unload_arrived.wait(timeout=30), "unload() never got as far as the lock"
+        # A short wait is the only way to show unload() is blocked: it must
+        # still not have finished while the forward is held.
+        t_unload.join(timeout=0.2)
+        assert t_unload.is_alive(), "unload() finished while the forward was still running"
+        assert eng._tts is not None, "unload() must not null the model while the forward still holds _synth_lock"
+    finally:
+        proceed_with_tts.set()
+    t_synth.join(timeout=30)
+    t_unload.join(timeout=30)
 
     assert "error" not in outcome, f"the forward must not raise: {outcome.get('error')!r}"
     assert outcome["result"].pcm  # the forward actually completed, not a placebo
