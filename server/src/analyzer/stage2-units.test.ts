@@ -969,6 +969,15 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(speakerOf(who, [a, b])).toEqual([who, 1]);
   });
 
+  it('counts the words of an id that no name or alias spells', () => {
+    const cast = [person('tom-gorse', 'Tom'), person('ann-gorse', 'Ann Gorse')];
+    expect(speakerOf('gorse', cast)).toEqual(['gorse', 1]);
+  });
+
+  it('does not reach the narrator through its id', () => {
+    expect(speakerOf('the-narrator')).toEqual(['the-narrator', 1]);
+  });
+
   it('resolves split.who too', () => {
     const u: Entry[] = [
       [1, 'Word0', 'harriet', { split: { start: 'said', who: 'gorse' } }],
