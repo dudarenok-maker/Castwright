@@ -1038,15 +1038,12 @@ export function ReadyRoute() {
   const { bookId = '', view: rawView } = useParams<{ bookId: string; view: string }>();
   const [searchParams] = useSearchParams();
   const view: View = (VALID_VIEWS as string[]).includes(rawView ?? '') ? (rawView as View) : 'cast';
-  const namedChapter = parseChapterParam(searchParams.get('chapter'));
-  const currentChapterId = namedChapter ?? 3;
-  // #4212 — true only when a numeric ?chapter= named it, so stageToHash keeps ?chapter=3.
-  const chapterExplicit = namedChapter != null;
+  const currentChapterId = parseChapterParam(searchParams.get('chapter'));
   const openProfileId = searchParams.get('profile');
 
   useHydrateStage(
-    { kind: 'ready', bookId, view, currentChapterId, chapterExplicit, openProfileId },
-    [bookId, view, currentChapterId, chapterExplicit, openProfileId],
+    { kind: 'ready', bookId, view, currentChapterId, openProfileId },
+    [bookId, view, currentChapterId, openProfileId],
   );
 
   return <ReadyViewSwitch view={view} bookId={bookId} currentChapterId={currentChapterId} />;
@@ -1061,7 +1058,7 @@ function ReadyViewSwitch({
 }: {
   view: View;
   bookId: string;
-  currentChapterId: number;
+  currentChapterId: number | null;
 }) {
   const dispatch = useAppDispatch();
   const readyStore = useStore<RootState>();

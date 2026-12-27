@@ -36,9 +36,9 @@ type Store = {
 test.describe('fs-58 — validate_instruct per-chapter accept flow (#1041)', () => {
   test('modal opens → Instruct row → accept → sentence instruct updated', async ({ page }) => {
     /* Navigate directly to the Solway Bay fixture book manuscript view.
-       SB seeds currentChapterId = 3, so the "per-chapter" review targets
+       The URL names chapter 3, so the "per-chapter" review targets
        chapter 3 — where sentence id:1 lives (initialSentences[0]). */
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
 
     /* Hydration signal: the chapter heading for chapter 3. */
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({

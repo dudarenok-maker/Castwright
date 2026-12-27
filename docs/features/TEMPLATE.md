@@ -37,7 +37,7 @@ file + line that enforces the rule, so the reader can sanity-check the citation
 hasn't drifted. Example:
 
 - `Stage` union variants in `src/lib/types.ts:253-260` are exactly: …
-- `READY_DEFAULTS` in `ui-slice.ts:13` is `{ currentChapterId: 3, openProfileId: null }`.
+- `READY_DEFAULTS` in `ui-slice.ts:25` is `{ currentChapterId: null, openProfileId: null }`.
 
 ## Test plan
 

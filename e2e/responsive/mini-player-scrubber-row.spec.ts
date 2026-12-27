@@ -374,7 +374,7 @@ test.describe('everything anchored to the bar clears its top edge', () => {
 
       // The manuscript bulk-reassign bar must not sit under the player.
       await page.evaluate(() => {
-        window.location.hash = '#/books/sb/manuscript';
+        window.location.hash = '#/books/sb/manuscript?chapter=3';
       });
       await page.getByRole('button', { name: 'Select lines' }).click();
       await page.getByRole('checkbox', { name: /^Select line/ }).first().check();

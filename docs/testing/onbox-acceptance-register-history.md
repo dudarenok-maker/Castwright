@@ -4,6 +4,22 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged by the 2026-12-27 evening golden-audio runs
+
+Recorded on 2026-12-27 by Claude (Opus 5.5), runs on the owner's box with the owner's go-ahead. Group A 37 → 35, owed 59 → 57. Evidence (local): `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\rerun-idle-2026-12-27\` (`bless-console.txt` and its clean copy, `a145-nonbless-console.txt`, `load.log`, `baselines.diff`, `versions.txt`).
+
+### A20, the golden-audio bless guards don't block an honest bless (#2032; closes #6436)
+
+At 22:09, on the RTX 4070 (`CUDA_VISIBLE_DEVICES=0`, `CUDA_DEVICE_ORDER=PCI_BUS_ID`), the GPUs otherwise empty and the CPU down to about 20 % before the start, at main `713e9ce11` with the Transformers 5 venv, `npm run test:golden-audio -- --bless --sidecar-only` with no `GOLDEN_REBLESS_*` flag and `PYTEST_ADDOPTS=-s` **completed** (exit 0, "all selected suites passed") and printed no contention warning. `instruct-baseline.json` was written: its `tolerances`, `identity` and `loudness_dbfs` blocks stayed identical, and only `rtf.batched` moved, 0.5089 → **0.4842**, so `rtf_max` stays on its 1.0 floor. Both noise echoes printed: `identity moved within epsilon 0.005 (noise -- reference unchanged)` (largest move: sad 0.0046) and `loudness_dbfs moved within epsilon 3.0 (noise -- reference unchanged)` (whisper 1.78, neutral 0.74, excited 0.38, angry 0.24, sad 0.10 dB). `kokoro-baseline.json` took only the Whisper comma change and three version fields. Both files were reverted. Bullet 2's instruct rtf is recorded (0.484) and did not refuse.
+
+The three refusals earlier that day (rtf_max 1.3 on the 4070 at 06:15, 1.35 on the RTX 5070 Ti at 21:19) came from a loaded CPU: during the 21:19 run the GPU sat at 0 to 13 % use while the CPU ran at 77 to 100 %. With the CPU near idle the same venv measured 0.484, below the original blessed 0.5089. The bless needs an idle CPU as well as an idle GPU.
+
+### A145, the instruct bless completes unflagged with the pinned probe voice (#5517)
+
+- **Passes on `main`:** `npm run test:golden-audio:sidecar` (no `--bless`) at 22:13, same card and commit: the instruct golden PASSED (exit 0). The test prints no per-emotion figures. The bless run above measured every emotion within 1.78 dB of the committed figures (whisper −31.17, neutral −21.16, excited −20.96, angry −17.30, sad −25.81 dBFS; moves 1.78, 0.74, 0.38, 0.24, 0.10 dB, unsigned in the echo), and rtf 0.484 against `rtf_max` 1.0.
+- **An unflagged bless completes:** the A20 run above, with no refusal on `loudness_dbfs`.
+- **Versions:** torch 2.11.0+cu128, qwen-tts-hf 0.1.1.post1, transformers 5.15.1, onnxruntime-gpu 1.26.0, NVIDIA driver 621.47 (CUDA UMD 13.5). The bless-written baseline was reverted rather than committed, as A20 requires, so `metadata.notes` was not updated.
+
 ## Rows discharged and moved on 2026-12-27 (owner decisions)
 
 Recorded on 2026-12-27 by Claude (Opus 5.5) on the repo owner's instruction. Blocked 11 → 10, group E 16 → 13, owed 62 → 59.

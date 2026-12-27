@@ -24,7 +24,7 @@ test.describe('detect-emotions pill progress (analysis-pill Task 10)', () => {
   test('status-pill shows Analysing while prosody runs, persists on listen, clears on completion', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
 
     /* Wait for the manuscript view to hydrate — chapter heading is our signal. */
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
@@ -63,7 +63,7 @@ test.describe('detect-emotions pill progress (analysis-pill Task 10)', () => {
     await expect(pill).toContainText('Analysing', { timeout: 3_000 });
 
     /* Navigate back to the manuscript view. */
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
