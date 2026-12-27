@@ -981,8 +981,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('can’t be used on Coqui XTTS v2');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
 
     const coquiCharAfter = store
       .getState()
@@ -996,7 +997,7 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(coquiCharAfter?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib1');
   });
 
-  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+  it('#6508 shows the Coqui-decline message and the server warning in one note, Coqui first', async () => {
     assignLibraryVoiceMock.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -1024,13 +1025,15 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
-    expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
-    ).toHaveTextContent('can’t be used on Coqui XTTS v2');
-
-    expect(screen.getByTestId('voice-library-my-voices-notice')).toHaveTextContent(
-      'designed in another language',
+    const notice = await screen.findByTestId('voice-library-my-voices-notice');
+    const text = notice.textContent ?? '';
+    expect(text).toContain('can’t be used on Coqui XTTS v2');
+    expect(text).toContain('designed in another language');
+    expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
+      text.indexOf('designed in another language'),
     );
+    expect(notice).toHaveClass('whitespace-pre-line');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
   });
 
   /* #1953 — the server assigns successfully (200) but flags a designed
