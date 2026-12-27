@@ -505,6 +505,23 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('accepts an echo that is the mark a line opens with, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => {
+      const lines = call.inputBody!.split('\n').filter(Boolean);
+      return {
+        u: goodReply(call.inputBody!).u.map(([n, w, who], i) => [
+          n,
+          /^\d+: (\p{P})/u.exec(lines[i])?.[1] ?? w,
+          who,
+        ]),
+      };
+    });
+    await run(double.analyzer);
+
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);

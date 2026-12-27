@@ -227,22 +227,34 @@ function echoesUnit(text: string, echo: string): boolean {
   return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
 }
 
+/** Whether `echo` is punctuation only and `text` opens with it (#6490). */
+function opensWith(text: string, echo: string): boolean {
+  const mark = cutTags(echo).trim();
+  return mark !== '' && !WORD_CHAR_RE.test(mark) && cutTags(text).trim().startsWith(mark);
+}
+
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), is the first word of the unit before or after it, or
-    neither. `echoes[i]` belongs to `units[i]`. */
+    neither. A punctuation echo the unit opens with names it, but is `silent`,
+    counted neither way, when a neighbour opens with it too. `echoes[i]` belongs
+    to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
-): Array<'own' | 'neighbour' | 'stray'> {
+): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
   const firstWords = texts.map(normaliseEcho);
   return texts.map((text, i) => {
     if (echoesUnit(text, echoes[i])) return 'own';
+    if (opensWith(text, echoes[i])) {
+      const near = [texts[i - 1], texts[i + 1]];
+      return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
+    }
     const echo = normaliseEcho(echoes[i]);
     if (echo === null) return 'stray';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
@@ -584,7 +596,7 @@ export function rehydrateUnitsStage2(
     entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
-  for (const kind of classes) echo[kind]++;
+  for (const kind of classes) if (kind !== 'silent') echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
     entries.map(([, , who]) => who),
@@ -750,7 +762,7 @@ export function compareUnitsWithFull(
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
   entries: Stage2UnitsOutput['u'] | null,
-  echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
+  echoClasses: ReturnType<typeof classifyEchoes> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
 ): {

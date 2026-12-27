@@ -912,6 +912,47 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
   });
 });
 
+describe('classifyEchoes of a line that opens with punctuation (#6490)', () => {
+  it.each([
+    ['“Leave it,”', '“'],
+    ['«Reste ici.»', '«'],
+    ['¿Vienes mañana?', '¿'],
+    ['—Ya voy.', '—'],
+    ['... and then nothing.', '...'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(classes([unit, 'He left.'], [echo, 'He'])).toEqual(['own', 'own']);
+  });
+
+  it('counts neither way when a neighbouring line opens the same way', () => {
+    const lines = ['“Go.”', '“No.”', 'He left.'];
+    expect(classes(lines, ['“', '“', 'He'])).toEqual(['silent', 'silent', 'own']);
+  });
+
+  it('stays a stray when the line does not open with it', () => {
+    expect(classes(['He left.', '“Go.”'], ['“', 'Go'])).toEqual(['stray', 'own']);
+    expect(classes(['“Go.”', 'He left.'], ['—', 'He'])).toEqual(['stray', 'own']);
+  });
+
+  /* Every second line is speech, so no quote echo has a neighbour that opens alike. */
+  const { body, units } = lineUnits(
+    Array.from({ length: 20 }, (_, i) => (i % 2 ? `Word${i} was said.` : `“Word${i}.”`)),
+  );
+  const marks: Entry[] = units.map((_, i): Entry => [i + 1, i % 2 ? `Word${i}` : '“', 'a']);
+
+  it('accepts a reply that echoes the quote mark, leaving a silent echo out of the counts', () => {
+    expect(accepted(rebuild(body, units, marks)).echo).toEqual({
+      own: 20,
+      neighbour: 0,
+      stray: 0,
+    });
+  });
+
+  it('still rejects the same reply moved by one line', () => {
+    const u = marks.map((entry, i): Entry => [entry[0], (marks[i + 1] ?? entry)[1], 'a']);
+    expect(rejected(rebuild(body, units, u)).reason).toBe('echo-mismatch');
+  });
+});
+
 describe('rehydrateUnitsStage2 drift echo (U5)', () => {
   const forty = synthetic(40);
   const outcome = (set: ReturnType<typeof synthetic>, echoes: Record<number, string>) =>
