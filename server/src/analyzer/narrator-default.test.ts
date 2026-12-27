@@ -422,3 +422,14 @@ describe('narrator-default + foldMinorCast interaction', () => {
     expect(folded.rewrites['stephanie']).toBeUndefined();
   });
 });
+
+describe('#6388: isSpokenLine reads a misprinted closing mark', () => {
+  it('finds the quotation that an opening mark behind punctuation closes', () => {
+    expect(isSpokenLine('He wrote ‘stop—‘ on it.', EN)).toBe(true);
+    expect(isSpokenLine('He wrote “stop—“ on it.', EN)).toBe(true);
+  });
+
+  it('only in English', () => {
+    expect(isSpokenLine('Он написал ‘стоп—‘ там', RU)).toBe(false);
+  });
+});

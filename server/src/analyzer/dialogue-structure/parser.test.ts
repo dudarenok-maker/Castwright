@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { stripHtml } from '../../parsers/html-utils.js';
 import { conventionsFor } from './lang/index.js';
 import { buildNameIndex } from './name-matcher.js';
-import { anchorSpansFromTags, parseChapterStructure } from './parser.js';
+import { anchorSpansFromTags, parseChapterStructure, repairMisprintedClosers } from './parser.js';
 import type { LanguageConventions, SpanEvidence } from './types.js';
 
 const ru = conventionsFor('ru')!;
@@ -1259,8 +1259,14 @@ describe('parser — #2315: the re-open bound', () => {
      that ADDS a span, which is how an earlier candidate rule passed every
      anchor while inventing a spurious speech span. */
   it('en: a closing quote typed as an opening one keeps both turns', () => {
+    expect(speechOf('“Hello“ he said. “Goodbye,” she said.', conventionsFor('en')!)).toEqual([
+      'Hello', ' he said. ', 'Goodbye,',
+    ]);
+  });
+  /* #6388 — behind punctuation the mark is read as the closing one, so no span for the tag. */
+  it('en: behind punctuation such a mark closes the turn', () => {
     expect(speechOf('“Hello,“ he said. “Goodbye,” she said.', conventionsFor('en')!)).toEqual([
-      'Hello,', ' he said. ', 'Goodbye,',
+      'Hello,', 'Goodbye,',
     ]);
   });
 
@@ -1820,5 +1826,60 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
       expect(speech('Repetía entre sollozos el «mea culpa» cada noche.', 'es')).toEqual([]);
       expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);
     });
+  });
+});
+
+describe('parser — #6388 a curly opening mark printed where only a closing one can stand', () => {
+  const en = conventionsFor('en')!;
+  const names = buildNameIndex([{ id: 'mary', name: 'Mary' }], en);
+  const speechOf = (body: string, index = names) =>
+    parseChapterStructure(body, index)
+      .flatMap((p) => p.spans)
+      .filter((s) => s.kind === 'speech')
+      .map((s) => body.slice(s.start, s.end).trim());
+
+  it.each([
+    ['a dash', '‘It is standard-‘ She shrugged. ‘Go,’ she said.', ['It is standard-', 'Go,']],
+    ['an ellipsis', '‘Wait…‘ He left. ‘Go,’ she said.', ['Wait…', 'Go,']],
+    ['a double mark', '“Stop—“ He ran. “Go,” she said.', ['Stop—', 'Go,']],
+    ['the line end', '‘Yes,‘', ['Yes,']],
+    ['a space at the line end', '‘I will tell you. ‘  \nShe turned away.', ['I will tell you.']],
+    ['an apostrophe further on', '‘It is standard-‘ She didn’t wait.', ['It is standard-']],
+  ])('reads it as the closing mark behind %s', (_where, body, speech) => {
+    expect(speechOf(body)).toEqual(speech);
+  });
+
+  it('leaves it an opening mark when a real closing one follows on the line', () => {
+    expect(speechOf('Fives —“ sweeps the board.”')).toEqual(['sweeps the board.']);
+    const nested = 'Fives —‘ sweeps the board.’';
+    expect(repairMisprintedClosers(nested)).toBe(nested);
+  });
+
+  it.each([
+    'He read: “ ‘Do not go,’ he said',
+    'He sold the miners‘ houses.',
+    'It‘s late.',
+    'She said: ‘ wait',
+    'He said “Go',
+    'A word,“then more',
+  ])('leaves the mark as printed: %s', (line) => {
+    expect(repairMisprintedClosers(line)).toBe(line);
+  });
+
+  it('replaces one character with one, so that offsets stay', () => {
+    const body = 'One.\n‘It is standard-‘ She shrugged.\n“Stop—“ He ran.';
+    expect(repairMisprintedClosers(body)).toBe(
+      'One.\n‘It is standard-’ She shrugged.\n“Stop—” He ran.',
+    );
+    const spans = parseChapterStructure(body, names).flatMap((p) => p.spans);
+    expect(body.slice(spans.at(-1)!.start, spans.at(-1)!.end)).toBe(' He ran.');
+  });
+
+  it.each([
+    ['ru', 'Он крикнул: „Стой—“ и ушёл.', 'Стой—'],
+    ['de', 'Er rief „Komm—“ und ging.', 'Komm—'],
+  ])('does not touch a chapter in %s, where “ closes', (language, body, said) => {
+    const index = buildNameIndex([], conventionsFor(language)!);
+    expect(speechOf(body, index)).toEqual([said]);
   });
 });
