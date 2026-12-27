@@ -996,6 +996,43 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(coquiCharAfter?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib1');
   });
 
+  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+    assignLibraryVoiceMock.mockResolvedValue({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: designed in another language.',
+    });
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
+    const store = configureStore({
+      reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer, cast: castSlice.reducer },
+      preloadedState: {
+        voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: [entry] },
+      },
+    });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+    rtlRender(
+      <VoiceLibraryPanel
+        {...noopProps}
+        bookId="b1"
+        characters={[coquiChar]}
+        ttsModelKey="coqui-xtts-v2"
+      />,
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> },
+    );
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
+
+    expect(
+      await screen.findByTestId('voice-library-my-voices-error'),
+    ).toHaveTextContent('can’t be used on Coqui XTTS v2');
+
+    expect(screen.getByTestId('voice-library-my-voices-notice')).toHaveTextContent(
+      'designed in another language',
+    );
+  });
+
   /* #1953 — the server assigns successfully (200) but flags a designed
      voice's baked language mismatch as a non-fatal `warning`. Mirrors
      profile-drawer.test.tsx's equivalent test for this panel's own assign
@@ -1015,8 +1052,38 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
 
+    /* #6434 — a note, not an error: the assign succeeded. */
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('designed in Russian but this book is English');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+    const notice = screen.getByTestId('voice-library-my-voices-notice');
+    expect(notice).toHaveClass('text-amber-900');
+    expect(notice).not.toHaveClass('text-red-600/90');
+  });
+
+  it('#6434 the next assign clears the previous assign’s warning note', async () => {
+    assignLibraryVoiceMock.mockResolvedValueOnce({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    render(<VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marlow]} />, {
+      myVoices: [entry],
+    });
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await screen.findByTestId('voice-library-my-voices-notice');
+
+    assignLibraryVoiceMock.mockRejectedValueOnce(new Error('Refused.'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+
+    expect(await screen.findByTestId('voice-library-my-voices-error')).toHaveTextContent(
+      'Refused.',
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
   });
 });

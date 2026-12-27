@@ -2921,6 +2921,68 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     );
   });
 
+  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: designed in another language.',
+    });
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'coqui' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+
+    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+      'can’t be used on Coqui XTTS v2',
+    );
+    expect(screen.getByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
+      'designed in another language',
+    );
+  });
+
+  it('#6434 removing the assigned voice clears its warning note', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    unassignLibraryVoice.mockResolvedValue({ cleared: ['qwen'] });
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture, live: true },
+    );
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    await screen.findByTestId('profile-drawer-my-voices-notice');
+
+    fireEvent.click(await screen.findByTestId('profile-drawer-remove-my-voice'));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull(),
+    );
+  });
+
+  it('#6434 "Save to my voices" clears the previous warning note', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-halloran' } } },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    await screen.findByTestId('profile-drawer-my-voices-notice');
+
+    fireEvent.click(screen.getByTestId('profile-drawer-save-to-my-voices'));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull(),
+    );
+  });
+
   /* #1953 — the server assigns successfully (200) but flags a designed
      voice's baked language mismatch as a non-fatal `warning`. The drawer
      must surface it at the point of assignment, not swallow a 200 as
@@ -2939,9 +3001,14 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
 
-    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+    /* #6434 — a note, not an error: the assign succeeded. */
+    expect(await screen.findByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
       'designed in Russian but this book is English',
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
+    const notice = screen.getByTestId('profile-drawer-my-voices-notice');
+    expect(notice).toHaveClass('text-amber-900');
+    expect(notice).not.toHaveClass('text-red-600/90');
   });
 
   /* #1998 — sibling of the #1953 case above: a CLONED voice's source clip
@@ -2971,9 +3038,35 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib-clone-lang'));
 
-    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+    expect(await screen.findByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
       'cloned in Russian, but this book is English',
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
+  });
+
+  it('#6434 the next assign clears the previous assign’s warning note', async () => {
+    assignLibraryVoice.mockResolvedValueOnce({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    /* The assign refetches the library; keep the entry so the picker stays. */
+    listVoiceLibrary.mockResolvedValueOnce({ voices: myVoicesFixture });
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    await screen.findByTestId('profile-drawer-my-voices-notice');
+
+    assignLibraryVoice.mockRejectedValueOnce(new Error('Refused.'));
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+
+    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+      'Refused.',
+    );
+    expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull();
   });
 
   /* GATE 1, owner-decided [DELTA-I5] — the explicit "Remove voice" control.
