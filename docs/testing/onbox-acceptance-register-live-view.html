@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="279" data-publish-id="a7207727aeb1"></div>
+  <div hidden data-published-as="280" data-publish-id="0b9b94edfe5f"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1230,6 +1230,8 @@
         <ul>
         <li><strong>Menu during Update.</strong> On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only &quot;Updating…&quot; (the Update&#39;s terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.</li>
         <li><strong>Menu during Install.</strong> On a fresh Pinokio install, while Install runs, the menu shows only &quot;Installing…&quot;.</li>
+        <li><strong>Menu during Reset.</strong> On an install of a release carrying #6460, press Reset. Until it finishes the menu shows only &quot;Resetting…&quot; (or &quot;Installing…&quot; once Reset hands over to Install): never Start, Update or Reset.</li>
+        <li><strong>A fresh Install runs the expected npm ci step and completes.</strong> In the Install terminal, record which step ran for each of the root and <code>server/</code> installs: the helper (<code>node pinokio-scripts/lib/npm-ci-retry.js</code>) or the bare fallback (<code>npm ci --include=dev</code>, <code>npm --prefix server ci --include=dev</code>), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and &quot;Installing…&quot; bullets need a published release that carries #6460, where the helper is expected.</li>
         <li><strong>A brief lock is retried.</strong> During an Update, hold one file under <code>node_modules</code> open without sharing (for example, in PowerShell, <code>$f=[IO.File]::Open(&#39;&lt;app&gt;\node_modules\&lt;any package&gt;\package.json&#39;,&#39;Open&#39;,&#39;Read&#39;,&#39;None&#39;)</code>, then <code>$f.Close()</code> about 5 seconds later). The terminal shows <code>[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)</code> or <code>(EPERM)</code> with a retry line, and the Update completes.</li>
         <li><strong>A lock that stays is reported.</strong> Hold the file for the whole Update: after the last attempt the terminal shows the &quot;still hit a file lock … run Update again&quot; line and the Update stops; release the file, run Update again, and it completes.</li>
         </ul>
