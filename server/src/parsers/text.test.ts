@@ -770,3 +770,103 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     expect(ms).toBeLessThan(2000);
   });
 });
+
+describe('parseText — Markdown block quote marks (#6537)', () => {
+  const parse = (
+    text: string,
+    format: 'markdown' | 'plaintext' = 'markdown',
+    extractorVersion = MANUSCRIPT_EXTRACTOR_VERSION,
+  ) => parseTextAt(text, { format, extractorVersion });
+  const body = (text: string) => parse(text).sourceText;
+
+  it.each([
+    ['a mark and a space', '> quoted', 'quoted'],
+    ['a mark with no space', '>quoted', 'quoted'],
+    ['one leading space', ' > quoted', 'quoted'],
+    ['three leading spaces', '   > quoted', 'quoted'],
+    ['adjacent nested marks', '>> quoted', 'quoted'],
+    ['spaced nested marks', '> > quoted', 'quoted'],
+    ['nested marks three spaces apart', '>    > quoted', 'quoted'],
+    ['three nested marks', '> >> quoted', 'quoted'],
+  ])('removes %s', (_name, line, out) => {
+    expect(body(`Before.\n\n${line}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it('removes the mark from every line, so a wrapped quote holds none mid-sentence', () => {
+    expect(body('> The lamp was\n> still burning.')).toBe('The lamp was\nstill burning.');
+  });
+
+  it('removes the mark of a line that follows an unquoted paragraph line', () => {
+    expect(body('He read it out:\n> Keep the lamp lit.')).toBe('He read it out:\nKeep the lamp lit.');
+  });
+
+  it.each([['>'], ['> '], ['>>'], ['> >']])('leaves %j as an empty line', (line) => {
+    expect(body(`> One.\n${line}\n> Two.`)).toBe('One.\n\nTwo.');
+  });
+
+  it.each([
+    ['inside a line', 'Five > four.'],
+    ['after other text at a line start', '- > a list item'],
+    ['behind four spaces (indented code)', '    > code'],
+    ['nested behind four spaces', '>     > code'],
+  ])('keeps a > %s', (_name, line) => {
+    expect(body(`Before.\n\n${line}`)).toBe(`Before.\n\n${line.replace(/^> {5}/, '    ')}`);
+  });
+
+  it('handles CRLF line ends', () => {
+    expect(body('> One.\r\n>\r\n> Two.')).toBe('One.\n\nTwo.');
+  });
+
+  it('does not recognise fenced code blocks', () => {
+    expect(body('```\n>>> run\n```')).toBe('```\nrun\n```');
+  });
+
+  it('leaves plain text alone', () => {
+    const source = '> quoted\n>\n>> nested';
+    expect(parse(source, 'plaintext').sourceText).toBe(source);
+  });
+
+  it('keeps the marks for a book pinned to extractor version 11', () => {
+    const source = '> quoted\n>\n>> nested';
+    expect(parse(source, 'markdown', 11).sourceText).toBe(source);
+  });
+
+  it.each([
+    '> # Lamp Light\n\nText.',
+    '> ## Day One\n\nText.',
+    '> Chapter 3\n\nhe said nothing.',
+    '> ### Deep\n\nText.',
+    'Text.\n\n> Prologue\n\nmore text.',
+    '> 第三章\n\n灯台は暗かった。',
+  ])('splits and titles %j as before', (source) => {
+    const shape = (p: ReturnType<typeof parse>) => [p.title, p.chapters.map((c) => c.title)];
+    expect(shape(parse(source))).toEqual(shape(parse(source, 'markdown', 11)));
+    expect(body(source)).not.toContain('>');
+  });
+
+  it('removes the mark from a subtitle merged into a bare heading', () => {
+    expect(parse('Chapter 3\n\n> The Lamp Room\n\nText.').chapters[0]!.title).toBe(
+      'Chapter 3 — The Lamp Room',
+    );
+  });
+
+  it('does not take a lone mark for a subtitle', () => {
+    expect(parse('Chapter 3\n\n>\n> it was dark.').chapters[0]!.title).toBe('Chapter 3');
+  });
+
+  it('removes the marks when headings leave no chapter body', () => {
+    expect(body('> Chapter 3\n>> Chapter 4')).toBe('Chapter 3\nChapter 4');
+  });
+
+  it('tags speech and emphasis in a quote, and ends a quotation at a lone mark', () => {
+    expect(body('> "Stop!" she *really* said. "Unclosed\n>\n> "Go!"')).toBe(
+      '"[excited] Stop!" she [emphatic] really said. "Unclosed\n\n"[excited] Go!"',
+    );
+  });
+
+  it('drops Japanese reading notes in a quoted line', () => {
+    expect(body('彼はながいあいだ待っていた。\n\n> 港町《みなとまち》の灯《ひ》。')).toBe(
+      '彼はながいあいだ待っていた。\n\n港町の灯。',
+    );
+  });
+});

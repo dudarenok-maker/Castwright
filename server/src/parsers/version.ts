@@ -97,9 +97,13 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         books pinned to 1-9 keep their text.
    - 11: #6389: one curly or angle opening mark (`“`, `‘`, `«`) no longer stops the
         version 10 tags; each counts as an opening double mark does
-        (`straight-single.ts`). Books pinned to 10 keep their text. */
+        (`straight-single.ts`). Books pinned to 10 keep their text.
+   - 12: #6537: a Markdown manuscript's leading block quote marks (`>`, nested ones
+        too) are dropped from the body and from a subtitle merged into a heading; a
+        line of marks alone becomes blank. Headings are detected as before. Only
+        Markdown changes at 12; books pinned to 1-11 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 11;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 12;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

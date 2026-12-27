@@ -317,9 +317,9 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
   });
 
   /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION back to 1 or 2, or make the
-     default version 2, and this goes red. (10 since #6321; 8 since #6118; 7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
-  it('exports version 11, and the default version is the legacy extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(11);
+     default version 2, and this goes red. (12 since #6537; 11 since #6389; 10 since #6321; 8 since #6118; 7 since #6088; 6 since #6074; 5 since #6046; 4 since #5734.) */
+  it('exports version 12, and the default version is the legacy extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(12);
     const html =
       '<section>\r\n  <article>\r\n    <div><p>A</p></div>\r\n  </article>\r\n</section>\r\n<div>&#160;</div>\r\n<blockquote><p>B</p>\n  <p>C</p></blockquote>';
     expect(stripHtml(html, 1)).toBe(stripHtml(html, 1));

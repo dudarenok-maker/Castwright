@@ -429,6 +429,10 @@ export function readingNoteCleaner(text: string, extractorVersion: number): (s: 
   return extractorVersion >= 9 && isJapaneseText(text) ? dropReadingNotes : (s) => s;
 }
 
+/* The block quote marks that open a Markdown line, nested ones included: each `>` may
+   stand behind up to 3 spaces and takes one space after it. */
+const QUOTE_MARKS_RE = /^(?: {0,3}> ?)+/gm;
+
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
     detectors restart pairing at each paragraph (#5564). Required, like every
     parser layer's (#4217). */
@@ -439,6 +443,13 @@ export function parseText(
   // From version 9, before the split, so that headings lose their readings as well.
   text = readingNoteCleaner(text, opts.extractorVersion)(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
+  /* From version 12 (#6537) Markdown stores no block quote marks. Headings are still
+     detected on the lines as written, so dropping a mark never makes a new one. */
+  const unquote =
+    opts.format === 'markdown' && opts.extractorVersion >= 12
+      ? (s: string) => s.replace(QUOTE_MARKS_RE, '')
+      : (s: string) => s;
+  const unquoted = lines.map(unquote);
   let title = '';
   const chapters: ChapterHint[] = [];
   let buf: string[] = [];
@@ -502,7 +513,7 @@ export function parseText(
         BARE_NUMBERED_HEADING_RE.test(headingText) ||
         BARE_STANDALONE_HEADING_RE.test(headingText)
       ) {
-        const subtitle = findSubtitle(lines, i + 1);
+        const subtitle = findSubtitle(unquoted, i + 1);
         if (subtitle) {
           currentTitle = `${headingText} — ${subtitle.text}`;
           i = subtitle.consumedIndex;
@@ -513,7 +524,7 @@ export function parseText(
       continue;
     }
 
-    buf.push(raw);
+    buf.push(unquoted[i]!);
   }
   flush();
 
@@ -521,7 +532,7 @@ export function parseText(
     // No headings at all — treat the whole thing as one chapter.
     const v = opts.extractorVersion;
     const body = tagHesitantDialog(
-      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(text.trim()), v), v),
+      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(unquote(text).trim()), v), v),
       v,
     );
     const fallbackTitle = title || opts.fileName;
