@@ -597,14 +597,6 @@ async function voiceUuidHeldByAnother(
   return scan.heldElsewhere || !!scan.unreadableMayHold;
 }
 
-/** How a design treats moving a row off a voice another character holds (#6392). */
-export interface DesignMove {
-  /** A preview writes only its own `-preview` files: the row moves at Keep. */
-  preview?: boolean;
-  /** Set when the row moved: a design that lands nothing calls it, which puts the row back. */
-  undo?: () => Promise<void>;
-}
-
 /** Read the row a design is about to start from. A borrowed link (#6243) is dropped from cast.json
     first, so nothing the design does reaches the character it names:
     - with no Qwen slot the `voiceUuid` goes too: an older design can have stamped the source's;
@@ -613,12 +605,15 @@ export interface DesignMove {
     - with a slot on a uuid another character holds (#6392), likewise; a library slot renders from
       its own file, so only its `voiceUuid` goes.
     A `variant` is added to the voice a row renders, so it leaves a row linked to an earlier book
-    that renders the linked voice (no slot, or one on the link's file) as it is (#6283). */
+    that renders the linked voice (no slot, or one on the link's file) as it is (#6283).
+    `deferShared`: a design has no result yet. A row on a uuid another character holds is then
+    answered without its link and cast.json is left as it is; the landing calls again, which moves
+    it (#6392). */
 export async function readRowForDesign(
   bookDir: string,
   characterId: string,
   variant = false,
-  move?: DesignMove,
+  deferShared = false,
 ): Promise<CastCharacter | undefined> {
   const read = async () => {
     const cast = await readJson<CastFile>(castJsonPath(bookDir));
@@ -643,7 +638,7 @@ export async function readRowForDesign(
     if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     let copy: VoiceCopy | undefined;
     const shared = hasSlot(row) && (await voiceUuidHeldByAnother(bookDir, cast.characters, row));
-    if (shared && move?.preview) return row;
+    if (shared && deferShared) return next;
     if (!hasSlot(row) || (shared && row.overrideTtsVoices?.qwen?.libraryUuid)) delete next.voiceUuid;
     else if (shared || slotOnLinkFile(row)) {
       const slot = normaliseCastCharacter(row).overrideTtsVoices!.qwen!;
@@ -672,26 +667,8 @@ export async function readRowForDesign(
       await copy?.undo();
       throw e;
     }
-    if (shared && move) move.undo = () => undoDesignMove(bookDir, row, next, copy);
     return next;
   });
-}
-
-/* Put back the row a design moved, unless something else has written it since. Never
-   throws: the design's own outcome is what the caller reports. */
-async function undoDesignMove(bookDir: string, before: CastCharacter, moved: CastCharacter, copy?: VoiceCopy): Promise<void> {
-  try {
-    await withCastLock(bookDir, async () => {
-      const cast = await readJson<CastFile>(castJsonPath(bookDir));
-      const at = cast?.characters?.findIndex((c) => c.id === moved.id) ?? -1;
-      if (!cast || at < 0 || JSON.stringify(cast.characters[at]) !== JSON.stringify(moved)) return;
-      cast.characters[at] = before;
-      await writeJsonAtomic(castJsonPath(bookDir), cast);
-      await copy?.undo();
-    });
-  } catch (e) {
-    console.error(`[qwen-voice] ${moved.id}: could not put the row back after a design that wrote nothing`, e);
-  }
 }
 
 /* #4037 — point a stamped row's stored variant names at the new key. The slot's own
@@ -1336,18 +1313,34 @@ async function isolateForKeep(
   return next;
 }
 
+/* #6392 -- a design moved the row off a shared voice while it had a base preview waiting on the old
+   key: the preview's manifest records where the row went, so Keep still takes it. Best-effort. */
+async function notePreviewRowMoved(from: string, to: string, bookId: string, characterId: string): Promise<void> {
+  if (from === to) return;
+  const path = qwenVoiceSidecarPath(previewVoiceIdFor(from, bookId, characterId));
+  try {
+    const manifest = await readJson<Record<string, unknown>>(path);
+    if (manifest) await writeJsonAtomic(path, { ...manifest, rowMovedTo: to });
+  } catch (e) {
+    console.error('[qwen-voice] could not record the move in a waiting preview', e);
+  }
+}
+
 /* Review pass 4 (🟠3) -- Keep carries a preview the row staged under a key it has left
    only when the row reached its current key by an isolation FROM that key: a BASE
    preview (an emotion take is not the base, and promoting it would write the take over
    the base), whose key's base `.pt` is byte-equal to the current key's (an isolation
    copies the base family; a re-point to another row's voice, or any other move, leaves
-   a different file, or none). Anything else answers promote's own 400. */
+   a different file, or none). A preview that records this move (notePreviewRowMoved) is also
+   carried. Anything else answers promote's own 400. */
 async function keysAreIsolationCopies(bookDir: string, staged: string, row: CastCharacter, bookId: string, characterId: string): Promise<boolean> {
   if (!isOwnStalePreview(staged, bookId, characterId)) return false;
   const stagedKey = staged.slice(0, staged.length - `${PREVIEW_SUFFIX}-${previewTag(bookId, characterId)}`.length);
   if (VARIANT_EMOTIONS.some((e) => stagedKey.endsWith(`__${e}`))) return false;
   const currentKey = qwenStorageKey(row, characterId);
   if (stagedKey === currentKey) return false;
+  const manifest = await readJson<{ rowMovedTo?: string }>(qwenVoiceSidecarPath(staged)).catch(() => null);
+  if (manifest?.rowMovedTo === currentKey) return true;
   const readBase = (key: string) =>
     readFile(qwenVoicePtPath(key)).catch((e: NodeJS.ErrnoException) => {
       if (e?.code === 'ENOENT') return null;
@@ -2481,6 +2474,23 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
          "unconfirmed" (review pass 1): the design refuses and writes nothing. */
       const confirmed = await bookCastConfirmedOrRetry(p.bookDir);
       shareSeries = confirmed ? p.seriesFilter : undefined;
+      /* #6392 -- the design has a result: a row on a voice another character holds moves off it
+         now, so nothing has to be put back when a design lands nothing. The move is whole or not
+         at all, and a failure after it leaves her on a copy that sounds the same. It runs before
+         the isolation below, which would move the holder along by the shared link id. A preview
+         moves at Keep. A link made under the render is not this design's to drop. */
+      let current = now;
+      if (!p.preview && now.voiceId) {
+        if (now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
+        const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion);
+        if (moved && !moved.voiceId) {
+          const from = watcher.key;
+          current = moved;
+          watcher.key = qwenStorageKey(moved, p.characterId);
+          watcher.linkId = moved.id;
+          await notePreviewRowMoved(from, watcher.key, p.bookId, p.characterId);
+        }
+      }
       /* Review pass 2 — a preview moves nothing (it lands on a `-preview` sibling), so
          it isolates nothing: Cancel must leave the row as it was. Keep isolates. */
       if (!confirmed && !p.preview) await isolateUnconfirmedRow(p.bookDir, p.characterId);
@@ -2493,13 +2503,13 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         : p.emotion
           ? await forkDeclinedVoiceUuidIfShared(p.bookDir, p.characterId)
           : await ensureCharacterVoiceUuidStep(p.bookDir, p.characterId, shareSeries, !confirmed);
-      const uuid = stagedOnly ? step.uuid : requireDesignVoiceUuid(p.character, !!p.emotion, step.uuid);
+      const uuid = stagedOnly ? step.uuid : requireDesignVoiceUuid(current, !!p.emotion, step.uuid);
       /* The uuid step's own move: a separation already moved the watcher, and a
          first mint gives a row that had no uuid its new key. A row that had one and
          now answers another, unannounced, was changed by some other writer; a link
          that landed during the step changed the row's link id. Both are discarded. */
       if (uuid && `qwen-${uuid}` !== watcher.key) {
-        if (now.voiceUuid) throw new DesignVoiceChangedError();
+        if (current.voiceUuid) throw new DesignVoiceChangedError();
         watcher.key = `qwen-${uuid}`;
       }
       const after = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
@@ -2721,10 +2731,8 @@ qwenVoiceRouter.post(
         error: 'Book has no cast on disk yet. Run analysis before designing voices.',
       });
     }
-    /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice.
-       Every refusal or failure below puts a moved row back before it answers (#6392). */
-    const move: DesignMove = { preview: body.preview === true };
-    const character = await readRowForDesign(bookDir, characterId, !!emotion, move);
+    /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice. */
+    const character = await readRowForDesign(bookDir, characterId, !!emotion, true);
     if (!character) {
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
@@ -2737,12 +2745,10 @@ qwenVoiceRouter.post(
     try {
       persona = await resolveVariantPersona(character, characterId, personaFromBody, emotion);
     } catch (e) {
-      await move.undo?.();
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
     }
     if (!persona) {
-      await move.undo?.();
       return res.status(400).json({
         error:
           'No persona to design from — generate a voice style first or pass `persona` in the body.',
@@ -2754,13 +2760,11 @@ qwenVoiceRouter.post(
        Required: without them we can't reproduce the player's cache key. */
     const sampleVoiceId = typeof body.sampleVoiceId === 'string' ? body.sampleVoiceId.trim() : '';
     if (!sampleVoiceId) {
-      await move.undo?.();
       return res.status(400).json({
         error: '`sampleVoiceId` is required so the preview can be cached as the 12s sample.',
       });
     }
     if (!isTtsModelKey(body.modelKey)) {
-      await move.undo?.();
       return res.status(400).json({
         error: `modelKey must be one of: ${Object.keys(TTS_MODEL_LABELS).join(', ')}`,
       });
@@ -2774,10 +2778,7 @@ qwenVoiceRouter.post(
     const seriesInfo = isStandalone ? null : await findAuthorSeriesForBookId(bookId);
     /* #3713 -- refused before any GPU work when the series fan-out would write a repaired mate and the
        request lacks the current repair epoch. */
-    if (seriesInfo && (await refuseGatedSeriesFanOut(seriesInfo, req, res))) {
-      await move.undo?.();
-      return;
-    }
+    if (seriesInfo && (await refuseGatedSeriesFanOut(seriesInfo, req, res))) return;
     /* #1954 — refuse an emotion variant for a cloned character, series-wide
        (Task 7, #2006 v5). The design core holds the same invariant (see its
        comment for WHY refusal is the chosen resolution); this is the
@@ -2823,7 +2824,6 @@ qwenVoiceRouter.post(
            otherwise refuse the take with a 500). */
         (await seriesClonedOnRowsVoice(character, located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined, bookDir)))
     ) {
-      await move.undo?.();
       return res.status(409).json({
         error: clonedVariantRefusal(character.name ?? characterId),
         code: 'clone_protected',
@@ -2868,7 +2868,6 @@ qwenVoiceRouter.post(
           seriesShared ? (seriesInfo ?? undefined) : undefined,
         );
         if (outcome === 'skippedClone') {
-          await move.undo?.();
           return res.status(409).json({
             error: clonedVariantRefusal(character.name ?? characterId),
             code: 'clone_protected',
@@ -2892,7 +2891,6 @@ qwenVoiceRouter.post(
          a refetch; the /sample player needs it to hit the uuid-keyed cache. */
       return res.status(200).json({ voiceId, url, voiceUuid, castVoices });
     } catch (e) {
-      await move.undo?.();
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
       /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series
          re-check and fan-out (and the landing's re-check, for a caller passing
