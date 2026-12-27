@@ -472,6 +472,9 @@
 [data-theme='dark'] .hover\:bg-amber-200:hover {
   background-color: rgba(245, 158, 11, 0.22);
 }
+[data-theme='dark'] .hover\:bg-amber-950:hover {
+  background-color: rgba(245, 158, 11, 0.4);
+}
 
 /* Status text colours. Light-mode palette uses the darker shades
    (-700/-800/-900) on pale fills; on dark we want lighter shades
@@ -589,6 +592,11 @@
 [data-theme='dark'] .hover\:text-amber-800:hover,
 [data-theme='dark'] .hover\:text-amber-950:hover {
   color: #fde68a;
+}
+/* Same for a control resting on amber text whose hover goes to magenta.
+   `:not(:disabled)` leaves `disabled:hover:` utilities in charge. */
+[data-theme='dark'] .hover\:text-magenta:hover:not(:disabled) {
+  color: var(--magenta);
 }
 
 /* The mini-player bar is `bg-ink`, which turns cream in dark mode, so its

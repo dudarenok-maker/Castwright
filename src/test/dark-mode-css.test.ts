@@ -137,6 +137,10 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     { selector: '.text-amber-900\\/85', label: 'amber-900 /85 (Ollama install detail)', value: '#fcd34d' },
     { selector: '.hover\\:text-amber-800:hover', label: 'amber-800 hover (dismiss buttons)', value: '#fde68a' },
     { selector: '.hover\\:text-amber-950:hover', label: 'amber-950 hover (Model Manager link)', value: '#fde68a' },
+    /* Unlayered rest-state dark rules beat layered `hover:` utilities, so
+       these hovers need their own dark rule. */
+    { selector: '.hover\\:bg-amber-950:hover', label: 'amber-950 hover fill (stale-audio Regenerate)', value: 'rgba(245, 158, 11, 0.4)' },
+    { selector: '.hover\\:text-magenta:hover:not(:disabled)', label: 'magenta hover (Re-record icon)', value: 'var(--magenta)' },
     /* `floating-pill-inverse` is a bespoke utility for the cast-view
        selection bar at `src/views/cast.tsx:439`. The bar wants to read as
        a dark capsule in BOTH modes — using `bg-ink text-canvas` was a
