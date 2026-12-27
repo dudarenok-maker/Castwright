@@ -143,6 +143,13 @@ type BootstrapSupervisor = Pick<
   | 'resetAndRespawn'
 >;
 
+/** The sentence bootstrap-venv.mjs prints when the NVIDIA driver is too old
+    (nvidia-driver.mjs, #6319), or null. A job shows it alone. */
+function driverRefusal(stderr: string): string | null {
+  const m = stderr.match(/^\[bootstrap-venv\] (Your NVIDIA driver is version .*)$/m);
+  return m ? m[1].trim() : null;
+}
+
 const MISSING_AFTER_EXIT =
   'bootstrap-venv.mjs exited successfully but the venv is still missing — the install may have been interrupted. Retry.';
 
@@ -340,6 +347,8 @@ export class VenvBootstrap {
       this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
       return;
     }
+    /* The same for a driver the new runtime would refuse (#6319). */
+    await this.checkDriver(job);
     const supervisor = this.getSupervisorFn();
     this.transition(job, 'bootstrapping', { step: 'Stopping the voice engine…' });
     const replace = () => this.replaceRuntime(job, python, supervisor);
@@ -467,7 +476,7 @@ export class VenvBootstrap {
     this.transition(job, 'installed', { step });
   }
 
-  private spawnBootstrap(job: VenvBootstrapJob, python: { cmd: string; args: string[] }): Promise<void> {
+  private spawnScript(job: VenvBootstrapJob, args: readonly string[]): ChildProcess {
     const script = join(
       this.repoRoot,
       'server',
@@ -475,19 +484,57 @@ export class VenvBootstrap {
       'scripts',
       'bootstrap-venv.mjs',
     );
+    const accel = this.updates.has(job.id)
+      ? updateAcceleratorEnv(this.repoRoot)
+      : resolvedAcceleratorEnv();
+    return this.spawnFn('node', [script, ...args], {
+      cwd: this.repoRoot,
+      windowsHide: true,
+      // AMD phase 2 — pass the chosen profile so bootstrap-venv installs the
+      // matching overlay; omitted for 'auto' so detection runs.
+      env: accel ? { ...process.env, ACCELERATOR: accel } : process.env,
+    });
+  }
+
+  /** `bootstrap-venv.mjs --check`: rejects only when it refuses the NVIDIA driver.
+      Any other failure to run the check is logged and the job goes on (#6319). */
+  private checkDriver(job: VenvBootstrapJob): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const goOn = (why: string): void => {
+        console.warn(`[venv-bootstrap] the driver check did not run: ${why}`);
+        resolve();
+      };
+      let proc: ChildProcess;
+      try {
+        proc = this.spawnScript(job, ['--check']);
+      } catch (err) {
+        goOn(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      let stderrTail = '';
+      /* The check's own lines, such as "the version could not be read". */
+      proc.stdout?.on('data', (b: Buffer) => console.log(b.toString('utf8').trimEnd()));
+      proc.stderr?.on('data', (b: Buffer) => {
+        stderrTail = (stderrTail + b.toString('utf8')).slice(-2000);
+      });
+      proc.on('error', (err) => goOn(err.message));
+      proc.on('close', (code) => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        const refusal = code === 1 ? driverRefusal(stderrTail) : null;
+        if (refusal) reject(new Error(refusal));
+        else goOn(`exit code ${code}. ${stderrTail.trim()}`);
+      });
+    });
+  }
+
+  private spawnBootstrap(job: VenvBootstrapJob, python: { cmd: string; args: string[] }): Promise<void> {
     return new Promise((resolve, reject) => {
       let proc: ChildProcess;
       try {
-        const accel = this.updates.has(job.id)
-          ? updateAcceleratorEnv(this.repoRoot)
-          : resolvedAcceleratorEnv();
-        proc = this.spawnFn('node', [script, python.cmd, ...python.args], {
-          cwd: this.repoRoot,
-          windowsHide: true,
-          // AMD phase 2 — pass the chosen profile so bootstrap-venv installs the
-          // matching overlay; omitted for 'auto' so detection runs.
-          env: accel ? { ...process.env, ACCELERATOR: accel } : process.env,
-        });
+        proc = this.spawnScript(job, [python.cmd, ...python.args]);
       } catch (err) {
         reject(err instanceof Error ? err : new Error(String(err)));
         return;
@@ -509,6 +556,11 @@ export class VenvBootstrap {
         if (code === 0) {
           resolve();
         } else {
+          const refusal = driverRefusal(stderrTail);
+          if (refusal) {
+            reject(new Error(refusal));
+            return;
+          }
           reject(
             new Error(
               `bootstrap-venv.mjs exited with code ${code}.` +

@@ -14,6 +14,7 @@ export const CANDIDATE_PLANNER_FILES = [
   'install-torch.mjs',
   'install-ort.mjs',
   'cuda-packages.mjs',
+  'nvidia-driver.mjs',
 ] as const;
 
 /** Copy the real planner modules (and `scripts/lib/is-main-module.mjs`) into `releaseDir`. */

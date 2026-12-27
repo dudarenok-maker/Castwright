@@ -73,3 +73,13 @@ describe('torchPreinstallPipArgs (the standalone CLI)', () => {
     ).toEqual(['install', '--no-cache-dir', 'torch==2', '--index-url', 'u']);
   });
 });
+
+describe('planTorchPreinstall and the NVIDIA driver (#6319)', () => {
+  it('nvidia asks the injected probe first and refuses a driver below 580', () => {
+    const probe = vi.fn(() => '572.16\r\n');
+    expect(() => planTorchPreinstall('nvidia', 'linux', { probe })).toThrow(
+      'Your NVIDIA driver is version 572.16. This release needs version 580 or newer.',
+    );
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});

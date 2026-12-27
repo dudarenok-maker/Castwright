@@ -458,3 +458,18 @@ describe('createApplySteps: a plan action this release does not understand is re
     }
   });
 });
+
+/* ---- #6319: the candidate's driver check stops the upgrade before any pip call ---- */
+
+describe('createApplySteps: an old NVIDIA driver', () => {
+  const SENTENCE =
+    'Your NVIDIA driver is version 572.16. This release needs version 580 or newer. ' +
+    'Update the driver, then try again. The voice engine was not changed.';
+
+  it('loadPlanner rejects with the sentence, before any pip call', async () => {
+    const h = pipHarness('nvidia', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'nvidia-driver.mjs', 'readNvidiaDriver', "() => '572.16'");
+    await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(SENTENCE);
+    expect(h.run).not.toHaveBeenCalled();
+  });
+});

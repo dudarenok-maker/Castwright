@@ -29,6 +29,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { installRecipe } from './accelerator-profile.mjs';
+import { assertNvidiaDriver } from './nvidia-driver.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 /**
@@ -42,12 +43,16 @@ import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
  *     else read from the overlay by the caller.
  *   - otherwise torch comes from PyPI via the overlay (or, amd on native linux,
  *     there is no wheel) → `skip`.
- * Pure — no I/O.
+ * For nvidia it first asks nvidia-smi for the driver version and throws one
+ * sentence when the driver is too old for CUDA 13 (#6319). The updaters of v1.17
+ * and v1.18 call this before their first pip call, so they stop there. No other
+ * profile does any I/O. `probe` is injectable for tests.
  * @returns {{action:'skip', reason:string}
  *   | {action:'install', wheels:string[]}
  *   | {action:'install-index', url:string, specs?:string[]}}
  */
-export function planTorchPreinstall(profile, platform) {
+export function planTorchPreinstall(profile, platform, { probe } = {}) {
+  if (profile === 'nvidia') assertNvidiaDriver({ probe });
   const recipe = installRecipe(profile, platform);
   const pre = recipe.torchPreinstall;
   if (pre && Array.isArray(pre.wheels) && pre.wheels.length > 0) {
@@ -76,7 +81,14 @@ export function torchPreinstallPipArgs(plan, overlaySpecs) {
 // whenever the invocation path crosses a symlink/junction (#2291).
 if (isDirectlyInvoked(import.meta.url)) {
   const profile = process.env.CASTWRIGHT_ACCELERATOR_PROFILE ?? 'nvidia';
-  const plan = planTorchPreinstall(profile, process.platform);
+  let plan;
+  try {
+    plan = planTorchPreinstall(profile, process.platform);
+  } catch (err) {
+    // The driver refusal: the sentence alone, no stack trace.
+    process.stderr.write(`[install-torch] ${err instanceof Error ? err.message : err}\n`);
+    process.exit(1);
+  }
   if (plan.action === 'skip') {
     process.stdout.write(`[install-torch] skip — ${plan.reason}.\n`);
     process.exit(0);

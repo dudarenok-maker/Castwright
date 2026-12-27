@@ -15,11 +15,12 @@ import {
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { ORT_CPU_STEP, ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 import { readStamp, writeStamp, resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
+import { spawnSync } from 'node:child_process';
 
 // main() probes the GPU and creates the venv through these; neither may run for real.
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -480,5 +481,142 @@ describe('installForProfile: the NVIDIA pre-install is one pip call (#6319)', ()
       message = (err as Error).message;
     }
     expect(message).toBe('torch pre-install failed for the nvidia overlay');
+  });
+});
+
+describe('main(): the NVIDIA driver check (#6319)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  let stderr = '';
+  let stdout = '';
+  const OLD = () => '572.16\n';
+  const SENTENCE =
+    'Your NVIDIA driver is version 572.16. This release needs version 580 or newer. ' +
+    'Update the driver, then try again. The voice engine was not changed.';
+  const HINT =
+    'If there is no such driver for your card, choose CPU only under GPU accelerator, or set the ' +
+    'environment variable ACCELERATOR to cpu, and try again. Everything then runs on the CPU.';
+
+  beforeEach(() => {
+    stderr = '';
+    stdout = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => {
+      stdout += String(c);
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+      stderr += String(c);
+      return true;
+    });
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    vi.mocked(spawnSync).mockClear();
+  });
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** A venv folder that does not exist yet, or an outdated nvidia runtime with an ORT marker. */
+  function runtime(kind: 'fresh' | 'in-place' | 'wrong-python') {
+    const root = mkdtempSync(join(tmpdir(), 'venv-'));
+    dirs.push(root);
+    const d = join(root, '.venv');
+    if (kind !== 'fresh') {
+      mkdirSync(d, { recursive: true });
+      const py = venvPythonPath(d, process.platform);
+      mkdirSync(dirname(py), { recursive: true });
+      writeFileSync(py, '');
+      const { pythonTag, reqHash } = resolveRequired(SIDECAR_DIR, 'nvidia');
+      writeStamp(d, {
+        pythonTag: kind === 'wrong-python' ? 'cp311' : pythonTag,
+        profile: 'nvidia',
+        reqHash: kind === 'wrong-python' ? reqHash : 'old',
+      });
+    }
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    return d;
+  }
+
+  it('fresh setup: exit 1 with the sentence and the CPU hint; no venv, no pip', () => {
+    const d = runtime('fresh');
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, ortLoads: loads, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE} ${HINT}\n`);
+    expect(existsSync(d)).toBe(false);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(pip.calls).toEqual([]);
+  });
+
+  it('in-place update: exit 1 with the sentence alone; no pip, no marker deleted, stamp kept', () => {
+    const d = runtime('in-place');
+    const sitePackages = join(d, 'Lib', 'site-packages');
+    mkdirSync(sitePackages, { recursive: true });
+    writeOrtMarker(sitePackages, '1.26.0');
+    const marker = join(sitePackages, 'onnxruntime-1.26.0.dist-info');
+    expect(existsSync(marker)).toBe(true);
+    const stamp = readStamp(d);
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, ortLoads: loads, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE}\n`);
+    expect(pip.calls).toEqual([]);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(true);
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  it('a runtime that needs a reinstall says that, and does not ask the driver', () => {
+    runtime('wrong-python');
+    const probe = vi.fn(OLD);
+    expect(() => main({ driverProbe: probe })).toThrow('exit 1');
+    expect(stderr).toMatch(/needs a fresh reinstall/);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('--check refuses an old driver and changes nothing, also for a runtime it could not update', () => {
+    const d = runtime('wrong-python');
+    const stamp = readStamp(d);
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE} ${HINT}\n`);
+    expect(pip.calls).toEqual([]);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  /* Rebuild removes the stamp with the runtime, so the profile is the one a fresh
+     install would get: here detection finds no NVIDIA card (execSync answers ''). */
+  it('--check ignores the stamp', () => {
+    runtime('in-place');
+    vi.stubEnv('ACCELERATOR', undefined);
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const probe = vi.fn(OLD);
+    main({ driverProbe: probe });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('--check with a new driver returns without creating anything', () => {
+    const d = runtime('fresh');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const pip = fakePip();
+    main({ runPip: pip.run, driverProbe: () => '621.47' });
+    expect(existsSync(d)).toBe(false);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(pip.calls).toEqual([]);
+  });
+
+  it('--check logs an unreadable driver and goes on', () => {
+    runtime('fresh');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    main({ driverProbe: () => '' });
+    expect(stdout).toMatch(/\[bootstrap-venv\] .*could not be read/);
   });
 });

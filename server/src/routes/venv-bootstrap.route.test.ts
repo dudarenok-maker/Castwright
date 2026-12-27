@@ -250,7 +250,9 @@ describe('POST /api/setup/venv/bootstrap { rebuild: true }', () => {
     expect(start.status).toBe(202);
     const done = await poll(app, start.body.id, (s) => s === 'installed' || s === 'error');
     expect(done.status).toBe('installed');
-    expect(spawnFn).toHaveBeenCalledTimes(1);
+    /* The driver check (#6319), then the install. */
+    const args = (spawnFn.mock.calls as unknown as [string, string[]][]).map((c) => c[1].slice(1));
+    expect(args).toEqual([['--check'], ['python3.12']]);
     expect(kill).toHaveBeenCalledTimes(1);
   });
 

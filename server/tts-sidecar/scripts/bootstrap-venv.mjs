@@ -5,6 +5,10 @@
 //
 // Cross-platform Node ESM (Windows + macOS + Linux).
 //
+// With `--check` in place of the python command it only asks whether a fresh
+// install would pass the NVIDIA driver check, changes nothing and exits 0 or 1
+// (#6319). Rebuild runs that before it removes the runtime.
+//
 // What it does (Phase 1 — detect-and-reinstall, NO in-place rebuild):
 //   1. Resolve the venv directory (SIDECAR_VENV_DIR env or the canonical
 //      <repoRoot>/server/tts-sidecar/.venv).
@@ -45,6 +49,7 @@ import {
   ortSwapComplete,
   ORT_LOAD_CHECK,
 } from './install-ort.mjs';
+import { assertNvidiaDriver } from './nvidia-driver.mjs';
 import { coquiPipInstallSteps } from './install-coqui.mjs';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
@@ -342,6 +347,20 @@ function fail(message) {
   process.exit(1);
 }
 
+const CPU_HINT =
+  'If there is no such driver for your card, choose CPU only under GPU accelerator, or set the ' +
+  'environment variable ACCELERATOR to cpu, and try again. Everything then runs on the CPU.';
+
+/** Stop on an NVIDIA driver too old for CUDA 13 (#6319). `freshSetup` adds the way
+ *  out through the CPU, which an update cannot take: it would ask for a reinstall. */
+function checkDriver(probe, freshSetup) {
+  try {
+    assertNvidiaDriver({ probe, log });
+  } catch (err) {
+    fail(freshSetup ? `${err.message} ${CPU_HINT}` : err.message);
+  }
+}
+
 /** Run the venv's python for the Coqui update: `capture` returns stdout, else the
     output goes to the console. Injectable for tests. */
 function defaultRunPython(venvPy, args, { capture = false } = {}) {
@@ -374,14 +393,16 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
   }
 }
 
-/** `runPip` and `ortLoads` (see installForProfile) and `runPython` (the Coqui
-    update) are injectable for tests. */
-export function main({ runPip, runPython, ortLoads } = {}) {
+/** `runPip` and `ortLoads` (see installForProfile), `runPython` (the Coqui
+    update) and `driverProbe` (see nvidia-driver.mjs) are injectable for tests. */
+export function main({ runPip, runPython, ortLoads, driverProbe } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
   const venvExists = venvAlreadyBootstrapped(venvDir, platform);
-  const stamp = readStamp(venvDir);
+  // `--check` asks about the runtime a Rebuild would build: no stamp.
+  const checkOnly = process.argv[2] === '--check';
+  const stamp = checkOnly ? null : readStamp(venvDir);
   // Effective profile: ACCELERATOR override → the existing venv's stamped profile
   // (carry-forward, so an existing install is never force-migrated) → detection.
   const profile = resolveInstallProfile({
@@ -389,6 +410,10 @@ export function main({ runPip, runPython, ortLoads } = {}) {
     stampProfile: stamp?.profile ?? null,
     platform,
   });
+  if (checkOnly) {
+    if (profile === 'nvidia') checkDriver(driverProbe, true);
+    return;
+  }
   const required = resolveRequired(SIDECAR_DIR, profile);
   const { action } = classifyVenvState({ venvExists, stamp, required });
 
@@ -407,6 +432,10 @@ export function main({ runPip, runPython, ortLoads } = {}) {
     );
     process.exit(1);
   }
+
+  // Before anything is created or changed: an unfinished runtime folder would
+  // block the next attempt, and a deleted ORT marker would outlive the refusal.
+  if (profile === 'nvidia') checkDriver(driverProbe, action === 'fresh-bootstrap');
 
   if (action === 'pip-in-place') {
     const venvPy = venvPythonPath(venvDir, platform);
