@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="275" data-publish-id="e0ed60647db3"></div>
+  <div hidden data-published-as="276" data-publish-id="72578657edaf"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">60</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1051,7 +1051,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1247,6 +1247,22 @@
         <p><strong>Proven so far:</strong> Not yet run on a native Linux host.</p>
         <p><strong>Setup:</strong> A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E131</span><span class="iname">Pinokio Update guard: no Start while Install or Update runs, and npm ci rides out a brief file lock</span><span class="risk">a Windows box with Pinokio; no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake <code>npm</code>; neither test sees a real Pinokio menu or a real Windows lock. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Menu during Update.</strong> On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only &quot;Updating…&quot; (the Update&#39;s terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.</li>
+        <li><strong>Menu during Install.</strong> On a fresh Pinokio install, while Install runs, the menu shows only &quot;Installing…&quot;.</li>
+        <li><strong>A brief lock is retried.</strong> During an Update, hold one file under <code>node_modules</code> open without sharing (for example, in PowerShell, <code>$f=[IO.File]::Open(&#39;&lt;app&gt;\node_modules\&lt;any package&gt;\package.json&#39;,&#39;Open&#39;,&#39;Read&#39;,&#39;None&#39;)</code>, then <code>$f.Close()</code> about 5 seconds later). The terminal shows <code>[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)</code> or <code>(EPERM)</code> with a retry line, and the Update completes.</li>
+        <li><strong>A lock that stays is reported.</strong> Hold the file for the whole Update: after the last attempt the terminal shows the &quot;still hit a file lock … run Update again&quot; line and the Update stops; release the file, run Update again, and it completes.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run.</p>
+        <p><strong>Setup:</strong> A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in <code>update.js</code>, and Pinokio runs the <code>update.js</code> of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).</p>
+        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a>.</p>
       </div>
     </details>
   </section>

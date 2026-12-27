@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -930,7 +930,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E131 -->
+<!-- next-id: E132 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1139,6 +1139,23 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 **Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
+### E131 · Pinokio Update guard: no Start while Install or Update runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
+
+The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake `npm`; neither test sees a real Pinokio menu or a real Windows lock.
+
+**Owed:**
+
+- **Menu during Update.** On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only "Updating…" (the Update's terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.
+- **Menu during Install.** On a fresh Pinokio install, while Install runs, the menu shows only "Installing…".
+- **A brief lock is retried.** During an Update, hold one file under `node_modules` open without sharing (for example, in PowerShell, `$f=[IO.File]::Open('<app>\node_modules\<any package>\package.json','Open','Read','None')`, then `$f.Close()` about 5 seconds later). The terminal shows `[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)` or `(EPERM)` with a retry line, and the Update completes.
+- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes.
+
+**Proven so far:** Not yet run.
+
+**Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
+
+**Criteria:** The bullets above; issue [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460).
 
 ## Group G — GitHub Actions itself
 
