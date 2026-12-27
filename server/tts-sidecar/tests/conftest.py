@@ -43,8 +43,9 @@ class _Drain:
 
 
 @pytest.fixture
-def drain(monkeypatch):
-    """Patches `_restart_now` for a test that starts a recycle drain.
+def drain(monkeypatch, tmp_path):
+    """Patches `_restart_now` for a test that starts a recycle drain, and keeps
+    it off the real restart record the Node server reads.
 
     A drain thread that outlived the patch would reach the real `_restart_now`
     and end the pytest run with os._exit. So teardown, which runs before
@@ -54,6 +55,7 @@ def drain(monkeypatch):
 
     d = _Drain()
     monkeypatch.setattr(main, "_restart_now", lambda code=None: d.exits.append(code))
+    monkeypatch.setattr(main, "_RESTART_BREADCRUMB_PATH", str(tmp_path / "last-restart-trip.json"))
     monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "time", d)
     yield d

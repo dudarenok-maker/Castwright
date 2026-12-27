@@ -343,7 +343,6 @@ def test_schedule_model_load_fault_restart_is_idempotent_and_uses_its_own_exit_c
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)
-    monkeypatch.setattr(main, "_write_restart_breadcrumb", lambda *a, **k: None)
 
     main._schedule_model_load_fault_restart("qwen-voicedesign", "meta tensor boom")
     main._schedule_model_load_fault_restart("qwen-voicedesign", "second call must be a no-op")
