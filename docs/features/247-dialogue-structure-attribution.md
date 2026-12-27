@@ -189,7 +189,9 @@ full commit history):
 
    Every other language anchors as before #6491, colon or not. Not covered: a colon tag alone at
    the end of a paragraph with the speech in the next one anchors nothing (anchoring is per
-   paragraph); a list of addressed people with a name outside the roster or a pronoun in it
+   paragraph); only the listed addressee words are recognised (`叫`, `吩咐` are not); a tag
+   without a colon still takes a speech ending in a comma from the colon tag in front of it
+   (`王明说道：“走吧，”李华叫来小二。` gives it to 李华, as before #6491); a list of addressed people with a name outside the roster or a pronoun in it
    still gives a later name of the list; a title that ends in a marker character hides the
    speaker (`顾问李华说道：`). The colon test is `endsInColon`, shared with the tag-clause guard (#2427).
 

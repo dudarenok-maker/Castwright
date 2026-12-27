@@ -1978,7 +1978,7 @@ describe('parser — a Chinese tag ending in a colon introduces the next speech 
   it.each([
     '对', '對', '向', '朝', '冲', '衝', '跟', '给', '給', '问', '問', '看着', '看著', '望着', '望著',
     '对着', '對著', '冲着', '衝著', '朝着', '朝著', '向着', '向著', '告诉', '告訴', '指着', '指著',
-    '盯着', '盯著', '瞪着', '瞪著',
+    '盯着', '盯著', '瞪着', '瞪著', '谓', '謂', '指', '奏', '谕', '諭',
   ])('does not take the name behind %s for the speaker', (marker) => {
     expect(speakersIn(`他${marker}李华说道：“好。”`)).toEqual([undefined]);
   });
@@ -1996,6 +1996,23 @@ describe('parser — a Chinese tag ending in a colon introduces the next speech 
       expect(speakersIn(`他对王明${joiner}李华说道：“好。”`)).toEqual([undefined]);
     },
   );
+
+  it('reads 指 only where it stands right in front of the name', () => {
+    expect(speakersIn('王明指挥众人说道：“好。”')).toEqual(['wang']);
+    expect(speakersIn('王明动了动手指，李华说道：“好。”')).toEqual(['li']);
+  });
+
+  it('passes over the third of a list of addressed people', () => {
+    const three = buildNameIndex(
+      [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }, { id: 'zhao', name: '赵云' }],
+      conventionsFor('zh')!,
+    );
+    expect(speakersIn('他对王明、李华、赵云说道：“好。”', three)).toEqual([undefined]);
+  });
+
+  it('takes a clause that opens with a joining word to name the person spoken to', () => {
+    expect(speakersIn('和李华说道：“好。”')).toEqual([undefined]);
+  });
 
   it('takes the name that stands first, not the first of the roster', () => {
     expect(speakersIn('李华、王明说道：“好。”')).toEqual(['li']);

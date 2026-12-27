@@ -105,7 +105,7 @@ export function findIntroducerName(clause: string, index: NameIndex, markers: st
   let passed = 0;
   for (const hit of hits) {
     if (hit.at < passed) continue;
-    const listed = passed > 0 && /^[、和与與及]$/u.test(clause.slice(passed, hit.at));
+    const listed = /^[、和与與及]$/u.test(clause.slice(passed, hit.at));
     if (!listed && !markers.some((m) => clause.slice(0, hit.at).endsWith(m))) return hit.id;
     passed = hit.end;
   }
