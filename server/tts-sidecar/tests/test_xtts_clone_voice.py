@@ -30,6 +30,7 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from tests.arrival_lock import ArrivalLock  # noqa: E402
 from coqui_compat import prepare_coqui_import  # noqa: E402
 
 
@@ -289,25 +290,6 @@ def _make_engine(monkeypatch, tmp_path: Path, **kwargs: Any) -> tuple[main.Coqui
     tts_instance = _install_fake_coqui_runtime(monkeypatch, **kwargs)
     eng = main.CoquiEngine()
     return eng, Path(eng._voices_dir), tts_instance
-
-
-class _ArrivalLock:
-    """Stands in for `eng._synth_lock` and sets `arrived` when the thread named
-    `watched` is about to block on it, so a race test knows the second caller
-    got there without guessing how long that takes."""
-
-    def __init__(self, inner: Any, watched: str, arrived: threading.Event) -> None:
-        self._inner = inner
-        self._watched = watched
-        self._arrived = arrived
-
-    def __enter__(self) -> Any:
-        if threading.current_thread().name == self._watched:
-            self._arrived.set()
-        return self._inner.__enter__()
-
-    def __exit__(self, *exc: Any) -> Any:
-        return self._inner.__exit__(*exc)
 
 
 def _ref_audio(n: int = 4800) -> np.ndarray:
@@ -644,17 +626,18 @@ def test_clone_voice_and_synthesize_never_interleave_on_shared_model(
             "xtts-interleave", _ref_audio(), 24000, "an audition line"
         )
 
-    eng._synth_lock = _ArrivalLock(eng._synth_lock, "clone", clone_arrived)
+    eng._synth_lock = ArrivalLock(eng._synth_lock, "clone", clone_arrived)
     t_synth = threading.Thread(target=_do_synth, daemon=True)
     t_clone = threading.Thread(target=_do_clone, name="clone", daemon=True)
     t_synth.start()
     try:
         assert synth_entered.wait(timeout=30), "the synth forward never started"
+        assert eng._synth_lock.locked(), "the synth forward is running without _synth_lock"
         t_clone.start()
         assert clone_arrived.wait(timeout=30), "clone_voice never got as far as the forward"
-        # A short wait is the only way to show the clone is blocked: it must
-        # still not have entered the derive while the synth forward is held.
-        assert not clone_entered.wait(timeout=0.2), (
+        # `clone_arrived` is set at the lock, which the forward holds, or by
+        # the derive itself if clone_voice got past without taking it.
+        assert not clone_entered.is_set(), (
             f"clone_voice's derive ran during the synth forward: {events}"
         )
     finally:
@@ -1918,18 +1901,18 @@ def test_unload_blocks_until_inflight_forward_completes_and_no_attribute_error(
             events.append("unload:done")
         unload_arrived.set()
 
-    eng._synth_lock = _ArrivalLock(eng._synth_lock, "unload", unload_arrived)
+    eng._synth_lock = ArrivalLock(eng._synth_lock, "unload", unload_arrived)
     t_synth = threading.Thread(target=_do_synth, daemon=True)
     t_unload = threading.Thread(target=_do_unload, name="unload", daemon=True)
     t_synth.start()
     try:
         assert tts_entered.wait(timeout=30), "the forward never entered tts()"
+        assert eng._synth_lock.locked(), "the forward is running without _synth_lock"
         t_unload.start()
         assert unload_arrived.wait(timeout=30), "unload() never got as far as the lock"
-        # A short wait is the only way to show unload() is blocked: it must
-        # still not have finished while the forward is held.
-        t_unload.join(timeout=0.2)
-        assert t_unload.is_alive(), "unload() finished while the forward was still running"
+        # `unload_arrived` is set at the lock, which the forward holds, or after
+        # unload() returned if it got past without taking it.
+        assert "unload:done" not in events, "unload() finished while the forward was still running"
         assert eng._tts is not None, "unload() must not null the model while the forward still holds _synth_lock"
     finally:
         proceed_with_tts.set()

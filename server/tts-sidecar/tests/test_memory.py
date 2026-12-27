@@ -1586,9 +1586,10 @@ def test_debug_memory_inflight_synth_tracks_busy_synth(monkeypatch):
                 )
             finally:
                 release.set()
+                # Join before leaving `TestClient`, also on a failed assert: its
+                # exit hangs on a request that is still in flight.
+                synth_thread.join(timeout=30)
 
-            # Wait for synth to finish.
-            synth_thread.join(timeout=30)
             assert not synth_thread.is_alive(), "synth thread never finished"
 
             # After synth: /debug/memory must show inflight_synth == 0.
