@@ -7545,9 +7545,9 @@ class QwenEngine(Engine):
         # `low_cpu_mem_usage`, so no load kwarg guards against it; the retry loop
         # below recovers it in-process.
         common = {"dtype": torch.bfloat16}
-        # Given a model name, the library retries every lookup for about two
-        # minutes with no network before it uses the same cached files (#6342).
-        model_source = _local_qwen_snapshot(model_id)
+        # Given a model name and no network, the library retries each optional
+        # file the model does not have before it uses the cached ones (#6342).
+        model_source = _local_hf_snapshot(model_id, _QWEN_SNAPSHOT_FILES)
         # Reclaim-on-failure (side-11 / 2026-05-31): a load that raises AFTER it
         # has materialised weights — most commonly `inner.to(device)` hitting a
         # CUDA OOM partway through the move when the card is already pressured —
@@ -10039,10 +10039,14 @@ class WhisperEngine:
         # weights failures are converted: an import, inference, out-of-memory,
         # device or compute-type failure must never be reported as a model that
         # cannot load. Those re-raise unchanged and keep the retried 500.
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). A folder is already at its revision.
+        source = _local_whisper_snapshot(self._model_name, self._model_revision)
+        revision = self._model_revision if source == self._model_name else None
         try:
             self._model = WhisperModel(
-                self._model_name,
-                **({"revision": self._model_revision} if self._model_revision else {}),
+                source,
+                **({"revision": revision} if revision else {}),
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
         except Exception as e:
@@ -10321,9 +10325,15 @@ class SpeakerEngine:
                 "Disarmed %d speechbrain lazy-proxy module(s) after ECAPA import (#1944): %s",
                 len(evicted), ", ".join(sorted(evicted)),
             )
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). The override is needed because hyperparams.yaml points
+        # `pretrained_path` back at the online name.
+        source = _local_hf_snapshot(_SPK_REPO, _SPK_SNAPSHOT_FILES)
+        local = {} if source == _SPK_REPO else {"overrides": {"pretrained_path": source}}
         return EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb",
+            source=source,
             run_opts={"device": device},
+            **local,
         )
 
     async def ensure_loaded(self, device: Optional[str] = None):
@@ -12132,24 +12142,55 @@ _QWEN_SNAPSHOT_FILES = (
 )
 
 
-def _local_qwen_snapshot(model_id: str) -> str:
-    """The cached snapshot folder of `model_id` when every file a load needs is
-    in it; otherwise `model_id` unchanged, so the library downloads what is
+# Every file an ECAPA speaker-model load reads.
+_SPK_REPO = "speechbrain/spkrec-ecapa-voxceleb"
+_SPK_SNAPSHOT_FILES = (
+    "hyperparams.yaml",
+    "embedding_model.ckpt",
+    "mean_var_norm_emb.ckpt",
+    "classifier.ckpt",
+    "label_encoder.txt",
+)
+
+
+def _local_hf_snapshot(repo_id: str, files: tuple) -> str:
+    """The cached snapshot folder of `repo_id` when every one of `files` is in
+    it; otherwise `repo_id` unchanged, so the library downloads what is
     missing."""
     repo_dir = os.path.join(
-        _qwen_hub_cache_dir(), "models--" + model_id.replace("/", "--")
+        _qwen_hub_cache_dir(), "models--" + repo_id.replace("/", "--")
     )
     try:
         with open(os.path.join(repo_dir, "refs", "main"), encoding="utf-8") as fh:
             snapshot = os.path.join(repo_dir, "snapshots", fh.read().strip())
-        if all(
-            os.path.isfile(os.path.join(snapshot, name))
-            for name in _QWEN_SNAPSHOT_FILES
-        ):
+        if all(os.path.isfile(os.path.join(snapshot, name)) for name in files):
             return snapshot
     except OSError:
         pass
-    return model_id
+    return repo_id
+
+
+def _local_whisper_snapshot(name: str, revision: Optional[str]) -> str:
+    """The cached folder faster-whisper would load `name` from, when every file
+    a load needs is in it; otherwise `name` unchanged."""
+    if os.path.isdir(name):
+        return name
+    try:
+        from faster_whisper import download_model  # type: ignore
+
+        folder = download_model(
+            name,
+            local_files_only=True,
+            **({"revision": revision} if revision else {}),
+        )
+        present = {e.name for e in os.scandir(folder) if e.is_file()}
+        if {"config.json", "model.bin", "tokenizer.json"} <= present and any(
+            f.startswith("vocabulary.") for f in present
+        ):
+            return folder
+    except Exception:
+        pass
+    return name
 
 
 _QWEN_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".gguf", ".pt")
