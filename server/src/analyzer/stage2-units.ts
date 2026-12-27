@@ -647,7 +647,9 @@ export function rehydrateUnitsStage2(
     ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
-  if (unknownSpeakers > echoStrayLimit(units.length)) {
+  /* #6490 — a person the roster lacks is missing from a full-text reply's prompt too, so
+     the id goes on as that reply's would. Unknown on most lines is not such a gap. */
+  if (unknownSpeakers > Math.max(echoStrayLimit(units.length), units.length / 2)) {
     return reject('unknown-speaker', `unit ${unknown[0].unit} ${JSON.stringify(unknown[0].id)}`);
   }
 
@@ -710,7 +712,7 @@ export function rehydrateUnitsStage2(
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
-      ...(review ? { review: true as const } : {}),
+      ...(review || !rosterIds.has(characterId) ? { review: true as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {

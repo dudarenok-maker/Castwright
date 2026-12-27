@@ -557,6 +557,20 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('keeps a reply naming a person the roster lacks, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, i < 9 ? 'stranger' : 'narrator']),
+    }));
+    const result = await run(double.analyzer);
+
+    /* The structure engine may move a tagged line to the tag's own speaker afterwards. */
+    const unknown = result.sentences.filter((s) => s.characterId === 'stranger');
+    expect(unknown.length).toBeGreaterThan(0);
+    expect(unknown.every((s) => s.confidence! < 0.75)).toBe(true);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);
@@ -583,7 +597,7 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       (async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) })) as UnitsFn,
     ],
     [
-      'a reply naming several ids outside the roster',
+      'a reply naming ids outside the roster on most lines',
       'unknown-speaker',
       (async (_m, _c, _p, call) => ({
         u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'stranger']),

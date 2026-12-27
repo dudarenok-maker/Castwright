@@ -839,30 +839,50 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
 
 describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
   const { units, reply } = coalfall;
-  const limit = echoStrayLimit(units.length);
+  const half = Math.floor(units.length / 2);
   /* `reply` with `count` speakers outside the roster, from unit 1 on. */
   const strangers = (count: number): Entry[] =>
     reply.map((entry, i): Entry => (i < count ? [entry[0], entry[1], `stranger-${i + 1}`] : entry));
 
-  it('accepts one id outside the roster, keeps it and counts it', () => {
-    const result = accepted(rebuild(coalfallBody, units, strangers(1)));
-    expect(result.unknownSpeakers).toBe(1);
+  it('keeps a reply naming a person the roster lacks, passes the id on and marks the line (#6490)', () => {
+    const result = accepted(rebuild(coalfallBody, units, strangers(8)));
+    expect(result.unknownSpeakers).toBe(8);
     expect(result.sentences[0].characterId).toBe('stranger-1');
+    applyReviewMarks(result.sentences);
+    expect(result.sentences.slice(0, 9).map((s) => s.confidence)).toEqual([
+      ...Array<number>(8).fill(0.5),
+      0.9,
+    ]);
   });
 
-  it('accepts as many unknown units as the limit', () => {
-    expect(accepted(rebuild(coalfallBody, units, strangers(limit))).unknownSpeakers).toBe(limit);
+  it('passes an unknown speaker of a split on, and marks only that part', () => {
+    const { body, units: one } = lineUnits(['Go now, then stay.']);
+    const u: Entry[] = [[1, 'Go', 'a', { split: { start: 'then', who: 'stranger' } }]];
+    const result = accepted(rebuild(body, one, u));
+    expect(result.sentences.map((s) => [s.characterId, 'review' in s])).toEqual([
+      ['a', false],
+      ['stranger', true],
+    ]);
   });
 
-  it('rejects one more than the limit, counting split.who, as unknown-speaker', () => {
-    const u = strangers(limit);
-    const [n, w, who] = u[limit];
-    u[limit] = [n, w, who, { split: { start: 'unused', who: 'stranger-split' } }];
+  it('keeps unknown speakers on half the units and rejects one unit more, counting split.who', () => {
+    expect(accepted(rebuild(coalfallBody, units, strangers(half))).unknownSpeakers).toBe(half);
+    const u = strangers(half);
+    const [n, w, who] = u[half];
+    u[half] = [n, w, who, { split: { start: 'unused', who: 'stranger-split' } }];
     expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
       reason: 'unknown-speaker',
       detail: `unit ${units[0].id} "stranger-1"`,
-      unknownSpeakers: limit + 1,
+      unknownSpeakers: half + 1,
     });
+  });
+
+  it('still rejects a drifted reply that names unknown speakers', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'stranger']);
+    expect(rejected(rebuild(many.body, many.units, u.slice(0, 4).concat(many.reply.slice(4)))).reason).toBe(
+      'shifted',
+    );
   });
 
   const short = synthetic(10);
@@ -879,8 +899,8 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
   });
 
   it('leaves a blank speaker as empty-speaker', () => {
-    const u = strangers(limit + 1);
-    u[limit + 1] = [u[limit + 1][0], u[limit + 1][1], ' '];
+    const u = strangers(half + 1);
+    u[half + 1] = [u[half + 1][0], u[half + 1][1], ' '];
     expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
   });
 });
