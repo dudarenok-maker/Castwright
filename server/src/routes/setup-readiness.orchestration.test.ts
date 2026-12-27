@@ -21,6 +21,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PackageFault } from '../tts/models-status.js';
 
 const computeModelsStatus = vi.fn();
@@ -391,18 +394,43 @@ describe('GET /api/setup/readiness — speechCheck', () => {
     { mode: 'gpu', enabled: 'true', device: 'cuda:1' },
   ] as const;
 
+  let venvDir: string;
+  beforeEach(() => {
+    venvDir = mkdtempSync(join(tmpdir(), 'readiness-speech-'));
+    vi.stubEnv('SIDECAR_VENV_DIR', venvDir);
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
+    rmSync(venvDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  describe.each(MODES)('mode $mode', ({ mode, enabled, device }) => {
+  describe.each(MODES)('mode $mode', ({ mode: set, enabled, device }) => {
     it.each(LIBRARIES)('reports the library as %s', async (library) => {
+      /* No build for this processor: Whisper runs on the CPU whatever is set. */
+      const mode = set === 'gpu' && library === 'unsupported' ? 'cpu' : set;
       vi.stubEnv('SEG_ASR_ENABLED', enabled);
       vi.stubEnv('ASR_DEVICE', device);
       whisperGpuLibrary.mockReturnValue(library);
       const res = await request(makeApp()).get('/api/setup/readiness');
       expect(res.body.speechCheck).toEqual({ mode, library });
     });
+  });
+
+  /* A runtime without a stamp was built by hand and may have its own CUDA 12
+     libraries, so the setting is all there is to say about it. */
+  it.each([
+    ['cpu', 'cpu'],
+    ['amd', 'cpu'],
+    ['apple', 'cpu'],
+    ['nvidia', 'gpu'],
+    [null, 'gpu'],
+  ] as const)('the card chosen on a runtime stamped %s reads mode %s', async (profile, mode) => {
+    if (profile) writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ profile }));
+    vi.stubEnv('SEG_ASR_ENABLED', 'true');
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    whisperGpuLibrary.mockReturnValue('not-needed');
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(res.body.speechCheck).toEqual({ mode, library: 'not-needed' });
   });
 
   it('a missing library does not change ready', async () => {

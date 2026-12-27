@@ -34,6 +34,7 @@ import {
   whisperGpuLibrary,
   whisperWantsGpu,
   type WhisperGpuLibrary,
+  whisperRunsOnCpuOnly,
 } from '../tts/whisper-gpu-library.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import {
@@ -104,9 +105,11 @@ export interface SetupReadiness {
   speechCheck: { mode: 'off' | 'cpu' | 'gpu'; library: WhisperGpuLibrary };
 }
 
-function speechCheckMode(): SetupReadiness['speechCheck']['mode'] {
-  if (!configValue<boolean>('qa.asr.enabled')) return 'off';
-  return whisperWantsGpu() ? 'gpu' : 'cpu';
+function speechCheck(): SetupReadiness['speechCheck'] {
+  const library = whisperGpuLibrary(REPO_ROOT);
+  if (!configValue<boolean>('qa.asr.enabled')) return { mode: 'off', library };
+  const onCard = whisperWantsGpu() && !whisperRunsOnCpuOnly(REPO_ROOT, library);
+  return { mode: onCard ? 'gpu' : 'cpu', library };
 }
 
 export function buildSetupReadiness(input: {
@@ -205,7 +208,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
       gpu: models.info.gpu,
       vramTotalMb: models.info.vramTotalMb,
       completedAt: getResolvedSetupCompletedAt(),
-      speechCheck: { mode: speechCheckMode(), library: whisperGpuLibrary(REPO_ROOT) },
+      speechCheck: speechCheck(),
     }),
   );
 });

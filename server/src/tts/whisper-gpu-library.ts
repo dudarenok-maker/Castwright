@@ -4,6 +4,7 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { configValue } from '../config/resolver.js';
 import { resolveSidecarVenvDir, runtimeState } from '../diagnostics/venv.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
@@ -61,6 +62,15 @@ export function whisperGpuLibrary(
   return sitePackagesDirs(venvDir, platform).some((dir) => libraryIn(dir, platform))
     ? 'present'
     : 'missing';
+}
+
+/** True when this runtime cannot run Whisper on the card, whatever the setting
+    says. `library` is `whisperGpuLibrary`'s answer. A runtime without a stamp was
+    built by hand and may have its own CUDA 12 libraries, so it is not one. */
+export function whisperRunsOnCpuOnly(repoRoot: string, library: WhisperGpuLibrary): boolean {
+  if (library !== 'not-needed') return library === 'unsupported';
+  const profile = readStamp(resolveSidecarVenvDir(repoRoot))?.profile;
+  return profile != null && profile !== 'nvidia';
 }
 
 /** True when the setting (or `ASR_DEVICE`) asks for Whisper on the graphics card. */

@@ -8407,7 +8407,7 @@ export interface components {
             /** @description How the speech check is set. Never a blocker; `ready` does not read it. */
             speechCheck: {
                 /**
-                 * @description `off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to.
+                 * @description `off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it.
                  * @enum {string}
                  */
                 mode: "off" | "cpu" | "gpu";
