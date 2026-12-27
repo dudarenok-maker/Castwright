@@ -94,9 +94,12 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
    - 10: #6321: speech printed in straight single marks gets the `[shouting]`,
         `[excited]` and `[hesitant]` tags that double-quoted speech gets, in a
         chapter that clearly prints its speech so (`audio-tags.ts`). Every format;
-        books pinned to 1-9 keep their text. */
+        books pinned to 1-9 keep their text.
+   - 11: #6389: one curly or angle opening mark (`“`, `‘`, `«`) no longer stops the
+        version 10 tags; each counts as an opening double mark does
+        (`straight-single.ts`). Books pinned to 10 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 10;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 11;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
