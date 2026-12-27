@@ -34,6 +34,7 @@ beforeEach(() => {
     }),
   );
   store.dispatch(uiActions.openBook({ id: BOOK, status: 'voices_pending' }));
+  store.dispatch(uiActions.setCurrentChapterId(3));
   put = vi.spyOn(api, 'putBookState').mockResolvedValue({} as never);
   detectInstruct = vi.spyOn(api, 'detectInstruct').mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 } as never);
   detectEmotions = vi.spyOn(api, 'detectEmotions');

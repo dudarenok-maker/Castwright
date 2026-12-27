@@ -13,11 +13,11 @@
  *    canvas popover reads as a distinct surface, not bleed-through.
  *
  * Drives the same low-confidence triage manuscript fixture as
- * `manuscript-low-confidence-triage.spec.ts` (chapter "Cold Galley",
+ * `manuscript-low-confidence-triage.spec.ts` (chapter 3,
  * sentence id=13). */
 
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 test.describe('manuscript reassign picker — portal + dismissal + dark surface', () => {
   test('inspector picker is portal-rendered to document.body, not clipped by the inspector card', async ({
@@ -25,12 +25,8 @@ test.describe('manuscript reassign picker — portal + dismissal + dark surface'
   }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
-    /* Jump to the low-conf sentence to open the inspector deterministically. */
-    const chapter3 = page.getByRole('button', { name: /Cold Galley|Chapter 3/i }).first();
-    if (await chapter3.isVisible().catch(() => false)) {
-      await chapter3.click();
-    }
     await page.getByLabel('Next low-confidence sentence').click();
     await expect(page.getByText('Reassign whole segment to').first()).toBeVisible();
 
@@ -62,10 +58,10 @@ test.describe('manuscript reassign picker — portal + dismissal + dark surface'
   }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
-    /* Pick a chapter with at least one normal-confidence segment so the
-       hover-only Reassign button reveal is exercised. Chapter 1 is the
-       canned chapter that opens by default — use it. */
+    /* Chapter 3 has normal-confidence segments, so the hover-only Reassign
+       button reveal is exercised. */
     const firstSegment = page.locator('article >> [data-sentence-id]').first();
     await firstSegment.hover();
     /* The row-level Reassign button has aria-name "Reassign" — the
@@ -100,6 +96,7 @@ test.describe('manuscript reassign picker — portal + dismissal + dark surface'
   test('Esc and click-outside both dismiss the inspector picker', async ({ page }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
     await page.getByLabel('Next low-confidence sentence').click();
     await expect(page.getByText('Reassign whole segment to').first()).toBeVisible();
     await page.getByText(/Change…/).first().click();
@@ -127,6 +124,7 @@ test.describe('manuscript reassign picker — portal + dismissal + dark surface'
        the popover reads as a distinct surface — that's the regression. */
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 
     await page.getByLabel('Next low-confidence sentence').click();

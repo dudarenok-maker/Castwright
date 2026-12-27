@@ -115,7 +115,7 @@ test.describe('responsive coverage (all views × all viewports)', () => {
   });
 
   test('manuscript view — Solway Bay fixture', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     /* Per-chapter h1 ("Chapter N — Title") is the hydration signal that
        works at ALL viewports — it mounts when the chapters slice has
        loaded the current chapter. The original h2 "Chapters" lives
@@ -374,7 +374,7 @@ test.describe('responsive coverage (all views × all viewports)', () => {
     /* Navigate to Solway Bay manuscript. The "Review Script" button is in the
        chapter header area. Click it and assert the modal renders without
        horizontal overflow at every viewport. */
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
