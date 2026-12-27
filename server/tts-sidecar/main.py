@@ -9166,13 +9166,11 @@ class QwenEngine(Engine):
         # (not a plain tensor), which PyTorch 2.6+'s default safe-unpickler
         # rejects. Safe here — WE wrote this file in design_voice (trusted),
         # it's not untrusted input.
-        # map_location: the .pt tags its tensors with the card it was written
-        # on, which may not be visible now (#6414).
-        prompt = torch.load(
-            pt_path,
-            map_location=_resolve_torch_device(self._device, torch),
-            weights_only=False,
-        )
+        # map_location="cpu": the .pt tags its tensors with the card it was
+        # written on, which may not be visible now (#6414). Not the engine's
+        # device: that is still "auto" on a cold start, or may pin an absent
+        # card. Every consumer moves the tensors to its model's device.
+        prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
         with self._cache_lock:
             self._prompt_cache[voice] = (prompt, lang)
             self._prompt_cache_sig[voice] = sig
@@ -9245,11 +9243,9 @@ class QwenEngine(Engine):
         # (its evict failed) or a pre-#4040 one falls through to re-derive.
         if base_sha is not None and os.path.isfile(pt_path):
             try:
-                saved = torch.load(
-                    pt_path,
-                    map_location=_resolve_torch_device(self._device, torch),
-                    weights_only=False,
-                )
+                # map_location="cpu" for the same reason as the 0.6B load in
+                # _load_voice_prompt (#6414).
+                saved = torch.load(pt_path, map_location="cpu", weights_only=False)
             except FileNotFoundError:
                 # Evicted (redesign / mint-variant / /qwen/evict-voice, all of
                 # which call _evict_17b_prompt) between the isfile check above

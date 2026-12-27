@@ -1035,17 +1035,20 @@ class _PromptItem:
 @pytest.mark.parametrize(
     "key,load", [("v1", "_load_voice_prompt"), ("v1__1.7b", "_load_voice_prompt_17b")]
 )
-def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_engine_device(
-    monkeypatch, tmp_path, key, load
+@pytest.mark.parametrize("device", ["auto", "meta", "cpu", "cuda:3"])
+def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_cpu(
+    monkeypatch, tmp_path, device, key, load
 ) -> None:
     """#6414 — a .pt written while the sidecar ran on a second card tags its
     storages with that card, and torch.load without map_location tries to put
     them back there. Real torch, no GPU: the save is made to claim cuda:7.
-    The engine device is `meta` so a hardcoded "cpu" would not pass."""
+    The load must not depend on the engine device: it is still "auto" on a
+    cold start, may pin a card that is gone, and "meta" catches a load that
+    follows it."""
     torch = pytest.importorskip("torch")
     monkeypatch.setenv("QWEN_VOICES_DIR", str(tmp_path))
     engine = main.QwenEngine()
-    engine._device = "meta"
+    engine._device = device
 
     base_pt, _ = engine._voice_paths("v1")
     pt_path, _ = engine._voice_paths(key)
@@ -1068,8 +1071,8 @@ def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_engine_device(
 
     prompt, _lang, _hit = getattr(engine, load)("v1")
 
-    assert prompt[0].ref_code.device.type == "meta"
-    assert prompt[0].ref_spk_embedding.device.type == "meta"
+    assert prompt[0].ref_code.device.type == "cpu"
+    assert prompt[0].ref_spk_embedding.device.type == "cpu"
 
 
 def _count_torch_loads(monkeypatch) -> dict[str, int]:
