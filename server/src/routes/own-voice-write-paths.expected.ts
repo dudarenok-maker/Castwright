@@ -9,7 +9,16 @@
      old Assign, so it keeps `voiceId`;
    - a copy of another character's voice takes the row off the share and drops `voiceId`;
    - an alias taken off the holder that alone tied the row to it takes the row off the share.
-   A link to an earlier book stays wherever main keeps it. */
+   A link to an earlier book stays wherever main keeps it.
+
+   #6392 changed the sixteen `linked own` / `unlinked own` lines (with and without `holder-here`)
+   of the design paths. Each row has a slot on the holder's uuid:
+   - `single design` and `JSON design`: `uuid=wren ... shared file rewritten` is now `uuid=NEW`;
+     the design lands on a copy of the row's own and the holder's voice stays;
+   - `full-cast job`: the job skips her designed base, so the row is left exactly as it was (the
+     link included, which main dropped) and the holder is untouched;
+   - `emotion variant`: `wren+angry` is now `NEW+angry`; the variant is made on a copy of her base
+     and not beside the holder's. */
 export const EXPECTED: Record<string, string> = {
   "preset pick | linked own":
     "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=af_heart",
@@ -204,9 +213,9 @@ export const EXPECTED: Record<string, string> = {
   "Don't reuse | unlinked shared no-slot holder-here":
     "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=NEW qwen=- kokoro=-",
   "full-cast job | linked own":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "full-cast job | linked own holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "full-cast job | linked own no-slot":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | linked own no-slot holder-here":
@@ -220,9 +229,9 @@ export const EXPECTED: Record<string, string> = {
   "full-cast job | linked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | unlinked own":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
+    "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
   "full-cast job | unlinked own holder-here":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
+    "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
   "full-cast job | unlinked own no-slot":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | unlinked own no-slot holder-here":
@@ -236,9 +245,9 @@ export const EXPECTED: Record<string, string> = {
   "full-cast job | unlinked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "single design | linked own":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "single design | linked own holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "single design | linked own no-slot":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "single design | linked own no-slot holder-here":
@@ -252,9 +261,9 @@ export const EXPECTED: Record<string, string> = {
   "single design | linked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "single design | unlinked own":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "single design | unlinked own holder-here":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "single design | unlinked own no-slot":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "single design | unlinked own no-slot holder-here":
@@ -268,9 +277,9 @@ export const EXPECTED: Record<string, string> = {
   "single design | unlinked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "JSON design | linked own":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "JSON design | linked own holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "JSON design | linked own no-slot":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=- kokoro=-",
   "JSON design | linked own no-slot holder-here":
@@ -284,9 +293,9 @@ export const EXPECTED: Record<string, string> = {
   "JSON design | linked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=NEW qwen=- kokoro=-",
   "JSON design | unlinked own":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "JSON design | unlinked own holder-here":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | shared file rewritten",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "JSON design | unlinked own no-slot":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=- kokoro=-",
   "JSON design | unlinked own no-slot holder-here":
@@ -300,9 +309,9 @@ export const EXPECTED: Record<string, string> = {
   "JSON design | unlinked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=NEW qwen=- kokoro=-",
   "emotion variant | linked own":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | linked own holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | linked own no-slot":
     "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
   "emotion variant | linked own no-slot holder-here":
@@ -316,9 +325,9 @@ export const EXPECTED: Record<string, string> = {
   "emotion variant | linked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
   "emotion variant | unlinked own":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | unlinked own holder-here":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | unlinked own no-slot":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=- qwen=qwen-wren-sparrow+angry kokoro=-",
   "emotion variant | unlinked own no-slot holder-here":
