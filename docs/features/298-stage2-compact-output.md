@@ -16,7 +16,7 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, hard-wrapped plain-text chapters whose lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
 The default is `compact` (English only, and not on Gemini, through `UNIT_LANGUAGES`); `full` is the opt-out.
 
@@ -140,10 +140,10 @@ One rule (owner decision, 2026-12-27: "we don't want to have different pathways 
 
 **The owner turned PDFs on anyway**, because the short format was not less accurate in either set and is 2 to 4 times faster. No full re-run is planned.
 
-**Markdown block marks.** An `.md` body keeps its list marks, its table bars and the headings that are not chapter headings, so the rule reads them from the text, whatever the format. A break is kept before a line that starts a heading or a table row, after a line that is a heading or a whole table row, and before a list item. A list mark counts as one after a finished line, a colon or a dash, or inside a list; in the middle of a sentence it is a spaced dash, or a number the wrap put first. On the 5,238 wrapped English chapters of the stored corpora this changes 3 (1 of 2,294 PDF, 2 of 2,349 `.txt`); accepted and refused chapters are the same. Scene breaks (`* * *`, `***`, `---`) never joined.
+**Markdown block marks.** An `.md` body keeps its list marks, its table bars and the headings that are not chapter headings, so the rule reads them from the text, whatever the format. A break is kept before a line that starts a heading or a table row, after a line that is a heading or a whole table row, and before a list item. A list mark counts as one after a finished line, a colon or a dash, or inside a list; in the middle of a sentence it is a spaced dash, or a number the wrap put first. A mark that repeats (`* * *`, `- - -`), or that stands before no word, is no list mark: it is a scene break or an omission. On the 5,289 wrapped chapters of the English books in the stored corpora the block marks change 1 (PDF, a list after a colon); accepted and refused chapters are the same. Scene breaks (`* * *`, `***`, `---`) never joined.
 
 - **Known limits of the `.txt` result.** The pooled limits hold, but not every per-chapter floor: 13 of 213 accepted held-back chapters are below one, nine of them the Project Gutenberg licence at the end of a book. Only Project Gutenberg files were measured.
-- **Known limits of Markdown.** A block quote is joined into one paragraph and keeps its `>` marks inside the text. A paragraph that follows a list with no blank line is read as part of the last item, as Markdown reads it. A chapter with three or more wrapped list items that start lower-case and end without a full stop can be refused.
+- **Known limits of Markdown.** A block quote is joined into one paragraph and keeps its `>` marks inside the text. A paragraph that follows a list with no blank line is read as part of the last item, as Markdown reads it. A chapter with three or more wrapped list items that start lower-case and end without a full stop can be refused. A list item with a hanging indent is joined only when its first line stops mid-sentence before a lower-case word; otherwise the indent cuts it (step 4).
 
 ### Pass limits (written before measuring)
 
@@ -167,10 +167,10 @@ One pure function, `joinWrappedLines(body, conventions)`, returns the chapter wi
 
 **Each line end, first match wins:**
 
-1. page furniture on either side, or a line with no letter or digit (`* * *`): break. Furniture is a line next to a blank line, or first or last in the chapter, that holds only digits or whose text without its digits comes up three times or more in such places;
+1. page furniture on either side, a line with no letter or digit (`* * *`), or a heading, list item or table row ("Markdown block marks" above): break. Furniture is a line next to a blank line, or first or last in the chapter, that holds only digits or whose text without its digits comes up three times or more in such places;
 2. the line is not full: break;
 3. blank-line layout, with a blank line here: break, unless the sentence is unended and the next line starts lowercase;
-4. the next line is indented by two or more columns more: break;
+4. the next line is indented by two or more columns more: break, unless this line is a list item that stops mid-sentence and the next starts lowercase (a hanging indent);
 5. unended, and the next line starts lowercase: join;
 6. blank-line layout: join;
 7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation in double marks, or ends in a colon or dash: break. The next line opens with `‘`, and this line ends in a colon or dash, or ends a sentence inside a quotation that `‘` opened: break;
@@ -240,7 +240,7 @@ Offline, the product's parsers, no model calls. The rule was frozen before the h
 
 ### What stays on the long format
 
-Every source "Which sources are joined" leaves out; verse, plays and lists; chapters with running headers inside sentences; text without a steady line width; chapters with fewer than three certain wraps; every language and engine not in `UNIT_LANGUAGES`; the knob on `full`; a forked prompt; the structure engine off. All of these get today's prompt, byte for byte. That alone was not a safe outcome: until #6303 the structure engine gave about half of the dialogue in such chapters to the narrator.
+Chapters that are not English; verse, plays and lists; chapters with running headers inside sentences; text without a steady line width; chapters with fewer than three certain wraps; every language and engine not in `UNIT_LANGUAGES`; the knob on `full`; a forked prompt; the structure engine off. All of these get today's prompt, byte for byte. That alone was not a safe outcome: until #6303 the structure engine gave about half of the dialogue in such chapters to the narrator.
 
 ### Edge cases
 
@@ -373,18 +373,21 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. More than `echoStrayLimit(N)` rejects the reply `unknown-speaker` with the first unit and id.
 
-**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster who has **all** its words in one of their forms: the id, the name or one alias (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares.
+**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
 
 - An exact id stands.
-- Nobody, or more than one member, fits: unchanged, and counted unknown.
-- The id holds only titles and articles (`mrs`, `the-old-man`): unchanged.
-- All words must be in the same form, so `mrs-archer` fits `Mrs. Adeline Archer` and not `Newland Archer`.
+- A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`, an id with a lone `s` that no name or alias explains), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
+- The word lists are English, with the commonest French, German, Italian and Spanish titles.
+- Another member who has all the words in any form that is not relational makes them ambiguous, though that form could not match. Nobody, or more than one member: unchanged, and counted unknown.
 - The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
-- In a possessive alias the owner is not one of the words: `Noah's mother` does not make `noah` the mother.
 
 This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
 
-Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. 191 names in 12 replies change; the 144 with a label are all right.
+Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 193 names in 12 replies change (181 of them Gemini's); the 144 with a label are all right.
+
+Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 829 read as that member, 2,198 stay unknown and 23 read as someone else: all 23 are a description's owner read as the owner (`sam` as Sam Brace, not as "Sam Brace's wife"). With the member **removed** from the cast, 154 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
 
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
@@ -668,7 +671,7 @@ The units path applies to a call only when all hold:
 3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en'], gemini: [], openai: ['en'] }`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
 5. `prompt.sentenceAttribution` is not forked (decision 3);
-6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below), or it comes from a source that is joined and its lines can be (#6301, "Which sources are joined"). In the second case every later step of the chapter reads the joined text.
+6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below), or it is English and its lines can be joined, whatever the book format (#6301, "Which sources are joined"). In the second case every later step of the chapter reads the joined text.
 
 Otherwise the call is today's full-text call, byte-identical. A skip is logged once per run per reason: `[analysis:stage2-units] skipped: <reason>` with reason `language=<code> engine=<engine>`, `analyzer.structure.enabled is off` or `prompt.sentenceAttribution is forked`. The wrapped-text skip is logged once per chapter instead: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id> (<reason>)`. "The run" is the analysis job: the job creates one latch object beside its `structureBudget` (`analysis.ts:6259`, `:10119`) and passes it to every chapter's `attributeChapterStage2`; a caller that passes none (the eval harness, `server/src/analyzer/attribution-eval/run-eval.ts:217`) gets a fresh one per call. The fork check is lazy: it runs on the first call that would go units, never when the knob is `full`.
 
