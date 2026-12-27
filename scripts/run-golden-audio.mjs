@@ -131,14 +131,11 @@ export const CONTENTION_UNKNOWN_MESSAGE =
   '[contention] GPU utilization could not be read (nvidia-smi missing, errored, ' +
   'or gave no parseable line) — contention during this bless is unknown, not ruled out.';
 
-function rowsForVisibleDevices(stdout, visibleDevices) {
-  if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(visibleDevices ?? '')) return stdout;
+function rowsForVisibleDevices(rows, visibleDevices, deviceOrder) {
+  if (deviceOrder !== 'PCI_BUS_ID') return rows;
+  if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(visibleDevices ?? '')) return rows;
   const indices = new Set(visibleDevices.split(',').map(Number));
-  return stdout
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .filter((_, index) => indices.has(index))
-    .join('\n');
+  return rows.filter((_, index) => indices.has(index));
 }
 
 // Pure: given raw nvidia-smi stdout, returns the message to print, or null
@@ -147,11 +144,21 @@ function rowsForVisibleDevices(stdout, visibleDevices) {
 // decision logic is testable without spawning a real `nvidia-smi`.
 //
 // #6437: when `visibleDevices` (CUDA_VISIBLE_DEVICES) is a list of integer
-// indices, only those cards count — a card the bless cannot use is not
-// contention. nvidia-smi prints one row per card in index order, so a row's
-// position is its index. Any other value (unset, UUIDs, MIG ids) means all cards.
-export function gpuBusyWarningFor(stdout, visibleDevices) {
-  const util = maxNvidiaSmiUtil(rowsForVisibleDevices(stdout, visibleDevices));
+// indices AND `deviceOrder` (CUDA_DEVICE_ORDER) is exactly PCI_BUS_ID, only
+// those cards count — a card the bless cannot use is not contention. Both
+// conditions are needed: CUDA numbers cards fastest-first by default, while
+// nvidia-smi lists them by PCI bus, so without PCI_BUS_ID an index can name a
+// different row and hide a busy card. Anything else means all cards.
+export function gpuBusyWarningFor(stdout, visibleDevices, deviceOrder) {
+  const rows = stdout.split(/\r?\n/).filter((line) => line.trim());
+  const visible = rowsForVisibleDevices(rows, visibleDevices, deviceOrder);
+  if (rows.length && !visible.length) {
+    return (
+      `[contention] CUDA_VISIBLE_DEVICES="${visibleDevices}" matched no card in nvidia-smi's ` +
+      'list — contention during this bless is unknown, not ruled out.'
+    );
+  }
+  const util = maxNvidiaSmiUtil(visible.join('\n'));
   if (util === null) return CONTENTION_UNKNOWN_MESSAGE;
   if (util < GPU_BUSY_THRESHOLD) return null;
   return (
@@ -161,9 +168,15 @@ export function gpuBusyWarningFor(stdout, visibleDevices) {
   );
 }
 
-function warnIfGpuBusyForBless() {
-  if (!bless) return;
-  const r = spawnSync(
+// Exported with injectable env/spawn/log so a test can check what it passes on.
+export function warnIfGpuBusyForBless({
+  env = process.env,
+  spawn = spawnSync,
+  isBless = bless,
+  log = console.log,
+} = {}) {
+  if (!isBless) return;
+  const r = spawn(
     'nvidia-smi',
     ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'],
     { encoding: 'utf8', timeout: 5000, windowsHide: true },
@@ -174,9 +187,10 @@ function warnIfGpuBusyForBless() {
   // `gpuBusyWarningFor` itself.
   const warning = gpuBusyWarningFor(
     r.error || r.status !== 0 ? '' : r.stdout,
-    process.env.CUDA_VISIBLE_DEVICES,
+    env.CUDA_VISIBLE_DEVICES,
+    env.CUDA_DEVICE_ORDER,
   );
-  if (warning) console.log(warning);
+  if (warning) log(warning);
 }
 
 const results = [];

@@ -10,6 +10,7 @@ import {
   maxNvidiaSmiUtil,
   gpuBusyWarningFor,
   CONTENTION_UNKNOWN_MESSAGE,
+  warnIfGpuBusyForBless,
   run,
 } from '../run-golden-audio.mjs';
 
@@ -256,30 +257,67 @@ test('gpuBusyWarningFor stays silent when every GPU is under threshold', () => {
 });
 
 // #6437: a bless pinned with CUDA_VISIBLE_DEVICES must not warn about a card it
-// cannot use. Card 0 idle, card 1 busy.
+// cannot use. Card 0 idle, card 1 busy. The filter applies only under
+// CUDA_DEVICE_ORDER=PCI_BUS_ID, where CUDA's numbering matches nvidia-smi's.
+const PCI = 'PCI_BUS_ID';
+
 test('gpuBusyWarningFor ignores a busy card outside CUDA_VISIBLE_DEVICES', () => {
-  assert.equal(gpuBusyWarningFor('0\n93\n', '0'), null);
+  assert.equal(gpuBusyWarningFor('0\n93\n', '0', PCI), null);
+});
+
+test('gpuBusyWarningFor considers every card unless CUDA_DEVICE_ORDER is PCI_BUS_ID', () => {
+  for (const order of [undefined, '', 'FASTEST_FIRST']) {
+    assert.match(gpuBusyWarningFor('0\n93\n', '0', order), /~93% util/, String(order));
+  }
 });
 
 test('gpuBusyWarningFor considers every card when CUDA_VISIBLE_DEVICES is unset or empty', () => {
-  assert.match(gpuBusyWarningFor('0\n93\n', undefined), /~93% util/);
-  assert.match(gpuBusyWarningFor('0\n93\n', ''), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', undefined, PCI), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', '', PCI), /~93% util/);
 });
 
 test('gpuBusyWarningFor warns when a card named by CUDA_VISIBLE_DEVICES is busy', () => {
-  assert.match(gpuBusyWarningFor('0\n93\n', '1'), /~93% util/);
-  assert.match(gpuBusyWarningFor('0\n93\n', '1,0'), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', '1', PCI), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', '1,0', PCI), /~93% util/);
+});
+
+test('gpuBusyWarningFor counts every listed card and only the listed ones', () => {
+  assert.match(gpuBusyWarningFor('0\n93\n', '0,1', PCI), /~93% util/);
+  assert.equal(gpuBusyWarningFor('0\n93\n5\n', '0,2', PCI), null);
 });
 
 test('gpuBusyWarningFor falls back to all cards on a non-integer CUDA_VISIBLE_DEVICES', () => {
   for (const value of ['GPU-73e7270e', 'MIG-GPU-73e7270e/1/0', '0,GPU-73e7270e', '-1']) {
-    assert.match(gpuBusyWarningFor('0\n93\n', value), /~93% util/, value);
+    assert.match(gpuBusyWarningFor('0\n93\n', value, PCI), /~93% util/, value);
   }
 });
 
-test('gpuBusyWarningFor reports CONTENTION_UNKNOWN when no listed card has a readable row', () => {
-  assert.equal(gpuBusyWarningFor('N/A\n93\n', '0'), CONTENTION_UNKNOWN_MESSAGE);
-  assert.equal(gpuBusyWarningFor('0\n93\n', '5'), CONTENTION_UNKNOWN_MESSAGE);
+test('gpuBusyWarningFor reports CONTENTION_UNKNOWN when a listed card has no readable value', () => {
+  assert.equal(gpuBusyWarningFor('N/A\n93\n', '0', PCI), CONTENTION_UNKNOWN_MESSAGE);
+});
+
+test('gpuBusyWarningFor names CUDA_VISIBLE_DEVICES when it matches no nvidia-smi row', () => {
+  const warning = gpuBusyWarningFor('0\n93\n', '2', PCI);
+  assert.match(warning, /CUDA_VISIBLE_DEVICES="2" matched no card/);
+  assert.match(warning, /unknown, not ruled out/);
+  // With no rows at all, nvidia-smi is what failed.
+  assert.equal(gpuBusyWarningFor('', '2', PCI), CONTENTION_UNKNOWN_MESSAGE);
+});
+
+test('warnIfGpuBusyForBless passes CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER through', () => {
+  const warnings = (env) => {
+    const logged = [];
+    warnIfGpuBusyForBless({
+      env,
+      spawn: () => ({ status: 0, stdout: '0\n93\n' }),
+      isBless: true,
+      log: (line) => logged.push(line),
+    });
+    return logged;
+  };
+  assert.deepEqual(warnings({ CUDA_VISIBLE_DEVICES: '0', CUDA_DEVICE_ORDER: PCI }), []);
+  assert.match(warnings({ CUDA_VISIBLE_DEVICES: '1', CUDA_DEVICE_ORDER: PCI })[0], /~93% util/);
+  assert.match(warnings({ CUDA_VISIBLE_DEVICES: '0' })[0], /~93% util/);
 });
 
 // #2036 review round 2, finding R4: an absent/unparseable probe used to
