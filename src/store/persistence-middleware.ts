@@ -316,11 +316,13 @@ const PERSIST_RULES: Record<
    it. `lastCommitted` holds the server-accepted baseline while a rename is
    unsaved (`saved` already carries the new, unsaved title then); `saved` is only
    seeded by a full read, so a fresh book on analysing/confirm falls back to its
-   library entry. */
+   library entry. While the book is marked `needsFullRead` both `bookMeta` copies
+   may predate disk (a Library Edit rename), so only the library entry counts. */
 export function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
+  const meta = s.bookMeta?.needsFullRead?.[bookId] ? undefined : s.bookMeta;
   return (
-    s.bookMeta?.lastCommitted?.[bookId]?.saved?.title ??
-    s.bookMeta?.saved?.[bookId]?.title ??
+    meta?.lastCommitted?.[bookId]?.saved?.title ??
+    meta?.saved?.[bookId]?.title ??
     s.library?.books?.find((b) => b.bookId === bookId)?.title
   );
 }

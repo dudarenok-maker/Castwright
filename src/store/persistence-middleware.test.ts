@@ -16,6 +16,7 @@ import {
   learnSliceRevisions,
   landedFieldsSince,
   castWrittenSince,
+  savedTitleOf,
   PERSISTED_ACTION_TYPES,
   type BookFlushOutcome,
 } from './persistence-middleware';
@@ -1483,6 +1484,24 @@ describe('a given-up save toast names the last-saved title (#3421 S2)', () => {
       }),
     );
     expect(toast.payload.message).toContain('"The Library Title"');
+  });
+});
+
+/* A Library Edit rename marks the book `needsFullRead` and reloads the library,
+   but leaves this session's `bookMeta.saved` copy at the old title. */
+describe('savedTitleOf and a stale bookMeta copy (#6424)', () => {
+  const state = (needsFullRead: Record<string, number>) =>
+    baseState({
+      bookMeta: { draft: null, saved: { 'book-1': { title: 'Old Title' } }, needsFullRead },
+      library: { books: [{ bookId: 'book-1', title: 'New Title' }] },
+    }) as never;
+
+  it('takes the library title while the book is marked for a full read', () => {
+    expect(savedTitleOf(state({ 'book-1': 1 }), 'book-1')).toBe('New Title');
+  });
+
+  it('keeps the bookMeta title when the book is not marked', () => {
+    expect(savedTitleOf(state({}), 'book-1')).toBe('Old Title');
   });
 });
 
