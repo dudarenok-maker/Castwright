@@ -251,7 +251,7 @@ describe('crossExamine — priorCharacterId (#1984 D18)', () => {
 });
 
 describe('crossExamine — hard invariants', () => {
-  it('INVARIANT: tag-name evidence is never overridden — model disagreement auto-corrects (real parser pipeline)', () => {
+  it('a strong tag fills the speaker when the model said narrator (real parser pipeline)', () => {
     const ru = conventionsFor('ru')!;
     const idx = buildNameIndex([{ id: 'anton', name: 'Антон' }], ru);
     const body = '— Привет, — сказал Антон.';
@@ -377,12 +377,12 @@ describe('A2 — weak tag-name is contestable', () => {
     expect(res.flags).toEqual([]); // confirmed, not flagged
   });
 
-  it('a STRONG tag disagreement still force-corrects (unchanged invariant)', () => {
+  it('a STRONG tag the model disagrees with keeps the model id and flags (#6492)', () => {
     const strong = { ...weakSpeechSpan, speaker: { characterId: 'anton', source: 'tag-name' as const } };
     const aligned = alignedWith('olga', [strong]);
     const res = crossExamine({ alignedPct: 100, aligned: [aligned] } as any, opts);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag wins
-    expect(res.flags).toEqual([]);
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
   });
 });
 
@@ -506,7 +506,8 @@ describe('#2253 — dialogue-convention invariant (decideSentence)', () => {
   it('a speech span still wins — the invariant never overrides real evidence', () => {
     const s = mkText('olga', '— Не стоит');
     const res = run([aligned(s, [speechSpan({ characterId: 'anton', source: 'tag-name' })])], 100, DASH_OPTS);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag-name still force-corrects
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]); // not the dash rescue
   });
 
   it('a rescued line has no speech span, so escalation drops it at grouping', () => {
@@ -635,5 +636,66 @@ describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
       alignmentFloorPct: 80,
     });
     expect(result.sentences.map((s) => s.characterId)).toEqual(['wang', 'li']);
+  });
+});
+
+/* #6492 — a speech tag fills a missing speaker; it no longer replaces a cast member. */
+describe('crossExamine — a tag against the model (#6492)', () => {
+  const cast: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set(['anton', 'olga', 'narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+  };
+  const tagged = (model: string, strength?: 'weak') =>
+    run(
+      [
+        aligned(mkSentence(model), [
+          {
+            kind: 'speech',
+            start: 0,
+            end: 1,
+            speaker: { characterId: 'anton', source: 'tag-name', ...(strength ? { strength } : {}) },
+          },
+        ]),
+      ],
+      100,
+      cast,
+    );
+
+  it('strong tag, model names another cast member -> kept, marked for review', () => {
+    const res = tagged('olga');
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_KEEP_FLAG);
+    expect(res.sentences[0].confidence).toBeLessThan(0.75);
+    expect(res.sentences[0].priorCharacterId).toBeUndefined();
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
+    expect(res.reasons[0].bucket).toBe('flagged');
+    expect(res.report).toMatchObject({ flagged: 1, corrected: 0 });
+  });
+
+  it.each(['narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID, 'stranger'])(
+    'strong tag, model says %s -> the tag fills the speaker',
+    (model) => {
+      const res = tagged(model);
+      expect(res.sentences[0].characterId).toBe('anton');
+      expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CORRECT);
+      expect(res.sentences[0].priorCharacterId).toBe(model);
+      expect(res.reasons[0]).toMatchObject({ reason: 'tag-correct:anton', bucket: 'corrected' });
+      expect(res.flags).toEqual([]);
+    },
+  );
+
+  it.each(['olga', 'narrator', MALE_BUCKET_ID, 'stranger'])(
+    'weak tag, model says %s -> kept, marked for review (unchanged)',
+    (model) => {
+      const res = tagged(model, 'weak');
+      expect(res.sentences[0].characterId).toBe(model);
+      expect(res.reasons[0].reason).toBe(`tag-weak-keep-flag:${model}-vs-anton`);
+    },
+  );
+
+  it.each([undefined, 'weak' as const])('agreement confirms (strength %s)', (strength) => {
+    const res = tagged('anton', strength);
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CONFIRM);
+    expect(res.flags).toEqual([]);
   });
 });

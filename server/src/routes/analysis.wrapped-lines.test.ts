@@ -221,7 +221,7 @@ describe('a wrapped chapter the join rule refuses (#6303)', () => {
 
   it('still corrects by a closed quotation with a named tag, and still demotes that tag', () => {
     const body = `${REFUSED}\n“Good night,” said Bliss.`;
-    const { examined } = engine(body, [s(1, 'marlow', 'Good night,'), s(2, 'marlow', 'said Bliss.')]);
+    const { examined } = engine(body, [s(1, 'narrator', 'Good night,'), s(2, 'marlow', 'said Bliss.')]);
     expect(examined.sentences.map((x) => x.characterId)).toEqual(['bliss', 'narrator']);
   });
 
@@ -239,7 +239,7 @@ describe('a wrapped chapter the join rule refuses (#6303)', () => {
       'en',
     );
     expect([...notes]).toEqual([
-      [2, '[structure: speech, tag→Bliss]'],
+      [2, '[structure: speech, tag names Bliss]'],
       [3, '[structure: narration]'],
     ]);
   });

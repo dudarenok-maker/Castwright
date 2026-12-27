@@ -29,16 +29,29 @@ describe('buildStructureEvidence', () => {
     expect(out.size).toBe(0);
   });
 
-  it('(RU dash tag mis-attribution) flags the sentence with tag→<CorrectName>', () => {
+  it('(RU dash tag against a cast member) names the tag speaker without a redirect arrow (#6492)', () => {
     const body = '— Да, — сказал Антон.\n— Хорошо, — ответила Марина.';
     const sentences = [
-      mkSentence(1, 'marina', 'Да'), // wrong — structure ties this to Anton via the tag
+      mkSentence(1, 'marina', 'Да'), // disagrees with the tag
       mkSentence(2, 'marina', 'Хорошо'), // correct — agrees with structure
     ];
     const out = buildStructureEvidence(body, sentences, RU_ROSTER, 'ru');
-    expect(out.get(1)).toBe('[structure: speech, tag→Антон]');
+    expect(out.get(1)).toBe('[structure: speech, tag names Антон]');
     expect(out.has(2)).toBe(false); // agreement — not in the map (test 5)
   });
+
+  it.each(['narrator', 'unknown-male', 'stranger'])(
+    '(#6492) keeps tag→<Name> when the current speaker is %s',
+    (current) => {
+      const out = buildStructureEvidence(
+        '— Да, — сказал Антон.',
+        [mkSentence(1, current, 'Да')],
+        [...RU_ROSTER, { id: 'narrator', name: 'Narrator' }, { id: 'unknown-male', name: 'Unknown' }],
+        'ru',
+      );
+      expect(out.get(1)).toBe('[structure: speech, tag→Антон]');
+    },
+  );
 
   it('(unanchored speech) flags a dash-dialogue line with no derivable speaker', () => {
     const body = '— Тишина.';
@@ -86,7 +99,7 @@ describe('buildStructureEvidence', () => {
     // no annotation ever NAMES the absent character
     expect([...out.values()].some((v) => v.includes('Fenn'))).toBe(false);
     // a genuine strong-tag redirect is unaffected
-    expect(out.get(2)).toBe('[structure: speech, tag→Sam]');
+    expect(out.get(2)).toBe('[structure: speech, tag names Sam]');
     // the phantom is gone at the root: structure fabricates nothing for line 3
     expect(out.has(3)).toBe(false);
   });
@@ -113,7 +126,7 @@ describe('buildStructureEvidence', () => {
     ];
     const out = buildStructureEvidence(body, sentences, roster, 'en');
     expect([...out.values()].some((v) => v.includes('Fenn'))).toBe(false);
-    expect(out.get(2)).toBe('[structure: speech, tag→Sam]'); // genuine redirect intact
+    expect(out.get(2)).toBe('[structure: speech, tag names Sam]'); // genuine disagreement intact
     expect(out.get(3)).toBe('[structure: speech, tag→Nora]'); // "she" → the only present female
   });
 

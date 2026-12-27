@@ -3878,8 +3878,9 @@ describe('runMainAnalyzerJob / runSubsetAnalyzerJob — analysisProvenance persi
   const EXPECTED_REPORT = {
     alignedPct: 100,
     confirmed: 2,
-    corrected: 2,
-    flagged: 0,
+    /* #6492 — the model named a cast member against the tag: flagged, not corrected. */
+    corrected: 0,
+    flagged: 2,
     unresolved: 0,
     escalated: 0,
     escalationAccepted: 0,

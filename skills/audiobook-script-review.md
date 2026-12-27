@@ -117,6 +117,10 @@ A sentence's `text` may carry a trailing `[structure: …]` annotation. These ar
   attributes this line to `<Name>`, disagreeing with the current attribution
   → propose a `reattribute` op to `<Name>`, citing the annotation in
   `rationale`.
+- `[structure: speech, tag names <Name>]` — a nearby dialogue tag names
+  `<Name>`, but the current speaker is another cast member. A tag often names
+  someone who is not speaking → keep the current speaker unless the surrounding
+  text clearly shows that `<Name>` says the line.
 - `[structure: speech, speaker unproven]` — the line is dialogue but structure
   could not prove the speaker → verify against context; reattribute only if
   the surrounding turns make the speaker clear.

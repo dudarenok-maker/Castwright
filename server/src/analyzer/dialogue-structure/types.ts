@@ -7,7 +7,8 @@ export interface SpanEvidence {
   end: number;
   /** set on speech spans only. `strength: 'weak'` marks a low-confidence
       tag-name (a beat-only quote-gap reclassification) that Wave 3 lets the
-      model contest; absence = strong (the immutable tag-name invariant). */
+      model contest and gives no fill; absence = strong. Neither replaces a cast
+      member the model named (#6492). */
   speaker?: { characterId: string; source: EvidenceSource; strength?: 'weak' };
   windowId?: number;
   turnIndex?: number;
