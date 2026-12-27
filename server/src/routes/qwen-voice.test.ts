@@ -1472,7 +1472,6 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
     const gate = new Promise<void>((resolve) => {
       released = resolve;
     });
-    let callsForCastPath = 0;
     let interceptedSecondRead = false;
     let signalSecondRead!: () => void;
     const secondReadReached = new Promise<void>((resolve) => {
@@ -1480,15 +1479,12 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
     });
     const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
       if (path !== raceCastPath) return actual.readJson(path);
-      callsForCastPath += 1;
       /* #4028 — promote-voice's in-lock cast.json read (the read, the preview-id
          check, the moves and the teardown write all sit inside the cast lock); the
-         second writer only starts once it is parked. Pass 12: a series book's
-         promote first reads the row lock-free to find the books holding a
-         never-designed key, and #6392 one before that to see whether Keep has a
-         row to move. #6429 reads it twice more (the row Keep is about to write, then the rows of
-         its book that may have to move first), so the in-lock read is the fifth. */
-      if (callsForCastPath === 5) {
+         second writer only starts once it is parked. It is the first read made once
+         promote-voice has entered the cast lock: the lock-free reads before it
+         (does Keep have a row to move, or holders to move) come and go. */
+      if (!interceptedSecondRead && castLockEntries() > entriesBefore) {
         interceptedSecondRead = true;
         signalSecondRead();
         const value = await actual.readJson(path); // real bytes, now — happens-before the second writer's write

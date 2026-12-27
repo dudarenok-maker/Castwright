@@ -98,6 +98,30 @@ export async function stampKeyVoiceId(key: string): Promise<void> {
   await writeJsonAtomic(path, { ...json, voiceId: key });
 }
 
+/* #6429 -- the keys a voice was copied from when its row moved, nearest first. While the
+   record stands the voice at `key` is byte for byte the one a chapter rendered under any of
+   them used; a design landing on `key` clears it. */
+export async function readCopiedFrom(key: string): Promise<string[]> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const from = json?.copiedFrom;
+  return Array.isArray(from) ? from.filter((k): k is string => typeof k === 'string') : [];
+}
+
+export async function recordCopiedFrom(key: string, sourceKey: string): Promise<void> {
+  const copiedFrom = [sourceKey, ...(await readCopiedFrom(sourceKey))];
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom });
+}
+
+export async function clearCopiedFrom(key: string): Promise<void> {
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  if (json?.copiedFrom === undefined) return;
+  delete json.copiedFrom;
+  await writeJsonAtomic(path, json);
+}
+
 interface VariantRow {
   id?: string;
   voiceId?: string | null;

@@ -29,7 +29,7 @@
 
    Writes nothing and takes no lock. */
 
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
 import { readJson } from './state-io.js';
@@ -39,13 +39,15 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
+import { hasSlot } from './borrowed-voice-link.js';
 import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
 
 interface CastRow {
   id: string;
   voiceId?: string | null;
+  ownVoiceId?: string | null;
   voiceUuid?: string | null;
-  overrideTtsVoices?: { qwen?: { name?: string } } | null;
+  overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string; variants?: object } } | null;
   matchedFrom?: unknown;
   declinedVoiceFrom?: string[] | null;
   declinedVoiceUuids?: string[] | null;
@@ -87,10 +89,11 @@ async function readOtherBookCast<T>(dir: string): Promise<T | null | typeof UNRE
 export async function readBookId(dir: string): Promise<string | undefined> {
   return (await readBookIdentity(dir)).bookId;
 }
+const readBookState = (dir: string) => readStateJsonWithRecovery(stateJsonPath(dir));
 async function readBookIdentity(
   dir: string,
 ): Promise<{ bookId?: string; series?: { author: string; series: string }; castConfirmed: boolean; editEpoch: string }> {
-  const state = await readStateJsonWithRecovery(stateJsonPath(dir));
+  const state = await readBookState(dir);
   const inSeries = state && state.isStandalone !== true && state.author && state.series;
   return {
     bookId: state?.bookId || undefined,
@@ -289,6 +292,8 @@ async function chainFollowers(
 }
 
 export interface VoiceScan {
+  /** Every other book's readable cast, as this scan read it. */
+  books: OtherBook[];
   /** Rows in other books whose link chain leads down to X and that hold its voice: they move with it. */
   followers: LinkFollower[];
   /** A row in another readable book that is NOT a follower holds X's voice. */
@@ -372,7 +377,159 @@ export async function scanVoiceHolders(
     }
   }
   endMoveGuard();
-  return { followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
+  return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
+}
+
+/* #6429 -- a row with a voice of its own and the rows in other books that follow it by link
+   are one character, so they move and are redesigned together. */
+export interface VoiceGroup {
+  /** The key the row with the own-voice mark renders. */
+  key: string;
+  /** That row first, then its followers, nearest first. */
+  members: LinkFollower[];
+  /** A key some follower was already moved to, when a move stopped half way. */
+  movedTo?: string;
+  hasVariants: boolean;
+}
+
+export interface VoiceGroups {
+  /** The writer's group, when it has more than the writer in it. */
+  own?: VoiceGroup & { heldOutside: boolean };
+  /** When the writer is in no group: the other groups on the writer's key. */
+  holders: VoiceGroup[];
+  /** A book with no bookId has a marked row on the writer's key: it cannot be locked, so it
+      cannot be moved. */
+  stuck?: boolean;
+}
+
+/* Does `row` render the file under its own storage key? A library slot with no uuid does not. */
+const rendersStorageKey = (row: CastRow): boolean =>
+  !(row.overrideTtsVoices?.qwen?.libraryUuid && !row.voiceUuid);
+
+export const hasOwnMark = (row: CastRow): boolean =>
+  !!row.ownVoiceId && row.ownVoiceId === row.voiceId && hasSlot(row as never) && rendersStorageKey(row);
+
+/* The groups a write to the writer's key has to reckon with. `others` is scanVoiceHolders'
+   read of the library; `copiedFrom` answers the record a move leaves on its copy, which is
+   how a follower moved before its group's move stopped is still found. Read-only. */
+export async function planVoiceGroups(
+  bookDir: string,
+  writerId: string,
+  others: OtherBook[],
+  copiedFrom: (key: string) => Promise<string[]>,
+): Promise<VoiceGroups> {
+  const selfDir = resolve(bookDir);
+  const selfRows = (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
+  const self: OtherBook = { dir: selfDir, bookId: await readBookId(selfDir), rows: selfRows };
+  const books = [self, ...others].filter((b) => !!b.bookId);
+  const unlocked = others.filter((b) => !b.bookId).flatMap((b) => b.rows);
+  const writer = selfRows.find((c) => c.id === writerId);
+  if (!writer || !self.bookId) return { holders: [] };
+  const keyOf = (row: CastRow): string => qwenStorageKey(row, row.id);
+  const sources = new Map<string, string[]>();
+  for (const row of [writer, ...books.flatMap((b) => b.rows.filter((c) => !!c.matchedFrom))]) {
+    const key = keyOf(row);
+    if (!sources.has(key)) sources.set(key, await copiedFrom(key));
+  }
+  const on = (row: CastRow, key: string): boolean =>
+    rendersStorageKey(row) && (keyOf(row) === key || !!sources.get(keyOf(row))?.includes(key));
+
+  interface At {
+    book: OtherBook;
+    row: CastRow;
+  }
+  /* The marked row the link chain above `start` leads to, the topmost one. */
+  const rootOf = async (start: At): Promise<At | undefined> => {
+    const keys = new Set([keyOf(start.row), ...(sources.get(keyOf(start.row)) ?? [])]);
+    const seen = new Set<string>();
+    let root: At | undefined;
+    for (let at: At | undefined = start; at; ) {
+      if (hasOwnMark(at.row)) root = at;
+      seen.add(rowKey(at.book.dir, at.row.id));
+      const mf = at.row.matchedFrom as MatchedFrom;
+      if (!mf?.bookId || at.row.declinedVoiceFrom?.includes(mf.bookId)) break;
+      const book = books.find((b) => b.bookId === mf.bookId);
+      if (!book) break;
+      const id = mf.characterId ?? at.row.id;
+      const row =
+        book.rows.find((c) => c.id === id) ??
+        buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
+      at = row && !seen.has(rowKey(book.dir, row.id)) && keys.has(keyOf(row)) ? { book, row } : undefined;
+    }
+    return root;
+  };
+  const groupOf = async ({ book, row }: At): Promise<VoiceGroup> => {
+    const key = keyOf(row);
+    const followers = await chainFollowers(
+      resolve(book.dir),
+      row,
+      (y) => on(y, key),
+      books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
+      new Set(row.declinedVoiceFrom ?? []),
+    );
+    const rows = followers.map(
+      (f) => books.find((b) => b.bookId === f.bookId)!.rows.find((c) => c.id === f.characterId)!,
+    );
+    const moved = rows.find((c) => keyOf(c) !== key);
+    return {
+      key,
+      members: [{ dir: book.dir, bookId: book.bookId!, characterId: row.id }, ...followers],
+      movedTo: moved && keyOf(moved),
+      hasVariants: [row, ...rows].some((c) => !!c.overrideTtsVoices?.qwen?.variants),
+    };
+  };
+  const has = (g: VoiceGroup, dir: string, id: string): boolean =>
+    g.members.some((m) => rowKey(m.dir, m.characterId) === rowKey(dir, id));
+
+  const root = await rootOf({ book: self, row: writer });
+  if (root) {
+    const group = await groupOf(root);
+    if (group.members.length < 2 || !has(group, selfDir, writerId)) return { holders: [] };
+    const heldOutside = books.some((b) =>
+      b.rows.some((c) => rendersStorageKey(c) && keyOf(c) === group.key && !has(group, b.dir, c.id)),
+    );
+    return { own: { ...group, heldOutside }, holders: [] };
+  }
+  const holders: VoiceGroup[] = [];
+  for (const book of books) {
+    for (const row of book.rows) {
+      if (!hasOwnMark(row) || keyOf(row) !== keyOf(writer)) continue;
+      if (book === self && row.id === writerId) continue;
+      if (holders.some((g) => has(g, book.dir, row.id))) continue;
+      holders.push(await groupOf((await rootOf({ book, row }))!));
+    }
+  }
+  return { holders, stuck: unlocked.some((row) => hasOwnMark(row) && keyOf(row) === keyOf(writer)) };
+}
+
+/* #6429 -- a book of this book's series that cannot be read may hold a voice this book is
+   about to write. Its title, or its folder relative to the library; null when every one reads,
+   and for a standalone book. `holds`: a book whose state.json alone is unreadable counts only
+   when one of its rows is on the voice. */
+export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
+  const selfDir = resolve(bookDir);
+  if (!(await readBookIdentity(selfDir)).series) return null;
+  const folder = dirname(selfDir);
+  const titles = listDirsOrNull(folder);
+  if (titles === null) throw new ScanBlindError(`cannot list ${folder}`);
+  for (const title of titles) {
+    const dir = join(folder, title);
+    if (resolve(dir) === selfDir) continue;
+    const cast = await readOtherBookCast<CastFile>(dir);
+    let state: Awaited<ReturnType<typeof readBookState>> | typeof UNREADABLE;
+    try {
+      state = await readBookState(dir);
+    } catch {
+      state = UNREADABLE;
+    }
+    if (state !== UNREADABLE && state?.isStandalone === true) continue;
+    const blocks =
+      cast === UNREADABLE || (state === UNREADABLE && !!cast?.characters?.some(holds));
+    if (!blocks) continue;
+    const named = state !== UNREADABLE ? state?.title : undefined;
+    return named || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
+  }
+  return null;
 }
 
 /* PR #4007 pass 11 (owner decision: share a first design) — the bookIds of the

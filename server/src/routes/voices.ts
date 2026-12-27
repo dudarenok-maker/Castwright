@@ -1426,7 +1426,8 @@ export async function applyOverrideToCastFiles(
       const normalised = normaliseCastCharacter(original);
       const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;
       const holdsEntry = !!heldSlot && heldSlot.libraryUuid === designedUuid;
-      if (libraryName && !holdsEntry && !handedOn) return original;
+      /* #6429 -- nor over a row that holds another cloned voice. */
+      if (libraryName && !holdsEntry && (!handedOn || hasClonedProvenance(normalised, 'qwen'))) return original;
       const replacement: CastCharacter = { ...normalised };
       if (override === null) {
         delete replacement.overrideTtsVoices;
