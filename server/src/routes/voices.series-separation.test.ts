@@ -514,6 +514,111 @@ describe('an emotion variant on a row linked to an earlier book', () => {
   });
 });
 
+/* #4948 -- the drawer's Save sends the NAME of a My voices entry through the write a design uses.
+   It is not a new design: another book's row on a different My voice keeps it, and no row takes the
+   entry's uuid as its own (a later design there would write the entry's file). */
+describe("a drawer Save naming a My voices entry, beside a book on another My voice", () => {
+  const ptPath = (id: string) => join(qwenDir(), `qwen-${id}.pt`);
+
+  async function assignPlain(entries: Array<[string, string]>) {
+    const vl = await import('../workspace/voice-library.js');
+    const { voiceLibraryRouter } = await import('./voice-library.js');
+    const library = express();
+    library.use(express.json());
+    library.use('/api/voice-library', voiceLibraryRouter);
+    mkdirSync(qwenDir(), { recursive: true });
+    for (const [uuid, bookId] of entries) {
+      await vl.writeEntry({
+        voiceUuid: uuid,
+        name: uuid,
+        provenance: 'designed',
+        tags: [],
+        pinned: false,
+        engines: {},
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+      writeFileSync(ptPath(uuid), Buffer.from(`PT-${uuid}`));
+      const res = await request(library)
+        .post(`/api/voice-library/${uuid}/assign`)
+        .send({ bookId, characterId: 'wren', modelKey: QWEN_KEY });
+      expect(res.status).toBe(200);
+    }
+    return library;
+  }
+
+  async function seed(bookTwo: Record<string, unknown> = {}) {
+    writeBook('Book One', 1, one, wren());
+    writeBook('Book Two', 2, two, wren(bookTwo));
+    await assignPlain([
+      ['L1', one],
+      ['L2', two],
+    ]);
+  }
+
+  it.each([
+    ['series scope', { scope: 'series' }, {}],
+    ['no scope', {}, {}],
+    ['series scope, the other row with a uuid of its own', { scope: 'series' }, { voiceUuid: 'u_two' }],
+    ['no scope, the other row with a uuid of its own', {}, { voiceUuid: 'u_two' }],
+  ])('keeps the other My voice until that book designs (%s)', async (_label, extra, bookTwo) => {
+    await seed(bookTwo);
+    const before = readRow('Book Two');
+    expect(before.overrideTtsVoices.qwen.libraryUuid).toBe('L2');
+
+    const res = await put({ engine: 'qwen', name: 'qwen-L1' }, { ...extra, bookId: one });
+    expect(res.status).toBeLessThan(300);
+    expect(readRow('Book Two')).toEqual(before);
+    expect(readRow('Book One').voiceUuid).not.toBe('L1');
+
+    designed(await design(two));
+    const after = readRow('Book Two');
+    expect(['L1', 'L2']).not.toContain(after.voiceUuid);
+    expect(['qwen-L1', 'qwen-L2']).not.toContain(await keyOf(after));
+    expect(readFileSync(ptPath('L1'), 'utf8')).toBe('PT-L1');
+    expect(readFileSync(ptPath('L2'), 'utf8')).toBe('PT-L2');
+  });
+
+  it('leaves a My voice row with no uuid alone on a request without bookId', async () => {
+    await seed();
+    const before = readRow('Book Two');
+    expect((await put({ engine: 'qwen', name: 'qwen-L1' })).status).toBeLessThan(300);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('switches the saved row itself to the entry, and keeps its own uuid', async () => {
+    await seed({ voiceUuid: 'u_two' });
+    expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: two })).status).toBeLessThan(300);
+    const row = readRow('Book Two');
+    expect(row.overrideTtsVoices.qwen.libraryUuid).toBe('L1');
+    expect(row.voiceUuid).toBe('u_two');
+  });
+
+  it('"All books" does not spread a uuid that names an entry', async () => {
+    writeBook('Book One', 1, one, wren());
+    writeBook('Book Two', 2, two, wren());
+    const library = await assignPlain([
+      ['L1', one],
+      ['L2', two],
+    ]);
+    /* The bad state #6456 describes: the picked row already carries an entry's uuid. */
+    writeBook('Book One', 1, one, { ...readRow('Book One'), voiceUuid: 'L1' });
+    const send = (confirm: Record<string, unknown>) =>
+      request(library)
+        .post('/api/voice-library/L2/assign')
+        .send({ bookId: one, characterId: 'wren', modelKey: QWEN_KEY, confirm });
+
+    const asked = await send({});
+    expect(asked.status).toBe(409);
+    const res = await send({ replace: true, series: 'all', seriesDigest: asked.body.seriesDigest });
+    expect(res.status).toBe(200);
+    const uuid = readRow('Book One').voiceUuid;
+    expect(uuid).toBeTruthy();
+    expect(['L1', 'L2']).not.toContain(uuid);
+    expect(readRow('Book Two').voiceUuid).toBe(uuid);
+  });
+});
+
 describe('a later book that borrows from a separated row', () => {
   it('reads the same file as that row after a new design there', async () => {
     await seedApart();

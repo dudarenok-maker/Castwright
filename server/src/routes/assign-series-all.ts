@@ -18,6 +18,7 @@ import {
 import { castJsonPath } from '../workspace/paths.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
+import { isLibraryVoiceUuid } from '../workspace/voice-library.js';
 import type { SeriesBooks } from './assign-series-books.js';
 import { normaliseCastCharacter } from './voices.js';
 
@@ -44,12 +45,13 @@ export const seriesDigest = (pickedHeld: unknown, series: SeriesBooks): string =
 export const writtenBooks = (series: SeriesBooks) =>
   series.books.filter((b) => b.entry.state === 'differs' || b.entry.state === 'same');
 
-/** The one link id and uuid every written row takes. A lent or separated uuid is not spread. */
+/** The one link id and uuid every written row takes. A lent or separated uuid is not spread,
+    nor one that names a My voices entry (#6456). */
 export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceId: string; voiceUuid: string }> {
   const voiceId = voiceLinkId(asRejoining(picked), rows);
   const lent = borrowsVoiceLink(asRejoining(picked), rows) && !hasSlot(picked);
   const own = lent ? undefined : picked.voiceUuid;
-  const voiceUuid = own && !(await isSeparatedVoice(own)) ? own : nanoid();
+  const voiceUuid = own && !isLibraryVoiceUuid(own) && !(await isSeparatedVoice(own)) ? own : nanoid();
   return { voiceId, voiceUuid };
 }
 

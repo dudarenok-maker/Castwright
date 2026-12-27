@@ -1452,6 +1452,10 @@ export async function applyOverrideToCastFiles(
       const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;
       const holdsEntry = !!heldSlot && heldSlot.libraryUuid === designedUuid;
       if (libraryName && !holdsEntry && !handedOn) return original;
+      /* #4948 -- naming a My voices entry is not a new design: another book's row on a
+         different My voice keeps it, with a uuid of its own too. */
+      const theirs = libraryName && !holdsEntry ? heldSlot?.libraryUuid : undefined;
+      if (theirs && origin && resolve(dir) !== resolve(origin.bookDir)) return original;
       const replacement: CastCharacter = { ...normalised };
       if (override === null) {
         delete replacement.overrideTtsVoices;
@@ -1492,7 +1496,8 @@ export async function applyOverrideToCastFiles(
         if (!hasClonedProvenance(normalised, override.engine) && !keepsMyVoice) {
           delete nextSlot.libraryUuid;
           delete nextSlot.provenance;
-          if (myVoice && designedUuid) {
+          /* #6456 -- never an entry's uuid: a later design would write the entry's file. */
+          if (myVoice && designedUuid && !libraryName) {
             if (designedUuid === (original.voiceId ?? original.id)) delete replacement.voiceUuid;
             else replacement.voiceUuid = designedUuid;
           }
@@ -1512,13 +1517,13 @@ export async function applyOverrideToCastFiles(
          already folded it into the map. */
       delete replacement.overrideTtsVoice;
       /* #6409 -- a row with no uuid takes a name other than its own key's only with the uuid. Met
-         by voice id, a row with a voice of its own is left alone. #4948 -- a row on a My voice is
-         not: its replaced slot above needs the new name. */
+         by voice id, a row with a voice of its own is left alone. #4948 -- after a design, a row
+         on a My voice is not: its replaced slot above needs the new name. */
       if (
         designedFile &&
         !holdsEntry &&
         !original.voiceUuid &&
-        !original.overrideTtsVoices?.qwen?.libraryUuid &&
+        (libraryName || !original.overrideTtsVoices?.qwen?.libraryUuid) &&
         override!.name !== qwenStorageKey(original, original.id)
       ) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
