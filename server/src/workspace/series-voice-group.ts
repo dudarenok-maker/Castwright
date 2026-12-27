@@ -173,8 +173,13 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
    names never separated, and its writes reach its linked rows as before (#3992).
    Without an origin, or one that cannot be found, nothing is apart (the write behaves
    as before). Everything async is read here, so the test itself runs inside a cast
-   lock's synchronous transform on the row that lock read. */
-export async function apartFromOrigin(origin: WriteOrigin | undefined): Promise<ApartTest> {
+   lock's synchronous transform on the row that lock read.
+   `oneBook`: the write reaches only the origin's book, so only that book is read and an
+   unlistable folder elsewhere does not stop it. */
+export async function apartFromOrigin(
+  origin: WriteOrigin | undefined,
+  oneBook = false,
+): Promise<ApartTest> {
   const never: ApartTest = () => false;
   if (!origin) return never;
   const originDir = resolve(origin.bookDir);
@@ -183,7 +188,7 @@ export async function apartFromOrigin(origin: WriteOrigin | undefined): Promise<
   const bookId = row ? await readBookId(originDir) : undefined;
   if (!row || !bookId) return never;
 
-  const books = await snapshotBooks();
+  const books = oneBook ? [{ dir: originDir, bookId, rows: cast!.characters! }] : await snapshotBooks();
   const source: GroupSource<ChainRow> = {
     row,
     bookId,

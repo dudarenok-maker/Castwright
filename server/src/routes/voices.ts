@@ -769,7 +769,7 @@ export async function hasClonedSlotAmongMatches(
      (series-voice-group.ts) is not one the write reaches. */
   origin?: WriteOrigin,
 ): Promise<boolean> {
-  const apart = await apartFromOrigin(origin);
+  const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
   const cloned = (c: CastCharacter, bookDir: string): boolean =>
     apart(c, bookDir) || (onlyOnVoiceUuid && c.voiceUuid !== onlyOnVoiceUuid)
       ? false
@@ -1389,7 +1389,7 @@ export async function applyOverrideToCastFiles(
     };
   }
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
-  const apart = await apartFromOrigin(origin);
+  const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,

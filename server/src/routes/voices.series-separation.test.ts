@@ -4,13 +4,21 @@
    scans nor written, and neither is a slotless row whose `matchedFrom` chain leads to one. All
    through the real routes, reading the saved casts. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import * as fs from 'node:fs';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { withCapacityRetry } from '../gpu/capacity-retry.js';
+
+/* A passthrough, so one test can make a folder listing throw. scan-blind.ts binds `readdirSync`
+   at its own module load, so a runtime spy could not reach it (same idiom as voices.test.ts). */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -616,6 +624,62 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(uuid).toBeTruthy();
     expect(['L1', 'L2']).not.toContain(uuid);
     expect(readRow('Book Two').voiceUuid).toBe(uuid);
+  });
+});
+
+/* #4948 -- a write that reaches one book has nothing to learn from the others. */
+describe('a write to one book, while another author folder cannot be listed', () => {
+  let undo: () => void = () => {};
+  afterEach(() => undo());
+
+  async function blindElsewhere() {
+    const elsewhere = join(workspaceRoot, 'books', 'Other Author');
+    mkdirSync(join(elsewhere, 'Other Series'), { recursive: true });
+    const real = (await vi.importActual<typeof import('node:fs')>('node:fs')).readdirSync;
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      if (String(p) === elsewhere) throw Object.assign(new Error('EPERM: injected'), { code: 'EPERM' });
+      return real(p, o);
+    }) as unknown as typeof fs.readdirSync);
+    undo = () => void vi.mocked(fs.readdirSync).mockImplementation(real);
+  }
+
+  const alone = (extra: Record<string, unknown>) => {
+    writeBook('Book One', 1, one, seriesRow());
+    const path = join(bookDir('Book One'), '.audiobook', 'state.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...extra }));
+  };
+
+  describe.each([
+    ['a standalone book', { isStandalone: true }],
+    ['an unconfirmed book', { castConfirmed: false }],
+  ])('%s', (_label, state) => {
+    /* The write a design job makes for one book. A whole design is still refused by the scan for
+       rows that left the voice (#6429), which reads every folder. */
+    it("takes a design job's write", async () => {
+      alone(state);
+      await blindElsewhere();
+      const { applyOverrideToCastFiles } = await import('./voices.js');
+      const out = await applyOverrideToCastFiles(
+        'v_wren',
+        { engine: 'kokoro', name: 'af_sky' },
+        undefined,
+        bookDir('Book One'),
+        undefined,
+        { bookDir: bookDir('Book One'), characterId: 'wren' },
+      );
+      expect(out.updated).toBe(1);
+    });
+
+    it.each(['series', 'book'])("takes the drawer's Save (scope %s)", async (scope) => {
+      alone(state);
+      await blindElsewhere();
+      const voiceId = scope === 'book' ? 'wren' : 'v_wren';
+      const res = await request(app)
+        .put(`/api/voices/${voiceId}/override`)
+        .send({ override: { engine: 'kokoro', name: 'af_sky' }, scope, bookId: one });
+      expect(res.status).toBeLessThan(300);
+      expect(readRow('Book One').overrideTtsVoices.kokoro.name).toBe('af_sky');
+    });
   });
 });
 

@@ -1852,31 +1852,22 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       if (all) {
         const peek = await peekBook(bookId);
         if (!peek) return res.status(404).json({ error: `No book "${bookId}".` });
-        try {
-          const rows = (await readJson<CastJson>(castJsonPath(peek.bookDir)))?.characters ?? [];
-          const picked = rows.find((c) => c.id === characterId);
-          if (picked) {
-            const found = await seriesOf(peek.bookDir, peek.state, rows);
-            const unnamed = found.seriesBooks.find((b) => !b.bookId);
-            if (unnamed) {
-              return res.status(409).json({
-                error: `"${unnamed.title}" has no book id, so the voice was not assigned in any book. Re-import that book, then try again.`,
-              });
-            }
-            planned = {
-              fingerprint: seriesFingerprint(picked, found),
-              books: found.seriesBooks,
-            };
-            const ids = planned.books.map((b) => b.bookId);
-            if (await refuseUnreadRepairedBooks(ids, req, res)) return;
+        const rows = (await readJson<CastJson>(castJsonPath(peek.bookDir)))?.characters ?? [];
+        const picked = rows.find((c) => c.id === characterId);
+        if (picked) {
+          const found = await seriesOf(peek.bookDir, peek.state, rows);
+          const unnamed = found.seriesBooks.find((b) => !b.bookId);
+          if (unnamed) {
+            return res.status(409).json({
+              error: `"${unnamed.title}" has no book id, so the voice was not assigned in any book. Re-import that book, then try again.`,
+            });
           }
-        } catch (e) {
-          if (!(e instanceof ScanBlindError) || !e.bookTitle) throw e;
-          console.error('[voice-library] series assign refused', e.detail);
-          return res.status(409).json({
-            error: `The cast of "${e.bookTitle}" could not be read, so the voice was not assigned in any book. Try again in a moment.`,
-            code: 'scan_blind',
-          });
+          planned = {
+            fingerprint: seriesFingerprint(picked, found),
+            books: found.seriesBooks,
+          };
+          const ids = planned.books.map((b) => b.bookId);
+          if (await refuseUnreadRepairedBooks(ids, req, res)) return;
         }
       }
 
@@ -2389,6 +2380,15 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       return assignOutcome;
     });
   } catch (e) {
+    /* #4948 -- a series book's cast that cannot be read is named, at the first question too.
+       A damaged file does not heal by itself, so the sentence says what to do. */
+    if (e instanceof ScanBlindError && e.bookTitle) {
+      console.error('[voice-library] series assign refused', e);
+      return res.status(409).json({
+        error: `The cast of "${e.bookTitle}" could not be read, so the voice was not assigned in any book. Re-parse that book or restore its cast from a backup, then try again.`,
+        code: 'scan_blind',
+      });
+    }
     if (refuseIfScanBlind(e, res)) return;
     if (e instanceof DamagedStateError) {
       console.error('[voice-library] assign refused', e);

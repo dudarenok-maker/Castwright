@@ -7021,6 +7021,26 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     });
   });
 
+  /* A damaged cast.json never heals by itself, so the refusal names the book from the first
+     question on and says what to do. */
+  it.each<[string, () => ReturnType<typeof assign>]>([
+    ['the first question', () => assign({})],
+    ['an "Only this book" answer', () => assign({ replace: true, series: 'book' })],
+    ['an "All books" answer', () => assign(ALL)],
+  ])('names a book whose cast cannot be read at %s', async (_what, send) => {
+    const picked = pickedBook();
+    writeFileSync(castPath(seriesBook('b-bad', [marlow(design())])), Buffer.alloc(64));
+    const before = rawCast(picked);
+    const res = await send();
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('scan_blind');
+    expect(res.body.error).toContain('The cast of "Title b-bad" could not be read');
+    expect(res.body.error).toContain('restore its cast from a backup');
+    expect(res.body.error).not.toContain('in a moment');
+    expect(res.body.error).not.toContain(dir);
+    expect(rawCast(picked)).toBe(before);
+  });
+
   it('says which books only follow, and which already had the voice', async () => {
     pickedBook({ voiceUuid: 'u_pick' });
     const link = { matchedFrom: { bookId: 'pick', characterId: 'char-marlow' } };
