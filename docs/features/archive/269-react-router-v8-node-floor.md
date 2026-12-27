@@ -129,7 +129,7 @@ line 40. It does not: `pinokio-scripts/install.js` step 1 conda-installs
 `ffmpeg mkcert` only, and that file carries an unimplemented TODO about exactly
 this. Castwright therefore runs on the Pinokio *kernel's* bundled Node, whose
 version cannot be determined from this repo. Tracked as owed acceptance —
-`docs/testing/onbox-acceptance-register.md` row **E1**.
+`docs/testing/onbox-acceptance-register.md` row **E1** (discharged 2026-12-27).
 
 Checked and confirmed to need no change: `.nvmrc` (already `24`), all other CI
 workflows (already `'24'`), `server/package.json` (no `engines` field), and there
@@ -179,8 +179,8 @@ one thing e2e cannot cover is the deployer prerequisite:
    this repo. Combined with step 1 (no enforcement), a too-old Pinokio Node
    installs cleanly and fails later. See
    [`docs/testing/onbox-acceptance-register.md`](../../testing/onbox-acceptance-register.md)
-   row **E1** and item 2 of
-   [218's open verifications](../218-pinokio-installer.md).
+   row **E1** (discharged 2026-12-27) and item 2 of
+   [218's open verifications](218-pinokio-installer.md).
 
 ## Out of scope
 
@@ -228,7 +228,7 @@ fixed on this branch:
 3. **`.github/copilot-instructions.md:10`** still advertised Node 20.19 — a
    fifth floor site, missed by both the issue's survey and this plan's first
    draft. The "four places" framing above was wrong when written.
-4. **`docs/features/218-pinokio-installer.md`** open-verification item 2 carried
+4. **`docs/features/archive/218-pinokio-installer.md`** open-verification item 2 carried
    the stale 20.19 threshold and the stale Vite-8 rationale.
 
 Minor corrections in the same round: the assertion count for

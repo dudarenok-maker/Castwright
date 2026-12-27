@@ -96,7 +96,7 @@ test('update.js pins a Node major via conda install', () => {
 });
 
 // Both launchers carry the same ordering constraint, and it is declared as a
-// durable invariant in docs/features/218-pinokio-installer.md (invariant 2).
+// durable invariant in docs/features/archive/218-pinokio-installer.md (invariant 2).
 // Asserting it for update.js alone let a reorder of install.js's run[] — which
 // reintroduces the whole bug on every FRESH install — ship with all tests green.
 for (const [name, script] of [

@@ -24,7 +24,8 @@ module.exports = {
     //    release runs their old update.js — no step 0 — and does that update's
     //    `npm ci`/build on the bundled Node. The pin applies from their NEXT
     //    update onward. Nothing here can close that window; it is called out in
-    //    218-pinokio-installer.md open verification 2 and register row E1 so the
+    //    archive/218-pinokio-installer.md open verification 2 (register row E1,
+    //    discharged 2026-12-27) so the
     //    on-box tester expects the lag instead of reporting it as a broken pin.
     //
     //    `"ffmpeg>=6"` (ops-35, #1877) rides this SAME step for the same reason:
