@@ -9708,12 +9708,14 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
           analyzer: mockBlocker('fail'),
         },
         info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
+        speechCheck: { mode: 'off', library: 'not-needed' },
       }
     : {
         ready: true,
         completedAt: '2026-06-12T00:00:00.000Z',
         blockers: { sidecar: mockBlocker('pass'), ffmpeg: mockBlocker('pass'), tts: mockBlocker('pass'), analyzer: mockBlocker('pass') },
         info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: 8192 },
+        speechCheck: { mode: 'off', library: 'missing' },
       };
 }
 

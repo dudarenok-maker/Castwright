@@ -51,6 +51,7 @@ const allPassReadiness: SetupReadiness = {
     analyzer: { status: 'pass', cause: 'pass', message: '', remediation: '' },
   },
   info: { gpu: '', vramTotalMb: null },
+  speechCheck: { mode: 'off', library: 'not-needed' },
 };
 
 function modelsStatus(overrides: Partial<ModelsStatus> = {}): ModelsStatus {

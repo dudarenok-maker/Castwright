@@ -12162,7 +12162,7 @@ components:
 
     SetupReadiness:
       type: object
-      required: [ready, completedAt, blockers, info]
+      required: [ready, completedAt, blockers, info, speechCheck]
       properties:
         ready:
           type: boolean
@@ -12185,6 +12185,19 @@ components:
           properties:
             gpu: { type: string }
             vramTotalMb: { type: integer, nullable: true }
+        speechCheck:
+          type: object
+          required: [mode, library]
+          description: How the speech check is set. Never a blocker; `ready` does not read it.
+          properties:
+            mode:
+              type: string
+              enum: ['off', cpu, gpu]
+              description: "`off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to."
+            library:
+              type: string
+              enum: [not-needed, present, missing, unsupported]
+              description: The graphics card library for Whisper on this machine, whatever `mode` is.
 
     SetupCompleteResponse:
       type: object

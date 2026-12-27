@@ -29,6 +29,12 @@ import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { getRuntimeUpdate } from '../tts/venv-bootstrap.js';
 import { venvCorePackageInstalled } from '../tts/venv-core-package.js';
 import { probeFfmpeg } from '../diagnostics/ffmpeg.js';
+import { configValue } from '../config/resolver.js';
+import {
+  whisperGpuLibrary,
+  whisperWantsGpu,
+  type WhisperGpuLibrary,
+} from '../tts/whisper-gpu-library.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import {
   diagnoseSidecar, diagnoseTts, diagnoseFfmpeg, diagnoseAnalyzer, anyAnalyzerModelPulled,
@@ -93,6 +99,14 @@ export interface SetupReadiness {
   completedAt: string | null;
   blockers: { sidecar: BlockerDiagnosis; ffmpeg: BlockerDiagnosis; tts: BlockerDiagnosis; analyzer: BlockerDiagnosis };
   info: { gpu: string; vramTotalMb: number | null };
+  /** #6319 — how the speech check is set, and whether this machine has what it
+      needs on the graphics card. Never a blocker: `ready` does not read it. */
+  speechCheck: { mode: 'off' | 'cpu' | 'gpu'; library: WhisperGpuLibrary };
+}
+
+function speechCheckMode(): SetupReadiness['speechCheck']['mode'] {
+  if (!configValue<boolean>('qa.asr.enabled')) return 'off';
+  return whisperWantsGpu() ? 'gpu' : 'cpu';
 }
 
 export function buildSetupReadiness(input: {
@@ -103,6 +117,7 @@ export function buildSetupReadiness(input: {
   gpu: string;
   vramTotalMb: number | null;
   completedAt?: string | null;
+  speechCheck: SetupReadiness['speechCheck'];
 }): SetupReadiness {
   const blockers = {
     sidecar: input.sidecar, ffmpeg: input.ffmpeg, tts: input.tts, analyzer: input.analyzer,
@@ -112,6 +127,7 @@ export function buildSetupReadiness(input: {
     completedAt: input.completedAt ?? null,
     blockers,
     info: { gpu: input.gpu, vramTotalMb: input.vramTotalMb },
+    speechCheck: input.speechCheck,
   };
 }
 
@@ -189,6 +205,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
       gpu: models.info.gpu,
       vramTotalMb: models.info.vramTotalMb,
       completedAt: getResolvedSetupCompletedAt(),
+      speechCheck: { mode: speechCheckMode(), library: whisperGpuLibrary(REPO_ROOT) },
     }),
   );
 });

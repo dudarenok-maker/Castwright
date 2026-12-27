@@ -8385,6 +8385,19 @@ export interface components {
                 gpu: string;
                 vramTotalMb: number | null;
             };
+            /** @description How the speech check is set. Never a blocker; `ready` does not read it. */
+            speechCheck: {
+                /**
+                 * @description `off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to.
+                 * @enum {string}
+                 */
+                mode: "off" | "cpu" | "gpu";
+                /**
+                 * @description The graphics card library for Whisper on this machine, whatever `mode` is.
+                 * @enum {string}
+                 */
+                library: "not-needed" | "present" | "missing" | "unsupported";
+            };
         };
         SetupCompleteResponse: {
             /** @description ISO-8601 timestamp just written. */
