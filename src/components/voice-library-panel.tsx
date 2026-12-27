@@ -124,6 +124,8 @@ export function VoiceLibraryPanel({
      rejection (revoked / not-ready / wrong-engine 409) had nowhere to
      surface. Same local-error idiom, one component over. */
   const [myVoicesAssignError, setMyVoicesAssignError] = useState<string | null>(null);
+  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  const [myVoicesAssignNotice, setMyVoicesAssignNotice] = useState<string | null>(null);
   /* Whether any voice belongs to the open book's series (a sibling book — the
      `source === 'library'` half — that shares its author + series). The server
      tags these `inCurrentSeries`. A standalone (or a one-book series) has none,
@@ -283,6 +285,7 @@ export function VoiceLibraryPanel({
                     ? modelKeyForEngineChoice(engineChoice, ttsModelKey, qwenTier)
                     : undefined;
                   setMyVoicesAssignError(null);
+                  setMyVoicesAssignNotice(null);
                   setAssigningLibraryUuid(null);
                   const before = store.getState().cast.characters;
                   void dispatch(
@@ -336,10 +339,8 @@ export function VoiceLibraryPanel({
                            (e.g., #1953 designed-voice language mismatch, #1998
                            cloned-voice language mismatch, or #1933 cloned-voice
                            engine-readiness advisory, where #1933 takes priority
-                           over #1998 when both apply). Reuse the same inline slot
-                           the coqui-decline notice above uses, mirroring
-                           profile-drawer.tsx. */
-                        setMyVoicesAssignError(warning);
+                           over #1998 when both apply). */
+                        setMyVoicesAssignNotice(warning);
                       }
                     })
                     .catch((e) => {
@@ -356,6 +357,14 @@ export function VoiceLibraryPanel({
                 className="text-[11px] text-red-600/90 font-medium px-1"
               >
                 ⚠ {myVoicesAssignError}
+              </p>
+            )}
+            {myVoicesAssignNotice && (
+              <p
+                data-testid="voice-library-my-voices-notice"
+                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+              >
+                ⚠ {myVoicesAssignNotice}
               </p>
             )}
           </div>

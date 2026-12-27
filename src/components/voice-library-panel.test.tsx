@@ -1015,8 +1015,35 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
 
+    /* #6434 — a note, not an error: the assign succeeded. */
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('designed in Russian but this book is English');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+  });
+
+  it('#6434 the next assign clears the previous assign’s warning note', async () => {
+    assignLibraryVoiceMock.mockResolvedValueOnce({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    render(<VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marlow]} />, {
+      myVoices: [entry],
+    });
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await screen.findByTestId('voice-library-my-voices-notice');
+
+    assignLibraryVoiceMock.mockRejectedValueOnce(new Error('Refused.'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+
+    expect(await screen.findByTestId('voice-library-my-voices-error')).toHaveTextContent(
+      'Refused.',
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
   });
 });

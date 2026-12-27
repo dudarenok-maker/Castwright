@@ -2939,9 +2939,11 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
 
-    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+    /* #6434 — a note, not an error: the assign succeeded. */
+    expect(await screen.findByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
       'designed in Russian but this book is English',
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
   });
 
   /* #1998 — sibling of the #1953 case above: a CLONED voice's source clip
@@ -2971,9 +2973,35 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib-clone-lang'));
 
-    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+    expect(await screen.findByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
       'cloned in Russian, but this book is English',
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
+  });
+
+  it('#6434 the next assign clears the previous assign’s warning note', async () => {
+    assignLibraryVoice.mockResolvedValueOnce({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    /* The assign refetches the library; keep the entry so the picker stays. */
+    listVoiceLibrary.mockResolvedValueOnce({ voices: myVoicesFixture });
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    await screen.findByTestId('profile-drawer-my-voices-notice');
+
+    assignLibraryVoice.mockRejectedValueOnce(new Error('Refused.'));
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+
+    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+      'Refused.',
+    );
+    expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull();
   });
 
   /* GATE 1, owner-decided [DELTA-I5] — the explicit "Remove voice" control.

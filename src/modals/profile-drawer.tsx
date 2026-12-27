@@ -462,6 +462,8 @@ export function ProfileDrawer({
      (`engineError`/`overrideError`) rather than a global toast. */
   const [libraryActionBusy, setLibraryActionBusy] = useState<string | null>(null);
   const [libraryActionError, setLibraryActionError] = useState<string | null>(null);
+  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  const [libraryActionNotice, setLibraryActionNotice] = useState<string | null>(null);
   /* Defensive read — see EMPTY_MY_VOICES above. */
   const myVoicesEntries = useAppSelector(
     (s) => (s as { voiceLibrary?: { entries: VoiceLibraryEntry[] } }).voiceLibrary?.entries,
@@ -511,6 +513,7 @@ export function ProfileDrawer({
   async function assignMyVoice(entry: VoiceLibraryEntry) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy(entry.voiceUuid);
     try {
       /* Fix wave 2 (review) — send the drawer's PENDING `engineChoice` (local
@@ -599,10 +602,8 @@ export function ProfileDrawer({
            advisory carried by the assign response (e.g., #1953 designed-voice
            language mismatch, #1998 cloned-voice language mismatch, or #1933
            cloned-voice engine-readiness advisory, where #1933 takes priority
-           over #1998 when both apply). Reuse the same inline slot the
-           coqui-decline notice above uses — this file's existing convention
-           for a non-fatal advisory at the point of assignment. */
-        setLibraryActionError(warning);
+           over #1998 when both apply). */
+        setLibraryActionNotice(warning);
       }
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not assign this voice.');
@@ -624,6 +625,7 @@ export function ProfileDrawer({
   async function removeAssignedVoice(voiceUuid: string) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('unassign');
     try {
       const { cleared } = await dispatch(
@@ -666,6 +668,7 @@ export function ProfileDrawer({
   async function saveToMyVoices() {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('promote');
     try {
       await dispatch(
@@ -1596,6 +1599,14 @@ export function ProfileDrawer({
                     className="text-[11px] text-red-600/90 font-medium"
                   >
                     ⚠ {libraryActionError}
+                  </p>
+                )}
+                {libraryActionNotice && (
+                  <p
+                    data-testid="profile-drawer-my-voices-notice"
+                    className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                  >
+                    ⚠ {libraryActionNotice}
                   </p>
                 )}
               </div>
