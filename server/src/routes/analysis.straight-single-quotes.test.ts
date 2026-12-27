@@ -10,6 +10,10 @@ import { buildStructureEvidence } from '../analyzer/dialogue-structure/evidence.
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from '../analyzer/dialogue-structure/parser.js';
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
+import {
+  mayHoldUnreadStraightSingle,
+  usesStraightSingleQuotes,
+} from '../analyzer/dialogue-structure/straight-single.js';
 import { buildStage2Units } from '../analyzer/stage2-units.js';
 import { joinWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
@@ -220,9 +224,9 @@ describe('a chapter that does not print its speech in straight single marks (#63
     );
   });
 
-  it('curly marks beside straight single ones', () => {
-    unchanged([...LEAD, '“Go,” said Marlow.'], ['Go,']);
-    unchanged([...LEAD, '‘Go,’ said Marlow.'], ['Go,']);
+  it('too many curly marks beside the straight single ones', () => {
+    unchanged([...LEAD, '“Go,” said Marlow.', '“Stay,” said Bliss.'], ['Go,', 'Stay,']);
+    unchanged([...LEAD, '‘Go,’ said Marlow.', '‘Stay,’ said Bliss.'], ['Go,', 'Stay,']);
   });
 
   it('no more single marks than a few nested ones beside the double marks', () => {
@@ -451,7 +455,12 @@ describe('a line whose straight single quotation is not read (#6321)', () => {
     ],
     [
       'a chapter in curly marks',
-      ['“Good night,” said Bliss.', "They called it 'progress,' and 'reform,' again."],
+      [
+        '“Good night,” said Bliss.',
+        '“Is it?” said Marlow.',
+        '“It is.”',
+        "They called it 'progress,' and 'reform,' again.",
+      ],
     ],
     ['one phrase in single marks', ["They called it 'progress,' and went home."]],
     [
@@ -511,5 +520,66 @@ describe('a line whose straight single quotation is not read (#6321)', () => {
   it('keeps the speaker with the structure engine off', () => {
     const out = applyNarratorDefault(REPLY, en).map((x) => x.characterId);
     expect(out).toEqual(['bliss', 'narrator', 'marlow', 'narrator']);
+  });
+});
+
+describe('a stray curly or angle mark (#6389)', () => {
+  const said = (n: number) => Array<string>(n).fill("'Good night,' said Bliss.");
+  const chapter = (...lines: string[]) => lines.join('\n');
+  const stray = (mark: string) => `The lid had a ${mark} scratched on it.`;
+  const MARKS = ['“', '‘', '«'];
+
+  it.each(MARKS)('does not stop the speech being read: %s', (mark) => {
+    const body = chapter(stray(mark), ...said(3));
+    expect(usesStraightSingleQuotes(body)).toBe(true);
+    expect(speech(body)).toEqual(Array(3).fill('Good night,'));
+  });
+
+  it.each(MARKS)('counts as an opening double mark does, up to two to one: %s', (mark) => {
+    expect(usesStraightSingleQuotes(chapter(stray(mark), stray(mark), ...said(4)))).toBe(true);
+    expect(
+      usesStraightSingleQuotes(chapter(stray(mark), stray(mark), stray(mark), ...said(4))),
+    ).toBe(false);
+  });
+
+  it.each(MARKS)('counts for the fallback tier at one to one: %s', (mark) => {
+    expect(mayHoldUnreadStraightSingle(chapter(stray(mark), stray(mark), ...said(2)))).toBe(true);
+    expect(
+      mayHoldUnreadStraightSingle(chapter(stray(mark), stray(mark), stray(mark), ...said(2))),
+    ).toBe(false);
+  });
+
+  it.each([
+    ['“', '”'],
+    ['«', '»'],
+    ['"', '"'],
+  ])('reads no chapter that nests single marks in %s', (open, close) => {
+    const body = chapter(
+      ...Array<string>(5).fill(`${open}I told him, 'Go home,' twice,${close} she said.`),
+    );
+    expect(usesStraightSingleQuotes(body)).toBe(false);
+    expect(mayHoldUnreadStraightSingle(body)).toBe(false);
+  });
+
+  it.each([
+    ['“', '”'],
+    ['«', '»'],
+  ])('hides nothing behind a %s that is not closed on its line', (open, close) => {
+    const inline = Array<string>(3).fill(`A ${open} mark. 'Good night,' said Bliss.`);
+    expect(mayHoldUnreadStraightSingle(chapter(...inline))).toBe(true);
+    const closedLater = chapter(stray(open), ...said(3), `It ended ${close} there.`);
+    expect(usesStraightSingleQuotes(closedLater)).toBe(true);
+  });
+
+  it('skips every closed pair, also after a mark whose partner stood lines further on', () => {
+    const inside = "I wrote 'Go,' and 'Stay,' and 'Run,' there";
+    const [curly, angled] = [`“${inside},” she said.`, `«${inside},» she said.`];
+    const body = chapter(stray('“'), stray('«'), angled, curly, angled, curly);
+    expect(mayHoldUnreadStraightSingle(body)).toBe(false);
+  });
+
+  it('looks for no partner of a ‘', () => {
+    const inline = Array<string>(3).fill("A ‘ mark. 'Good night,' said Bliss. »");
+    expect(mayHoldUnreadStraightSingle(chapter(...inline))).toBe(true);
   });
 });

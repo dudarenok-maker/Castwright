@@ -497,7 +497,12 @@ export function ListenMetadataEditor({
           >
             Cancel
           </button>
-          <PrimaryButton variant="dark" onClick={onCommit} disabled={!isDirty}>
+          {/* #6424 — the server keeps the old value for a blank one of these. */}
+          <PrimaryButton
+            variant="dark"
+            onClick={onCommit}
+            disabled={!isDirty || !bookMeta.title.trim() || !bookMeta.author.trim()}
+          >
             Save changes
           </PrimaryButton>
         </div>

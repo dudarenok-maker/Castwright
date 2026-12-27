@@ -758,7 +758,20 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
     ]);
   });
 
+  it.each(['“', '‘', '«'])(
+    'reads past a stray %s from version 11, and not at version 10 (#6389)',
+    (mark) => {
+      const text = [
+        `The lid had a ${mark} scratched on it.`,
+        ...Array<string>(3).fill("'Stop!' said Bliss."),
+      ].join('\n');
+      expect(tag(text, 10)).toBe(tag(text, 9));
+      expect(tag(text, 10).split('\n')[1]).toBe("'Stop!' said Bliss.");
+      expect(tag(text, 11).split('\n')[1]).toBe("'[excited] Stop!' said Bliss.");
+    },
+  );
+
   it('is the current extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(10);
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(11);
   });
 });

@@ -3,7 +3,7 @@
    figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
 
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
-import { isRealCloser } from './dialogue-structure/parser.js';
+import { isRealCloser, repairMisprintedClosers } from './dialogue-structure/parser.js';
 import {
   isPunctuatedCloser,
   closesStraightSingle,
@@ -208,6 +208,18 @@ export function joinWrappedLines(
   conventions: LanguageConventions,
 ): { text: string } | { reason: JoinRefusal } {
   const lines = linesOf(body);
+  const english = conventions.language === 'en';
+  /* #6388 — every test below reads a misprinted closing mark as one. The lines are read
+     as one, so that a wrap is not taken for the end of a line, and a closing mark many
+     lines on still shows an opening one. `text`, which is what gets joined, is untouched. */
+  if (english) {
+    const read = repairMisprintedClosers(lines.map((l) => l.bare).join(' '));
+    let at = 0;
+    for (const l of lines) {
+      l.bare = read.slice(at, at + l.bare.length);
+      at += l.bare.length + 1;
+    }
+  }
   const abbreviations = conventions.abbreviations ?? [];
   const lengths = lines.map((l) => l.bare.length).sort((a, b) => a - b);
   const column = lengths[Math.floor(0.95 * (lengths.length - 1))] ?? 0;
@@ -242,7 +254,7 @@ export function joinWrappedLines(
 
   const furniture = findFurniture(lines);
   const book = wordsOf(body);
-  const straightSingle = conventions.language === 'en' && usesStraightSingleQuotes(body);
+  const straightSingle = english && usesStraightSingleQuotes(body);
   const opensSingle = straightSingle ? OPENS_STRAIGHT_RE : OPENS_SINGLE_RE;
   let open: Quote[] = [];
   const parts: string[] = [];
