@@ -685,6 +685,17 @@ describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
       ['a', 'Alpha ran and ran home.'],
       ['a', 'Bravo hid in the barn.'],
     ]);
+    /* Ignored, not dropped as found nowhere. */
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('does not take a start longer than a short next line for that line’s start', () => {
+    const { body: short, units: two } = lineUnits(['Alpha ran and ran home.', '“No.”']);
+    const u: Entry[] = [
+      [1, 'Alpha', 'a', { split: { start: 'No where to', who: 'b' } }],
+      [2, 'No', 'a'],
+    ];
+    expect(accepted(rebuild(short, two, u)).sentences.filter((s) => 'review' in s)).toHaveLength(1);
   });
 
   it('still rejects a start that is twice in the line', () => {
@@ -838,51 +849,72 @@ describe('rehydrateUnitsStage2 length and speakers', () => {
 });
 
 describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
-  const { units, reply } = coalfall;
-  const half = Math.floor(units.length / 2);
-  /* `reply` with `count` speakers outside the roster, from unit 1 on. */
-  const strangers = (count: number): Entry[] =>
-    reply.map((entry, i): Entry => (i < count ? [entry[0], entry[1], `stranger-${i + 1}`] : entry));
+  /* Twelve lines: the first nine spoken, the last three the narrator's. */
+  const set = synthetic(12);
+  const speakers = (who: (i: number) => string): Entry[] =>
+    set.reply.map((entry, i): Entry => [entry[0], entry[1], i < 9 ? who(i) : 'narrator']);
+  const strangers = (count: number) => speakers((i) => (i < count ? 'stranger' : 'a'));
 
-  it('keeps a reply naming a person the roster lacks, passes the id on and marks the line (#6490)', () => {
-    const result = accepted(rebuild(coalfallBody, units, strangers(8)));
-    expect(result.unknownSpeakers).toBe(8);
-    expect(result.sentences[0].characterId).toBe('stranger-1');
-    applyReviewMarks(result.sentences);
-    expect(result.sentences.slice(0, 9).map((s) => s.confidence)).toEqual([
-      ...Array<number>(8).fill(0.5),
-      0.9,
+  it('gives a person the roster lacks to the narrator at once and marks the line (#6490)', () => {
+    const result = accepted(rebuild(set.body, set.units, strangers(2)));
+    expect(result.unknownSpeakers).toBe(2);
+    expect(result.narrated).toEqual({ stranger: 2 });
+    expect(result.sentences.slice(0, 3).map((s) => s.characterId)).toEqual([
+      'narrator',
+      'narrator',
+      'a',
     ]);
+    applyReviewMarks(result.sentences);
+    expect(result.sentences.slice(0, 3).map((s) => s.confidence)).toEqual([0.5, 0.5, 0.9]);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
   });
 
-  it('passes an unknown speaker of a split on, and marks only that part', () => {
+  it('drops the mark of an unknown speaker’s line that was later given to somebody', () => {
+    const result = accepted(rebuild(set.body, set.units, strangers(1)));
+    Object.assign(result.sentences[0], { characterId: 'b', confidence: 0.95 });
+    applyReviewMarks(result.sentences);
+    expect(result.sentences[0].confidence).toBe(0.95);
+    expect('review' in result.sentences[0]).toBe(false);
+  });
+
+  it('gives only the unknown part of a split to the narrator', () => {
     const { body, units: one } = lineUnits(['Go now, then stay.']);
     const u: Entry[] = [[1, 'Go', 'a', { split: { start: 'then', who: 'stranger' } }]];
     const result = accepted(rebuild(body, one, u));
     expect(result.sentences.map((s) => [s.characterId, 'review' in s])).toEqual([
       ['a', false],
-      ['stranger', true],
+      ['narrator', true],
     ]);
   });
 
-  it('keeps unknown speakers on half the units and rejects one unit more, counting split.who', () => {
-    expect(accepted(rebuild(coalfallBody, units, strangers(half))).unknownSpeakers).toBe(half);
-    const u = strangers(half);
-    const [n, w, who] = u[half];
-    u[half] = [n, w, who, { split: { start: 'unused', who: 'stranger-split' } }];
-    expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
+  it('accepts unknown speakers on two thirds of the spoken lines and rejects one line more', () => {
+    expect(accepted(rebuild(set.body, set.units, strangers(6))).unknownSpeakers).toBe(6);
+    expect(rejected(rebuild(set.body, set.units, strangers(7)))).toMatchObject({
       reason: 'unknown-speaker',
-      detail: `unit ${units[0].id} "stranger-1"`,
-      unknownSpeakers: half + 1,
+      detail: 'unit 1 "stranger"',
+      unknownSpeakers: 7,
     });
+  });
+
+  it('counts a line spoken only in its split as a spoken line', () => {
+    const u = strangers(6);
+    u[9] = [10, 'Word9', 'narrator', { split: { start: 'said', who: 'stranger' } }];
+    u[10] = [11, 'Word10', 'narrator', { split: { start: 'said', who: 'a' } }];
+    /* Seven unknown of eleven spoken lines. */
+    expect(accepted(rebuild(set.body, set.units, u)).unknownSpeakers).toBe(7);
+  });
+
+  it('accepts one unknown speaker on the only spoken line', () => {
+    const u = set.reply.map((entry, i): Entry => [entry[0], entry[1], i ? 'narrator' : 'stranger']);
+    expect(accepted(rebuild(set.body, set.units, u)).unknownSpeakers).toBe(1);
   });
 
   it('still rejects a drifted reply that names unknown speakers', () => {
     const many = synthetic(10);
-    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'stranger']);
-    expect(rejected(rebuild(many.body, many.units, u.slice(0, 4).concat(many.reply.slice(4)))).reason).toBe(
-      'shifted',
+    const u = many.reply.map(
+      (entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, i < 4 ? 'stranger' : 'a'],
     );
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 
   const short = synthetic(10);
@@ -899,9 +931,9 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
   });
 
   it('leaves a blank speaker as empty-speaker', () => {
-    const u = strangers(half + 1);
-    u[half + 1] = [u[half + 1][0], u[half + 1][1], ' '];
-    expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
+    const u = strangers(7);
+    u[7] = [8, 'Word7', ' '];
+    expect(rejected(rebuild(set.body, set.units, u)).reason).toBe('empty-speaker');
   });
 });
 
@@ -924,7 +956,9 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     accepted(rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), cast));
   const speakerOf = (who: string, cast = CAST) => {
     const result = rebuildWith(cast, [[1, 'Word0', who], ...short.reply.slice(1)]);
-    return [result.sentences[0].characterId, result.unknownSpeakers];
+    /* An id the roster lacks is narrated (#6490); `narrated` keeps what the reply wrote. */
+    const [unknown] = Object.keys(result.narrated);
+    return [unknown ?? result.sentences[0].characterId, result.unknownSpeakers];
   };
 
   it.each([
@@ -1080,9 +1114,28 @@ describe('classifyEchoes of a line that opens with punctuation (#6490)', () => {
     expect(classes([unit, 'He left.'], [echo, 'He'])).toEqual(['own', 'own']);
   });
 
-  it('counts neither way when a neighbouring line opens the same way', () => {
-    const lines = ['“Go.”', '“No.”', 'He left.'];
-    expect(classes(lines, ['“', '“', 'He'])).toEqual(['silent', 'silent', 'own']);
+  const quoted = (count: number) => Array.from({ length: count }, (_, i) => `“Word${i}.”`);
+  const marked = (lines: string[]) => lines.map((line) => (line.startsWith('“') ? '“' : line.split(' ')[0]));
+  const kinds = (lines: string[]) => classes(lines, marked(lines));
+
+  it('counts a run of three such echoes neither way and a longer one as strays', () => {
+    const narration = Array.from({ length: 12 }, (_, i) => `Line${i} was read.`);
+    expect(kinds([...quoted(3), ...narration]).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds([...quoted(4), ...narration]).slice(0, 4)).toEqual(Array(4).fill('stray'));
+  });
+
+  it('counts them as strays when short runs make up more than a fifth of the lines', () => {
+    const block = (i: number) => [`“Go${i}.”`, `“No${i}.”`, `Line${i} was read.`];
+    const lines = Array.from({ length: 6 }, (_, i) => block(i)).flat();
+    expect(kinds(lines).filter((k) => k === 'stray')).toHaveLength(12);
+  });
+
+  it('rejects a long run of dialogue moved by one line that echoes only quote marks', () => {
+    const lines = [...Array.from({ length: 24 }, (_, i) => `Line${i} was read.`), ...quoted(24)];
+    const { body: long, units: many } = lineUnits(lines);
+    const echoes = marked(lines);
+    const u = many.map((_, i): Entry => [i + 1, echoes[i], i < 24 ? 'narrator' : i % 2 ? 'b' : 'a']);
+    expect(rejected(rebuild(long, many, u)).reason).toBe('echo-mismatch');
   });
 
   it('stays a stray when the line does not open with it', () => {

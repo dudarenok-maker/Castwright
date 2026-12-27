@@ -4166,7 +4166,15 @@ export async function attributeChapterStage2(opts: {
       return fallBack('invalid-output');
     }
     const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
-    return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
+    if (!rebuilt.ok) return fallBack(rebuilt.reason);
+    const narrated = Object.entries(rebuilt.narrated);
+    if (narrated.length) {
+      const who = narrated.map(([id, lines]) => `${JSON.stringify(id)} on ${lines} lines`);
+      console.log(
+        `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} not in the cast, given to the narrator: ${who.join(', ')}`,
+      );
+    }
+    return { sentences: rebuilt.sentences };
   };
   const result = await runStage2ChapterChunked({
     body: chapter.body,

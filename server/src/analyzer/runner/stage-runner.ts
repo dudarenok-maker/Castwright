@@ -80,8 +80,14 @@ export class StageRunner {
     const read = (text: string) => {
       const parsed = parseAndValidate(text, spec.validationSchema);
       const salvaged = parsed.ok ? null : spec.salvage?.(text);
-      return salvaged ? { ok: true as const, value: salvaged, repaired: true } : parsed;
+      return salvaged
+        ? { ok: true as const, value: salvaged, repaired: true, byLine: true }
+        : parsed;
     };
+    const repair = (attempt: object) =>
+      'byLine' in attempt
+        ? 'had broken JSON and was read line by line'
+        : 'required JSON cleanup before parse (markdown fence and/or unescaped quotes)';
 
     const start = Date.now();
     const tick = call.onWaiting ? setInterval(() => call.onWaiting!(Date.now() - start), 500) : null;
@@ -93,7 +99,7 @@ export class StageRunner {
       const firstAttempt = read(firstText);
       if (firstAttempt.ok) {
         if (firstAttempt.repaired && this.policy.warnsOnRepair) {
-          console.warn(`[${tag}] ${model} ${key} required JSON cleanup before parse (markdown fence and/or unescaped quotes)`);
+          console.warn(`[${tag}] ${model} ${key} ${repair(firstAttempt)}`);
         }
         await persistResponse(manuscriptId, key, firstText);
         return firstAttempt.value;
@@ -115,7 +121,7 @@ export class StageRunner {
       const secondAttempt = read(secondText);
       if (secondAttempt.ok) {
         if (secondAttempt.repaired && this.policy.warnsOnRepair) {
-          console.warn(`[${tag}] ${model} ${key} required JSON cleanup on retry (markdown fence and/or unescaped quotes)`);
+          console.warn(`[${tag}] ${model} ${key} on retry ${repair(secondAttempt)}`);
         }
         await persistResponse(manuscriptId, key, secondText);
         return secondAttempt.value;

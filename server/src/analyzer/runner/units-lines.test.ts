@@ -44,6 +44,14 @@ describe('readUnitsLineByLine', () => {
     ['has a delivery that is not one', `{"u":[[1,"Go","wren",{"e":"loud"}],${TWO},${THREE}]}`],
     ['has a line whose speaker cannot be read', `{"u":[[1,"Go",wren],${TWO},${THREE}]}`],
     ['has a line followed by more of it', `{"u":[[1,"Go","wren"],"sad",${TWO},${THREE}]}`],
+    [
+      'writes a delivery after its split, where it is the line’s own',
+      `{"u":[${ONE}],${TWO},[3,"He","narrator",{"split":{"start":"left","who":"wren"}},"e":"sad"]]}`,
+    ],
+    [
+      'writes a confidence after its split, inside the extras',
+      `{"u":[${ONE}],${TWO},[3,"He","narrator",{"split":{"start":"left","who":"wren"},"c":0.5}]]}`,
+    ],
   ])('reads nothing of a reply that %s', (_name, raw) => {
     expect(read(raw)).toBeNull();
   });

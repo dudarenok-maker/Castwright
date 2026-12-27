@@ -237,11 +237,17 @@ function opensWith(text: string, echo: string): boolean {
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
+/* #6490 — a mark shared with a neighbour proves nothing about where a line's answer came
+   from, so it counts neither way only in short runs and on a small share of a call. */
+export const SILENT_RUN_LENGTH = 3;
+export const SILENT_SHARE = 0.2;
+
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), is the first word of the unit before or after it, or
     neither. A punctuation echo the unit opens with names it, but is `silent`,
-    counted neither way, when a neighbour opens with it too. `echoes[i]` belongs
-    to `units[i]`. */
+    when a neighbour opens with it too, and is then counted neither way; a `silent` run
+    longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
+    call, are strays instead. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
@@ -249,7 +255,7 @@ export function classifyEchoes(
 ): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
   const firstWords = texts.map(normaliseEcho);
-  return texts.map((text, i) => {
+  const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
     if (echoesUnit(text, echoes[i])) return 'own';
     if (opensWith(text, echoes[i])) {
       const near = [texts[i - 1], texts[i + 1]];
@@ -259,6 +265,15 @@ export function classifyEchoes(
     if (echo === null) return 'stray';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
   });
+  let from = 0;
+  for (let i = 0; i <= kinds.length; i++) {
+    if (kinds[i] === 'silent') continue;
+    if (i - from > SILENT_RUN_LENGTH) kinds.fill('stray', from, i);
+    from = i + 1;
+  }
+  const silent = kinds.filter((kind) => kind === 'silent').length;
+  if (silent <= Math.max(SILENT_RUN_LENGTH, SILENT_SHARE * units.length)) return kinds;
+  return kinds.map((kind) => (kind === 'silent' ? 'stray' : kind));
 }
 
 /** Shift run lengths: against tag evidence (EV-RUN), and against a full-text
@@ -400,16 +415,19 @@ export function mapFullSpeakersOntoUnits(
 /* #6490 — below the UI's low-confidence line (0.75). */
 const REVIEW_CONFIDENCE = 0.5;
 
-/** A rebuilt sentence a person should check. The mark travels with the sentence
-    until `applyReviewMarks`. */
-export type ReviewSentence = SentenceOutput & { review?: true };
+/** A rebuilt sentence a person should check: its `split` was dropped, or its `speaker`
+    is not in the roster. The mark travels with the sentence until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: 'split' | 'speaker' };
 
-/** Lowers the confidence of the marked sentences and drops the mark. It runs
-    after the structure engine, which sets a confidence of its own. */
+/** Lowers the confidence of the marked sentences and drops the mark. It runs after the
+    structure engine, which sets a confidence of its own; a `speaker` line it gave to
+    somebody keeps that confidence. */
 export function applyReviewMarks(sentences: ReviewSentence[]): void {
   for (const sentence of sentences) {
     if (!sentence.review) continue;
-    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    if (sentence.review === 'split' || sentence.characterId === 'narrator') {
+      sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    }
     delete sentence.review;
   }
 }
@@ -434,6 +452,7 @@ export type UnitsRehydrateResult =
       evRun: ShiftRun;
       echo: EchoCounts;
       unknownSpeakers: number;
+      narrated: Record<string, number>;
     }
   | {
       ok: false;
@@ -492,13 +511,14 @@ function locateSplit(
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
 }
 
-/** #6490 — whether a split's `start` is how `unit` itself starts, or runs on from there. */
+/** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
+    be how the text goes on. */
 function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
   const words = (text: string) =>
     (cutTags(text).match(WORD_TOKEN_RE) ?? []).map((word) => wordKey(word).toLowerCase());
   const wanted = words(start);
-  const have = words(body.slice(unit.start, unit.end));
-  return wanted.length > 0 && wanted.slice(0, have.length).every((word, k) => word === have[k]);
+  const have = words(body.slice(unit.start));
+  return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
 }
 
 /* How many numbers of each kind a `unit-numbers` detail lists. */
@@ -659,6 +679,9 @@ export function resolveSentenceSpeakers(
   return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
 }
 
+/** #6490 — the most spoken lines unknown people may hold before a reply is rejected. */
+export const UNKNOWN_SPOKEN_SHARE = 2 / 3;
+
 /** Rebuild full sentences from a units reply and the body its units were cut
     from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
     the call's prompt; `narrator` counts as on it. The reply is accepted whole or
@@ -715,9 +738,12 @@ export function rehydrateUnitsStage2(
     ([, , who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
   );
   if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
-  /* #6490 — a person the roster lacks is missing from a full-text reply's prompt too, so
-     the id goes on as that reply's would. Unknown on most lines is not such a gap. */
-  if (unknownSpeakers > Math.max(echoStrayLimit(units.length), units.length / 2)) {
+  /* #6490 — a person the roster lacks is missing from a full-text reply's prompt too.
+     Unknown people holding most of the spoken lines is not such a gap: the cast is broken. */
+  const spoken = entries.filter(
+    ([, , who, extras]) => who !== 'narrator' || (extras?.split?.who ?? 'narrator') !== 'narrator',
+  ).length;
+  if (unknownSpeakers > Math.max(echoStrayLimit(units.length), spoken * UNKNOWN_SPOKEN_SHARE)) {
     return reject('unknown-speaker', `unit ${unknown[0].unit} ${JSON.stringify(unknown[0].id)}`);
   }
 
@@ -760,14 +786,20 @@ export function rehydrateUnitsStage2(
   }
 
   const sentences: ReviewSentence[] = [];
+  /* #6490 — per id the roster lacks, the sentences given to the narrator instead. */
+  const narrated: Record<string, number> = {};
   let serverStampedEmotions = 0;
   const add = (
     from: number,
     to: number,
     characterId: string,
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
-    review = false,
+    dropped = false,
   ): void => {
+    /* Where `reconcileSentenceCharacterIds` would put it, without counting as drift. */
+    const known = rosterIds.has(characterId);
+    if (!known) narrated[characterId] = (narrated[characterId] ?? 0) + 1;
+    const review = dropped ? 'split' : known ? undefined : 'speaker';
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
     if (emotion && !given.e) serverStampedEmotions++;
@@ -776,11 +808,11 @@ export function rehydrateUnitsStage2(
     sentences.push({
       id: sentences.length + 1,
       chapterId,
-      characterId,
+      characterId: known ? characterId : 'narrator',
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
-      ...(review || !rosterIds.has(characterId) ? { review: true as const } : {}),
+      ...(review ? { review } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
@@ -796,6 +828,7 @@ export function rehydrateUnitsStage2(
     evRun,
     echo,
     unknownSpeakers,
+    narrated,
   };
 }
 

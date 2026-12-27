@@ -585,18 +585,64 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
-  it('keeps a reply naming a person the roster lacks, with no full-text call (#6490)', async () => {
-    const double = unitsDouble(async (_m, _c, _p, call) => ({
-      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, i < 9 ? 'stranger' : 'narrator']),
-    }));
-    const result = await run(double.analyzer);
+  /* Nine lines given to somebody outside the roster, eleven to `wren`, the rest narrated. */
+  const strangerAt = (i: number) => (i < 9 ? 'stranger' : i < 20 ? 'wren' : 'narrator');
+  const withStranger: UnitsFn = async (_m, _c, _p, call) => ({
+    u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, strangerAt(i)]),
+  });
 
-    /* The structure engine may move a tagged line to the tag's own speaker afterwards. */
-    const unknown = result.sentences.filter((s) => s.characterId === 'stranger');
-    expect(unknown.length).toBeGreaterThan(0);
-    expect(unknown.every((s) => s.confidence! < 0.75)).toBe(true);
+  it('gives a person the roster lacks to the narrator, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(withStranger);
+    let stages: Parameters<NonNullable<SeamOptions['onStages']>>[0] | undefined;
+    const result = await run(double.analyzer, CHAPTER, { onStages: (s) => (stages = s) });
+
+    expect(result.sentences.filter((s) => s.characterId === 'stranger')).toEqual([]);
+    for (const list of [result.sentences, stages!.raw, stages!.deterministic]) {
+      expect(list.filter((s) => 'review' in s)).toEqual([]);
+    }
+    expect(stages!.raw.slice(0, 9).every((s) => s.confidence! < 0.75)).toBe(true);
+    expect(stages!.raw.slice(0, 9).every((s) => s.characterId === 'narrator')).toBe(true);
+    /* Whatever nothing else decided is still marked. */
+    const undecided = result.sentences.filter(
+      (s, i) => i < 9 && s.characterId === 'narrator',
+    );
+    expect(undecided.every((s) => s.confidence! < 0.75)).toBe(true);
     expect(double.full).not.toHaveBeenCalled();
     expect(fallbackLines()).toEqual([]);
+    expect(logLines('not in the cast')).toEqual([
+      '[analysis:stage2-units] ch=1 seq=0 not in the cast, given to the narrator: "stranger" on 9 lines',
+    ]);
+  });
+
+  it('asks the second pass about the same lines as a full reply naming that person (#6490)', async () => {
+    const asked = () => {
+      const lines: string[] = [];
+      const fn = vi.fn<NonNullable<Analyzer['runAttributionEscalation']>>(async (_m, _c, _w, prompt) => {
+        lines.push(...[...prompt.matchAll(/>>(\d+)<</g)].map((m) => m[1]));
+        return null;
+      });
+      return { lines, fn };
+    };
+    const short = asked();
+    const double = unitsDouble(withStranger);
+    await run({ ...double.analyzer, runAttributionEscalation: short.fn });
+
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    const long = asked();
+    const sentences = UNITS.map((u, i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId: strangerAt(i),
+      text: cutTags(BODY.slice(u.start, u.end)),
+      confidence: 0.9,
+    }));
+    await run({
+      ...baseDouble(async () => ({ sentences })),
+      runAttributionEscalation: long.fn,
+    });
+
+    expect(short.lines.length).toBeGreaterThan(0);
+    expect(short.lines).toEqual(long.lines);
   });
 
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
@@ -783,7 +829,11 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
 
     it('reads a reply with a missing bracket line by line, with no second request (#6490)', async () => {
       const analyzer = await endpointRefusingUnits(200, brokenReply());
+      const warned = vi.spyOn(console, 'warn');
       const result = await runOn(analyzer);
+
+      expect(warned.mock.calls.map(String).filter((m) => m.includes('required JSON cleanup'))).toEqual([]);
+      expect(warned.mock.calls.map(String).filter((m) => m.includes('read line by line'))).toHaveLength(1);
 
       expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(1);
       expect(result.sentences).toHaveLength(UNITS.length);
