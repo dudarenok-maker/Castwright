@@ -1224,9 +1224,8 @@ Every `file:line` above was re-read against `main` on 2026-12-11 unless noted.
 
 **The rule** (`dialogue-structure/straight-single.ts`). `usesStraightSingleQuotes` decides once per chapter. All must hold:
 
-- the chapter has no `“`, `‘` or `«`;
 - outside double quotations it has at least 3 marks that open a quotation and at least 3 that close one behind punctuation;
-- the smaller of those two counts is at least twice the number of opening double marks. A blank line ends a double quotation that was never closed.
+- the smaller of those two counts is at least twice the number of opening double marks, where a `“`, `‘` or `«` counts as one too (#6389, below). A blank line ends a double quotation that was never closed.
 
 In such a chapter the parser reads the pair as well as the table's pairs:
 
@@ -1238,11 +1237,11 @@ The structure engine, the short reply's units, script-review notes, the line joi
 
 **The fallback tier** (the ticket's second way), for chapters and lines the first way does not read. It only stops the narrator overwrite; it never makes a line speech and never names a speaker.
 
-- A chapter qualifies when it has no `“`, `‘` or `«`, and outside double quotations at least 2 opening and 2 punctuated closing marks, no fewer than its opening double marks.
+- A chapter qualifies when outside double quotations it has at least 2 opening and 2 punctuated closing marks, no fewer than its opening double marks (counted as above).
 - A line in it is doubtful when it holds such a mark outside a double quotation and outside every quotation that was read.
 - A sentence with no speech span on a doubtful line keeps the model's speaker, flagged (`single-unproven:<id>`, confidence below the review threshold). Script review does not note it as narration, and the narrator default with the engine off leaves it.
 
-**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 10; books pinned to 1-9 keep their text). Whichever quotation opens first wins, so a single one inside a double one is not read. The parser reads one line at a time, so a double mark that is not closed on its own line hides no single quotation; a double quotation that runs over a line end and holds a single one gets no tag, and its closing mark is not read as an opening one. In such a chapter a `"` glued to what is before it (anything but white space, an opening bracket, a dash, an ellipsis, `*`, `_` or `'`) opens no quotation either, so speech whose opening mark has lost the space before it (`said,"Go!"`) gets no tag. A dropped letter's mark behind an inserted tag (`'[excited] 'Tis`) does not open.
+**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 10; books pinned to 1-9 keep their text, and from version 11 the test counts curly and angle marks as below). Whichever quotation opens first wins, so a single one inside a double one is not read. The parser reads one line at a time, so a double mark that is not closed on its own line hides no single quotation; a double quotation that runs over a line end and holds a single one gets no tag, and its closing mark is not read as an opening one. In such a chapter a `"` glued to what is before it (anything but white space, an opening bracket, a dash, an ellipsis, `*`, `_` or `'`) opens no quotation either, so speech whose opening mark has lost the space before it (`said,"Go!"`) gets no tag. A dropped letter's mark behind an inserted tag (`'[excited] 'Tis`) does not open.
 
 - This is not limited to English: the importer does not know the language, as for double marks. On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically at versions 9 and 10. The other 8 print speech in straight single marks: 6 Chinese, 1 Spanish, 1 English.
 - On 9,015 converted chapters (7,504 of them read in single marks), version 10 puts 64,062 tags where the double-quoted original has them (366 at version 9). No tag the original gets and version 9 wrote is lost, and none is doubled. 394 tags do not follow an opening mark (619 at version 9); none of those is new at version 10.
@@ -1265,11 +1264,10 @@ The structure engine, the short reply's units, script-review notes, the line joi
 
 **Other real chapters did not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read. That is a measurement, not a rule: a chapter with two quoted phrases in single marks and no more double marks than that gets the tier, and keeps a speaker the model wrongly gave to such a line.
 
-In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never close. The other PDF cannot be joined, and reads 3.2% against 14.5%.
+In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never closed (read since #6388, below). The other PDF cannot be joined, and reads 3.2% against 14.5%.
 
 **Limits**
 
-- A chapter with a `«` or a stray curly mark is not read and gets no tier, however many straight single quotations it has. The second worst held-back book (44%) is one such chapter.
 - Heavily nested storytelling, with fewer single marks outside double ones than double marks, gets neither. The worst held-back book (57%) is one such chapter.
 - A chapter with one quotation gets neither.
 - A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is not read, and neither is a single quotation nested in a single one. The tier keeps its speaker only where a closing mark behind punctuation shows.
@@ -1278,3 +1276,30 @@ In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. I
 - A quotation that runs over a hard line end gets no emotion tag.
 
 Books analysed before need a new analysis. Emotion tags need a new import.
+
+### Misprinted closing marks and stray marks (#6388, #6389, 2026-12-27)
+
+**A curly opening mark where only a closing one can stand (#6388).** Automatic curly quotes print `‘` or `“` after a dash, an ellipsis or a space (`standard-‘`, `you. ‘`). The quotation then never closed, and what followed it was read as speech or lost. In English, `repairMisprintedClosers` (`dialogue-structure/parser.ts`) reads such a mark as `’` or `”` when both hold:
+
+1. it stands behind punctuation and before white space or the line end, or behind punctuation and a space with nothing but white space after it on the line;
+2. no real closing mark of its pair follows on the line before the same opening mark does. `Fives —“ sweeps the board.”` keeps its opener.
+
+One character is replaced by one, for reading only: stored text and offsets do not change. The parser, `isSpokenLine` and the line joiner use it. The joiner reads all its lines as one, so that a wrap is not taken for the end of a line.
+
+**One stray curly or angle mark (#6389).** It no longer stops the straight-single reading. `“`, `‘` and `«` count as opening double marks do, so the same two ratios decide. What a `“…”` or `«…»` closed on its own line nests is not counted. Tags at import follow from extractor version 11; books pinned to 10 keep their text.
+
+**Measured** on 11,134 real English chapters, old code against new:
+
+- 2,057 lines in 29 books read differently, but only 1,064 different lines: two of the books are copies of one EPUB, the book of the ticket, and 969 of the lines are in it. All but the 32 of one chapter are lines with such a mark. Those 32 are the chapter that the second rule switches on, rightly; none is switched off.
+- In the book of the ticket, speech goes from 31.3% to 38.1% of the letters in the EPUB and from 36.5% to 36.6% in the PDF.
+- Two PDF chapters are joined differently: each gets a paragraph end at a misprinted mark, and narration that was read as speech is narration again.
+- The converted-text measure above, rerun: speech given to the narrator goes from 0.45% to 0.26% on the held-back half and from 0.37% to 0.35% on the develop half. No source gets worse.
+- No parser change in the other languages. At import, three of 346 books in other languages gain tags on text in straight single marks: dialogue in the Finnish one, quoted phrases in notes in the two Spanish ones.
+
+**Limits**
+
+- A line whose real opening mark is missing is read as before.
+- A misprinted mark that is neither behind punctuation nor set apart at a line end is left alone, as is one set apart in the middle of a line, which may be a nested quotation (`: “ ‘Go,’`).
+- The cut of the short reply (`opensText` and `splitCut` in `stage2-units.ts`) still takes `‘` and `“` for opening marks. A closing one has white space after it, so it stays with its own words; only a parser tag written directly behind it would move it.
+- A plural possessive further on in the line counts as a real closing mark, so the mark stays an opening one (`‘Wait-‘ She took the boys’ hats.`).
+- A spaced opening mark behind punctuation is taken for a closing one when its own closing mark is misprinted too (`He said:“ Go.“ Then he left.`): that speech is then read as narration.

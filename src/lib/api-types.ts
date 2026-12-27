@@ -7072,6 +7072,25 @@ export interface components {
              *     when both hold one voice. Server-owned like `declinedVoiceFrom`.
              */
             declinedVoiceUuids?: string[];
+            /**
+             * @description This row was given a voice of its own while it shared one (#6283):
+             *     Assign, a preset or Auto pick for this row alone, removing a My
+             *     voices voice, "Don't reuse", or removing or moving the alias that
+             *     named it. While it equals `voiceId`, no write to that `voiceId`
+             *     reaches the row; the id only says where its voice file is. A series
+             *     rebaseline or a hand link to a prior book removes it. Server-owned,
+             *     like `sharedVoiceId`.
+             */
+            ownVoiceId?: string;
+            /**
+             * @description Marks this row's voice link as real: two cast rows of one person
+             *     share the voice written under this id (#6283). It counts only while
+             *     it equals `voiceId`, so any later change of the link voids it. A row
+             *     whose mark counts is not treated as having only borrowed its
+             *     `voiceId`. Server-owned: the whole-roster cast PUT takes it from
+             *     disk and cannot set, change or clear it; re-analysis keeps it.
+             */
+            sharedVoiceId?: string;
             tone?: {
                 warmth?: number;
                 pace?: number;

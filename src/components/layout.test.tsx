@@ -72,6 +72,7 @@ const getAnalyzerModelsMock = vi.fn();
 const getAnalysisStateMock = vi.fn();
 const mergeCharactersMock = vi.fn();
 const unlinkAliasMock = vi.fn();
+const repointAliasMock = vi.fn();
 const getBookBusyMock = vi.fn(async (..._a: unknown[]): Promise<string[]> => []);
 const linkPriorMock = vi.fn();
 
@@ -203,6 +204,7 @@ vi.mock('../lib/api', async (importOriginal) => {
          merge's re-read waits on. */
       mergeCharacters: (...args: unknown[]) => mergeCharactersMock(...args),
       unlinkAlias: (...args: unknown[]) => unlinkAliasMock(...args),
+      repointAlias: (...args: unknown[]) => repointAliasMock(...args),
       getBookBusy: (...args: unknown[]) => getBookBusyMock(...args),
       /* The drawer's manual prior-book link (review pass 3, H). */
       linkPriorCharacter: (...args: unknown[]) => linkPriorMock(...args),
@@ -292,6 +294,12 @@ vi.mock('../modals/profile-drawer', async () => {
           <button
             data-testid="mock-profile-unlink"
             onClick={() => void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'split' }).catch(() => {})}
+          />
+          <button
+            data-testid="mock-profile-repoint"
+            onClick={() =>
+              void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'move', targetCharacterId: 'other' })
+            }
           />
           <button data-testid="mock-profile-reassign" onClick={() => p.onReassignLines?.(p.character.id)} />
           <button data-testid="mock-profile-review-duplicate" onClick={() => p.onReviewDuplicate?.()} />
@@ -7224,6 +7232,43 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     } finally {
       getBookBusyMock.mockImplementation(async () => []);
     }
+  });
+
+  it.each([
+    ['a split', 'mock-profile-unlink', unlinkAliasMock],
+    ['a moved', 'mock-profile-repoint', repointAliasMock],
+  ])('%s alias takes the rows the route names off their shared voice (#6283)', async (_, button, mock) => {
+    /* A move needs a row to move the alias to. */
+    const characters = [
+      { id: 'eliza', name: 'Eliza', role: '', color: 'narrator' },
+      { id: 'other', name: 'Other', role: '', color: 'peach' },
+    ];
+    getBookStateMock.mockImplementation(async (id: string) =>
+      bookStateFor(id, null, { cast: { characters } }),
+    );
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    const eliza = () => store.getState().cast.characters.find((c) => c.id === 'eliza')!;
+    act(() => {
+      store.dispatch(
+        castActions.updateCharacter(
+          { ...eliza(), voiceId: 'v', sharedVoiceId: 'v' },
+          { routeBacked: true },
+        ),
+      );
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    mock.mockResolvedValueOnce({
+      newCharacter: { id: 'liza', name: 'Liza', role: '', color: 'narrator' },
+      impactedChapters: [],
+      alreadyPresent: false,
+      leftShare: ['eliza'],
+    });
+    fireEvent.click(await screen.findByTestId(button));
+    await waitFor(() => expect(eliza().ownVoiceId).toBe('v'));
+    expect(eliza().sharedVoiceId).toBeUndefined();
   });
 });
 

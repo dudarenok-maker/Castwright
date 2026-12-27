@@ -1078,7 +1078,7 @@ still works. Practical options, in order of preference:
   `cloneCosine`.
 - No orphaned `.pt` without an entry, and no leaked `_candidates\` dir.
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☐ P ☐ F ☒ B ☐ N/A  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. Blocked, as the precondition text above allows: there is no way to fail `/embed` alone without also breaking the clone. The automated coverage in `voice-library.test.ts` is relied on.
 
 ---
 
@@ -1320,7 +1320,7 @@ $j | ConvertTo-Json -Depth 10 | Set-Content $p -Encoding utf8
 - Also confirm the revoked-entry guard on the same route: assigning a **revoked**
   cloned entry → **409** `Consent for this voice has been revoked.`
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☒ P ☐ F ☐ B ☐ N/A  (listen for case iii owed)  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. Throwaway clone `01e278d6`; manifest and cast restored afterwards. API: (i) 409 naming Coqui XTTS v2 and the failed derive, cast unchanged; (ii) 409 naming Qwen, cast unchanged; (iii) 200, `written` `['qwen','coqui']`, warning naming Qwen; (iv) revoked entry 409 `Consent for this voice has been revoked.`, cast unchanged. Profile drawer: (i) to (iii) each show their message; the revoked case was not driven in the UI. Minor UX note, filed as #6434 and fixed in PR #6442: the (iii) success note used the same red warning styling as a refusal. Case (iii) render: chapter 3 completed (`qwen:3`, `coqui:1`, 221.1 s, QA ok), all 4 Wren segments on `xtts-01e278d6-...`. **Owed:** the owner's ear on `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-B11-wren-coqui-clone-ch3.mp3`. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A1\B-11\`.
 
 ---
 
@@ -1663,9 +1663,10 @@ review finding) — the narrator is also unioned in when any group carries a
 `characterId` that is not in `cast` at all, because `resolveNarratorChar()`
 silently substitutes the narrator for it.
 
-**Preconditions:** the narrator assigned a **revoked** cloned voice, and a chapter
-with **no** narrated title, plus at least one sentence whose `characterId` does
-not exist in `cast.json`.
+**Preconditions:** the narrator assigned a **revoked** cloned voice, plus at least
+one sentence whose `characterId` does not exist in `cast.json`. Chapter-title
+narration has no off switch any more (`server/src/routes/generation.ts` always
+builds it, about line 2252), so the narrator also has a title beat.
 
 **How to create the orphan** — hand-edit the book's segments/attribution so one
 sentence points at a bogus character id, or delete a character from `cast.json`
@@ -1679,21 +1680,19 @@ Copy-Item "$BOOK\.audiobook\cast.json" "$BOOK\.audiobook\cast.json.bak"
 ```
 
 **Steps**
-1. Turn chapter-title narration **off** (or use a chapter with an empty title) so
-   `titleText` is falsy and the title path cannot be what triggers the gate.
-2. Create the orphan (above).
-3. Revoke the narrator's cloned voice.
-4. Generate the chapter.
-5. Restore `cast.json` from the backup afterwards.
+1. Create the orphan (above).
+2. Revoke the narrator's cloned voice.
+3. Generate the chapter.
+4. Restore `cast.json` from the backup afterwards.
 
 **Expected**
-- The chapter fails with `cloned-voice-broken` naming the **narrator**, even
-  though the narrator has no title beat — proving the orphan safety net pulled it
-  into the readiness set.
+- The chapter fails with `cloned-voice-broken` naming the **narrator**. Because the
+  title beat is always present, this revoked case alone does not prove the orphan
+  safety net; C-05a's `misattributed-substitution` reason does.
 - Without the fix this chapter would have rendered the orphaned line in a
   substituted voice. It must not.
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☒ P ☐ F ☐ B ☐ N/A  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. `tam-hollis` removed from the scratch cast (restored afterwards). Narrator on revoked clone `05cea069`: `chapter_failed` `cloned-voice-broken`, `"Narrator" (revoked)`, at once. The copied book already had two unresolved orphan ids, `oduvan` (23 segments) and `coalfall` (30), which the owner's real book also has. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A1\C-05\`.
 
 **Run-3 finding (2026-07-31) — fires, and was NOT surfaced.** This exact path
 fired naturally on *Заказ Коалфолла* ch.2: `cast.json` has `mairin`/
@@ -1729,9 +1728,9 @@ drift) and remains owed:
   "N character id(s) not found in this book's cast" advisory banner naming
   the orphaned id(s).
 
-**Result (C-05a):** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result (C-05a):** ☒ P ☐ F ☐ B ☐ N/A  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. Passed on a rerun with the [PR #6415](https://github.com/dudarenok-maker/Castwright/pull/6415) fix applied: healthy clone `e530d3ae`, `cloned-voice-broken`, `"Narrator" (misattributed-substitution, orphaned characterId "oduvan")`. The first run was invalid: the clone's `.pt` was tagged for `cuda:1`, failed to deserialize and was misfiled as `recycle-storm` ([#6423](https://github.com/dudarenok-maker/Castwright/issues/6423)).
 
-**Result (C-05b):** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result (C-05b):** ☒ P ☐ F ☐ B ☐ N/A  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. Designed narrator `8434989a`: chapter completed (`qwen:3`, 226.9 s, QA ok); the `tam-hollis` segment carries `renderedFallbackCharacterId` narrator; `orphanedCharacterFallbacks` names it (with `oduvan` and `coalfall`); the Cast view shows "3 character ids need your decision".
 
 ---
 
@@ -2177,6 +2176,8 @@ a way to make the sidecar process genuinely refuse to (re)start (e.g. block
 its port, or point `LOCAL_TTS_URL` at a closed port) rather than just killing
 the running process.
 
+**2026-12-27 attempt (contrast not reproduced).** on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. The sidecar port was blocked and the sidecar killed; the supervisor refused five spawns and gave up (`TTS is DOWN`), but generation waited out two recoveries and failed as `recycle-storm` after about 11 minutes, never `(engine-unavailable)`. Filed [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426). After the port was freed, `POST /api/sidecar/restart` recovered in 3 s. The wrong-engine half passed again (see C-15). Script: `C:\Claude\Projects\castwright-workspace-onbox-1227\_run\c13-engine-unavail.cjs`.
+
 ---
 
 #### C-14 — The **assign-time wrong-engine guard** 409s, with cause-specific copy
@@ -2292,9 +2293,9 @@ generation view **open and visible** when the failure lands.
   when the underlying reason is `wrong-engine`. Repeat once against C-13's
   wrong-engine setup to confirm.
 
-**Result:** ☒ P (live toast + help link) ☐ F
-☒ B (same-chapter dedupe re-run + cross-chapter dedupe + wrong-engine
-reason-neutral repeat still owed) ☐ N/A  **Notes:** Retried
+**Result:** ☒ P ☐ F ☐ B ☐ N/A  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. All three parts passed. Same chapter: `PASS: dedupe held` (element persisted, count stayed at 1). Different chapter: chapter 4 raised its own toast after 21.9 s once run alone (an earlier attempt was a false pass: the queue had paused and the old chapter 3 toast matched). Wrong-engine copy: `"Narrator" (wrong-engine). switch the book to Qwen`, no claim that Qwen is unavailable. Also seen: an open page did not pick up an API confirm-fallback, and the queue-pause toast names the book by its internal id ([#6424](https://github.com/dudarenok-maker/Castwright/issues/6424), [PR #6425](https://github.com/dudarenok-maker/Castwright/pull/6425)). Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A1\C-15\`.
+
+Earlier partial result, 2026-09-06. **Notes:** Retried
 2026-09-06, real dev stack (`npm start` + `LAN_HTTPS=1`, real server, not
 mock). **Live toast now confirmed** (the piece blocked on 2026-09-04):
 revoked the Narrator's cloned voice on "The Coalfall Commission" (a
@@ -2818,11 +2819,15 @@ assigned to a character who speaks in most chapters. Start from a clean state
 - No stray `.tmp` files under `$WS\voices\qwen\`.
 - Record any VRAM/capacity events and which card the run used.
 
+**Result:** ☒ P ☐ F ☐ B ☐ N/A  (spot-listen owed)  **Notes:** 2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`. [PR #6415](https://github.com/dudarenok-maker/Castwright/pull/6415) fix applied. Wren on clone `01e278d6`; chapters 3 and 4 (the whole book apart from two excluded title pages). Chapter 3 `qwen:4`, 225.7 s; chapter 4 `qwen:10`, `kokoro:1`, 794.0 s; both QA ok. Wren segments 13 of 13 on the clone, no `cloned-voice-broken`, zero re-derives, `engines.qwen` unchanged, no `.tmp`. Capacity events: two sidecar self-recycles on the 8414 MB VRAM restart limit in chapter 4, the first right after Qwen 1.7B-Base loaded beside 0.6B and Kokoro, the second during a 0.6B batch (19 `chapter_recovering` ticks, committed peak 42163 MB), survived ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)). The 4 Kokoro lines are Hart, who has no Qwen voice in the original cast. Export step not run. **Owed:** spot-listen `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-D02-wren-clone-ch3-ch4.mp3`.
+
+Earlier attempt, 2026-09-06 (blocked):
+
 **Record:** chapters = 0 of 2 completed · failures = 0 (never reached a terminal
 failure — stalled and silently restarted instead) · re-derives = 0 · card =
 cuda:1 (RTX 5070 Ti, 16 GB) · peak committed = ~10.9 GB (flat) · recycles = 0
 
-**Result:** ☒ B  **Notes:** 2026-09-06, wave-12 worktree
+**Result (2026-09-06, superseded):** ☒ B  **Notes:** 2026-09-06, wave-12 worktree
 (`wt-fs38-a1-wave12`, branch `chore/ops-fs38-a1-wave12`), server :8270 / sidecar
 :9190. Preconditions verified first: `server/node_modules`, `node_modules`,
 `server/tts-sidecar/.venv` and `server/tts-sidecar/voices` all confirmed real
@@ -3391,7 +3396,7 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | B-08 | Cast sample plays in the cloned voice | **P** (#2923) | Measured, not by-ear. Cache: `POST /api/voice-library/.../sample {modelKey:"coqui-xtts-v2"}` 1st `cached:false`, 2nd `cached:true`, scoped to `xtts-<uuid>` (Coqui naming, since this run used the cloned Coqui voice per E-04's scope). Identity via sidecar `/embed`, duration-matched 11.7s: sample vs. own source clip **0.364**; vs. mismatched-speaker floor **0.026**; separate duration-mismatched sanity check **0.0037**. Clear separation, floor confirmed |
 | B-09 | Chapter renders, consistent across lines | **P** (#2923) | Measured via cosine. Genuine full-chapter generation (not splice) — EN ch2 "The Knock", `chapter_complete`, `audioQa.status:"ok"`, 206.7s, `audioEngines:{"coqui":5}`. 5 narrator lines cropped to matched 2.4s windows, embedded, compared pairwise/vs source/vs floor: pairwise **0.576–0.704**; vs source clip **0.185–0.239** (shorter window, expected); floor **-0.064 to 0.020** |
 | B-10 | Consistent across chapters | **P** (#2923) | Measured via cosine. Three genuine full-chapter generations, no splices: EN ch2 (206.7s), EN ch3 "The Pour" (770.9s, 163 segments, completed after retries from real cross-worktree GPU contention), RU ch2 (263.6s). Same book/language cross-chapter cosines **0.524–0.665** (comparable to within-chapter); floor **-0.080 to -0.018**. Different book/language (EN vs RU, same cloned voice): cross cosines **0.294–0.459** (positive, above floor, lower than same-language as expected); floor **-0.121 to -0.044** |
-| B-11 | Un-derived clone assign → 409 | | |
+| B-11 | Un-derived clone assign → 409 | **P** (listen owed for iii) | 2026-12-27 (old packages, Transformers 4): API i to iv and drawer i to iii pass; (iii) rendered on Coqui, owner's ear owed |
 | B-12 | Capacity-admission-**ON** branch of `/qwen/clone-voice` | **P** | PASS 2026-12-04 (#4944). Clone 200 on cuda:0; occupied card: 503 `noCapacity`, `neededMb` 3072, retryable, nothing partial. Memory held by another process was not refused on the tested commit (#4995). Evidence: onbox-batch-3-results/A1/. |
 | B-13 | Sidecar failure status preserved, nothing persisted | **P** | PASS 2026-12-04 (#4944), against the corrected 502 criterion (owner decision 2026-12-05, #5052): a stopped sidecar answered 502, nothing persisted, the candidate survived, and the direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/. |
 
@@ -3403,7 +3408,7 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | C-02 | Revoked → fails loud, names the voice, **zero audio, zero GPU** | **P** | Run 2026-08-31. Revoked clone assigned to "Wren": `chapter_failed` in 748 ms, `errorCode: cloned-voice-broken`, exact post-#1967 wording; `tts.log` delta pure health-check noise (no synth/derive calls); `audio/` confirmed empty |
 | C-03 | Broken voice not in this chapter doesn't fail it | **P** | Run 2026-08-31, same worktree/setup as C-02. Clone A (healthy) on Pell Hollis (ch.2 only), Clone B (revoked) on Sela (ch.3 only). Ch.2 completed normally (`chapter_complete`, `audioQa.status: "ok"`); ch.3 `chapter_failed` in 681 ms naming Sela `(revoked)`. Both halves pass |
 | C-04 | Title-beat narrator path is gated | **P** (weaker variant) | Run 5. Narrator's cloned voice revoked → chapter fails in 1s naming "Narrator" `(revoked)`, zero title audio. Weaker variant: fixture has no chapter where the narrator's ONLY usage is the title beat, so this can't isolate the title-beat path from body-line usage — matches the sheet's own documented fallback |
-| C-05 | Orphaned-characterId narrator path is gated | **F** (fires, and is **not** surfaced) | Fired naturally during the run-3 render. `cast.json` has `mairin`/`coalfall-dragon`; the analysis cache and `segments.json` have `mayrin`/`coalfall` — so **21 of 72 segments (60.3 s) rendered in the NARRATOR's voice**. Logged twice per render (`… which is not in this book's cast — falling back to the narrator voice`), **absent from `renderedFallbackByCharacter`** (`{}`), never surfaced in the UI. ECAPA confirms same voice: narrator vs mayrin **0.932**, narrator vs coalfall **0.965** (one real person across two clips = 0.891). **Not one book — 5 affected**: Playing with Fire 2.8 min, Unlocked 2.1, Exile 1.9 (incl. Silveny), Заказ Коалфолла 1.0, Everblaze 0.9. Escapes breaching the cloned-voice guarantee only by luck — every affected narrator is a *designed* voice. Filed [#2023](https://github.com/dudarenok-maker/Castwright/issues/2023). **Caught by ear by the owner**, from audio the measurements had already flagged and I had misread |
+| C-05 | Orphaned-characterId narrator path is gated | **P** | 2026-12-27 (old packages, Transformers 4): main, C-05a (rerun with [PR #6415](https://github.com/dudarenok-maker/Castwright/pull/6415)) and C-05b pass. The run-3 finding of an unsurfaced fallback ([#2023](https://github.com/dudarenok-maker/Castwright/issues/2023)) is fixed: C-05b records and surfaces it |
 | C-06 | Repairable (`.pt` deleted) → transparent re-derive, chapter completes | **P** | Run 5. `.pt` deleted, chapter generated: transparent single re-derive, chapter completed, no failure/toast |
 | C-07 | Base-model bump → same re-derive | **P** | Run 5. Stale `baseModel` triggered exactly one re-derive; two early attempts hit this box's side-11 memory pressure, a clean sidecar restart reproduced the pass |
 | C-08 ⭐ | **Transient** failure → Broken but **not bricked**; restart + re-run succeeds | **P** | Run 5. Transient derive failure marked Broken, not bricked; self-healed once the sidecar returned. Time-to-fail-fast ran ~7min on one attempt — noted, not filed as a defect |
@@ -3411,9 +3416,9 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | C-10 ⭐ | **Total erasure on revoke**, incl. the entry-dir recording | **P** | Pre-state 7 artifacts / 3 locations (`.pt`, `.json`, `__1.7b.pt`, `master.wav`, `voice.json`, 2 cached mp3s). After revoke: 200 with **no `artifactPurgeIncomplete`**; every GONE-table row gone; **wildcard sweep 0 files**; sample cache 0. Survives: entry dir + `voice.json`, `revokedAt` set, rest of consent intact, `master` block absent |
 | C-11 | Delete also removes the entry dir + clears cast refs | **P** | Unconfirmed DELETE → **409** with `usage:[{bookId, bookTitle, characterId, characterName}]`, nothing erased. `?confirm=1` → 200 `{deleted:true}`; artifacts 2→0; **entry dir removed**; the referencing character's **qwen *and* coqui** slots both cleared |
 | C-12 | Atomic `.pt`: kill mid-write leaves no truncated `.pt` | **P** (weaker variant) | Run 5, 5 attempts — never caught a truncated `.pt`; every kill landed cleanly before or after the write. Consistent with atomicity but doesn't prove concurrent interruption directly |
-| C-13 | `wrong-engine` diagnosed distinctly at render time | **P** (wrong-engine half) · **B** (engine-unavailable contrast) | Run 5. Wrong-engine half confirmed exactly. Engine-unavailable contrast not reproducible on this box — a generation request lazily relaunches the sidecar regardless of `autoStartSidecar` |
+| C-13 | `wrong-engine` diagnosed distinctly at render time | **P** (wrong-engine half) · **B** (engine-unavailable contrast) | Run 5 and 2026-12-27 (old packages, Transformers 4). Contrast not reproduced: a sidecar that cannot start is reported as `recycle-storm` ([#6426](https://github.com/dudarenok-maker/Castwright/issues/6426)) |
 | C-14 | Assign-time `wrong-engine` 409, cause-specific copy, `modelKey` wins | **P** | Run 5. All 4 assign-time wrong-engine guard scenarios confirmed |
-| C-15 | `cloned-voice-broken` toast + help link, per-chapter dedupe | **P** (live toast, help link, help page) · **B** (same-chapter dedupe re-run + cross-chapter dedupe + wrong-engine reason-neutral repeat) | 2026-09-06: live toast fired 2.3s after trigger, exact message; `More help` href `#/help?code=cloned-voice-broken`; Help view titled `Cloned voice can't render as itself`. Re-triggering the SAME chapter did not stack a second toast, initially read as dedupe holding — **withdrawn**: a round-2 pr-review-gate pass on PR #3073 (2026-09-07) found the measuring script could not distinguish dedupe working from dedupe being entirely absent (identical toast text across attempts let attempt 1's own stale toast satisfy the check). Script rewritten to verify DOM-element persistence instead; not yet re-run live, so same-chapter dedupe is owed again. A different-chapter toast could not be cleanly re-confirmed live this session — blocked by a saturated shared queue (10+ pending entries from concurrent worktree activity) and a stuck `in_progress` entry that resisted cancellation even paused; not a toast/dedupe code defect. `dedupeKey` embeds `chapterId` (source-confirmed) |
+| C-15 | `cloned-voice-broken` toast + help link, per-chapter dedupe | **P** | 2026-12-27 (old packages, Transformers 4): same-chapter dedupe, different-chapter toast and wrong-engine copy pass; live toast and help link confirmed 2026-09-06 |
 | C-16 | Broken / Repairable card chip | **P** | All 5 states confirmed on `#/voices`: Healthy=no chip, Broken(revoked/no-master/failed)=danger `Needs attention`, Repairable(stale)=warning `Will re-derive`; per-engine pill correctly shows `Qwen ⚠`/`Qwen ⟳` on the two engine-status states |
 | C-17 ⭐ | §2.3 designed self-heal + **persona survives** + re-design works | **P** | Run 7: full chapter generation (not splice) on a throwaway primary-checkout book. `.pt` deleted → chapter completed, `.pt` reappeared, `instruct`/`designModel` byte-identical, `baseModel` refreshed. Re-design confirmed working (needed a Kokoro unload first — real, correctly-diagnosed VRAM contention, not a defect). Historical run-2 `F` was already withdrawn as a #1972 splice-attribution artifact — see the detailed section |
 | C-18 | §2.3 stale `.pt` deliberately left alone | **P** | Run 7: bumped `baseModel`+`status` to bogus/stale, `.pt` present. Chapter completed, `.pt` hash/mtime unchanged, zero new derives — designed-voice presence-only check confirmed, unlike a cloned voice's C-07 |
@@ -3426,7 +3431,7 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | ID | Test | Result | Notes |
 |---|---|---|---|
 | D-01 | Concurrent multi-book render sharing a cloned voice | **P** | Run 5. Second throwaway book imported/analysed; concurrent healthy + concurrent repair-race renders both completed cleanly |
-| D-02 | Full-book render with a cloned character | **B** | 2026-07-29 attempt blocked by side-11 (§7.2 BLOCKER-1). **Partially substituted:** a per-character re-record of a cloned character into a real chapter succeeded — `splice_complete`, 58 segments, `resolvedVoiceName` = the clone's key, `asr.verdict: ok`, WER 0. **2026-09-06 re-run (wave 12): new blocker, NOT side-11.** Junctions verified present; stack up; sidecar supervised (`/restart` → 200). Fresh throwaway import + genuine Qwen clone (0.868 cosine) assigned to the protagonist. Both queued chapters entered `Generating`, but zero `/synthesize` calls ever reached the sidecar (`inflight_synth` stayed 0, `tts.log` shows none) across two full attempts; each stalled ~150–190s ("Worker has gone quiet"), then silently restarted the SAME two chapters from scratch, re-posing the "no designed Qwen voice for ... → would render in Kokoro" confirmation every time — an infinite generate/stall/restart loop that never dispatches audio. `committed_mb` stayed flat (~10.9 GB), no recycles — memory never grows enough to exercise side-11 at all. Prime suspect: a fabricated cast entry from a stray bracketed stage direction (`[excited] Run, you fools — it'll have the lot of you!`) that analysis mis-attributed as a speaking character with no voice, appearing in every stall's confirmation list. Not root-caused further — out of scope for this child. Throwaway book (`qa-test-author__standalones__d-02-throwaway-coalfall`) left in place for follow-up repro, primary checkout untouched. |
+| D-02 | Full-book render with a cloned character | **P** (spot-listen owed) | 2026-12-27 (old packages, Transformers 4), [PR #6415](https://github.com/dudarenok-maker/Castwright/pull/6415) applied: chapters 3 and 4 complete, 13/13 Wren segments on the clone, zero re-derives; two self-recycles survived ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)); export not run |
 | D-03 | Server + sidecar restart → still renders (cache-independent) | **P** (incidentally) | Proven repeatedly while isolating #1941: the on-disk `.pt` survived 6 stack restarts and rendered correctly each time from a cold cache. Not run as the sheet's scripted steps |
 | D-04 | Splice / QA-repair surface plain text (expected, KL-i) | **P** (both halves) | Splice half (Run 5): plain-text failure, no `errorCode`, names the voice + reason. QA-repair half (Run 7, after a reboot interrupted Run 6 mid-flight): tightened `qa.seg.minRatio`/`maxRatio` via the app's own config API to manufacture a genuinely QA-flagged sentence, then real QA-repair hit the revoked character and failed plain-text, same shape — thresholds restored afterward |
 
@@ -3607,7 +3612,7 @@ whose Coqui-derive half is blocked on this box's GPU capacity. The one
 Critical defect Run 1 found (#1941) was discovered *outside* the scripted
 steps, while populating an artifact set for C-10.
 
-#### Cumulative — after on-box batch 3 (2026-12-04) [current]
+#### Cumulative — after on-box batch 3 (2026-12-04) [superseded, kept for history]
 
 A-13, B-12 and B-13 passed (B-13 against its corrected 502 criterion, #5052). Only B-11 is not reached.
 
@@ -3619,6 +3624,19 @@ A-13, B-12 and B-13 passed (B-13 against its corrected 502 criterion, #5052). On
 | D (cross-cutting) | 4 | 3 | 0 | 1 | 0 | 0 |
 | E (3c) | 9 | 8 | 0 | 1 | 0 | 0 |
 | **All** | **60** | **53** | **1** | **4** | **1** | **1** |
+
+#### Cumulative — after the 2026-12-27 on-box session [current]
+
+B-11, C-05 and D-02 moved to P on old sidecar packages (Transformers 4), rig commit `ff23cbe59` (C-05a and D-02 with the [PR #6415](https://github.com/dudarenok-maker/Castwright/pull/6415) fix). B-03 and E-06 (by ear) and B-05 stay blocked. Still to be heard or re-run: B-11 (iii), D-02's spot-listen and C-13's engine-unavailable contrast ([#6426](https://github.com/dudarenok-maker/Castwright/issues/6426)).
+
+| Section | Total | P | F | B | N/A | not reached |
+|---|---|---|---|---|---|---|
+| A (3a) | 13 | 13 | 0 | 0 | 0 | 0 |
+| B (3b1) | 13 | 10 | 0 | 2 | 1 | 0 |
+| C (3b2) | 21 | 21 | 0 | 0 | 0 | 0 |
+| D (cross-cutting) | 4 | 4 | 0 | 0 | 0 | 0 |
+| E (3c) | 9 | 8 | 0 | 1 | 0 | 0 |
+| **All** | **60** | **56** | **0** | **3** | **1** | **0** |
 
 ### 7.2 Defects found
 

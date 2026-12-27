@@ -34,6 +34,7 @@ import {
   BOOKS_ROOT,
   castJsonPath,
   ensureWorkspace,
+  qwenVoicePtPath,
   qwenVoiceSidecarPath,
   stateJsonPath,
   voicesMetaPath,
@@ -75,7 +76,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink, hasSlot, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -1345,6 +1346,9 @@ export async function applyOverrideToCastFiles(
      because the walk's callback is synchronous. */
   const separatedUuid = await separatedDesignedUuid(override);
   const designedUuid = override?.engine === 'qwen' ? /^qwen-(.+)$/.exec(override.name)?.[1] : undefined;
+  /* #6409 -- is there a voice file under that name? Then a row with no uuid can only play it with
+     the uuid: the render reads `qwen-<voiceUuid ?? voiceId>`, not the name. */
+  const designedFile = !!designedUuid && existsSync(qwenVoicePtPath(override!.name));
   if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid)) {
     return {
       updated: 0,
@@ -1462,7 +1466,16 @@ export async function applyOverrideToCastFiles(
       /* Always remove the legacy singular field — normaliseCastCharacter
          already folded it into the map. */
       delete replacement.overrideTtsVoice;
-      return replacement;
+      /* #6409 -- a row with no uuid takes a name other than its own key's only with the uuid. Met
+         by voice id, a row with a voice of its own is left alone. */
+      if (designedFile && !original.voiceUuid && override!.name !== qwenStorageKey(original, original.id)) {
+        const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
+        if (hasVoice && typeof onlyBook !== 'object') return original;
+        replacement.voiceUuid = designedUuid;
+      }
+      /* #6283 — a voice chosen for one row by its own id is that row's: a later
+         write to the shared id must not overwrite it. */
+      return typeof onlyBook === 'object' ? withOwnVoice(replacement) : replacement;
     },
     onlyBook,
   );

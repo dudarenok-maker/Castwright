@@ -2353,3 +2353,134 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
     expect(after(action)).toMatchObject({ ...lent, borrowedVoice: lent });
   });
 });
+
+describe('castSlice — the shared-voice mark (#6283)', () => {
+  const marked = makeChar('bob', { voiceId: 'v', sharedVoiceId: 'v' });
+  const after = (action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState([structuredClone(marked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters[0];
+
+  it('a copied voice takes the mark from the answered row', () => {
+    const row = makeChar('bob', { voiceUuid: 'u' });
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).sharedVoiceId,
+    ).toBeUndefined();
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row: marked })).sharedVoiceId,
+    ).toBe('v');
+  });
+
+  const run = (rows: Character[], action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState(structuredClone(rows)) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters;
+  const left = { voiceId: 'v', ownVoiceId: 'v' };
+
+  it('markOwnVoice takes that row only off the share', () => {
+    const next = run(
+      [marked, { ...marked, id: 'other' }],
+      castActions.markOwnVoice({ characterId: 'bob' }),
+    );
+    expect(next[0]).toMatchObject(left);
+    expect(next[0].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual({ ...marked, id: 'other' });
+  });
+
+  it('markOwnVoice leaves a row with no counting mark as it is', () => {
+    const stale = { ...marked, sharedVoiceId: 'w' };
+    expect(run([stale], castActions.markOwnVoice({ characterId: 'bob' }))[0]).toEqual(stale);
+  });
+
+  it('a recorded "Don\'t reuse" ends the share', () => {
+    const [bob] = run(
+      [marked],
+      castActions.setDeclinedVoice({
+        characterId: 'bob',
+        declinedVoiceFrom: ['b1'],
+        declinedVoiceUuids: [],
+      }),
+    );
+    expect(bob).toMatchObject(left);
+    expect(bob.sharedVoiceId).toBeUndefined();
+  });
+
+  const source = makeChar('v', { name: 'Wren', aliases: ['Wren Sparrow'] });
+  const named = makeChar('sparrow', { name: 'Wren Sparrow', voiceId: 'v', sharedVoiceId: 'v' });
+  const unnamed = makeChar('ashby', { name: 'Ashby', voiceId: 'v', sharedVoiceId: 'v' });
+
+  /* Which rows leave the share is the route's answer (cast-aliases.ts): it reads the whole
+     series, the browser only one book. */
+  it.each([
+    [
+      'unlinking',
+      (leftShare?: string[]) =>
+        castActions.applyUnlinkAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          newCharacter: makeChar('new', { name: 'Wren Sparrow' }),
+          leftShare,
+        }),
+    ],
+    [
+      'repointing',
+      (leftShare?: string[]) =>
+        castActions.applyRepointAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          targetCharacterId: 'new',
+          leftShare,
+        }),
+    ],
+  ])('%s an alias ends the share of the rows the route names, and no other', (_what, action) => {
+    const rows = [source, named, unnamed, makeChar('new')];
+    const next = run(rows, action(['ashby']));
+    expect(next[2]).toMatchObject(left);
+    expect(next[2].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual(named);
+    expect(run(rows, action(undefined))[1]).toEqual(named);
+  });
+
+  it('a copied voice takes ownVoiceId from the answered row', () => {
+    const row = makeChar('bob', { voiceId: 'v', ownVoiceId: 'v' });
+    const [bob] = run([marked], castActions.mirrorCopiedVoice({ characterId: 'bob', row }));
+    expect(bob).toMatchObject(left);
+    const [back] = run(
+      [row],
+      castActions.mirrorCopiedVoice({ characterId: 'bob', row: makeChar('bob') }),
+    );
+    expect(back.ownVoiceId).toBeUndefined();
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+  ])('%s keeps ownVoiceId with the voice id', (_name, action) => {
+    expect(run([makeChar('bob', left)], action)[0]).toMatchObject(left);
+  });
+
+  const matchedFrom = { bookId: 'b0', characterId: 'x', bookTitle: 'One', confidence: 1 };
+
+  it.each([
+    ['a hand link puts the row back on the linked voice', 'generated', undefined],
+    ['a hand link leaves a locked row on its own voice', 'locked', 'v'],
+  ] as const)('%s', (_what, voiceState, ownVoiceId) => {
+    const [bob] = run(
+      [makeChar('bob', { ...left, voiceState })],
+      castActions.applyManualMatch({ characterId: 'bob', matchedFrom, voiceId: 'v' }),
+    );
+    expect(bob.ownVoiceId).toBe(ownVoiceId);
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+    ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
+  ])('%s keeps the mark with the voice id', (_name, action) => {
+    expect(after(action)).toMatchObject({ voiceId: 'v', sharedVoiceId: 'v' });
+  });
+});

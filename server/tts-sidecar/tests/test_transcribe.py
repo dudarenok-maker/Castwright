@@ -18,9 +18,11 @@ Pins the load-bearing srv-31 invariants:
 from __future__ import annotations
 
 import asyncio
+import gc
 import sys
 import threading
 import types
+import weakref
 from pathlib import Path
 from typing import Any, Optional
 
@@ -301,6 +303,225 @@ def test_load_still_passes_a_pinned_revision_to_a_strict_model(
     engine._ensure_loaded()
     model = strict_fake_whisper_module.instances[-1]
     assert model.kwargs.get("revision") == "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
+
+
+# ── #6342 — load from the local snapshot folder when it is complete ───────
+
+_WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+
+
+def _fake_lookup(monkeypatch, tmp_path, missing: str | None = None):
+    """Give the fake `faster_whisper` a `download_model` that answers with a
+    folder under `tmp_path`. Returns the folder and the recorded calls."""
+    folder = tmp_path / "snapshot"
+    folder.mkdir()
+    for name in _WHISPER_FILES:
+        if name != missing:
+            (folder / name).write_bytes(b"x")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def download_model(name, **kw):
+        calls.append((name, kw))
+        return str(folder)
+
+    monkeypatch.setattr(
+        sys.modules["faster_whisper"], "download_model", download_model, raising=False
+    )
+    return str(folder), calls
+
+
+def test_load_uses_local_snapshot_when_complete(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    folder, calls = _fake_lookup(monkeypatch, tmp_path)
+    engine = main.WhisperEngine()
+
+    engine._ensure_loaded()
+
+    assert calls == [("base", {"local_files_only": True})]
+    assert fake_whisper_module.instances[-1].model_name == folder
+    assert engine._model_name == "base"
+
+
+@pytest.mark.parametrize("missing", _WHISPER_FILES)
+def test_load_uses_model_name_when_a_snapshot_file_is_missing(
+    fake_whisper_module, monkeypatch, tmp_path, missing
+) -> None:
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    _fake_lookup(monkeypatch, tmp_path, missing=missing)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert fake_whisper_module.instances[-1].model_name == "base"
+
+
+def test_load_uses_model_name_when_the_lookup_raises(
+    fake_whisper_module, monkeypatch
+) -> None:
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    calls: list[str] = []
+
+    def download_model(name, **_kw):
+        calls.append(name)
+        raise OSError("not cached")
+
+    monkeypatch.setattr(
+        sys.modules["faster_whisper"], "download_model", download_model, raising=False
+    )
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert calls == ["base"]
+    assert fake_whisper_module.instances[-1].model_name == "base"
+
+
+def test_load_looks_up_the_pinned_revision(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    monkeypatch.setenv("ASR_MODEL_REVISION", "abc123")
+    folder, calls = _fake_lookup(monkeypatch, tmp_path)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert calls == [("base", {"local_files_only": True, "revision": "abc123"})]
+    model = fake_whisper_module.instances[-1]
+    assert model.model_name == folder
+    assert "revision" not in model.kwargs
+
+
+def test_load_passes_a_local_folder_model_unchanged(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    own = tmp_path / "own-model"
+    own.mkdir()
+    monkeypatch.setenv("ASR_MODEL", str(own))
+    _folder, calls = _fake_lookup(monkeypatch, tmp_path)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert calls == []
+    assert fake_whisper_module.instances[-1].model_name == str(own)
+
+
+class _FakeMelModel(_FakeWhisperModel):
+    """A load from a folder takes `folder_mels` feature bins, a load by name
+    the 128 the fake network wants."""
+
+    folder_mels = 80
+
+    def __init__(self, model_name: str, **kw: Any) -> None:
+        super().__init__(model_name, **kw)
+        mels = 128 if model_name == "large-v3" else self.folder_mels
+        self.model = types.SimpleNamespace(n_mels=128)
+        self.feature_extractor = types.SimpleNamespace(
+            mel_filters=np.zeros((mels, 201))
+        )
+
+
+@pytest.mark.parametrize("revision", [None, "abc123"])
+def test_load_goes_by_name_when_the_folder_gives_the_wrong_mel_count(
+    fake_whisper_module, monkeypatch, tmp_path, revision
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    if revision:
+        monkeypatch.setenv("ASR_MODEL_REVISION", revision)
+    else:
+        monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    folder, _calls = _fake_lookup(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+    engine = main.WhisperEngine()
+
+    engine._ensure_loaded()
+
+    first, second = fake_whisper_module.instances
+    assert (first.model_name, second.model_name) == (folder, "large-v3")
+    assert second.kwargs.get("revision") == revision
+    assert engine._model is second
+
+
+def test_the_reload_keeps_the_card_and_never_holds_two_models(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    monkeypatch.delenv("ASR_COMPUTE_TYPE", raising=False)
+    _fake_lookup(monkeypatch, tmp_path)
+    engine = main.WhisperEngine()
+    loads: list[dict[str, Any]] = []
+    models: list[weakref.ref] = []
+
+    class _Watched:
+        # Unlike `_FakeMelModel`, keeps no strong reference to itself.
+        def __init__(self, model_name: str, **kw: Any) -> None:
+            gc.collect()
+            loads.append(
+                {
+                    "kwargs": kw,
+                    "published": engine._model is not None,
+                    "earlier_alive": any(m() is not None for m in models),
+                }
+            )
+            models.append(weakref.ref(self))
+            self.model = types.SimpleNamespace(n_mels=128)
+            self.feature_extractor = types.SimpleNamespace(
+                mel_filters=np.zeros((128 if model_name == "large-v3" else 80, 201))
+            )
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _Watched)
+
+    engine._ensure_loaded(device="cuda:1")
+
+    first, second = loads
+    card = {"device": "cuda", "device_index": 1, "compute_type": "int8_float16"}
+    assert first["kwargs"] == card
+    assert second["kwargs"] == card
+    assert not second["published"], "the short model was published before the check"
+    assert not second["earlier_alive"], "two models were in memory at once"
+
+
+def test_the_reloaded_model_is_recorded_on_its_device(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    """#6319 with #6342: the model in use is the one loaded by name, so that is
+    the one whose device is recorded."""
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    _fake_lookup(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+    engine = main.WhisperEngine()
+
+    engine._ensure_loaded(device="cuda:1")
+    engine._device = "cpu"  # a later load may move the shared device
+
+    assert len(fake_whisper_module.instances) == 2
+    assert engine.device_for_request() == "cuda:1"
+
+
+def test_load_stays_on_the_folder_when_the_mel_counts_match(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    folder, _calls = _fake_lookup(monkeypatch, tmp_path)
+    monkeypatch.setattr(_FakeMelModel, "folder_mels", 128)
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert [m.model_name for m in fake_whisper_module.instances] == [folder]
+
+
+def test_load_keeps_a_local_folder_model_with_the_wrong_mel_count(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", str(tmp_path))
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert [m.model_name for m in fake_whisper_module.instances] == [str(tmp_path)]
 
 
 def test_load_is_idempotent(fake_whisper_module) -> None:

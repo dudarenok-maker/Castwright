@@ -12,6 +12,7 @@ const { setVoiceOverride, getVoices, putBookState } = vi.hoisted(() => ({
 vi.mock('../lib/api', () => ({ api: { setVoiceOverride, getVoices, putBookState } }));
 
 import { assignPresetFlow } from './assign-preset-flow';
+import { saveVoiceOverride } from './assign-voice-shared';
 import { flushBookPersistence, persistenceMiddleware } from './persistence-middleware';
 import { castSlice } from './cast-slice';
 import { chaptersSlice } from './chapters-slice';
@@ -339,5 +340,31 @@ describe('assignPresetFlow (#6259)', () => {
     expect(row(store)).toEqual(bob);
     expect(stale(store)).toBeNull();
     expect(getVoices).not.toHaveBeenCalled();
+  });
+});
+
+describe('a preset write and the shared-voice mark (#6283)', () => {
+  const marked: Character = { ...bob, sharedVoiceId: 'v_bob' };
+
+  it('Assign, a write to this row by its own id, removes the mark', async () => {
+    const store = makeStore(marked);
+    await run(store);
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(row(store).sharedVoiceId).toBeUndefined();
+  });
+
+  it('a refused write keeps it', async () => {
+    setVoiceOverride.mockRejectedValueOnce(new Error('no'));
+    const store = makeStore(marked);
+    await run(store);
+    expect(row(store).sharedVoiceId).toBe('v_bob');
+  });
+
+  it('a write by voice id, which reaches both rows, keeps it', async () => {
+    const store = makeStore(marked);
+    await (store.dispatch as unknown as AppDispatch)(
+      saveVoiceOverride('v_bob', { engine: 'kokoro', name: 'af_heart' }, { bookId: 'b1' }),
+    );
+    expect(row(store).sharedVoiceId).toBe('v_bob');
   });
 });

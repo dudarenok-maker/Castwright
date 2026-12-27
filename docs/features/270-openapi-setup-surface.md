@@ -19,7 +19,7 @@ owner: null
 > `GET /api/setup/venv/bootstrap/{id}`, `POST /api/setup/venv/bootstrap/{id}/recheck`
 
 Implementation plan: [`docs/superpowers/plans/2026-07-27-openapi-setup-surface.md`](../superpowers/plans/2026-07-27-openapi-setup-surface.md) (revision 2)
-Discovered by: [`269-ffmpeg-version-floor.md`](269-ffmpeg-version-floor.md) invariant 9 · fe-57 · [#1883](https://github.com/dudarenok-maker/Castwright/issues/1883)
+Discovered by: [`269-ffmpeg-version-floor.md`](archive/269-ffmpeg-version-floor.md) invariant 9 · fe-57 · [#1883](https://github.com/dudarenok-maker/Castwright/issues/1883)
 
 ## Benefit / Rationale
 

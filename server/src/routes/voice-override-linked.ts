@@ -44,6 +44,7 @@ import { normaliseNameKey } from '../util/safe-id.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { isDeclineSeparatedVoiceSync } from '../workspace/separated-voices.js';
 import {
+  asRejoining,
   borrowsVoiceLink,
   hasSlot,
   voiceLinkId,
@@ -173,9 +174,9 @@ voiceOverrideLinkedRouter.post(
 
       /* #6243 -- a borrowing source is written under its own id, and with no slot of its own its
          uuid may be the lender's, so it is not spread. */
-      const canonicalVoiceId = voiceLinkId(source, sourceCast.characters);
+      const canonicalVoiceId = voiceLinkId(asRejoining(source), sourceCast.characters);
       const canonicalVoiceUuid =
-        borrowsVoiceLink(source, sourceCast.characters) && !hasSlot(source)
+        borrowsVoiceLink(asRejoining(source), sourceCast.characters) && !hasSlot(source)
           ? undefined
           : source.voiceUuid;
       const sourceTokens = tokensFor(source);
@@ -220,7 +221,7 @@ voiceOverrideLinkedRouter.post(
         rows: PersistedCharacter[],
       ): boolean => {
         if (declineApart(cand, candBookId)) return false;
-        if (voiceLinkId(cand, rows) === canonicalVoiceId) return true; // shared write key
+        if (voiceLinkId(asRejoining(cand), rows) === canonicalVoiceId) return true; // shared write key
         if (BUCKET_IDS.has(cand.id)) return false;
         if (!intersects(tokensFor(cand), sourceTokens)) return false;
         if (notLinkedToPair(source, candBookId, cand.id)) return false;
@@ -525,11 +526,15 @@ async function applyToBookLocked(
     /* #6243 -- a written row that only borrowed its link loses it, as before a design
        (readRowForDesign): with no slot of its own, its uuid may be the lender's. */
     let own = c;
-    if (borrowsVoiceLink(c, cast.characters)) {
+    if (borrowsVoiceLink(asRejoining(c), cast.characters)) {
       own = withoutVoiceLink(c);
       if (!hasSlot(c)) delete own.voiceUuid;
     }
     const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
+    /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
+    delete next.ownVoiceId; // the rebaseline puts the row on the shared voice again
+    if (canonicalVoiceId === c.id) delete next.sharedVoiceId;
+    else next.sharedVoiceId = canonicalVoiceId;
     if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;
     if (override === null) {
       delete next.overrideTtsVoices;

@@ -15,7 +15,7 @@ import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { BOOK_GONE, withBookOps } from '../workspace/book-op-lock.js';
-import { borrowsVoiceLink, withoutDeadSlots, withoutVoiceLink } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, withoutDeadSlots, withoutVoiceLink, withOwnVoice } from '../workspace/borrowed-voice-link.js';
 import { withCastLocks } from '../workspace/cast-lock.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { castJsonPath } from '../workspace/paths.js';
@@ -125,9 +125,12 @@ castCopyVoiceRouter.post(
           const sourceKey = qwenVariantBaseKey(source);
 
           const linkedTo = target.matchedFrom?.bookId;
+          /* #6283 — a row on a shared voice leaves it with its link, as a borrowing row does.
+             (A full link keeps its `voiceId`; `withDeclineMark` ends the share.) */
           const borrowed =
             !linkedTo &&
-            (borrowsVoiceLink(target, cast.characters) ||
+            (withOwnVoice(target) !== target ||
+              borrowsVoiceLink(target, cast.characters) ||
               !!target.matchedFrom ||
               target.voiceId === (src.voiceId ?? src.id));
           const sameVoice = own.kind === 'voice' && qwenVariantBaseKey(own.row) === sourceKey;

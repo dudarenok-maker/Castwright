@@ -868,7 +868,7 @@ export function MiniPlayer({
                   onClick={() => jumpToIssue(-1)}
                   aria-label="Previous issue"
                   title={`Previous issue · ${issueSummary}`}
-                  className="hidden md:grid place-items-center p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-amber-300"
+                  className="hidden md:grid place-items-center p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-amber-300 mini-player-issue-button"
                 >
                   <span aria-hidden>‹⚠</span>
                 </button>
@@ -878,7 +878,7 @@ export function MiniPlayer({
                   aria-label="Next issue"
                   title={`Next issue · ${issueSummary}`}
                   data-testid="mini-player-next-issue"
-                  className="grid place-items-center p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-amber-300"
+                  className="grid place-items-center p-2 min-w-[44px] min-h-[44px] fine-pointer:min-w-0 fine-pointer:min-h-0 rounded-full hover:bg-canvas/10 text-amber-300 mini-player-issue-button"
                 >
                   <span aria-hidden>⚠›</span>
                 </button>

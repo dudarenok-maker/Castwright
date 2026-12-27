@@ -3028,6 +3028,7 @@ export function Layout() {
                             sourceCharacterId,
                             aliasName,
                             newCharacter: res.newCharacter,
+                            leftShare: res.leftShare,
                           }),
                         );
                         /* Open the Reassign Lines modal so the user can move
@@ -3054,6 +3055,7 @@ export function Layout() {
                             sourceCharacterId,
                             aliasName,
                             targetCharacterId,
+                            leftShare: res.leftShare,
                           }),
                         );
                         /* Same reassign-lines follow-up as the split path, but

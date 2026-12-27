@@ -373,6 +373,11 @@ export function ProfileDrawer({
         ? character.ttsEngine
         : 'default',
   );
+  /* #6283 — what the drawer opened with, for the Save of a row on a shared voice. */
+  const [opened] = useState(() => ({
+    engine: engineChoice,
+    qwenName: character.overrideTtsVoices?.qwen?.name,
+  }));
   /* The seed alone is not enough: `useState`'s initializer runs once at MOUNT,
      but `eligibleTtsEngines` arrives on a different fetch than the cast. On
      the `?profile=<id>` deep-link cold boot the drawer can mount while
@@ -401,12 +406,17 @@ export function ProfileDrawer({
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* #6243 — an old "Assign" left some rows with another character's voice id and
-     no voice of their own, or only a title-only `matchedFrom`. Worked out once,
-     on open: the row changes while the drawer is open (a design mirrors its slot
-     into it), and it still borrows its link afterwards. */
-  const [borrowsLink] = useState(() =>
+     no voice of their own, or only a title-only `matchedFrom`. Remembered from
+     open: a design mirrors its slot into such a row, and it still borrows its
+     link afterwards. Also read live (#6283): assigning or removing a My voices
+     voice takes a row off a shared voice while the drawer is open. */
+  const [borrowedOnOpen] = useState(() =>
     borrowsVoiceLink(character, store.getState().cast?.characters ?? []),
   );
+  const liveCast = useAppSelector((s) => s.cast?.characters);
+  const onSharedVoice = !!character.sharedVoiceId && character.sharedVoiceId === character.voiceId;
+  const borrowsLink =
+    borrowsVoiceLink(character, liveCast ?? []) || (borrowedOnOpen && !onSharedVoice);
   /* A row with its own slot and no `voiceUuid` renders from the file under `voiceId`, so
      until it has a uuid its link holds its voice. (A design first moves such a row onto a file of its
      own and drops the link: `readRowForDesign` in server/src/routes/qwen-voice.ts.)
@@ -452,6 +462,8 @@ export function ProfileDrawer({
      (`engineError`/`overrideError`) rather than a global toast. */
   const [libraryActionBusy, setLibraryActionBusy] = useState<string | null>(null);
   const [libraryActionError, setLibraryActionError] = useState<string | null>(null);
+  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  const [libraryActionNotice, setLibraryActionNotice] = useState<string | null>(null);
   /* Defensive read — see EMPTY_MY_VOICES above. */
   const myVoicesEntries = useAppSelector(
     (s) => (s as { voiceLibrary?: { entries: VoiceLibraryEntry[] } }).voiceLibrary?.entries,
@@ -501,6 +513,7 @@ export function ProfileDrawer({
   async function assignMyVoice(entry: VoiceLibraryEntry) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy(entry.voiceUuid);
     try {
       /* Fix wave 2 (review) — send the drawer's PENDING `engineChoice` (local
@@ -561,6 +574,9 @@ export function ProfileDrawer({
           );
         }
       };
+      /* #6283 — this row now has a voice of its own. Before the answer is taken, which keeps
+         every field it does not carry. */
+      dispatch(castActions.markOwnVoice({ characterId: character.id }));
       dispatch(takeCastVoices(before, castVoices, mirror));
       /* designedVoiceId/stagedVoiceUuid feed Qwen-only derived state
          (sample-subject construction, redesign/compare gating) elsewhere in
@@ -581,15 +597,14 @@ export function ProfileDrawer({
           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
         );
-      } else if (warning) {
+      }
+      if (warning) {
         /* The assign succeeded; the server's `warning` is a non-fatal
            advisory carried by the assign response (e.g., #1953 designed-voice
            language mismatch, #1998 cloned-voice language mismatch, or #1933
            cloned-voice engine-readiness advisory, where #1933 takes priority
-           over #1998 when both apply). Reuse the same inline slot the
-           coqui-decline notice above uses — this file's existing convention
-           for a non-fatal advisory at the point of assignment. */
-        setLibraryActionError(warning);
+           over #1998 when both apply). */
+        setLibraryActionNotice(warning);
       }
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not assign this voice.');
@@ -611,12 +626,17 @@ export function ProfileDrawer({
   async function removeAssignedVoice(voiceUuid: string) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('unassign');
     try {
       const { cleared } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
+      /* #6283 — the server removes the mark only when it took a voice away. */
+      if (cleared.length > 0) {
+        dispatch(castActions.markOwnVoice({ characterId: character.id }));
+      }
       for (const engine of cleared) {
         dispatch(
           castActions.clearOverrideVoiceSlot({
@@ -649,6 +669,7 @@ export function ProfileDrawer({
   async function saveToMyVoices() {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('promote');
     try {
       await dispatch(
@@ -1581,6 +1602,14 @@ export function ProfileDrawer({
                     ⚠ {libraryActionError}
                   </p>
                 )}
+                {libraryActionNotice && (
+                  <p
+                    data-testid="profile-drawer-my-voices-notice"
+                    className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                  >
+                    ⚠ {libraryActionNotice}
+                  </p>
+                )}
               </div>
             )}
 
@@ -2385,8 +2414,9 @@ export function ProfileDrawer({
                  voice to save under its own id. */
               const dropsBorrowedLink =
                 borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
-              if (hasConflict || dropsBorrowedLink) {
-                next.voiceId = undefined;
+              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+              /* #6283 — a link to an earlier book stays; only the shared id goes. */
+              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
                 next.matchedFrom = undefined;
                 next.matchFactors = undefined;
               }
@@ -2394,10 +2424,19 @@ export function ProfileDrawer({
                  character carries the same value so the UI is correct even
                  if the disk write is slow. Only when we actually designed a
                  Qwen voice and have a book to anchor the series. */
-              if (engineChoice === 'qwen' && qwenVoiceId && bookId) {
+              /* #6283 — not for a row on a shared voice whose Qwen voice is as the drawer
+                 found it: the other row may have been given another voice since, and
+                 nobody picked this one. */
+              const sharedVoiceUntouched =
+                onSharedVoice &&
+                opened.engine === 'qwen' &&
+                qwenVoiceId === opened.qwenName &&
+                !redesignApprovedRef.current;
+              if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
                 /* #6243 — its own id may name another character in another book, so a row
                    that borrowed its link is written here and nowhere else. */
                 const ownRowOnly = borrowsLink;
+                if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),

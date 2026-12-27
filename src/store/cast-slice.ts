@@ -20,6 +20,8 @@ const COPIED_VOICE_KEYS = [
   'declinedVoiceFrom',
   'declinedVoiceUuids',
   'borrowedVoice',
+  'sharedVoiceId',
+  'ownVoiceId',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -62,6 +64,26 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+/* #6283 — both voice marks stay with the `voiceId` a kept row keeps. */
+const keptMark = (existing: Character): Partial<Character> => ({
+  ...(existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {}),
+  ...(existing.ownVoiceId ? { ownVoiceId: existing.ownVoiceId } : {}),
+});
+
+/* #6283 — the client half of the server's `withOwnVoice` (borrowed-voice-link.ts): a row on a
+   shared voice leaves the share. Runs on an Immer draft. */
+function giveOwnVoice(c: Character): void {
+  if (!c.sharedVoiceId || c.sharedVoiceId !== c.voiceId) return;
+  c.ownVoiceId = c.voiceId;
+  delete c.sharedVoiceId;
+}
+
+/* #6283 — the rows the alias routes took off a shared voice (their `leftShare`). The route
+   decides: it reads the whole series, the browser only one book. Runs on Immer drafts. */
+function leaveShare(rows: Character[], ids: string[] | undefined): void {
+  for (const c of rows) if (ids?.includes(c.id)) giveOwnVoice(c);
+}
+
 /* Overlay locally-known voice / design fields onto a fresh analyser-snapshot
    entry, matched by id. The analyser doesn't know about the user's voice
    matches, designed Qwen voices, "not the same person" decisions or manually-
@@ -81,6 +103,7 @@ function overlaySnapshotEntry(existing: Character | undefined, inc: Character): 
     ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
     voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
     ...keptBorrowed(existing, inc),
+    ...keptMark(existing),
     notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
     aliases: unionAliases(existing.aliases, inc.aliases),
   };
@@ -311,6 +334,7 @@ export const castSlice = createSlice({
       if (!c) return;
       c.declinedVoiceFrom = a.payload.declinedVoiceFrom;
       c.declinedVoiceUuids = a.payload.declinedVoiceUuids;
+      giveOwnVoice(c); // #6283
     },
     /* #6243 — mirror the row the copy-voice route returned. The server has
        already written it, so there is no persist rule: only the voice keys move,
@@ -322,6 +346,12 @@ export const castSlice = createSlice({
         if (a.payload.row[key] === undefined) delete c[key];
         else Object.assign(c, { [key]: a.payload.row[key] });
       }
+    },
+    /* #6283 — mirror of a route that gave this one row a voice, or took it off, and so took it
+       off a shared voice. Local-only, no persist rule: the cast save takes the marks from disk. */
+    markOwnVoice: (s, a: PayloadAction<{ characterId: string }>) => {
+      const c = s.characters.find((x) => x.id === a.payload.characterId);
+      if (c) giveOwnVoice(c);
     },
     /* Pin a character's voice so subsequent regenerates preserve it. The
        Profile Drawer's Lock button dispatches this; the change-log slice
@@ -564,6 +594,7 @@ export const castSlice = createSlice({
             ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
             voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
             ...keptBorrowed(existing, inc),
+            ...keptMark(existing),
             notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
             aliases: unionAliases(existing.aliases, inc.aliases),
           };
@@ -648,6 +679,7 @@ export const castSlice = createSlice({
           ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
           voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
           ...keptBorrowed(existing, inc),
+          ...keptMark(existing),
           notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
           aliases: unionAliases(existing.aliases, inc.aliases),
         };
@@ -681,14 +713,16 @@ export const castSlice = createSlice({
         sourceCharacterId: string;
         aliasName: string;
         newCharacter: Character;
+        leftShare?: string[];
       }>,
     ) => {
-      const { sourceCharacterId, aliasName, newCharacter } = a.payload;
+      const { sourceCharacterId, aliasName, newCharacter, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       if (source) {
         source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       }
+      leaveShare(s.characters, leftShare); // #6283
       /* Append the new standalone character. Idempotent on id (double-
          dispatch under network retry leaves the existing entry in place,
          mirroring addCharacter). Default voiceState to 'generated' so the
@@ -724,19 +758,27 @@ export const castSlice = createSlice({
        modal, exactly as in the unlink flow. */
     applyRepointAlias: (
       s,
-      a: PayloadAction<{ sourceCharacterId: string; aliasName: string; targetCharacterId: string }>,
+      a: PayloadAction<{
+        sourceCharacterId: string;
+        aliasName: string;
+        targetCharacterId: string;
+        leftShare?: string[];
+      }>,
     ) => {
-      const { sourceCharacterId, aliasName, targetCharacterId } = a.payload;
+      const { sourceCharacterId, aliasName, targetCharacterId, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       if (!key) return;
       if (sourceCharacterId === targetCharacterId) return;
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       const target = s.characters.find((c) => c.id === targetCharacterId);
       if (!source || !target) return;
+      leaveShare(s.characters, leftShare); // #6283
       source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
-      if (key === target.name.trim().toLowerCase()) return;
       const existing = target.aliases ?? [];
-      if (!existing.some((n) => n.trim().toLowerCase() === key)) {
+      if (
+        key !== target.name.trim().toLowerCase() &&
+        !existing.some((n) => n.trim().toLowerCase() === key)
+      ) {
         target.aliases = [...existing, aliasName.trim()];
       }
     },
@@ -821,6 +863,7 @@ export const castSlice = createSlice({
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
+        delete c.ownVoiceId; // #6283 — the link puts the row back on the linked voice
         dropLentVoice(c);
       }
       if (voice) {

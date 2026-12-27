@@ -86,6 +86,15 @@ export function preserveDesignedVoicesOnCastWrite<T extends { id: string }>(
       }
       merged.voiceUuid = old.voiceUuid;
     }
+    /* #6392 — a design moved the row onto a copy of its voice, variants included, and the open
+       page dropped them with the old uuid. A variant is removed by its own route, which writes
+       disk first, so a slot that only lost them keeps disk's. */
+    type Slot = { name?: string; variants?: unknown };
+    const oldSlot = (old.overrideTtsVoices as { qwen?: Slot } | undefined)?.qwen;
+    const slots = merged.overrideTtsVoices as { qwen?: Slot } | undefined;
+    if (oldSlot?.variants && slots?.qwen && !slots.qwen.variants && slots.qwen.name === oldSlot.name) {
+      merged.overrideTtsVoices = { ...slots, qwen: { ...slots.qwen, variants: oldSlot.variants } };
+    }
     return merged as T;
   });
 }
@@ -138,6 +147,33 @@ export function preserveDeclinedVoiceFromOnCastWrite<T extends { id: string }>(
     else merged.declinedVoiceFrom = old.declinedVoiceFrom;
     if (old.declinedVoiceUuids === undefined) delete merged.declinedVoiceUuids;
     else merged.declinedVoiceUuids = old.declinedVoiceUuids;
+    return merged as T;
+  });
+}
+
+/* #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned, like `declinedVoiceFrom`
+   above: the whole-roster cast PUT takes them from disk, absent included.
+   #6413 — a design drops a row's `voiceId` with its own-voice mark, and an open page still
+   sends both: that `voiceId` is dropped here, or it would come back unmarked. So is a
+   `voiceUuid` the stored row no longer has, or the next design would write that voice's file. */
+export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
+  existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  incoming: T[],
+): T[] {
+  if (!existing.length) return incoming;
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  return incoming.map((inc) => {
+    const old = byId.get(inc.id);
+    if (!old) return inc;
+    const merged = { ...(inc as Record<string, unknown>) };
+    if (old.voiceId === undefined && merged.voiceId !== undefined && merged.voiceId === merged.ownVoiceId) {
+      delete merged.voiceId;
+      if (old.voiceUuid === undefined) delete merged.voiceUuid;
+    }
+    for (const key of ['sharedVoiceId', 'ownVoiceId']) {
+      if (old[key] === undefined) delete merged[key];
+      else merged[key] = old[key];
+    }
     return merged as T;
   });
 }

@@ -509,6 +509,8 @@ export interface UnlinkAliasResponse {
       the cast slice via a delta reducer rather than replacing the full
       list. */
   newCharacter: Character;
+  /** #6283: rows of this book that left a shared voice. */
+  leftShare?: string[];
   /** Chapters whose Phase-0a roster originally listed this alias, each
       with the IDs of sentences currently attributed to the source
       character so the Reassign Lines modal (unlink source) can render
@@ -545,6 +547,8 @@ export interface RepointAliasResponse {
   impactedChapters: UnlinkAliasImpactedChapter[];
   /** Target already carried the alias (or it equals the target's name). */
   alreadyPresent: boolean;
+  /** #6283: rows of this book that left a shared voice. */
+  leftShare?: string[];
 }
 /* POST /api/books/:bookId/cast/:characterId/voice-style/generate (single)
    and /cast/voice-style/generate-all (batch) — plan 108. The server makes

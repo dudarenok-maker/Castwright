@@ -54,7 +54,7 @@ import { mergeSeriesCast } from '../lib/merge-series-cast';
 import { resolveDisplayTtsVoice, rowSampleSubject } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { withoutBorrowedVoice } from '../lib/saved-voices';
-import { borrowsVoiceLink, hasSlot } from '../lib/voice-status';
+import { asRejoining, borrowsVoiceLink, hasSlot } from '../lib/voice-status';
 import { sampleScopeFor } from '../lib/sample-scope';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -493,13 +493,17 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           /* #6259: the server wrote the row, not what it borrows from a linked book. */
           const cur = withoutBorrowedVoice(row);
           /* #6243: the server drops a borrowed link from a row it writes. */
-          const borrowed = borrowsVoiceLink(cur, castBefore);
+          const borrowed = borrowsVoiceLink(asRejoining(cur), castBefore);
+          const voiceId = linked.canonicalVoiceId ?? cur.voiceId;
           dispatch(
             castActions.updateCharacter({
               ...cur,
               ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
               ...(borrowed && !hasSlot(cur) ? { voiceUuid: undefined } : {}),
-              voiceId: linked.canonicalVoiceId ?? cur.voiceId,
+              voiceId,
+              /* #6283 — another row's id as `voiceId` reads as borrowed without the mark. */
+              sharedVoiceId: voiceId !== id ? voiceId : undefined,
+              ownVoiceId: undefined, // the rebaseline puts the row on the shared voice again
               ttsEngine: 'qwen',
               ...(id === character.id && homeBookId === loadedBookId ? { voiceStyle: p.persona } : {}),
               overrideTtsVoices: {

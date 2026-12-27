@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import asyncio
+import os
 import sys
 import time
 import types
@@ -55,6 +56,8 @@ class _FakeModel:
 
 def _install_speechbrain_stub(monkeypatch: pytest.MonkeyPatch, *, from_hparams) -> None:
     """Stub `speechbrain.inference.speaker.EncoderClassifier.from_hparams`."""
+    # #6342 — the loader reads the HF cache; never this machine's real one.
+    monkeypatch.setenv("HF_HUB_CACHE", os.path.join(os.devnull, "hub"))
     mod_speechbrain = types.ModuleType("speechbrain")
     mod_inference = types.ModuleType("speechbrain.inference")
     mod_speaker = types.ModuleType("speechbrain.inference.speaker")
@@ -324,3 +327,70 @@ def test_embed_load_poison_is_fenced(monkeypatch: pytest.MonkeyPatch):
     res = client.post("/embed", content=pcm, headers={"X-Sample-Rate": "24000"})
     assert res.status_code == 503
     assert res.json().get("poisoned") is True
+
+
+# ── #6342 — load from the local snapshot folder when it is complete ───────
+
+_SPK_REPO = "speechbrain/spkrec-ecapa-voxceleb"
+# Written out here, not read from main, so a file dropped from the loader's
+# list turns a test red.
+_SPK_FILES = (
+    "hyperparams.yaml",
+    "embedding_model.ckpt",
+    "mean_var_norm_emb.ckpt",
+    "classifier.ckpt",
+    "label_encoder.txt",
+)
+
+
+def _load_with_cache(monkeypatch, hub) -> dict:
+    """Run a stubbed ECAPA load against the cache at `hub` and return the
+    kwargs `from_hparams` got."""
+    import main
+
+    seen: dict = {}
+    _install_speechbrain_stub(monkeypatch, from_hparams=lambda **kw: seen.update(kw))
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+    main.SpeakerEngine()._load_on("cpu")
+    return seen
+
+
+def _make_spk_snapshot(hub, missing: str | None = None) -> str:
+    repo = hub / ("models--" + _SPK_REPO.replace("/", "--"))
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text("abc123", encoding="utf-8")
+    snapshot = repo / "snapshots" / "abc123"
+    snapshot.mkdir(parents=True)
+    for name in _SPK_FILES:
+        if name != missing:
+            (snapshot / name).write_bytes(b"x")
+    return os.path.join(str(repo), "snapshots", "abc123")
+
+
+def test_load_uses_local_snapshot_when_complete(monkeypatch, tmp_path) -> None:
+    snapshot = _make_spk_snapshot(tmp_path)
+
+    assert _load_with_cache(monkeypatch, tmp_path) == {
+        "source": snapshot,
+        "overrides": {"pretrained_path": snapshot},
+        "run_opts": {"device": "cpu"},
+    }
+
+
+@pytest.mark.parametrize("missing", _SPK_FILES)
+def test_load_uses_model_name_when_a_snapshot_file_is_missing(
+    monkeypatch, tmp_path, missing
+) -> None:
+    _make_spk_snapshot(tmp_path, missing=missing)
+
+    assert _load_with_cache(monkeypatch, tmp_path) == {
+        "source": _SPK_REPO,
+        "run_opts": {"device": "cpu"},
+    }
+
+
+def test_load_uses_model_name_without_a_cache(monkeypatch, tmp_path) -> None:
+    assert _load_with_cache(monkeypatch, tmp_path) == {
+        "source": _SPK_REPO,
+        "run_opts": {"device": "cpu"},
+    }

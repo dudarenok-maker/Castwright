@@ -62,7 +62,7 @@ def _stub_poison_exit_timer(monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch):
-    fake = _FakeEngine(sleep_sec=0.0)
+    fake = _FakeEngine()
     monkeypatch.setitem(main.ENGINES, "coqui", fake)
     with TestClient(main.app) as c:
         c.app_state_fake_engine = fake  # type: ignore[attr-defined]

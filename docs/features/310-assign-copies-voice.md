@@ -469,6 +469,27 @@ Where this differs from the text above, this holds.
 - `asLinkTarget` gives a later book the row's own id, in the library scan and in `link-prior`.
 - `voiceOwner` prefers the row that holds the voice to a row linked to it.
 
+## Shared voice (#6283)
+
+A series rebaseline can put two rows of one person on one `voiceId`. Two server-owned cast fields say what that id means. The cast save takes both from disk, re-analysis keeps both, and the analyzer schema omits both.
+
+- `sharedVoiceId`: the rebaseline saves it on a row it puts on another row's id. While it equals `voiceId`, the link is real and the row is not borrowing.
+- `ownVoiceId`: the row was given a voice of its own while it shared one. While it equals `voiceId`, the row counts as borrowing, so no write by that id reaches it, with or without a row of the shared id in the book. `voiceId` stays, so a designed voice with no `voiceUuid` keeps playing from its file.
+
+`borrowsVoiceLink`, in both copies, checks in this order: own id (false), `ownVoiceId` (true), `sharedVoiceId` or a link that names a book (false), then the older rules.
+
+- `withOwnVoice` turns a counting `sharedVoiceId` into `ownVoiceId`: a preset or Auto pick with scope `book`, Assign (preset, copy, My voices), removing a My voices voice, "Don't reuse", and removing or moving an alias that alone tied the row to the share. The store has the same step (`giveOwnVoice`).
+- A series rebaseline that includes the row removes `ownVoiceId` and puts it on the shared voice again. A hand link to a prior book removes it too; a locked or tuned row keeps it.
+- A link to an earlier book (`matchedFrom.bookId`) stays on a row with `ownVoiceId`, as it does without the mark: a design or emotion variant drops only `voiceId` and the mark (except a variant on a row that renders the linked voice, with no slot or one on the link's file: it is added there and nothing is dropped), a drawer Save drops only `voiceId`, and a series rebaseline (server and browser) reads the row without the mark (`asRejoining`).
+- Which rows an alias edit takes off a share (`rowsLeavingShare`, `server/src/routes/cast-aliases.ts`): the alias taken off a row ties it to every row that carries it, so a row on the share that was tied that way, the row losing the alias included, leaves unless another name still ties it to the source or to the row with the id. Rows in other books of the series are written too, under `withBookOps` and `withCastLocks`; a book that cannot be read is passed over, and writing a repaired book without the repair epoch refuses the whole edit (`book_repaired_reload`). The route answers `leftShare`, the ids in the open book, and the store mirrors those.
+- The profile drawer reads the borrowing state live, so an assign or a removal inside an open drawer counts at once. Saving a row on a shared voice with its Qwen voice unchanged writes nothing to the series.
+- A row rebaselined before #6283 has no mark until the next rebaseline.
+- A design of a row that left the share writes a voice of its own (#6392). `readRowForDesign` copies her base and variants to a new `voiceUuid` when another character holds the one she has (a library slot only loses the uuid, as it renders from its own file). The move happens when the design lands, inside the design lock: the request passes `deferShared`, so nothing is written for a design that is skipped, refused, stopped or fails before then, and requests that overlap have nothing to put back. A failure after the move leaves her on a whole copy, which sounds the same; no file another row uses is deleted. A row still on the share is not borrowing, so a design there changes both. A preview moves nothing; Keep moves the row and carries the preview. A design that moves the row records the new key in a base preview still waiting on the old one (`rowMovedTo` in its manifest), so Keep takes it too. A copy is recorded with an own stamp, not the empty "Don't reuse" record, so a series rebaseline still unifies the row. A later book that follows the row by link stays on the old `voiceUuid`.
+- A redesign gives a same-id row with no voice the name and the `voiceUuid` together, and leaves a row with a voice of its own alone (#6409, `applyOverrideToCastFiles`; a write naming the row itself still reaches it).
+- A design drops `voiceId` and `ownVoiceId`, and an open page still sends both, so the cast save drops a `voiceId` that the stored row lacks and that equals the incoming mark, and with it a `voiceUuid` the stored row lacks (#6413). The save also keeps the variants of a slot the page sends without any: the page drops them when a uuid changes.
+- Not covered: a design of the other row still writes the voice file a row that left the share renders until she has moved, so it can change her (#6429).
+- Not covered: an emotion variant on a linked row that renders the linked voice is still added to that voice, so it can replace the linked character's variant of the same emotion.
+
 ## Test plan
 
 ### Automated coverage
