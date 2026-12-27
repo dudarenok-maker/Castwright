@@ -513,6 +513,56 @@ describe('generation-stream-runner (queue-sole concurrency)', () => {
     );
   });
 
+  describe('replayed completions and the run summary (#6420)', () => {
+    function openChapter4() {
+      const { store, runner } = makeRunner();
+      holdChapterRows(store, 'b1');
+      store.dispatch(
+        chaptersSlice.actions.setChapters([ch(3, { state: 'done', progress: 1 }), ch(4)]),
+      );
+      runner.open('b1', 'kokoro-v1', { chapterIds: [4] }, { chapterId: 4 });
+      const tick = onTickFor('b1', 4);
+      const rollups = () =>
+        store.getState().changeLog.events.filter((e) => e.type === 'generation_run_complete');
+      return { tick, rollups };
+    }
+    const resumeFrom = {
+      type: 'resume_from',
+      resumeFromCompletedChapterIds: [3],
+    } as GenerationTick;
+    const complete = (chapterId: number) =>
+      ({ type: 'chapter_complete', chapterId }) as GenerationTick;
+    const idle = { type: 'idle' } as GenerationTick;
+
+    it('logs no run summary when the only completion was a replay', () => {
+      const { tick, rollups } = openChapter4();
+      tick(resumeFrom);
+      tick(complete(3));
+      tick({ type: 'chapter_failed', chapterId: 4, errorReason: 'boom' } as GenerationTick);
+      tick(idle);
+      expect(rollups()).toHaveLength(0);
+    });
+
+    it('names only the rendered chapter beside a replayed one', () => {
+      const { tick, rollups } = openChapter4();
+      tick(resumeFrom);
+      tick(complete(3));
+      tick(complete(4));
+      tick(idle);
+      expect(rollups().map((e) => [e.title, e.note])).toEqual([['Generated 1 chapter', 'Chapter 4.']]);
+    });
+
+    it('counts every completion on a stream with no resume_from', () => {
+      const { tick, rollups } = openChapter4();
+      tick(complete(3));
+      tick(complete(4));
+      tick(idle);
+      expect(rollups().map((e) => [e.title, e.note])).toEqual([
+        ['Generated 2 chapters', 'Chapters 3–4.'],
+      ]);
+    });
+  });
+
   it('refreshes the viewed book’s snapshot from rows on a progress tick', () => {
     const { store, runner } = makeRunner();
     holdChapterRows(store, 'b1');

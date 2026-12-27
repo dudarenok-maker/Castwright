@@ -113,6 +113,9 @@ interface OpenHandle {
      event with the full list — keeps the activity feed from drowning in
      per-chapter audit rows on long runs. */
   completedChapterIds: number[];
+  /** #6420 -- ids the latest `resume_from` named: already on disk and not rendered by this stream,
+      so their replayed chapter_complete stays out of the rollup. */
+  resumedChapterIds: Set<number>;
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
       tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
@@ -347,6 +350,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       modelKey,
       chapterIds: ids,
       completedChapterIds: [],
+      resumedChapterIds: new Set(),
       startedPending: true,
       review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
@@ -410,8 +414,10 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         }),
       );
     }
-    if (ev.type === 'chapter_complete' && ev.chapterId != null) {
-      if (sliceMatchesHandle) {
+    if (ev.type === 'resume_from') {
+      handle.resumedChapterIds = new Set(ev.resumeFromCompletedChapterIds);
+    } else if (ev.type === 'chapter_complete' && ev.chapterId != null) {
+      if (sliceMatchesHandle && !handle.resumedChapterIds.has(ev.chapterId)) {
         /* Accumulate — do NOT dispatch a per-chapter event. The rollup goes
            out once on close (run drain / pause). De-dupe so a retry tick or
            re-emitted SSE message doesn't double-count. */
