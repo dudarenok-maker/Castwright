@@ -2490,16 +2490,20 @@ export function Layout() {
           previously these only surfaced in generation.tsx, so a top-bar Load
           error silently reverted the pill to idle. Gated on the same flag as
           the pill itself, so notices from a book-less Load also surface.
-          Server-reported conditions (Coqui extras, a Whisper model that cannot
-          load, #2131) mount it on their own. */}
+          Server-reported conditions (Coqui extras, the Whisper graphics card
+          library, a Whisper model that cannot load, #2131) mount it on their
+          own. */}
       {(showTtsControls ||
         ttsLifecycle.sidecarHealth?.coquiExtras ||
+        ttsLifecycle.sidecarHealth?.whisperGpu ||
         ttsLifecycle.asr.loadFailureToShow) && (
         <TtsNoticeBanner
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
           tripNotice={ttsLifecycle.tripNotice}
           coquiExtras={ttsLifecycle.sidecarHealth?.coquiExtras ?? null}
+          whisperGpu={ttsLifecycle.sidecarHealth?.whisperGpu ?? null}
+          onWhisperInstallStarted={ttsLifecycle.refreshHealth}
           asrLoadFailedModel={ttsLifecycle.asr.loadFailureToShow ?? null}
           onDismissAsrLoadFailure={ttsLifecycle.asr.dismissLoadFailure}
           onDismiss={ttsLifecycle.dismissNotices}

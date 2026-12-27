@@ -197,3 +197,118 @@ describe('WhisperInstall', () => {
     });
   });
 });
+
+describe('WhisperInstall — the graphics card library (#6319)', () => {
+  const MISSING =
+    'Whisper is set to run on the graphics card, but it needs one more download (about 600 MB). Until then it runs on the CPU.';
+
+  function server(
+    detect: { installed: boolean; gpuLibrary: string },
+    job: Record<string, unknown> = {},
+    asrGpuReady: boolean | null = null,
+  ) {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith('/detect')) {
+        return Promise.resolve(
+          jsonResponse({ state: detect.installed ? 'ready' : 'not-installed', ...detect }),
+        );
+      }
+      if (url.endsWith('/install') && init?.method === 'POST') {
+        return Promise.resolve(jsonResponse({ id: '1', step: null, error: null, ...job }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.spyOn(api, 'getSidecarHealth').mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      asrGpuReady,
+    });
+  }
+
+  function chooseDevice(device: string) {
+    vi.spyOn(api, 'getConfig').mockResolvedValue({
+      values: { 'qa.asr.device': { effective: device } },
+    } as unknown as ConfigResponse);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+
+  it('missing with the graphics card chosen: amber, the sentence, and Download posts once', async () => {
+    server({ installed: true, gpuLibrary: 'missing' }, { status: 'detecting', libraryStep: null });
+    chooseDevice('cuda');
+    render(<WhisperInstall />);
+    const card = await screen.findByTestId('whisper-install-library-missing');
+    expect(card.className).toContain('amber');
+    expect(card).toHaveTextContent(MISSING);
+    const button = screen.getByRole('button', { name: 'Download' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('missing with the CPU chosen stays the installed view', async () => {
+    server({ installed: true, gpuLibrary: 'missing' });
+    chooseDevice('cpu');
+    render(<WhisperInstall />);
+    await screen.findByTestId('whisper-install-ready');
+    expect(screen.queryByText(MISSING)).not.toBeInTheDocument();
+  });
+
+  it('does not say Whisper is on the CPU when the voice engine can use the card', async () => {
+    server({ installed: true, gpuLibrary: 'missing' }, {}, true);
+    chooseDevice('cuda');
+    render(<WhisperInstall />);
+    await screen.findByTestId('whisper-install-ready');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText(MISSING)).not.toBeInTheDocument();
+  });
+
+  it('unsupported says Whisper runs on the CPU', async () => {
+    server({ installed: true, gpuLibrary: 'unsupported' });
+    chooseDevice('cuda');
+    render(<WhisperInstall />);
+    await screen.findByTestId('whisper-install-ready');
+    expect(screen.getByText(/On this machine Whisper runs on the CPU\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])(
+    'points to the Speech check item, not to SEG_ASR_ENABLED (installed: %s)',
+    async (installed) => {
+      server({ installed, gpuLibrary: 'not-needed' });
+      const { container } = render(<WhisperInstall />);
+      await screen.findByTestId(
+        installed ? 'whisper-install-ready' : 'whisper-install-not-detected',
+      );
+      expect(container).toHaveTextContent('Speech check item in the setup wizard');
+      expect(container).not.toHaveTextContent('SEG_ASR_ENABLED');
+    },
+  );
+
+  it.each([
+    ['running', 'installing', 'whisper-install-job', 'Downloading the graphics card library'],
+    ['failed', 'error', 'whisper-install-error', 'The library could not be installed.'],
+  ])(
+    'a job with a %s library step comes before the installed view',
+    async (libraryStep, status, testId, text) => {
+      server(
+        { installed: true, gpuLibrary: 'missing' },
+        {
+          status,
+          libraryStep,
+          step: libraryStep === 'running' ? 'Downloading the graphics card library' : null,
+          error: libraryStep === 'failed' ? 'The library could not be installed.' : null,
+        },
+      );
+      chooseDevice('cuda');
+      render(<WhisperInstall />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+      expect(await screen.findByTestId(testId)).toHaveTextContent(text);
+      expect(screen.queryByTestId('whisper-install-ready')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('whisper-install-library-missing')).not.toBeInTheDocument();
+    },
+  );
+});

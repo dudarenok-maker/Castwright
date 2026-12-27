@@ -7755,6 +7755,15 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6319 — where the graphics card library for Whisper stands. Present only
+     when Whisper is set to the card and there is something to say. */
+  whisperGpu?: {
+    status: 'missing' | 'installing' | 'installed' | 'failed' | 'not-working';
+    message: string;
+  };
+  /* #6319 — the voice engine's own answer: can Whisper use the card. null on an
+     older sidecar, or when it is set to the CPU. */
+  asrGpuReady?: boolean | null;
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them
@@ -7975,6 +7984,15 @@ async function realGetSidecarHealth(): Promise<SidecarHealth> {
      parse from the Node route as having come from the sidecar layer, so
      the UI's distinguisher logic stays clean. */
   return { ...body, proxy: body.proxy ?? 'sidecar' };
+}
+
+/* #6319 — start the Whisper install (only the graphics card library when that
+   is all that is missing). A refusal carries the server's own sentence. */
+async function realInstallWhisper(): Promise<void> {
+  const res = await fetch('/api/whisper/install', { method: 'POST' });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(body?.error ?? `The install could not be started (HTTP ${res.status}).`);
 }
 
 /* fs-23 — Model Manager inventory. The Node route does the FS sizing + probe
@@ -9832,6 +9850,19 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
         ? 'cuda'
         : null,
     ...seeded,
+  };
+}
+
+/* #6319 — moves a seeded Whisper graphics card line to "installing". */
+async function mockInstallWhisper(): Promise<void> {
+  await wait(80);
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
+  if (!seeded?.whisperGpu) return;
+  seeded.whisperGpu = {
+    status: 'installing',
+    message:
+      'Downloading what Whisper needs to run on the graphics card (about 600 MB). Until it is done, Whisper runs on the CPU.',
   };
 }
 
@@ -11889,6 +11920,7 @@ const real = {
   subscribeSingleDesign: realSubscribeSingleDesign,
   getSingleDesignStatus: realGetSingleDesignStatus,
   getSidecarHealth: realGetSidecarHealth,
+  installWhisper: realInstallWhisper,
   getModelInventory: realGetModelInventory,
   removeModel: realRemoveModel,
   getGpuQueueState: realGetGpuQueueState,
@@ -12245,6 +12277,7 @@ const mock = {
   subscribeSingleDesign: mockSubscribeSingleDesign,
   getSingleDesignStatus: mockGetSingleDesignStatus,
   getSidecarHealth: mockGetSidecarHealth,
+  installWhisper: mockInstallWhisper,
   getModelInventory: mockGetModelInventory,
   removeModel: mockRemoveModel,
   getGpuQueueState: mockGetGpuQueueState,
