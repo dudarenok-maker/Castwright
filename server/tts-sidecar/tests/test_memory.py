@@ -299,13 +299,11 @@ def test_should_restart():
     assert main._should_restart(99999, 0) is False  # disabled ceiling
 
 
-def test_schedule_restart_is_idempotent(monkeypatch):
+def test_schedule_restart_is_idempotent(monkeypatch, drain):
     """Two over-ceiling ticks schedule exactly ONE exit (the flag guards it).
-    `_restart_now` is patched so the timer can't actually kill pytest; we
-    wait past the flush delay to confirm it fired once. With nothing in flight
-    (srv-17c) the drain returns immediately, so this is also the no-wait path."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
+    The `drain` fixture patches `_restart_now` so the timer can't actually kill
+    pytest. With nothing in flight (srv-17c) the drain returns immediately, so
+    this is also the no-wait path."""
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)  # nothing to drain → exits at once
@@ -315,10 +313,7 @@ def test_schedule_restart_is_idempotent(monkeypatch):
     assert main._restart_scheduled is True
     assert main._restart_pending is True  # new synth now fast-fails 503
 
-    # Let the single scheduled timer fire (into the patched no-op) before the
-    # monkeypatch is torn down — otherwise a late real exit would kill the suite.
-    time.sleep(main._POISON_EXIT_DELAY_MS / 1000.0 + 0.5)
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
 
 
 # --- srv-17c: drain in-flight synth before the recycle self-exit ---
@@ -356,54 +351,46 @@ def test_max_text_length_parsing(monkeypatch):
     assert main._max_text_length() == 0
 
 
-def test_drain_waits_for_inflight_then_exits(monkeypatch):
+def test_drain_waits_for_inflight_then_exits(monkeypatch, drain):
     """The drain holds the exit while a synth is in flight, then fires `_restart_now`
     once the counter reaches 0 — so the in-flight chapter finishes on its worker
     instead of failing."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # one chapter mid-synth
 
-    t = threading.Thread(target=main._drain_then_restart, args=(5000,), daemon=True)
+    def finish_synth_on_second_poll():
+        if len(drain.polls) == 2:
+            monkeypatch.setattr(main, "_inflight_synth", 0)
+
+    drain.on_poll = finish_synth_on_second_poll
+    t = threading.Thread(target=main._drain_then_restart, args=(60000,), daemon=True)
     t.start()
 
-    time.sleep(0.3)
-    assert calls == []  # still draining — must NOT have exited yet
-
-    monkeypatch.setattr(main, "_inflight_synth", 0)  # synth finished
-    time.sleep(0.6 + 0.05 + 0.25)  # one poll + flush + margin
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == [[], []], "must keep draining, without exiting, while synth is in flight"
 
 
-def test_drain_grace_expiry_exits_anyway(monkeypatch):
+def test_drain_grace_expiry_exits_anyway(monkeypatch, drain):
     """If the grace expires with a synth STILL in flight, exit regardless — the
     server's in-worker recovery re-renders that chapter (best-effort drain)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # never drains
 
     t = threading.Thread(target=main._drain_then_restart, args=(600,), daemon=True)
     t.start()
 
-    time.sleep(1.0 + 0.05 + 0.35)  # ~2 polls (grace) + flush + margin
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert len(drain.polls) == 2  # 600ms grace at 500ms a poll
 
 
-def test_drain_disabled_exits_immediately(monkeypatch):
+def test_drain_disabled_exits_immediately(monkeypatch, drain):
     """SIDECAR_DRAIN_GRACE_MS=0 → draining disabled: exit at once even with synth
     in flight (the pre-srv-17c immediate-recycle behaviour)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_inflight_synth", 5)  # would block if draining
 
     t = threading.Thread(target=main._drain_then_restart, args=(0,), daemon=True)
     t.start()
 
-    time.sleep(0.05 + 0.25)  # flush + margin — NO drain wait
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == []  # NO drain wait
 
 
 def test_synthesize_fast_fails_503_while_recycling(monkeypatch):
@@ -939,13 +926,10 @@ def test_health_reports_recycle_pending(monkeypatch):
         assert client.get("/health").json()["recycle_pending"] is True
 
 
-def test_recycle_endpoint_schedules_clean_exit(monkeypatch):
+def test_recycle_endpoint_schedules_clean_exit(monkeypatch, drain):
     """POST /recycle reuses the drain->exit path: 202 + `recycling`, flips
     `_restart_pending`, fires exactly ONE exit, and a second POST is a no-op
     (idempotent via `_restart_scheduled`)."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)  # nothing to drain → immediate
@@ -959,27 +943,26 @@ def test_recycle_endpoint_schedules_clean_exit(monkeypatch):
 
     asyncio.run(main.recycle())  # second POST must NOT schedule a second exit
 
-    time.sleep(main._POISON_EXIT_DELAY_MS / 1000.0 + 0.4)
-    assert calls == [1]
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
 
 
-def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch):
+def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch, drain):
     """A /recycle while a synth is in flight holds the exit (the drain fence)
     until the in-flight count reaches 0 — the in-flight chapter finishes here."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda *a, **k: calls.append(1))
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
+    monkeypatch.delenv("SIDECAR_DRAIN_GRACE_MS", raising=False)
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 1)  # one chapter mid-synth
 
-    asyncio.run(main.recycle())
-    time.sleep(0.3)
-    assert calls == [], "must still be draining — no exit while synth in flight"
+    def finish_synth_on_second_poll():
+        if len(drain.polls) == 2:
+            monkeypatch.setattr(main, "_inflight_synth", 0)
 
-    monkeypatch.setattr(main, "_inflight_synth", 0)  # synth finished
-    time.sleep(0.6 + 0.05 + 0.25)  # one poll + flush + margin
-    assert calls == [1]
+    drain.on_poll = finish_synth_on_second_poll
+    asyncio.run(main.recycle())
+
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+    assert drain.polls == [[], []], "must keep draining, without exiting, while synth is in flight"
 
 
 # --- plan 161: VRAM-keyed recycle + non-leaky reload ---

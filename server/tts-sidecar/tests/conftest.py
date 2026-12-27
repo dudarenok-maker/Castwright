@@ -5,6 +5,57 @@ about 45 test modules import `main`. A pid leaked in from the shell (a terminal
 that once ran a server-spawned sidecar) would end the whole pytest run early
 once that process dies. Dropped here, before any test module imports `main`."""
 import os
+import threading
+import time
+
+import pytest
 
 for _name in ("SIDECAR_PARENT_PID", "SIDECAR_PARENT_START_MS"):
     os.environ.pop(_name, None)
+
+
+class _Drain:
+    """A recycle drain under test. Its poll sleeps are recorded and cut to 1ms,
+    so no result depends on how fast the machine is."""
+
+    def __init__(self) -> None:
+        self.exits: list[int] = []  # exit codes `_restart_now` was called with
+        self.polls: list[list[int]] = []  # per drain poll: `exits` at that moment
+        self.on_poll = lambda: None
+        self._before = set(threading.enumerate())
+
+    def sleep(self, _seconds: float) -> None:
+        self.polls.append(list(self.exits))
+        self.on_poll()
+        time.sleep(0.001)  # a drain that never ends must not spin
+
+    def __getattr__(self, name):
+        return getattr(time, name)  # stands in for `main.time`
+
+    def finish(self) -> list[int]:
+        """Wait for the drain thread and the exit timer it starts, then return
+        the exit codes."""
+        while new := [t for t in threading.enumerate() if t not in self._before]:
+            for t in new:
+                t.join(timeout=30)
+                assert not t.is_alive(), f"{t.name} never finished"
+        return self.exits
+
+
+@pytest.fixture
+def drain(monkeypatch):
+    """Patches `_restart_now` for a test that starts a recycle drain.
+
+    A drain thread that outlived the patch would reach the real `_restart_now`
+    and end the pytest run with os._exit. So teardown, which runs before
+    `monkeypatch` restores it, lets the drain finish even after a failed
+    assertion."""
+    import main  # not at module level: see the docstring above
+
+    d = _Drain()
+    monkeypatch.setattr(main, "_restart_now", lambda code=None: d.exits.append(code))
+    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
+    monkeypatch.setattr(main, "time", d)
+    yield d
+    monkeypatch.setattr(main, "_inflight_synth", 0)  # releases a held drain
+    d.finish()

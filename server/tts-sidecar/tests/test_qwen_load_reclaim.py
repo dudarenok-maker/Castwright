@@ -15,7 +15,6 @@ no half-built model is left assigned), not actual byte counts.
 """
 
 import sys
-import time
 import types
 from typing import Any
 
@@ -334,17 +333,16 @@ def test_meta_fault_does_not_retry_when_recycle_already_pending(
     assert len(scheduled) == 1
 
 
-def test_schedule_model_load_fault_restart_is_idempotent_and_uses_its_own_exit_code(monkeypatch) -> None:
+def test_schedule_model_load_fault_restart_is_idempotent_and_uses_its_own_exit_code(
+    monkeypatch, drain
+) -> None:
     """Mirrors test_schedule_restart_is_idempotent, but for the load-fault
     trigger: two faults schedule exactly ONE exit, and it fires with
     _MODEL_LOAD_FAULT_EXIT_CODE — NOT _RESTART_EXIT_CODE (43), so the Node
     supervisor's code-43 streak-trip never sees this fault class."""
-    calls: list[int] = []
-    monkeypatch.setattr(main, "_restart_now", lambda code=None: calls.append(code))
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_inflight_synth", 0)
-    monkeypatch.setattr(main, "_POISON_EXIT_DELAY_MS", 50)
     monkeypatch.setattr(main, "_write_restart_breadcrumb", lambda *a, **k: None)
 
     main._schedule_model_load_fault_restart("qwen-voicedesign", "meta tensor boom")
@@ -352,6 +350,5 @@ def test_schedule_model_load_fault_restart_is_idempotent_and_uses_its_own_exit_c
     assert main._restart_scheduled is True
     assert main._restart_pending is True
 
-    time.sleep(0.5)
-    assert calls == [main._MODEL_LOAD_FAULT_EXIT_CODE]
+    assert drain.finish() == [main._MODEL_LOAD_FAULT_EXIT_CODE]
     assert main._MODEL_LOAD_FAULT_EXIT_CODE != main._RESTART_EXIT_CODE
