@@ -15,7 +15,8 @@ const LOCK_STDERR = (code) =>
     'npm error syscall rmdir',
     'npm error errno -4082',
     `npm error ${code}: resource busy or locked, rmdir 'node_modules/@humanwhocodes'`,
-    `[Error: ${code}: resource busy or locked]`,
+    // npm 11's Windows cleanup warning: only the `errno` part of HELD_LINE matches it.
+    'npm warn cleanup       errno: -4048,',
     '',
   ].join('\n');
 
