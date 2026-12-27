@@ -134,6 +134,14 @@ full commit history):
    89.87 -> 92.07, local short 91.04 -> 93.79, Gemini long 91.61 -> 94.21, Gemini short
    89.66 -> 92.16.
 
+   Chinese, the same saved replies (long format, local model, 2,984 spoken lines): the engine
+   changed the model's speaker on 905 lines before #6491, on 37 with #6491 and on 5 with this rule
+   too. On spoken lines where the local and Gemini models agree, it keeps that speaker for 98.0%
+   with #6491 and 99.9% with both (passages #6491 was not tuned on: 97.9% and 100%). Chinese has
+   no labels, so this counts lines kept, not lines right. Newly marked lines per 1,000 spoken
+   lines: English novels 25 to 32, German 40 to 54, Chinese 11 to 18, other groups 1 to 11.
+   Russian was not measured.
+
    > **Updated 2026-07-21 (deterministic tuning — spec/plan
    > `docs/superpowers/{specs,plans}/2026-07-21-attribution-deterministic-tuning*`).** The
    > invariant of that time (a tag force-corrects any disagreement) was limited to *strong* tags;
