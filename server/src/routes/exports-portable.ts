@@ -23,20 +23,34 @@
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import multer from 'multer';
+import { existsSync } from 'node:fs';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buildPortableBundleByBookId } from '../export/build-portable-book.js';
+import { buildPortableBundle, readPortableSnapshot } from '../export/build-portable-book.js';
 import {
   BundleConflictError,
   InvalidBundleError,
   importPortableBundle,
   type ConflictStrategy,
 } from '../import/scan-import-folder.js';
-import { BOOK_GONE, BookBusyError, BookStateUnreadableError } from '../workspace/book-op-lock.js';
-import { runBookJob } from '../workspace/book-jobs.js';
+import {
+  BOOK_GONE,
+  BookBusyError,
+  BookStateUnreadableError,
+  withBookOpRetry,
+} from '../workspace/book-op-lock.js';
+import { bookJobKinds, runBookJob } from '../workspace/book-jobs.js';
+import {
+  PendingRestructureJournalError,
+  consumeRestructureEditsJournal,
+} from '../workspace/restructure-edits-journal.js';
 import { requestFailureMessage } from '../workspace/file-lock.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
-import { bookExportsDir, slug as slugify } from '../workspace/paths.js';
+import {
+  bookExportsDir,
+  restructureEditsJournalPath,
+  slug as slugify,
+} from '../workspace/paths.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { pathForClient } from '../lan-paths.js';
 
@@ -49,13 +63,36 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
   /* #3711 — request-scoped `export` job (it zips the whole book, then stages a copy
      under <bookDir>/exports): a folder move/delete is refused (409 book_busy) while it
      runs. The book is resolved by the registration (under book-op), so `located` is
-     its CURRENT folder. */
+     its CURRENT folder.
+     #6396 (plan 316 §2) -- the job then opens one short book-op span and reads
+     everything that can be edited in it; audio, cover, manuscript and zip work
+     stay outside. */
   let registered;
   try {
     registered = await runBookJob(req.params.bookId, 'export', async (located) => {
       try {
-        const result = await buildPortableBundleByBookId(located.state.bookId);
-        const downloadName = `${slugify(located.state.title)}.portable.zip`;
+        const moment = await withBookOpRetry(located.bookId, async (book) => {
+          /* Replaying under another job would rewrite the files that job uses.
+             This export's own registration is one of the kinds. */
+          if (
+            existsSync(restructureEditsJournalPath(book.bookDir)) &&
+            bookJobKinds(book.bookId).length > 1
+          ) {
+            throw new PendingRestructureJournalError();
+          }
+          await consumeRestructureEditsJournal(book);
+          return {
+            bookDir: book.bookDir,
+            state: book.state,
+            files: await readPortableSnapshot(book.bookDir),
+          };
+        });
+        if (moment === BOOK_GONE) {
+          res.status(404).json({ error: 'book_not_found' });
+          return;
+        }
+        const result = await buildPortableBundle(moment.bookDir, moment.state, moment.files);
+        const downloadName = `${slugify(moment.state.title)}.portable.zip`;
 
         /* Plan 79 — also write the bundle into <bookDir>/exports/ so the
            user can pick it up directly from File Explorer alongside the
@@ -63,7 +100,7 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
            but never blocks the HTTP response (the user still gets the
            streamed download). Atomic via tmp+rename so a partially-written
            portable.zip can't be picked up mid-write. */
-        await stagePortableLocally(located.bookDir, downloadName, result.buffer).catch((err) => {
+        await stagePortableLocally(moment.bookDir, downloadName, result.buffer).catch((err) => {
           console.warn('[portable-export] local copy failed (non-fatal)', err);
         });
 
@@ -73,6 +110,11 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
         res.setHeader('Cache-Control', 'no-cache');
         res.status(200).send(result.buffer);
       } catch (e) {
+        if (e instanceof PendingRestructureJournalError) {
+          /* Its sentence is fixed and path-free. */
+          res.status(409).json({ error: 'restructure_pending', message: e.message });
+          return;
+        }
         console.error('[portable-export] build failed', e);
         res.status(500).json({
           error: 'portable_export_failed',
