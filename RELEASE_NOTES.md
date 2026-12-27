@@ -35,10 +35,12 @@
 - **A misprinted quotation mark no longer muddles who is speaking.** Some English books print the opening mark where a closing one belongs, often after a dash, and speech and narration ran into each other. Castwright now reads it as the closing mark, and one stray mark no longer hides the dialogue in a book written 'like this'. Analyse such a book again to hear the difference. (#6388, #6389)
 - **After a switch to the backup analyzer, chapters are cut to suit the backup.** If your local model has a small memory window and Castwright had to switch, the first chapter after the switch could still be split into more pieces than needed. (#6263)
 - **Installing Coqui XTTS no longer ends with the voice weights reported as missing.** If this happened to you, press **Download weights** on the Coqui card in the Model Manager. That downloads about 1.8 GB again; the first copy stays in your Hugging Face cache, in the `models--tts-hub--XTTS-v2` folder, and you can delete it by hand. (#6136)
+- **In Pinokio, a brief Windows file lock during Install or Update is retried instead of stopping half-way.** (#6460)
 - **More PDFs now split at their chapters.** This helps when a chapter heading runs onto a second line, when the bookmarks carry an extra number in front of each title, or when bold chapter headings start partway down a page. The last two checks only step in when they find at least three more chapters. A title page or contents list can come through as a short chapter of its own, and in some books bold section headings can be taken for chapters; you can exclude a short page you don't want read. (#6118)
 - **A Qwen voice now loads after you change graphics cards.** A voice designed or cloned on one card could stop working if Castwright later ran on another, for example after unplugging an external card. You don't need to make the voice again. (#6414)
 - **A warning after assigning a voice no longer looks like a failure.** When the voice was assigned but Castwright has something to tell you about it, it now shows as an amber note, not a red error, and it is no longer hidden when another message about the same voice appears. (#6434)
 - **Qwen and Coqui XTTS no longer fail to load while the voice match check is loading for the first time (Windows).** A failed Qwen load could stay failed until the voice engine was restarted. (#6427)
+- **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 
 # Castwright 1.18.0
 
