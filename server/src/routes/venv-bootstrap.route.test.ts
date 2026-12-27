@@ -32,6 +32,7 @@ import {
   withBootInRuntime,
   type VenvBootstrapJobStatus,
 } from '../tts/venv-bootstrap.js';
+import { registerWhisperInstall } from '../tts/whisper-install-bootstrap.js';
 
 function makeApp() {
   const app = express();
@@ -378,5 +379,43 @@ describe('POST /api/setup/venv/bootstrap while boot works in the runtime (#6264)
     }
     const after = await request(app).post('/api/setup/venv/bootstrap').send(body);
     expect(after.status).toBe(202);
+  });
+});
+
+/* #6319 — a Whisper job runs pip in the same runtime. */
+describe('POST /api/setup/venv/bootstrap while a Whisper job runs', () => {
+  const whisper = (running: boolean) =>
+    registerWhisperInstall({ getRunningJob: () => (running ? { id: '1' } : null) } as never);
+
+  afterEach(() => {
+    whisper(false);
+  });
+
+  function setUp() {
+    const findPythonFn = vi.fn(() => null);
+    const bootstrap = new VenvBootstrap({
+      repoRoot: '/repo',
+      findPythonFn,
+      detectVenvFn: () => 'complete',
+    });
+    setVenvBootstrap(bootstrap);
+    return { bootstrap, findPythonFn, app: makeApp() };
+  }
+
+  it.each([
+    ['rebuild', { rebuild: true }],
+    ['update', { update: true }],
+  ])('409s a %s before it does anything', async (name, body) => {
+    const { bootstrap, findPythonFn, app } = setUp();
+    whisper(true);
+    const res = await request(app).post('/api/setup/venv/bootstrap').send(body);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(
+      `Whisper is being installed — ${name} the voice engine runtime when it has finished.`,
+    );
+    expect(bootstrap.getActiveJob()).toBeNull();
+    expect(findPythonFn).not.toHaveBeenCalled();
+    whisper(false);
+    expect((await request(app).post('/api/setup/venv/bootstrap').send(body)).status).toBe(202);
   });
 });

@@ -4,6 +4,11 @@
  * ASR engine from Admin → Model Manager without a terminal. Progress is STEP-based
  * (no single byte total for the HF download).
  *
+ * #6319: when Whisper is set to the graphics card and the CUDA 12 library it
+ * needs there is missing, the job installs it with one pip step
+ * (whisper-gpu-library.ts). That step only adds files nothing has loaded, so it
+ * runs outside the hold and beside a generation.
+ *
  * Unlike Qwen there is no resolver-cache sync — ASR is never an auto-selected
  * synth engine; it's enabled explicitly via SEG_ASR_ENABLED.
  *
@@ -17,8 +22,9 @@
  * still inside the hold, because that swap replaces the same DLLs.
  *
  * State machine: idle → detecting → installing → installed (└─ error ↗).
- * Dependency-injectable (spawnFn, detectFn, holdSidecarFn, restoreOrtFn) so the
- * route's vitest harness runs the whole machine offline with no real pip/download.
+ * Dependency-injectable (spawnFn, detectFn, gpuLibraryFn, holdSidecarFn,
+ * restoreOrtFn) so the route's vitest harness runs the whole machine offline with
+ * no real pip/download.
  */
 
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
@@ -38,8 +44,24 @@ import {
   runChild,
   DEFAULT_CHILD_IDLE_TIMEOUT_MS,
 } from './install-bootstrap-shared.js';
+import {
+  WHISPER_GPU_LIBRARY_PIP,
+  whisperGpuLibrary,
+  whisperWantsGpu,
+  type WhisperGpuLibrary,
+} from './whisper-gpu-library.js';
+import {
+  getRunningVenvBootstrapJob,
+  isBootInRuntime,
+  RUNTIME_BUSY_MESSAGE,
+} from './venv-bootstrap.js';
 
 export type WhisperInstallJobStatus = 'detecting' | 'installing' | 'installed' | 'error';
+
+const LIBRARY_STEP = 'Downloading the graphics card library for Whisper (about 600 MB)…';
+const LIBRARY_ERROR =
+  'The graphics card library for Whisper could not be installed. Whisper runs on the CPU ' +
+  'until it is. Check your internet connection and free disk space, then try again.';
 
 export interface WhisperInstallJob {
   id: string;
@@ -47,6 +69,8 @@ export interface WhisperInstallJob {
   /** Latest `[install-whisper]` step line, surfaced to the UI as status text. */
   step: string | null;
   error: string | null;
+  /** The graphics card library step (#6319); null: the job has not come to it. */
+  libraryStep: 'running' | 'done' | 'failed' | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -62,6 +86,8 @@ export interface WhisperInstallOptions {
   spawnFn?: WhisperSpawnFn;
   /** Stubbable install-state probe (offline tests). */
   detectFn?: () => WhisperInstallState | Promise<WhisperInstallState>;
+  /** Stubbable probe for the graphics card library (#6319). */
+  gpuLibraryFn?: () => WhisperGpuLibrary;
   /** Install flags forwarded to install-whisper.mjs (e.g. ['--model', 'base']).
       Explicit override for tests; production leaves this unset so the model
       flag is resolved fresh at spawn time — see resolveInstallArgs(). */
@@ -95,6 +121,7 @@ export class WhisperInstallBootstrap {
   private readonly repoRoot: string;
   private readonly spawnFn: WhisperSpawnFn;
   private readonly detectFn: () => WhisperInstallState | Promise<WhisperInstallState>;
+  private readonly gpuLibraryFn: () => WhisperGpuLibrary;
   private readonly installArgsOverride: readonly string[] | undefined;
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly restoreOrtFn: () => Promise<OrtRestoreOutcome>;
@@ -110,6 +137,7 @@ export class WhisperInstallBootstrap {
         'WhisperInstallBootstrap: real spawn refused under vitest (#3712); inject spawnFn',
       );
     this.detectFn = opts.detectFn ?? (() => detectWhisperInstallStateOnDisk(this.repoRoot));
+    this.gpuLibraryFn = opts.gpuLibraryFn ?? (() => whisperGpuLibrary(this.repoRoot));
     this.installArgsOverride = opts.installArgs;
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
     this.restoreOrtFn = opts.restoreOrtFn ?? (() => this.restoreOrtInSidecarVenv());
@@ -129,9 +157,13 @@ export class WhisperInstallBootstrap {
   }
 
   /** Probe install-state without kicking off a job. Used by GET /detect. */
-  async detect(): Promise<{ state: WhisperInstallState; installed: boolean }> {
+  async detect(): Promise<{
+    state: WhisperInstallState;
+    installed: boolean;
+    gpuLibrary: WhisperGpuLibrary;
+  }> {
     const state = await this.detectFn();
-    return { state, installed: state === 'ready' };
+    return { state, installed: state === 'ready', gpuLibrary: this.gpuLibraryFn() };
   }
 
   getJob(id: string): WhisperInstallJob | null {
@@ -142,24 +174,47 @@ export class WhisperInstallBootstrap {
     return this.active ? this.jobs.get(this.active) ?? null : null;
   }
 
+  /** The job that has not ended yet, if any. */
+  getRunningJob(): WhisperInstallJob | null {
+    const job = this.getActiveJob();
+    return job && job.status !== 'installed' && job.status !== 'error' ? job : null;
+  }
+
   /** Kick off (or return the in-flight) install job. */
   start(): WhisperInstallJob {
-    const existing = this.getActiveJob();
-    if (existing && existing.status !== 'installed' && existing.status !== 'error') {
-      return existing;
-    }
+    return this.getRunningJob() ?? this.launch((job) => this.run(job));
+  }
+
+  /** The graphics card library only (#6319). Throws while a runtime job or boot
+      works in the runtime. */
+  startGpuLibrary(): WhisperInstallJob {
+    const running = this.getRunningJob();
+    if (running) return running;
+    if (getRunningVenvBootstrapJob() || isBootInRuntime()) throw new Error(RUNTIME_BUSY_MESSAGE);
+    return this.launch(async (job) => {
+      // Never reinstall files that are there: the voice engine may have them loaded.
+      if (this.gpuLibraryFn() !== 'missing') {
+        this.transition(job, 'installed', { step: 'Already installed.' });
+        return;
+      }
+      await this.installGpuLibrary(job, 'Done. Graphics card library installed.');
+    });
+  }
+
+  private launch(work: (job: WhisperInstallJob) => Promise<void>): WhisperInstallJob {
     const id = String(this.nextId++);
     const job: WhisperInstallJob = {
       id,
       status: 'detecting',
       step: null,
       error: null,
+      libraryStep: null,
       startedAt: Date.now(),
       updatedAt: Date.now(),
     };
     this.jobs.set(id, job);
     this.active = id;
-    void this.run(job).catch((err) => {
+    void work(job).catch((err) => {
       this.transition(job, 'error', {
         error: err instanceof Error ? err.message : String(err),
       });
@@ -167,10 +222,37 @@ export class WhisperInstallBootstrap {
     return job;
   }
 
+  private libraryWantedAndMissing(): boolean {
+    return whisperWantsGpu() && this.gpuLibraryFn() === 'missing';
+  }
+
+  /** One pip step, then a look at the files. No hold, no generation check and no
+      ONNX Runtime restore: it only adds files that nothing has loaded. */
+  private async installGpuLibrary(job: WhisperInstallJob, done: string): Promise<void> {
+    this.transition(job, 'installing', { step: LIBRARY_STEP, libraryStep: 'running' });
+    try {
+      await this.runPip(WHISPER_GPU_LIBRARY_PIP, 'pip-whisper-gpu');
+      if (this.gpuLibraryFn() === 'missing') {
+        throw new Error('pip finished, but the library files are still missing.');
+      }
+    } catch (err) {
+      console.warn(
+        `[whisper-install] graphics card library: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.transition(job, 'error', { error: LIBRARY_ERROR, libraryStep: 'failed' });
+      return;
+    }
+    this.transition(job, 'installed', { step: done, libraryStep: 'done' });
+  }
+
   private async run(job: WhisperInstallJob): Promise<void> {
     const before = await this.detectFn();
     if (before === 'ready') {
-      this.transition(job, 'installed', { step: 'Already installed.' });
+      if (this.libraryWantedAndMissing()) {
+        await this.installGpuLibrary(job, 'Done. Graphics card library installed.');
+      } else {
+        this.transition(job, 'installed', { step: 'Already installed.' });
+      }
       return;
     }
 
@@ -269,7 +351,12 @@ export class WhisperInstallBootstrap {
 
     const after = await this.detectFn();
     if (after === 'ready') {
-      this.transition(job, 'installed', { step: 'Done. Whisper ASR installed.' });
+      // After the hold: the library step does not need the voice engine down.
+      if (this.libraryWantedAndMissing()) {
+        await this.installGpuLibrary(job, 'Done. Whisper ASR installed.');
+      } else {
+        this.transition(job, 'installed', { step: 'Done. Whisper ASR installed.' });
+      }
     } else {
       this.transition(job, 'error', {
         error:
@@ -281,13 +368,20 @@ export class WhisperInstallBootstrap {
   }
 
   /** Re-probe install-state; promote a stuck job to installed if the model is
-      now present. */
+      now present, and the graphics card library is not wanted or not missing. */
   async recheck(id: string): Promise<WhisperInstallJob | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
     const state = await this.detectFn();
-    if (state === 'ready' && job.status !== 'installed') {
-      this.transition(job, 'installed', { step: 'Done. Whisper ASR installed.' });
+    if (state === 'ready' && job.status !== 'installed' && !this.libraryWantedAndMissing()) {
+      /* A failed library step must not outlive the promotion. */
+      const libraryStep =
+        job.libraryStep === null || this.gpuLibraryFn() !== 'present' ? null : 'done';
+      this.transition(job, 'installed', {
+        step: 'Done. Whisper ASR installed.',
+        error: null,
+        libraryStep,
+      });
     }
     return this.jobs.get(id) ?? null;
   }
@@ -325,29 +419,38 @@ export class WhisperInstallBootstrap {
     job.updatedAt = Date.now();
   }
 
+  private venvPython(): string {
+    const venvDir = resolveSidecarVenvDir(this.repoRoot);
+    return process.platform === 'win32'
+      ? join(venvDir, 'Scripts', 'python.exe')
+      : join(venvDir, 'bin', 'python');
+  }
+
+  /** pip in the sidecar venv, through the same async spawn seam as the installer. */
+  private runPip(args: readonly string[], engineLabel: string): Promise<void> {
+    return runChild(
+      this.spawnFn,
+      this.repoRoot,
+      this.venvPython(),
+      ['-m', 'pip', ...args],
+      {
+        failure: (code, detail) =>
+          `pip ${args.join(' ')} exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+      },
+      { engineLabel, childIdleTimeoutMs: this.childIdleTimeoutMs },
+    );
+  }
+
   /** Default restoreOrtFn: the sidecar venv, the profile the sidecar will
       run with, pip through the same async spawn seam as the installer. */
   private restoreOrtInSidecarVenv(): Promise<OrtRestoreOutcome> {
     const venvDir = resolveSidecarVenvDir(this.repoRoot);
-    const python =
-      process.platform === 'win32'
-        ? join(venvDir, 'Scripts', 'python.exe')
-        : join(venvDir, 'bin', 'python');
+    const python = this.venvPython();
     return restoreOrtRuntime({
       venvDir,
       profile: resolveVenvRuntimeProfile(venvDir),
       platform: process.platform,
-      runPip: (args) =>
-        runChild(
-          this.spawnFn,
-          this.repoRoot,
-          python,
-          ['-m', 'pip', ...args],
-          {
-            failure: (code, detail) => `pip ${args.join(' ')} exited with code ${code}.${detail ? ` ${detail}` : ''}`,
-          },
-          { engineLabel: 'pip-restore', childIdleTimeoutMs: this.childIdleTimeoutMs },
-        ),
+      runPip: (args) => this.runPip(args, 'pip-restore'),
       ortLoads: () =>
         runChild(
           this.spawnFn,
@@ -372,4 +475,15 @@ export class WhisperInstallBootstrap {
     this.active = null;
     this.nextId = 1;
   }
+}
+
+/* The instance behind the routes, for the callers that are not routes (#6319). */
+let registered: WhisperInstallBootstrap | null = null;
+
+export function registerWhisperInstall(b: WhisperInstallBootstrap): void {
+  registered = b;
+}
+
+export function getWhisperInstall(): WhisperInstallBootstrap | null {
+  return registered;
 }

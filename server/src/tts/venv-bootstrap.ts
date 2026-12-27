@@ -106,6 +106,9 @@ export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
    the files under it, so the route refuses one. */
 let bootInRuntime = false;
 
+/** What a route answers (409) while boot or a runtime job works in the runtime. */
+export const RUNTIME_BUSY_MESSAGE = 'The voice engine runtime is being updated. Try again in a few minutes.';
+
 export async function withBootInRuntime<T>(fn: () => Promise<T>): Promise<T> {
   bootInRuntime = true;
   try {

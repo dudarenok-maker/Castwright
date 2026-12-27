@@ -16,7 +16,13 @@ import type { Request, Response } from '../http.js';
 import { jobForClient } from '../lan-paths.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isBootInRuntime, VenvBootstrap, registerVenvBootstrap } from '../tts/venv-bootstrap.js';
+import {
+  isBootInRuntime,
+  VenvBootstrap,
+  registerVenvBootstrap,
+  RUNTIME_BUSY_MESSAGE,
+} from '../tts/venv-bootstrap.js';
+import { getWhisperInstall } from '../tts/whisper-install-bootstrap.js';
 import { activeGenerationBooks } from './generation.js';
 import { isAnyDesignBusy, isAnyAnalysisBusy } from '../tts/design-lock.js';
 
@@ -53,7 +59,7 @@ venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
   /* Install, rebuild and update alike. */
   if (isBootInRuntime()) {
     return res.status(409).json({
-      error: 'The voice engine runtime is being updated. Try again in a few minutes.',
+      error: RUNTIME_BUSY_MESSAGE,
       busyBooks: activeGenerationBooks(),
     });
   }
@@ -67,6 +73,15 @@ venvBootstrapRouter.post('/bootstrap', (req: Request, res: Response) => {
         error:
           'A generation, voice-design, or analysis job is running — ' +
           `${rebuild ? 'rebuild' : 'update'} the voice engine runtime when the queue is idle.`,
+        busyBooks,
+      });
+    }
+    // #6319 — a Whisper job runs pip in the runtime these replace or update.
+    if (getWhisperInstall()?.getRunningJob()) {
+      return res.status(409).json({
+        error:
+          'Whisper is being installed — ' +
+          `${rebuild ? 'rebuild' : 'update'} the voice engine runtime when it has finished.`,
         busyBooks,
       });
     }

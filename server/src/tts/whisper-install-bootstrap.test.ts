@@ -7,7 +7,13 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { WhisperInstallBootstrap, type WhisperInstallOptions } from './whisper-install-bootstrap.js';
+import {
+  WhisperInstallBootstrap,
+  type WhisperInstallJob,
+  type WhisperInstallOptions,
+} from './whisper-install-bootstrap.js';
+import { WHISPER_GPU_LIBRARY_PIP, type WhisperGpuLibrary } from './whisper-gpu-library.js';
+import { registerVenvBootstrap, withBootInRuntime, RUNTIME_BUSY_MESSAGE } from './venv-bootstrap.js';
 import type { WhisperInstallState } from './whisper-install-detect.js';
 import { addTorch } from './test-support/fake-ort-venv.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
@@ -674,5 +680,214 @@ describe('WhisperInstallBootstrap', () => {
         vi.useRealTimers();
       }
     });
+  });
+});
+
+/* #6319 — the CUDA 12 library Whisper needs to run on the graphics card. */
+describe('the graphics card library (#6319)', () => {
+  const ERROR =
+    'The graphics card library for Whisper could not be installed. Whisper runs on the CPU until it is. Check your internet connection and free disk space, then try again.';
+  const STEP = 'Downloading the graphics card library for Whisper (about 600 MB)…';
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    registerVenvBootstrap({ getRunningJob: () => null } as never);
+  });
+
+  /** A bootstrap that records the hold, every child and the restore. `pip`
+      decides the pip step's exit code and whether the files then land. */
+  function setUp({
+    device = 'cuda',
+    states = ['ready'] as WhisperInstallState[],
+    library = 'missing' as WhisperGpuLibrary,
+    pipExit = 0,
+    pipLands = true,
+    generating = false,
+    neverCloses = false,
+  } = {}) {
+    vi.stubEnv('ASR_DEVICE', device);
+    const calls: string[] = [];
+    const pips: string[][] = [];
+    const steps: (string | null)[] = [];
+    let current = library;
+    const { fn: detectFn } = detectSequence(states);
+    let job: (() => WhisperInstallJob | null) | null = null;
+    const b = new WhisperInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn,
+      gpuLibraryFn: () => current,
+      generationActiveFn: () => generating,
+      holdSidecarFn: async (fn) => {
+        calls.push('hold');
+        try {
+          return await fn();
+        } finally {
+          calls.push('release');
+        }
+      },
+      restoreOrtFn: async () => {
+        calls.push('ort');
+        return 'not-needed';
+      },
+      spawnFn: (_cmd, args) => {
+        if (!args.includes('pip')) {
+          calls.push('installer');
+          return makeFakeChild(0) as never;
+        }
+        calls.push('pip');
+        pips.push([...args]);
+        steps.push(job?.()?.step ?? null);
+        if (neverCloses) {
+          const open = new EventEmitter() as EventEmitter & {
+            stdout: EventEmitter;
+            stderr: EventEmitter;
+          };
+          open.stdout = new EventEmitter();
+          open.stderr = new EventEmitter();
+          return open as never;
+        }
+        if (pipExit === 0 && pipLands) current = 'present';
+        return makeFakeChild(pipExit, {
+          stderr: pipExit ? 'ERROR: no space left on C:\\somewhere\n' : '',
+        }) as never;
+      },
+    });
+    job = () => b.getActiveJob();
+    return { b, calls, pips, steps };
+  }
+
+  async function finished(b: WhisperInstallBootstrap, id: string): Promise<WhisperInstallJob> {
+    await until(() => ['installed', 'error'].includes(b.getJob(id)?.status ?? ''));
+    return b.getJob(id)!;
+  }
+
+  it('detect() reports the library', async () => {
+    const { b } = setUp({ library: 'unsupported' });
+    expect(await b.detect()).toEqual({ state: 'ready', installed: true, gpuLibrary: 'unsupported' });
+  });
+
+  it('library only: one pip call, no hold and no restore, also while a chapter is generating', async () => {
+    const { b, calls, pips, steps } = setUp({ generating: true });
+    const job = await finished(b, b.start().id);
+    expect(job.error).toBeNull();
+    expect(job.status).toBe('installed');
+    expect(job.libraryStep).toBe('done');
+    expect(calls).toEqual(['pip']);
+    expect(pips).toEqual([['-m', 'pip', ...WHISPER_GPU_LIBRARY_PIP]]);
+    expect(steps).toEqual([STEP]);
+  });
+
+  it.each([
+    ['Whisper on the CPU', { device: 'cpu' }],
+    ['the library there', { library: 'present' as const }],
+    ['a machine with no use for it', { library: 'not-needed' as const }],
+    ['a machine it has no build for', { library: 'unsupported' as const }],
+  ])('"Already installed." with %s', async (_n, opts) => {
+    const { b, calls } = setUp(opts);
+    const job = await finished(b, b.start().id);
+    expect(job.step).toBe('Already installed.');
+    expect(job.libraryStep).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('a full install with the graphics card chosen: the library step comes after the hold', async () => {
+    const { b, calls } = setUp({ states: ['not-installed', 'ready'] });
+    const job = await finished(b, b.start().id);
+    expect(job.status).toBe('installed');
+    expect(job.libraryStep).toBe('done');
+    expect(calls).toEqual(['hold', 'installer', 'ort', 'release', 'pip']);
+  });
+
+  it('a full install with Whisper on the CPU installs no library', async () => {
+    const { b, calls } = setUp({ device: 'cpu', states: ['not-installed', 'ready'] });
+    const job = await finished(b, b.start().id);
+    expect(job.status).toBe('installed');
+    expect(job.libraryStep).toBeNull();
+    expect(calls).toEqual(['hold', 'installer', 'ort', 'release']);
+  });
+
+  it('a failed pip step is the job error, and the pip detail goes to the log only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { b } = setUp({ pipExit: 1 });
+    const job = await finished(b, b.start().id);
+    expect(job.status).toBe('error');
+    expect(job.libraryStep).toBe('failed');
+    expect(job.error).toBe(ERROR);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no space left'));
+  });
+
+  it('pip that reports success without the files is an error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { b } = setUp({ pipLands: false });
+    const job = await finished(b, b.start().id);
+    expect(job.status).toBe('error');
+    expect(job.libraryStep).toBe('failed');
+    expect(job.error).toBe(ERROR);
+  });
+
+  describe('startGpuLibrary()', () => {
+    it('installs the library only, and hands back the job that is running', async () => {
+      const { b, calls } = setUp({ states: ['not-installed'], neverCloses: true });
+      const job = b.startGpuLibrary();
+      await until(() => calls.length > 0);
+      expect(b.startGpuLibrary()).toBe(job);
+      expect(b.start()).toBe(job);
+      expect(job.libraryStep).toBe('running');
+      expect(calls).toEqual(['pip']);
+    });
+
+    it('runs no pip when nothing is missing', async () => {
+      const { b, calls } = setUp({ library: 'present' });
+      const job = await finished(b, b.startGpuLibrary().id);
+      expect(job.status).toBe('installed');
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses while a runtime job runs', () => {
+      const { b, calls } = setUp();
+      registerVenvBootstrap({ getRunningJob: () => ({ id: '1' }) } as never);
+      expect(() => b.startGpuLibrary()).toThrow(RUNTIME_BUSY_MESSAGE);
+      expect(b.getActiveJob()).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses while boot works in the runtime', async () => {
+      const { b, calls } = setUp();
+      await withBootInRuntime(async () => {
+        expect(() => b.startGpuLibrary()).toThrow(RUNTIME_BUSY_MESSAGE);
+      });
+      expect(calls).toEqual([]);
+    });
+  });
+
+  it('recheck() does not promote a job while the wanted library is missing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { b } = setUp({ pipExit: 1 });
+    const { id } = await finished(b, b.start().id);
+    expect((await b.recheck(id))?.status).toBe('error');
+    vi.stubEnv('ASR_DEVICE', 'cpu');
+    const promoted = await b.recheck(id);
+    expect(promoted?.status).toBe('installed');
+    expect(promoted?.libraryStep).toBeNull();
+  });
+
+  it('recheck() promotes a failed library job once the files are there', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    let library: WhisperGpuLibrary = 'missing';
+    const b = new WhisperInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      gpuLibraryFn: () => library,
+      spawnFn: () => makeFakeChild(1) as never,
+      ...OFFLINE,
+    });
+    const { id } = await finished(b, b.start().id);
+    library = 'present';
+    const promoted = await b.recheck(id);
+    expect(promoted?.status).toBe('installed');
+    expect(promoted?.libraryStep).toBe('done');
+    expect(promoted?.error).toBeNull();
   });
 });
