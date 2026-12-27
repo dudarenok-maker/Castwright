@@ -23,7 +23,7 @@
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 export { FAILURE_REMEDIATIONS, type FailureRemediationCopy } from './failure-remediations.js';
 import { ApiError } from '@google/genai';
-import { NoCapacityError } from '../tts/tts-errors.js';
+import { NoCapacityError, type VoiceLoadFailedError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { tryParseApiError } from '../analyzer/api-error-envelope.js';
 import {
@@ -170,6 +170,7 @@ export type FailureCode =
   | 'cuda-poisoned'
   | 'gpu-acceleration-unavailable'
   | 'voice-not-designed'
+  | 'voice-load-failed'
   | 'cloned-voice-broken'
   | 'lock-contention'
   | 'cast-unreadable'
@@ -294,6 +295,15 @@ export const FAILURE_SIGNATURES: FailureSignature[] = [
        for any bare Error carrying the same wording. */
     matchName: 'GeminiContentBlockedError',
     match: (raw) => /Gemini\b.*\breturned an empty response\b/i.test(raw),
+  },
+  /* #6423 — first of the generation entries, by name only: the message carries the
+     voice id, which must not be read by any regex below. */
+  {
+    code: 'voice-load-failed',
+    fatal: false,
+    source: 'generation',
+    matchName: 'VoiceLoadFailedError',
+    match: () => false,
   },
   {
     code: 'synth-timeout',
@@ -491,6 +501,17 @@ function pinBlockedCopy(err: NoCapacityError) {
   };
 }
 
+/* #6423 — built from the error so it names what to re-design or re-clone. */
+function voiceLoadFailedCopy(err: VoiceLoadFailedError) {
+  const names = err.characterNames.join(', ');
+  return {
+    userMessage: names
+      ? `The voice for ${names} (${err.voiceName}) could not be loaded.`
+      : `The voice ${err.voiceName} could not be loaded.`,
+    remediation: `Re-design it (designed voice) or re-clone it (cloned voice) in the cast view: ${names || err.voiceName}. Then retry the chapter.`,
+  };
+}
+
 function scanSignatures(
   err: unknown,
   sources: ReadonlySet<FailureSource>,
@@ -513,7 +534,9 @@ function scanSignatures(
           ? GEMINI_TTS_AUTH_COPY
           : sig.code === 'vram-spill' && err instanceof NoCapacityError && err.pinBlocked
             ? pinBlockedCopy(err)
-            : FAILURE_REMEDIATIONS[sig.code];
+            : sig.code === 'voice-load-failed' && ctx.name === 'VoiceLoadFailedError'
+              ? voiceLoadFailedCopy(err as VoiceLoadFailedError)
+              : FAILURE_REMEDIATIONS[sig.code];
       return {
         code: sig.code,
         userMessage: copy.userMessage,
