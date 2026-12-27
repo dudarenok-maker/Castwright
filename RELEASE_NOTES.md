@@ -38,6 +38,7 @@
 - **A Qwen voice now loads after you change graphics cards.** A voice designed or cloned on one card could stop working if Castwright later ran on another, for example after unplugging an external card. You don't need to make the voice again. (#6414)
 - **A warning after assigning a voice no longer looks like a failure.** When the voice was assigned but Castwright has something to tell you about it, it now shows as an amber note, not a red error, and it is no longer hidden when another message about the same voice appears. (#6434)
 - **Qwen and Coqui XTTS no longer fail to load while the voice match check is loading for the first time (Windows).** A failed Qwen load could stay failed until the voice engine was restarted. (#6427)
+- **Castwright now leaves headroom on your graphics card when it loads a voice model, so loading one is less likely to force the voice engine to restart.** (#6417)
 
 # Castwright 1.18.0
 

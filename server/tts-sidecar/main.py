@@ -5027,13 +5027,26 @@ def _device_reserve_mb(total_mb: int, cap: int) -> int:
     return min(round(0.05 * total_mb), cap)
 
 
+def _soft_capacity_mib(total_mib: int) -> Optional[int]:
+    """#6417 — the soft recycle threshold of a card with `total_mib` of VRAM,
+    in MiB, or None when it is disabled. `_vram_recycle_soft_threshold_mb`
+    works in DECIMAL MB (bytes / 1e6), admission in MiB, so convert both ways."""
+    soft_mb = _vram_recycle_soft_threshold_mb(total_mib * 1048576 / 1e6)
+    if not (math.isfinite(soft_mb) and soft_mb > 0):
+        return None
+    return int(soft_mb * 1e6 / 1048576)
+
+
 class ReservationLedger:
     """Per-device VRAM reservations held for the duration of a load/synth
     op. All mutation and reads go through this class's own `threading.Lock`
     — callers never hold it across a model load or synth forward."""
 
-    def __init__(self) -> None:
+    def __init__(self, soft_capacity_mib: Optional[Callable[[int], Optional[int]]] = None) -> None:
         self._lock = threading.Lock()
+        # #6417 — card total (MiB) -> soft capacity (MiB) or None. Applies only
+        # to a `load=True` fit check.
+        self._soft_capacity_mib = soft_capacity_mib
         self._by_device: dict[str, dict[int, tuple[int, str]]] = {}
         self._next_token_id = 1
 
@@ -5068,18 +5081,29 @@ class ReservationLedger:
         with self._lock:
             return {engine for _, engine in self._by_device.get(device_key, {}).values()}
 
-    def _headroom(self, key: str, free_mb: int, total_mb: int, reserve_cap: int) -> int:
+    def soft_capacity(self, total_mb: int) -> Optional[int]:
+        """The soft capacity in MiB a load aims to stay under, or None."""
+        return None if self._soft_capacity_mib is None else self._soft_capacity_mib(total_mb)
+
+    def _headroom(self, key: str, free_mb: int, total_mb: int, reserve_cap: int, load: bool = False) -> int:
         """Available headroom for `key` given its live free/total and the
         reservations already held on it. The safety cushion subtracted is
         PER-DEVICE — `_device_reserve_mb(total_mb, reserve_cap)`, i.e. 5% of
         this device's own VRAM capped at `reserve_cap` — not a flat number
-        applied to every candidate regardless of size. Caller MUST hold
-        `self._lock`."""
+        applied to every candidate regardless of size. `load` (#6417) is an op
+        that loads a model: on a GPU the cushion then also covers everything
+        above the soft capacity. Caller MUST hold `self._lock`."""
         reserved = sum(mb for mb, _ in self._by_device.get(key, {}).values())
-        return min(free_mb, total_mb - reserved) - _device_reserve_mb(total_mb, reserve_cap)
+        cushion = _device_reserve_mb(total_mb, reserve_cap)
+        if load and key.startswith(("cuda:", "rocm:")):
+            soft = self.soft_capacity(total_mb)
+            if soft is not None:
+                cushion = max(cushion, total_mb - soft)
+        return min(free_mb, total_mb - reserved) - cushion
 
     def try_hold(
-        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int, engine: str
+        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int, engine: str,
+        *, load: bool = False,
     ) -> Optional[tuple[str, int]]:
         """Atomically pick the roomiest candidate that fits `peak` and hold it
         for `engine`. `candidates` = [(device_key, freeMb, totalMb), ...].
@@ -5093,7 +5117,7 @@ class ReservationLedger:
             best_key: Optional[str] = None
             best_headroom = -1
             for key, free_mb, total_mb in candidates:
-                headroom = self._headroom(key, free_mb, total_mb, reserve_cap)
+                headroom = self._headroom(key, free_mb, total_mb, reserve_cap, load)
                 if headroom >= peak and headroom > best_headroom:
                     best_key, best_headroom = key, headroom
             if best_key is None:
@@ -5104,7 +5128,8 @@ class ReservationLedger:
             return (best_key, token_id)
 
     def best_fit(
-        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int
+        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int,
+        *, load: bool = False,
     ) -> Optional[str]:
         """Read-only twin of `try_hold`: the device_key that would win, or None,
         WITHOUT holding. For the pure `admit()` decision (e.g. /load placement) —
@@ -5115,18 +5140,20 @@ class ReservationLedger:
             best_key: Optional[str] = None
             best_headroom = -1
             for key, free_mb, total_mb in candidates:
-                headroom = self._headroom(key, free_mb, total_mb, reserve_cap)
+                headroom = self._headroom(key, free_mb, total_mb, reserve_cap, load)
                 if headroom >= peak and headroom > best_headroom:
                     best_key, best_headroom = key, headroom
             return best_key
 
-    def get_headroom(self, device_key: str, free_mb: int, total_mb: int, reserve_cap: int) -> int:
+    def get_headroom(
+        self, device_key: str, free_mb: int, total_mb: int, reserve_cap: int, *, load: bool = False
+    ) -> int:
         """Get the available headroom for a device, accounting for reservations
         already held on it. For tolerance comparisons that need actual headroom
         values (not just best-fit selection) — e.g. device-hint tolerances
         that compare against unconstrained placement."""
         with self._lock:
-            return self._headroom(device_key, free_mb, total_mb, reserve_cap)
+            return self._headroom(device_key, free_mb, total_mb, reserve_cap, load)
 
 
 # #1993 review (n11) — `gc.collect()` + `empty_cache()` failures are
@@ -5442,8 +5469,12 @@ class PlacementController:
         reclaim: Optional[Callable[[str], bool]] = None,
         own_resident_tier: Optional[Callable[[str, Optional[str], Optional[dict]], tuple[Optional[str], int, Optional[str]]]] = None,
         any_model_resident: Optional[Callable[[str], bool]] = None,
+        will_load: Optional[Callable[[str, Optional[str], Optional[dict]], bool]] = None,
     ) -> None:
         self.probe = probe
+        # #6417 — True when admitting this op would load a model; such an op
+        # aims to stay under the ledger's soft capacity.
+        self.will_load = will_load if will_load is not None else (lambda engine, model, cfg: False)
         # #4079 — `(evict_step_name, weights_mb, card)` for the request's OWN tier
         # when it is already resident, else `(None, 0, None)`. The step is never
         # run on the request's behalf (it would unload the model the request is
@@ -6114,6 +6145,9 @@ class PlacementController:
         (
             resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
         ) = self._admission_view(engine, model, cfg, pinned)
+        # #6417 — only the fit checks that decide what is HELD take `load`; the
+        # hints and the outside-usage classification keep the raw rule.
+        load = self.will_load(engine, model, cfg)
 
         # #3061 review C3 — `preferred` is an ADVISORY placement preference
         # (today: the X-Device-Hint header on /xtts/clone-voice). One extra
@@ -6180,10 +6214,10 @@ class PlacementController:
         held: Optional[tuple] = None
         if preferred is not None and constraint is None:
             held = self.ledger.try_hold(
-                [c for c in candidates if c[0] == preferred], peak, reserve_cap, engine
+                [c for c in candidates if c[0] == preferred], peak, reserve_cap, engine, load=load
             )
         if held is None:
-            held = self.ledger.try_hold(candidates, peak, reserve_cap, engine)
+            held = self.ledger.try_hold(candidates, peak, reserve_cap, engine, load=load)
         if held is None and not (cpu_capable and not heavy):
             worst = constraint if constraint is not None else self._worst_device_key(devices)
             if worst is not None:
@@ -6192,7 +6226,7 @@ class PlacementController:
                     live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
                     return self.ledger.try_hold(
                         self._credit_candidates(self._gpu_candidates(probed, constraint), credit_card, live),
-                        peak, reserve_cap, engine,
+                        peak, reserve_cap, engine, load=load,
                     )
 
                 held = await self._evict_until(worst, engine, _fits, protect)
@@ -6217,7 +6251,31 @@ class PlacementController:
                     live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
                     held = self.ledger.try_hold(
                         self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, live),
-                        peak, reserve_cap, engine,
+                        peak, reserve_cap, engine, load=load,
+                    )
+
+        # #6417 — the soft capacity is a target, never a refusal line: a load
+        # that still misses it is held on the raw rule, as any op is.
+        if load and held is None:
+            devices = self.probe()
+            live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
+            fresh = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, live)
+            # Read before holding: afterwards our own hold would count.
+            over_soft = self.ledger.best_fit(fresh, peak, reserve_cap, load=True) is None
+            if preferred is not None and constraint is None:
+                held = self.ledger.try_hold(
+                    [c for c in fresh if c[0] == preferred], peak, reserve_cap, engine
+                )
+            if held is None:
+                held = self.ledger.try_hold(fresh, peak, reserve_cap, engine)
+            if held is not None and over_soft:
+                total_mb = next(total for key, _, total in fresh if key == held[0])
+                soft = self.ledger.soft_capacity(total_mb)
+                if soft is not None:
+                    log.warning(
+                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "needs %d MiB, soft capacity %d MiB; admitted anyway",
+                        engine, model, held[0], max(peak - credit_mb, 0), soft,
                     )
 
         mem_before_mb: Optional[int] = None
@@ -7056,6 +7114,26 @@ def _own_resident_tier(
     return ("qwen.base17", weights, card)
 
 
+def _will_load_model(engine: str, model: Optional[str], cfg: Optional[dict]) -> bool:
+    """#6417 — PlacementController.will_load: True when admitting this op would
+    load a model. ASR, SPK, an unknown engine and any error answer False."""
+    try:
+        if engine == "kokoro":
+            return ENGINES["kokoro"]._kokoro is None
+        if engine == "coqui":
+            return ENGINES["coqui"]._tts is None
+        if engine == "qwen":
+            qwen = ENGINES["qwen"]
+            if "1.7b" not in (model or "").lower():
+                return qwen._base is None
+            if (cfg or {}).get("op") == "design":
+                return qwen._design is None
+            return qwen._base17 is None
+        return False
+    except Exception:
+        return False
+
+
 # Module-level admission instance /synthesize reserves against when the flag
 # is on. `probe`/`idle_evict_steps`/`is_resident` are real deps (not test
 # doubles); tests monkeypatch `_placement.probe` (and the env flag) for
@@ -7063,12 +7141,13 @@ def _own_resident_tier(
 _placement = PlacementController(
     probe=probe_capacity,
     footprints=FootprintTable(),
-    ledger=ReservationLedger(),
+    ledger=ReservationLedger(soft_capacity_mib=_soft_capacity_mib),
     reserve_mb=lambda: int(os.environ.get("GPU_RESERVE_MB", 500)),
     idle_evict_steps=_idle_evict_steps,
     is_resident=_is_resident,
     own_resident_tier=_own_resident_tier,
     any_model_resident=_engine_any_model_resident,
+    will_load=_will_load_model,
 )
 
 
