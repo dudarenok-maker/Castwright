@@ -397,9 +397,6 @@ export interface VoiceGroups {
   own?: VoiceGroup & { heldOutside: boolean };
   /** When the writer is in no group: the other groups on the writer's key. */
   holders: VoiceGroup[];
-  /** A book with no bookId has a marked row on the writer's key: it cannot be locked, so it
-      cannot be moved. */
-  stuck?: boolean;
 }
 
 /* Does `row` render the file under its own storage key? A library slot with no uuid does not. */
@@ -411,18 +408,21 @@ export const hasOwnMark = (row: CastRow): boolean =>
 
 /* The groups a write to the writer's key has to reckon with. `others` is scanVoiceHolders'
    read of the library; `copiedFrom` answers the record a move leaves on its copy, which is
-   how a follower moved before its group's move stopped is still found. Read-only. */
+   how a follower moved before its group's move stopped is still found. `leaving`: the writer is
+   about to leave its key (a "Don't reuse" separation, an unconfirmed book's isolation), so its
+   own group is not asked for, only the others; a holder group never includes the writer.
+   Read-only. */
 export async function planVoiceGroups(
   bookDir: string,
   writerId: string,
   others: OtherBook[],
   copiedFrom: (key: string) => Promise<string[]>,
+  leaving = false,
 ): Promise<VoiceGroups> {
   const selfDir = resolve(bookDir);
   const selfRows = (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
   const self: OtherBook = { dir: selfDir, bookId: await readBookId(selfDir), rows: selfRows };
   const books = [self, ...others].filter((b) => !!b.bookId);
-  const unlocked = others.filter((b) => !b.bookId).flatMap((b) => b.rows);
   const writer = selfRows.find((c) => c.id === writerId);
   if (!writer || !self.bookId) return { holders: [] };
   const keyOf = (row: CastRow): string => qwenStorageKey(row, row.id);
@@ -465,7 +465,8 @@ export async function planVoiceGroups(
       row,
       (y) => on(y, key),
       books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
-      new Set(row.declinedVoiceFrom ?? []),
+      /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
+      new Set(),
     );
     const rows = followers.map(
       (f) => books.find((b) => b.bookId === f.bookId)!.rows.find((c) => c.id === f.characterId)!,
@@ -481,7 +482,7 @@ export async function planVoiceGroups(
   const has = (g: VoiceGroup, dir: string, id: string): boolean =>
     g.members.some((m) => rowKey(m.dir, m.characterId) === rowKey(dir, id));
 
-  const root = await rootOf({ book: self, row: writer });
+  const root = leaving ? undefined : await rootOf({ book: self, row: writer });
   if (root) {
     const group = await groupOf(root);
     if (group.members.length < 2 || !has(group, selfDir, writerId)) return { holders: [] };
@@ -496,10 +497,29 @@ export async function planVoiceGroups(
       if (!hasOwnMark(row) || keyOf(row) !== keyOf(writer)) continue;
       if (book === self && row.id === writerId) continue;
       if (holders.some((g) => has(g, book.dir, row.id))) continue;
-      holders.push(await groupOf((await rootOf({ book, row }))!));
+      const group = await groupOf((await rootOf({ book, row }))!);
+      /* A leaving writer takes its own followers with it, or leaves the row it follows. */
+      if (leaving && has(group, selfDir, writerId)) continue;
+      holders.push({
+        ...group,
+        members: group.members.filter((m) => rowKey(m.dir, m.characterId) !== rowKey(selfDir, writerId)),
+      });
     }
   }
-  return { holders, stuck: unlocked.some((row) => hasOwnMark(row) && keyOf(row) === keyOf(writer)) };
+  return { holders };
+}
+
+/* What a message calls a book: its title, or its folder relative to the library. */
+const bookLabel = (dir: string, title: string | undefined): string =>
+  title || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
+
+/* #6429 -- a book with no bookId has a row with a voice of its own that `holds` the voice: it
+   cannot be locked, so it cannot be moved. Its label, or null. */
+export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
+  const { books } = await loadOtherBooks(resolve(bookDir));
+  const book = books.find((b) => !b.bookId && b.rows.some((r) => hasOwnMark(r) && holds(r)));
+  if (!book) return null;
+  return bookLabel(book.dir, (await readBookState(book.dir))?.title);
 }
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is
@@ -526,8 +546,7 @@ export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): 
     const blocks =
       cast === UNREADABLE || (state === UNREADABLE && !!cast?.characters?.some(holds));
     if (!blocks) continue;
-    const named = state !== UNREADABLE ? state?.title : undefined;
-    return named || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
+    return bookLabel(dir, state !== UNREADABLE ? state?.title : undefined);
   }
   return null;
 }

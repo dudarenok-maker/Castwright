@@ -107,6 +107,7 @@ import {
   namedQwenVoices,
   scanVoiceHolders,
   planVoiceGroups,
+  unmovableHolderBook,
   unreadableSeriesBook,
   hasOwnMark,
   type VoiceGroup,
@@ -800,13 +801,24 @@ async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promi
   );
 }
 
+/* #6429 -- a row with a voice of its own on `key` sits in a book that cannot be written. */
+async function refuseIfHolderUnmovable(writer: VoiceWriter, key: string): Promise<void> {
+  if (!(await exists(writtenPt(writer, key)))) return;
+  const book = await unmovableHolderBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  if (!book) return;
+  throw new RetryableForkError(
+    `The new voice was not saved: the book "${book}" has no book id, so the character in it that uses this voice cannot be kept apart. ` +
+      "Move that book's folder out of the library, then design again.",
+  );
+}
+
 /* #6429 -- the groups around `writer`'s key, from one read of the library. */
-async function planGroups(writer: VoiceWriter) {
+async function planGroups(writer: VoiceWriter, leaving = false) {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
   const none: VoiceGroups = { holders: [] };
   if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
-  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopiedFrom);
+  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopiedFrom, leaving);
   return { scan, plan };
 }
 
@@ -889,6 +901,7 @@ async function moveOwnGroup(
       const { scan, plan } = await planGroups(writer);
       const own = plan.own;
       if (!own) return undefined;
+      await refuseIfHolderUnmovable(writer, key);
       const rootRow = (await readRows(own.members[0].dir)).find((c) => c.id === own.members[0].characterId);
       if (!rootRow) {
         if (!(await exists(castJsonPath(own.members[0].dir)))) throw new HolderBookGoneError();
@@ -907,32 +920,27 @@ async function moveOwnGroup(
 }
 
 /* #6429 -- `key` is about to be written for `writer`. Each group that left its voice and still
-   renders from it moves to a copy of its own first. `sameBookOnly` moves only the rows of the
-   writer's own book, without reading the library. The caller holds no book-op or cast lock. A row
-   that cannot be moved, or a series book that cannot be read while the file already exists,
-   refuses the write (refuseIfSeriesUnreadable). `refuse` as in moveOwnGroup. */
+   renders from it moves to a copy of its own first. `leaving`: the writer is about to leave
+   `key` for a copy (a "Don't reuse" separation, an unconfirmed book's isolation), which takes the
+   rows on its link id in its book along: each group with a row there moves first, whole, and
+   nothing is refused for a book the writer will not write. The caller holds no book-op or cast
+   lock. Otherwise a row that cannot be moved, or a series book that cannot be read while the file
+   already exists, refuses the write. `refuse` as in moveOwnGroup. */
 async function moveOwnVoiceHolders(
   writer: VoiceWriter,
   key: string,
-  opts: { sameBookOnly?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
+  opts: { leaving?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
 ): Promise<'refused' | undefined> {
   const move = async (): Promise<'refused' | undefined> => {
-    let groups: VoiceGroup[];
-    if (opts.sameBookOnly) {
-      groups = (await readRows(writer.bookDir))
-        .filter((c) => c.id !== writer.characterId && hasOwnMark(c) && qwenStorageKey(c, c.id) === key)
-        .map((c) => ({
-          key,
-          members: [{ dir: writer.bookDir, bookId: writer.bookId, characterId: c.id }],
-          hasVariants: !!c.overrideTtsVoices?.qwen?.variants,
-        }));
+    const { plan } = await planGroups(writer, opts.leaving);
+    let groups: VoiceGroup[] = plan.holders;
+    if (opts.leaving) {
+      groups = groups.filter((g) => g.members.some((m) => resolve(m.dir) === resolve(writer.bookDir)));
     } else {
-      const { plan } = await planGroups(writer);
       /* One of a group itself: moveOwnGroup has done what it needs. */
       if (plan.own) return undefined;
       await refuseIfSeriesUnreadable(writer, key);
-      if (plan.stuck) throw new Error('a row on this voice is in a book with no bookId');
-      groups = plan.holders;
+      await refuseIfHolderUnmovable(writer, key);
     }
     const bookIds = groups.flatMap((g) => g.members.map((m) => m.bookId));
     if (opts.refuse && (await opts.refuse(bookIds))) return 'refused';
@@ -953,7 +961,12 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
   const rows = await readRows(writer.bookDir);
   const self = rows.find((c) => c.id === writer.characterId);
   if (!self || !(await exists(writtenPt(writer, key)))) return;
-  if (!(await unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key))) return;
+  const holds: Parameters<typeof unreadableSeriesBook>[1] = (y) => qwenStorageKey(y, y.id) === key;
+  if (
+    !(await unreadableSeriesBook(writer.bookDir, holds)) &&
+    !(await unmovableHolderBook(writer.bookDir, holds))
+  )
+    return;
   if (!(await bookCastConfirmedOrRetry(writer.bookDir))) return;
   const leaves =
     borrowsVoiceLink(self, rows) ||
@@ -961,6 +974,7 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
     (await needsDesignSeparation(writer.bookDir, self as MarkedCharacter));
   if (leaves && !(await planGroups(writer)).plan.own) return;
   await refuseIfSeriesUnreadable(writer, key);
+  await refuseIfHolderUnmovable(writer, key);
 }
 
 /* #6429 -- a clone gate that could not read the series failed with `error`: when the book in its
@@ -1563,6 +1577,9 @@ async function isolateUnconfirmedRow(bookDir: string, characterId: string, keepP
   return separateDeclinedVoiceForDesign(bookDir, characterId, true, keepPreviewId);
 }
 
+/* isolateForKeep's answer when `refuse` has already answered the request. */
+const REFUSED = 'refused';
+
 /* Review pass 2 — Keep (promote): a preview moves nothing (#6392; in an unconfirmed
    book, nothing at all), so the row is moved or isolated here, and the preview it staged under the old key goes with it
    to the new one, whose id it returns (the promote then expects that id, not the
@@ -1578,6 +1595,7 @@ async function isolateForKeep(
   bookId: string,
   characterId: string,
   body: { previewVoiceId: string; sampleVoiceId: unknown; modelKey: unknown },
+  refuse: (bookIds: string[]) => Promise<boolean>,
 ): Promise<string | undefined> {
   const confirmed = await bookCastConfirmedOrRetry(bookDir);
   if (typeof body.sampleVoiceId !== 'string' || !body.sampleVoiceId.trim() || !isTtsModelKey(body.modelKey)) return undefined;
@@ -1616,7 +1634,9 @@ async function isolateForKeep(
   if (!confirmed) {
     /* #6429 -- the isolation moves rows by link id, so a holder in this book leaves first. */
     const own = await readRow();
-    if (own) await moveOwnVoiceHolders({ bookId, bookDir, characterId }, qwenStorageKey(own, characterId), { sameBookOnly: true });
+    const key = own && qwenStorageKey(own, characterId);
+    if (key && (await moveOwnVoiceHolders({ bookId, bookDir, characterId }, key, { leaving: true, refuse })) === 'refused')
+      return REFUSED;
     await isolateUnconfirmedRow(bookDir, characterId, staged);
   }
   let after = await readRow();
@@ -2848,7 +2868,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       if (
         !p.preview &&
         confirmed &&
-        !hasDeclineMarker(now) &&
+        !(await needsDesignSeparation(p.bookDir, now)) &&
         !(p.skipIfSlotted && now.overrideTtsVoices?.qwen?.name) &&
         !(p.refuseIfSeriesCloned && !p.emotion && (await seriesClonedOnRowsVoice(now, shareSeries, p.bookDir))) &&
         (await exists(qwenVoicePtPath(voiceId)))
@@ -2876,10 +2896,10 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         }
       }
       /* #6429 -- the isolation and a declined row's separation move rows by link id, so a holder in
-         this book leaves first. */
+         this book leaves first, with the rows that follow it. */
       const keyBeforeStep = qwenStorageKey(current, p.characterId);
-      if (!p.preview && (!confirmed || hasDeclineMarker(current))) {
-        await moveOwnVoiceHolders(p, keyBeforeStep, { sameBookOnly: true });
+      if (!p.preview && (!confirmed || (await needsDesignSeparation(p.bookDir, current)))) {
+        await moveOwnVoiceHolders(p, keyBeforeStep, { leaving: true });
       }
       /* Review pass 2 — a preview moves nothing (it lands on a `-preview` sibling), so
          it isolates nothing: Cancel must leave the row as it was. Keep isolates. */
@@ -3573,7 +3593,8 @@ qwenVoiceRouter.post(
         const key = await keptKey();
         if (!key || !(await bookCastConfirmedOrRetry(peeked.bookDir))) return undefined;
         const row = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
-        return row && !hasDeclineMarker(row) ? moveOwnGroup(writer, key, refuse) : undefined;
+        /* Keep separates nothing in a confirmed book, so a "Don't reuse" row moves its group too. */
+        return row ? moveOwnGroup(writer, key, refuse) : undefined;
       };
       const answerFailure = (e: unknown) => {
         /* #5426 — the separation's scan could not list a library folder: a retryable 409. */
@@ -3589,7 +3610,8 @@ qwenVoiceRouter.post(
           previewVoiceId: typeof body.previewVoiceId === 'string' ? body.previewVoiceId.trim() : '',
           sampleVoiceId: typeof body.sampleVoiceId === 'string' ? body.sampleVoiceId.trim() : '',
           modelKey: body.modelKey,
-        });
+        }, refuse);
+        if (carried === REFUSED) return;
         if (carried) body.previewVoiceId = carried;
         /* #6429 -- and, on the key the preview now sits under, the rows that left that voice move
            off it (a group an earlier attempt moved half way is finished first). */

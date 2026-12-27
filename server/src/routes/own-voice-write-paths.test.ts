@@ -86,6 +86,21 @@ vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
   };
 });
 
+/* A move records its copy just before the rows are written. */
+vi.mock('../workspace/separated-voices.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/separated-voices.js')>();
+  return {
+    ...actual,
+    recordSeparatedVoice: async (...args: Parameters<typeof actual.recordSeparatedVoice>) => {
+      await actual.recordSeparatedVoice(...args);
+      if (forkHook.at === 'recordSeparatedVoice') {
+        forkHook.at = '';
+        await forkHook.run!();
+      }
+    },
+  };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -2305,6 +2320,44 @@ describe('a moved row and the rows that follow her by link (#6429)', () => {
     expect(readRow('Book One', 'wren')).toEqual(before.wren);
   });
 
+  it('the answer to a design says a borrowed link id is gone', async () => {
+    await start();
+    writeBook('Book Three', 3, [{ ...three(), voiceId: 'wren' }, row('kept', { voiceId: 'own-id' })]);
+    const res = await post('Book Three', `${SPARROW}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: SPARROW,
+    });
+    expect(res.status).toBe(200);
+    expect(three()).not.toHaveProperty('voiceId');
+    const sent = (id: string) => res.body.castVoices.find((v: Row) => v.id === id);
+    expect(sent(SPARROW).voiceId).toBeNull();
+    expect(sent('kept').voiceId).toBe('own-id');
+  });
+
+  it('a holder on a My voices file leaves no unused copy behind', async () => {
+    await start();
+    writeBook('Book Three', 3, []);
+    writeBook('Book Two', 2, [
+      { ...two(), overrideTtsVoices: { qwen: { name: KEY, libraryUuid: 'lib-1' } } },
+    ]);
+    const files = voiceFiles();
+    expect((await wrenDesign()).status).toBe(200);
+    expect(two()).not.toHaveProperty('voiceUuid');
+    expect(voiceFiles()).toEqual(files);
+  });
+
+  it('a holder given another voice after the copy is made leaves no unused copy behind', async () => {
+    await start();
+    writeBook('Book Three', 3, []);
+    const changed = { ...two(), voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } };
+    const files = voiceFiles();
+    forkHook.at = 'recordSeparatedVoice';
+    forkHook.run = async () => writeBook('Book Two', 2, [changed]);
+    expect((await wrenDesign()).status).toBe(200);
+    expect(two()).toEqual(changed);
+    expect(voiceFiles()).toEqual(files);
+  });
+
   it('a follower still carrying the borrowed link id loses it with the move', async () => {
     await start();
     writeBook('Book Three', 3, [{ ...three(), voiceId: 'wren' }]);
@@ -2444,17 +2497,24 @@ describe('a moved row and the rows that follow her by link (#6429)', () => {
     expect(ptOf(three())).toBe('WREN-VOICE');
   });
 
-  it('a holder in a book with no id refuses the write', async () => {
+  it('a holder in a book with no id refuses the write before the render and names it', async () => {
     await start();
+    fetchMock.mockClear();
     const { bookId: _gone, ...rest } = readState('Book Two');
     writeFileSync(state('Book Two'), JSON.stringify(rest));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await wrenDesign();
     error.mockRestore();
     expect(res.status).toBe(500);
-    expect(res.body.error).toContain('could not be kept apart');
+    expect(res.body.error).toContain('"Book Two" has no book id');
+    expect(res.body.error).toContain('Move that book\'s folder out of the library');
     expect(res.body.error).not.toContain(workspaceRoot);
     expect(readPt(KEY)).toBe('WREN-VOICE');
+    expect(fetchMock.mock.calls.filter(([url]) => /design-voice/.test(String(url)))).toEqual([]);
+    /* The way out it names works. */
+    renameSync(bookDir('Book Two'), join(workspaceRoot, 'out-of-the-library'));
+    expect((await wrenDesign()).status).toBe(200);
+    rmSync(join(workspaceRoot, 'out-of-the-library'), { recursive: true, force: true });
   });
 
   it('a Keep whose holder is locked answers with the curated sentence', async () => {
@@ -2586,6 +2646,12 @@ describe('a book that cannot be read and a design (#6429)', () => {
       return okAudio();
     });
     const res = await quietly(() => wrenDesign({ emotion: 'angry' }));
+    if (!had) {
+      expect(res.status).toBe(500);
+      expect(res.body.error).toContain('the book "Book Three" in this series could not be read');
+      expect(res.body.error).not.toMatch(/Unexpected|JSON|not json/);
+      expect(res.body.error).not.toContain(workspaceRoot);
+    }
     expect(String(res.body.error).includes('could not be read, and it may use this voice')).toBe(had);
     expect(readPt(`${KEY}__angry`)).toBe(bytes);
   });
@@ -2602,7 +2668,7 @@ describe('a book that cannot be read and a design (#6429)', () => {
 describe('drift after a row is moved onto a copy (#6429)', () => {
   const chapters = [1, 2, 3].map((id) => ({ id, slug: `0${id}-ch`, title: `Chapter ${id}` }));
   const SPARROW = 'wren-sparrow';
-  function renderedIn(voice: string) {
+  function renderedIn(voice: string, synthesizedAt = new Date().toISOString()) {
     const state = join(bookDir('Book Two'), '.audiobook', 'state.json');
     writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), chapters }));
     const audio = join(bookDir('Book Two'), 'audio');
@@ -2615,7 +2681,7 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
           chapterId: c.id,
           chapterTitle: c.title,
           durationSec: 1,
-          synthesizedAt: new Date().toISOString(),
+          synthesizedAt,
           segments: [{ characterId: SPARROW, baseVoiceName: voice, voiceName: voice }],
           characterSnapshots: { [SPARROW]: { voiceEngine: 'qwen', resolvedVoiceName: voice } },
         }),
@@ -2655,13 +2721,14 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
 
   it('a second move still raises none', async () => {
     start();
+    const before = new Date().toISOString();
     expect((await wrenDesign()).status).toBe(200);
     const first = sparrowRow().voiceUuid;
     /* Given a borrowed link again, on a uuid another character now holds: she moves once more. */
     const again = { ...sparrowRow(), voiceId: 'wren', ownVoiceId: 'wren' };
     writeBook('Book Two', 2, [again]);
     writeBook('Book Three', 3, [designed('owl', first)]);
-    renderedIn(KEY);
+    renderedIn(KEY, before);
     expect((await hers({ emotion: 'angry' })).status).toBe(200);
     expect(sparrowRow().voiceUuid).not.toBe(first);
     expect(await voiceEvents()).toEqual([]);
@@ -2688,6 +2755,25 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
     expect(await voiceEvents()).toHaveLength(3);
   });
 
+  /* A render job reads the cast once, so a chapter still rendering while Wren was redesigned
+     carries the old key for audio made with the new voice. */
+  it('a chapter finished after the copy, under the old key, is reported', async () => {
+    start();
+    expect((await wrenDesign()).status).toBe(200);
+    renderedIn(KEY, new Date(Date.now() + 60_000).toISOString());
+    expect(await voiceEvents()).toHaveLength(3);
+  });
+
+  it('a copy recorded with no time hides the old key as before', async () => {
+    start();
+    expect((await wrenDesign()).status).toBe(200);
+    const path = qwenVoicePtPath(`qwen-${sparrowRow().voiceUuid}`).replace(/\.pt$/, '.json');
+    const { copiedAt: _gone, ...record } = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify(record));
+    renderedIn(KEY, new Date(Date.now() + 60_000).toISOString());
+    expect(await voiceEvents()).toEqual([]);
+  });
+
   it('a voice the user chose instead is reported', async () => {
     start();
     expect((await wrenDesign()).status).toBe(200);
@@ -2698,5 +2784,157 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
     });
     expect(chosen.status).toBe(200);
     expect(await voiceEvents()).toHaveLength(3);
+  });
+});
+
+/* A "Don't reuse" mark on a match that has nothing to do with the voice in question. */
+describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429)', () => {
+  const angry = { qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } } };
+  const SPARROW = 'wren-sparrow';
+  const group = () => ['Book Two', 'Book Three', 'Book Four'].map((t) => readRow(t, SPARROW));
+  type Who = 'Wren' | 'Two' | 'Three' | 'Four';
+  interface Case {
+    here: boolean;
+    confirmed: boolean;
+    marks: Who[];
+    by: Who;
+  }
+  const at = (who: Who, here: boolean): [string, string] =>
+    who === 'Wren' ? [here ? 'Book Two' : 'Book One', 'wren'] : [`Book ${who}`, SPARROW];
+
+  function patch(t: string, id: string, extra: Row) {
+    writeFileSync(
+      join(bookDir(t), '.audiobook', 'cast.json'),
+      JSON.stringify({ characters: readRows(t).map((r) => (r.id === id ? { ...r, ...extra } : r)) }),
+    );
+  }
+  async function follow(from: string, to: string) {
+    const res = await post(from, 'link-prior', {
+      sourceCharacterId: SPARROW,
+      targetBookId: bookId(to),
+      targetCharacterId: SPARROW,
+    });
+    expect(res.status).toBe(200);
+    patch(from, SPARROW, { matchedFrom: res.body.matchedFrom });
+  }
+  /** Wren, Sparrow (her own mark) in Book Two, and a chain of two followers. */
+  async function start({ here, confirmed, marks, by }: Case) {
+    world(
+      { linked: false, mark: 'ownVoiceId', slot: true, here },
+      { overrideTtsVoices: angry },
+    );
+    writePt(`${KEY}__angry`, 'WREN-ANGRY');
+    writeBook('Book Three', 3, [row(SPARROW, { name: 'Wren Sparrow' })]);
+    writeBook('Book Four', 4, [row(SPARROW, { name: 'Wren Sparrow' })]);
+    await follow('Book Three', 'Book Two');
+    await follow('Book Four', 'Book Three');
+    for (const who of marks) {
+      const [t, id] = at(who, here);
+      patch(t, id, { declinedVoiceFrom: [bookId('Book Zero')] });
+    }
+    if (!confirmed) {
+      const state = join(bookDir(at(by, here)[0]), '.audiobook', 'state.json');
+      writeFileSync(
+        state,
+        JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }),
+      );
+    }
+    for (const r of group()) expect(r.voiceUuid).toBe('wren-uuid');
+  }
+
+  const routes: Record<string, (t: string, id: string) => Promise<unknown>> = {
+    'the JSON design': async (t, id) =>
+      expect(
+        (await post(t, `${id}/design-voice`, { modelKey: QWEN_KEY, sampleVoiceId: id })).status,
+      ).toBe(200),
+    'the stream': async (t, id) =>
+      expect(
+        (
+          await post(t, `${id}/design-voice/stream`, {
+            persona: 'a bright voice',
+            sampleVoiceId: id,
+            modelKey: QWEN_KEY,
+          })
+        ).text,
+      ).toContain('"designed"'),
+    Keep: async (t, id) => {
+      const preview = await post(t, `${id}/design-voice`, {
+        modelKey: QWEN_KEY,
+        sampleVoiceId: id,
+        preview: true,
+      });
+      expect(preview.status).toBe(200);
+      const kept = await post(t, `${id}/promote-voice`, {
+        previewVoiceId: preview.body.voiceId,
+        sampleVoiceId: id,
+        modelKey: QWEN_KEY,
+      });
+      expect(kept.status).toBe(200);
+    },
+    'a variant': async (t, id) =>
+      expect(
+        (
+          await post(t, `${id}/design-voice`, {
+            modelKey: QWEN_KEY,
+            sampleVoiceId: id,
+            emotion: 'angry',
+          })
+        ).status,
+      ).toBe(200),
+    'the full-cast job': async (t, id) => {
+      const res = await post(t, 'design', {
+        modelKey: QWEN_KEY,
+        scope: 'variants',
+        /* Not 'angry': the job skips a mood the row already has. */
+        variantTasks: [{ characterId: id, emotions: ['sad'] }],
+      });
+      expect(res.text).not.toContain('"character_failed"');
+    },
+  };
+  const marks: Who[][] = [[], ['Wren'], ['Two'], ['Three'], ['Wren', 'Two', 'Three', 'Four']];
+  const cases: Array<Case & { route: string; label: string }> = [];
+  for (const route of Object.keys(routes))
+    for (const by of ['Wren', 'Two', 'Three'] as Who[])
+      for (const here of [true, false])
+        for (const confirmed of [true, false])
+          for (const m of marks)
+            cases.push({
+              route,
+              by,
+              here,
+              confirmed,
+              marks: m,
+              label: `${route} by ${by}, same book ${here}, confirmed ${confirmed}, marks [${m.join(',')}]`,
+            });
+
+  it.each(cases)('$label', async (c) => {
+    await start(c);
+    await routes[c.route](...at(c.by, c.here));
+    const wren = readRow(c.here ? 'Book Two' : 'Book One', 'wren');
+    const uuids = new Set(group().map((r) => r.voiceUuid));
+    if (c.by === 'Wren') {
+      expect(uuids.size).toBe(1);
+      expect(uuids.has(wren.voiceUuid)).toBe(false);
+      for (const r of group()) {
+        expect(ptOf(r)).toBe('WREN-VOICE');
+        expect(readPt(`qwen-${r.voiceUuid}__angry`)).toBe('WREN-ANGRY');
+      }
+      return;
+    }
+    expect(readPt(`qwen-${wren.voiceUuid}`)).toBe('WREN-VOICE');
+    expect(readPt(`qwen-${wren.voiceUuid}__angry`)).toBe('WREN-ANGRY');
+    /* A book that is not confirmed writes only its own rows: her followers there are the
+       open owner decision ("not until confirmed"). */
+    if (!c.confirmed) return;
+    expect(uuids.size).toBe(1);
+    const file = c.route === 'a variant' ? '__angry' : c.route === 'the full-cast job' ? '__sad' : '';
+    for (const r of group()) expect(readPt(`qwen-${r.voiceUuid}${file}`)).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it('a follower of a row that once declined that very book still moves with her', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Wren' });
+    patch('Book Two', SPARROW, { declinedVoiceFrom: [bookId('Book Three')] });
+    await routes['the JSON design']('Book One', 'wren');
+    for (const r of group()) expect(ptOf(r)).toBe('WREN-VOICE');
   });
 });
