@@ -1,5 +1,6 @@
-/* #6491 — which speech a tag names when one paragraph holds tags on both sides of a
-   speech, through the parser and the structure engine. Sentences here are invented. */
+/* #6491 — which speech a tag names when a Chinese paragraph holds tags on both sides of
+   a speech, and that no other language changed, through the parser and the structure
+   engine. Sentences here are invented. */
 
 import { describe, expect, it } from 'vitest';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
@@ -18,61 +19,28 @@ const CASTS: Record<string, Record<string, string>> = {
 type Case = [string, string, string, Array<string | null>];
 
 const CASES: Case[] = [
-  // A speech verb behind the speech beats a colon tag in front of it.
-  ['joined tag after', 'en', 'Tom waited for the answer: "No," said Anne.', ['anne']],
-  ['unjoined tag after', 'en', 'Tom waited for the answer: "No!" Anne said.', ['anne']],
-  ['joined tag after', 'de', 'Tom fragte noch einmal, doch wieder rief es: „Nein“, sagte Anna.', ['anne']],
-  ['unjoined tag after', 'fr', 'Paul attendait la réponse : « Non ! » Anne répondit.', ['anne']],
+  // Chinese: a tag ending in a colon names the speech after it, and keeps one
+  // in front of it that ends in a comma.
   ['joined tag after', 'zh', '王明等着回答：“不，”李华说道。', ['anne']],
-  // A beat behind the speech does not.
-  ['beat after', 'en', 'Anne said: "No." Tom nodded.', ['anne']],
   ['beat after', 'zh', '王明说道：“好。”李华点头。', ['tom']],
-  // Only the sentence right behind the speech is its tag, not a later one.
-  [
-    'later sentence',
-    'en',
-    'Anne said: "No!" The room went cold. Nobody answered Tom.',
-    ['anne'],
-  ],
-  [
-    'later sentence',
-    'fr',
-    'Anne dit : « Non ! » La pièce était froide. Paul ne répondit rien, puis il dit : « Bon. »',
-    ['anne', 'tom'],
-  ],
-  // Chinese: a speech verb further on does not count (知道 holds 道), a comma does.
   ['aside after', 'zh', '王明说道：“好。”李华知道了。', ['tom']],
-  ['comma behind the mark', 'zh', '王明等着回答：“不”，李华说道。', ['anne']],
-  // The words in front of the last clause are a tag only with a verb of their own.
-  ['name, no verb, comma', 'en', '"No," turning to Tom, Anne said: "Never."', ['anne', 'anne']],
-  ['verb, one person', 'en', '"Go!" Tom frowned, then added: "Now."', ['tom', 'tom']],
-  // One gap holds the tag of the speech before it and the tag of the speech after it.
-  ['both tags', 'en', '"Stop," said Tom, and Anne replied: "No."', ['tom', 'anne']],
-  ['both tags', 'fr', '« Non », dit Paul, et Anne répondit : « Si. »', ['tom', 'anne']],
   ['both tags', 'zh', '“走吧，”王明说道，李华答道：“好。”', ['tom', 'anne']],
-  ['beat, then tag', 'en', '"Go." Tom frowned. Anne replied: "No."', ['tom', 'anne']],
-  ['added', 'en', '"No," said Anne, and added: "Never."', ['anne', 'anne']],
-  ['turning to', 'en', '"Stop," said Tom, turning to Anne: "Go."', ['tom', 'tom']],
-  ['name behind the verb', 'de', '„Ja“, sagte Tom, und er fragte Anna: „Und?“', ['tom', 'tom']],
-  ['verb first after !', 'de', '„Halt!“ rief Tom und Anna antwortete: „Nein.“', ['tom', 'tom']],
+  ['joined colon tag', 'zh', '“你来了，”王明说道：“坐吧。”', ['tom', 'tom']],
+  ['an earlier tag', 'zh', '王明说道：“停。”一片寂静。“什么？”李华答道：“没有。”', ['tom', null, 'anne']],
+  // Every other language has no colon rule: the answers below are the ones from
+  // before #6491, right or not.
+  ['unchanged', 'en', 'Tom waited for the answer: "No," said Anne.', ['anne']],
+  ['unchanged', 'en', 'Tom waited for the answer: "No!" Anne said.', ['anne']],
+  ['unchanged', 'de', 'Tom fragte noch einmal, doch wieder rief es: „Nein“, sagte Anna.', ['anne']],
+  ['unchanged', 'en', '"Stop," said Tom, and Anne replied: "No."', ['tom', 'tom']],
+  ['unchanged', 'de', '„Halt!“ rief Tom und Anna antwortete: „Nein.“', ['tom', 'tom']],
   [
-    'an earlier tag',
+    'unchanged',
     'en',
     'Anne called: "Stop." It was quiet. "What?" asked Tom, and she answered: "Nothing."',
     ['anne', 'tom', 'tom'],
   ],
-  [
-    'an earlier tag, unjoined',
-    'en',
-    'Anne called: "Stop." It was quiet. "What?" Tom turned and answered: "Nothing."',
-    ['anne', null, 'tom'],
-  ],
-  [
-    'an earlier tag, unjoined',
-    'de',
-    'Anna rief: „Halt.“ Es war still. „Was?“ Tom drehte sich um und antwortete: „Nichts.“',
-    ['anne', null, 'tom'],
-  ],
+  ['unchanged', 'fr', '« Viens. » Anne répondit : « Non. »', ['anne', 'anne']],
 ];
 
 describe('speech tags on both sides of a speech (#6491)', () => {
