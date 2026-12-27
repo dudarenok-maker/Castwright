@@ -2,6 +2,8 @@
 
 **What's new in 1.19.0**
 
+- **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
+- **A short book's Manuscript page no longer opens empty.** (#6398)
 - **Amber notes are readable again in dark mode.** Several warning boxes, on screens such as Cast and Generate, showed light text on a pale cream background. They now have a dark background. Faded amber text on other notes and install panels is brighter, and amber buttons stay readable when you point at them. The previous and next issue buttons on the player bar now show up in dark mode too. (#6443)
 - **NVIDIA graphics cards move to newer software.** You need NVIDIA driver 580 or newer, and a GTX 16 series, RTX 20 series or newer card. With an older driver the voice engine is left as it is. On an older card Kokoro runs on the processor. The first update downloads about 3.5 GB; keep at least 15 GB free. If the update stops, update again. If the voice engine doesn't start before then, free some disk space first. (#6319)
 - **On an NVIDIA computer with version 1.16 or older, update to 1.18.0 first,** then to this one. Updating straight away stops, and your old version keeps running. (#6319)

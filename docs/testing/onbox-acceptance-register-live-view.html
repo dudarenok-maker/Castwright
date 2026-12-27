@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="275" data-publish-id="fded6beddbb6"></div>
+  <div hidden data-published-as="276" data-publish-id="1cc2d6140cce"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -203,7 +203,7 @@
     <!-- BEGIN GENERATED:strip -->
     <div class="stat"><div class="n owed">64</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">13</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">14</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -1365,7 +1365,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">13 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">14 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1494,16 +1494,18 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK113</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK113</span><span class="iname">Kokoro speaks from a long install path on a Mac</span><span class="risk">Needs a Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
+        <p>eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of <a href="https://github.com/dudarenok-maker/Castwright/issues/6394">#6394</a> was asked to try it in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
+        <p><strong>Owed:</strong> Run real Kokoro from an install whose eSpeak data path (<code>espeakng_loader.get_data_path()</code>) is over 160 characters, on a Mac.</p>
         <ul>
-          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+          <li><strong>Speech.</strong> A sentence is spoken.</li>
+          <li><strong>Copy.</strong> A copy appears in <code>~/.castwright/espeak/&lt;version&gt;</code>.</li>
+          <li><strong>Second start.</strong> A second start speaks again and makes no new copy.</li>
         </ul>
         <p><strong>Proven so far:</strong> Nothing on macOS.</p>
         <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6394">#6394</a>.</p>
       </div>
     </details>
     <details class="item">
@@ -1529,6 +1531,19 @@
         </ul>
         <p><strong>Proven so far:</strong> Unit tests only.</p>
         <p><strong>Setup:</strong> Blocked: no such card.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK116</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
         <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
       </div>
     </details>

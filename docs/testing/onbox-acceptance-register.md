@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 13 |
+| — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -1255,7 +1255,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK116 -->
+<!-- next-id: BLK117 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1391,19 +1391,21 @@ A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, 
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### BLK113 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+### BLK113 · Kokoro speaks from a long install path on a Mac ([#6394](https://github.com/dudarenok-maker/Castwright/issues/6394)) · **a Mac**
 
-A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394) was asked to try it in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
 
-**Owed:**
+**Owed:** Run real Kokoro from an install whose eSpeak data path (`espeakng_loader.get_data_path()`) is over 160 characters, on a Mac.
 
-- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+- **Speech.** A sentence is spoken.
+- **Copy.** A copy appears in `~/.castwright/espeak/<version>`.
+- **Second start.** A second start speaks again and makes no new copy.
 
 **Proven so far:** Nothing on macOS.
 
 **Setup:** Blocked: no Mac available.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
 
 ### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
 
@@ -1430,6 +1432,20 @@ These cards are dropped, and none has been tried.
 **Proven so far:** Unit tests only.
 
 **Setup:** Blocked: no such card.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+
+A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+
+**Owed:**
+
+- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+
+**Proven so far:** Nothing on macOS.
+
+**Setup:** Blocked: no Mac available.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 

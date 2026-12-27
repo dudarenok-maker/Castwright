@@ -75,6 +75,8 @@ import {
 } from './index.js';
 import { _resetDetectedVendorForTests } from './tts/runtime-rebuild.js';
 import { resolveRequired } from '../tts-sidecar/scripts/venv-migration.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts
+import * as accelerator from '../tts-sidecar/scripts/accelerator-profile.mjs';
 
 function makeDeps(overrides: Partial<ShutdownDeps> = {}): {
   deps: ShutdownDeps;
@@ -827,8 +829,11 @@ describe('boot and auto-start (#433)', () => {
 describe('boot updates the runtime after an image update (#433)', () => {
   const UPDATING = 'The voice engine runtime is being updated.';
   const roots: string[] = [];
+  let vendorSpy: { mockRestore(): void };
 
   beforeEach(() => {
+    /* A container is Linux without a card here; a Mac host would answer 'apple'. */
+    vendorSpy = vi.spyOn(accelerator, 'detectVendor').mockReturnValue('cpu');
     vi.stubEnv('SIDECAR_VENV_DIR', undefined);
     vi.stubEnv('PIP_CONSTRAINT', undefined);
     vi.stubEnv('ACCELERATOR', undefined);
@@ -837,6 +842,7 @@ describe('boot updates the runtime after an image update (#433)', () => {
     _resetDetectedVendorForTests();
   });
   afterEach(() => {
+    vendorSpy.mockRestore();
     _resetDetectedVendorForTests();
     vi.unstubAllEnvs();
     registerVenvBootstrap(new VenvBootstrap({ repoRoot: '/r' }));
