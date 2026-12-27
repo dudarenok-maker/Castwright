@@ -1,0 +1,78 @@
+/* #6491 — which speech a tag names when a Chinese paragraph holds tags on both sides of
+   a speech, and that no other language changed, through the parser and the structure
+   engine. Sentences here are invented. */
+
+import { describe, expect, it } from 'vitest';
+import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
+import { parseChapterStructure } from '../analyzer/dialogue-structure/parser.js';
+import { runStructureEngine } from './analysis.js';
+
+const CASTS: Record<string, Record<string, string>> = {
+  en: { tom: 'Tom', anne: 'Anne' },
+  de: { tom: 'Tom', anne: 'Anna' },
+  fr: { tom: 'Paul', anne: 'Anne' },
+  zh: { tom: '王明', anne: '李华' },
+};
+
+/** [name, language, paragraph, the speaker the tags name for each speech (null: none)] */
+type Case = [string, string, string, Array<string | null>];
+
+const CASES: Case[] = [
+  // Chinese: a tag ending in a colon names the speech after it, and keeps one
+  // in front of it that ends in a comma.
+  ['joined tag after', 'zh', '王明等着回答：“不，”李华说道。', ['anne']],
+  ['beat after', 'zh', '王明说道：“好。”李华点头。', ['tom']],
+  ['aside after', 'zh', '王明说道：“好。”李华知道了。', ['tom']],
+  ['both tags', 'zh', '“走吧，”王明说道，李华答道：“好。”', ['tom', 'anne']],
+  ['joined colon tag', 'zh', '“你来了，”王明说道：“坐吧。”', ['tom', 'tom']],
+  ['an earlier tag', 'zh', '王明说道：“停。”一片寂静。“什么？”李华答道：“没有。”', ['tom', null, 'anne']],
+  // Every other language has no colon rule: the answers below are the ones from
+  // before #6491, right or not.
+  ['unchanged', 'en', 'Tom waited for the answer: "No," said Anne.', ['anne']],
+  ['unchanged', 'en', 'Tom waited for the answer: "No!" Anne said.', ['anne']],
+  ['unchanged', 'de', 'Tom fragte noch einmal, doch wieder rief es: „Nein“, sagte Anna.', ['anne']],
+  ['unchanged', 'en', '"Stop," said Tom, and Anne replied: "No."', ['tom', 'tom']],
+  ['unchanged', 'de', '„Halt!“ rief Tom und Anna antwortete: „Nein.“', ['tom', 'tom']],
+  [
+    'unchanged',
+    'en',
+    'Anne called: "Stop." It was quiet. "What?" asked Tom, and she answered: "Nothing."',
+    ['anne', 'tom', 'tom'],
+  ],
+  ['unchanged', 'fr', '« Viens. » Anne répondit : « Non. »', ['anne', 'anne']],
+];
+
+describe('speech tags on both sides of a speech (#6491)', () => {
+  it.each(CASES)('%s (%s): %s', (_name, language, body, expected) => {
+    const conventions = conventionsFor(language)!;
+    const characters = Object.entries(CASTS[language]).map(([id, name]) => ({
+      id,
+      name,
+      role: '',
+      color: '#111111',
+      gender: 'neutral' as const,
+    }));
+    const speech = parseChapterStructure(body, buildNameIndex(characters, conventions)).flatMap(
+      (p) => p.spans.filter((s) => s.kind === 'speech'),
+    );
+    expect(speech.map((s) => s.speaker?.characterId ?? null)).toEqual(expected);
+
+    /* The model answers as the tags read; where they name nobody it answers `tom`. */
+    const answers = expected.map((id) => id ?? 'tom');
+    const sentences = speech.map((s, i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId: answers[i],
+      confidence: 0.9,
+      text: body.slice(s.start, s.end),
+    }));
+    const out = runStructureEngine({
+      sentences,
+      body,
+      stage1: { characters, chapters: [{ id: 1, title: 'One' }] },
+      conventions,
+    }).examined.sentences;
+    expect(out.map((s) => s.characterId)).toEqual(answers);
+  });
+});

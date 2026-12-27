@@ -184,16 +184,19 @@ full commit history):
    span and a tag/beat span, the engine cannot un-lump it (retagging the whole entry to the
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
    `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
-6. **A tag that ends in a colon introduces the speech after it (#6491).** In a quote paragraph,
-   `anchorSpansFromTags` gives such a tag (`X道：“…”`, `Anne répondit : « … »`) to the following
-   speech and never to the one before, ahead of any tag that follows that speech. All languages.
-   A tag without a colon anchors as before, and so does a dash-paragraph tag that ends in a colon
-   (no quotation follows it). The colon test is `endsInColon`, shared with the tag-clause guard
-   (#2427). For a language that sets `colonAddresseeMarkers` (Chinese), the name and pronoun are
-   read from the tag's last clause only, and a name behind a marker (`A对B道：`) is the person
-   addressed; a clause that names nobody leaves the speech to the model. Not covered: a colon tag
-   alone at the end of a paragraph with the speech in the next one anchors nothing (anchoring is
-   per paragraph).
+6. **In Chinese a tag that ends in a colon introduces the speech after it (#6491).** Chinese
+   names the speaker first (`X道：“…”`). For a language that sets `colonAddresseeMarkers` (only
+   Chinese), `anchorSpansFromTags` does this with such a tag:
+   - it names the speaker of the following speech, from its last clause only (`、` does not end a
+     clause); a name behind a marker (`A对B道：`, `A对着B道：`, `A告诉B：`) is the person
+     addressed, and a clause that names nobody leaves the speech to the model;
+   - it does not anchor the speech before it, unless that speech ends in a comma and so goes on
+     into the tag (`“走吧，”王明说道，李华答道：“好。”` gives the first speech to 王明);
+   - an earlier tag's continuation does not take the speech that stood before it.
+
+   Every other language anchors as before #6491, colon or not. Not covered: a colon tag alone at
+   the end of a paragraph with the speech in the next one anchors nothing (anchoring is per
+   paragraph). The colon test is `endsInColon`, shared with the tag-clause guard (#2427).
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
