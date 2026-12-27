@@ -201,3 +201,15 @@ describe('buildStructureEvidence', () => {
     expect(out.size).toBe(0); // correct attribution → no annotation
   });
 });
+
+describe('buildStructureEvidence — char-narrator (#6492)', () => {
+  it.each(['narrator', 'char-narrator'])('gives no narration note to a %s line', (current) => {
+    const out = buildStructureEvidence(
+      'Дождь стучал по крыше.',
+      [{ id: 1, chapterId: 1, characterId: current, text: 'Дождь стучал по крыше' }],
+      [{ id: 'char-narrator', name: 'Narrator' }],
+      'ru',
+    );
+    expect(out.size).toBe(0);
+  });
+});

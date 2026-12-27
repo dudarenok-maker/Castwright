@@ -709,3 +709,33 @@ describe('crossExamine — a tag against the model (#6492)', () => {
     expect(res.flags).toEqual([]);
   });
 });
+
+/* #6492 — `char-narrator` is the narrator too, on every route that asks. */
+describe('crossExamine — a sentence already with char-narrator (#6492)', () => {
+  const opts: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set([...ROSTER, 'char-narrator']),
+  };
+  const only = (spans: SpanEvidence[], alignedPct = 100) =>
+    run([aligned(mkSentence('char-narrator'), spans)], alignedPct, opts);
+
+  it('a narration line is confirmed and keeps its id', () => {
+    const res = only([narrationSpan()]);
+    expect(res.reasons[0]).toMatchObject({ reason: 'narration-confirm', bucket: 'confirmed' });
+    expect(res.sentences[0].characterId).toBe('char-narrator');
+    expect(res.sentences[0].priorCharacterId).toBeUndefined();
+    expect(res.flags).toEqual([]);
+  });
+
+  it('is not marked unproven where the structure proves nothing', () => {
+    const res = only([{ ...narrationSpan(), maybeSpeech: true }]);
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.flags).toEqual([]);
+  });
+
+  it('below the alignment floor it passes through, not through the narration demote', () => {
+    const res = only([narrationSpan()], 10);
+    expect(res.reasons[0].reason).toBe('flag-only-floor');
+    expect(res.sentences[0].characterId).toBe('char-narrator');
+  });
+});

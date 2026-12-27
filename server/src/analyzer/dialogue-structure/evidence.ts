@@ -24,8 +24,6 @@ export interface EvidenceRosterChar {
   aliases?: string[];
 }
 
-const NARRATOR_ID = 'narrator';
-
 /* Mirrors analysis.ts findFirstPersonCharacter — a roster char whose aliases
    include the language's first-person pronoun. Reimplemented locally (not
    imported) since analysis.ts doesn't export it. */
@@ -82,7 +80,7 @@ function classifySentence(
     return '[structure: speech, speaker unproven]'; // unanchored speech — surfaces even if id matches
   }
   // only tag and/or narration spans → structure says narrator voice
-  if (currentId === NARRATOR_ID) return null; // agreement
+  if (NARRATOR_CHARACTER_IDS.includes(currentId)) return null; // agreement
   if (!provesNarrator(as, wrapped)) return null; // #6303 — may be a split quotation
   return '[structure: narration]';
 }

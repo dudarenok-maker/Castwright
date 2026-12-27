@@ -334,7 +334,7 @@ function isUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
   const id = as.sentence.characterId;
   return (
     !provesNarrator(as, opts.wrapped) &&
-    id !== NARRATOR_ID &&
+    !NARRATOR_CHARACTER_IDS.includes(id) &&
     (opts.rosterIds.has(id) || opts.unknownBucketIds.has(id))
   );
 }
@@ -370,8 +370,8 @@ function decideTagSpanOnly(): Decision {
     An already-narrator sentence neither breaks nor extends the run,
     matching the old code's exact behaviour. */
 function decideNarrationOnly(modelId: string, block: { active: boolean }): Decision {
-  if (modelId === NARRATOR_ID) {
-    return { characterId: NARRATOR_ID, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
+  if (NARRATOR_CHARACTER_IDS.includes(modelId)) {
+    return { characterId: modelId, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
   }
   if (!block.active) {
     block.active = true;
@@ -482,7 +482,7 @@ export function crossExamine(alignment: AlignmentResult, opts: CrossExamineOpts)
          floor, so no corpus measurement would ever show it. */
       if (
         isPureNarrationAligned(as) &&
-        as.sentence.characterId !== NARRATOR_ID &&
+        !NARRATOR_CHARACTER_IDS.includes(as.sentence.characterId) &&
         !isConventionRescue(as, opts) &&
         !isUnproven(as, opts)
       ) {
