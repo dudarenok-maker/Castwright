@@ -3627,6 +3627,13 @@ class KokoroEngine(Engine):
         self._kokoro: Any = None
         self._loading: bool = False
         self._load_lock: asyncio.Lock = asyncio.Lock()
+        # #6417 — `_drop_lock` is held only to drop the model, never across a
+        # load or a forward. Re-entrant: `_in_flight` shares it, and
+        # `maybe_free_idle` reads `busy` while holding it, so a synth cannot
+        # claim between that read and the `unload()`.
+        self._drop_lock = threading.RLock()
+        self._in_flight = InFlightCounter(lock=self._drop_lock)
+        self._last_used = 0.0
         # Default weight paths live next to this file under voices/kokoro/.
         # The install-kokoro.ps1 script downloads them there. Env overrides
         # let the user park the ~330 MB of weights on a different drive.
@@ -4169,62 +4176,85 @@ class KokoroEngine(Engine):
         }
         log.info("Kokoro model unloaded.")
 
+    def maybe_free_idle(self, ttl_seconds: float) -> bool:
+        """Free the model when no synth is in flight and none has finished in
+        the last `ttl_seconds`. Returns True if it freed. Driven only by the
+        model-load step of the admission ladder (#6417, `_add_load_steps`)."""
+        if self._kokoro is None or self._in_flight.busy:
+            return False
+        if time.monotonic() - self._last_used < ttl_seconds:
+            return False
+        with self._drop_lock:
+            if self._kokoro is None or self._in_flight.busy:
+                return False
+            if time.monotonic() - self._last_used < ttl_seconds:
+                return False
+            self.unload()
+        _reclaim_host_and_vram()
+        return True
+
     def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
         # Resident-VRAM exclusion: never let this Kokoro forward overlap a
         # VoiceDesign forward (the three-way 8 GB spill). Held around load+create
         # so a design can't evict Kokoro out from under an in-flight synth.
         with _VD_KOKORO.kokoro_synth():
-            self._ensure_loaded(model)
-            assert self._kokoro is not None
+            # #6417 — claimed around load and forward so `maybe_free_idle`
+            # declines; `_last_used` is stamped before the claim ends.
+            with self._in_flight.claim():
+                try:
+                    self._ensure_loaded(model)
+                    assert self._kokoro is not None
 
-            # Pre-flight voice validation. Non-English voice IDs (ef_*, ff_*,
-            # etc.) or unknown names fall back to FALLBACK_VOICE. The Node
-            # side reads X-Voice-Substituted-From and surfaces a warning so
-            # the upstream catalog can be fixed.
-            actual_voice = voice
-            substituted_from: Optional[str] = None
-            if self._voices and voice not in self._voices:
-                substituted_from = voice
-                actual_voice = (
-                    self.FALLBACK_VOICE
-                    if self.FALLBACK_VOICE in self._voices
-                    else self._voices[0]
-                )
-                log.warning(
-                    "Voice '%s' not in Kokoro English subset — substituting '%s'. "
-                    "Valid sample: %s",
-                    voice, actual_voice, ", ".join(self._voices[:8]),
-                )
+                    # Pre-flight voice validation. Non-English voice IDs (ef_*, ff_*,
+                    # etc.) or unknown names fall back to FALLBACK_VOICE. The Node
+                    # side reads X-Voice-Substituted-From and surfaces a warning so
+                    # the upstream catalog can be fixed.
+                    actual_voice = voice
+                    substituted_from: Optional[str] = None
+                    if self._voices and voice not in self._voices:
+                        substituted_from = voice
+                        actual_voice = (
+                            self.FALLBACK_VOICE
+                            if self.FALLBACK_VOICE in self._voices
+                            else self._voices[0]
+                        )
+                        log.warning(
+                            "Voice '%s' not in Kokoro English subset — substituting '%s'. "
+                            "Valid sample: %s",
+                            voice, actual_voice, ", ".join(self._voices[:8]),
+                        )
 
-            # kokoro-onnx's create() returns (samples, sample_rate). samples is
-            # a numpy float32 array in [-1, 1]; sample_rate is the model's
-            # native rate (24 kHz for v1). Wrap defensively in case a future
-            # release changes the return shape.
-            gen_start = time.perf_counter()
-            result = self._kokoro.create(
-                text,
-                voice=actual_voice,
-                speed=1.0,
-                lang=self._language,
-            )
-            gen_ms = (time.perf_counter() - gen_start) * 1000.0
-            if isinstance(result, tuple) and len(result) == 2:
-                audio, sample_rate = result
-            else:
-                audio = result
-                sample_rate = self.NATIVE_SAMPLE_RATE
-            audio_ms = _audio_duration_ms(audio, int(sample_rate))
-            log.info(
-                "kokoro synth: voice=%s text_len=%d gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
-                actual_voice, len(text), gen_ms, audio_ms,
-                (gen_ms / audio_ms if audio_ms > 0 else 0.0),
-            )
-            pcm = _float_audio_to_int16_le(audio)
-            return SynthResult(
-                pcm=pcm,
-                sample_rate=int(sample_rate),
-                substituted_from=substituted_from,
-            )
+                    # kokoro-onnx's create() returns (samples, sample_rate). samples is
+                    # a numpy float32 array in [-1, 1]; sample_rate is the model's
+                    # native rate (24 kHz for v1). Wrap defensively in case a future
+                    # release changes the return shape.
+                    gen_start = time.perf_counter()
+                    result = self._kokoro.create(
+                        text,
+                        voice=actual_voice,
+                        speed=1.0,
+                        lang=self._language,
+                    )
+                    gen_ms = (time.perf_counter() - gen_start) * 1000.0
+                    if isinstance(result, tuple) and len(result) == 2:
+                        audio, sample_rate = result
+                    else:
+                        audio = result
+                        sample_rate = self.NATIVE_SAMPLE_RATE
+                    audio_ms = _audio_duration_ms(audio, int(sample_rate))
+                    log.info(
+                        "kokoro synth: voice=%s text_len=%d gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
+                        actual_voice, len(text), gen_ms, audio_ms,
+                        (gen_ms / audio_ms if audio_ms > 0 else 0.0),
+                    )
+                    pcm = _float_audio_to_int16_le(audio)
+                    return SynthResult(
+                        pcm=pcm,
+                        sample_rate=int(sample_rate),
+                        substituted_from=substituted_from,
+                    )
+                finally:
+                    self._last_used = time.monotonic()
 
 
 def _float_audio_to_int16_le(audio: Any) -> bytes:
@@ -5470,8 +5500,16 @@ class PlacementController:
         own_resident_tier: Optional[Callable[[str, Optional[str], Optional[dict]], tuple[Optional[str], int, Optional[str]]]] = None,
         any_model_resident: Optional[Callable[[str], bool]] = None,
         will_load: Optional[Callable[[str, Optional[str], Optional[dict]], bool]] = None,
+        add_load_steps: Optional[
+            Callable[[str, str, Optional[str], Optional[dict], list["EvictStep"]], list["EvictStep"]]
+        ] = None,
     ) -> None:
         self.probe = probe
+        # #6417 — extra eviction steps, run for a model load only.
+        self.add_load_steps = (
+            add_load_steps if add_load_steps is not None
+            else (lambda device_key, engine, model, cfg, steps: steps)
+        )
         # #6417 — True when admitting this op would load a model; such an op
         # aims to stay under the ledger's soft capacity.
         self.will_load = will_load if will_load is not None else (lambda engine, model, cfg: False)
@@ -5606,7 +5644,14 @@ class PlacementController:
         return best_key
 
     async def _evict_until(
-        self, device_key: str, engine: str, fits: Callable[[], Any], protect: Optional[str] = None
+        self,
+        device_key: str,
+        engine: str,
+        fits: Callable[[], Any],
+        protect: Optional[str] = None,
+        model: Optional[str] = None,
+        cfg: Optional[dict] = None,
+        load: bool = False,
     ) -> Any:
         """Run eviction steps one at a time, re-probing after each, and stop the
         moment `fits()` reports success (#1920A).
@@ -5629,7 +5674,10 @@ class PlacementController:
         (`:6703`, `:6706`, `:6764`, `:6840`), which already offload these
         same methods so the event loop and /health stay live.
         """
-        for step in self.idle_evict_steps(device_key, engine):
+        steps = self.idle_evict_steps(device_key, engine)
+        if load:
+            steps = self.add_load_steps(device_key, engine, model, cfg, steps)
+        for step in steps:
             if step.name == protect or self._protected_steps.get(step.name, 0) > 0:
                 # #4079 — a resident tier an admitted op (or this request) is
                 # about to use: evicting it would unload the model it needs.
@@ -5787,7 +5835,7 @@ class PlacementController:
                     peak, reserve_cap,
                 )
 
-            key = await self._evict_until(worst, engine, _fits, protect)
+            key = await self._evict_until(worst, engine, _fits, protect, model, cfg, load=False)
             if key is not None:
                 return {"device": key}
             worst = constraint if constraint is not None else self._worst_device_key(self.probe())
@@ -6229,7 +6277,7 @@ class PlacementController:
                         peak, reserve_cap, engine, load=load,
                     )
 
-                held = await self._evict_until(worst, engine, _fits, protect)
+                held = await self._evict_until(worst, engine, _fits, protect, model, cfg, load=load)
             if held is None:
                 devices = self.probe()
                 # Last resort before noCapacity (#1976) — see `admit()`'s twin
@@ -6983,6 +7031,20 @@ def _idle_evict_steps(device_key: str, engine: str) -> list["EvictStep"]:
     return steps
 
 
+def _add_load_steps(
+    device_key: str, engine: str, model: Optional[str], cfg: Optional[dict], steps: list["EvictStep"]
+) -> list["EvictStep"]:
+    """#6417 — PlacementController.add_load_steps: the steps only a model load
+    runs, on top of `_idle_evict_steps`. An idle Kokoro on the target card goes
+    immediately before Coqui (last when there is no Coqui step)."""
+    kokoro = ENGINES.get("kokoro")
+    if engine == "kokoro" or kokoro is None or not _same_card(_is_resident("kokoro"), device_key):
+        return steps
+    at = next((i for i, step in enumerate(steps) if step.name == "coqui"), len(steps))
+    free = EvictStep("kokoro", "kokoro", lambda: kokoro.maybe_free_idle(0.0))
+    return [*steps[:at], free, *steps[at:]]
+
+
 def _module_weights_mb(loaded: Any) -> int:
     """Parameter + buffer bytes of a loaded model's `.model` (or the object
     itself) in MB, 0 when it cannot be read (#4079, the 1.7B-Base weights
@@ -7148,6 +7210,7 @@ _placement = PlacementController(
     own_resident_tier=_own_resident_tier,
     any_model_resident=_engine_any_model_resident,
     will_load=_will_load_model,
+    add_load_steps=_add_load_steps,
 )
 
 

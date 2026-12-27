@@ -210,3 +210,158 @@ LOADED = object()
 def test_will_load_model(monkeypatch, engine, model, cfg, attrs, expected):
     monkeypatch.setitem(main.ENGINES, engine, _Fake(**attrs))
     assert main._will_load_model(engine, model, cfg) is expected
+
+
+# ── #6417 — the Kokoro step: freed for a model load only ──────────────────
+
+
+class _StubKokoro:
+    """Stands in for kokoro-onnx. `create()` records whether a synth claim is held."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.busy_during_create = None
+
+    def create(self, text, voice, speed, lang):
+        self.busy_during_create = self.engine._in_flight.busy
+        return [0.0, 0.0], 24000
+
+
+def fake_kokoro(monkeypatch, device="cuda:0"):
+    k = main.KokoroEngine()
+    k._kokoro = _StubKokoro(k)
+    k._device = device
+    monkeypatch.setitem(main.ENGINES, "kokoro", k)
+    # `unload()` rebinds this module global; restore it after the test.
+    monkeypatch.setattr(main, "_cuda_verification_state", main._cuda_verification_state)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    return k
+
+
+def coqui_step():
+    return main.EvictStep("coqui", "coqui", lambda: False)
+
+
+def test_kokoro_maybe_free_idle_frees_an_idle_model(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    reclaimed = []
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: reclaimed.append(True))
+    assert k.maybe_free_idle(0.0) is True
+    assert k._kokoro is None
+    assert reclaimed == [True]
+
+
+def test_kokoro_maybe_free_idle_declines_while_a_synth_is_claimed(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    with k._in_flight.claim():
+        assert k.maybe_free_idle(0.0) is False
+    assert k._kokoro is not None
+
+
+def test_kokoro_maybe_free_idle_declines_when_not_loaded(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    k._kokoro = None
+    assert k.maybe_free_idle(0.0) is False
+
+
+def test_kokoro_maybe_free_idle_declines_a_recently_used_model(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    k.synthesize("kokoro", "af_heart", "hi")
+    assert k.maybe_free_idle(60.0) is False
+    assert k._kokoro is not None
+
+
+def test_kokoro_synthesize_claims_the_counter_for_load_and_forward(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    stub = k._kokoro
+    busy_during_load = []
+    monkeypatch.setattr(k, "_ensure_loaded", lambda model: busy_during_load.append(k._in_flight.busy))
+    k.synthesize("kokoro", "af_heart", "hi")
+    assert busy_during_load == [True]
+    assert stub.busy_during_create is True
+    assert k._in_flight.busy is False
+
+
+@pytest.mark.parametrize("with_coqui,expected", [(True, ["asr", "kokoro", "coqui"]), (False, ["asr", "kokoro"])])
+def test_load_steps_put_kokoro_before_coqui(monkeypatch, with_coqui, expected):
+    k = fake_kokoro(monkeypatch)
+    steps = [main.EvictStep("asr", "asr", lambda: False)] + ([coqui_step()] if with_coqui else [])
+    got = main._add_load_steps("cuda:0", "qwen", "1.7b", {}, steps)
+    assert [s.name for s in got] == expected
+    added = got[1]
+    assert added.reserved_key == "kokoro"
+    assert added.run() is True
+    assert k._kokoro is None
+
+
+@pytest.mark.parametrize(
+    "engine,device", [("kokoro", "cuda:0"), ("qwen", "cpu"), ("qwen", "cuda:1")]
+)
+def test_load_steps_add_nothing_when_kokoro_cannot_help(monkeypatch, engine, device):
+    fake_kokoro(monkeypatch, device=device)
+    got = main._add_load_steps("cuda:0", engine, None, {}, [coqui_step()])
+    assert [s.name for s in got] == ["coqui"]
+
+
+def kokoro_controller(monkeypatch, free, free_after, loads=True):
+    """A controller wired to the real load-step function, with an idle fake
+    Kokoro whose unload leaves `free_after` MiB free."""
+    state = {"free": free}
+    k = fake_kokoro(monkeypatch)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: state.update(free=free_after))
+    pc = make(state, peak=4000, loads=loads)
+    pc.add_load_steps = main._add_load_steps
+    return pc, k
+
+
+def test_a_load_frees_an_idle_kokoro_to_get_under_the_threshold(monkeypatch, caplog):
+    pc, k = kokoro_controller(monkeypatch, free=4600, free_after=7000)
+
+    async def body():
+        assert await resolve(pc) == {"device": "cuda:0"}
+        assert k._kokoro is None
+        assert warnings_of(caplog) == []
+        return _RAN
+
+    run_case(body())
+
+
+def test_a_load_still_over_after_freeing_kokoro_is_admitted_with_a_warning(monkeypatch, caplog):
+    pc, k = kokoro_controller(monkeypatch, free=4600, free_after=4700)
+
+    async def body():
+        assert await resolve(pc) == {"device": "cuda:0"}
+        assert k._kokoro is None
+        assert len(warnings_of(caplog)) == 1
+        return _RAN
+
+    run_case(body())
+
+
+# 4600 MiB free: over the threshold only. 3000 MiB: short of the card, so a warm
+# op does walk the eviction ladder — and must still leave Kokoro alone.
+@pytest.mark.parametrize("free", [4600, 3000])
+def test_a_warm_op_never_unloads_kokoro(monkeypatch, free):
+    pc, k = kokoro_controller(monkeypatch, free=free, free_after=7000, loads=False)
+
+    async def body():
+        await resolve(pc)
+        assert k._kokoro is not None
+        return _RAN
+
+    run_case(body())
+
+
+def test_admit_never_unloads_kokoro(monkeypatch):
+    pc, k = kokoro_controller(monkeypatch, free=3000, free_after=7000)
+
+    async def body():
+        await pc.admit("qwen", "1.7b", {}, cpu_capable=False, heavy=True)
+        assert k._kokoro is not None
+        return _RAN
+
+    run_case(body())
+
+
+def test_placement_is_wired_to_the_load_steps():
+    assert main._placement.add_load_steps is main._add_load_steps
