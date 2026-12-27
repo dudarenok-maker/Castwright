@@ -161,8 +161,8 @@ export const FAILURE_REMEDIATIONS = {
       'narrator instead of the character speaking it, or the dialogue markers were lost outright.',
     remediation:
       "Click Retry on this chapter to re-run attribution. If it repeats, check that the book's " +
-      'language is set correctly on the confirm screen — a dash-convention language is what makes ' +
-      'this check active at all.',
+      'language is set correctly on the confirm screen — the check reads dialogue by the rules of ' +
+      'that language.',
   },
   'attribution-ungrounded': {
     /* #5145 — the model returned sentences that are not in the chapter at all

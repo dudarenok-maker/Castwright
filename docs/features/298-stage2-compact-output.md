@@ -57,6 +57,42 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 **Sizing.** Chunk budgets are still sized from the body. The units prompt is longer than the long-format one, so a limit can refuse it where the long-format call fits. A tokens-per-minute limit counts input only; our limiter refuses such a request before sending it (after a schema retry, the first request has already been sent and answered). An endpoint can also refuse it itself: an input cap, or a server that checks prompt plus `max_tokens` against the context when a manual Max output tokens value is set. Both now run that call in full text (`fallback reason=over-tpm`, and `over-limit` for a 413, whatever its text, or a 400 that `namesContextOrTokenLimit` recognises). Any other error still fails the call, including a size refusal sent as a 400 the recogniser has no pattern for, or as another status. The fallback target's size guard still measures the numbered lines alone.
 
+## All dialogue given to the narrator (#6494)
+
+Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`); the dash guard, its numbers and its tests are unchanged.
+
+**The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends in punctuation (which leaves out quoted titles and terms inside narration). A span goes to whoever speaks most of its letters in the reply. **Breach: at least 8 such spans, and more than 90% of them on `narrator`.** It is off for a language with no conventions table and for a cast of only the narrator, and adds nothing to a take the dash guard, truncation or excess already fails.
+
+**What happens on a breach.**
+
+- A short reply runs again in full text (`fallback reason=narrated-dialogue`). Retries of that span go straight to full text.
+- A full-text reply is retried by the coverage guard, at most `STAGE2_COVERAGE_RETRIES` times, stopping early when a retry repeats the failure. The span is **not** re-split. The best take is then kept and the chapter flagged `attribution-collapse`, as for the dash guard. In a chapter of several sections the check also runs on the stitched chapter, where one failed section among good ones does not flag it.
+
+**Why the full format and not a second short call.** On the passage that fails most (R-13-2) a second short call succeeded about 1 time in 3 and costs about 22 s; all three saved full-format replies of it were good, at about 110 s. Two short tries that fail would still need the full format, and the fallback already exists.
+
+**Calibration** (1639 saved replies of #6180 and #6301, local and Gemini, both formats, en, de, es, fr, ja, zh). Replies by share of clear spoken spans on the narrator:
+
+| Replies with | 60% or less | 60-70% | 70-80% | 80-90% | over 90% |
+|---|---|---|---|---|---|
+| 8 or more clear spans (1367) | 1334 | 7 | 3 | 5 | 18 |
+
+272 replies had fewer than 8 and are never judged. The 18 over 90%:
+
+| Passage | Replies | Narrated / spans | Judged |
+|---|---|---|---|
+| R-13-2 (en, short) | 6 | 32/32 | failed: the full format gives 1/32 |
+| ja-32941-03, -06, -34013-06, -34158-03 | 5 | 12/12 to 29/29 | failed: other replies give speakers |
+| zh-23910-02 (Gemini, full) | 2 | 44/45, 45/45 | failed: local gives 2/45 |
+| fr-2419-05 (local) | 2 | 18/18 | failed: Gemini gives 0/18 |
+| zh-25187-05 (local) | 2 | 14/14 | unsure: Gemini names a speaker for 3 of 14 in one format |
+| R-17-11 (en, short) | 1 | 18/18 | rightly narrated: quoted text that is not dialogue |
+
+Below the limit the highest passage is R-17-11 in its other replies, at 88.9% and 90.0%.
+
+**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), and a reply that names a speaker for more than a tenth of the lines (R-13-2 once at 80.6%).
+
+**Cost of a false alarm.** One full-text call for a short reply, plus the retry the guard makes: about 2 to 4 minutes for one section, on about 1 passage in several hundred in the saved data.
+
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 
 > Status: built. The rule (`server/src/analyzer/wrapped-lines.ts`) is used by the structure engine and script review (#6303, next section), and since 2026-12-26 by the short format, for **hard-wrapped plain text only** (#6301, "Which sources are joined"). PDFs stay on the long format until a comparison with a real model has been run: they miss three of the limits (see "Results" and "Open choices"). An independent check on 2026-12-26 refuted several statements in this section; they are corrected below.
@@ -712,7 +748,7 @@ The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default
 | Duplicated block (J4) | **Can occur today, on both shapes:** `findDuplicatedBlock` (`stage2-coverage.ts:267-298`, called at `:381`) flags 4 or more consecutive sentences repeating earlier text at a constant offset, and a body that itself repeats a passage (a refrain) produces exactly that from server-cut text, on every retry. Task 9 makes a repeated sentence count toward a run only when the output holds its text more times than the body does. After that, it cannot occur on an accepted units reply. |
 | Ending present (J3) | Always true by tiling. |
 | Markers lost (J5) | The leading marker belongs to its unit by the glyph rule, so the sentence opens with the body's own marker. The check stays live as a backstop. |
-| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none, so it is off for English today and stays off. |
+| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none. Since #6494 quoted dialogue has its own measure (see "All dialogue given to the narrator"). |
 | Grounding (J6) | Trivially grounded: every sentence is a body slice. |
 | Deterministic stop and re-split | Unchanged. |
 

@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Castwright now notices when an answer gives all the dialogue to the narrator, and asks again.** This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)

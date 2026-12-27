@@ -269,6 +269,7 @@ import {
   type ShadowRecord,
   type Stage2Unit,
 } from '../analyzer/stage2-units.js';
+import { isNarratedQuotesBreach, narratedQuotesShare } from '../analyzer/stage2-quoted-speech.js';
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
@@ -4050,6 +4051,13 @@ export async function attributeChapterStage2(opts: {
   /* #6321 — read off the whole chapter too, so that every part of it reads the same pair. */
   const straightSingle =
     fpConventions?.language === 'en' && usesStraightSingleQuotes(chapter.body);
+  /* #6494 — only a cast with someone to give a line to can be ignored. */
+  const quotedSpeech = stage1.characters.some((c) => c.id !== 'narrator')
+    ? (fpConventions ?? undefined)
+    : undefined;
+  /* #6494 — sections whose short reply gave the dialogue to the narrator: their
+     retries go straight to full text. */
+  const narratedInShort = new Set<string>();
   const callForBody = async (
     subBody: string,
     preceding: string | null,
@@ -4099,6 +4107,7 @@ export async function attributeChapterStage2(opts: {
     if (shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
+    if (narratedInShort.has(subBody)) return fullText();
     const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
     /* The ids of the roster this call's prompt lists (U2). */
@@ -4163,7 +4172,15 @@ export async function attributeChapterStage2(opts: {
       return fallBack('invalid-output');
     }
     const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
-    return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
+    if (!rebuilt.ok) return fallBack(rebuilt.reason);
+    if (
+      quotedSpeech &&
+      isNarratedQuotesBreach(narratedQuotesShare(subBody, rebuilt.sentences, quotedSpeech))
+    ) {
+      narratedInShort.add(subBody);
+      return fallBack('narrated-dialogue');
+    }
+    return { sentences: rebuilt.sentences };
   };
   const result = await runStage2ChapterChunked({
     body: chapter.body,
@@ -4178,6 +4195,7 @@ export async function attributeChapterStage2(opts: {
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
     groundingTitle: opts.chapter.title,
+    quotedSpeech,
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -4480,7 +4498,10 @@ export function attributeChapterStage2WithEval(
 export function selectStage2FailureCode(verdict: Stage2CoverageVerdict): FailureCode {
   const isIncomplete = verdict.noSentences || verdict.truncated || verdict.excess || !!verdict.duplicatedBlock;
   if (isIncomplete) return 'attribution-incomplete';
-  const isCollapse = verdict.markersLost || isDialogueCollapseBreach(verdict.narratedSpeech);
+  const isCollapse =
+    verdict.markersLost ||
+    !!verdict.narratedQuotes ||
+    isDialogueCollapseBreach(verdict.narratedSpeech);
   return isCollapse ? 'attribution-collapse' : 'attribution-incomplete';
 }
 
