@@ -1290,14 +1290,16 @@ One character is replaced by one, for reading only: stored text and offsets do n
 
 **Measured** on 11,134 real English chapters, old code against new:
 
-- About 2,050 lines in 29 books read differently, all but 32 of them lines with such a mark. The 32 are the one chapter that the second rule switches on, rightly; none is switched off.
+- 2,057 lines in 29 books read differently, but only 1,064 different lines: two of the books are copies of one EPUB, the book of the ticket, and 969 of the lines are in it. All but the 32 of one chapter are lines with such a mark. Those 32 are the chapter that the second rule switches on, rightly; none is switched off.
 - In the book of the ticket, speech goes from 31.3% to 38.1% of the letters in the EPUB and from 36.5% to 36.6% in the PDF.
 - Two PDF chapters are joined differently: each gets a paragraph end at a misprinted mark, and narration that was read as speech is narration again.
 - The converted-text measure above, rerun: speech given to the narrator goes from 0.45% to 0.26% on the held-back half and from 0.37% to 0.35% on the develop half. No source gets worse.
-- No parser change in the other languages. At import, three of 346 books in other languages gain tags on speech in straight single marks.
+- No parser change in the other languages. At import, three of 346 books in other languages gain tags on text in straight single marks: dialogue in the Finnish one, quoted phrases in notes in the two Spanish ones.
 
 **Limits**
 
 - A line whose real opening mark is missing is read as before.
 - A misprinted mark that is neither behind punctuation nor set apart at a line end is left alone, as is one set apart in the middle of a line, which may be a nested quotation (`: “ ‘Go,’`).
-- The cut of the short reply (`stage2-compact.ts`) still takes `‘` and `“` for opening marks. A closing one has white space after it, so it stays with its own words; only a parser tag written directly behind it would move it.
+- The cut of the short reply (`opensText` and `splitCut` in `stage2-units.ts`) still takes `‘` and `“` for opening marks. A closing one has white space after it, so it stays with its own words; only a parser tag written directly behind it would move it.
+- A plural possessive further on in the line counts as a real closing mark, so the mark stays an opening one (`‘Wait-‘ She took the boys’ hats.`).
+- A spaced opening mark behind punctuation is taken for a closing one when its own closing mark is misprinted too (`He said:“ Go.“ Then he left.`): that speech is then read as narration.
