@@ -2954,13 +2954,10 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
             }
         : isRecycleStorm
           ? {
-              errorReason: (e as Error).message,
+              errorReason: FAILURE_REMEDIATIONS['recycle-storm'].userMessage,
               fatal: false,
               code: 'recycle-storm' as FailureCode,
-              remediation:
-                'Restart the TTS sidecar (clears a thrashing/leaking process) and/or lower ' +
-                'generation concurrency, then Retry. If it persists, the host-memory leak ' +
-                '(side-11) needs headroom.',
+              remediation: FAILURE_REMEDIATIONS['recycle-storm'].remediation,
             }
           : isClonedVoiceBroken
             ? {

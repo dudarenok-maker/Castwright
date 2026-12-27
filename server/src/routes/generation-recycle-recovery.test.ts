@@ -257,6 +257,14 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     // NOT a generic vram-spill / unknown classification.
     expect(body).toContain('"errorCode":"recycle-storm"');
     expect(body).toMatch(/"remediation":"[^"]*(?:sidecar|concurrency|headroom)/i);
+    /* #6420 — the page gets the plain copy kept for this code, never the raw
+       error text ("... recycled 2× ... likely thrashing ..."). */
+    const { FAILURE_REMEDIATIONS } = await import('./failure-remediations.js');
+    const frame = body.split('\n').find((line) => line.includes('"type":"chapter_failed"'))!;
+    const tick = JSON.parse(frame.slice(frame.indexOf('{'))) as Record<string, unknown>;
+    expect(tick.errorReason).toBe(FAILURE_REMEDIATIONS['recycle-storm'].userMessage);
+    expect(tick.remediation).toBe(FAILURE_REMEDIATIONS['recycle-storm'].remediation);
+    expect(frame).not.toContain('recycled');
     // srv-50: RecycleStormError means in-loop recovery already failed
     // maxRecycleRecoveries times — force a recycle rather than leaving a
     // possibly-wedged sidecar for the next chapter to hit the same wall.
