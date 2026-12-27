@@ -7,12 +7,8 @@ import {
   narratedQuotesShare,
   STAGE2_MIN_QUOTED_SPANS,
 } from './stage2-quoted-speech.js';
-import {
-  isBetterCoverage,
-  runStage2WithCoverageGuard,
-  validateStage2Coverage,
-} from './stage2-coverage.js';
-import { runStage2ChapterChunked } from './stage2-chunk.js';
+import { AnalysisAbortedError } from './errors.js';
+import { runStage2ChapterChunked, type Stage2SecondOpinion } from './stage2-chunk.js';
 
 /* One spoken paragraph per language and convention. */
 const LINES: Array<[string, string, string]> = [
@@ -63,6 +59,21 @@ describe('narratedQuotesShare', () => {
     expect(share(punctuated, narrated(punctuated)).spans).toBe(3);
   });
 
+  it('does not count quoted titles with the comma inside the marks', () => {
+    const body = repeat('She filed “Alpha,” “Beta,” “Gamma,” and “Delta,” one by one.', 3);
+    expect(share(body, narrated(body)).spans).toBe(0);
+  });
+
+  it('counts a comma-ended quotation in a paragraph with no narration', () => {
+    const body = repeat('“Well,”', 3);
+    expect(share(body, narrated(body)).spans).toBe(3);
+  });
+
+  it('reads either narrator id as the narrator', () => {
+    const body = repeat(EN, 8);
+    expect(share(body, reply(body, () => 'char-narrator'))).toMatchObject({ narrated: 8 });
+  });
+
   it('does not read a parser tag as narration', () => {
     const body = repeat('[excited] “Run now”', 8);
     const bare = narrated(body).map((x) => ({ ...x, text: x.text.replace('[excited] ', '') }));
@@ -93,122 +104,127 @@ describe('isNarratedQuotesBreach', () => {
   });
 });
 
-describe('validateStage2Coverage — quoted dialogue given to the narrator', () => {
+/* The one extra call a section gets, at the chunk runner. */
+describe('runStage2ChapterChunked — a second opinion', () => {
   const body = repeat(EN, 10);
-  const validate = (sentences: ReturnType<typeof reply>) =>
-    validateStage2Coverage(
-      body,
-      sentences,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      conventionsFor('en')!,
-    );
-
-  it('fails the take and says why', () => {
-    const verdict = validate(narrated(body));
-    expect(verdict.ok).toBe(false);
-    expect(verdict.narratedQuotes).toEqual({ spans: 10, narrated: 10, pct: 100 });
-    expect(verdict.issues).toEqual([expect.stringMatching(/10\/10 quoted or spoken lines/)]);
+  /* `mark` tells the two replies apart. */
+  const answer = (text: string, who: string, mark: number) => ({
+    sentences: reply(text.trim(), () => who).map((s) => ({ ...s, confidence: mark })),
   });
 
-  it('ranks a take with less of the dialogue narrated as the better one', () => {
-    const all = validate(narrated(body));
-    const fewer = { ...all, narratedQuotes: { spans: 11, narrated: 10, pct: 91 } };
-    expect(isBetterCoverage(fewer, all)).toBe(true);
-    expect(isBetterCoverage(all, fewer)).toBe(false);
-  });
-
-  it('passes a take that uses the cast', () => {
-    expect(validate(reply(body, () => 'anna'))).toMatchObject({ ok: true, narratedQuotes: null });
-  });
-
-  it('adds nothing to a take the dash guard already fails', () => {
-    const dash = repeat('— Мы уходим завтра, — сказала Анна.', 25);
-    const verdict = validateStage2Coverage(
-      dash,
-      narrated(dash),
-      undefined,
-      conventionsFor('ru')!.dialogueOpen!,
-      undefined,
-      undefined,
-      conventionsFor('ru')!,
-    );
-    expect(verdict.issues).toEqual([expect.stringMatching(/^Dialogue collapse/)]);
-    expect(verdict.narratedQuotes).toBeNull();
-  });
-});
-
-describe('the coverage retry', () => {
-  const body = repeat(EN, 10);
-  const conventions = conventionsFor('en')!;
-
-  it('keeps the result after the retries, when every reply is narrated', async () => {
-    let n = 0;
-    /* A sentence more each time, so no reply repeats the one before. */
-    const call = vi.fn(async () => ({
-      sentences: [...narrated(body), ...narrated(body).slice(0, n++)],
-    }));
-    const out = await runStage2WithCoverageGuard({
-      body,
-      maxRetries: 2,
-      call,
-      thresholds: { minCoverageRatio: 0.6, maxCoverageRatio: 3, endingTailWords: 8, minDupRun: 4 },
-      quotedSpeech: conventions,
-    });
-    expect(call).toHaveBeenCalledTimes(3);
-    expect(out.coverage.narratedQuotes).not.toBeNull();
-    expect(out.result.sentences.length).toBeGreaterThan(0);
-  });
-
-  it('takes the retry that uses the cast', async () => {
-    const call = vi
-      .fn()
-      .mockResolvedValueOnce({ sentences: narrated(body) })
-      .mockResolvedValue({ sentences: reply(body, () => 'anna') });
-    const out = await runStage2WithCoverageGuard({
-      body,
-      maxRetries: 2,
-      call,
-      quotedSpeech: conventions,
-    });
-    expect(call).toHaveBeenCalledTimes(2);
-    expect(out.coverage.ok).toBe(true);
-    expect(out.result.sentences[0].characterId).toBe('anna');
-  });
-
-  it('never re-splits a section for this failure', async () => {
+  const run = async (o: {
+    first?: (sub: string) => ReturnType<typeof answer>;
+    second?: (sub: string) => Promise<ReturnType<typeof answer>>;
+    text?: string;
+    charBudget?: number;
+  }) => {
+    const first = vi.fn(async (sub: string) => (o.first ?? ((t) => answer(t, 'narrator', 1)))(sub));
+    const second = vi.fn(o.second ?? (async (sub: string) => answer(sub, 'anna', 2)));
+    const results: Array<[string, string]> = [];
     const onDeterministicSplit = vi.fn();
-    const callForBody = vi.fn(async (sub: string) => ({ sentences: narrated(sub) }));
+    const secondOpinion: Stage2SecondOpinion = {
+      conventions: conventionsFor('en')!,
+      call: second,
+      onResult: (r) => results.push([r.kept, r.reason]),
+    };
     const out = await runStage2ChapterChunked({
-      body,
-      charBudget: 100_000,
+      body: o.text ?? body,
+      charBudget: o.charBudget ?? 100_000,
       coverageRetries: 2,
-      callForBody,
-      quotedSpeech: conventions,
+      callForBody: first,
+      secondOpinion,
       onDeterministicSplit,
     });
-    expect(callForBody).toHaveBeenCalledTimes(2);
-    expect(onDeterministicSplit).not.toHaveBeenCalled();
-    expect(out.coverage.ok).toBe(false);
+    return { out, first, second, results, onDeterministicSplit };
+  };
+
+  const kept = (r: Awaited<ReturnType<typeof run>>) => [
+    ...new Set(r.out.sentences.map((s) => s.confidence)),
+  ];
+
+  it('keeps the second reply when it uses the cast', async () => {
+    const r = await run({});
+    expect(r.first).toHaveBeenCalledTimes(1);
+    expect(r.second).toHaveBeenCalledTimes(1);
+    expect(kept(r)).toEqual([2]);
+    expect(r.out.coverage.ok).toBe(true);
+    expect(r.results).toEqual([['second', 'uses-the-cast']]);
   });
 
-  it('never re-splits a section of a chunked chapter either', async () => {
-    const onDeterministicSplit = vi.fn();
-    const two = `${repeat(EN, 10)}\n\n${repeat(EN, 10)}`;
-    const callForBody = vi.fn(async (sub: string) => ({
-      sentences: narrated(sub.trim()),
-    }));
-    await runStage2ChapterChunked({
-      body: two,
-      charBudget: 350,
-      coverageRetries: 2,
-      callForBody,
-      quotedSpeech: conventions,
-      onDeterministicSplit,
+  it('keeps the first when both are narrated, with nothing flagged', async () => {
+    const r = await run({ second: async (sub) => answer(sub, 'narrator', 2) });
+    expect(r.second).toHaveBeenCalledTimes(1);
+    expect(kept(r)).toEqual([1]);
+    expect(r.out.coverage).toMatchObject({ ok: true, issues: [] });
+    expect(r.results).toEqual([['first', 'both-narrated']]);
+  });
+
+  it('keeps the first when the extra call throws', async () => {
+    const r = await run({ second: () => Promise.reject(new Error('timed out')) });
+    expect(r.second).toHaveBeenCalledTimes(1);
+    expect(kept(r)).toEqual([1]);
+    expect(r.results).toEqual([['first', 'call-failed']]);
+  });
+
+  it('lets a user abort through', async () => {
+    await expect(
+      run({ second: () => Promise.reject(new AnalysisAbortedError('stop')) }),
+    ).rejects.toBeInstanceOf(AnalysisAbortedError);
+  });
+
+  it('keeps the first when the second fails the coverage check', async () => {
+    const r = await run({ second: async () => ({ sentences: [] }) });
+    expect(kept(r)).toEqual([1]);
+    expect(r.out.coverage.ok).toBe(true);
+    expect(r.results).toEqual([['first', 'second-failed-coverage']]);
+  });
+
+  it('makes no extra call for a reply that uses the cast', async () => {
+    const r = await run({ first: (t) => answer(t, 'anna', 1) });
+    expect(r.second).not.toHaveBeenCalled();
+    expect(r.results).toEqual([]);
+  });
+
+  it('leaves a reply that fails another check to that check, re-split included', async () => {
+    /* All narrator, and the whole text twice over: too long for the source. */
+    const r = await run({
+      first: (t) => {
+        const once = answer(t, 'narrator', 1).sentences;
+        return t === body ? { sentences: [...once, ...once, ...once, ...once] } : { sentences: once };
+      },
     });
-    expect(callForBody).toHaveBeenCalledTimes(4);
-    expect(onDeterministicSplit).not.toHaveBeenCalled();
+    expect(r.onDeterministicSplit).toHaveBeenCalledTimes(1);
+    /* Only the halves, which passed, are too short to be judged. */
+    expect(r.second).not.toHaveBeenCalled();
+    expect(r.out.coverage.ok).toBe(true);
+  });
+
+  it('makes no extra call for a take still failing after its retries', async () => {
+    let n = 3;
+    /* Another length each time, so it is not a failure that reproduces exactly. */
+    const r = await run({
+      first: (t) => {
+        const once = answer(t, 'narrator', 1).sentences;
+        return { sentences: Array.from({ length: n++ }, () => once).flat() };
+      },
+    });
+    expect(r.first).toHaveBeenCalledTimes(3);
+    expect(r.out.coverage.ok).toBe(false);
+    expect(r.second).not.toHaveBeenCalled();
+  });
+
+  it('asks once for each section of a chunked chapter', async () => {
+    const r = await run({ text: `${body}\n\n${body}`, charBudget: 350 });
+    expect(r.first).toHaveBeenCalledTimes(2);
+    expect(r.second).toHaveBeenCalledTimes(2);
+    expect(kept(r)).toEqual([2]);
+  });
+
+  it('does not judge sections together', async () => {
+    const half = repeat(EN, 5);
+    const r = await run({ text: `${half}\n\n${half}`, charBudget: 180 });
+    expect(r.first).toHaveBeenCalledTimes(2);
+    expect(r.second).not.toHaveBeenCalled();
+    expect(r.out.coverage.ok).toBe(true);
   });
 });

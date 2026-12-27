@@ -25,7 +25,17 @@
 
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { EngineReport, LanguageConventions } from './dialogue-structure/types.js';
-import { AnalyzerTruncatedError, TargetInputOverBudgetError, targetInputTooLargeOr } from './errors.js';
+import {
+  AnalysisAbortedError,
+  AnalyzerTruncatedError,
+  TargetInputOverBudgetError,
+  targetInputTooLargeOr,
+} from './errors.js';
+import {
+  isNarratedQuotesBreach,
+  narratedQuotesShare,
+  type NarratedQuotesShare,
+} from './stage2-quoted-speech.js';
 import { configValue } from '../config/resolver.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap, outputAwareBodyCharCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
@@ -277,6 +287,25 @@ export interface Stage2ChunkRunResult {
   structureReport?: EngineReport;
 }
 
+/** #6494 — the one extra call for a section whose accepted reply gave (nearly)
+    all of its clear dialogue to the narrator. The second reply is kept if it
+    passes the coverage check and does not do the same; else the first is. */
+export interface Stage2SecondOpinion {
+  conventions: LanguageConventions;
+  /** Attribute the span again, in the full format. */
+  call: (
+    subBody: string,
+    precedingContext: string | null,
+    lastSpeakerId: string | null,
+    callSeq: number,
+  ) => Promise<{ sentences: SentenceOutput[] }>;
+  onResult?: (result: {
+    share: NarratedQuotesShare;
+    kept: 'first' | 'second';
+    reason: 'uses-the-cast' | 'both-narrated' | 'second-failed-coverage' | 'call-failed';
+  }) => void;
+}
+
 export interface Stage2ChunkRunOptions {
   /** The full chapter prose. */
   body: string;
@@ -321,10 +350,7 @@ export interface Stage2ChunkRunOptions {
       is judged against the WHOLE chapter's title + body (`body`), not its own
       span, since its sentences may carry the preceding context. */
   groundingTitle?: string;
-  /** #6494 — the language's conventions, enabling the narrated-quotes check. A
-      section that fails it is retried but never re-split: a passage that really
-      is all narration must cost no more than the retries. */
-  quotedSpeech?: LanguageConventions;
+  secondOpinion?: Stage2SecondOpinion;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired when a chunk's coverage retry stopped early because the failure
       reproduced exactly — deterministic, so the remaining budget cannot help. */
@@ -395,6 +421,50 @@ export async function runStage2ChapterChunked(
     return splitParagraphIntoSentences(span, half);
   };
 
+  /* #6494 — asked only of a section its coverage check accepted: a take that
+     fails it is that check's business, re-split included. */
+  const withSecondOpinion = async (
+    span: string,
+    preceding: string | null,
+    lastSpeakerId: string | null,
+    first: SentenceOutput[],
+    coverage: Stage2CoverageVerdict,
+  ): Promise<{ sentences: SentenceOutput[]; coverage: Stage2CoverageVerdict }> => {
+    const ask = opts.secondOpinion;
+    const kept = { sentences: first, coverage };
+    if (!ask || !coverage.ok) return kept;
+    const share = narratedQuotesShare(span, first, ask.conventions);
+    if (!isNarratedQuotesBreach(share)) return kept;
+    let second;
+    try {
+      second = await runStage2WithCoverageGuard({
+        body: span,
+        maxRetries: opts.coverageRetries,
+        call: () => {
+          callSeq += 1;
+          return ask.call(span, preceding, lastSpeakerId, callSeq);
+        },
+        thresholds: opts.coverageThresholds,
+        dialogueOpen: opts.dialogueOpen,
+        groundingTitle: opts.groundingTitle,
+        groundingBody: opts.body,
+        onRetry: opts.onRetry,
+      });
+    } catch (err) {
+      if (err instanceof AnalysisAbortedError) throw err;
+      ask.onResult?.({ share, kept: 'first', reason: 'call-failed' });
+      return kept;
+    }
+    const reason = !second.coverage.ok
+      ? 'second-failed-coverage'
+      : isNarratedQuotesBreach(narratedQuotesShare(span, second.result.sentences, ask.conventions))
+        ? 'both-narrated'
+        : 'uses-the-cast';
+    const useSecond = reason === 'uses-the-cast';
+    ask.onResult?.({ share, kept: useSecond ? 'second' : 'first', reason });
+    return useSecond ? { sentences: second.result.sentences, coverage: second.coverage } : kept;
+  };
+
   /* Attribute one span, splitting it further if the model truncates on it. */
   const attributeSpan = async (
     span: string,
@@ -444,7 +514,6 @@ export async function runStage2ChapterChunked(
         dialogueOpen: opts.dialogueOpen,
         groundingTitle: opts.groundingTitle,
         groundingBody: opts.body,
-        quotedSpeech: opts.quotedSpeech,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });
@@ -465,7 +534,7 @@ export async function runStage2ChapterChunked(
        be generated correctly from that chapter. Depth-guarded, and falls back to
        the best take when the span will not divide — so a genuinely irreducible
        failure is still reported, never silently accepted. */
-    if (guarded.deterministicFailure && !guarded.coverage.narratedQuotes && depth < maxSplitDepth) {
+    if (guarded.deterministicFailure && depth < maxSplitDepth) {
       const sub = splitSpanForRetry(span);
       if (sub.length > 1) {
         opts.onDeterministicSplit?.({ parts: sub.length, chars: span.length, depth });
@@ -473,7 +542,14 @@ export async function runStage2ChapterChunked(
         if (split) return split;
       }
     }
-    return guarded.result.sentences;
+    const { sentences } = await withSecondOpinion(
+      span,
+      preceding,
+      lastSpeakerId,
+      guarded.result.sentences,
+      guarded.coverage,
+    );
+    return sentences;
   };
 
   /* Run a pre-split chunk list and stitch the result back into the single-call
@@ -500,8 +576,6 @@ export async function runStage2ChapterChunked(
       opts.coverageThresholds,
       opts.dialogueOpen,
       opts.groundingTitle,
-      undefined,
-      opts.quotedSpeech,
     );
     return { sentences, coverage, chunkCount: chunks.length };
   };
@@ -557,7 +631,6 @@ export async function runStage2ChapterChunked(
         thresholds: opts.coverageThresholds,
         dialogueOpen: opts.dialogueOpen,
         groundingTitle: opts.groundingTitle,
-        quotedSpeech: opts.quotedSpeech,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });
@@ -569,15 +642,16 @@ export async function runStage2ChapterChunked(
          wired only into `attributeSpan` is a fix almost nothing reaches — the
          chapter would keep its partial take while the operator log claimed a
          re-split that never ran. */
-      if (deterministicFailure && !coverage.narratedQuotes) {
+      if (deterministicFailure) {
         const forced = splitSpanForRetry(opts.body);
         if (forced.length > 1) {
           opts.onDeterministicSplit?.({ parts: forced.length, chars: opts.body.length, depth: 0 });
           return runChunks(forced);
         }
       }
-      opts.onSectionDone?.(0, result.sentences.length);
-      return { sentences: result.sentences, coverage, chunkCount: 1 };
+      const best = await withSecondOpinion(opts.body, null, null, result.sentences, coverage);
+      opts.onSectionDone?.(0, best.sentences.length);
+      return { sentences: best.sentences, coverage: best.coverage, chunkCount: 1 };
     } catch (err) {
       if (!(err instanceof AnalyzerTruncatedError)) throw err;
       const forced = splitSpanForRetry(opts.body);

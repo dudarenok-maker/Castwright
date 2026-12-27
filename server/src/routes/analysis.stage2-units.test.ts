@@ -75,6 +75,17 @@ const FULL: SentenceOutput[] = stage2Schema.parse(
   JSON.parse(read('../analyzer/__fixtures__/stage2-compact/coalfall-ch1.full.json')),
 ).sentences;
 
+/* #6494 — switches the second-opinion check off, for the pre-seam snapshots. */
+const quotedCheck = vi.hoisted(() => ({ off: false }));
+vi.mock('../analyzer/stage2-quoted-speech.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../analyzer/stage2-quoted-speech.js')>();
+  return {
+    ...real,
+    isNarratedQuotesBreach: (share: Parameters<typeof real.isNarratedQuotesBreach>[0]) =>
+      !quotedCheck.off && real.isNarratedQuotesBreach(share),
+  };
+});
+
 /* #6494 — a double's reply must use the cast on spoken lines, or it is refused. */
 const speakerOf = (line: string, spoken: string): string => (/[“"]/.test(line) ? spoken : 'narrator');
 
@@ -133,6 +144,27 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
   /* `full` is not the default, so say so. */
   beforeEach(() => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    /* The snapshots hold an all-narrator reply, and predate the second opinion it
+       now gets (#6494). */
+    quotedCheck.off = true;
+  });
+  afterEach(() => {
+    quotedCheck.off = false;
+  });
+
+  it('asks each section of that reply once more at the default settings', async () => {
+    quotedCheck.off = false;
+    vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', '2500');
+    const inputs: string[] = [];
+    await run(
+      baseDouble(async (_m, _c, _p, call) => {
+        inputs.push(call.inputBody!);
+        return { sentences: paragraphSentences(call.inputBody!, 'narrator') };
+      }),
+    );
+    const sections = new Set(inputs).size;
+    expect(sections).toBeGreaterThanOrEqual(2);
+    expect(inputs).toHaveLength(2 * sections);
   });
 
   /* The snapshots were taken from the code before the units seam existed. */
@@ -141,8 +173,6 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
     ['a chunked chapter', '2500', undefined],
   ] as const)('keeps the prompt, handoff key and sentences of %s', async (_name, budget, reply) => {
     if (budget) vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', budget);
-    /* The all-narrator reply the snapshot holds would now be retried (#6494). */
-    vi.stubEnv('STAGE2_COVERAGE_RETRIES', '0');
     const calls: Array<{ prompt: string; handoffKey: string; inputBody: string | undefined }> = [];
     const result = await run(
       baseDouble(async (_manuscriptId, chapterId, prompt, call) => {
@@ -252,6 +282,12 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     expect(result.sentences).toEqual(expected.sentences);
     expect(double.units).toHaveBeenCalledTimes(1);
     expect(double.full).toHaveBeenCalledTimes(2);
+  });
+
+  it('records an accepted reply that gives the dialogue to the narrator', async () => {
+    const units: UnitsFn = async (_m, _c, _p, call) => goodReply(call.inputBody!, 'narrator');
+    await run(shadowDouble({ units }).analyzer);
+    expect(await readRecord()).toMatchObject({ verdict: 'accepted', narratedDialogue: true });
   });
 
   it('records a reply missing one number as unit-numbers, with no shift figures', async () => {
