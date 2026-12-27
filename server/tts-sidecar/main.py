@@ -7035,14 +7035,29 @@ def _add_load_steps(
     device_key: str, engine: str, model: Optional[str], cfg: Optional[dict], steps: list["EvictStep"]
 ) -> list["EvictStep"]:
     """#6417 — PlacementController.add_load_steps: the steps only a model load
-    runs, on top of `_idle_evict_steps`. An idle Kokoro on the target card goes
-    immediately before Coqui (last when there is no Coqui step)."""
+    runs, on top of `_idle_evict_steps`: an idle Kokoro, then an idle Qwen 0.6B
+    Base, on the target card. Both go immediately before Coqui (last when there
+    is no Coqui step).
+
+    The 0.6B step is offered only to a load that does not itself use the 0.6B:
+    another engine's, or a plain 1.7b Qwen synth. Design, mint, clone and 0.6B
+    ops never get it."""
+    added: list["EvictStep"] = []
     kokoro = ENGINES.get("kokoro")
-    if engine == "kokoro" or kokoro is None or not _same_card(_is_resident("kokoro"), device_key):
-        return steps
+    if engine != "kokoro" and kokoro is not None and _same_card(_is_resident("kokoro"), device_key):
+        added.append(EvictStep("kokoro", "kokoro", lambda: kokoro.maybe_free_idle(0.0)))
+    qwen = ENGINES.get("qwen")
+    if (
+        isinstance(qwen, QwenEngine)
+        and _same_card(qwen._device, device_key)
+        and (engine != "qwen" or ("1.7b" in (model or "") and not (cfg or {}).get("op")))
+    ):
+        # `reserved_key=None` for the reason given on the other Qwen steps.
+        added.append(EvictStep(
+            "qwen.base", None, lambda: qwen.maybe_free_idle_base(0.0, "evicted for admission")
+        ))
     at = next((i for i, step in enumerate(steps) if step.name == "coqui"), len(steps))
-    free = EvictStep("kokoro", "kokoro", lambda: kokoro.maybe_free_idle(0.0))
-    return [*steps[:at], free, *steps[at:]]
+    return [*steps[:at], *added, *steps[at:]]
 
 
 def _module_weights_mb(loaded: Any) -> int:
@@ -7751,6 +7766,11 @@ class QwenEngine(Engine):
         #      while holding this lock, and neither `_ensure_device_resolved` nor
         #      `_load_qwen_model` re-acquires it.
         self._cold_load_lock = threading.Lock()
+        # #6417 — the 0.6B Base's in-flight guard and last-use stamp, mirroring
+        # the 1.7B-Base pair below. Only a model load's admission frees it
+        # (`maybe_free_idle_base`); there is deliberately no idle watchdog.
+        self._base_last_used: float = 0.0
+        self._base_in_flight = InFlightCounter()
         # Idle-lifecycle bookkeeping for the resident 1.7B-Base (issue #1024).
         # mint_variant() + the 1.7B synth/batch paths keep it WARM across
         # back-to-back calls (the old per-mint unload/reload fragmented the CUDA
@@ -8219,6 +8239,46 @@ class QwenEngine(Engine):
         log.info("Qwen 1.7B-Base unloaded (%s).", reason)
         return True
 
+    @contextmanager
+    def _base_activity(self):
+        """#6417 — `_base17_activity()` for the 0.6B Base. Enter it BEFORE
+        `_ensure_base_loaded()`, so the model can't be freed between the load
+        and the forward that uses it."""
+        self._base_last_used = time.monotonic()
+        with self._base_in_flight.claim():
+            try:
+                yield
+            finally:
+                self._base_last_used = time.monotonic()
+
+    def maybe_free_idle_base(self, ttl_seconds: float, reason: str = "idle watchdog") -> bool:
+        """#6417 — free the resident 0.6B Base if nothing is using it. Returns
+        True if it freed. Also declines while the 1.7B-Base or VoiceDesign is in
+        flight, because mint and design use the 0.6B. Same re-check under
+        `_synth_lock` as `maybe_free_idle_base17`."""
+
+        def in_use() -> bool:
+            return (
+                self._base is None
+                or self._base_in_flight.busy
+                or self._base17_in_flight.busy
+                or self._design_in_flight.busy
+                or time.monotonic() - self._base_last_used <= ttl_seconds
+            )
+
+        if in_use():
+            return False
+        with self._synth_lock:
+            if in_use():
+                return False
+            self._base = None
+            # Cached clone-prompt tensors hold GPU memory, as in `unload()`.
+            with self._cache_lock:
+                self._prompt_cache.clear()
+        _reclaim_host_and_vram()
+        log.info("Qwen 0.6B Base unloaded (%s).", reason)
+        return True
+
     def _icl_instruct_synth(
         self,
         prompt_items: list,
@@ -8480,11 +8540,12 @@ class QwenEngine(Engine):
         between the anchored reference and an emotion-variant synthesis.
 
         Requires the 0.6B Base model to be loaded (`_ensure_base_loaded`)."""
-        self._ensure_base_loaded()
-        m = self._base.model
-        ea = m.extract_speaker_embedding(audio=_resample24k(wav_a, sr_a), sr=24000)
-        eb = m.extract_speaker_embedding(audio=_resample24k(wav_b, sr_b), sr=24000)
-        return cosine_distance(ea.detach().cpu().float().numpy(), eb.detach().cpu().float().numpy())
+        with self._base_activity():
+            self._ensure_base_loaded()
+            m = self._base.model
+            ea = m.extract_speaker_embedding(audio=_resample24k(wav_a, sr_a), sr=24000)
+            eb = m.extract_speaker_embedding(audio=_resample24k(wav_b, sr_b), sr=24000)
+            return cosine_distance(ea.detach().cpu().float().numpy(), eb.detach().cpu().float().numpy())
 
     def _ensure_design_loaded(self, device: Optional[str] = None) -> None:
         # Fast path: already loaded, no lock needed (the assignment below is the
@@ -9183,35 +9244,36 @@ class QwenEngine(Engine):
         # old "reload and proceed" shape. Keep it here too: the in-lock
         # re-ensure below is a cheap no-op on the (overwhelming) common path
         # and only pays the cold-reload cost in the rare gap.
-        self._ensure_base_loaded(device=device)
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded(device=device)
-            # 1. distil the caller's clip into a reusable clone prompt.
-            prompt = self._base.create_voice_clone_prompt(
-                ref_audio=(ref_audio, ref_sr), ref_text=ref_text
-            )
-            # 2. cache prompt + manifest to disk (workspace-shared, keyed by voiceId).
-            os.makedirs(self._voices_dir, exist_ok=True)
-            pt_path, json_path = self._voice_paths(voice_id)
-            _atomic_torch_save(torch, prompt, pt_path)
-            import json as _json
-            with open(json_path, "w", encoding="utf-8") as fh:
-                _json.dump(
-                    {
-                        "voiceId": voice_id,
-                        "voiceUuid": voice_uuid,
-                        "refText": ref_text,
-                        "language": lang,
-                        "baseModel": self.BASE_MODEL,
-                        "designModel": None,
-                        "clone": True,
-                    },
-                    fh, ensure_ascii=False, indent=2,
+            with self._synth_lock:
+                self._ensure_base_loaded(device=device)
+                # 1. distil the caller's clip into a reusable clone prompt.
+                prompt = self._base.create_voice_clone_prompt(
+                    ref_audio=(ref_audio, ref_sr), ref_text=ref_text
                 )
-            # 3. audition preview — speak the audition line in the cloned voice.
-            wavs, sr = self._base.generate_voice_clone(
-                text=[audition], language=[lang], voice_clone_prompt=prompt
-            )
+                # 2. cache prompt + manifest to disk (workspace-shared, keyed by voiceId).
+                os.makedirs(self._voices_dir, exist_ok=True)
+                pt_path, json_path = self._voice_paths(voice_id)
+                _atomic_torch_save(torch, prompt, pt_path)
+                import json as _json
+                with open(json_path, "w", encoding="utf-8") as fh:
+                    _json.dump(
+                        {
+                            "voiceId": voice_id,
+                            "voiceUuid": voice_uuid,
+                            "refText": ref_text,
+                            "language": lang,
+                            "baseModel": self.BASE_MODEL,
+                            "designModel": None,
+                            "clone": True,
+                        },
+                        fh, ensure_ascii=False, indent=2,
+                    )
+                # 3. audition preview — speak the audition line in the cloned voice.
+                wavs, sr = self._base.generate_voice_clone(
+                    text=[audition], language=[lang], voice_clone_prompt=prompt
+                )
         # Warm the in-memory cache + drop any stale 1.7B-native prompt, OUTSIDE
         # the synth lock (mirrors design_voice's post-lock cache handling).
         sig = _pt_file_sig(self._voice_paths(voice_id)[0])
@@ -9385,12 +9447,13 @@ class QwenEngine(Engine):
         # audition phase below silently reload on the same shape of race —
         # one `mint_variant` call runs two different policies back to back;
         # don't be surprised by it.
-        self._ensure_base_loaded()
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded()
-            prompt = self._base.create_voice_clone_prompt(
-                ref_audio=(emo_wav, emo_sr), ref_text=ref_text
-            )
+            with self._synth_lock:
+                self._ensure_base_loaded()
+                prompt = self._base.create_voice_clone_prompt(
+                    ref_audio=(emo_wav, emo_sr), ref_text=ref_text
+                )
         distil_ms = (time.perf_counter() - _t) * 1000.0
         os.makedirs(self._voices_dir, exist_ok=True)
         pt_path, json_path = self._voice_paths(variant_voice_id)
@@ -9430,12 +9493,13 @@ class QwenEngine(Engine):
         _t = time.perf_counter()
         # Re-ensure BEFORE the lock (#2021 — same rationale as the distil
         # phase above): reload-and-proceed, not raise-on-race.
-        self._ensure_base_loaded()
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded()
-            wavs, sr = self._base.generate_voice_clone(
-                text=[audition_text], language=[lang], voice_clone_prompt=prompt
-            )
+            with self._synth_lock:
+                self._ensure_base_loaded()
+                wavs, sr = self._base.generate_voice_clone(
+                    text=[audition_text], language=[lang], voice_clone_prompt=prompt
+                )
         audition_ms = (time.perf_counter() - _t) * 1000.0
         # Structured timing line, mirroring design_voice. Field map:
         #   load_ms      Kokoro-evict + (cold) 1.7B-Base load
@@ -9876,13 +9940,14 @@ class QwenEngine(Engine):
         lang = language or lang
         load_ms = (time.perf_counter() - load_start) * 1000.0
 
-        self._ensure_base_loaded()
-        # Guarded forward (re-ensures BEFORE `_synth_lock` is taken, each attempt;
-        # serialises the forward itself under the lock; reloads and retries once,
-        # then self-recycles, on a silent degenerate-load).
-        audio, sr, gen_ms, audio_ms = self._guarded_base_synth(
-            "_base", self._ensure_base_loaded, self.BASE_MODEL, text, lang, prompt,
-        )
+        with self._base_activity():
+            self._ensure_base_loaded()
+            # Guarded forward (re-ensures BEFORE `_synth_lock` is taken, each attempt;
+            # serialises the forward itself under the lock; reloads and retries once,
+            # then self-recycles, on a silent degenerate-load).
+            audio, sr, gen_ms, audio_ms = self._guarded_base_synth(
+                "_base", self._ensure_base_loaded, self.BASE_MODEL, text, lang, prompt,
+            )
         log.info(
             "qwen synth: voice=%s text_len=%d cache=%s load_ms=%.1f "
             "gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
@@ -10112,50 +10177,51 @@ class QwenEngine(Engine):
             # retry wrapper (see the NOTE #1593 comment near the top of this
             # method), so a raise here fails the WHOLE batch, not one sentence —
             # still the right fix; the alternative is the defect.
-            self._ensure_base_loaded()
-            # Serialise the forward — see `_synth_lock` in __init__. Without this,
-            # two concurrent batches of different sizes (e.g. a full 8 overlapping a
-            # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
-            # on shared model state → "size of tensor a (8) must match tensor b (7)".
-            gen_start = time.perf_counter()
-            cap = _qwen_max_new_tokens(texts)  # #5578 — depends only on texts
-            with self._synth_lock:
-                base = self._base
-                if base is None:
-                    raise RuntimeError(
-                        "Qwen Base model was unloaded before this batch render "
-                        "started — reload it and retry."
-                    )
-                # #5874 — start line first (see the 1.7B branch).
-                _log_batch_synth_start(model, items, texts, langs)
-                # #5578 — read inside the lock, past the lazy load (see 1.7B).
-                _vram_before = _cuda_vram_mb()
-                # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
-                # after the forward, so a spike shorter than that can be missed; it
-                # is process-wide on the current card: anything else loading or
-                # running there during the forward (a concurrent other-tier load,
-                # a QA model) is included.
-                _sampler = _VramPeakSampler()
-                _sampler.start()
-                try:
-                    try:
-                        with _codec_compiled_for_batch(base):
-                            wavs, sr = base.generate_voice_clone(
-                                text=texts, language=langs, voice_clone_prompt=prompts,
-                                max_new_tokens=cap,
-                            )
-                    except Exception as e:
-                        _log_batch_synth_failed(
-                            model, items, texts, langs, load_ms, gen_start,
-                            _vram_before, _sampler.stop(), e
+            with self._base_activity():
+                self._ensure_base_loaded()
+                # Serialise the forward — see `_synth_lock` in __init__. Without this,
+                # two concurrent batches of different sizes (e.g. a full 8 overlapping a
+                # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
+                # on shared model state → "size of tensor a (8) must match tensor b (7)".
+                gen_start = time.perf_counter()
+                cap = _qwen_max_new_tokens(texts)  # #5578 — depends only on texts
+                with self._synth_lock:
+                    base = self._base
+                    if base is None:
+                        raise RuntimeError(
+                            "Qwen Base model was unloaded before this batch render "
+                            "started — reload it and retry."
                         )
-                        raise
-                    # Read inside the lock, right after the forward (see 1.7B).
-                    _vram_after = _cuda_vram_mb()
-                    _peak = _sampler.stop()
-                finally:
-                    _sampler.stop()  # idempotent; covers BaseException and every other exit
-            gen_ms = (time.perf_counter() - gen_start) * 1000.0
+                    # #5874 — start line first (see the 1.7B branch).
+                    _log_batch_synth_start(model, items, texts, langs)
+                    # #5578 — read inside the lock, past the lazy load (see 1.7B).
+                    _vram_before = _cuda_vram_mb()
+                    # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
+                    # after the forward, so a spike shorter than that can be missed; it
+                    # is process-wide on the current card: anything else loading or
+                    # running there during the forward (a concurrent other-tier load,
+                    # a QA model) is included.
+                    _sampler = _VramPeakSampler()
+                    _sampler.start()
+                    try:
+                        try:
+                            with _codec_compiled_for_batch(base):
+                                wavs, sr = base.generate_voice_clone(
+                                    text=texts, language=langs, voice_clone_prompt=prompts,
+                                    max_new_tokens=cap,
+                                )
+                        except Exception as e:
+                            _log_batch_synth_failed(
+                                model, items, texts, langs, load_ms, gen_start,
+                                _vram_before, _sampler.stop(), e
+                            )
+                            raise
+                        # Read inside the lock, right after the forward (see 1.7B).
+                        _vram_after = _cuda_vram_mb()
+                        _peak = _sampler.stop()
+                    finally:
+                        _sampler.stop()  # idempotent; covers BaseException and every other exit
+                gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
         # with sentences (which would scramble the chapter).

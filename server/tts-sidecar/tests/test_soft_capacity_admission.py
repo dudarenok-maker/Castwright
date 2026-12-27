@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
@@ -365,3 +367,158 @@ def test_admit_never_unloads_kokoro(monkeypatch):
 
 def test_placement_is_wired_to_the_load_steps():
     assert main._placement.add_load_steps is main._add_load_steps
+
+
+# ── #6417 — the 0.6B Base step: freed for a model load only ───────────────
+
+
+def fake_qwen(monkeypatch, device="cuda:0"):
+    q = main.QwenEngine()
+    q._base = object()
+    q._device = device
+    monkeypatch.setitem(main.ENGINES, "qwen", q)
+    # No resident Kokoro, so only the 0.6B step can free anything.
+    monkeypatch.setitem(main.ENGINES, "kokoro", _Fake(_kokoro=None, _device="cpu"))
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    return q
+
+
+def test_qwen_maybe_free_idle_base_frees_an_idle_model(monkeypatch):
+    q = fake_qwen(monkeypatch)
+    q._prompt_cache["v"] = (["p"], "English")
+    reclaimed = []
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: reclaimed.append(True))
+    assert q.maybe_free_idle_base(0.0) is True
+    assert q._base is None
+    assert q._prompt_cache == {}
+    assert reclaimed == [True]
+
+
+@pytest.mark.parametrize("counter", ["_base_in_flight", "_base17_in_flight", "_design_in_flight"])
+def test_qwen_maybe_free_idle_base_declines_while_claimed(monkeypatch, counter):
+    q = fake_qwen(monkeypatch)
+    with getattr(q, counter).claim():
+        assert q.maybe_free_idle_base(0.0) is False
+    assert q._base is not None
+
+
+def test_qwen_maybe_free_idle_base_declines_when_not_loaded(monkeypatch):
+    q = fake_qwen(monkeypatch)
+    q._base = None
+    assert q.maybe_free_idle_base(0.0) is False
+
+
+def test_qwen_maybe_free_idle_base_declines_a_recently_used_model(monkeypatch):
+    q = fake_qwen(monkeypatch)
+    with q._base_activity():
+        pass
+    assert q.maybe_free_idle_base(60.0) is False
+    assert q._base is not None
+
+
+@pytest.mark.parametrize(
+    "engine,model,cfg",
+    [("kokoro", None, {}), ("coqui", None, {}), ("qwen", "1.7b", {})],
+)
+def test_load_steps_offer_the_idle_base_before_coqui(monkeypatch, engine, model, cfg):
+    q = fake_qwen(monkeypatch)
+    got = main._add_load_steps("cuda:0", engine, model, cfg, [coqui_step()])
+    assert [s.name for s in got] == ["qwen.base", "coqui"]
+    assert got[0].reserved_key is None
+    assert got[0].run() is True
+    assert q._base is None
+
+
+@pytest.mark.parametrize(
+    "model,cfg,device",
+    [
+        ("1.7b", {"op": "design"}, "cuda:0"),
+        ("1.7b", {"op": "mint"}, "cuda:0"),
+        ("1.7b", {"op": "clone"}, "cuda:0"),
+        ("0.6b", {}, "cuda:0"),
+        (None, {}, "cuda:0"),
+        ("1.7b", {}, "cuda:1"),
+    ],
+)
+def test_load_steps_never_offer_a_base_the_op_needs(monkeypatch, model, cfg, device):
+    fake_qwen(monkeypatch, device=device)
+    got = main._add_load_steps("cuda:0", "qwen", model, cfg, [coqui_step()])
+    assert [s.name for s in got] == ["coqui"]
+
+
+def test_a_17b_load_frees_an_idle_06b_base_to_get_under_the_threshold(monkeypatch, caplog):
+    state = {"free": 4600}
+    q = fake_qwen(monkeypatch)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: state.update(free=7000))
+    pc = make(state, peak=4000)
+    pc.add_load_steps = main._add_load_steps
+
+    async def body():
+        assert await resolve(pc) == {"device": "cuda:0"}
+        assert q._base is None
+        assert warnings_of(caplog) == []
+        return _RAN
+
+    run_case(body())
+
+
+class _StubBase:
+    """Stands in for the 0.6B model. Records whether a Base claim is held."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.busy = []
+
+    def create_voice_clone_prompt(self, ref_audio, ref_text):
+        self.busy.append(self.engine._base_in_flight.busy)
+        return ["p"]
+
+    def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens=None):
+        self.busy.append(self.engine._base_in_flight.busy)
+        return [np.zeros(48000, dtype=np.float32) for _ in text], 24000
+
+
+def busy_qwen(monkeypatch):
+    """A cold QwenEngine whose 0.6B load and forward are fakes (as in
+    test_qwen_evict.py). Returns (engine, stub, busy-at-load list)."""
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False, empty_cache=lambda: None)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    engine = main.QwenEngine()
+    engine._device_pref = "cpu"
+    stub = _StubBase(engine)
+    busy_at_load = []
+
+    def load(model_id):
+        busy_at_load.append(engine._base_in_flight.busy)
+        return stub
+
+    monkeypatch.setattr(engine, "_load_qwen_model", load)
+    monkeypatch.setattr(engine, "_load_voice_prompt", lambda voice: (["p"], "English", True))
+    return engine, stub, busy_at_load
+
+
+def test_06b_synth_holds_the_base_claim_for_load_and_forward(monkeypatch):
+    engine, stub, busy_at_load = busy_qwen(monkeypatch)
+    engine.synthesize("0.6b", "v", "hello there friend")
+    assert busy_at_load == [True]
+    assert stub.busy == [True]
+    assert engine._base_in_flight.busy is False
+
+
+def test_06b_batch_holds_the_base_claim_for_load_and_forward(monkeypatch):
+    engine, stub, busy_at_load = busy_qwen(monkeypatch)
+    engine.synthesize_batch("0.6b", [{"voice": "v", "text": "hello there friend"}])
+    assert busy_at_load == [True]
+    assert stub.busy == [True]
+    assert engine._base_in_flight.busy is False
+
+
+def test_clone_holds_the_base_claim_for_load_and_forwards(monkeypatch, tmp_path):
+    engine, stub, busy_at_load = busy_qwen(monkeypatch)
+    engine._voices_dir = str(tmp_path)
+    monkeypatch.setattr(main, "_atomic_torch_save", lambda torch, obj, path: None)
+    engine.clone_voice("v", np.zeros(10, dtype=np.float32), 24000, "ref text", None)
+    assert busy_at_load == [True]
+    assert stub.busy == [True, True]
+    assert engine._base_in_flight.busy is False

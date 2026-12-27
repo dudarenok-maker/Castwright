@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
+- **Castwright no longer keeps the smaller Qwen model loaded next to the larger one when the card has no room for both.** (#6417)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
