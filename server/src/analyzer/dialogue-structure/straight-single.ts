@@ -94,16 +94,26 @@ const UNREAD_MIN_MARKS = 2;
 const UNREAD_PER_DOUBLE = 1;
 
 /* The smaller of the opening and punctuated closing marks outside double quotations, and
-   the opening double marks. A chapter with a curly or angle opening mark has none. */
+   the opening double marks. A curly or angle opening mark counts as one of those (#6389):
+   one stray mark says little, and a chapter printed in them has many. */
 function countMarks(body: string): { marks: number; doubles: number } {
-  if (/[“‘«]/u.test(body)) return { marks: 0, doubles: 0 };
   let inDouble = false;
   let doubles = 0;
   let opens = 0;
   let closes = 0;
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
-    if (c === '"') {
+    if (c === '“' || c === '‘' || c === '«') {
+      doubles++;
+      /* What a `“…”` or `«…»` closed on its line nests is not counted. An unclosed one
+         hides nothing. */
+      if (c !== '‘') {
+        const newline = body.indexOf('\n', i);
+        const line = body.slice(i, newline < 0 ? body.length : newline);
+        const close = line.indexOf(c === '“' ? '”' : '»');
+        if (close > 0) i += close;
+      }
+    } else if (c === '"') {
       if ((i === 0 || /[\s([{—–-]/u.test(body[i - 1])) && /\S/u.test(body[i + 1] ?? '')) {
         inDouble = true;
         doubles++;
@@ -120,8 +130,8 @@ function countMarks(body: string): { marks: number; doubles: number } {
   return { marks: Math.min(opens, closes), doubles };
 }
 
-/** Whether a chapter prints its speech in straight single marks. No curly or angle
-    opening mark anywhere, and enough single marks outside double quotations: a
+/** Whether a chapter prints its speech in straight single marks: enough of them
+    outside double quotations for the double, curly and angle opening marks it has. A
     double-quoted chapter nests its single ones inside. Line breaks do not matter. */
 export function usesStraightSingleQuotes(body: string): boolean {
   const { marks, doubles } = countMarks(body);
