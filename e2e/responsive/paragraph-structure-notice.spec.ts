@@ -93,14 +93,9 @@ async function openManuscript(page: Page, seed: number[] | null) {
     }, seed);
   }
   await page.goto('/#/books/sb/manuscript');
-  /* The book opens on its first chapter with low-confidence lines (ch3); step
-     back with Prev to chapter 1 so the walk starts there. */
-  await expect(page.getByRole('heading', { name: /^Chapter 3\b/i, level: 1 })).toBeVisible({
+  await expect(page.getByRole('heading', { name: /^Chapter 1\b/i, level: 1 })).toBeVisible({
     timeout: 10_000,
   });
-  await page.getByRole('button', { name: 'Previous chapter' }).click();
-  await page.getByRole('button', { name: 'Previous chapter' }).click();
-  await expect(page.getByRole('heading', { name: /^Chapter 1\b/i, level: 1 })).toBeVisible();
 }
 
 async function walkChapters(page: Page) {

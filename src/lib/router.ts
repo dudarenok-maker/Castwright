@@ -82,7 +82,7 @@ export function stageToHash(stage: Stage | null | undefined): string {
     }
     case 'ready': {
       const q = new URLSearchParams();
-      if (stage.currentChapterId != null && (stage.currentChapterId !== 3 || stage.chapterExplicit))
+      if (stage.currentChapterId != null)
         q.set('chapter', String(stage.currentChapterId));
       if (stage.openProfileId) q.set('profile', stage.openProfileId);
       const qs = q.toString();
@@ -104,20 +104,11 @@ export function stageEqual(a: Stage | null | undefined, b: Stage | null | undefi
   if (!a || !b) return a === b;
   if (a.kind !== b.kind) return false;
   if ((a as { bookId?: string }).bookId !== (b as { bookId?: string }).bookId) return false;
-  /* #4212 — `chapterExplicit` is compared (undefined === false) because it
-     decides whether `stageToHash` keeps `?chapter=3`. Ignored, a cold
-     `?chapter=3` link whose hydrated stage matches the persisted one but for
-     the flag would never dispatch `hydrateFromUrl`, and the URL would stay plain. */
   if (a.kind === 'ready' && b.kind === 'ready') {
     return (
       a.view === b.view &&
       a.currentChapterId === b.currentChapterId &&
-      a.openProfileId === b.openProfileId &&
-      /* Only chapter 3 (the default) needs the flag: any other chapter is
-         always in the URL, so an in-app pick (false) and its echoed URL
-         (true) are the same stage and must not re-hydrate. */
-      (a.currentChapterId !== 3 || !!a.chapterExplicit) ===
-        (b.currentChapterId !== 3 || !!b.chapterExplicit)
+      a.openProfileId === b.openProfileId
     );
   }
   if (a.kind === 'confirm' && b.kind === 'confirm') {

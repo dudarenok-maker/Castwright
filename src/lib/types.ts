@@ -1119,12 +1119,10 @@ export type Stage =
       kind: 'ready';
       bookId: string;
       view: View;
-      currentChapterId: number;
+      /** #6488 — null when no chapter is named; the Manuscript then shows the first
+       *  chapter that is not excluded. */
+      currentChapterId: number | null;
       openProfileId: string | null;
-      /** #4212 — true only when the chapter was named by a numeric `?chapter=` in the URL,
-       *  so `stageToHash` keeps `?chapter=3`. Absent means false (stages persisted before
-       *  #4212 have no key). */
-      chapterExplicit?: boolean;
     }
   | { kind: 'voices' }
   | { kind: 'changelog' }

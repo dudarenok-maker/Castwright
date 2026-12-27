@@ -6,12 +6,11 @@
  * spec.ts (rename flow assertions).
  *
  * The canned mock analysis (ANALYSIS_NORTHERN_STAR) puts every sentence
- * under chapter 3 ("What the Captain Knew") — and `ui-slice`'s
- * READY_DEFAULTS lands the manuscript view on chapter 3 by default, so no
- * extra chapter navigation is needed to reach a chapter with sentences. */
+ * under chapter 3 ("What the Captain Knew"), so the spec picks that chapter
+ * first. */
 
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 const FIRST_SENTENCE =
   'The wind had turned by the time Halloran reached the wheelhouse';
@@ -22,6 +21,7 @@ test.describe('manuscript — promote first sentence to title (PR-gate finding 4
   }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     const button = page.getByTestId('promote-first-sentence-button');
     await expect(button).toBeVisible({ timeout: 5_000 });
@@ -50,6 +50,7 @@ test.describe('manuscript — promote first sentence to title (PR-gate finding 4
   test('cancel closes the popover with no title change', async ({ page }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     const button = page.getByTestId('promote-first-sentence-button');
     await expect(button).toBeVisible({ timeout: 5_000 });
