@@ -6,7 +6,9 @@
      over the whole book behind the existing cost/consequence confirm popover.
 
    Scope comes from the store (ui.stage.currentChapterId + manuscript.sentences),
-   as bookId already does — so manuscript.tsx needs no new props. Both scopes
+   as bookId already does. The `chapterId` prop, when passed, is used instead
+   of the store's chapter: manuscript.tsx passes the chapter it shows, which
+   the stage may not name (#6398). Both scopes
    share one AbortController + the bookId-keyed prosody substage lock, so only
    one runs at a time. Per-chapter is manual only; neither scope ever writes
    the prosodyAnnotated watermark true (that stays the layout.tsx
@@ -37,14 +39,21 @@ import { SubstageProgressPill } from './substage-progress-pill';
 
 type Phase = 'idle' | 'confirm' | 'running';
 
-export function DetectEmotionsButton({ disabled = false }: { disabled?: boolean }) {
+export function DetectEmotionsButton({
+  disabled = false,
+  chapterId,
+}: {
+  disabled?: boolean;
+  chapterId?: number | null;
+}) {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const stage = useAppSelector(
     (s) => s.ui?.stage as { bookId?: string; currentChapterId?: number | null } | undefined,
   );
   const bookId = stage?.bookId ?? null;
-  const currentChapterId = stage?.currentChapterId ?? null;
+  const currentChapterId =
+    chapterId !== undefined ? chapterId : (stage?.currentChapterId ?? null);
   const currentChapterHasSentences = useAppSelector((s) =>
     currentChapterId == null
       ? false
