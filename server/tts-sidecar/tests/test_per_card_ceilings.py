@@ -85,9 +85,10 @@ def test_check_per_card_ceilings_none_when_healthy(monkeypatch):
     assert main._check_per_card_ceilings(ledger, tm) is None
 
 
-def test_schedule_restart_exit_accepts_card(monkeypatch):
+def test_schedule_restart_exit_accepts_card(tmp_path, monkeypatch):
     """card= is a new optional kwarg — existing (no-card) callers keep working."""
     main._reset_restart_state_for_test()
+    monkeypatch.setattr(main, "_RESTART_BREADCRUMB_PATH", str(tmp_path / "last-restart-trip.json"))
     monkeypatch.setattr(main, "_drain_grace_ms", lambda: 0)
     monkeypatch.setattr(main.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: None))
     try:

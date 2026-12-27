@@ -6,14 +6,13 @@ started. Cause: `/synthesize` was declared `async def` but did CPU-bound work
 inline, blocking the event loop from accepting any new requests (including
 the Node-proxy /health probe, which timed out at 2s).
 
-Fix: offload to `asyncio.to_thread`. Test: stub the engine with a slow fake,
+Fix: offload to `asyncio.to_thread`. Test: stub the engine with a held fake,
 fire a `/synthesize` in a background thread, and assert `/health` still
-responds in <500ms while it's in flight."""
+answers while that synth is held in flight."""
 from __future__ import annotations
 
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Optional
 
@@ -29,10 +28,24 @@ if str(SIDECAR_ROOT) not in sys.path:
 import main  # noqa: E402
 
 
+class _Hold:
+    """Keeps a fake engine call in flight until the test sets `release`."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.returned = threading.Event()
+
+    def __call__(self) -> None:
+        self.entered.set()
+        self.release.wait(timeout=30)  # the timeout only stops a hang
+        self.returned.set()
+
+
 class _FakeEngine(main.CoquiEngine):
     """Replaces CoquiEngine in tests so we don't load multi-gigabyte models.
-    Configurable sleep simulates a slow CPU synth so the responsiveness test
-    is meaningful. Optional `known_speakers` exercises the
+    Setting `hold` keeps a synth in flight so the responsiveness test is
+    meaningful. Optional `known_speakers` exercises the
     speaker-substitution path without requiring the real model.
 
     Subclasses CoquiEngine (not just Engine) so the /speakers route's
@@ -41,19 +54,17 @@ class _FakeEngine(main.CoquiEngine):
 
     name = "coqui"
 
-    def __init__(self, sleep_sec: float = 0.0, known_speakers: Optional[list[str]] = None) -> None:
+    def __init__(self, known_speakers: Optional[list[str]] = None) -> None:
         super().__init__()
-        self.sleep_sec = sleep_sec
+        self.hold: Optional[_Hold] = None
         self.known_speakers = known_speakers
         self.calls: list[tuple[str, str, str]] = []
 
     def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> "main.SynthResult":
         self.calls.append((model, voice, text))
-        if self.sleep_sec > 0:
-            # time.sleep releases the GIL — but the point of the bug fix is
-            # that even if it didn't, the event loop stays free because we
-            # offload to a worker thread.
-            time.sleep(self.sleep_sec)
+        if self.hold is not None:
+            # Held off the event loop only if the route offloads to a thread.
+            self.hold()
         # Substitution path: if known_speakers is set and `voice` isn't in it,
         # behave like the real CoquiEngine and substitute.
         substituted_from = None
@@ -65,7 +76,7 @@ class _FakeEngine(main.CoquiEngine):
 
 @pytest.fixture
 def client(monkeypatch):
-    fake = _FakeEngine(sleep_sec=0.0)
+    fake = _FakeEngine()
     monkeypatch.setitem(main.ENGINES, "coqui", fake)
     # Remove the real Kokoro engine before TestClient triggers the startup
     # event — the eager preload (`_preload_default_engines` in main.py) would
@@ -224,17 +235,16 @@ def test_synthesize_happy_path(client: TestClient) -> None:
 
 
 def test_health_responsive_during_busy_synth(client: TestClient) -> None:
-    """The regression: while a synth is in flight, /health must still respond
-    quickly. Before the to_thread fix, /synthesize blocked the event loop and
-    /health probes timed out at the Node proxy's 2s ceiling, flipping the UI
-    pill to "Sidecar unreachable" the moment generation started.
+    """The regression: while a synth is in flight, /health must still respond.
+    Before the to_thread fix, /synthesize blocked the event loop and /health
+    probes timed out at the Node proxy's 2s ceiling, flipping the UI pill to
+    "Sidecar unreachable" the moment generation started.
 
-    Bound: /health should answer in well under 1 second even when a synth
-    is mid-call (we sleep for 1.5s inside the fake). With the fix the call
-    typically returns in <50ms; we leave a generous 1s ceiling so this test
-    isn't flaky on slow CI."""
+    The fake synth is held until the test releases it, so /health has to answer
+    while it is still held. A blocked event loop can only answer after the
+    hold times out."""
     fake = client.app_state_fake_engine  # type: ignore[attr-defined]
-    fake.sleep_sec = 1.5
+    fake.hold = hold = _Hold()
 
     synth_thread = threading.Thread(
         target=lambda: client.post(
@@ -244,26 +254,25 @@ def test_health_responsive_during_busy_synth(client: TestClient) -> None:
         daemon=True,
     )
     synth_thread.start()
-    # Tiny grace so the synth is actually inside engine.synthesize when we probe.
-    time.sleep(0.1)
+    try:
+        assert hold.entered.wait(timeout=30), "synthesize() was never entered"
+        r = client.get("/health")
+        assert not hold.returned.is_set(), (
+            "/health only answered after the synth ended — event loop is being "
+            "blocked. Did /synthesize stop using asyncio.to_thread?"
+        )
+        assert r.status_code == 200, "health route degraded while synth was running"
+        # #1996 — while the synth is genuinely in flight, the surfaced counter
+        # must read 1 so an idle probe gets a positive "currently generating"
+        # signal.
+        assert r.json()["inflight_synth"] == 1, (
+            f"/health should report inflight_synth == 1 during a busy synth, "
+            f"got {r.json()['inflight_synth']}"
+        )
+    finally:
+        hold.release.set()
+        synth_thread.join(timeout=30)
 
-    t0 = time.perf_counter()
-    r = client.get("/health")
-    elapsed = time.perf_counter() - t0
-
-    assert r.status_code == 200, "health route degraded while synth was running"
-    assert elapsed < 1.0, (
-        f"/health took {elapsed:.3f}s during an in-flight synth — event loop "
-        "is being blocked. Did /synthesize stop using asyncio.to_thread?"
-    )
-    # #1996 — while the synth is genuinely in flight, the surfaced counter must
-    # read 1 so an idle probe gets a positive "currently generating" signal.
-    assert r.json()["inflight_synth"] == 1, (
-        f"/health should report inflight_synth == 1 during a busy synth, "
-        f"got {r.json()['inflight_synth']}"
-    )
-
-    synth_thread.join(timeout=5.0)
     assert not synth_thread.is_alive(), "synth thread never finished"
     assert len(fake.calls) == 1, "synth fake should have been called exactly once"
 
@@ -289,26 +298,27 @@ def test_inflight_synth_tracks_transcribe_and_embed(client: TestClient, monkeypa
     so the idle-gate measurement saw ASR running continuously and falsely
     concluded the process was "confirmed idle" — the actual confound #1996's
     run revealed."""
-    # Stub a slow transcriber by monkey-patching ASR.transcribe to sleep.
-    # We don't need a real Whisper model; just simulate work.
-    slow_sleep_sec = 0.5
+    # Stub a held transcriber and embedder by monkey-patching ASR.transcribe and
+    # SPK.embed. We don't need real models; just simulate work in flight.
+    transcribe_hold = _Hold()
+    embed_hold = _Hold()
 
     original_transcribe = main.ASR.transcribe
     original_spk_embed = main.SPK.embed
     original_spk_ensure_loaded = main.SPK.ensure_loaded
 
-    def fake_slow_transcribe(pcm, sample_rate, language=None, word_timestamps=False, device=None):
-        time.sleep(slow_sleep_sec)
+    def fake_held_transcribe(pcm, sample_rate, language=None, word_timestamps=False, device=None):
+        transcribe_hold()
         # Return minimal valid output (the test only checks inflight_synth, not transcribe results).
         return {"text": "Hi", "language": "en", "avg_logprob": -0.5, "no_speech_prob": 0.01, "compression_ratio": 1.2}
 
-    def fake_slow_embed(pcm, sample_rate):
-        time.sleep(slow_sleep_sec)
+    def fake_held_embed(pcm, sample_rate):
+        embed_hold()
         # Return a fake embedding (192-d, unit-norm shape).
         return [0.0] * 192
 
-    main.ASR.transcribe = fake_slow_transcribe
-    main.SPK.embed = fake_slow_embed
+    main.ASR.transcribe = fake_held_transcribe
+    main.SPK.embed = fake_held_embed
     # Mock SPK.ensure_loaded to be an async no-op so we don't try to load the real speechbrain model.
     main.SPK.ensure_loaded = _noop_async
 
@@ -326,20 +336,25 @@ def test_inflight_synth_tracks_transcribe_and_embed(client: TestClient, monkeypa
             daemon=True,
         )
         transcribe_thread.start()
-        # Tiny grace so the transcribe is actually running when we probe.
-        time.sleep(0.05)
+        try:
+            assert transcribe_hold.entered.wait(timeout=30), "transcribe was never reached"
 
-        # Mid-call: inflight_synth should be non-zero (at least 1 for the transcribe).
-        health_mid = client.get("/health")
-        assert health_mid.status_code == 200, "health route failed while transcribe running"
-        inflight_mid = health_mid.json().get("inflight_synth")
-        assert inflight_mid is not None, "inflight_synth field missing from /health"
-        assert inflight_mid > 0, (
-            f"inflight_synth should be > 0 during transcribe, but got {inflight_mid}. "
-            "Did /transcribe stop incrementing _inflight_synth?"
-        )
+            # Mid-call: inflight_synth should be non-zero (at least 1 for the transcribe).
+            health_mid = client.get("/health")
+            assert not transcribe_hold.returned.is_set(), (
+                "/health only answered after the transcribe ended — is /transcribe blocking the event loop?"
+            )
+            assert health_mid.status_code == 200, "health route failed while transcribe running"
+            inflight_mid = health_mid.json().get("inflight_synth")
+            assert inflight_mid is not None, "inflight_synth field missing from /health"
+            assert inflight_mid > 0, (
+                f"inflight_synth should be > 0 during transcribe, but got {inflight_mid}. "
+                "Did /transcribe stop incrementing _inflight_synth?"
+            )
+        finally:
+            transcribe_hold.release.set()
+            transcribe_thread.join(timeout=30)
 
-        transcribe_thread.join(timeout=5.0)
         assert not transcribe_thread.is_alive(), "transcribe thread never finished"
 
         # After completion: inflight_synth should be back to 0.
@@ -362,20 +377,25 @@ def test_inflight_synth_tracks_transcribe_and_embed(client: TestClient, monkeypa
             daemon=True,
         )
         embed_thread.start()
-        # Tiny grace so the embed is actually running when we probe.
-        time.sleep(0.05)
+        try:
+            assert embed_hold.entered.wait(timeout=30), "embed was never reached"
 
-        # Mid-call: inflight_synth should be non-zero (at least 1 for the embed).
-        health_mid_embed = client.get("/health")
-        assert health_mid_embed.status_code == 200, "health route failed while embed running"
-        inflight_mid_embed = health_mid_embed.json().get("inflight_synth")
-        assert inflight_mid_embed is not None, "inflight_synth field missing from /health during embed"
-        assert inflight_mid_embed > 0, (
-            f"inflight_synth should be > 0 during embed, but got {inflight_mid_embed}. "
-            "Did /embed stop incrementing _inflight_synth?"
-        )
+            # Mid-call: inflight_synth should be non-zero (at least 1 for the embed).
+            health_mid_embed = client.get("/health")
+            assert not embed_hold.returned.is_set(), (
+                "/health only answered after the embed ended — is /embed blocking the event loop?"
+            )
+            assert health_mid_embed.status_code == 200, "health route failed while embed running"
+            inflight_mid_embed = health_mid_embed.json().get("inflight_synth")
+            assert inflight_mid_embed is not None, "inflight_synth field missing from /health during embed"
+            assert inflight_mid_embed > 0, (
+                f"inflight_synth should be > 0 during embed, but got {inflight_mid_embed}. "
+                "Did /embed stop incrementing _inflight_synth?"
+            )
+        finally:
+            embed_hold.release.set()
+            embed_thread.join(timeout=30)
 
-        embed_thread.join(timeout=5.0)
         assert not embed_thread.is_alive(), "embed thread never finished"
 
         # After completion: inflight_synth should be back to 0.
