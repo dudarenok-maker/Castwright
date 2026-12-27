@@ -13,8 +13,8 @@ every generation. These tests extend the contract to parallel /synthesize
 calls themselves.
 
 Assertions under load:
-- Concurrent requests actually run in parallel (wall-clock ≈ single-call
-  time, not N × single-call time).
+- Concurrent requests actually run in parallel (all N calls must be inside
+  `synthesize` at the same moment to get past a shared barrier).
 - Each response carries its own PCM (no cross-request bleed where one
   request's text returns another's audio).
 - The sample-rate header matches the PCM body for every response.
@@ -47,6 +47,7 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from tests.arrival_lock import ArrivalLock  # noqa: E402
 
 
 # ── PCM round-trip helpers ────────────────────────────────────────────
@@ -77,14 +78,28 @@ def _pcm_to_first_char(pcm: bytes) -> Optional[str]:
     return chr(value)
 
 
-# ── Fake engines that emit text-derived PCM + track concurrency ───────
+# ── Fake engines that emit text-derived PCM ───────────────────────────
+
+# Expires if the calls are serialised, or if fewer than all of them reach the
+# engine. Overlapping calls meet at once.
+_OVERLAP_TIMEOUT_SEC = 30
+
+
+def _meet_at(barrier: Optional[threading.Barrier]) -> None:
+    if barrier is None:
+        return
+    try:
+        barrier.wait(timeout=_OVERLAP_TIMEOUT_SEC)
+    except threading.BrokenBarrierError:
+        # The test asserts on `barrier.broken`, which gives a clearer failure
+        # than whatever status the route would make of this exception.
+        pass
+
 
 class _FakeCoquiEngine(main.CoquiEngine):
     """Thread-safe fake — every `synthesize` call sleeps for `sleep_sec`
-    and returns text-encoded PCM. Tracks peak in-flight count so the
-    concurrency proof can assert the thread pool actually overlapped
-    calls (the wall-clock check alone could be satisfied by a fast
-    enough box even without parallelism)."""
+    and returns text-encoded PCM. With `barrier` set, each call first waits
+    there for its siblings, which is how the parallel tests prove overlap."""
 
     name = "coqui"
 
@@ -94,33 +109,24 @@ class _FakeCoquiEngine(main.CoquiEngine):
         self.known_speakers = known_speakers
         self._calls_lock = threading.Lock()
         self.calls: list[tuple[str, str, str]] = []
-        self._inflight_lock = threading.Lock()
-        self._inflight = 0
-        self.peak_inflight = 0
+        self.barrier: Optional[threading.Barrier] = None
 
     def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> "main.SynthResult":
-        with self._inflight_lock:
-            self._inflight += 1
-            if self._inflight > self.peak_inflight:
-                self.peak_inflight = self._inflight
-        try:
-            with self._calls_lock:
-                self.calls.append((model, voice, text))
-            # time.sleep releases the GIL — sibling worker-threads can
-            # progress while we're parked here, which is the whole point.
-            if self.sleep_sec > 0:
-                time.sleep(self.sleep_sec)
-            substituted_from = None
-            if self.known_speakers is not None and voice not in self.known_speakers:
-                substituted_from = voice
-            return main.SynthResult(
-                pcm=_text_to_pcm(text),
-                sample_rate=24000,
-                substituted_from=substituted_from,
-            )
-        finally:
-            with self._inflight_lock:
-                self._inflight -= 1
+        with self._calls_lock:
+            self.calls.append((model, voice, text))
+        _meet_at(self.barrier)
+        # time.sleep releases the GIL — sibling worker-threads can
+        # progress while we're parked here, which is the whole point.
+        if self.sleep_sec > 0:
+            time.sleep(self.sleep_sec)
+        substituted_from = None
+        if self.known_speakers is not None and voice not in self.known_speakers:
+            substituted_from = voice
+        return main.SynthResult(
+            pcm=_text_to_pcm(text),
+            sample_rate=24000,
+            substituted_from=substituted_from,
+        )
 
 
 class _FakeKokoroEngine(main.KokoroEngine):
@@ -136,28 +142,19 @@ class _FakeKokoroEngine(main.KokoroEngine):
         self.sleep_sec = sleep_sec
         self._calls_lock = threading.Lock()
         self.calls: list[tuple[str, str, str]] = []
-        self._inflight_lock = threading.Lock()
-        self._inflight = 0
-        self.peak_inflight = 0
+        self.barrier: Optional[threading.Barrier] = None
 
     def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> "main.SynthResult":
-        with self._inflight_lock:
-            self._inflight += 1
-            if self._inflight > self.peak_inflight:
-                self.peak_inflight = self._inflight
-        try:
-            with self._calls_lock:
-                self.calls.append((model, voice, text))
-            if self.sleep_sec > 0:
-                time.sleep(self.sleep_sec)
-            return main.SynthResult(
-                pcm=_text_to_pcm(text),
-                sample_rate=self.NATIVE_SAMPLE_RATE,
-                substituted_from=None,
-            )
-        finally:
-            with self._inflight_lock:
-                self._inflight -= 1
+        with self._calls_lock:
+            self.calls.append((model, voice, text))
+        _meet_at(self.barrier)
+        if self.sleep_sec > 0:
+            time.sleep(self.sleep_sec)
+        return main.SynthResult(
+            pcm=_text_to_pcm(text),
+            sample_rate=self.NATIVE_SAMPLE_RATE,
+            substituted_from=None,
+        )
 
 
 @pytest.fixture
@@ -213,35 +210,25 @@ def _post_synthesize_concurrent(
 # ── Coqui concurrency ─────────────────────────────────────────────────
 
 def test_coqui_concurrent_synthesize_runs_in_parallel(coqui_client: TestClient) -> None:
-    """N concurrent /synthesize calls against the Coqui slot must complete
-    in wall-clock close to single-call time, NOT N × single-call time.
-    Proves the route's `asyncio.to_thread` offload fans out to the worker
-    pool rather than serialising on the event loop. The wall-clock bound
-    is generous (0.9 s for 4 × 0.3 s) to absorb thread-startup overhead
-    on slow CI; the real parallel target is ~0.35 s."""
+    """N concurrent /synthesize calls against the Coqui slot must all be
+    inside the engine at once. Proves the route's `asyncio.to_thread`
+    offload fans out to the worker pool rather than serialising on the
+    event loop: serialised calls can never fill the barrier."""
     fake = coqui_client.app_state_fake_engine  # type: ignore[attr-defined]
-    fake.sleep_sec = 0.3
     texts = ["alpha", "bravo", "charlie", "delta"]
+    fake.barrier = threading.Barrier(len(texts))
 
-    t0 = time.perf_counter()
     results = _post_synthesize_concurrent(coqui_client, "coqui", "xtts_v2", "Narrator", texts)
-    elapsed = time.perf_counter() - t0
 
+    # Statuses first: a refused call also leaves the barrier short, while
+    # serialised calls all return 200.
     assert all(status == 200 for (_t, status, _r, _p) in results), (
         f"some calls failed under parallel load: "
         f"{[(t, s) for (t, s, _, _) in results]}"
     )
-    assert elapsed < 0.9, (
-        f"4 concurrent /synthesize calls took {elapsed:.3f}s — should be "
-        f"≈ 0.3s (per-call sleep) not 1.2s (serial). asyncio.to_thread "
-        "offload may have regressed."
-    )
-    # Peak in-flight > 1 confirms the pool actually overlapped requests.
-    # Without this, a fast box could satisfy the wall-clock bound even
-    # under accidental serialisation.
-    assert fake.peak_inflight >= 2, (
-        f"peak in-flight was {fake.peak_inflight}; expected >=2 to confirm "
-        "the thread pool actually overlapped requests"
+    assert not fake.barrier.broken, (
+        f"the {len(texts)} /synthesize calls were never all in flight together — "
+        "they ran serially. asyncio.to_thread offload may have regressed."
     )
 
 
@@ -308,22 +295,22 @@ def test_coqui_concurrent_substitution_is_per_request(coqui_client: TestClient) 
 
 def test_kokoro_concurrent_synthesize_runs_in_parallel(kokoro_client: TestClient) -> None:
     """Kokoro's engine instance is independent of Coqui's; a thread-pool
-    regression could land on either. Same wall-clock proof against the
+    regression could land on either. Same barrier proof against the
     Kokoro slot."""
     fake = kokoro_client.app_state_fake_engine  # type: ignore[attr-defined]
-    fake.sleep_sec = 0.3
     texts = ["one", "two", "three", "four"]
+    fake.barrier = threading.Barrier(len(texts))
 
-    t0 = time.perf_counter()
     results = _post_synthesize_concurrent(kokoro_client, "kokoro", "v1", "af_heart", texts)
-    elapsed = time.perf_counter() - t0
 
-    assert all(status == 200 for (_t, status, _r, _p) in results)
-    assert elapsed < 0.9, (
-        f"4 concurrent Kokoro /synthesize calls took {elapsed:.3f}s — should be "
-        f"≈ 0.3s (per-call sleep). asyncio.to_thread offload may have regressed."
+    assert all(status == 200 for (_t, status, _r, _p) in results), (
+        f"some calls failed under parallel load: "
+        f"{[(t, s) for (t, s, _, _) in results]}"
     )
-    assert fake.peak_inflight >= 2
+    assert not fake.barrier.broken, (
+        f"the {len(texts)} Kokoro /synthesize calls were never all in flight "
+        "together — they ran serially. asyncio.to_thread offload may have regressed."
+    )
 
 
 def test_kokoro_concurrent_no_cross_request_bleed(kokoro_client: TestClient) -> None:
@@ -422,12 +409,12 @@ def test_concurrent_sample_rate_header_matches_per_response(kokoro_client: TestC
         )
 
 
-# ── Coqui `_synth_lock` — load racing a synth (Task 8, fs-38 Wave 3c) ─
+# ── Coqui `_cold_load_lock` — load racing a synth (Task 8, fs-38 Wave 3c) ─
 #
 # The fakes above (`_FakeCoquiEngine`) override `synthesize()` wholesale, so
 # they never exercise the REAL `CoquiEngine._ensure_loaded`/`synthesize`
 # bodies — they only pin the route's asyncio.to_thread fan-out. The race
-# `_synth_lock` closes lives inside those real methods (a /load click and a
+# `_cold_load_lock` closes lives inside those real methods (a /load click and a
 # /synthesize call both reaching `_ensure_loaded` on separate worker
 # threads with no shared serialisation before this task), so it has to be
 # exercised against the real `CoquiEngine` class directly, with a fake
@@ -435,14 +422,10 @@ def test_concurrent_sample_rate_header_matches_per_response(kokoro_client: TestC
 # test_runtime_wiring.py's `load_stubs`, inlined here to keep this file's
 # fixtures self-contained).
 
-class _SlowFakeTtsInstance:
-    """Stands in for `TTS.api.TTS(model_id)`. Construction sleeps for
-    `delay_sec` so a concurrent `_ensure_loaded`/`synthesize` call has an
-    actual window to race into if `_synth_lock` doesn't close it."""
+class _FakeTtsInstance:
+    """Stands in for `TTS.api.TTS(model_id)`."""
 
-    def __init__(self, delay_sec: float, speaker_names: list[str]) -> None:
-        time.sleep(delay_sec)
-
+    def __init__(self, speaker_names: list[str]) -> None:
         class _SpeakerManager:
             name_to_id = {n: i for i, n in enumerate(speaker_names)}
 
@@ -455,7 +438,7 @@ class _SlowFakeTtsInstance:
 
         self.synthesizer = _Synthesizer()
 
-    def to(self, device: str) -> "_SlowFakeTtsInstance":
+    def to(self, device: str) -> "_FakeTtsInstance":
         return self
 
     def tts(self, text: str, speaker: str, language: str) -> list[float]:
@@ -468,13 +451,27 @@ def coqui_load_stubs(monkeypatch):
     `CoquiEngine._ensure_loaded`'s lazy imports resolve without the real
     ~3 GB model. Returns `(tts_calls, known_speakers)`: `tts_calls['count']`
     is the constructor's invocation count — the single-flight proof the
-    race test below asserts on."""
-    tts_calls = {"count": 0}
+    race test below asserts on. The first constructor sets
+    `tts_calls['entered']`, then holds until `tts_calls['second_arrived']` is
+    set (by the test, or by a second constructor starting) and records in
+    `tts_calls['raced']` that it was."""
+    tts_calls = {
+        "count": 0,
+        "entered": threading.Event(),
+        "second_arrived": threading.Event(),
+        "raced": False,
+    }
     known_speakers = ["Claribel Dervla", "Other"]
 
-    def _fake_tts_ctor(model_id: str, *args, **kwargs) -> _SlowFakeTtsInstance:
+    def _fake_tts_ctor(model_id: str, *args, **kwargs) -> _FakeTtsInstance:
         tts_calls["count"] += 1
-        return _SlowFakeTtsInstance(delay_sec=0.2, speaker_names=known_speakers)
+        if tts_calls["count"] == 1:
+            tts_calls["entered"].set()
+            # The timeout only stops a hang.
+            tts_calls["raced"] = tts_calls["second_arrived"].wait(timeout=30)
+        else:
+            tts_calls["second_arrived"].set()
+        return _FakeTtsInstance(speaker_names=known_speakers)
 
     fake_tts_api = types.ModuleType("TTS.api")
     fake_tts_api.TTS = _fake_tts_ctor
@@ -498,23 +495,26 @@ def coqui_load_stubs(monkeypatch):
     monkeypatch.setitem(sys.modules, "TTS.api", fake_tts_api)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setenv("COQUI_DEVICE", "cpu")
+    # The real one imports `transformers` (seconds, when it is the first import
+    # in the process). It has nothing to prepare for a fake TTS.
+    monkeypatch.setattr(main, "prepare_coqui_import", lambda: None)
 
     return tts_calls, known_speakers
 
 
 def test_coqui_load_racing_synth_never_double_loads_or_half_loads(coqui_load_stubs) -> None:
     """A `/load` click racing a `/synthesize` call must single-flight the
-    cold load under `_synth_lock`: the second caller blocks on the lock and,
+    cold load under `_cold_load_lock`: the second caller blocks on the lock and,
     once it acquires it, observes the FULLY loaded model (both `self._tts`
     AND the populated speaker manifest) — never a state where `self._tts` is
     set but `self._speakers` is still `[]`.
 
     Without the lock, both threads pass `_ensure_loaded`'s initial
     `self._tts is None` check before either publishes `self._tts` (the fake
-    constructor sleeps 0.2s to hold that window open), so the ~3 GB XTTS
+    constructor holds that window open), so the ~3 GB XTTS
     constructor runs TWICE — wasteful, and a race on whose `self._tts`
     assignment lands last. This is the regression test for Task 8's
-    `_synth_lock`."""
+    single-flight."""
     tts_calls, known_speakers = coqui_load_stubs
     engine = main.CoquiEngine()
 
@@ -526,21 +526,28 @@ def test_coqui_load_racing_synth_never_double_loads_or_half_loads(coqui_load_stu
     def _synth() -> None:
         outcome["result"] = engine.synthesize("xtts_v2", known_speakers[0], "hello")
 
-    t_load = threading.Thread(target=_load)
-    t_synth = threading.Thread(target=_synth)
+    t_load = threading.Thread(target=_load, daemon=True)
+    engine._cold_load_lock = ArrivalLock(
+        engine._cold_load_lock, "synth", tts_calls["second_arrived"]
+    )
+    t_synth = threading.Thread(target=_synth, name="synth", daemon=True)
     t_load.start()
-    time.sleep(0.05)  # let the load begin before the synth call races in
+    # The synth call must race in while the load is in progress.
+    assert tts_calls["entered"].wait(timeout=30), "the load never reached TTS()"
     t_synth.start()
-    t_load.join(timeout=5)
-    t_synth.join(timeout=5)
+    t_load.join(timeout=30)
+    t_synth.join(timeout=30)
 
+    assert not t_load.is_alive(), "the load did not finish"
+    assert not t_synth.is_alive(), "synthesize() did not finish"
+    assert tts_calls["raced"], "the synth call never arrived while the load was in progress"
     assert tts_calls["count"] == 1, (
         f"TTS() constructor called {tts_calls['count']} times — a /load "
         "racing a /synthesize double-loaded the model instead of "
-        "single-flighting under _synth_lock."
+        "single-flighting under _cold_load_lock."
     )
     result = outcome.get("result")
-    assert result is not None, "synthesize() did not complete"
+    assert result is not None, "synthesize() raised instead of returning"
     assert result.substituted_from is None, (
         "synthesize() substituted the requested (known) speaker — it must "
         "have observed a half-loaded model whose speaker manifest wasn't "
