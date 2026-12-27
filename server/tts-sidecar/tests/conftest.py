@@ -20,12 +20,17 @@ class _Drain:
 
     def __init__(self) -> None:
         self.exits: list[int] = []  # exit codes `_restart_now` was called with
-        self.polls: list[list[int]] = []  # per drain poll: `exits` at that moment
+        # Per drain poll: (seconds asked for, whether an exit was already under way).
+        self.polls: list[tuple[float, bool]] = []
         self.on_poll = lambda: None
         self._before = set(threading.enumerate())
 
-    def sleep(self, _seconds: float) -> None:
-        self.polls.append(list(self.exits))
+    def sleep(self, seconds: float) -> None:
+        # An exit timer counts from the moment it starts, not when it fires.
+        exiting = any(
+            isinstance(t, threading.Timer) for t in threading.enumerate() if t not in self._before
+        )
+        self.polls.append((seconds, exiting or bool(self.exits)))
         self.on_poll()
         time.sleep(0.001)  # a drain that never ends must not spin
 

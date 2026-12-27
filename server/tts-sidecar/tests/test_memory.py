@@ -29,6 +29,7 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from tests.arrival_lock import ArrivalLock  # noqa: E402
 
 
 class _CountingGc:
@@ -366,7 +367,7 @@ def test_drain_waits_for_inflight_then_exits(monkeypatch, drain):
     t.start()
 
     assert drain.finish() == [main._RESTART_EXIT_CODE]
-    assert drain.polls == [[], []], "must keep draining, without exiting, while synth is in flight"
+    assert drain.polls == [(0.5, False), (0.5, False)], "must keep draining, without exiting, while synth is in flight"
 
 
 def test_drain_grace_expiry_exits_anyway(monkeypatch, drain):
@@ -378,7 +379,7 @@ def test_drain_grace_expiry_exits_anyway(monkeypatch, drain):
     t.start()
 
     assert drain.finish() == [main._RESTART_EXIT_CODE]
-    assert len(drain.polls) == 2  # 600ms grace at 500ms a poll
+    assert drain.polls == [(0.5, False), (0.5, False)]  # 600ms grace at 500ms a poll
 
 
 def test_drain_disabled_exits_immediately(monkeypatch, drain):
@@ -962,7 +963,7 @@ def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch, drain):
     asyncio.run(main.recycle())
 
     assert drain.finish() == [main._RESTART_EXIT_CODE]
-    assert drain.polls == [[], []], "must keep draining, without exiting, while synth is in flight"
+    assert drain.polls == [(0.5, False), (0.5, False)], "must keep draining, without exiting, while synth is in flight"
 
 
 # --- plan 161: VRAM-keyed recycle + non-leaky reload ---
@@ -1230,8 +1231,8 @@ def test_qwen_unload_waits_for_synth_lock(monkeypatch):
     drop the model out from under an in-flight forward. Without the lock the
     running forward keeps the old model alive past the null → its VRAM can't be
     reclaimed → the next /load stacks a SECOND copy (the 2026-06-01 reload spill).
-    Mirrors the drain-fence test: hold the lock, confirm unload blocks, release,
-    confirm it completes."""
+    Hold the lock, confirm unload reaches it and blocks, release, confirm it
+    completes."""
     counting = _CountingGc(main.gc)
     monkeypatch.setattr(main, "gc", counting)
     # Avoid a real CUDA call in the delta-log + keep it deterministic.
@@ -1240,18 +1241,27 @@ def test_qwen_unload_waits_for_synth_lock(monkeypatch):
     engine = main.QwenEngine()
     engine._base = object()
 
-    engine._synth_lock.acquire()  # simulate a forward in flight
     done: list[int] = []
-    t = threading.Thread(target=lambda: (engine.unload(), done.append(1)))
-    t.start()
+    arrived = threading.Event()  # at `_synth_lock`, or (if unguarded) already done
+
+    def run_unload() -> None:
+        engine.unload()
+        done.append(1)
+        arrived.set()
+
+    forward_lock = engine._synth_lock
+    engine._synth_lock = ArrivalLock(forward_lock, "unload", arrived)
+    t = threading.Thread(target=run_unload, name="unload", daemon=True)
+    forward_lock.acquire()  # simulate a forward in flight
     try:
-        time.sleep(0.2)
+        t.start()
+        assert arrived.wait(timeout=30), "unload() never got as far as the lock"
         assert engine._base is not None, "unload must BLOCK while _synth_lock is held"
         assert done == []
     finally:
-        engine._synth_lock.release()
+        forward_lock.release()
+        t.join(timeout=30)
 
-    t.join(timeout=2)
     assert engine._base is None, "unload completes once the forward releases the lock"
     assert done == [1]
     assert counting.collect_calls >= 1
