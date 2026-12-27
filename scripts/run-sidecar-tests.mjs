@@ -44,7 +44,8 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     process.stdout.write('      Bootstrap once to enable this block in the gate:\n');
     process.stdout.write('        cd server/tts-sidecar\n');
     process.stdout.write('        python -m venv .venv\n');
-    process.stdout.write('        .venv/bin/python -m pip install -r requirements/manual.txt -r requirements-dev.txt\n\n');
+    process.stdout.write('        .venv/bin/python -m pip install -r requirements/manual.txt -r requirements-dev.txt\n');
+    process.stdout.write('      Without an NVIDIA card, use requirements/cpu.txt instead.\n\n');
     return 0;
   }
 
@@ -60,7 +61,7 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
       return 1;
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
-    process.stdout.write('        .venv/bin/python -m pip install -r requirements-dev.txt\n\n');
+    process.stdout.write('        .venv/bin/python -m pip install -r requirements-dev.txt\n');
     return 0;
   }
 

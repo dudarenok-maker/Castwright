@@ -175,7 +175,8 @@ const NO_PYTHON_INSTRUCTIONS =
   '  cd server/tts-sidecar\n' +
   '  py -3.12 -m venv .venv   (Windows)  /  python3.12 -m venv .venv   (macOS/Linux)\n' +
   '  .venv/Scripts/python -m pip install -r requirements/manual.txt   (Windows)  /  ' +
-  '.venv/bin/python -m pip install -r requirements/manual.txt   (macOS/Linux)';
+  '.venv/bin/python -m pip install -r requirements/manual.txt   (macOS/Linux)\n' +
+  'Without an NVIDIA card, use requirements/cpu.txt instead.';
 
 export class VenvBootstrap {
   private jobs = new Map<string, VenvBootstrapJob>();

@@ -20,6 +20,7 @@ Run the one-time setup first (see server\tts-sidecar\README.md):
   cd server\tts-sidecar
   python -m venv .venv
   .\.venv\Scripts\python.exe -m pip install -r requirements/manual.txt
+  # Without an NVIDIA card, use requirements/cpu.txt instead.
 "@
     exit 1
 }

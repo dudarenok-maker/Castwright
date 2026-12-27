@@ -347,6 +347,7 @@ function main() {
         ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
         : '        .venv/bin/pip install -r requirements/manual.txt',
     );
+    step('      Without an NVIDIA card, use requirements/cpu.txt instead.');
     process.exit(1);
   }
   step(`Using venv python: ${python}`);

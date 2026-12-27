@@ -204,6 +204,7 @@ export function venvMissingHint(env = process.env) {
     process.platform === 'win32'
       ? '  .venv\\Scripts\\pip install -r requirements\\manual.txt'
       : '  .venv/bin/pip install -r requirements/manual.txt',
+    'Without an NVIDIA card, use requirements/cpu.txt instead.',
   ];
 }
 
