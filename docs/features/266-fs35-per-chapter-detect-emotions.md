@@ -27,11 +27,10 @@ Source spec: [`docs/superpowers/specs/2026-07-24-fs35-per-chapter-detect-emotion
   an unreachable-by-the-UI edge case (excluded/absent scoped chapter) falls
   through the pre-existing `no_attribution` path.
 - **Architectural:** Establishes the same `⌄`-menu split-button pattern as
-  "Review Script" (fs-58) for a second manuscript-analysis action, and keeps
-  the button's scope-selection self-contained (reads `ui.stage.currentChapterId`
-  + `manuscript.sentences` from the store directly) rather than threading a
-  new prop through `manuscript.tsx` — so that view is untouched by this
-  feature.
+  "Review Script" (fs-58) for a second manuscript-analysis action. The button
+  takes its chapter from the `chapterId` prop when passed, otherwise from
+  `ui.stage.currentChapterId` in the store, and reads `manuscript.sentences`
+  from the store. The Manuscript passes the chapter it shows (#6398).
 
 ## Architectural impact
 
@@ -46,10 +45,10 @@ Source spec: [`docs/superpowers/specs/2026-07-24-fs35-per-chapter-detect-emotion
     runs **never** write `prosodyAnnotated: true`; a manual run of either scope
     that skipped lines writes `false` (#3435), so the book is re-run on its next
     open. Per-chapter is a manual, targeted action only.
-  - `manuscript.tsx` is byte-identical — it keeps rendering
-    `<DetectEmotionsButton disabled={sentences.length === 0} />`; the
-    `disabled` prop remains the book-level/whole-book availability signal.
-    The component derives per-chapter availability itself from the store.
+  - `manuscript.tsx` passes the chapter it shows:
+    `<DetectEmotionsButton disabled={sentences.length === 0} chapterId={currentChapterId} />`
+    (#6398); the `disabled` prop remains the book-level/whole-book availability
+    signal. The component derives per-chapter availability itself from the store.
   - The shared bookId-keyed substage lock (busy/substage) is unchanged and
     already prevents a per-chapter and whole-book run overlapping.
   - `detect-emotions-confirm` / `-progress` / `-done` / `-error` test-ids are
@@ -93,12 +92,12 @@ Source spec: [`docs/superpowers/specs/2026-07-24-fs35-per-chapter-detect-emotion
    empty/excluded, so this edge is unreachable through the button; a
    stale/malformed client request still degrades safely (`no_attribution`,
    never a crash).
-5. **Scope source is the store, not props.** `detect-emotions-button.tsx`
-   reads `s.ui.stage.currentChapterId` (inside the `ready` stage variant) and
-   `s.manuscript.sentences.some((x) => x.chapterId === currentChapterId)` to
-   decide per-chapter availability — `manuscript.tsx` is not touched by this
-   feature (verify via `git diff main --stat -- src/views/manuscript.tsx` ⇒
-   empty).
+5. **The chapter comes from the `chapterId` prop when passed, otherwise from
+   the store.** Without the prop, `detect-emotions-button.tsx` reads
+   `s.ui.stage.currentChapterId` (inside the `ready` stage variant). The
+   Manuscript passes the chapter it shows, which can differ from the stage's
+   when the book lacks the requested chapter (#6398). Per-chapter availability
+   is `s.manuscript.sentences.some((x) => x.chapterId === currentChapterId)`.
 6. **Success copy is scope-aware.** Per-chapter run → "Tagged N line(s) in
    this chapter."; whole-book run → "Tagged N line(s) across M chapter(s)."
    (unchanged wording for the whole-book case).
