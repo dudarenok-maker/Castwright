@@ -239,7 +239,7 @@ export class WhisperInstallBootstrap {
        often SUCCEEDED, and named the wrong repair (#3043 S1). */
     if (ort.installerError) {
       this.transition(job, 'error', {
-        error:
+        error: (
           `${ort.installerError.message} ` +
           (ort.restoreError
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
@@ -248,7 +248,10 @@ export class WhisperInstallBootstrap {
               'Then retry the install.'
             : ort.restoreOutcome === 'cpu-fallback'
               ? 'Kokoro will run on the CPU, because its GPU support could not be installed. Retry the install.'
-              : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
+              : ort.restoreOutcome === 'runtime-outdated'
+                ? ''
+                : 'The GPU ONNX runtime was checked and is intact. Retry the install.')
+        ).trimEnd(),
       });
       return;
     }

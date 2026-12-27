@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { restoreOrtRuntime } from './ort-restore.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
 import { writeOrtMarker, isOurMarker, applyOrtMarkerWrite, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
-import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
+import { fakeOrtVenv, addTorch, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 // The real helpers, with the marker write wrapped so one test can make it throw.
 vi.mock('../../tts-sidecar/scripts/install-ort.mjs', async (importOriginal) => {
@@ -275,5 +275,51 @@ describe('restoreOrtRuntime', () => {
     });
     expect(outcome).toBe('swapped');
     expect(pip.length).toBeGreaterThan(0);
+  });
+});
+
+describe('restoreOrtRuntime on a runtime older than the app (#6319)', () => {
+  function outdated(torch: string) {
+    const { venvDir, sp } = fakeVenv('plain');
+    addTorch(sp, torch);
+    writeOrtMarker(sp, '1.26.0');
+    const pip: string[][] = [];
+    const runPip = async (a: readonly string[]) => {
+      pip.push([...a]);
+    };
+    return { sp, pip, deps: { venvDir, profile: 'nvidia', platform: 'win32' as const, runPip } };
+  }
+
+  it.each(['2.11.0+cu128', '2.11.0'])(
+    'torch %s: no swap step, the marker stays, runtime-outdated is logged',
+    async (torch) => {
+      const { sp, pip, deps } = outdated(torch);
+      const logs: string[] = [];
+      expect(await restoreOrtRuntime({ ...deps, ortLoads: loads, log: (m) => logs.push(m) })).toBe('runtime-outdated');
+      expect(pip).toEqual([]);
+      expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+      expect(logs.some((m) => /older than the app/.test(m))).toBe(true);
+    },
+  );
+
+  it('nothing loads: only the CPU build is installed', async () => {
+    const { sp, pip, deps } = outdated('2.11.0+cu128');
+    expect(await restoreOrtRuntime({ ...deps, ortLoads: loadsAfterCpuStep() })).toBe('runtime-outdated');
+    expect(pip).toEqual([ORT_CPU_STEP]);
+    expect(markerDirs(sp)).toHaveLength(1);
+  });
+
+  it('nothing loads even with the CPU build: rejects', async () => {
+    const { deps } = outdated('2.11.0+cu128');
+    await expect(restoreOrtRuntime({ ...deps, ortLoads: loadsNothing })).rejects.toThrow(/does not load/);
+  });
+
+  it.each(['2.14.1+cu132', '2.14.1', null])('torch %s: the swap runs', async (torch) => {
+    const { venvDir, sp, pip, runPip } = gpuWithoutLibraries();
+    if (torch !== null) addTorch(sp, torch);
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
+    ).toBe('swapped');
+    expect(pip).toHaveLength(4);
   });
 });

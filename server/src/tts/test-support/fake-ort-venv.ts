@@ -52,3 +52,8 @@ export function fakeOrtVenv({
   if (owner === 'plain' || plainDist) addDist(sp, 'onnxruntime', '1.32.0');
   return venv;
 }
+
+/** A torch dist-info in `sitePackages`, such as version '2.11.0+cu128'. */
+export function addTorch(sitePackages: string, version: string): void {
+  addDist(sitePackages, 'torch', version);
+}

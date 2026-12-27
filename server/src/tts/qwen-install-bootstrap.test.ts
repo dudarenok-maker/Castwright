@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { QwenInstallBootstrap, type QwenInstallOptions } from './qwen-install-bootstrap.js';
 import type { QwenInstallState } from '../workspace/user-settings.js';
+import { addTorch } from './test-support/fake-ort-venv.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
-import { ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap, no fail-closed generation gate (routes/generation.ts is
@@ -447,6 +448,35 @@ describe('QwenInstallBootstrap', () => {
       expect(spawned[1].args).toContain('--force-reinstall');
       expect(existsSync(join(sp, 'onnxruntime-1.32.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
     });
+
+    it.each(['2.11.0+cu128', '2.11.0'])(
+      'a runtime with torch %s: no swap step, the marker stays, and a failed installer adds no runtime sentence (#6319)',
+      async (torch) => {
+        vi.stubEnv('ACCELERATOR', undefined);
+        vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+        const { repoRoot, sp } = tempRepo('nvidia');
+        addTorch(sp, torch);
+        writeOrtMarker(sp, '1.26.0');
+        const spawned: string[][] = [];
+        const { fn: detectFn } = detectSequence(['not-installed', 'ready']);
+        const b = new QwenInstallBootstrap({
+          generationActiveFn: () => false,
+          repoRoot,
+          detectFn,
+          spawnFn: (_cmd, args) => {
+            spawned.push([...args]);
+            return makeFakeChild(args[0].endsWith('install-qwen3.mjs') ? 1 : 0) as never;
+          },
+          holdSidecarFn: (fn) => fn(),
+        });
+        const job = b.start();
+        await until(() => b.getJob(job.id)?.status === 'error');
+        expect(spawned.filter((a) => a.includes('pip'))).toEqual([]);
+        expect(spawned.some((a) => a.includes(LOAD_CHECK_CODE))).toBe(true);
+        expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true);
+        expect(b.getJob(job.id)?.error).toBe('install-qwen3.mjs exited with code 1.');
+      },
+    );
 
     it('cpu-stamped venv: no pip after the installer (plain onnxruntime is correct there)', async () => {
       vi.stubEnv('ACCELERATOR', undefined);

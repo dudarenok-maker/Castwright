@@ -13,8 +13,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { KokoroInstallBootstrap, type KokoroInstallOptions } from './kokoro-install-bootstrap.js';
+import { addTorch } from './test-support/fake-ort-venv.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
-import { ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap. */
@@ -629,6 +630,102 @@ describe('KokoroInstallBootstrap', () => {
       ]);
       expect(spawned[1].args).toContain('--force-reinstall');
       expect(existsSync(join(sp, 'onnxruntime-1.32.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
+    });
+
+    it.each(['2.11.0+cu128', '2.11.0'])(
+      'a runtime with torch %s: no swap step, the marker stays, and a failed installer adds no runtime sentence (#6319)',
+      async (torch) => {
+        vi.stubEnv('ACCELERATOR', undefined);
+        vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+        const { repoRoot, sp } = tempRepo('nvidia');
+        addTorch(sp, torch);
+        writeOrtMarker(sp, '1.26.0');
+        const spawned: string[][] = [];
+        const { fn: detectFn } = detectSequence([false, true]);
+        const b = new KokoroInstallBootstrap({
+          generationActiveFn: () => false,
+          repoRoot,
+          detectFn,
+          spawnFn: (_cmd, args) => {
+            spawned.push([...args]);
+            return makeFakeChild(args[0].endsWith('install-kokoro.mjs') ? 1 : 0) as never;
+          },
+          holdSidecarFn: (fn) => fn(),
+        });
+        const job = b.start();
+        await until(() => b.getJob(job.id)?.status === 'error');
+        expect(spawned.filter((a) => a.includes('pip'))).toEqual([]);
+        expect(spawned.some((a) => a.includes(LOAD_CHECK_CODE))).toBe(true);
+        expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true);
+        expect(b.getJob(job.id)?.error).toBe('install-kokoro.mjs exited with code 1.');
+      },
+    );
+
+    /* "Try the GPU again" on such a runtime, with the default runtime check. */
+    function retryOn(torch: string | null, seam: Partial<KokoroInstallOptions> = {}) {
+      vi.stubEnv('ACCELERATOR', undefined);
+      vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+      const { repoRoot, sp } = tempRepo('nvidia');
+      if (torch !== null) addTorch(sp, torch);
+      const spawned: string[][] = [];
+      const hold = vi.fn();
+      const b = new KokoroInstallBootstrap({
+        repoRoot,
+        detectFn: () => true,
+        kokoroCpuReasonFn: () => 'not-installed',
+        generationActiveFn: () => false,
+        verifyImportFn: async () => {},
+        spawnFn: (_cmd, args) => {
+          spawned.push([...args]);
+          return makeFakeChild(0) as never;
+        },
+        holdSidecarFn: (fn) => {
+          hold();
+          return fn();
+        },
+        ...seam,
+      });
+      const run = async () => {
+        const job = b.start();
+        await until(() => ['installed', 'error'].includes(b.getJob(job.id)?.status ?? ''));
+        return b.getJob(job.id)!;
+      };
+      return { run, spawned, hold };
+    }
+    const installers = (spawned: string[][]) => spawned.filter((a) => a[0].endsWith('install-kokoro.mjs'));
+
+    it.each(['2.11.0+cu128', '2.11.0'])(
+      'Try the GPU again with torch %s: ends installed, stops and runs nothing, even during a generation (#6319)',
+      async (torch) => {
+        for (const generating of [false, true]) {
+          const { run, spawned, hold } = retryOn(torch, { generationActiveFn: () => generating });
+          const job = await run();
+          expect(job.status).toBe('installed');
+          expect(job.ortOutcome).toBe('runtime-outdated');
+          expect(job.gpuRetry).toBe(true);
+          expect(hold).not.toHaveBeenCalled();
+          expect(spawned).toEqual([]);
+        }
+      },
+    );
+
+    it.each([
+      ['missing weights', () => ({ detectFn: detectSequence([false, true]).fn })],
+      ['a broken import', () => ({ importBrokenFn: () => true })],
+    ] as const)('an install with %s still runs on such a runtime (#6319)', async (_name, seam) => {
+      const { run, spawned, hold } = retryOn('2.11.0+cu128', seam());
+      const job = await run();
+      expect(job.status).toBe('installed');
+      expect(hold).toHaveBeenCalled();
+      expect(installers(spawned)).toHaveLength(1);
+      expect(spawned.filter((a) => a.includes('pip'))).toEqual([]);
+    });
+
+    it.each(['2.14.1+cu132', '2.14.1', null])('Try the GPU again with torch %s runs the swap (#6319)', async (torch) => {
+      const { run, spawned } = retryOn(torch);
+      await run();
+      expect(installers(spawned)).toHaveLength(1);
+      expect(spawned.some((a) => a.includes('uninstall'))).toBe(true);
     });
 
     it('cpu-stamped venv: no pip after the installer (plain onnxruntime is correct there)', async () => {

@@ -47,7 +47,7 @@ import {
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { installRecipe, PROFILES } from './accelerator-profile.mjs';
-import { NVIDIA_CUDA_PACKAGES } from './cuda-packages.mjs';
+import { NVIDIA_CUDA_PACKAGES, TORCH_VERSION, TORCH_CUDA_BUILD } from './cuda-packages.mjs';
 
 /** Distribution names that OWN the onnxruntime namespace on some profile.
  *  DERIVED from installRecipe, never hand-typed — a hand-typed list is a second
@@ -395,9 +395,29 @@ export function ortSwapComplete(venvDir, ortPackage) {
   }
 }
 
+/** False when the installed torch's dist-info names another version than
+ *  TORCH_VERSION or another +cu build than TORCH_CUDA_BUILD: CUDA 13's cuDNN
+ *  beside a CUDA 12 torch stops PyTorch from loading, so the swap must not run
+ *  there (#6319). True for no torch or an unreadable version. Never throws. */
+export function ortSwapFitsRuntime(venvDir) {
+  try {
+    const sp = sitePackagesDir(venvDir);
+    if (!sp) return true;
+    return readdirSync(sp).every((name) => {
+      const m = /^torch-(\d[^+]*?)(?:\+(.+))?\.dist-info$/.exec(name);
+      if (!m) return true;
+      const [, version, build] = m;
+      return version === TORCH_VERSION && (!build?.startsWith('cu') || build === TORCH_CUDA_BUILD);
+    });
+  } catch {
+    return true;
+  }
+}
+
 /** Why Kokoro has no GPU support, from the installed files. null when the profile
- *  wants no swap, on darwin, when ortSwapComplete, or when no ONNX Runtime is
- *  importable. Otherwise 'not-installed' where onnxruntime-gpu has a wheel (x64,
+ *  wants no swap, on darwin, when ortSwapComplete, when no ONNX Runtime is
+ *  importable, or when the GPU build owns the files of a runtime the swap does
+ *  not fit (the CUDA 12 build, which may well use the card). Otherwise 'not-installed' where onnxruntime-gpu has a wheel (x64,
  *  and Linux on ARM64), else 'no-build'. Never throws. */
 export function kokoroCpuReason({ venvDir, profile, platform, arch }) {
   try {
@@ -405,7 +425,9 @@ export function kokoroCpuReason({ venvDir, profile, platform, arch }) {
     if (plan.action !== 'swap' || platform === 'darwin') return null;
     if (ortSwapComplete(venvDir, plan.ortPackage)) return null;
     const sp = sitePackagesDir(venvDir);
-    if (!sp || detectOrtOwner(sp) === 'none') return null;
+    if (!sp) return null;
+    const owner = detectOrtOwner(sp);
+    if (owner === 'none' || (owner === 'swap' && !ortSwapFitsRuntime(venvDir))) return null;
     const hasWheel = arch === 'x64' || (platform === 'linux' && arch === 'arm64');
     return hasWheel ? 'not-installed' : 'no-build';
   } catch {

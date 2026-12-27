@@ -192,6 +192,7 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
   it.each([
     ['not-installed', 'cpu-fallback', true],
     ['not-installed', 'swapped', false],
+    ['not-installed', 'runtime-outdated', false],
     ['no-build', 'cpu-fallback', false],
   ] as const)('after a %s job that ended %s, the failure sentence shows: %s', async (reason, outcome, shown) => {
     stubJob(outcome);
@@ -200,6 +201,19 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     await waitFor(() => expect(screen.getByRole('button', tryAgain)).toBeEnabled());
     rerender(<KokoroInstall status={ready} cpuReason={reason} />);
     expect(screen.queryByText(couldNot) !== null).toBe(shown);
+  });
+
+  it('says to rebuild after a retry on a runtime older than the app (#6319)', async () => {
+    stubJob('runtime-outdated');
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    expect(
+      await screen.findByText(
+        'The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the graphics card.',
+        undefined,
+        { timeout: 4000 },
+      ),
+    ).toBeInTheDocument();
   });
 
   it('adds the failure sentence to a failed job that ended cpu-fallback', async () => {

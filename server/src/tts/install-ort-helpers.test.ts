@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, applyOrtMarkerDelete, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
-import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, applyOrtMarkerDelete, ortSwapFitsRuntime, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { fakeOrtVenv, addTorch, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -411,5 +411,46 @@ describe('applyOrtMarkerDelete completes the RECORD of the GPU wheel (#6319)', (
     const { venv, read } = gpuVenv(`${BODY}\n`);
     applyOrtMarkerDelete(venv, planOrtSwap('cpu', 'win32'));
     expect(read()).toBe(`${BODY}\n`);
+  });
+});
+
+describe('a runtime older than the app (#6319)', () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  function venvWith(torch: string | null, opts: Parameters<typeof fakeOrtVenv>[0] = {}): string {
+    const venv = fakeOrtVenv(opts);
+    made.push(venv);
+    if (torch !== null) addTorch(join(venv, 'Lib', 'site-packages'), torch);
+    return venv;
+  }
+
+  it.each([
+    ['2.11.0+cu128', false],
+    ['2.11.0', false],
+    ['2.14.1+cu128', false],
+    ['2.14.1+cu132', true],
+    ['2.14.1', true],
+    ['unknown', true],
+    [null, true],
+  ])('ortSwapFitsRuntime with torch %s is %s', (torch, fits) => {
+    expect(ortSwapFitsRuntime(venvWith(torch))).toBe(fits);
+  });
+
+  it('ortSwapFitsRuntime does not read torchaudio as torch, and is true for a missing venv', () => {
+    const venv = venvWith(null);
+    mkdirSync(join(venv, 'Lib', 'site-packages', 'torchaudio-2.11.0.dist-info'));
+    expect(ortSwapFitsRuntime(venv)).toBe(true);
+    expect(ortSwapFitsRuntime(join(venv, 'nowhere'))).toBe(true);
+  });
+
+  it.each([
+    ['2.11.0+cu128', 'gpu', null],
+    ['2.11.0+cu128', 'plain', 'not-installed'],
+    ['2.14.1+cu132', 'gpu', 'not-installed'],
+  ] as const)('kokoroCpuReason with torch %s and %s-owned files is %s', (torch, owner, reason) => {
+    const venvDir = venvWith(torch, { owner, nvidia: [] });
+    expect(kokoroCpuReason({ venvDir, profile: 'nvidia', platform: 'win32', arch: 'x64' })).toBe(reason);
   });
 });

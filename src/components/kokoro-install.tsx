@@ -22,7 +22,13 @@ export interface KokoroInstallJob {
   step: string | null;
   error: string | null;
   /** What the ONNX runtime restore did (#6170). */
-  ortOutcome?: 'not-needed' | 'already-in-place' | 'swapped' | 'cpu-fallback' | null;
+  ortOutcome?:
+    | 'not-needed'
+    | 'already-in-place'
+    | 'swapped'
+    | 'cpu-fallback'
+    | 'runtime-outdated'
+    | null;
   /** The job was "Try the GPU again" on an installed Kokoro (#6170). */
   gpuRetry?: boolean;
   /** Whether Kokoro still works after a failed retry; null when unknown. */
@@ -79,6 +85,11 @@ export function KokoroInstall({
       <p className="text-xs text-amber-800">
         The GPU support could not be installed. Check your internet connection and free disk space,
         then try again. The server log has the details.
+      </p>
+    ) : cpuReason === 'not-installed' && job?.ortOutcome === 'runtime-outdated' ? (
+      <p className="text-xs text-amber-800">
+        The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the
+        graphics card.
       </p>
     ) : null;
 
