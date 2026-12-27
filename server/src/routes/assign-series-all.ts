@@ -34,12 +34,18 @@ type Row = BorrowableRow & {
 export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks): string =>
   JSON.stringify([pickedRow, series.books]);
 
-/** What the question showed: the listed books and the voices "all" would replace. An answer
-    for "all" has to name it. `pickedHeld` is `heldVoices` of the picked row. */
+const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** What the question showed, in two parts: `<picked>.<list>`. The first names the voices the
+    picked row holds (`heldVoices` of it) and binds every answer that sends it back. The second
+    names the listed books and the voices "all" would replace: only "all" is bound to it, and
+    has to send it. */
 export const seriesDigest = (pickedHeld: unknown, series: SeriesBooks): string =>
-  createHash('sha256')
-    .update(JSON.stringify([pickedHeld, series.books.map((b) => [b.entry, b.rows.map((r) => [r.id, r.state, r.held])])]))
-    .digest('hex');
+  `${hashOf(pickedHeld)}.${hashOf(series.books.map((b) => [b.entry, b.rows.map((r) => [r.id, r.state, r.held])]))}`;
+
+/** Did the picked row's voice change since the question that answered with `sent`? */
+export const pickedRowChanged = (sent: string, digest: string): boolean =>
+  sent.split('.')[0] !== digest.split('.')[0];
 
 /** The books "all" writes. The others are left alone. */
 export const writtenBooks = (series: SeriesBooks) =>

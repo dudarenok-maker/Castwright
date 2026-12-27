@@ -6974,6 +6974,59 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     });
   });
 
+  /* The question also says what the PICKED row holds, and an answer names it: a voice that row
+     took since is never replaced unasked. */
+  describe('the picked row the answer was given for', () => {
+    const clone = { overrideTtsVoices: { qwen: { ...slot('lib-clone'), provenance: 'cloned' } } };
+
+    it('says what the picked row holds, apart from what the other books hold', async () => {
+      pickedBook({ overrideTtsVoices: {} });
+      seriesBook('b-two', [marlow({ ttsEngine: 'kokoro', ...design() })]);
+      /* "All books" without its list: `needs` counts the other book too. */
+      const { body } = await assign(ALL);
+      expect(body.needs).toEqual(['replace', 'switch_engine', 'series']);
+      expect(body.picked).toEqual({ hasVoice: false, switchEngine: false, overrideTtsVoices: {} });
+    });
+
+    it.each<[string, object]>([
+      ['"Only this book"', { replace: true, series: 'book' }],
+      ['"All books"', ALL],
+    ])('asks again for %s when the picked row took another voice', async (_label, answer) => {
+      const picked = pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(picked), JSON.stringify({ characters: [marlow(clone)] }));
+      const before = [picked, other].map(rawCast);
+
+      const res = await assign({ ...answer, seriesDigest });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'confirm_needed', listChanged: true });
+      expect(res.body.error).toContain('"Marlow" changed voice while you were choosing');
+      expect(res.body.picked).toMatchObject({ hasVoice: true, overrideTtsVoices: clone.overrideTtsVoices });
+      expect([picked, other].map(rawCast)).toEqual(before);
+      expect((await assign({ ...answer, seriesDigest: res.body.seriesDigest })).status).toBe(200);
+    });
+
+    it('asks again for a book with no series when the picked row took another voice', async () => {
+      const bookDir = writeBookOnDisk(dir, AUTHOR, 'Another Series', 'Alone', 'pick', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(bookDir), JSON.stringify({ characters: [marlow(clone)] }));
+      const res = await assign({ replace: true, seriesDigest });
+      expect(res.status).toBe(409);
+      expect(res.body.listChanged).toBe(true);
+      expect(rowOf(bookDir).overrideTtsVoices).toEqual(clone.overrideTtsVoices);
+    });
+
+    it('does not ask "Only this book" again when just another book changed', async () => {
+      pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(other), JSON.stringify({ characters: [marlow(clone)] }));
+      expect((await assign({ replace: true, series: 'book', seriesDigest })).status).toBe(200);
+    });
+  });
+
   describe('a damaged state.json', () => {
     const damage = (bookDir: string, bytes: string | Buffer) =>
       writeFileSync(join(bookDir, '.audiobook', 'state.json'), bytes);

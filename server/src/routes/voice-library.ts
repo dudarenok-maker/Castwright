@@ -92,6 +92,7 @@ import {
   seriesDigest,
   seriesFingerprint,
   sharedIdentity,
+  pickedRowChanged,
   marksRemover,
   writeAllOrNone,
   writtenBooks,
@@ -2168,8 +2169,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           base = normaliseCastCharacter((await withoutDeadSlots(characters as AssignRow[]))[charIndex]);
           const slots = base.overrideTtsVoices;
           const coquiUuid = slots?.coqui?.libraryUuid;
+          const copy = await resolveVoiceForCopy(base);
           const hasVoice =
-            (slots?.qwen?.libraryUuid !== voiceUuid && (await resolveVoiceForCopy(base)).kind !== 'none') ||
+            (slots?.qwen?.libraryUuid !== voiceUuid && copy.kind !== 'none') ||
             (shouldWriteCoquiSlot && !!coquiUuid && coquiUuid !== voiceUuid);
           series = await seriesOf(located.bookDir, located.state, characters);
           if (all && planned?.fingerprint !== seriesFingerprint(character, series)) {
@@ -2178,12 +2180,14 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           /* "All books" also replaces and switches in the books it rewrites. */
           const rewritten = all ? series.seriesBooks.filter((b) => b.state === 'differs') : [];
           const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
-          const digest = seriesDigest(heldVoices(base, await resolveVoiceForCopy(base)), series);
-          /* "All books" only answers the list it was shown. Without that list, or after it
-             changed, every question is asked again. */
-          const listChanged = confirm.seriesDigest !== undefined && confirm.seriesDigest !== digest;
-          const stale =
-            all && (listChanged || (confirm.seriesDigest === undefined && series.seriesBooks.length > 0));
+          const digest = seriesDigest(heldVoices(base, copy), series);
+          /* An answer is for what the question showed. Every answer that names it is asked
+             again when the picked row's voice changed since; "All books" also has to name it,
+             and is asked again when the list changed. */
+          const sent = confirm.seriesDigest;
+          const rowChanged = sent !== undefined && pickedRowChanged(String(sent), digest);
+          const listChanged = rowChanged || (all && sent !== undefined && sent !== digest);
+          const stale = listChanged || (all && sent === undefined && series.seriesBooks.length > 0);
           const answered: typeof confirm = stale ? {} : confirm;
           const needs = [
             ...((hasVoice || rewritten.some((b) => b.replaces)) && answered.replace !== true ? ['replace'] : []),
@@ -2195,8 +2199,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           if (stale || needs.length > 0) {
             const who = character.name ?? characterId;
             return res.status(409).json({
-              error:
-                all && listChanged
+              error: rowChanged
+                ? `"${who}" changed voice while you were choosing, so "${entry.name}" was not assigned yet. Check it again.`
+                : listChanged
                   ? `The books changed while you were choosing, so "${entry.name}" was not assigned to "${who}" yet. Check the list again.`
                   : `Confirm the change before "${entry.name}" is assigned to "${who}".`,
               code: 'confirm_needed',
@@ -2204,7 +2209,16 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               engine: routed,
               seriesBooks: series.seriesBooks,
               seriesDigest: digest,
-              ...(all && listChanged ? { listChanged: true } : {}),
+              /* The picked row on its own: `needs` also counts the other books of "all". */
+              picked: {
+                hasVoice,
+                switchEngine: needsSwitch,
+                overrideTtsVoices: {
+                  ...(copy.kind === 'voice' ? copy.row : base).overrideTtsVoices,
+                  coqui: slots?.coqui,
+                },
+              },
+              ...(listChanged ? { listChanged: true } : {}),
             });
           }
           /* Every other row must be able to play a clone on the engine it would use. */

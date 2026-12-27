@@ -13479,10 +13479,11 @@ export interface operations {
                          */
                         series?: "book" | "all";
                         /**
-                         * @description The `seriesDigest` of the `confirm_needed` answer whose list `series`
-                         *     `all` answers. Without it, or when the listed books or the voices to be
-                         *     replaced have changed since, nothing is written and every question is
-                         *     asked again.
+                         * @description The `seriesDigest` of the `confirm_needed` answer being answered. When
+                         *     the picked character's voice has changed since, nothing is written and
+                         *     every question is asked again. `series` `all` must send it: without it,
+                         *     or when the listed books or the voices to be replaced have changed,
+                         *     the same happens.
                          */
                         seriesDigest?: string;
                     };
@@ -13629,10 +13630,18 @@ export interface operations {
                          * @enum {string}
                          */
                         engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
-                        /** @description With `confirm_needed`: names this list. Send it back as `confirm.seriesDigest`. */
+                        /** @description With `confirm_needed`: names what was asked. Send it back as `confirm.seriesDigest`. */
                         seriesDigest?: string;
-                        /** @description With `confirm_needed`: the list `confirm.seriesDigest` named is out of date. */
+                        /** @description With `confirm_needed`: what `confirm.seriesDigest` named is out of date. */
                         listChanged?: boolean;
+                        /** @description With `confirm_needed`: the picked character alone, as it is now. */
+                        picked?: {
+                            /** @description It holds a voice that this one would replace. */
+                            hasVoice: boolean;
+                            /** @description It would be moved to Qwen. */
+                            switchEngine: boolean;
+                            overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+                        };
                         /** @description The other books of the series that hold the same person, one entry per book. */
                         seriesBooks?: {
                             bookId: string;
