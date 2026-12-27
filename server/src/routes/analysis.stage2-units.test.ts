@@ -603,7 +603,8 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     let server: Server;
     let posts: string[];
 
-    /* `message` null sends an empty body; `all` refuses the full-text call too. */
+    /* `message` null sends an empty body; `all` refuses the full-text call too. A 200 sends
+       `message` as the units reply itself. */
     async function endpointRefusingUnits(status: number, message: string | null, all = false) {
       posts = [];
       server = createServer((req, res) => {
@@ -617,12 +618,13 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
             return;
           }
           posts.push(raw);
-          if (raw.includes('split into the numbered lines') || (all && raw.includes('# Stage 2 '))) {
+          const units = raw.includes('split into the numbered lines');
+          if (status !== 200 && (units || (all && raw.includes('# Stage 2 ')))) {
             res.writeHead(status, { 'content-type': 'application/json' });
             res.end(message === null ? '' : JSON.stringify({ error: { message, code: status } }));
             return;
           }
-          const content = JSON.stringify({ sentences: paragraphSentences(BODY) });
+          const content = units && status === 200 ? message : JSON.stringify({ sentences: paragraphSentences(BODY) });
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
@@ -697,6 +699,28 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       expect(posts).toHaveLength(status === 500 ? 3 : 1);
       expect(posts.every((p) => p.includes('split into the numbered lines'))).toBe(true);
       expect(fallbackLines()).toEqual([]);
+    });
+
+    const brokenReply = () =>
+      JSON.stringify(goodReply(renderUnitLines(BODY, UNITS))).replace('],[2,', ',[2,');
+
+    it('reads a reply with a missing bracket line by line, with no second request (#6490)', async () => {
+      const analyzer = await endpointRefusingUnits(200, brokenReply());
+      const result = await runOn(analyzer);
+
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(1);
+      expect(result.sentences).toHaveLength(UNITS.length);
+      expect(fallbackLines()).toEqual([]);
+    });
+
+    it('asks again, then in full text, when a broken reply misses a line (#6490)', async () => {
+      const analyzer = await endpointRefusingUnits(200, brokenReply().replace(/,\[3,[^\]]*\]/, ''));
+      await runOn(analyzer);
+
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(3);
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=invalid-output',
+      ]);
     });
 
     /* The transport re-sends a 429 itself; its text does not make it a size refusal. */
