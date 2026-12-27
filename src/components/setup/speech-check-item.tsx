@@ -44,16 +44,21 @@ function patchFor(choice: Choice, values: ConfigValues): Record<string, boolean 
 
 export function SpeechCheckItem({
   library,
+  mode,
   onInstalled,
+  onSaved,
 }: {
   library: SetupReadiness['speechCheck']['library'];
+  mode: SetupReadiness['speechCheck']['mode'];
   onInstalled?: () => void;
+  onSaved?: () => void;
 }) {
   const [values, setValues] = useState<ConfigValues | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [restartLater, setRestartLater] = useState(false);
-  /* The Whisper card reads the settings and the engine's health once, on mount. */
+  /* The Whisper card reads the settings and the engine's health again after a
+     restart. It stays mounted, so a download it is following is not dropped. */
   const [restarts, setRestarts] = useState(0);
 
   useEffect(() => {
@@ -70,6 +75,7 @@ export function SpeechCheckItem({
     setError(null);
     try {
       setValues((await api.putConfig(patch)).values);
+      onSaved?.();
     } catch (e) {
       setError(describeConfigSaveError(e).message);
       setBusy(false);
@@ -87,13 +93,16 @@ export function SpeechCheckItem({
     setBusy(false);
   };
 
-  const selected = values ? currentChoice(values) : null;
+  const configured = values ? currentChoice(values) : null;
+  const gpuOffered = library === 'present' || library === 'missing';
+  /* Set to the card where it cannot be used: the server reports `cpu`. */
+  const selected = configured === 'gpu' && mode === 'cpu' && !gpuOffered ? 'cpu' : configured;
   const fixed = Boolean(values?.[ENABLED]?.locked || values?.[DEVICE]?.locked);
   const choices: Array<{ id: Choice; label: string }> = [
     { id: 'off', label: 'Off' },
     { id: 'cpu', label: 'On the CPU' },
   ];
-  if (library === 'present' || library === 'missing') {
+  if (gpuOffered || selected === 'gpu') {
     choices.push({
       id: 'gpu',
       label:
@@ -146,7 +155,7 @@ export function SpeechCheckItem({
         )}
       </fieldset>
       {selected && selected !== 'off' && (
-        <WhisperInstall key={`${selected}-${restarts}`} onInstalled={onInstalled} />
+        <WhisperInstall rereadKey={`${selected}-${restarts}`} onInstalled={onInstalled} />
       )}
     </section>
   );

@@ -469,6 +469,7 @@ describe('SetupWizard — Speech check summary row (#6319)', () => {
     ['off', 'present', 'Off (optional)', 'ok'],
     ['cpu', 'missing', 'On the CPU', 'ok'],
     ['gpu', 'present', 'On the graphics card', 'ok'],
+    /* A hand-built runtime: the server reports `cpu` where the card is ruled out. */
     ['gpu', 'not-needed', 'On the graphics card', 'ok'],
     ['gpu', 'missing', 'Needs a download', 'warn'],
   ] as const)('mode %s with library %s reads "%s" (%s)', (mode, library, detail, status) => {

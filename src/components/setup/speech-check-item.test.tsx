@@ -54,7 +54,7 @@ beforeEach(() => {
       const body =
         url === '/api/whisper/detect'
           ? { state: 'ready', installed: true, gpuLibrary: 'missing' }
-          : { id: 'j1', status: 'installing', step: null, error: null, startedAt: 0, updatedAt: 0 };
+          : { id: 'j1', status: 'installing', libraryStep: 'running', step: null, error: null };
       return { ok: true, status: 200, json: async () => body } as Response;
     }),
   );
@@ -65,8 +65,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderItem(library: Library = 'missing') {
-  render(<SpeechCheckItem library={library} />);
+async function renderItem(
+  library: Library = 'missing',
+  props: Partial<Parameters<typeof SpeechCheckItem>[0]> = {},
+) {
+  render(<SpeechCheckItem library={library} mode="off" {...props} />);
   await waitFor(() => expect(screen.getByRole('radio', { name: OFF })).toBeEnabled());
 }
 
@@ -185,11 +188,64 @@ describe('SpeechCheckItem', () => {
 
   it('does not send an enabled switch that .env fixes on', async () => {
     seed(true, 'cpu', { enabled: true });
-    render(<SpeechCheckItem library="missing" />);
+    render(<SpeechCheckItem library="missing" mode="cpu" />);
     await waitFor(() => expect(screen.getByRole('radio', { name: GPU })).toBeEnabled());
     expect(screen.getByText('set in .env')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: OFF })).toBeDisabled();
     await userEvent.click(screen.getByRole('radio', { name: GPU }));
     expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.device': 'cuda' }]]);
+  });
+  it('keeps the running download when the engine restart ends', async () => {
+    let restarted!: (v: { ok: boolean }) => void;
+    restart.mockReturnValue(new Promise((resolve) => (restarted = resolve)));
+    let jobStatus = 'installing';
+    const stub = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== '/api/whisper/install/j1') return stub(url, init);
+      const body = { id: 'j1', status: jobStatus, libraryStep: 'running', step: null, error: null };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    const onInstalled = vi.fn();
+    await renderItem('missing', { onInstalled });
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(await screen.findByTestId('whisper-install-job')).toBeInTheDocument();
+    const reads = vi.mocked(api.getSidecarHealth).mock.calls.length;
+
+    restarted({ ok: true });
+    /* The card reads the settings and the engine again, without starting over. */
+    await waitFor(() =>
+      expect(vi.mocked(api.getSidecarHealth).mock.calls.length).toBeGreaterThan(reads),
+    );
+    expect(screen.getByTestId('whisper-install-job')).toBeInTheDocument();
+    jobStatus = 'installed';
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1), { timeout: 4000 });
+  });
+
+  it('tells the wizard about a saved choice, and not about a refused one', async () => {
+    const onSaved = vi.fn();
+    await renderItem('missing', { onSaved });
+    putConfig.mockRejectedValueOnce(new Error('Config update failed (400): {"error":"no"}'));
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    await screen.findByRole('alert');
+    expect(onSaved).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it.each<Library>(['not-needed', 'unsupported'])(
+    'checks On the CPU when the card is set but Whisper runs on the CPU (%s)',
+    async (library) => {
+      seed(true, 'cuda');
+      await renderItem(library, { mode: 'cpu' });
+      expect(screen.getByRole('radio', { name: CPU })).toBeChecked();
+      expect(screen.queryByRole('radio', { name: GPU })).not.toBeInTheDocument();
+    },
+  );
+
+  it('checks On the graphics card where the checklist says so, with no library to offer', async () => {
+    seed(true, 'cuda');
+    await renderItem('not-needed', { mode: 'gpu' });
+    expect(screen.getByRole('radio', { name: 'On the graphics card (faster)' })).toBeChecked();
   });
 });

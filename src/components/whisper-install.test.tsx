@@ -225,9 +225,9 @@ describe('WhisperInstall — the graphics card library (#6319)', () => {
     });
   }
 
-  function chooseDevice(device: string) {
+  function chooseDevice(device: string, enabled = false) {
     vi.spyOn(api, 'getConfig').mockResolvedValue({
-      values: { 'qa.asr.device': { effective: device } },
+      values: { 'qa.asr.device': { effective: device }, 'qa.asr.enabled': { effective: enabled } },
     } as unknown as ConfigResponse);
   }
 
@@ -279,12 +279,29 @@ describe('WhisperInstall — the graphics card library (#6319)', () => {
     'points to the Speech check item, not to SEG_ASR_ENABLED (installed: %s)',
     async (installed) => {
       server({ installed, gpuLibrary: 'not-needed' });
+      chooseDevice('cpu');
       const { container } = render(<WhisperInstall />);
       await screen.findByTestId(
         installed ? 'whisper-install-ready' : 'whisper-install-not-detected',
       );
-      expect(container).toHaveTextContent('Speech check item in the setup wizard');
+      await waitFor(() =>
+        expect(container).toHaveTextContent('Speech check item in the setup wizard'),
+      );
       expect(container).not.toHaveTextContent('SEG_ASR_ENABLED');
+    },
+  );
+
+  it.each([true, false])(
+    'does not say how to turn on a speech check that is on (installed: %s)',
+    async (installed) => {
+      server({ installed, gpuLibrary: 'not-needed' });
+      chooseDevice('cpu', true);
+      const { container } = render(<WhisperInstall />);
+      await screen.findByTestId(
+        installed ? 'whisper-install-ready' : 'whisper-install-not-detected',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(container).not.toHaveTextContent('Speech check item');
     },
   );
 

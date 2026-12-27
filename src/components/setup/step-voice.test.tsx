@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
@@ -89,6 +89,7 @@ function renderStepVoice(
   opts: {
     readiness?: SetupReadiness;
     account?: Partial<ReturnType<typeof accountSlice.getInitialState>>;
+    onRefetch?: () => void;
   } = {},
 ) {
   const store = configureStore({
@@ -107,7 +108,7 @@ function renderStepVoice(
     return (
       <StepVoice
         readiness={opts.readiness ?? allPassReadiness}
-        onRefetch={() => {}}
+        onRefetch={opts.onRefetch ?? (() => {})}
         needs={needs}
         onChooseNeeds={setNeeds}
       />
@@ -414,6 +415,22 @@ describe('StepVoice — Speech check', () => {
     expect(
       screen.getByRole('radio', { name: /needs an extra download of about 600 MB/ }),
     ).toBeInTheDocument();
+  });
+});
+
+/* #6319 — a saved choice changes the checklist row, so readiness is read again. */
+describe('StepVoice — Speech check save', () => {
+  it('reads readiness again after the choice is saved', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(modelsStatus());
+    const values = { 'qa.asr.enabled': { effective: true }, 'qa.asr.device': { effective: 'cpu' } };
+    vi.spyOn(api, 'getConfig').mockResolvedValue({ values } as never);
+    vi.spyOn(api, 'putConfig').mockResolvedValue({ ok: true, applied: [], values } as never);
+    const onRefetch = vi.fn();
+    renderStepVoice({ onRefetch });
+    const off = await screen.findByRole('radio', { name: 'Off' });
+    await waitFor(() => expect(off).toBeEnabled());
+    fireEvent.click(off);
+    await waitFor(() => expect(onRefetch).toHaveBeenCalledTimes(1));
   });
 });
 

@@ -293,6 +293,9 @@ export function VenvBootstrap({
             commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
             directory:
           </p>
+          <p className="mt-1 text-xs text-ink/60">
+            Without an NVIDIA card, use requirements/cpu.txt instead of requirements/manual.txt.
+          </p>
         </div>
 
         <div className="space-y-2">

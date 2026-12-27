@@ -300,7 +300,12 @@ export function StepVoice({
             );
           })()}
 
-          <SpeechCheckItem library={readiness.speechCheck.library} onInstalled={refetchBoth} />
+          <SpeechCheckItem
+            library={readiness.speechCheck.library}
+            mode={readiness.speechCheck.mode}
+            onInstalled={refetchBoth}
+            onSaved={onRefetch}
+          />
         </>
       )}
     </div>

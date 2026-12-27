@@ -33,7 +33,14 @@ interface DetectResp {
   gpuLibrary?: 'not-needed' | 'present' | 'missing' | 'unsupported';
 }
 
-export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {}) {
+export function WhisperInstall({
+  onInstalled,
+  rereadKey,
+}: {
+  onInstalled?: () => void;
+  /** A change reads the settings and the engine's health again. */
+  rereadKey?: string;
+} = {}) {
   const [detect, setDetect] = useState<DetectResp | null>(null);
   const [job, setJob] = useState<WhisperInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +53,8 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
      it (it may have found a CUDA 12 toolkit on the machine). */
   const [wantsGpu, setWantsGpu] = useState(false);
   const [onCard, setOnCard] = useState(false);
+  /* Unknown until /api/config answers: the card then says nothing about it. */
+  const [asrEnabled, setAsrEnabled] = useState<boolean | null>(null);
 
   const doDetect = useCallback(async () => {
     try {
@@ -80,13 +89,14 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
         if (typeof effective === 'string' && effective.trim()) setAsrModel(effective);
         const device = body.values?.['qa.asr.device']?.effective;
         setWantsGpu(typeof device === 'string' && device.startsWith('cuda'));
+        setAsrEnabled(body.values?.['qa.asr.enabled']?.effective === true);
       })
       .catch(() => {});
     void api
       .getSidecarHealth()
       .then((h) => setOnCard(h.asrGpuReady === true))
       .catch(() => {});
-  }, []);
+  }, [rereadKey]);
 
   const lost = useInstallJobPoll('/api/whisper/install', job, setJob, () => {
     void doDetect();
@@ -150,8 +160,9 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
           <div className="flex-1">
             <p className="text-sm font-semibold text-emerald-900">Whisper ASR is installed</p>
             <p className="text-xs text-emerald-900/70">
-              Per-sentence content QA is available. Turn it on with the Speech check item in the
-              setup wizard.{cpuOnly}
+              Per-sentence content QA is available.
+              {asrEnabled === false && ' Turn it on with the Speech check item in the setup wizard.'}
+              {cpuOnly}
             </p>
           </div>
           <button
@@ -222,8 +233,9 @@ export function WhisperInstall({ onInstalled }: { onInstalled?: () => void } = {
           The ASR content-QA gate transcribes each sentence and re-records "fluent but wrong words"
           generations the signal checks can't catch. Installing downloads faster-whisper + the{' '}
           <code className="font-mono">{asrModel}</code> model (the one configured for Content-QA;
-          size varies by model) into the Hugging Face cache; it runs in the background. Then turn it
-          on with the Speech check item in the setup wizard.{cpuOnly}
+          size varies by model) into the Hugging Face cache; it runs in the background.
+          {asrEnabled === false && ' Then turn it on with the Speech check item in the setup wizard.'}
+          {cpuOnly}
         </p>
       </div>
       <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>
