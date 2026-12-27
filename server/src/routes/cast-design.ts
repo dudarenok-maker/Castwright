@@ -59,6 +59,7 @@ import {
   hasDeclineMarker,
   persistEmotionVariant,
   readRowForDesign,
+  type DesignMove,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
 } from './qwen-voice.js';
@@ -493,9 +494,20 @@ async function runDesignJob(
     });
   };
 
+  /* #6392 — a row moved for a task that then lands nothing (skipped, failed, stopped)
+     goes back: `done` counts what landed. Run before the next task and before the job ends. */
+  let move: DesignMove = {};
+  let doneBefore = 0;
+  const settleMove = async (): Promise<void> => {
+    if (job.done === doneBefore) await move.undo?.();
+    move = {};
+  };
+
   for (const task of tasks) {
+    await settleMove();
     if (job.controller.signal.aborted) break;
     const { characterId, emotion } = task;
+    doneBefore = job.done;
 
     /* Re-read fresh each iteration so a concurrent edit (rename, a manual
        design) is reflected, and the override write below races the smallest
@@ -503,7 +515,7 @@ async function runDesignJob(
        wait for the cast lock: a throw fails this character, not the run. */
     let character: CastCharacter | undefined;
     try {
-      character = await readRowForDesign(job.bookDir, characterId, !!emotion);
+      character = await readRowForDesign(job.bookDir, characterId, !!emotion, move);
     } catch (e) {
       const reason = itemFailureReason(e, requestFailureMessageFs(e, (e as Error).message));
       job.failures.push({ characterId, name: characterId, error: reason });
@@ -889,6 +901,7 @@ async function runDesignJob(
                every remaining character identically — stop with a catastrophic
                error instead of grinding through N timeouts. */
             clearInterval(heartbeat);
+            await settleMove();
             endJob(job, {
               type: 'error',
               code: 'sidecar_unavailable',
@@ -911,6 +924,7 @@ async function runDesignJob(
               continue; // retry this character
             }
             clearInterval(heartbeat);
+            await settleMove();
             endJob(job, {
               type: 'error',
               code: 'gpu_contention',
@@ -945,6 +959,7 @@ async function runDesignJob(
 
   job.currentCharacterId = null;
   job.currentName = null;
+  await settleMove();
   endJob(job, {
     type: 'idle',
     done: job.done,

@@ -1,7 +1,7 @@
 /* #6283 -- every write path over a row carrying a shared-voice mark, with and without a link to
    an earlier book. The expected outcomes are those of main, except where noted. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EXPECTED } from './own-voice-write-paths.expected.js';
@@ -155,18 +155,20 @@ beforeAll(async () => {
   app.use('/api/voice-library', voiceLibraryRouter);
 });
 
+const okAudio = () => ({
+  ok: true,
+  status: 200,
+  statusText: 'OK',
+  headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
+  arrayBuffer: async () => new Uint8Array(24_000 * 2 * 0.3).buffer,
+  json: async () => ({}),
+});
+
 beforeEach(() => {
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fetchMock.mockReset();
-  fetchMock.mockResolvedValue({
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
-    arrayBuffer: async () => new Uint8Array(24_000 * 2 * 0.3).buffer,
-    json: async () => ({}),
-  });
+  fetchMock.mockResolvedValue(okAudio());
 });
 
 afterAll(() => {
@@ -720,12 +722,14 @@ describe('a design of a row with a voice of its own (#6392)', () => {
     },
   );
 
-  it.each(ownRows)('%o: the full-cast job moves her to a copy of her voice', async (shape) => {
+  it.each(ownRows)('%o: a full-cast job that skips her leaves her as she was', async (shape) => {
     const before = own(shape);
+    const row = sparrowRow();
+    const files = voiceFiles();
     await PATHS['full-cast job'].run(before.holder);
     expectWrenUntouched(before);
-    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
-    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
+    expect(sparrowRow()).toEqual(row);
+    expect(voiceFiles()).toEqual(files);
   });
 
   it.each(ownRows)('%o: variant after variant stays on her own base', async (shape) => {
@@ -753,14 +757,6 @@ describe('a design of a row with a voice of its own (#6392)', () => {
     expectWrenUntouched(before);
   });
 
-  it('a preview leaves her on a copy of her voice', async () => {
-    const before = own({ linked: false, here: false });
-    expect((await jsonDesign({ preview: true })).status).toBe(200);
-    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
-    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
-    expectWrenUntouched(before);
-  });
-
   it('a row from before the marks, its slot on the holder uuid, is moved off it', async () => {
     const before = own({ linked: false, here: true }, { ownVoiceId: undefined });
     expect((await jsonDesign()).status).toBe(200);
@@ -775,9 +771,9 @@ describe('a design of a row with a voice of its own (#6392)', () => {
     expectWrenUntouched(before);
   });
 
-  it('a preview keeps her library voice and takes only the shared uuid off it', async () => {
+  it('a design keeps her library voice and takes only the shared uuid off it', async () => {
     own({ linked: false, here: false }, libSlot);
-    expect((await jsonDesign({ preview: true })).status).toBe(200);
+    expect((await jsonDesign()).status).toBe(200);
     expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
     expect(sparrowRow().overrideTtsVoices.qwen.libraryUuid).toBe('lib-1');
   });
@@ -814,6 +810,153 @@ describe('a design of a row with a voice of its own (#6392)', () => {
     });
     expect((await jsonDesign()).status).toBe(200);
     expect(sparrowRow().voiceUuid).toBe('own-uuid');
+  });
+});
+
+const voiceFiles = () => readdirSync(dirname(qwenVoicePtPath(KEY))).filter((f) => f.endsWith('.pt')).sort();
+/* The design calls fail; the engine's other calls answer. */
+const engineDown = () =>
+  fetchMock.mockImplementation(async (url: unknown) =>
+    /\/qwen\/(design-voice|mint-variant)/.test(String(url))
+      ? { ...okAudio(), ok: false, status: 500, text: async () => 'engine down' }
+      : okAudio(),
+  );
+const engineUp = () => fetchMock.mockImplementation(async () => okAudio());
+const slotShapes = [
+  { name: 'no Qwen slot', slot: false, extra: {} },
+  { name: 'a My voices slot', slot: true, extra: libSlot },
+];
+/* One book and two books. */
+const books = [true, false];
+
+/* #6419 review pass 1. */
+describe('a series rebaseline after a design moved her onto a copy (#6392)', () => {
+  const rebaseline = (t: string) =>
+    post(t, 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+  const start = (here: boolean) => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here });
+    return here ? 'Book Two' : 'Book One';
+  };
+
+  it.each(books.flatMap((here) => ['JSON design', 'single design', 'emotion variant', 'copy'].map((path) => [here, path] as const)))(
+    'holder here %s, after %s, puts both on one voice again',
+    async (here, path) => {
+      const holder = start(here);
+      expect((await PATHS[path].run(holder)).status).toBe(200);
+      expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+      const res = await rebaseline(holder);
+      expect(res.status).toBe(200);
+      expect(sparrowRow().voiceUuid).toBe('wren-uuid');
+    },
+  );
+
+  it("still leaves her out after Don't reuse", async () => {
+    const holder = start(false);
+    expect((await jsonDesign()).status).toBe(200);
+    expect(
+      (await post('Book Two', 'wren-sparrow/decline-voice-link', { fromBookId: bookId('Book One') })).status,
+    ).toBe(200);
+    const declined = sparrowRow();
+    expect((await rebaseline(holder)).status).toBe(200);
+    expect(sparrowRow()).toEqual(declined);
+  });
+});
+
+describe('a cast save after a design that wrote nothing (#6392)', () => {
+  const save = (characters: Row[]) =>
+    request(app)
+      .put(`/api/books/${bookId('Book Two')}/state`)
+      .send({ slice: 'cast', patch: { characters } });
+  const shapes = books.flatMap((here) => slotShapes.map((s) => ({ ...s, here })));
+  const ways: Record<string, () => Promise<unknown>> = {
+    'a failed design': async () => {
+      engineDown();
+      await jsonDesign();
+      engineUp();
+    },
+    'a variant first': async () => {
+      await variant('angry');
+    },
+  };
+
+  it.each(shapes.flatMap((s) => Object.keys(ways).map((way) => ({ ...s, way }))))(
+    '$name, holder here $here, $way: the next design leaves Wren alone',
+    async ({ slot, here, extra, way }) => {
+      world({ linked: false, mark: 'ownVoiceId', slot, here }, { voiceUuid: 'wren-uuid', ...extra });
+      const page = sparrowRow();
+      await ways[way]();
+      const rows = here ? [readRow('Book Two', 'wren')] : [];
+      expect((await save([...rows, page, readRow('Book Two', 'bob')])).status).toBe(200);
+      expect((await jsonDesign()).status).toBe(200);
+      expect(readPt(KEY)).toBe('WREN-VOICE');
+    },
+  );
+});
+
+describe('a design of her that lands nothing does not move her (#6392)', () => {
+  const start = (extra: Row = {}) => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: false }, extra);
+    return { row: sparrowRow(), files: voiceFiles() };
+  };
+  const failures: Record<string, () => PromiseLike<unknown>> = {
+    'JSON design': () => jsonDesign(),
+    'single design': () => PATHS['single design'].run('Book One'),
+    'emotion variant': () => variant('angry'),
+  };
+
+  it.each(Object.keys(failures))('%s with the engine down', async (way) => {
+    const before = start();
+    engineDown();
+    await failures[way]();
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+  });
+
+  it('a full-cast emotion variant with the engine down', async () => {
+    const before = start();
+    engineDown();
+    await design('design', {
+      scope: 'variants',
+      variantTasks: [{ characterId: 'wren-sparrow', emotions: ['angry'] }],
+    });
+    expect(fetchMock).toHaveBeenCalled();
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+  });
+
+  it('the drawer save after a skipping full-cast job is stored', async () => {
+    start();
+    await PATHS['full-cast job'].run('Book One');
+    expect((await pick({ engine: 'qwen', name: KEY })).status).toBe(200);
+  });
+
+  it.each(['preview', 'library preview'])('a %s, then cancel, changes nothing', async (kind) => {
+    const before = start(kind === 'preview' ? {} : libSlot);
+    const res = await jsonDesign({ preview: true });
+    expect(res.status).toBe(200);
+    expect(sparrowRow()).toEqual(before.row);
+    await post('Book Two', 'wren-sparrow/discard-voice', {
+      previewVoiceId: res.body.voiceId,
+      sampleVoiceId: 'wren-sparrow',
+      modelKey: QWEN_KEY,
+    });
+    expect(sparrowRow()).toEqual(before.row);
+    expect(voiceFiles()).toEqual(before.files);
+  });
+
+  it.each(['preview', 'library preview'])('a %s, then keep, gives her a file of her own', async (kind) => {
+    start(kind === 'preview' ? {} : libSlot);
+    const res = await jsonDesign({ preview: true });
+    const kept = await post('Book Two', 'wren-sparrow/promote-voice', {
+      previewVoiceId: res.body.voiceId,
+      sampleVoiceId: 'wren-sparrow',
+      modelKey: QWEN_KEY,
+    });
+    expect(kept.status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(kept.body.voiceUuid).toBe(sparrowRow().voiceUuid);
+    expect(ptOf(sparrowRow())).toBe('STAGED-BY-SIDECAR');
+    expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 });
 
@@ -855,12 +998,12 @@ describe('a cast save from a page open through a design (#6413)', () => {
     });
     writePt(`${KEY}__angry`, 'WREN-ANGRY');
     const page = sparrowRow();
-    expect((await jsonDesign({ preview: true })).status).toBe(200);
+    expect((await variant('sad')).status).toBe(200);
     const uuid = sparrowRow().voiceUuid;
     /* What the page holds after a changed uuid (cast-slice forkRow). */
     const stale = { ...page, voiceUuid: uuid, overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } } };
     expect((await save([stale, readRow('Book Two', 'bob')])).status).toBe(200);
-    expect(variantNames(sparrowRow())).toEqual(['angry']);
+    expect(variantNames(sparrowRow()).sort()).toEqual(['angry', 'sad']);
   });
 });
 

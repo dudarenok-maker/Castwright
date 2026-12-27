@@ -37,6 +37,7 @@ import {
   SeriesCloneRefusedError,
   hasDeclineMarker,
   readRowForDesign,
+  type DesignMove,
 } from './qwen-voice.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -65,6 +66,8 @@ export interface SingleJob {
   mode: 'first' | 'redesign';
   phase: 'freeing-vram' | 'loading-model' | 'designing' | 'anchoring' | 'performing' | 'distilling' | 'rendering';
   preview: boolean;
+  /** #6392 — puts the row back when the design lands nothing. */
+  undoMove?: () => Promise<void>;
   subscribers: Set<Subscriber>;
   controller: AbortController;
 }
@@ -128,6 +131,11 @@ async function runSingleDesign(
     () => broadcast(job, { type: 'heartbeat', characterId: job.characterId }),
     HEARTBEAT_MS,
   );
+  /* Every error end: a row this design moved goes back first (#6392). */
+  const fail = async (ev: unknown): Promise<void> => {
+    await job.undoMove?.();
+    endJob(job, ev);
+  };
   try {
     const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
     const character = cast?.characters?.find((c) => c.id === job.characterId);
@@ -199,7 +207,7 @@ async function runSingleDesign(
       job.bookDir,
     );
     if (updated === 0 && skipped.length > 0) {
-      endJob(job, {
+      await fail({
         type: 'error',
         code: 'clone_protected',
         message: `"${job.characterName}" has a consented cloned voice on this character, or a linked one elsewhere in the series — the design was not persisted.`,
@@ -218,14 +226,14 @@ async function runSingleDesign(
   } catch (e) {
     /* #3992 — the character vanished between the read above and the fork/mint. */
     if (e instanceof CharacterGoneError) {
-      endJob(job, { type: 'error', code: 'not_found', message: 'Character no longer exists.' });
+      await fail({ type: 'error', code: 'not_found', message: 'Character no longer exists.' });
       return;
     }
     /* #4074 -- the clone scan refused the design after its uuid step and before the
        landing: nothing of the design was written. */
     if (e instanceof SeriesCloneRefusedError) {
       /* The uuid step's separation persists, so the open tab is told like a `designed`. */
-      endJob(job, {
+      await fail({
         type: 'error',
         code: 'clone_protected',
         characterId: job.characterId,
@@ -259,9 +267,9 @@ async function runSingleDesign(
        would be invisible to that guard (its own header calls this out as a
        known blind spot, finding F6). */
     if (isLockAcquisitionTimeout(e)) {
-      endJob(job, { type: 'error', code: 'lock-contention', message });
+      await fail({ type: 'error', code: 'lock-contention', message });
     } else {
-      endJob(job, { type: 'error', code: 'design_failed', message });
+      await fail({ type: 'error', code: 'design_failed', message });
     }
   } finally {
     clearInterval(heartbeat);
@@ -348,14 +356,18 @@ singleDesignRouter.post(
 
     /* #6243 -- before the clone check: a borrowed voice link would be checked, and designed, as
        the other character's voice. */
-    const character = await readRowForDesign(bookDir, characterId);
+    const move: DesignMove = { preview };
+    const character = await readRowForDesign(bookDir, characterId, false, move);
     if (!character) return res.status(404).json({ error: `Character "${characterId}" not found.` });
 
     const isStandalone = located.state?.isStandalone === true;
     const seriesInfo = isStandalone ? null : await findAuthorSeriesForBookId(bookId);
     /* #3713 -- decided at START: a design that would write a repaired series-mate is refused (409, before
        the stream opens) unless the request carries the current repair epoch. */
-    if (seriesInfo && (await refuseGatedSeriesFanOut(seriesInfo, req, res))) return;
+    if (seriesInfo && (await refuseGatedSeriesFanOut(seriesInfo, req, res))) {
+      await move.undo?.();
+      return;
+    }
 
     /* GATE 2 fix-lane-1b — a design sweep must not retarget a cloned
        character off its clone. The non-preview ("first design") branch of
@@ -399,6 +411,7 @@ singleDesignRouter.post(
             bookDir,
           ))))
     ) {
+      await move.undo?.();
       return res.status(409).json({
         error: `"${character.name ?? characterId}" has a consented cloned voice on this character, or a linked one elsewhere in the series, and cannot be designed on Qwen without silently retargeting it off that clone.`,
         code: 'clone_protected',
@@ -442,6 +455,7 @@ singleDesignRouter.post(
         send({ type: 'error', code: 'unsupported_language', message: (e as Error).message });
       }
       clearInterval(keepAlive);
+      await move.undo?.();
       return res.end();
     }
 
@@ -453,6 +467,7 @@ singleDesignRouter.post(
       mode: preview ? 'redesign' : 'first',
       phase: 'freeing-vram',
       preview,
+      undoMove: move.undo,
       subscribers: new Set(),
       controller: new AbortController(),
     };

@@ -15,8 +15,8 @@
    of the design paths. Each row has a slot on the holder's uuid:
    - `single design` and `JSON design`: `uuid=wren ... shared file rewritten` is now `uuid=NEW`;
      the design lands on a copy of the row's own and the holder's voice stays;
-   - `full-cast job`: `uuid=wren qwen=wren` is now `NEW`; the job still skips her base design, but
-     she is moved to a copy of her voice, so a later design cannot write the holder's file;
+   - `full-cast job`: the job skips her designed base, so the row is left exactly as it was (the
+     link included, which main dropped) and the holder is untouched;
    - `emotion variant`: `wren+angry` is now `NEW+angry`; the variant is made on a copy of her base
      and not beside the holder's. */
 export const EXPECTED: Record<string, string> = {
@@ -213,9 +213,9 @@ export const EXPECTED: Record<string, string> = {
   "Don't reuse | unlinked shared no-slot holder-here":
     "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=NEW qwen=- kokoro=-",
   "full-cast job | linked own":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "full-cast job | linked own holder-here":
-    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
+    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "full-cast job | linked own no-slot":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | linked own no-slot holder-here":
@@ -229,9 +229,9 @@ export const EXPECTED: Record<string, string> = {
   "full-cast job | linked shared no-slot holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | unlinked own":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
+    "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
   "full-cast job | unlinked own holder-here":
-    "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
+    "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=wren kokoro=-",
   "full-cast job | unlinked own no-slot":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW kokoro=-",
   "full-cast job | unlinked own no-slot holder-here":

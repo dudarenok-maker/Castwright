@@ -154,7 +154,8 @@ export function preserveDeclinedVoiceFromOnCastWrite<T extends { id: string }>(
 /* #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned, like `declinedVoiceFrom`
    above: the whole-roster cast PUT takes them from disk, absent included.
    #6413 — a design drops a row's `voiceId` with its own-voice mark, and an open page still
-   sends both: that `voiceId` is dropped here, or it would come back unmarked. */
+   sends both: that `voiceId` is dropped here, or it would come back unmarked. So is a
+   `voiceUuid` the stored row no longer has, or the next design would write that voice's file. */
 export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
   existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
   incoming: T[],
@@ -167,6 +168,7 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     const merged = { ...(inc as Record<string, unknown>) };
     if (old.voiceId === undefined && merged.voiceId !== undefined && merged.voiceId === merged.ownVoiceId) {
       delete merged.voiceId;
+      if (old.voiceUuid === undefined) delete merged.voiceUuid;
     }
     for (const key of ['sharedVoiceId', 'ownVoiceId']) {
       if (old[key] === undefined) delete merged[key];
