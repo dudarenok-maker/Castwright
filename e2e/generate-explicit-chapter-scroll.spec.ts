@@ -1,14 +1,10 @@
 /* #4199 — the Generate view scrolls only when the URL names a chapter.
  *
- * ReadyRoute defaults a chapterless URL to chapter 3 and stageToHash omits
- * `?chapter=3`, so the plan-102 scroll effect used to smooth-scroll
- * `#chapter-3` into view on every plain load (settling at scrollY ~500-740).
- * A plain load must stay at the top; a `?chapter=<id>` in the URL (id other
- * than 3, e.g. from `stageToHash` or a shared link) must still scroll.
- *
- * #4212 — a cold `?chapter=3` link must scroll too. The stage now carries
- * `chapterExplicit`, `stageToHash` keeps `?chapter=3` for it, and Layout's
- * Redux->URL sync no longer drops the param before the view mounts. */
+ * A chapterless URL used to default to chapter 3, so the plan-102 scroll
+ * effect smooth-scrolled `#chapter-3` into view on every plain load (settling
+ * at scrollY ~500-740). A plain load must stay at the top; a `?chapter=<id>`
+ * in the URL must scroll, 3 included (#4212; since #6488 a chapterless URL
+ * names no chapter at all). */
 
 import { test, expect } from '@playwright/test';
 

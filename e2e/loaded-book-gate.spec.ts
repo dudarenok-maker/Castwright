@@ -257,7 +257,7 @@ test.describe('loaded-book edit gate', () => {
       {
         tab: 'Manuscript',
         path: 'manuscript',
-        shows: page.getByRole('heading', { name: /The Lee Shore/, level: 1 }),
+        shows: page.getByRole('heading', { name: /Casting Off/, level: 1 }),
       },
       { tab: 'Cast', path: 'cast', shows: castRow },
     ];
