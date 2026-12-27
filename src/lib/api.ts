@@ -97,6 +97,7 @@ import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
+import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
   HOLLOW_TIDE_LIBRARY,
@@ -1997,6 +1998,28 @@ function mockStreamGeneration({
     const chapters = getChapters?.() ?? [];
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
+
+    /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
+       server's order (chapter_failed, queue_paused, idle). */
+    const win = window as unknown as {
+      __mockGenFailure?: Pick<
+        Parameters<StreamArgs['onTick']>[0],
+        'errorCode' | 'errorReason' | 'remediation'
+      >;
+    };
+    const failure = win.__mockGenFailure;
+    const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
+    if (failure && failed) {
+      delete win.__mockGenFailure;
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
+      if (failure.errorCode === 'recycle-storm') {
+        mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
+        onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
+      }
+      onTick({ type: 'idle' });
+      clearInterval(handle);
+      return;
+    }
 
     if (inFlight.length === 0 && queued.length === 0) {
       onTick({ type: 'idle' });
