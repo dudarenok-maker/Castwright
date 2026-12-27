@@ -30,16 +30,28 @@ const EXPECTED_SCHEMA_VERSION = '7.0';
 const LIFECYCLE_SCRIPTS = ['install', 'start', 'stop', 'update', 'reset'];
 
 // Every state pinokio.js's menu() branches on. stubInfo mirrors the three
-// runtime accessors it reads (exists / running / local).
+// runtime accessors it reads (exists / running / local). running() answers per
+// script: `running` is start.js, the others are named for their script.
 const STATES = [
   { installed: false, running: false, url: null },
   { installed: true, running: false, url: null },
   { installed: true, running: true, url: null }, // startup window: running, URL not captured yet
   { installed: true, running: true, url: 'http://localhost:8080' },
+  { installed: false, running: false, url: null, installing: true },
+  { installed: true, running: false, url: null, updating: true },
+  { installed: true, running: false, url: null, resetting: true },
 ];
 const stubInfo = (s) => ({
   exists: () => s.installed, // pinokio.js ANDs node_modules + server/.env
-  running: () => s.running,
+  running: (script) =>
+    Boolean(
+      {
+        'pinokio-scripts/start.js': s.running,
+        'pinokio-scripts/install.js': s.installing,
+        'pinokio-scripts/update.js': s.updating,
+        'pinokio-scripts/reset.js': s.resetting,
+      }[script],
+    ),
   local: () => (s.running ? { url: s.url } : null),
 });
 
@@ -82,7 +94,12 @@ test('every menu href pointing at a launcher script resolves to a real file', as
       if (typeof item.href === 'string' && item.href.endsWith('.js')) scriptHrefs.add(item.href);
     }
   }
-  assert.ok(scriptHrefs.size > 0, 'expected at least one script href across states');
+  // If the states stop reaching a menu branch, its hrefs drop out of this check.
+  assert.deepEqual(
+    [...scriptHrefs].sort(),
+    LIFECYCLE_SCRIPTS.map((s) => `${LAUNCHER_NAME}/${s}.js`).sort(),
+    'the states must reach every lifecycle script',
+  );
   for (const href of scriptHrefs) {
     assert.ok(
       href.startsWith(`${LAUNCHER_NAME}/`),
