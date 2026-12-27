@@ -478,6 +478,17 @@ describe('joinWrappedLines: marks that are no list', () => {
     ).toEqual([flat(P1), row, 'The harbour master had only one rule - and it was not one that he kept.']);
   });
 
+  it.each([
+    ['bold', '**Casks**', '**Coils**'],
+    ['italics', '*Casks*', '*Coils*'],
+  ])('keeps starred list items that start in %s apart', (_name, first, second) => {
+    const top = `* ${first} of salt fish packed in the autumn`;
+    const next = `* ${second} of rope upon the old stone quay`;
+    const paragraphs = join([...BASE, top, next, P1].join('\n')) as string[];
+    expect(paragraphs[3]).toBe(top);
+    expect(paragraphs[4]?.startsWith(next)).toBe(true);
+  });
+
   it('joins a list item with a hanging indent', () => {
     const body = [...BASE, '- every cask the master had counted and\n  written down.', P1].join('\n');
     expect((join(body) as string[])[3]).toBe('- every cask the master had counted and written down.');
