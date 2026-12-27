@@ -461,7 +461,7 @@ On a dev box with the real server (`npm run dev`):
 
 ## On-box acceptance
 
-One row owed, added by Task 13: **designed covers on real installs.** Prerequisites: a Windows machine (or VM) with network, a versioned install whose path contains non-ASCII characters (e.g. a user profile folder named `Тест`), and a Pinokio install on any box. Observe:
+One row was owed (register row E128, discharged 2026-12-27 on the owner's confirmation), added by Task 13: **designed covers on real installs.** Prerequisites: a Windows machine (or VM) with network, a versioned install whose path contains non-ASCII characters (e.g. a user profile folder named `Тест`), and a Pinokio install on any box. Observe:
 
 1. After an in-app upgrade into this release, `<install>/models/fonts/` holds the four Noto files within a few minutes of the first start, and their sha256s match `cjk-manifest.json`.
 2. Importing `server/src/__fixtures__/the-coalfall-commission.zh.md` with cover search finding nothing shows a designed cover in Chinese type on the details screen; a `ja` import shows one in Japanese type; an English book's designed cover renders on the same install.

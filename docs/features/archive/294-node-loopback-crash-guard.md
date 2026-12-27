@@ -123,4 +123,4 @@ Out of scope: the thread-pool teardown crash (the "Separate finding" in the #444
 
 ## Ship notes
 
-Merged 2026-11-21 via PR #4535 (merge commit `8efa2156b`), closing #4443. The refusal bullet was proven on-box on 2026-12-12 (`docs/testing/onbox-2026-12-12/E117.md`); the remaining Pinokio and in-app upgrade bullets of register row E117 were confirmed cleared by the repo owner on 2026-12-27 and the row discharged. Plan flipped to `stable` and archived.
+Merged 2026-11-21 via PR #4535 (merge commit `8efa2156b`), closing #4443. The refusal bullet was proven on-box on 2026-12-12 (`docs/testing/onbox-2026-12-12/E117.md`); the remaining bullets of register row E117 (now discharged: the Pinokio conda-environment message, two-Update convergence, the held-back in-app upgrade, and where a by-hand refusal is logged, #5784) were confirmed cleared by the repo owner on 2026-12-27 and the row discharged. Plan flipped to `stable` and archived.
