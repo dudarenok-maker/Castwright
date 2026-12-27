@@ -1925,6 +1925,55 @@ def _record_whisper_import_result(ok: bool) -> None:
     _WHISPER_IMPORT_OK = ok
 
 
+_XTTS_MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
+# Every file an XTTS v2 load reads, plus the version marker coqui-tts checks.
+_XTTS_LOAD_FILES = (
+    "config.json",
+    "model.pth",
+    "vocab.json",
+    "speakers_xtts.pth",
+    "hash.md5",
+)
+
+
+def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
+    """The folder coqui-tts would load XTTS v2 from, when every file a load
+    needs is in it and it is the version this coqui-tts expects; otherwise
+    None."""
+    if model_id != _XTTS_MODEL_ID:
+        return None
+    try:
+        from TTS.utils.manage import ModelManager  # type: ignore
+
+        manager = ModelManager(
+            models_file=tts_class.get_models_file_path(), progress_bar=False
+        )
+        folder = os.path.join(manager.output_prefix, model_id.replace("/", "--"))
+        if not all(os.path.isfile(os.path.join(folder, f)) for f in _XTTS_LOAD_FILES):
+            return None
+        entry = manager.models_dict["tts_models"]["multilingual"]["multi-dataset"]
+        with open(os.path.join(folder, "hash.md5"), encoding="utf-8") as fh:
+            return folder if fh.read() == entry["xtts_v2"]["model_hash"] else None
+    except Exception:
+        return None
+
+
+def _load_coqui_tts(tts_class: Any, model_id: str) -> Any:
+    """`TTS(model_id)`, without the network when the model is complete on disk:
+    by name, XTTS compares its config.json with the online copy at each load,
+    which stalls on a connection that hangs (#6342)."""
+    folder = _local_xtts_dir(tts_class, model_id)
+    if folder is None:
+        return tts_class(model_id)
+    from TTS.utils.synthesizer import Synthesizer  # type: ignore
+
+    # The two things `TTS(model_id)` sets for a model that loads from a folder.
+    tts = tts_class()
+    tts.synthesizer = Synthesizer(model_dir=folder)
+    tts.model_name = model_id
+    return tts
+
+
 class CoquiEngine(Engine):
     """Coqui XTTS v2 via the `TTS` package. The model is loaded once on first
     call. XTTS speaks ~24 kHz; we down/up nothing — emit at native rate and
@@ -2261,7 +2310,7 @@ class CoquiEngine(Engine):
                 model_id, device, want_half, want_deepspeed,
             )
 
-            tts = TTS(model_id)
+            tts = _load_coqui_tts(TTS, model_id)
 
             # DeepSpeed inference engine. Wires in BEFORE `.to(device)` because
             # init_gpt_for_inference rebuilds the GPT module against the deepspeed
@@ -9946,10 +9995,9 @@ class WhisperEngine:
         # #2047 — optional HuggingFace revision pin for the resolved weights
         # repo (e.g. faster-whisper's "base" -> Systran/faster-whisper-base).
         # Unset by default: production ASR compares a fresh transcript against
-        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so an
-        # upstream checkpoint move is harmless there — a pin has upgrade-path
-        # consequences (stale weights never auto-refresh) production doesn't
-        # need to pay for. The golden content-drift gate is the one consumer
+        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so which
+        # upstream checkpoint it has is harmless there, and production doesn't
+        # need a pin. The golden content-drift gate is the one consumer
         # that DOES need this: it diffs against a RECORDED transcript at
         # tolerance 0 (#1911/#2004), so an unpinned revision is a silent input
         # to that gate — `tests/golden/test_golden_regression.py`'s
@@ -10044,11 +10092,26 @@ class WhisperEngine:
         source = _local_whisper_snapshot(self._model_name, self._model_revision)
         revision = self._model_revision if source == self._model_name else None
         try:
-            self._model = WhisperModel(
+            model = WhisperModel(
                 source,
                 **({"revision": revision} if revision else {}),
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
+            # A folder we chose can lack preprocessor_config.json, which `base`
+            # never has but `large-v3` needs; by name it is downloaded.
+            if source != self._model_name and _whisper_mel_mismatch(model):
+                log.warning(
+                    "Whisper model=%s is incomplete on disk -- loading it by name.",
+                    self._model_name,
+                )
+                model = None  # free the first one before loading again
+                pinned = self._model_revision
+                model = WhisperModel(
+                    self._model_name,
+                    **({"revision": pinned} if pinned else {}),
+                    **_ct2_kwargs(dev, self._compute_type(dev)),
+                )
+            self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
                 raise
@@ -12168,6 +12231,15 @@ def _local_hf_snapshot(repo_id: str, files: tuple) -> str:
     except OSError:
         pass
     return repo_id
+
+
+def _whisper_mel_mismatch(model: Any) -> bool:
+    """True if a loaded WhisperModel computes a different number of mel bins
+    from the one its network takes."""
+    try:
+        return model.model.n_mels != model.feature_extractor.mel_filters.shape[0]
+    except AttributeError:
+        return False
 
 
 def _local_whisper_snapshot(name: str, revision: Optional[str]) -> str:

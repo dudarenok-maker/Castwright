@@ -403,6 +403,66 @@ def test_load_passes_a_local_folder_model_unchanged(
     assert fake_whisper_module.instances[-1].model_name == str(own)
 
 
+class _FakeMelModel(_FakeWhisperModel):
+    """A load from a folder takes `folder_mels` feature bins, a load by name
+    the 128 the fake network wants."""
+
+    folder_mels = 80
+
+    def __init__(self, model_name: str, **kw: Any) -> None:
+        super().__init__(model_name, **kw)
+        mels = 128 if model_name == "large-v3" else self.folder_mels
+        self.model = types.SimpleNamespace(n_mels=128)
+        self.feature_extractor = types.SimpleNamespace(
+            mel_filters=np.zeros((mels, 201))
+        )
+
+
+@pytest.mark.parametrize("revision", [None, "abc123"])
+def test_load_goes_by_name_when_the_folder_gives_the_wrong_mel_count(
+    fake_whisper_module, monkeypatch, tmp_path, revision
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    if revision:
+        monkeypatch.setenv("ASR_MODEL_REVISION", revision)
+    else:
+        monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    folder, _calls = _fake_lookup(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+    engine = main.WhisperEngine()
+
+    engine._ensure_loaded()
+
+    first, second = fake_whisper_module.instances
+    assert (first.model_name, second.model_name) == (folder, "large-v3")
+    assert second.kwargs.get("revision") == revision
+    assert engine._model is second
+
+
+def test_load_stays_on_the_folder_when_the_mel_counts_match(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    folder, _calls = _fake_lookup(monkeypatch, tmp_path)
+    monkeypatch.setattr(_FakeMelModel, "folder_mels", 128)
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert [m.model_name for m in fake_whisper_module.instances] == [folder]
+
+
+def test_load_keeps_a_local_folder_model_with_the_wrong_mel_count(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", str(tmp_path))
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FakeMelModel)
+
+    main.WhisperEngine()._ensure_loaded()
+
+    assert [m.model_name for m in fake_whisper_module.instances] == [str(tmp_path)]
+
+
 def test_load_is_idempotent(fake_whisper_module) -> None:
     engine = main.WhisperEngine()
     engine._ensure_loaded()
