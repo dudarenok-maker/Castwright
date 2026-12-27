@@ -450,8 +450,8 @@ export async function planVoiceGroups(
       if (!mf?.bookId || at.row.declinedVoiceFrom?.includes(mf.bookId)) break;
       const book = books.find((b) => b.bookId === mf.bookId);
       if (!book) break;
-      const id = mf.characterId ?? at.row.id;
-      const row =
+      const id: string = mf.characterId ?? at.row.id;
+      const row: CastRow | undefined =
         book.rows.find((c) => c.id === id) ??
         buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
       at = row && !seen.has(rowKey(book.dir, row.id)) && keys.has(keyOf(row)) ? { book, row } : undefined;

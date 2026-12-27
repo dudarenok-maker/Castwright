@@ -110,6 +110,7 @@ import {
   unreadableSeriesBook,
   hasOwnMark,
   type VoiceGroup,
+  type VoiceGroups,
   voiceHeldBy,
   holdsUuid,
   type VoiceScan,
@@ -802,7 +803,8 @@ async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promi
 /* #6429 -- the groups around `writer`'s key, from one read of the library. */
 async function planGroups(writer: VoiceWriter) {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
-  if (!self) return { scan: undefined, plan: { holders: [] as VoiceGroup[], own: undefined } };
+  const none: VoiceGroups = { holders: [] };
+  if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
   const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopiedFrom);
   return { scan, plan };
