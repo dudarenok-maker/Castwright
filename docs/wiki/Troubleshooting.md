@@ -19,6 +19,8 @@ In production the server now **auto-shifts to the next free port** on a clash (8
 
 The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout). Most common cause: the Kokoro weights download was interrupted mid-flight. Re-running `install-kokoro.sh` / `install-kokoro.ps1` cleans up partial downloads and retries.
 
+**The voice engine stops at the first Kokoro sentence, and Castwright is in a folder with a long path.** eSpeak, which Kokoro uses for pronunciation, cannot hold a path longer than about 230 bytes on Windows, or 160 on macOS and Linux, and ends the whole voice engine when it gets one. On older versions the download can be complete and re-running the installer does not help. **v1.19.0 handles this:** when the path is too long it copies eSpeak's data (about 18 MB) once to `.castwright/espeak` in your home folder and uses the copy. If it cannot make that copy, Kokoro fails to load and says that the path is too long. **On an older version**, move Castwright to a folder with a shorter path.
+
 ### Installing Coqui or Qwen fails — "Constraints cannot have extras"
 
 **Fixed in v1.14.0.** An older build's Coqui/Qwen installer passed the sidecar's `requirements/base.txt` directly as a pip `-c` constraints file, but that file legitimately carries an extra (`uvicorn[standard]`) — which pip forbids in a constraints file, aborting the whole install with `ERROR: Constraints cannot have extras` before it even started. Update to v1.14.0 or newer and re-run the install/repair from **Admin → Model Manager**; the installer now strips extras into a sanitized constraints file first.
