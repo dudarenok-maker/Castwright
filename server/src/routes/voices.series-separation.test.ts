@@ -483,6 +483,37 @@ describe('an emotion variant and My voices', () => {
   });
 });
 
+/* #4948 -- a My voice slot that a cast save copied from the linked source is not the row's own. */
+describe('an emotion variant on a row linked to an earlier book', () => {
+  const linkedRow = () => myVoiceRow(linkedTo(one));
+
+  it('is designed when the source holds the same My voice, and the source row takes none', async () => {
+    writeBook('Book One', 1, one, myVoiceRow());
+    writeBook('Book Two', 2, two, linkedRow());
+    const source = readRow('Book One');
+    expect((await variant(two)).status).toBe(200);
+    expect(readRow('Book Two').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-v_wren__angry');
+    expect(readRow('Book One')).toEqual(source);
+  });
+
+  const other = { qwen: { name: 'qwen-L2', libraryUuid: 'L2', provenance: 'designed' } };
+  it.each([
+    ['the source holds another My voice', () => writeBook('Book One', 1, one, wren({ overrideTtsVoices: other })), {}],
+    ['the source book is not there', () => {}, {}],
+    ['the source character is not there', () => writeBook('Book One', 1, one, myVoiceRow({ id: 'gone' })), {}],
+    ['the row has the shared-voice mark', () => writeBook('Book One', 1, one, myVoiceRow()), { sharedVoiceId: 'v_wren' }],
+  ])('is refused when %s', async (_label, seedSource, extra) => {
+    seedSource();
+    writeBook('Book Two', 2, two, { ...linkedRow(), ...extra });
+    const before = readRow('Book Two');
+    const res = await variant(two);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('My voices');
+    expect(designCalls()).toHaveLength(0);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+});
+
 describe('a later book that borrows from a separated row', () => {
   it('reads the same file as that row after a new design there', async () => {
     await seedApart();
