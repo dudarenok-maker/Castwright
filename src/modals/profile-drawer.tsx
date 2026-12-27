@@ -597,7 +597,8 @@ export function ProfileDrawer({
           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
         );
-      } else if (warning) {
+      }
+      if (warning) {
         /* The assign succeeded; the server's `warning` is a non-fatal
            advisory carried by the assign response (e.g., #1953 designed-voice
            language mismatch, #1998 cloned-voice language mismatch, or #1933
