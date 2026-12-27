@@ -207,7 +207,7 @@ export const LEGACY_DUPLICATES = {
     "docs/features/263-per-model-keepalive.md"
   ],
   "269": [
-    "docs/features/269-ffmpeg-version-floor.md",
+    "docs/features/archive/269-ffmpeg-version-floor.md",
     "docs/features/archive/269-react-router-v8-node-floor.md"
   ],
   "283": [
