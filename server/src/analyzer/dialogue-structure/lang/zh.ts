@@ -18,6 +18,8 @@ export const zh: LanguageConventions = {
   secondaryQuotePairs: [['‘', '’'], ['"', '"']],
   speechVerbStems: ['说', '道', '问', '答', '喊', '叫', '回答', '说道', '问道', '喃喃', '低语'],
   beatVerbStems: ['点头', '笑', '皱眉', '叹'],
+  // #6491 — `A对B道：`: B is spoken to, A speaks.
+  colonAddresseeMarkers: ['对', '對', '向', '朝', '冲', '衝', '跟', '给', '給', '问', '問', '看着', '看著', '望着', '望著'],
   nameStemmer: (t) => t,
   minStemLength: 1,
   pronouns: {

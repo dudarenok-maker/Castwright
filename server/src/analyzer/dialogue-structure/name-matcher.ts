@@ -89,6 +89,27 @@ export function findRosterName(text: string, index: NameIndex): string | null {
   return null;
 }
 
+/** #6491 — the first CJK roster name in a clause that introduces speech, passing over
+    a name that stands behind an addressee marker. First, not longest: the subject
+    opens the clause (`A对B道`). A name inside a passed-over one is passed over too. */
+export function findIntroducerName(clause: string, index: NameIndex, markers: string[]): string | null {
+  const hits: Array<{ at: number; end: number; id: string }> = [];
+  for (const [stem, id] of index.stems) {
+    if (stem.length < 2 || !CJK_RE.test(stem)) continue; // same guards as findRosterName
+    for (let at = clause.indexOf(stem); at >= 0; at = clause.indexOf(stem, at + 1)) {
+      hits.push({ at, end: at + stem.length, id });
+    }
+  }
+  hits.sort((a, b) => a.at - b.at || b.end - a.end);
+  let passed = 0;
+  for (const hit of hits) {
+    if (hit.at < passed) continue;
+    if (!markers.some((m) => clause.slice(0, hit.at).endsWith(m))) return hit.id;
+    passed = hit.end;
+  }
+  return null;
+}
+
 /** Lowercased word tokens with their start offsets in `text`. */
 function tokenizeWithOffsets(text: string): Array<{ tok: string; start: number }> {
   const out: Array<{ tok: string; start: number }> = [];

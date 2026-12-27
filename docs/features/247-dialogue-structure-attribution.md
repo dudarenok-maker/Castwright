@@ -174,6 +174,16 @@ full commit history):
    span and a tag/beat span, the engine cannot un-lump it (retagging the whole entry to the
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
    `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
+6. **A tag that ends in a colon introduces the speech after it (#6491).** In a quote paragraph,
+   `anchorSpansFromTags` gives such a tag (`X道：“…”`, `Anne répondit : « … »`) to the following
+   speech and never to the one before, ahead of any tag that follows that speech. All languages.
+   A tag without a colon anchors as before, and so does a dash-paragraph tag that ends in a colon
+   (no quotation follows it). The colon test is `endsInColon`, shared with the tag-clause guard
+   (#2427). For a language that sets `colonAddresseeMarkers` (Chinese), the name and pronoun are
+   read from the tag's last clause only, and a name behind a marker (`A对B道：`) is the person
+   addressed; a clause that names nobody leaves the speech to the model. Not covered: a colon tag
+   alone at the end of a paragraph with the speech in the next one anchors nothing (anchoring is
+   per paragraph).
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 

@@ -1897,3 +1897,91 @@ describe('parser — #6388 a curly opening mark printed where only a closing one
     expect(speechOf(body, index)).toEqual([said]);
   });
 });
+
+/* #6491 — a tag that ends in a colon names the speaker of the words AFTER it. Chinese
+   names the speaker first (`X道：“…”`), so binding the tag backwards handed every line
+   to the person who speaks next. Sentences here are invented. */
+describe('parser — a tag ending in a colon introduces the next speech (#6491)', () => {
+  const zhIdx = buildNameIndex(
+    [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }],
+    conventionsFor('zh')!,
+  );
+  const speakersIn = (body: string, index = zhIdx) =>
+    spansOf(parseChapterStructure(body, index))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it('gives each of two colon tags in one paragraph the speech after it', () => {
+    expect(speakersIn('王明说道：“你来了。”李华答道：“我来了。”')).toEqual(['wang', 'li']);
+  });
+
+  it('does not give a colon tag the speech of the person before', () => {
+    expect(speakersIn('“你来了。”李华答道：“我来了。”')).toEqual([undefined, 'li']);
+  });
+
+  it('keeps a tag without a colon between two speeches on both', () => {
+    expect(speakersIn('“你来了，”王明说道，“坐吧。”')).toEqual(['wang', 'wang']);
+  });
+
+  it('records a pronoun from a colon tag on the speech after it only', () => {
+    const speech = spansOf(parseChapterStructure('“你来了。”她答道：“我来了。”', zhIdx)).filter(
+      (s) => s.kind === 'speech',
+    );
+    expect(speech.map((s) => (s as { pendingPronoun?: string }).pendingPronoun)).toEqual([
+      undefined,
+      'female',
+    ]);
+  });
+
+  it('reads the ASCII colon the same way', () => {
+    expect(speakersIn('王明说道:“你来了。”李华答道:“我来了。”')).toEqual(['wang', 'li']);
+  });
+
+  it('keeps the introduced speech when a beat about another person follows it', () => {
+    expect(speakersIn('王明说道：“好。”李华点头。')).toEqual(['wang']);
+  });
+
+  it('never gives a colon tag the speech before it when nothing follows', () => {
+    expect(speakersIn('“你来了。”李华又道：\n“嗯。”')).toEqual([undefined, undefined]);
+  });
+
+  it('takes the name from the clause before the colon', () => {
+    expect(speakersIn('李华点了点头，王明说道：“好。”')).toEqual(['wang']);
+    expect(speakersIn('王明看着窗外，李华低声说道：“好。”')).toEqual(['li']);
+  });
+
+  it('leaves the speech unnamed when that clause names nobody', () => {
+    expect(speakersIn('李华点了点头，接着说道：“好。”')).toEqual([undefined]);
+  });
+
+  it.each(['王明对李华说道：“好。”', '王明看着李华道：“好。”'])(
+    'does not take the person addressed for the speaker: %s',
+    (body) => {
+      expect(speakersIn(body)).toEqual(['wang']);
+    },
+  );
+
+  it.each(['对李华说道：“好。”', '他对她说道：“好。”'])(
+    'names nobody from an addressee alone: %s',
+    (body) => {
+      expect(speakersIn(body)).toEqual([undefined]);
+    },
+  );
+
+  it('binds a French colon tag forwards too', () => {
+    const fr = buildNameIndex(
+      [{ id: 'paul', name: 'Paul' }, { id: 'anne', name: 'Anne' }],
+      conventionsFor('fr')!,
+    );
+    expect(speakersIn('« Viens. » Anne répondit : « Non. »', fr)).toEqual([undefined, 'anne']);
+  });
+
+  it('leaves a trailing English tag on the speech before it', () => {
+    const en = buildNameIndex([{ id: 'tom', name: 'Tom' }], conventionsFor('en')!);
+    expect(speakersIn('“Stop,” said Tom.', en)).toEqual(['tom']);
+  });
+
+  it('leaves a Russian dash tag that ends in a colon on its own speech', () => {
+    expect(speakersIn('— Да, — сказал Антон:', idx)).toEqual(['anton']);
+  });
+});

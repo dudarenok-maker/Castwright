@@ -1,6 +1,6 @@
 import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 import type { NameIndex } from './name-matcher.js';
-import { findRosterName, findSubjectName } from './name-matcher.js';
+import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
 import {
   holdsUnreadStraightSingle,
@@ -41,25 +41,61 @@ function classifyPronoun(
   return {};
 }
 
+/** #2427, #6491 — a colon right before a quotation says that the words in front of it
+    INTRODUCE the quotation. The one colon rule of this file. */
+function endsInColon(text: string): boolean {
+  return /[:：]\s*$/u.test(text);
+}
+
+/* #6491 — a quotation mark ends a clause too: a tag can open behind a nested one. */
+const CLAUSE_BREAK_RE = /[。！？…，、；.,!?;—\n”」』]/u;
+
+/** #6491 — the clause of an introducing tag that stands before its colon. */
+function introducingClause(text: string): string {
+  const clauses = text.replace(/[:：]\s*$/u, '').split(CLAUSE_BREAK_RE);
+  return clauses.filter((c) => c.trim()).at(-1) ?? '';
+}
+
 /** Anchor `tag` spans onto adjacent `speech` spans within one paragraph's
     span list (dash-dialogue spans, or a quote-run's interior spans, or the
     top-level quote+narration/tag span list). Two-phase, highest-precedence
     first, so a tag can never claim a span that rightfully belongs to a
     DIFFERENT, later tag in the same paragraph:
-      Phase 1: each tag anchors its immediately-PRECEDING speech span (its
+      Phase 0 (#6491, quote paragraphs only — `beforeQuotes`): a tag that ends in a
+      colon introduces the speech right after it, and takes no part in phase 1. In
+      Chinese the speaker is named there, so only its last clause is read. A dash
+      tag ending in a colon stands before no quotation and stays a trailing tag.
+      Phase 1: each other tag anchors its immediately-PRECEDING speech span (its
       `target`) — this is unambiguous, the tag always belongs to that span.
       Phase 2: each tag anchors FOLLOWING speech spans, but only up to
       (exclusive) the next tag in the paragraph, and only spans phase 1 left
       unanchored (the single-tag continuation case, e.g. "— Привет, —
       сказал Антон. — Как дела?"). */
-export function anchorSpansFromTags(spans: SpanEvidence[], line: string, base: number, index: NameIndex): void {
+export function anchorSpansFromTags(
+  spans: SpanEvidence[],
+  line: string,
+  base: number,
+  index: NameIndex,
+  beforeQuotes = false,
+): void {
   const conv = index.conventions;
+  const tagText = (tag: SpanEvidence) => line.slice(tag.start - base, tag.end - base);
+  const introduces = (tag: SpanEvidence) => beforeQuotes && endsInColon(tagText(tag));
   const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null) => {
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
-    const text = line.slice(tag.start - base, tag.end - base);
-    const name = conv.addresseePrepositions
-      ? (findSubjectName(text, index)?.id ?? null)
-      : findRosterName(text, index);
+    let text = tagText(tag);
+    const markers = introduces(tag) ? conv.colonAddresseeMarkers : undefined;
+    let name: string | null;
+    if (markers) {
+      text = introducingClause(text);
+      name = findIntroducerName(text, index, markers);
+      // `对他道` names the person addressed, not the speaker.
+      for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]们?`, 'gu'), '');
+    } else if (conv.addresseePrepositions) {
+      name = findSubjectName(text, index)?.id ?? null;
+    } else {
+      name = findRosterName(text, index);
+    }
     if (name) {
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
@@ -76,7 +112,10 @@ export function anchorSpansFromTags(spans: SpanEvidence[], line: string, base: n
     if (s.kind === 'tag') acc.push(i);
     return acc;
   }, []);
-  for (const i of tagIdx) applyTag(spans[i], precedingSpeech(i));
+  for (const i of tagIdx) {
+    if (introduces(spans[i]) && spans[i + 1]?.kind === 'speech') applyTag(spans[i], spans[i + 1]);
+  }
+  for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
   for (const i of tagIdx) {
     const nextTagIdx = tagIdx.find((j) => j > i) ?? spans.length;
     const following = spans.slice(i + 1, nextTagIdx).filter((x) => x.kind === 'speech');
@@ -512,8 +551,7 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
      space in CJK) — the corpus carries ~266,900 raw colon-adjacent contexts,
      not zero. Measured: remove the strip and corpus A/B still reports 1
      changed paragraph (the zh one); only the German half is lost. */
-  const lastCh = line.slice(0, cand.start).replace(/\s+$/u, '').slice(-1);
-  if (lastCh === ':' || lastCh === '：') return false;
+  if (endsInColon(line.slice(0, cand.start))) return false;
 
   let from = 0;
   let precededByPrimaryRun = false;
@@ -992,7 +1030,7 @@ function parseQuoteParagraph(
       if (!hasSpeechVerb) (s as SpanEvidence & { weakTag?: boolean }).weakTag = true;
     }
   }
-  anchorSpansFromTags(spans, line, base, index);
+  anchorSpansFromTags(spans, line, base, index, true);
 
   const kind = spans.some((s) => s.kind === 'speech') ? 'dialogue' : 'narration';
   return { start: base, end: base + line.length, kind, spans };
