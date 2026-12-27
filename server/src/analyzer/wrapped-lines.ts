@@ -73,8 +73,9 @@ const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
 /* Markdown block marks, read from the text whatever the format. A heading or a table row
    starts afresh, and a heading or a whole table row also ends there. */
 const STARTS_BLOCK_RE = /^(?:#{1,6}\s|\|)/;
-/* A list mark. A number has two digits at most, so that a year is not one. */
-const LIST_ITEM_RE = /^(?:[-*+]|\d{1,2}[.)])\s/;
+/* A list mark. A mark that repeats (`* * *`, `- - -`) is a scene break or an omission.
+   A number has two digits at most, so that a year is not one. */
+const LIST_ITEM_RE = /^(?:([-*+])\s(?!\s*\1)|\d{1,2}[.)]\s)/;
 const ENDS_BLOCK_RE = /^(?:#{1,6}\s|\|.*\|$)/;
 
 interface Line {
@@ -271,6 +272,7 @@ export function joinWrappedLines(
     open = quotesOpenAfter(open, b.line.bare, straightSingle);
     const item =
       LIST_ITEM_RE.test(b.next.bare) &&
+      WORD_CHAR_RE.test(b.next.bare) &&
       (inList || b.ended || LEADS_IN_RE.test(b.line.bare) || LIST_ITEM_RE.test(b.line.bare));
     inList = item || (inList && !b.next.blankBefore);
     const join = ((): boolean => {
@@ -281,7 +283,9 @@ export function joinWrappedLines(
       if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
       if (!b.full) return false;
       if (blankBetween && b.next.blankBefore) return !b.ended && b.lowercase;
-      if (b.next.indent > b.line.indent + 1) return false;
+      /* An indent starts a paragraph, except under a list item that stops mid-sentence. */
+      const hangs = LIST_ITEM_RE.test(b.line.bare) && !b.ended && b.lowercase;
+      if (b.next.indent > b.line.indent + 1 && !hangs) return false;
       if (!b.ended && b.lowercase) return true;
       if (blankBetween) return true;
       const leadsIn = LEADS_IN_RE.test(b.line.bare);
