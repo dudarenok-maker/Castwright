@@ -316,13 +316,16 @@ const PERSIST_RULES: Record<
    it. `lastCommitted` holds the server-accepted baseline while a rename is
    unsaved (`saved` already carries the new, unsaved title then); `saved` is only
    seeded by a full read, so a fresh book on analysing/confirm falls back to its
-   library entry. */
-function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
-  return (
-    s.bookMeta?.lastCommitted?.[bookId]?.saved?.title ??
-    s.bookMeta?.saved?.[bookId]?.title ??
-    s.library?.books?.find((b) => b.bookId === bookId)?.title
-  );
+   library entry. A writer that rewrote the book and re-read the library (Library
+   Edit, say) leaves both `bookMeta` copies behind until the next full read
+   (`libraryAhead`), so the library entry goes first then. Any other mark keeps
+   `bookMeta` first: a library read that answers late can carry a title from
+   before a rename. */
+export function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
+  const meta =
+    s.bookMeta?.lastCommitted?.[bookId]?.saved?.title ?? s.bookMeta?.saved?.[bookId]?.title;
+  const library = s.library?.books?.find((b) => b.bookId === bookId)?.title;
+  return s.bookMeta?.libraryAhead?.[bookId] ? (library ?? meta) : (meta ?? library);
 }
 
 /* Rules whose patch is keyed by the book itself, not by the loaded slices.
