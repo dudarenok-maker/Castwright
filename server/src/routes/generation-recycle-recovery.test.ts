@@ -278,6 +278,37 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
       const file = await readQueueFile(queuePath);
       expect(file.paused).toBe(true);
     });
+    /* #6420 — the connected page is told the queue paused: after the failure,
+       before the run's closing idle, and with no chapterId (the client would
+       read an unknown tick with one as progress on that row). */
+    const frames = body.split('\n').filter((line) => line.startsWith('data:'));
+    const ticks = frames.map(
+      (line) => JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>,
+    );
+    const types = ticks.map((t) => t.type);
+    expect(types).toContain('queue_paused');
+    const paused = ticks[types.indexOf('queue_paused')];
+    expect(paused.errorCode).toBe('recycle-storm');
+    expect(types.indexOf('queue_paused')).toBeGreaterThan(types.indexOf('chapter_failed'));
+    expect(types.indexOf('queue_paused')).toBeLessThan(types.indexOf('idle'));
+    expect(paused).not.toHaveProperty('chapterId');
+  }, 10_000);
+
+  it('sends no queue_paused for a storm on a run without a queueEntryId', async () => {
+    const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    synthesiseImpl = async () => {
+      throw new RecycleStormError(2, new Error('sidecar down'));
+    };
+
+    const body = await fetch(`${baseUrl}/api/books/${bookId}/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelKey: 'gemini-2.5-flash', chapterIds: [1], force: true }),
+    }).then((res) => res.text());
+
+    expect(body).toContain('"errorCode":"recycle-storm"');
+    expect(body).not.toContain('"type":"queue_paused"');
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
   }, 10_000);
 
   it('does NOT recover a non-transient error — surfaces immediately', async () => {

@@ -5916,9 +5916,12 @@ export interface components {
              *     `charactersChecked`/`charactersOnRoster`/`mismatchCount`. Scoped to
              *     the book the stream handle belongs to (no separate `bookId` field
              *     needed — same as every other tick type here).
+             *     `queue_paused` is emitted after the server has paused the workspace
+             *     queue on its own (today only after a recycle storm); it carries
+             *     `errorCode` (the reason) and no `chapterId`.
              * @enum {string}
              */
-            type: "progress" | "chapter_assembling" | "chapter_verifying" | "chapter_recovering" | "chapter_preparing_voice" | "chapter_complete" | "chapter_failed" | "idle" | "resume_from" | "warning" | "chapter_awaiting_fallback_confirm" | "scoring_started" | "scoring_progress" | "scoring_complete";
+            type: "progress" | "chapter_assembling" | "chapter_verifying" | "chapter_recovering" | "chapter_preparing_voice" | "chapter_complete" | "chapter_failed" | "idle" | "resume_from" | "warning" | "chapter_awaiting_fallback_confirm" | "scoring_started" | "scoring_progress" | "scoring_complete" | "queue_paused";
             chapterId?: number;
             /** @description null = chapter-wide tick (not character-specific). */
             characterId?: string | null;
@@ -6016,7 +6019,7 @@ export interface components {
             skippedNoText?: boolean;
             errorReason?: string | null;
             /**
-             * @description Only on `chapter_failed` — fs-19 stable machine code for the failure
+             * @description On `chapter_failed` and `queue_paused` — fs-19 stable machine code for the failure
              *     class. Lets the frontend render the matching remediation + persist
              *     it without parsing `errorReason`.
              */

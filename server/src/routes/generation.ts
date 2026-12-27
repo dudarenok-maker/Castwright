@@ -3113,6 +3113,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
             const before = await readQueueFile(queueJsonPath());
             await writeQueueFile(queueJsonPath(), setPaused(before, true));
           });
+          /* #6420 — tell the page only once the pause is on disk. No chapterId:
+             the client reads an unrecognised tick with one as progress. */
+          broadcast(job, { type: 'queue_paused', errorCode: 'recycle-storm' });
           console.error(
             '[generation] RECYCLE STORM: paused the queue — restart the TTS sidecar / ' +
               'restore headroom, then resume.',
