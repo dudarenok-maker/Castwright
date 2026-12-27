@@ -51,7 +51,7 @@ export function WhisperInstall({
   const [asrModel, setAsrModel] = useState<string>('base');
   /* #6319 — is the graphics card chosen, and can the voice engine already use
      it (it may have found a CUDA 12 toolkit on the machine). */
-  const [wantsGpu, setWantsGpu] = useState(false);
+  const [wantsGpu, setWantsGpu] = useState<boolean | null>(null);
   const [onCard, setOnCard] = useState(false);
   /* Unknown until /api/config answers: the card then says nothing about it. */
   const [asrEnabled, setAsrEnabled] = useState<boolean | null>(null);
@@ -88,7 +88,7 @@ export function WhisperInstall({
         const effective = body.values?.['qa.asr.model']?.effective;
         if (typeof effective === 'string' && effective.trim()) setAsrModel(effective);
         const device = body.values?.['qa.asr.device']?.effective;
-        setWantsGpu(typeof device === 'string' && device.startsWith('cuda'));
+        if (typeof device === 'string') setWantsGpu(device.startsWith('cuda'));
         setAsrEnabled(body.values?.['qa.asr.enabled']?.effective === true);
       })
       .catch(() => {});
@@ -119,9 +119,16 @@ export function WhisperInstall({
 
   /* A job at the graphics card library comes before the "installed" view: that
      job runs, or fails, while Whisper itself is installed. */
-  const libraryStep = job?.libraryStep;
+  /* A failed library step says nothing once the graphics card is not chosen. */
+  const moot = job?.libraryStep === 'failed' && wantsGpu === false;
+  const shownJob = moot ? null : job;
+  /* The install state may be from before that job: a full install ends there too. */
+  useEffect(() => {
+    if (moot) void doDetect();
+  }, [moot, doDetect]);
+  const libraryStep = shownJob?.libraryStep;
   const jobFirst = libraryStep === 'running' || libraryStep === 'failed';
-  const jobRunning = job?.status === 'detecting' || job?.status === 'installing';
+  const jobRunning = shownJob?.status === 'detecting' || shownJob?.status === 'installing';
   const cpuOnly =
     detect?.gpuLibrary === 'unsupported' ? ' On this machine Whisper runs on the CPU.' : '';
 
@@ -178,17 +185,17 @@ export function WhisperInstall({
     );
   }
 
-  if (job && (job.status === 'detecting' || job.status === 'installing')) {
+  if (shownJob && (shownJob.status === 'detecting' || shownJob.status === 'installing')) {
     return (
       <div
         data-testid="whisper-install-job"
-        data-job-status={job.status}
+        data-job-status={shownJob.status}
         className="rounded-2xl border border-ink/10 bg-white p-4 space-y-2"
       >
         <div className="flex items-center gap-3">
           <span className="w-3 h-3 rounded-full border-2 border-magenta border-t-transparent animate-spin" />
           <p className="text-sm font-semibold text-ink">
-            {job.status === 'detecting'
+            {shownJob.status === 'detecting'
               ? 'Checking your system…'
               : libraryStep === 'running'
                 ? 'Installing the graphics card library…'
@@ -196,14 +203,14 @@ export function WhisperInstall({
           </p>
         </div>
         <p className="text-xs text-ink/60">
-          {job.step ?? 'Installing faster-whisper + downloading the model — this can take a minute.'}
+          {shownJob.step ?? 'Installing faster-whisper + downloading the model — this can take a minute.'}
         </p>
         {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }
 
-  if (job && job.status === 'error') {
+  if (shownJob && shownJob.status === 'error') {
     return (
       <div
         data-testid="whisper-install-error"
@@ -214,7 +221,7 @@ export function WhisperInstall({
             ? 'Graphics card library not installed'
             : 'Whisper install failed'}
         </p>
-        <p className="text-xs text-rose-900/80">{job.error ?? 'Install failed.'}</p>
+        <p className="text-xs text-rose-900/80">{shownJob.error ?? 'Install failed.'}</p>
         <PrimaryButton variant="dark" onClick={startInstall} icon={false}>
           {busy ? 'Retrying…' : 'Try again'}
         </PrimaryButton>

@@ -222,6 +222,43 @@ describe('SpeechCheckItem', () => {
     await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1), { timeout: 4000 });
   });
 
+  /* Not installed: a full install whose library step failed, so the card's own
+     read of the install state is from before it. */
+  it.each([
+    [true, 'Download'],
+    [false, 'Install Whisper ASR'],
+  ])(
+    'drops a failed library download on switching to the CPU (installed before: %s)',
+    async (installed, start) => {
+      let ready = installed;
+      vi.mocked(fetch).mockImplementation(async (url, init) => {
+        const failed = { id: 'j1', status: 'error', libraryStep: 'failed', step: null, error: 'x' };
+        const running = { ...failed, status: 'installing', libraryStep: 'running', error: null };
+        if (url === '/api/whisper/install/j1') ready = true;
+        const body =
+          url === '/api/whisper/detect'
+            ? {
+                state: ready ? 'ready' : 'not-installed',
+                installed: ready,
+                gpuLibrary: 'missing',
+              }
+            : url === '/api/whisper/install/j1'
+              ? failed
+              : init?.method === 'POST'
+                ? running
+                : {};
+        return { ok: true, status: 200, json: async () => body } as Response;
+      });
+      await renderItem('missing');
+      await userEvent.click(screen.getByRole('radio', { name: GPU }));
+      await userEvent.click(await screen.findByRole('button', { name: start }));
+      await screen.findByTestId('whisper-install-error', undefined, { timeout: 4000 });
+      await userEvent.click(screen.getByRole('radio', { name: CPU }));
+      expect(await screen.findByTestId('whisper-install-ready')).toBeInTheDocument();
+      expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
+    },
+  );
+
   it('tells the wizard about a saved choice, and not about a refused one', async () => {
     const onSaved = vi.fn();
     await renderItem('missing', { onSaved });
