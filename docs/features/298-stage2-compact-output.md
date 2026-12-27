@@ -373,6 +373,19 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. More than `echoStrayLimit(N)` rejects the reply `unknown-speaker` with the first unit and id.
 
+**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster who has **all** its words in one of their forms: the id, the name or one alias (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares.
+
+- An exact id stands.
+- Nobody, or more than one member, fits: unchanged, and counted unknown.
+- The id holds only titles and articles (`mrs`, `the-old-man`): unchanged.
+- All words must be in the same form, so `mrs-archer` fits `Mrs. Adeline Archer` and not `Newland Archer`.
+- The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
+- In a possessive alias the owner is not one of the words: `Noah's mother` does not make `noah` the mother.
+
+This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
+
+Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. 191 names in 12 replies change; the 144 with a label are all right.
+
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
 2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one;
@@ -602,7 +615,7 @@ A reply is accepted whole or rejected whole.
 | Rule | Check | Reject reason |
 |---|---|---|
 | U1 | The `u` array has exactly N entries, and every entry is well-formed (2 or 3 elements, strings first, extras well-typed; enforced by `stage2UnitsSchema` before the rebuild, so a malformed entry surfaces as `AnalyzerInvalidOutputError`). **The length check alone cannot see a dropped entry balanced by an extra one elsewhere:** the entries between them each hold a neighbour's answer, which U5 catches (two consecutive neighbour echoes, or neighbour echoes over the limit) and U4 may catch. | `length-mismatch` |
-| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id not on the roster is **not** rejected: it goes on as `characterId` and `reconcileSentenceCharacterIds` (`analysis.ts:2902`) demotes it downstream, as for a full-text reply. | `empty-speaker` |
+| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id that is still not on the roster after "A shortened name is read first" (#6489) is **not** rejected here: it goes on as `characterId` and `reconcileSentenceCharacterIds` (`analysis.ts:2902`) demotes it downstream, as for a full-text reply. | `empty-speaker` |
 | U3 | A `split.start` is found inside its own unit's text in exactly one place, and not at the unit's first word. Matching is on word tokens (`WORD_TOKEN_RE`, `stage2-compact.ts:54`), ignoring punctuation, quotes, spacing and tag words. No fuzzy match. Zero matches, or a match at the unit's first word, is `split-not-found`; two or more is `split-ambiguous`. | `split-not-found` / `split-ambiguous` |
 | U5 | The drift echo (below): no 2 consecutive units whose echo is "neighbour", and at most `max(1, floor(0.05 × N))` of the call's N units "neighbour" or "stray" together. Checked before U4. | `shifted` / `echo-mismatch` |
 | U4 | The evidence shift check (EV-RUN, next section) does not fire. An independent second check. | `shifted` |

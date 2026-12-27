@@ -488,6 +488,23 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('accepts a reply full of shortened names, with no fallback (#6489)', async () => {
+    const short = (i: number) => (i % 2 ? 'hollis' : 'sparrow');
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, short(i)]),
+    }));
+    const result = await run(double.analyzer);
+
+    /* The structure engine may move a tagged line to the tag's own speaker afterwards. */
+    const spoke = new Set(result.sentences.map((s) => s.characterId));
+    expect([...spoke]).toEqual(expect.arrayContaining(['pell', 'wren']));
+    expect([...spoke].filter((id) => !STAGE1.characters.some((c) => c.id === id))).toEqual(
+      spoke.has('narrator') ? ['narrator'] : [],
+    );
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);

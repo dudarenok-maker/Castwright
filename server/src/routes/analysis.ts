@@ -262,6 +262,7 @@ import {
   buildStage2Units,
   renderUnitLines,
   rehydrateUnitsStage2,
+  resolveReplySpeakers,
   orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
@@ -3741,7 +3742,7 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
-  rosterIds: ReadonlySet<string>;
+  roster: Stage1Output['characters'];
   unitLines: string;
   analyzer: Analyzer;
   unitsPrompt: string;
@@ -3791,7 +3792,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.roster);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3833,7 +3834,7 @@ async function runShadowCall(c: {
     try {
       /* Null when U1 failed: an entry's place then says nothing about its unit. */
       const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
-      const entries = ordered?.ok ? ordered.entries : null;
+      const entries = ordered?.ok ? resolveReplySpeakers(ordered.entries, c.roster) : null;
       const echoClasses = entries
         ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
         : null;
@@ -4100,9 +4101,6 @@ export async function attributeChapterStage2(opts: {
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
-    /* The ids of the roster this call's prompt lists (U2). */
-    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
-
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
       return runShadowCall({
@@ -4111,7 +4109,7 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
-        rosterIds,
+        roster: stage1.characters,
         unitLines: shadowLines,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
@@ -4161,7 +4159,7 @@ export async function attributeChapterStage2(opts: {
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({

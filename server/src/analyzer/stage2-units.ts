@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { unicodeKebab } from '../util/safe-id.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { AnalysisEngine } from './model-id.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -17,6 +18,7 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { REASONING_LEVELS } from './reasoning-level.js';
+import { isStopword } from './roster-coverage.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
@@ -497,16 +499,70 @@ export function orderUnitEntries(
   return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
 }
 
+/* Titles and epithets `isStopword` does not list: with its titles and articles, the
+   words that alone name nobody. */
+const TITLE_WORDS = new Set(
+  (
+    'mister doctor reverend rev colonel general major lieutenant sergeant inspector saint st ' +
+    'duke duchess count countess baron old young little'
+  ).split(' '),
+);
+/* Ids that are never read as some other member. */
+const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
+
+const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
+
+/* The words of one of a member's forms. `Noah's mother` names the mother: the owner
+   before a possessive `s` is not one of her words. */
+const formWords = (form: string): Set<string> => {
+  const words = idWords(form);
+  return new Set(words.filter((_, i) => words[i + 1] !== 's'));
+};
+
+/** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
+    read as the one roster member who has all its words in one form: the id, the name
+    or an alias. The narrator is reached by name or alias only. An exact id stands, and
+    so does one that fits nobody or several, or holds only titles and articles. This
+    reads a model reply against its own prompt's roster, before anything is saved; it
+    is not a matcher for stored cast ids (`buildCastResolver` is). */
+export function resolveReplySpeakers(
+  entries: Stage2UnitsOutput['u'],
+  roster: readonly RosterEntry[],
+): Stage2UnitsOutput['u'] {
+  const ids = new Set(['narrator', ...roster.map((c) => c.id)]);
+  const members = roster.map((c) => ({
+    id: c.id,
+    forms: [...(c.id === 'narrator' ? [] : [c.id]), c.name, ...(c.aliases ?? [])].map(formWords),
+  }));
+  const resolve = (who: string): string => {
+    if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
+    const words = idWords(who);
+    if (words.every((word) => isStopword(word) || TITLE_WORDS.has(word))) return who;
+    const fits = new Set(
+      members
+        .filter((m) => m.forms.some((form) => words.every((word) => form.has(word))))
+        .map((m) => m.id),
+    );
+    return fits.size === 1 ? [...fits][0] : who;
+  };
+  return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
+    if (!extras) return [n, w, resolve(who)];
+    const { split } = extras;
+    const resolved = split && { ...split, who: resolve(split.who) };
+    return [n, w, resolve(who), resolved ? { ...extras, split: resolved } : extras];
+  });
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
-    of the call's prompt, `narrator` included. The reply is accepted whole or
+    from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
+    the call's prompt; `narrator` counts as on it. The reply is accepted whole or
     rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
-  rosterIds: ReadonlySet<string>,
+  roster: readonly RosterEntry[],
 ): UnitsRehydrateResult {
   const ordered = orderUnitEntries(units.length, reply);
   if (!ordered.ok) {
@@ -519,7 +575,8 @@ export function rehydrateUnitsStage2(
       unknownSpeakers: null,
     };
   }
-  const { entries } = ordered;
+  const entries = resolveReplySpeakers(ordered.entries, roster);
+  const rosterIds = new Set(['narrator', ...roster.map((c) => c.id)]);
 
   const classes = classifyEchoes(
     body,
