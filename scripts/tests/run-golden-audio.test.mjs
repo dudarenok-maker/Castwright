@@ -320,6 +320,42 @@ test('warnIfGpuBusyForBless passes CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER th
   assert.match(warnings({ CUDA_VISIBLE_DEVICES: '0' })[0], /~93% util/);
 });
 
+// The production call passes neither `env` nor `log`, so their defaults are what
+// a real bless runs with.
+test('warnIfGpuBusyForBless reads process.env and logs through console.log by default', () => {
+  const keys = ['CUDA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER'];
+  const saved = keys.map((key) => process.env[key]);
+  const savedLog = console.log;
+  const logged = [];
+  const call = (visible) => {
+    process.env.CUDA_VISIBLE_DEVICES = visible;
+    logged.length = 0;
+    warnIfGpuBusyForBless({ spawn: () => ({ status: 0, stdout: '0\n93\n' }), isBless: true });
+    return [...logged];
+  };
+  try {
+    process.env.CUDA_DEVICE_ORDER = PCI;
+    console.log = (line) => logged.push(line);
+    const idleCardListed = call('0');
+    const busyCardListed = call('1');
+    console.log = savedLog;
+    assert.deepEqual(idleCardListed, []);
+    assert.equal(busyCardListed.length, 1);
+    assert.match(busyCardListed[0], /~93% util/);
+  } finally {
+    console.log = savedLog;
+    keys.forEach((key, i) => {
+      if (saved[i] === undefined) delete process.env[key];
+      else process.env[key] = saved[i];
+    });
+  }
+});
+
+test('the direct-invocation block runs the bless contention check with its defaults', () => {
+  const mainBlock = src.slice(src.indexOf('if (isDirectInvocation) {'));
+  assert.match(mainBlock, /^ {2}warnIfGpuBusyForBless\(\);/m);
+});
+
 // #2036 review round 2, finding R4: an absent/unparseable probe used to
 // return `null` here — indistinguishable at the console from "checked, GPU
 // idle". On a `--bless` run that permanently re-records thresholds, "I could
