@@ -26,10 +26,18 @@ export interface SeriesBooks {
   seriesBooks: SeriesBookEntry[];
   /** The books "Only this book" marks the picked row as apart from. */
   declineBooks: string[];
+  /** Server-side only: the matched rows of each entry's book, for "All books". */
+  books: SeriesBookRows[];
+}
+
+export interface SeriesBookRows {
+  entry: SeriesBookEntry;
+  bookDir: string;
+  rows: Array<{ id: string; state: SeriesBookEntry['state']; engine: TtsEngine; stored: unknown }>;
 }
 
 type Row = ChainRow & CastCharacter;
-type Facts = Pick<SeriesBookEntry, 'replaces' | 'switchEngine'> & { plays: boolean };
+type Facts = Pick<SeriesBookEntry, 'replaces' | 'switchEngine'> & { plays: boolean; engine: TtsEngine };
 
 /* What the row plays now, and what writing `voiceUuid` on it would replace. `row` has its
    dead slots left out. */
@@ -49,7 +57,8 @@ async function voiceFacts(
     const held = own?.name || own?.libraryUuid || copy.kind !== 'voice' ? own : copy.row.overrideTtsVoices?.[routed];
     plays = held?.libraryUuid === voiceUuid;
   }
-  if (plays) return { plays, switchEngine, replaces: null };
+  const engine: TtsEngine = switchEngine ? 'qwen' : routed;
+  if (plays) return { plays, switchEngine, engine, replaces: null };
 
   const found = new Set<SeriesBookEntry['replaces']>();
   if (slots?.qwen?.libraryUuid !== voiceUuid && copy.kind !== 'none') {
@@ -64,7 +73,7 @@ async function voiceFacts(
     found.add(coqui.provenance === 'cloned' ? 'clone' : 'my_voice');
   }
   const replaces = (['clone', 'my_voice', 'designed'] as const).find((k) => found.has(k)) ?? null;
-  return { plays, switchEngine, replaces };
+  return { plays, switchEngine, engine, replaces };
 }
 
 export async function findSeriesBooks(a: {
@@ -78,7 +87,7 @@ export async function findSeriesBooks(a: {
   writesCoqui: boolean;
   defaultEngine: TtsEngine;
 }): Promise<SeriesBooks> {
-  const none: SeriesBooks = { seriesBooks: [], declineBooks: [] };
+  const none: SeriesBooks = { seriesBooks: [], declineBooks: [], books: [] };
   if (a.state.isStandalone === true) return none;
   const pickedDir = resolve(a.bookDir);
   const others = (await scanSeriesBooksStrict(a.state.author, a.state.series)).filter(
@@ -131,7 +140,7 @@ export async function findSeriesBooks(a: {
             : facts.plays && membership === 'in'
               ? 'same'
               : 'differs');
-        return { ...facts, state, borrows: person.borrows(live[i]) || person.borrows(row) };
+        return { ...facts, id: row.id, stored: row, state, borrows: person.borrows(live[i]) || person.borrows(row) };
       }),
     );
     /* One entry per book: of several rows, the ones "all" would write speak for it. */
@@ -146,6 +155,11 @@ export async function findSeriesBooks(a: {
       borrows: judged.some((j) => j.borrows),
     };
     out.seriesBooks.push(entry);
+    out.books.push({
+      entry,
+      bookDir: book.bookDir,
+      rows: judged.map((j) => ({ id: j.id, state: j.state, engine: j.engine, stored: j.stored })),
+    });
     const theirPosition = book.state.seriesPosition;
     const later = position != null && theirPosition != null && theirPosition > position;
     if (entry.state === 'differs' && !entry.borrows && !later) out.declineBooks.push(entry.bookId);

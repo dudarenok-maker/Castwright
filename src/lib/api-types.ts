@@ -13471,7 +13471,10 @@ export interface operations {
                         /**
                          * @description Answers `series` - only this book, or all books in the series.
                          *     `book` separates this character from the same person in the other
-                         *     books ("Don't reuse"). `all` is not built yet and answers 400.
+                         *     books ("Don't reuse"). `all` gives the voice to this character and to
+                         *     every book listed `differs` (a `same` row gets the shared ids only;
+                         *     `kept_different`, `not_confirmed` and `other_language` books are left
+                         *     alone), all of them or none.
                          * @enum {string}
                          */
                         series?: "book" | "all";
@@ -13490,7 +13493,7 @@ export interface operations {
                         updated: number;
                         /** @description The row as written. Only with `confirm`. */
                         character?: components["schemas"]["Character"];
-                        /** @description One entry per book, for `confirm.series` `all` (not built yet). */
+                        /** @description One entry per book, the picked one first, for `confirm.series` `all`. */
                         books?: {
                             bookId: string;
                             title: string;
@@ -13550,7 +13553,7 @@ export interface operations {
             };
             /**
              * @description `bookId` or `characterId` missing, `confirm` not an object, or
-             *     `confirm.series` other than `book` (`all` is not built yet).
+             *     `confirm.series` other than `book` or `all`.
              */
             400: {
                 headers: {
@@ -13574,6 +13577,13 @@ export interface operations {
              *     in full; safe to repeat). The engine refusal below then does not apply: the server
              *     asks to switch instead.
              *
+             *     With `confirm.series` `all` the whole request is refused, naming the book,
+             *     when any book of the plan has a running analysis or design (`book_busy`), a
+             *     cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
+             *     be made ready there; `code: book_repaired_reload` for a repaired book not
+             *     reloaded yet; and, with no `code`, when the series changed while the voice
+             *     was being assigned (try again).
+             *
              *     The entry's consent has been revoked, or (cloned entries only) the
              *     character would route to an engine that isn't clone-capable — cloned
              *     voices render on Qwen or Coqui XTTS v2, never on a third engine — or
@@ -13595,7 +13605,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind";
+                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload";
                         needs?: ("replace" | "switch_engine" | "series")[];
                         /**
                          * @description The engine the character renders on now.

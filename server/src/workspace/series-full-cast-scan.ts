@@ -144,7 +144,7 @@ export async function scanSeriesBooksStrict(author: string, series: string): Pro
         try {
           cast = await readJson<CastJson>(castJsonPath(bookDir));
         } catch (e) {
-          throw new ScanBlindError(`cannot read the cast in ${bookDir}`, { cause: e });
+          throw new ScanBlindError(`cannot read the cast in ${bookDir}`, { cause: e, bookTitle: state.title });
         }
         out.push({ bookDir, state, characters: (cast?.characters ?? []).filter((c) => !!c.id) });
       }

@@ -9,7 +9,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { normaliseNameKey } from '../util/safe-id.js';
-import { hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
+import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
@@ -227,7 +227,8 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
     bookId: home.bookId,
     declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
   };
-  const pickedKey = voiceLinkId(picked, home.rows);
+  /* #6283 — as the rebaseline reads it: a row with a voice of its own can rejoin. */
+  const pickedKey = voiceLinkId(asRejoining(picked), home.rows);
   const step = await linkStepper(books);
   const leadsTo = (from: ChainRow, to: ChainRow): boolean => {
     const seen = new Set<ChainRow>([from]);
@@ -244,7 +245,7 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
       const candBookId = book.bookId as string;
       if (notLinkedToPair(picked, candBookId, cand.id) || notLinkedToPair(cand, source.bookId, picked.id)) return 'no';
       const same =
-        voiceLinkId(cand, book.rows) === pickedKey ||
+        voiceLinkId(asRejoining(cand), book.rows) === pickedKey ||
         (!BUCKET_IDS.has(cand.id) && intersects(tokensFor(cand), tokensFor(picked))) ||
         leadsTo(cand, picked) ||
         leadsTo(picked, cand);
