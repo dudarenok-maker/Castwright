@@ -44,10 +44,13 @@ Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). Before
 | A designed or imported voice whose file is gone | Refused: the voice's file is missing |
 | Picked book in another language than the voice, or the other engine not usable | Assigned; the server's existing warning is shown |
 | Chapters already generated | Not touched. The Drift Report flags them. The dialog says that they keep the old voice until they are generated again |
+| The books change between the question and an "All books" answer | Nothing is written. The dialog says so, shows the new list and asks again |
+| While the server is being asked | The dialog stays open: Back, Cancel, Close, Escape and the backdrop do nothing, as in the other dialogs that write |
+| A damaged `state.json` with no usable backup, in a folder the series uses | Refused, naming the folder relative to the library |
 
 ## The server contract
 
-`POST /api/voice-library/{voiceUuid}/assign` gets an optional `confirm: { replace?: boolean, switchEngine?: boolean, series?: 'book' | 'all' }`. Task 1 puts the whole contract into `openapi.yaml`.
+`POST /api/voice-library/{voiceUuid}/assign` gets an optional `confirm: { replace?: boolean, switchEngine?: boolean, series?: 'book' | 'all', seriesDigest?: string }`. Task 1 puts the whole contract into `openapi.yaml`.
 
 - **Without `confirm`** nothing changes: the profile drawer and the Cast side panel keep today's answers and writes.
 - **With `confirm`**:
@@ -70,7 +73,8 @@ Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). Before
      - `replace`: `hasVoice`, or `series: 'all'` was sent and an entry it would write has `replaces`;
      - `switch_engine`: `needsSwitch`, or `series: 'all'` was sent and an entry it would write has `switchEngine`;
      - `series`: any entry is `differs` or `borrows`.
-     Not empty: 409 `{ error, code: 'confirm_needed', needs, engine: routed, seriesBooks }`; nothing is written.
+     Not empty: 409 `{ error, code: 'confirm_needed', needs, engine: routed, seriesBooks, seriesDigest }`; nothing is written.
+     `seriesDigest` is a hash of `seriesBooks` and of the voices the picked and matched rows hold. `series: 'all'` must send it back. When it does not match, or is missing while there are other books to list, every answer counts as not given, `needs` is built again and, for a digest that no longer matches, `listChanged: true` is added.
   7. The write: `row` with today's slots, plus `ttsEngine: engine` always, `voiceState` kept when `'locked'`, else `'tuned'`, and no `matchFactors`. The answer also carries `character`, the row as written.
 
 Why `ttsEngine` and `voiceState` are always written: without the first, the Drift Report compares a chapter with its own old engine and a later change of the session engine silences the voice. Without the second, the stale-link clean-up of a re-analysis deletes a designed My voice from a `reused` row.
@@ -83,7 +87,7 @@ One helper, `series-voice-group.ts`, taken out of `voice-override-linked.ts` (`i
 - "Don't reuse" in either direction, or a separated uuid (`declineApart`): `apart`.
 - Same key by `voiceLinkId(row, rows)`, a shared name or alias as in the rebaseline, or joined through `matchedFrom`, directly or through a chain, in either direction, with retired ids resolved as `chainFollowers` does: `in`.
 
-`scanSeriesBooksStrict` finds the rows, in one walk over confirmed and unconfirmed books. A folder that cannot be listed or a cast that cannot be read gives the retryable `scan_blind` 409, never an empty list. A row is `apart` only once it matches as the same person. The answer is decided again on the fresh rows inside the locks.
+`scanSeriesBooksStrict` finds the rows, in one walk over confirmed and unconfirmed books. A folder that cannot be listed or a cast that cannot be read gives the retryable `scan_blind` 409, never an empty list. A `state.json` that does not parse, with no usable backup, says nothing about its series, so its folder decides: in an author and series folder that the series uses (the picked book's, the one its names give, or any matched member's) the request is refused (409, the folder relative to the library); anywhere else it is passed over. Only Assign uses this walk. A row is `apart` only once it matches as the same person. The answer is decided again on the fresh rows inside the locks.
 
 ## Only this book (`series: 'book'`)
 
@@ -91,7 +95,7 @@ The picked row is separated, in the same write as step 7:
 
 - a fresh `voiceUuid`, recorded with `recordSeparatedVoice(uuid)` (no second argument: only the empty record means "Don't reuse") before the cast write and forgotten again if that write fails. The My voice slots name the library voice, so no voice file is copied;
 - the old `voiceUuid` goes into `declinedVoiceUuids`, and into `declinedVoiceFrom` goes the book of every `differs` entry that does not borrow from this row and is not later in the series (lower, equal or unknown position), through `withDeclineMark`. `voiceState` is set after `withDeclineMark`, which can write `generated`. Later books are kept apart by the separated uuid alone: a mark on one would split the voice again at its next design, so the character could not keep the new voice from here on;
-- `sharedVoiceId` is left as it was.
+- the row has a voice of its own (`withOwnVoice`, #6283): a `sharedVoiceId` becomes `ownVoiceId`.
 
 These fields already survive saves, re-analysis and reparse.
 
@@ -109,23 +113,24 @@ These fields already survive saves, re-analysis and reparse.
 
 ## All books in the series (`series: 'all'`)
 
-The picked row and every `seriesBooks` entry with `state: 'differs'` get the voice. This is also the way back from a confirmed difference on the picked row.
+The picked row and every `seriesBooks` entry with `state: 'differs'` get the voice. This is also the way back from a confirmed difference on the picked row: with another voice from the dialog, which disables a row that already uses this one, or with the same voice through the API.
 
 - **Written on each row:** step 7, with its own `engine`; and the picked row's `voiceLinkId`, one `voiceUuid`, and `sharedVoiceId` by the rule of #6310's rebaseline, so that a later design reaches every row. The one `voiceUuid` is the picked row's, or a fresh one when it has none or is separated.
-- **On the picked row** `declinedVoiceFrom` and `declinedVoiceUuids` lose the books and voices of the rows written. Links stay.
+- **On every row written** `declinedVoiceFrom` and `declinedVoiceUuids` lose the picked book and voice and the books and voices of the rows written. Links stay.
 - **Left alone:** `kept_different`, `not_confirmed`, `other_language`, for clones too. The dialog names them before the user confirms. `same` rows get the shared ids only. In the picked book only the picked row is written.
-- **Locks:** `library-voice`, `withBookOps` over all the books, `withCastLocks` over all of them. The set is planned lock-free and decided again inside; a set that changed fails with a retry sentence.
+- **Locks:** `library-voice`, `withBookOps` over all the books, `withCastLocks` over all of them. The set is planned lock-free and decided again inside; a set that changed fails with a retry sentence, and a planned book that is gone is named.
 - **Refused as a whole, naming the book:** a book with a running analysis or design, a cast that cannot be read, a repaired book not read yet (`refuseUnreadRepairedBooks` for every id), a book folder with no id, a clone that cannot be made ready on the engine of a row to be written.
 - **A failed write** restores the casts already written, as `separateVoiceLocked` and `rollBack` in `qwen-voice.ts` do. If a restore fails too, the error names the books that were left changed.
-- The answer adds `books: [{ bookId, title, outcome: 'assigned' | 'left_alone' }]`. The browser mirrors only the row of the book it holds.
+- The answer adds `books: [{ bookId, title, outcome }]`: `assigned` got the voice, `unchanged` had it (`same`), `follows` is not written but borrows the voice from the picked row, `left_alone` the rest. With `series: 'book'`, `books` is sent only when later books borrow: the picked book and those, as `follows`.
 
 ## The browser
 
 - `realAssignLibraryVoice` keeps the message of a 409 and adds `code`, `needs`, `engine`, `seriesBooks` to the error. Any other refusal shows the server's sentence.
-- `assignLibraryVoiceFlow({ entry, bookId, characterId, confirm })` sends `modelKey: ui.ttsModelKey`, read when Assign is pressed, and always sends `confirm` (`{}` when there is no answer yet), so the card never writes unasked. It saves queued cast changes first when this tab holds a book, and returns `done` (with the warning), `confirm` (with the server's fields) or `failed` (with a message). On success it refreshes the library; if the tab still holds a book that was written it also mirrors that row with `mirrorCopiedVoice`, marks generated chapters stale and refreshes the voice cards, with the helpers of `src/store/assign-voice-shared.ts`. For "all", the row of a held book that is not the picked one is read again with `api.getBookState`. It never saves the row itself.
-- The question is one step: the facts, the choice when `series` is asked, and one confirm button that sends every answer at once. With "all" chosen it lists the voices that would be replaced per book, clones by name (read from that book's cast; otherwise "a cloned voice"), and the books left alone. A later book that borrows a designed voice is named in the borrow warning only, because it follows the new voice.
+- `assignLibraryVoiceFlow({ entry, bookId, characterId, confirm })` sends `modelKey: ui.ttsModelKey`, read when Assign is pressed, and always sends `confirm` (`{}` when there is no answer yet), so the card never writes unasked. It saves queued cast changes first when this tab holds a book, and returns `done` (with the warning), `confirm` (with the server's fields) or `failed` (with a message). On success it refreshes the library; if the tab still holds a book that was written it also mirrors that row with `mirrorCopiedVoice`, marks generated chapters stale and refreshes the voice cards, with the helpers of `src/store/assign-voice-shared.ts`. A held book that is not the picked one is read again with `api.getBookState` when `books` names it: the rows written for `assigned` and `unchanged` (no stale mark for `unchanged`), the linked rows whose voice now reads differently for `follows`. It never saves the row itself.
+- The question is one step: the facts, the choice when `series` is asked, and one confirm button that sends every answer at once. With "all" chosen it lists the voices that would be replaced per book, clones by name (read from that book's cast; otherwise "a cloned voice"), and the books left alone. A book that borrows the voice is named in the borrow warning only, never as left alone, because it follows the new voice.
 - The dialog re-reads the book library when it opens and shows loading, failed and empty states. It reads the chosen book's cast with `api.getBookState` and handles `null` and a failed read. The labels in the list are hints; the server decides.
-- The mock writes `MOCK_BOOK_STATES`, as `mockCopyVoice` does, and answers `confirm_needed`, `character` and `books`.
+- An "All books" confirm sends the question's `seriesDigest`. On `listChanged` the dialog shows the server's sentence and asks again from the start.
+- The mock writes `MOCK_BOOK_STATES`, as `mockCopyVoice` does, and answers `confirm_needed`, `character` and `books`. It has no borrowing rows and no damaged files.
 
 ## Invariants to preserve
 
@@ -134,7 +139,7 @@ The picked row and every `seriesBooks` entry with `state: 'differs'` get the voi
 3. The engine and the voice are written together or not at all. "Only this book" changes one cast file. "All books" changes every planned one or none, or the error names what was left changed.
 4. No series-wide voice write crosses a separation, in either direction, and a separated row never blocks one.
 5. No write reaches the library voice's own file.
-6. An answer for a book that this tab no longer holds, or for a dialog that was closed or moved to another book, changes nothing on screen.
+6. An answer for a book that this tab no longer holds changes nothing on screen. The dialog cannot be closed or moved to another book from its own controls while the call runs; if the screen goes away anyway, the answer changes nothing in it.
 7. Every control is at least 44 px on touch; the dialog fills the screen on phones.
 
 ## Tasks
