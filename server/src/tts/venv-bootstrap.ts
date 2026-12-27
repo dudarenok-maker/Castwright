@@ -93,6 +93,14 @@ export interface VenvBootstrapOptions {
    a running job to a page that did not start it (#433). */
 let registered: VenvBootstrap | null = null;
 
+/* #6319 — what runs after a runtime job has installed. index.ts sets it: the
+   Whisper files import this module, so it must not import them. */
+let afterRuntimeInstalled: (() => void) | null = null;
+
+export function setAfterRuntimeInstalled(fn: (() => void) | null): void {
+  afterRuntimeInstalled = fn;
+}
+
 export function registerVenvBootstrap(b: VenvBootstrap): void {
   registered = b;
 }
@@ -276,7 +284,8 @@ export class VenvBootstrap {
             error: err instanceof Error ? err.message : String(err),
           });
         })
-        .then(() => this.releaseAfterFailure(job)),
+        .then(() => this.releaseAfterFailure(job))
+        .then(() => this.callAfterInstalled(job)),
     );
     return job;
   }
@@ -305,6 +314,16 @@ export class VenvBootstrap {
       await supervisor.unparkAndStart();
     } catch (err) {
       console.warn('[venv-bootstrap] could not release the voice engine after the failed runtime job', err);
+    }
+  }
+
+  /** Once per job that ended as `installed`. A failure here is not the job's. */
+  private callAfterInstalled(job: VenvBootstrapJob): void {
+    if (job.status !== 'installed') return;
+    try {
+      afterRuntimeInstalled?.();
+    } catch (err) {
+      console.warn('[venv-bootstrap] the step after the runtime job failed', err);
     }
   }
 
@@ -457,7 +476,10 @@ export class VenvBootstrap {
     if (!job) return null;
     if (this.untouched.has(id) || this.updates.has(id)) return job;
     if (this.detectVenvFn(this.repoRoot) === 'complete' && job.status !== 'installed') {
+      /* A job still running calls this itself, when it ends. */
+      const ended = job.status === 'error';
       await this.finishInstalled(job, 'Done. Venv ready.');
+      if (ended) this.callAfterInstalled(job);
     }
     return this.jobs.get(id) ?? null;
   }

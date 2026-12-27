@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VenvBootstrap } from './venv-bootstrap.js';
+import { setAfterRuntimeInstalled, VenvBootstrap } from './venv-bootstrap.js';
 import { createSidecarSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
 import type { SpawnSidecarOpts } from './spawn-sidecar.js';
 
@@ -1072,5 +1072,80 @@ describe('VenvBootstrap and the NVIDIA driver check', () => {
     const job = await b.waitFor(b.start({ mode }).id);
     expect(job.status).toBe('error');
     expect(job.error).toBe(SENTENCE);
+  });
+});
+
+describe('the call after a runtime job (#6319)', () => {
+  afterEach(() => {
+    setAfterRuntimeInstalled(null);
+    vi.restoreAllMocks();
+  });
+
+  function job(exitCode: number, runtime: 'absent' | 'complete' = 'absent') {
+    let state: 'absent' | 'complete' = runtime;
+    const b = new VenvBootstrap({
+      repoRoot: '/repo-without-a-runtime',
+      detectVenvFn: () => state,
+      findPythonFn: () => ({ cmd: 'py', args: [] }),
+      getSupervisorFn: () => null,
+      spawnFn: (_cmd, args) => {
+        const check = args.includes('--check');
+        if (!check && exitCode === 0) state = 'complete';
+        return makeFakeChild(check ? 0 : exitCode) as never;
+      },
+    });
+    return b;
+  }
+
+  it.each([
+    ['install', 'absent'],
+    ['update', 'complete'],
+    ['rebuild', 'absent'],
+  ] as const)('%s: called once, after the job is installed', async (mode, runtime) => {
+    const b = job(0, runtime);
+    const seen: (string | undefined)[] = [];
+    setAfterRuntimeInstalled(() => seen.push(b.getActiveJob()?.status));
+    await b.waitFor(b.start({ mode }).id);
+    expect(seen).toEqual(['installed']);
+  });
+
+  it.each(['install', 'update', 'rebuild'] as const)('%s: not called for a failed job', async (mode) => {
+    const b = job(1);
+    const hook = vi.fn();
+    setAfterRuntimeInstalled(hook);
+    const done = await b.waitFor(b.start({ mode }).id);
+    expect(done.status).toBe('error');
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  it('a hook that throws is logged and does not change the job', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const boom = new Error('boom');
+    setAfterRuntimeInstalled(() => {
+      throw boom;
+    });
+    const b = job(0);
+    const done = await b.waitFor(b.start().id);
+    expect(done).toMatchObject({ status: 'installed', error: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('after the runtime job'), boom);
+  });
+
+  it('called when recheck promotes a failed job', async () => {
+    let state: 'absent' | 'complete' = 'absent';
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => state,
+      findPythonFn: () => ({ cmd: 'py', args: [] }),
+      getSupervisorFn: () => null,
+      spawnFn: () => makeFakeChild(0) as never,
+    });
+    const hook = vi.fn();
+    setAfterRuntimeInstalled(hook);
+    const failed = await b.waitFor(b.start().id);
+    expect(failed.status).toBe('error');
+    state = 'complete';
+    await b.recheck(failed.id);
+    await b.recheck(failed.id);
+    expect(hook).toHaveBeenCalledTimes(1);
   });
 });

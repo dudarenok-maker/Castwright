@@ -9,6 +9,8 @@
    isMainModule guard at the bottom of index.ts keeps `main()` from running
    merely because this test imports the module). */
 
+import { setAfterRuntimeInstalled } from './tts/venv-bootstrap.js';
+import { registerWhisperInstall, WhisperInstallBootstrap } from './tts/whisper-install-bootstrap.js';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1324,5 +1326,33 @@ describe('boot marks the runtime as in use while the extras run (#6264)', () => 
     }
     seen.push(isBootInRuntime());
     expect(seen).toEqual([false, true, false]);
+  });
+});
+
+/* #6319 — the real server start reaches the Whisper library step. */
+describe('bootStartSidecarAfterCoquiExtras and the Whisper graphics card library (#6319)', () => {
+  afterEach(() => {
+    setAfterRuntimeInstalled(null);
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['a start that ran', 'none'],
+    ['a start left to a runtime job', 'left-to-job'],
+  ] as const)('looks for it after %s', async (_name, outcome) => {
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    const install = new WhisperInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      gpuLibraryFn: () => 'missing',
+    });
+    const startLibrary = vi.spyOn(install, 'startGpuLibrary').mockReturnValue({} as never);
+    registerWhisperInstall(install);
+
+    await bootStartSidecarAfterCoquiExtras(
+      { start: vi.fn(async () => {}) },
+      Object.assign(async () => {}, { runtimeUpdate: async () => outcome }),
+    );
+    await vi.waitFor(() => expect(startLibrary).toHaveBeenCalledTimes(1));
   });
 });
