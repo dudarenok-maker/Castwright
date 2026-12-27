@@ -170,6 +170,8 @@ const post = (t: string, path: string, body: Row) =>
 const KEY = 'qwen-wren-uuid';
 let holderBookNow = 'Book One';
 let writeEntry: (e: any) => Promise<unknown>;
+let mintVoiceCopy: typeof import('./qwen-voice.js').mintVoiceCopy;
+let readCopyRecord: typeof import('../workspace/variant-base-rev.js').readCopyRecord;
 
 beforeAll(async () => {
   process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
@@ -192,6 +194,8 @@ beforeAll(async () => {
   const { bookStateRouter } = await import('./book-state.js');
   const { revisionsRouter } = await import('./revisions.js');
   ({ writeEntry } = await import('../workspace/voice-library.js'));
+  ({ mintVoiceCopy } = await import('./qwen-voice.js'));
+  ({ readCopyRecord } = await import('../workspace/variant-base-rev.js'));
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   app = express();
   app.use(express.json());
@@ -3013,6 +3017,138 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     expect(uuids.size).toBe(1);
     const file = c.route === 'a variant' ? '__angry' : c.route === 'the full-cast job' ? '__sad' : '';
     for (const r of group()) expect(readPt(`qwen-${r.voiceUuid}${file}`)).toBe('STAGED-BY-SIDECAR');
+  });
+
+  /* The bytes of every file a row renders: its base and its angry mood. */
+  const bytesOf = (t: string, id: string) => {
+    const r = readRow(t, id);
+    const angryFile = r.overrideTtsVoices?.qwen?.variants?.angry?.name;
+    return [ptOf(r), angryFile ? readPt(`qwen-${r.voiceUuid}__angry`) : null];
+  };
+
+  /* History: a follower moved onto a file of her own, and the key it was copied from was designed
+     again since. Her file says where it was copied from, but it is hers. */
+  const historyCases = Object.keys(routes).flatMap((route) =>
+    (['Wren', 'Two', 'Three'] as Who[]).flatMap((by) =>
+      [true, false].map((here) => ({ route, by, here, label: `${route} by ${by}, same book ${here}` })),
+    ),
+  );
+  it.each(historyCases)('after a move of her own: $label', async (c) => {
+    await start({ here: c.here, confirmed: true, marks: [], by: c.by });
+    rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const own = await mintVoiceCopy(KEY, true, true);
+    patch('Book Three', SPARROW, {
+      voiceUuid: own.voiceUuid,
+      ownVoiceId: 'wren',
+      voiceId: 'wren',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: own.key, variants: { angry: { name: `${own.key}__angry` } } } },
+    });
+    writePt(KEY, 'WREN-V1');
+    writePt(`${KEY}__angry`, 'WREN-ANGRY-V1');
+    const rows: Array<[Who, string, string]> = (['Wren', 'Two', 'Three'] as Who[]).map((who) => [
+      who,
+      ...at(who, c.here),
+    ]);
+    const before = rows.map(([, t, id]) => bytesOf(t, id));
+    await routes[c.route](...at(c.by, c.here));
+    rows.forEach(([who, t, id], i) => {
+      if (who !== c.by) expect([who, bytesOf(t, id)]).toEqual([who, before[i]]);
+    });
+  });
+
+  /* The same history made by the routes alone, then one more step. */
+  const override = (t: string, value: Row) =>
+    request(app)
+      .put(`/api/voices/${SPARROW}/override`)
+      .send({ override: value, scope: 'book', bookId: bookId(t) })
+      .then((res) => expect(res.status).toBe(200));
+  async function presetThenBack(t: string) {
+    const name = readRow(t, SPARROW).overrideTtsVoices.qwen.name;
+    await override(t, { engine: 'kokoro', name: 'bm_george' });
+    await override(t, { engine: 'qwen', name });
+  }
+  /** Put `tag` on the files of a row, so a later overwrite shows. */
+  const tag = (t: string, id: string, label: string) => {
+    const r = readRow(t, id);
+    writePt(`qwen-${r.voiceUuid}`, label);
+    if (r.overrideTtsVoices?.qwen?.variants?.angry) writePt(`qwen-${r.voiceUuid}__angry`, `${label}-ANGRY`);
+  };
+  it.each([
+    ['a design in Book Two', 'Two', 'the JSON design'],
+    ['Keep in Book Two', 'Two', 'Keep'],
+    ['an angry mood in Book Two', 'Two', 'a variant'],
+    ['a design in Book Three', 'Three', 'the JSON design'],
+    ['a second design of Wren', 'Wren', 'the JSON design'],
+  ] as const)('a follower with a voice of her own keeps it through %s', async (_name, by, route) => {
+    await start({ here: false, confirmed: true, marks: [], by });
+    rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    /* As a series rebaseline of Wren leaves them: all on her file, by her id. */
+    for (const t of ['Book Two', 'Book Three'])
+      patch(t, SPARROW, { voiceId: 'wren', ownVoiceId: undefined, sharedVoiceId: 'wren' });
+    await presetThenBack('Book Three');
+    await routes['a variant']('Book Three', SPARROW);
+    tag('Book Three', SPARROW, 'THREE');
+    await routes['the JSON design']('Book One', 'wren');
+    tag('Book One', 'wren', 'WREN-V1');
+    await presetThenBack('Book Two');
+    tag('Book Two', SPARROW, 'TWO-V1');
+    const rows: Array<[Who, string, string]> = (['Wren', 'Two', 'Three'] as Who[]).map((who) => [
+      who,
+      ...at(who, false),
+    ]);
+    const before = rows.map(([, t, id]) => bytesOf(t, id));
+    await routes[route](...at(by, false));
+    rows.forEach(([who, t, id], i) => {
+      if (who !== by) expect([who, bytesOf(t, id)]).toEqual([who, before[i]]);
+    });
+  });
+
+  it('two linked rows each given a voice of their own on one file both change with either', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Wren' });
+    patch('Book Three', SPARROW, { ownVoiceId: 'wren', voiceId: 'wren' });
+    for (const by of ['Book Two', 'Book Three']) {
+      writePt(KEY, 'WREN-VOICE');
+      await routes['the JSON design'](by, SPARROW);
+      const [two, three] = ['Book Two', 'Book Three'].map((t) => readRow(t, SPARROW));
+      expect(three.voiceUuid).toBe(two.voiceUuid);
+      expect(ptOf(two)).toBe('STAGED-BY-SIDECAR');
+      writePt(`qwen-${two.voiceUuid}`, 'WREN-VOICE');
+    }
+  });
+
+  it('a follower that declined the book of the row she links to keeps Wren safe from a design of hers', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    patch('Book Three', SPARROW, { declinedVoiceFrom: [bookId('Book Two')] });
+    await routes['the JSON design']('Book Four', SPARROW);
+    expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+  });
+
+  it.each(Object.keys(routes))(
+    '%s of a row marked against a book that still holds her voice keeps her followers with her',
+    async (route) => {
+      await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+      patch('Book Two', SPARROW, { declinedVoiceFrom: [bookId('Book One')] });
+      await routes[route]('Book Two', SPARROW);
+      expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+      expect(new Set(group().map((r) => r.voiceUuid)).size).toBe(1);
+    },
+  );
+
+  it('a group copy that is copied again, or designed on, no longer counts for the group', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Wren' });
+    const group1 = await mintVoiceCopy(KEY, true, true, 'some-row');
+    expect((await readCopyRecord(group1.key)).groupRoot).toBe('some-row');
+    for (const moved of [true, false]) {
+      const again = await mintVoiceCopy(group1.key, true, moved);
+      expect((await readCopyRecord(again.key)).groupRoot).toBeUndefined();
+    }
+    await routes['the JSON design']('Book One', 'wren');
+    const two = readRow('Book Two', SPARROW);
+    const key = two.overrideTtsVoices.qwen.name;
+    expect((await readCopyRecord(key)).groupRoot).toBeDefined();
+    await routes['the JSON design']('Book Two', SPARROW);
+    expect(await readCopyRecord(key)).toEqual({ from: [] });
   });
 
   it('a follower of a row that once declined that very book still moves with her', async () => {

@@ -406,16 +406,20 @@ const rendersStorageKey = (row: CastRow): boolean =>
 export const hasOwnMark = (row: CastRow): boolean =>
   !!row.ownVoiceId && row.ownVoiceId === row.voiceId && hasSlot(row as never) && rendersStorageKey(row);
 
+/* What a group's copy is recorded for: its marked row. */
+export const groupRootId = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
+
 /* The groups a write to the writer's key has to reckon with. `others` is scanVoiceHolders'
-   read of the library; `copiedFrom` answers the record a move leaves on its copy, which is
-   how a follower moved before its group's move stopped is still found. `leaving`: the writer is
+   read of the library; `copyRecord` answers the record a move leaves on its copy, which is
+   how a follower moved before its group's move stopped is still found. Only a copy made for
+   that group's own marked row counts: any other copy is a voice of the row's own. `leaving`: the writer is
    about to leave its key (a "Don't reuse" separation, an unconfirmed book's isolation), so its
    own group is not asked for, only the others. Read-only. */
 export async function planVoiceGroups(
   bookDir: string,
   writerId: string,
   others: OtherBook[],
-  copiedFrom: (key: string) => Promise<string[]>,
+  copyRecord: (key: string) => Promise<{ from: string[]; groupRoot?: string }>,
   leaving = false,
 ): Promise<VoiceGroups> {
   const selfDir = resolve(bookDir);
@@ -425,13 +429,16 @@ export async function planVoiceGroups(
   const writer = selfRows.find((c) => c.id === writerId);
   if (!writer || !self.bookId) return { holders: [] };
   const keyOf = (row: CastRow): string => qwenStorageKey(row, row.id);
-  const sources = new Map<string, string[]>();
+  const records = new Map<string, { from: string[]; groupRoot?: string }>();
   for (const row of [writer, ...books.flatMap((b) => b.rows.filter((c) => !!c.matchedFrom))]) {
     const key = keyOf(row);
-    if (!sources.has(key)) sources.set(key, await copiedFrom(key));
+    if (!records.has(key)) records.set(key, await copyRecord(key));
   }
-  const on = (row: CastRow, key: string): boolean =>
-    rendersStorageKey(row) && (keyOf(row) === key || !!sources.get(keyOf(row))?.includes(key));
+  /* Is the file at `fileKey` the voice at `key`, as the group of `root` has it? */
+  const copyOf = (fileKey: string, key: string, root: { book: OtherBook; row: CastRow }): boolean => {
+    const record = records.get(fileKey);
+    return record?.groupRoot === groupRootId(root.book.bookId!, root.row.id) && record.from.includes(key);
+  };
 
   interface At {
     book: OtherBook;
@@ -439,11 +446,12 @@ export async function planVoiceGroups(
   }
   /* The marked row the link chain above `start` leads to, the topmost one. */
   const rootOf = async (start: At): Promise<At | undefined> => {
-    const keys = new Set([keyOf(start.row), ...(sources.get(keyOf(start.row)) ?? [])]);
+    const startKey = keyOf(start.row);
+    const keys = new Set([startKey, ...(records.get(startKey)?.from ?? [])]);
     const seen = new Set<string>();
     let root: At | undefined;
     for (let at: At | undefined = start; at; ) {
-      if (hasOwnMark(at.row)) root = at;
+      if (hasOwnMark(at.row) && (keyOf(at.row) === startKey || copyOf(startKey, keyOf(at.row), at))) root = at;
       seen.add(rowKey(at.book.dir, at.row.id));
       const mf = at.row.matchedFrom as MatchedFrom;
       if (!mf?.bookId || at.row.declinedVoiceFrom?.includes(mf.bookId)) break;
@@ -462,7 +470,7 @@ export async function planVoiceGroups(
     const followers = await chainFollowers(
       resolve(book.dir),
       row,
-      (y) => on(y, key),
+      (y) => rendersStorageKey(y) && (keyOf(y) === key || copyOf(keyOf(y), key, { book, row })),
       books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
       /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
       new Set(),

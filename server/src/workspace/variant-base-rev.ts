@@ -113,12 +113,20 @@ export async function readCopiedAt(key: string): Promise<Record<string, string>>
   return (json?.copiedAt as Record<string, string> | undefined) ?? {};
 }
 
-export async function recordCopiedFrom(key: string, sourceKey: string): Promise<void> {
+/* The record with the marked row a group's move made this copy for, if one did. A copy made
+   for any other reason names none. */
+export async function readCopyRecord(key: string): Promise<{ from: string[]; groupRoot?: string }> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const root = json?.copiedForRow;
+  return { from: await readCopiedFrom(key), ...(typeof root === 'string' ? { groupRoot: root } : {}) };
+}
+
+export async function recordCopiedFrom(key: string, sourceKey: string, groupRoot?: string): Promise<void> {
   const copiedFrom = [sourceKey, ...(await readCopiedFrom(sourceKey))];
   const copiedAt = { ...(await readCopiedAt(sourceKey)), [sourceKey]: new Date().toISOString() };
   const path = qwenVoiceSidecarPath(key);
   const json = await readJson<Record<string, unknown>>(path);
-  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt });
+  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedForRow: groupRoot });
 }
 
 export async function clearCopiedFrom(key: string): Promise<void> {
@@ -127,6 +135,7 @@ export async function clearCopiedFrom(key: string): Promise<void> {
   if (json?.copiedFrom === undefined) return;
   delete json.copiedFrom;
   delete json.copiedAt;
+  delete json.copiedForRow;
   await writeJsonAtomic(path, json);
 }
 

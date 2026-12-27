@@ -110,6 +110,7 @@ import {
   unmovableHolderBook,
   unreadableSeriesBook,
   hasOwnMark,
+  groupRootId,
   type VoiceGroup,
   type VoiceGroups,
   voiceHeldBy,
@@ -127,7 +128,7 @@ import { nanoid } from 'nanoid';
 import {
   clearCopiedFrom,
   readBaseRev,
-  readCopiedFrom,
+  readCopyRecord,
   recordCopiedFrom,
   stampBaseRedesign,
   stampKeyVoiceId,
@@ -590,8 +591,13 @@ export interface VoiceCopy {
 
 /** #6243: copy a voice's files onto a fresh key. `undo` is for a caller whose own write then fails.
     `moved` (#6429): the copy is for a row that moves and keeps its voice, so it records the key it
-    came from; a voice the user chose does not. */
-export async function mintVoiceCopy(sourceKey: string, withVariants: boolean, moved = false): Promise<VoiceCopy> {
+    came from; a voice the user chose does not. `groupRoot`: the copy is for that marked row's group. */
+export async function mintVoiceCopy(
+  sourceKey: string,
+  withVariants: boolean,
+  moved = false,
+  groupRoot?: string,
+): Promise<VoiceCopy> {
   const voiceUuid = nanoid();
   const key = `qwen-${voiceUuid}`;
   const before = savesOf(sourceKey);
@@ -613,7 +619,7 @@ export async function mintVoiceCopy(sourceKey: string, withVariants: boolean, mo
     if (!files.includes(qwenVoicePtPath(key))) throw new VoiceFilesMissingError();
     if (moved) {
       files = [...new Set([...files, qwenVoiceSidecarPath(key)])];
-      await recordCopiedFrom(key, sourceKey);
+      await recordCopiedFrom(key, sourceKey, groupRoot);
     }
   } catch (e) {
     await undo();
@@ -835,7 +841,7 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   const none: VoiceGroups = { holders: [] };
   if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
-  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopiedFrom, leaving);
+  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopyRecord, leaving);
   return { scan, plan };
 }
 
@@ -856,7 +862,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     copy = { voiceUuid: key.slice('qwen-'.length), key, emotions: present, undo: async () => {} };
   } else {
     try {
-      copy = await mintVoiceCopy(group.key, group.hasVariants, true);
+      copy = await mintVoiceCopy(group.key, group.hasVariants, true, groupRootId(root.bookId, root.characterId));
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) throw e;
       if (keep) {
@@ -2885,12 +2891,12 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       let movedFrom: string | undefined;
       if (!p.preview && now.voiceId && now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
       /* #6429 -- one of a group (a row with a voice of its own and the rows that follow it) takes
-         the whole group off a file another character renders. Only when the design is about to
+         the whole group off a file another character renders, a row with a "Don't reuse" mark
+         included, so it needs no separation of its own below. Only when the design is about to
          land: not over a voice picked during the render, a series clone, or a lost render. */
       if (
         !p.preview &&
         confirmed &&
-        !(await needsDesignSeparation(p.bookDir, now)) &&
         !(p.skipIfSlotted && now.overrideTtsVoices?.qwen?.name) &&
         !(p.refuseIfSeriesCloned && !p.emotion && (await seriesClonedOnRowsVoice(now, shareSeries, p.bookDir))) &&
         (await exists(qwenVoicePtPath(voiceId)))
