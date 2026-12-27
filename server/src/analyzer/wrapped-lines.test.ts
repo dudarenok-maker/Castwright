@@ -421,3 +421,45 @@ describe('joinWrappedLines: a misprinted closing mark (#6388)', () => {
     ]);
   });
 });
+
+/* #6301 — Markdown reaches the rule with its block marks: none may be glued to a paragraph. */
+describe('joinWrappedLines: headings, lists and tables', () => {
+  const LIST = [
+    '- every cask the master had counted and\nwritten down.',
+    '- every coil of rope that was lying on\nthe quay.',
+  ];
+  it.each([
+    ['a heading that fills its line', ['## What the master wrote that winter']],
+    ['dashed list items', ['- every cask the master counted that day', '- every coil of rope upon the old quay']],
+    ['starred list items', ['* every cask the master counted that day', '+ every coil of rope upon the old quay']],
+    ['numbered list items', ['1. every cask the master counted that day', '2) every coil of rope upon the old quay']],
+    ['table rows', ['| one  | salt fish packed in autumn |', '| two  | lamp oil from the chandler |']],
+  ])('keeps %s on lines of their own, with blank lines or without', (_name, block) => {
+    for (const body of [
+      [...BASE, ...block, P1].join('\n'),
+      [...BASE, block.join('\n'), P1].join('\n\n'),
+    ]) {
+      const paragraphs = join(body) as string[];
+      expect(paragraphs.slice(0, 3)).toEqual(BASE.map(flat));
+      expect(paragraphs[3]).toBe(block[0]);
+      expect(paragraphs[4]?.startsWith(block[1] ?? flat(P1))).toBe(true);
+    }
+  });
+
+  it('starts a list item on its own line after an item that wraps', () => {
+    const paragraphs = join([...BASE, ...LIST].join('\n\n').replace(/\n\n- every coil/, '\n- every coil'));
+    expect((paragraphs as string[]).slice(3)).toEqual(LIST.map(flat));
+  });
+
+  it('still joins a wrapped line that starts with a spaced dash inside a sentence', () => {
+    expect(after('The harbour master had only one rule\n- and it was not one that he kept.')).toEqual([
+      'The harbour master had only one rule - and it was not one that he kept.',
+    ]);
+  });
+
+  it('still joins a wrapped line that starts with a year', () => {
+    expect(after('The harbour wall had been rebuilt in\n1914. Nobody on the quay remembered it.')).toEqual([
+      'The harbour wall had been rebuilt in 1914. Nobody on the quay remembered it.',
+    ]);
+  });
+});

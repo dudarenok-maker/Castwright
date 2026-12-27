@@ -31,7 +31,7 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 
 - [ ] A build of this branch (or its merge) on the box, server restarted.
 - [ ] Two English books the operator owns, plus *The Coalfall Commission* (`server/src/__fixtures__/the-coalfall-commission.md`, imported as a book).
-- [ ] The two measured books have no line breaks inside their paragraphs (an EPUB, not a PDF or a hard-wrapped `.txt`): a wrapped chapter whose lines are not joined runs full text and is not measured. Since #6301 one whose lines are joined (`joined wrapped lines ch=<id>` in the log) makes a units call; in `shadow` it writes a record, and the aggregate script counts every record in the directories it is given.
+- [ ] The two measured books have no line breaks inside their paragraphs (an EPUB, not a PDF or a hard-wrapped `.txt`): a wrapped chapter whose lines are not joined runs full text and is not measured. Since #6301 one of any book format whose lines are joined (`joined wrapped lines ch=<id>` in the log) makes a units call; in `shadow` it writes a record, and the aggregate script counts every record in the directories it is given.
 - [ ] The structure engine on (`analyzer.structure.enabled`), `allowCloudFallback` off for the Group B row.
 - [ ] A model and context size recorded for the run (name, `numCtx`).
 
@@ -123,7 +123,7 @@ Legs 1 to 3 passed in Run 1. The gate code has changed since build `0fc681f8` (l
 1. Knob at `compact`, a Russian chapter: `skipped: language=ru engine=local` is logged once and no `stagec2-ch*` file is written.
 2. Knob at `compact` with `prompt.sentenceAttribution` forked: the fork skip line appears once and no `stagec2-ch*` file is written.
 3. Knob at `compact` with `analyzer.structure.enabled` off: `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
-4. Knob at `compact`, one prose chapter of an English PDF: `skipped: line breaks inside paragraphs ch=<id> (source)` is logged once for it and no `stagec2-ch*` file is written. This leg is new since Run 1.
+4. Knob at `compact`, one prose chapter of an English PDF: `joined wrapped lines ch=<id>` is logged once for it, a `stagec2-ch*` file is written, and the sentences shown for it are whole. This leg is new since Run 1.
 5. Knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs (a Project Gutenberg file): `joined wrapped lines ch=<id>` is logged once and a `stagec2-ch*` file is written. Read the chapter in the manuscript view: every sentence is whole, none is cut at a line end of the file, and none has a stray hyphen. This leg is new since Run 1 (#6301).
 
 Result: ______

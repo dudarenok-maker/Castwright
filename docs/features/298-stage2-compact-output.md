@@ -59,7 +59,7 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 
-> Status: built. The rule (`server/src/analyzer/wrapped-lines.ts`) is used by the structure engine and script review (#6303, next section), and since 2026-12-26 by the short format, for **hard-wrapped plain text only** (#6301, "Which sources are joined"). PDFs stay on the long format until a comparison with a real model has been run: they miss three of the limits (see "Results" and "Open choices"). An independent check on 2026-12-26 refuted several statements in this section; they are corrected below.
+> Status: built. The rule (`server/src/analyzer/wrapped-lines.ts`) is used by the structure engine and script review (#6303, next section), and by the short format, for every book format since 2026-12-27 (#6301, "Which sources are joined"). An independent check on 2026-12-26 refuted several statements in this section; they are corrected below.
 
 ### The structure engine on wrapped chapters (#6303, built)
 
@@ -129,20 +129,21 @@ Books analysed before the fix need a new analysis.
 
 ### Which sources are joined
 
-`joinForUnits(body, conventions, source)` (`server/src/analyzer/stage2-wrapped.ts`) decides, from the manuscript's stored format. A source is in only when the rule met its limits on real files of that kind:
+One rule (owner decision, 2026-12-27: "we don't want to have different pathways for different book formats"): an English chapter with line breaks inside its paragraphs gets the short format on its joined lines when `joinWrappedLines` accepts its text. The file type is not asked. PDF, `.txt` with or without blank lines between paragraphs, `.md`, EPUB and MOBI take the same path, and so does a caller that names no format. A chapter the rule refuses (`no-evidence`, `uneven-width`, `verse`, `still-wrapped`) stays on the long format. `structureText` already joins every format this way (#6303), so the structure engine and the short format now agree.
 
-| Source | Short format on joined text | Why |
-|---|---|---|
-| Plain text (`.txt`, pasted text), blank lines between paragraphs | **yes** | Gutenberg `.txt`: L1 99.90, L2 99.82, L3 99.80, limit 99.5 |
-| Plain text without blank lines between paragraphs | no | looks like a PDF; re-wrapped books give L3 98.16 to 98.73 |
-| PDF | no | L1 99.48, L2 98.54, L3 98.13; waits for the comparison |
-| `.md` | no | no hard-wrapped file was measured. Lists and other markup may behave differently |
-| EPUB, MOBI | no | not measured as wrapped. Of 1,239 EPUB chapters none is accepted, so hardly anything is lost |
-| any other caller (the eval harness) | no | it names no source |
+**What was not met or not measured when this was decided:**
 
-- **Layout.** Blank lines separate the paragraphs when the stored chapter has at least 0.6 blocks between blank lines for each joined paragraph. On 1,497 accepted `.txt` chapters this agrees with the rule's own layout test for 1,472. Of 112 chapters without blank lines (all in Shakespeare's plays) 10 pass, of 1,643 accepted PDF chapters 1 does.
-- **To turn PDFs on**, set `pdf: 'all'` in `JOINED_LAYOUTS`. `runs every chapter of a parsed PDF as full text`, the `pdf` cases beside it, the knob's help text and the table above then change with it.
-- **Known limits of the `.txt` result.** The pooled limits hold, but not every per-chapter floor: 13 of 213 accepted held-back chapters are below one, nine of them the Project Gutenberg licence at the end of a book. Only Project Gutenberg files were measured. No model has read joined text yet: the short format's own accuracy was measured on unwrapped text.
+- **PDFs** miss three join limits: L1 99.48, L2 98.54, L3 98.13 against 99.5 (the independent check), and L4 (see "Results").
+- **Plain text without blank lines between paragraphs** missed one limit: re-wrapped books give L3 98.16 to 98.73, mark 99.5.
+- **Wrapped `.md`, EPUB and MOBI** were not measured. Of 1,239 EPUB chapters none is accepted.
+- **The model comparison on PDFs missed its own pass marks** (limits written before the first call, model `qwen38-cw-iq3-80k`). On 118 labelled passages set as PDF pages the right speaker was named for 89.07% with the long format and 89.57% with the short one: +0.50 (95% interval -1.77 to +3.11; mark: low end -1.5 or higher). On 30 passages from real PDFs the same speaker as on the clean text was named for 90.30% and 91.17%: +0.87 (-6.44 to +8.42; mark: low end -3.0 or higher). 7 of those 30 short replies fell back to long (mark: at most 20%), all `unknown-speaker`. No sentence held a line break. Time: 221 to 50 minutes and 55 to 23 minutes. The cast lists of the 30 real-PDF passages were made by a script, stopped at 12 names and held non-names, so the 23% is not a fair figure of the fallback rate.
+
+**The owner turned PDFs on anyway**, because the short format was not less accurate in either set and is 2 to 4 times faster. No full re-run is planned.
+
+**Markdown block marks.** An `.md` body keeps its list marks, its table bars and the headings that are not chapter headings, so the rule reads them from the text, whatever the format. A break is kept before a line that starts a heading or a table row, after a line that is a heading or a whole table row, and before a list item. A list mark counts as one after a finished line, a colon or a dash, or inside a list; in the middle of a sentence it is a spaced dash, or a number the wrap put first. On the 5,238 wrapped English chapters of the stored corpora this changes 3 (1 of 2,294 PDF, 2 of 2,349 `.txt`); accepted and refused chapters are the same. Scene breaks (`* * *`, `***`, `---`) never joined.
+
+- **Known limits of the `.txt` result.** The pooled limits hold, but not every per-chapter floor: 13 of 213 accepted held-back chapters are below one, nine of them the Project Gutenberg licence at the end of a book. Only Project Gutenberg files were measured.
+- **Known limits of Markdown.** A block quote is joined into one paragraph and keeps its `>` marks inside the text. A paragraph that follows a list with no blank line is read as part of the last item, as Markdown reads it. A chapter with three or more wrapped list items that start lower-case and end without a full stop can be refused.
 
 ### Pass limits (written before measuring)
 
@@ -260,9 +261,8 @@ Every source "Which sources are joined" leaves out; verse, plays and lists; chap
 All built (#6303, #6301).
 
 - **`server/src/analyzer/wrapped-lines.ts`** (pure): `hasWrappedLines` (moved from `stage2-output-shape.ts`), `joinWrappedLines(body, conventions): { text: string } | { reason: 'no-evidence' | 'uneven-width' | 'verse' | 'still-wrapped' }`, `breaksAreWraps` and `structureText`. The abbreviations come from the language's conventions.
-- **`server/src/analyzer/stage2-wrapped.ts`** (pure): `JOINED_LAYOUTS` and `joinForUnits`, see "Which sources are joined".
-- **`attributeChapterStage2`** (`server/src/routes/analysis.ts`): when `wrapped` is true, no `'full'` override is set, the language has conventions and the analyzer has `runStage2ChapterUnits`, it resolves the shape once with the same latch. Only for `units` or `shadow` it calls `joinForUnits` with the manuscript's format, which both jobs pass as `manuscriptFormat`. On success one local `chapter` with the joined body and `wrapped = false` hold for the rest of the function: `buildPrompt`, the chunker's `body` and `charBudget`, the structure engine, escalation and `annotateSceneBreaks`. `opts.chapter.body` is not read after that point. On a reason, nothing changes but the log line.
-- **Log**, once per chapter: `[analysis:stage2-units] joined wrapped lines ch=<id>`, or the skip line with the reason at its end: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id> (<reason>)`. The reasons are the rule's four, `source`, `no-blank-lines` and `language`.
+- **`attributeChapterStage2`** (`server/src/routes/analysis.ts`): when `wrapped` is true, no `'full'` override is set, the language has conventions and the analyzer has `runStage2ChapterUnits`, it resolves the shape once with the same latch. Only for `units` or `shadow`, and only for English, it calls `joinWrappedLines`, see "Which sources are joined". On success one local `chapter` with the joined body and `wrapped = false` hold for the rest of the function: `buildPrompt`, the chunker's `body` and `charBudget`, the structure engine, escalation and `annotateSceneBreaks`. `opts.chapter.body` is not read after that point. On a reason, nothing changes but the log line.
+- **Log**, once per chapter: `[analysis:stage2-units] joined wrapped lines ch=<id>`, or the skip line with the reason at its end: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id> (<reason>)`. The reasons are the rule's four and `language`.
 - `buildStage2Units`, `renderUnitLines`, `rehydrateUnitsStage2`, `stage2-chunk.ts`, `aligner.ts`, `scene-breaks.ts` and both prompt builders need no change.
 
 ### Tests
@@ -286,7 +286,7 @@ The base text below is invented; `/` is a line end and the column is about 40. *
 13. for every accepted case, text and body are equal once whitespace and hyphens are taken out, and `hasWrappedLines` is false for the result;
 14. every PDF fixture in `parsers/__fixtures__`: the outcome per chapter as a snapshot of reasons (the prototype joins every wrapped chapter but one in `folio-header-roman` and the one in `structure-typo-sections`, both `still-wrapped`).
 
-`analysis.stage2-units.test.ts`, built with a wrapped copy of *The Coalfall Commission* instead of the text above (`a chapter with its wrapped lines joined`; the sources and layouts are in `stage2-wrapped.test.ts`, the two jobs in `analysis.stage2-units.jobs.test.ts`):
+`analysis.stage2-units.test.ts`, built with a wrapped copy of *The Coalfall Commission* instead of the text above (`a chapter with its wrapped lines joined`; every book format through both jobs is in `analysis.stage2-units.jobs.test.ts`, the Markdown block marks in `wrapped-lines.test.ts`):
 
 15. a wrapped chapter runs units: the prompt's `<text>` and the numbered lines hold the joined text, the stored sentences hold no line break, and the skip line is not logged;
 16. over several chunks, every chunk and its preceding context come from the joined text, and a cut falls between paragraphs;
@@ -298,7 +298,7 @@ The base text below is invented; `/` is a line end and the column is about 40. *
 
 ### Open choices
 
-1. **PDFs: still open.** (b) below is built. (a) Use the short format for both layouts and accept the PDF misses above. (b) Use it for the blank-line layout of plain text only, where every pooled limit holds (a few chapters are under the floor), and leave PDFs on the long format. (c) First keep each line's x position in the PDF parser. Next: a comparison of both formats on PDF chapters with the local model, its limits written in advance (`C:\Claude\castwright-corpus\6301\pdf-compare`, outside the repo; prepared, not run). It decides between (a) and (c). The serious error, a lost paragraph end that merges two speakers, happened 28 times in 67,463 paragraph ends. Most other unit differences are a tag counted as narration: the tag stays with the narrator, but the line before it can lose its evidence. The limits were set before measuring and PDFs do not meet them, so this is not for the implementer to wave through.
+1. **PDFs: decided 2026-12-27.** The short format is used for them and for every other format, on the text alone ("Which sources are joined"). Keeping each line's x position in the PDF parser, which would raise L2 and L3, is not part of this design. The serious error, a lost paragraph end that merges two speakers, happened 28 times in 67,463 paragraph ends.
 2. **Running headers and footers.** Dropping them from the text that is read would let most of those PDF chapters in and stop them being read aloud, but it removes printed text. Not part of this design.
 
 ## Revision 2026-12-24: the reply carries the unit number
@@ -661,7 +661,7 @@ Otherwise the call is today's full-text call, byte-identical. A skip is logged o
 
 ### Wrapped text (added 2026-12-24, after PR review)
 
-In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed, unless its lines are joined first (#6301, hard-wrapped plain text only). Joining needs evidence, because some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
+In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed, unless its lines are joined first (#6301, any book format). Joining needs evidence, because some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
 
 `hasWrappedLines(body)` (`wrapped-lines.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
 
@@ -798,7 +798,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
-- **Wrapped chapters** run full text, so the saving is lost on PDFs. Hard-wrapped plain text gets the short format when its lines can be joined (#6301).
+- **Wrapped chapters** the join rule refuses, and those in other languages than English, run full text, so the saving is lost there (#6301).
 - **The wrapped-text rule can miss.** A chapter with only one or two wrapped lines, or wrapped lines that are under 2% of it, still gets the short format, and those sentences are cut at the line end. So is a list of unended lines set apart by blank lines.
 - **Line-by-line verse in an EPUB or MOBI usually gets the short format.** The extractors leave a blank line after each verse line when the source has a newline after `<br/>`, or puts each line in its own `<p>`, so the second sign counts nothing, and each line is stored as its own sentence. PR review ran the detector over 100 EPUB books: 34 chapters of 50 units or more stay short with at least 25% of their units cut at a line end, in 15 of the books (mostly poetry collections, but some novels too). Accepted: ignoring blank lines in the second sign would send 292 of the 2,891 EPUB chapters to full text, up from 134. The effect on the audio was not measured.
 - **A body that holds `</text>`** closes the prose block early. The text after it is the same book text the long format sends unwrapped, and the reply is checked the same way.
@@ -830,7 +830,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 10. The units and full skills share "Attribution heuristics" and "Splitting dialogue from narrative tags" word for word, and "Emotion delivery" except its tag-rule bullet.
 11. Units tile every non-whitespace character of a paragraph that holds a word character exactly once, and every unit holds a word. A paragraph with no word character (Coalfall Chapter One's closing `---`) yields no unit.
 12. `stage2-units.ts` is pure: no I/O, no model calls, no config reads.
-13. A chapter whose body has line breaks inside its paragraphs (`hasWrappedLines`, decided on the whole body) takes the units path, in `compact` or `shadow`, only with its lines joined, and only from a source in `JOINED_LAYOUTS` (#6301). Otherwise its prompt is the full-text one, byte for byte, on the stored lines. Within one chapter every call reads the same text.
+13. A chapter whose body has line breaks inside its paragraphs (`hasWrappedLines`, decided on the whole body) takes the units path, in `compact` or `shadow`, only with its lines joined: an English chapter whose text `joinWrappedLines` accepts, whatever the book's format (#6301). Otherwise its prompt is the full-text one, byte for byte, on the stored lines. Within one chapter every call reads the same text.
 
 ## Task breakdown
 
