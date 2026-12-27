@@ -263,6 +263,7 @@ import {
   renderUnitLines,
   rehydrateUnitsStage2,
   resolveReplySpeakers,
+  resolveSentenceSpeakers,
   orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
@@ -3838,14 +3839,18 @@ async function runShadowCall(c: {
       const echoClasses = entries
         ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
         : null;
+      /* The units side is read with resolved ids, so the long sides are too: in this
+         comparison only. */
+      const resolved = (reply: typeof fullA) =>
+        reply ? resolveSentenceSpeakers(reply.sentences, c.roster) : null;
       const compared = compareUnitsWithFull(
         c.body,
         c.units,
         rebuilt?.ok ? rebuilt : null,
         entries,
         echoClasses,
-        fullA?.sentences ?? null,
-        fullB?.sentences ?? null,
+        resolved(fullA),
+        resolved(fullB),
       );
       const record: ShadowRecord = shadowRecordSchema.parse({
         unitCount: c.units.length,

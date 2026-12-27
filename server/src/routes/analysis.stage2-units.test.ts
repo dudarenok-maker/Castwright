@@ -288,6 +288,34 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     expect(lostSpeakers![0].given).toEqual({ narrator: lostSpeakers![0].units.length });
   });
 
+  /* #6489 — a shortened id is the same person on every side of the comparison. */
+  it('resolves shortened ids in the full replies for the comparison only', async () => {
+    const hale = { ...STAGE1.characters[0], id: 'mrs-adeline-hale', name: 'Mrs. Adeline Hale', aliases: [] };
+    const asShort = async (c: StageCall) => ({
+      sentences: paragraphSentences(c.inputBody!).map((s) => ({ ...s, characterId: 'adeline' })),
+    });
+    const double = shadowDouble({
+      fullA: asShort,
+      fullB: asShort,
+      units: async (_m, _c, _p, call) => ({
+        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'adeline'] as [number, string, string]),
+      }),
+    });
+    const result = await run(double.analyzer, CHAPTER, {
+      stage1: { ...STAGE1, characters: [...STAGE1.characters, hale] },
+    });
+    const record = await readRecord();
+
+    expect(record.verdict).toBe('accepted');
+    for (const side of [record.unitsVsFullA!, record.fullBVsFullA!]) {
+      expect(side.agreeingChars).toBe(side.comparedChars);
+    }
+    expect(record.lostSpeakers).toEqual([]);
+    const stored = result.sentences.map((s) => s.characterId);
+    expect(stored).toContain('adeline');
+    expect(stored).not.toContain(hale.id);
+  });
+
   it('compares a reply sent out of order by its numbers, not its array order', async () => {
     const speaker = (i: number) => ['a', 'b', 'c'][i % 3];
     /* The three made-up speakers go on the roster, so U2 accepts them. */

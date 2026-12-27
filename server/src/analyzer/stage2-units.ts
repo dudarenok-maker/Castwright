@@ -609,6 +609,18 @@ export function resolveReplySpeakers(
   });
 }
 
+/** `resolveReplySpeakers` for a full-text reply's sentences (`shadow`'s comparison). */
+export function resolveSentenceSpeakers(
+  sentences: readonly SentenceOutput[],
+  roster: readonly RosterEntry[],
+): SentenceOutput[] {
+  const resolved = resolveReplySpeakers(
+    sentences.map((s) => [s.id, '', s.characterId]),
+    roster,
+  );
+  return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
     from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
     the call's prompt; `narrator` counts as on it. The reply is accepted whole or
