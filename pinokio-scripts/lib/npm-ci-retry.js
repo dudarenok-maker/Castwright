@@ -2,7 +2,8 @@
 // indexer or a stray process can hold a file while `npm ci` removes node_modules,
 // which would otherwise stop the Pinokio step and leave the folder half-removed.
 //
-// CLI: `node pinokio-scripts/lib/npm-ci-retry.js [--prefix server]`.
+// CLI: `node pinokio-scripts/lib/npm-ci-retry.js [--prefix server] [--retry-action Install]`.
+// --retry-action names the Pinokio button the final lock line sends the user to.
 // Built-ins only: `npm ci` deletes node_modules before it reinstalls.
 //
 // Pinokio stops a shell.run step when its output matches an error pattern (`Error:`,
@@ -58,6 +59,7 @@ async function runNpmCi({
   write = (text) => process.stderr.write(text),
   attempts = 4,
   delaysMs = [2000, 5000, 10000],
+  retryAction = 'Update',
 } = {}) {
   const args = [...(prefix ? ['--prefix', prefix] : []), 'ci', '--include=dev'];
   for (let attempt = 1; ; attempt += 1) {
@@ -79,18 +81,22 @@ async function runNpmCi({
     else if (lock) {
       log(
         `Error: npm ci still hit a file lock after ${attempts} attempts. Close Castwright and ` +
-          'anything else using its folder, then run Update again.',
+          `anything else using its folder, then run ${retryAction} again.`,
       );
     } else log(`Error: npm ci failed with exit code ${code}.`);
     return code;
   }
 }
 
-module.exports = { runNpmCi };
+function parseArgs(argv) {
+  const value = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
+  return { prefix: value('--prefix'), retryAction: value('--retry-action') };
+}
+
+module.exports = { runNpmCi, parseArgs };
 
 if (require.main === module) {
-  const at = process.argv.indexOf('--prefix');
-  runNpmCi({ prefix: at === -1 ? undefined : process.argv[at + 1] }).then(
+  runNpmCi(parseArgs(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code;
     },

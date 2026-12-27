@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
-const { runNpmCi } = require('./npm-ci-retry.js');
+const { runNpmCi, parseArgs } = require('./npm-ci-retry.js');
 
 const PATTERN = /error:|errno/i;
 
@@ -96,6 +96,23 @@ test('EBUSY on every run resolves npm’s code after all attempts and says so', 
     h.terminal().trimEnd().split('\n').at(-1),
     'Error: npm ci still hit a file lock after 4 attempts. Close Castwright and anything else using its folder, then run Update again.',
   );
+});
+
+test('during Install the final lock line says to run Install again', async () => {
+  const h = harness([{ code: 1, stderr: LOCK_STDERR('EBUSY') }]);
+  await runNpmCi({ ...h.options, retryAction: 'Install' });
+  assert.equal(
+    h.terminal().trimEnd().split('\n').at(-1),
+    'Error: npm ci still hit a file lock after 4 attempts. Close Castwright and anything else using its folder, then run Install again.',
+  );
+});
+
+test('the CLI reads --prefix and --retry-action', () => {
+  assert.deepEqual(parseArgs([]), { prefix: undefined, retryAction: undefined });
+  assert.deepEqual(parseArgs(['--prefix', 'server', '--retry-action', 'Install']), {
+    prefix: 'server',
+    retryAction: 'Install',
+  });
 });
 
 test('prefix adds --prefix to the npm command, and no prefix leaves it out', async () => {

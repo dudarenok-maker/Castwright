@@ -67,7 +67,7 @@ module.exports = {
         path: APP_ROOT,
         conda: CONDA,
         env: { NODE_ENV: '' },
-        message: 'node pinokio-scripts/lib/npm-ci-retry.js',
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js --retry-action Install',
       },
     },
     {
@@ -82,7 +82,7 @@ module.exports = {
         path: APP_ROOT,
         conda: CONDA,
         env: { NODE_ENV: '' },
-        message: 'node pinokio-scripts/lib/npm-ci-retry.js --prefix server',
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js --prefix server --retry-action Install',
       },
     },
     {

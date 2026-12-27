@@ -140,6 +140,11 @@ const NPM_CI_PAIRS = [
   [HELPER, 'npm ci --include=dev'],
   [`${HELPER} --prefix server`, 'npm --prefix server ci --include=dev'],
 ];
+// install.js tells the helper which button to name if a lock never clears.
+const INSTALL_PAIRS = NPM_CI_PAIRS.map(([helper, fallback]) => [
+  `${helper} --retry-action Install`,
+  fallback,
+]);
 const HELPER_EXISTS =
   "exists('lib/npm-ci-retry.js') || exists('pinokio-scripts/lib/npm-ci-retry.js')";
 const scriptSteps = (name) => require(path.join(LAUNCHER_DIR, `${name}.js`)).run;
@@ -159,7 +164,7 @@ test('update.js runs both npm ci steps through the retry helper (#6460)', () => 
 
 test('install.js runs the retry helper when the checked-out release has it (#6460)', () => {
   const steps = scriptSteps('install');
-  for (const [helper] of NPM_CI_PAIRS) {
+  for (const [helper] of INSTALL_PAIRS) {
     const step = steps.find((s) => s.params.message === helper);
     assert.ok(step, `install.js: no "${helper}" step`);
     assert.equal(step.when, `{{${HELPER_EXISTS}}}`);
@@ -170,7 +175,7 @@ test('install.js runs the retry helper when the checked-out release has it (#646
 
 test('install.js falls back to bare npm ci, under the negated condition, next to each helper step (#6460)', () => {
   const steps = scriptSteps('install');
-  for (const [helper, fallback] of NPM_CI_PAIRS) {
+  for (const [helper, fallback] of INSTALL_PAIRS) {
     const at = steps.findIndex((s) => s.params.message === helper);
     const step = steps[at + 1];
     assert.ok(at >= 0 && step, `install.js: no step after "${helper}"`);
