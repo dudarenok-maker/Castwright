@@ -9,7 +9,7 @@
    `bg-white/70` with `text-emerald-700` text on top, which on the
    dark canvas painted light-emerald-on-cream and was unreadable.
 
-   Asserting the rule's text presence is brittler than a computed-
+   Asserting the parsed rule is brittler than a computed-
    style check, but jsdom doesn't apply external stylesheets so
    `getComputedStyle()` in Vitest can't catch the bug. Playwright
    visual baselines for `analysing-dark.png` cover the pre-start
@@ -23,6 +23,41 @@ import { resolve } from 'node:path';
 
 const stylesPath = resolve(__dirname, '..', 'styles.css');
 const css = readFileSync(stylesPath, 'utf8');
+
+/* Innermost rule blocks as (selector list, declarations), comments removed
+   first so prose naming a selector never counts as a rule. */
+const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+  ([, prelude, body]) => ({
+    selectors: prelude
+      .split(';')
+      .at(-1)!
+      .split(',')
+      .map((s) => s.trim().replace(/\s+/g, ' ')),
+    declarations: body.split(';').map((d) => {
+      const [name, ...value] = d.split(':');
+      return { name: name.trim(), value: value.join(':').trim() };
+    }),
+  }),
+);
+
+/* `text-*` utilities paint `color`, `border-*` paint `border-color`; `bg-*`
+   and the bespoke surface classes paint `background-color`. */
+function propertyFor(selector: string) {
+  const family = /^\.(?:hover\\:)?(text|border)-/.exec(selector)?.[1];
+  if (family === 'text') return 'color';
+  if (family === 'border') return 'border-color';
+  return 'background-color';
+}
+
+/* What the dark theme sets on exactly this selector, last rule winning. */
+function darkValue(selector: string) {
+  const property = propertyFor(selector);
+  return rules
+    .filter((r) => r.selectors.includes(`[data-theme='dark'] ${selector}`))
+    .flatMap((r) => r.declarations)
+    .filter((d) => d.name === property)
+    .at(-1)?.value;
+}
 
 describe('dark-mode CSS overrides (styles.css)', () => {
   it.each([
@@ -67,29 +102,41 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     { selector: '.hover\\:bg-red-50:hover', label: 'hover red-50' },
     { selector: '.border-red-200', label: 'red-200 panel border' },
     { selector: '.border-red-300\\/60', label: 'red-300 /60 select border' },
-    /* Voice-drift banner palette (cast view, `src/views/cast.tsx:206–228`).
+    /* Voice-drift banner palette (cast view, `src/views/cast.tsx`).
        Uses `bg-amber-50/60` as base + `hover:bg-amber-50` on hover, plus
        `text-amber-700` / `bg-amber-100` / `border-amber-200`. The translucent
        /60 variant and the hover form each need their own selector overrides
        — Tailwind compiles them separately from the bare `.bg-amber-50` rule. */
-    { selector: '.bg-amber-50', label: 'amber-50 status fill' },
-    { selector: '.bg-amber-50\\/60', label: 'amber-50 /60 (drift banner base)' },
+    { selector: '.bg-amber-50', label: 'amber-50 status fill', value: 'rgba(245, 158, 11, 0.1)' },
+    { selector: '.bg-amber-50\\/60', label: 'amber-50 /60 (drift banner base)', value: 'rgba(245, 158, 11, 0.07)' },
     /* The /50 (status popover section) and /70 (advisory boxes with
        `text-amber-900`) alphas are their own selectors too. */
-    { selector: '.bg-amber-50\\/50', label: 'amber-50 /50 (status popover section)' },
-    { selector: '.bg-amber-50\\/70', label: 'amber-50 /70 (advisory boxes)' },
-    { selector: '.bg-amber-100', label: 'amber-100 icon bubble' },
-    { selector: '.hover\\:bg-amber-50:hover', label: 'amber-50 hover (drift banner)' },
-    { selector: '.text-amber-700', label: 'amber-700 status text' },
+    { selector: '.bg-amber-50\\/50', label: 'amber-50 /50 (status popover section)', value: 'rgba(245, 158, 11, 0.07)' },
+    { selector: '.bg-amber-50\\/70', label: 'amber-50 /70 (advisory boxes)', value: 'rgba(245, 158, 11, 0.07)' },
+    { selector: '.bg-amber-100', label: 'amber-100 icon bubble', value: 'rgba(245, 158, 11, 0.18)' },
+    { selector: '.hover\\:bg-amber-50:hover', label: 'amber-50 hover (drift banner)', value: 'rgba(245, 158, 11, 0.14)' },
+    { selector: '.text-amber-700', label: 'amber-700 status text', value: '#fbbf24' },
     { selector: '.border-amber-200', label: 'amber-200 panel border' },
     /* Failed-cast-detection retry panel (`src/views/analysing.tsx:1471–1538`):
        body copy `text-amber-800/80`, "What to do:" line `text-amber-900/90`,
        inner Chapter card `border-amber-200/70`. Each alpha variant compiles to
        its own selector the bare rules can't reach — without these the panel read
        dark-brown-on-dark in dark mode, the exact low-contrast bug this closes. */
-    { selector: '.text-amber-800\\/80', label: 'amber-800 /80 (retry panel body)' },
-    { selector: '.text-amber-900\\/90', label: 'amber-900 /90 (retry panel remediation)' },
+    { selector: '.text-amber-800\\/80', label: 'amber-800 /80 (retry panel body)', value: '#fbbf24' },
+    { selector: '.text-amber-900\\/90', label: 'amber-900 /90 (retry panel remediation)', value: '#fcd34d' },
     { selector: '.border-amber-200\\/70', label: 'amber-200 /70 (retry panel card border)' },
+    /* Amber hover fills and text alphas, each its own selector. */
+    { selector: '.hover\\:bg-amber-100:hover', label: 'hover amber-100 (dismiss, ffmpeg buttons)', value: 'rgba(245, 158, 11, 0.18)' },
+    { selector: '.hover\\:bg-amber-200:hover', label: 'hover amber-200 (amber pills)', value: 'rgba(245, 158, 11, 0.22)' },
+    { selector: '.text-amber-600\\/70', label: 'amber-600 /70 (TTS notice dismiss)', value: '#fbbf24' },
+    { selector: '.text-amber-700\\/60', label: 'amber-700 /60 (prosody hint dismiss)', value: '#fbbf24' },
+    { selector: '.text-amber-700\\/80', label: 'amber-700 /80 (status popover diagnosis)', value: '#fbbf24' },
+    { selector: '.text-amber-800\\/90', label: 'amber-800 /90 (stall and drift banner body)', value: '#fbbf24' },
+    { selector: '.text-amber-900\\/70', label: 'amber-900 /70 (install panel notes)', value: '#fcd34d' },
+    { selector: '.text-amber-900\\/80', label: 'amber-900 /80 (runtime rebuild note)', value: '#fcd34d' },
+    { selector: '.text-amber-900\\/85', label: 'amber-900 /85 (Ollama install detail)', value: '#fcd34d' },
+    { selector: '.hover\\:text-amber-800:hover', label: 'amber-800 hover (dismiss buttons)', value: '#fde68a' },
+    { selector: '.hover\\:text-amber-950:hover', label: 'amber-950 hover (Model Manager link)', value: '#fde68a' },
     /* `floating-pill-inverse` is a bespoke utility for the cast-view
        selection bar at `src/views/cast.tsx:439`. The bar wants to read as
        a dark capsule in BOTH modes — using `bg-ink text-canvas` was a
@@ -139,11 +186,8 @@ describe('dark-mode CSS overrides (styles.css)', () => {
        background over the manuscript view. `.picker-surface` lifts it
        one more elevation step (#2a2520) and strengthens the border. */
     { selector: '.picker-surface', label: 'floating picker surface (reassign popover)' },
-  ])('repaints $label ($selector) under [data-theme=\'dark\']', ({ selector }) => {
-    const pattern = new RegExp(
-      String.raw`\[data-theme='dark'\][^{]*` +
-        selector.replace(/[.*+?^${}()|[\]\\]/g, (m) => '\\' + m),
-    );
-    expect(css).toMatch(pattern);
+  ])('repaints $label ($selector) under [data-theme=\'dark\']', ({ selector, value }) => {
+    if (value) expect(darkValue(selector)).toBe(value);
+    else expect(darkValue(selector)).toBeDefined();
   });
 });

@@ -464,6 +464,14 @@
 [data-theme='dark'] .bg-amber-950 {
   background-color: rgba(245, 158, 11, 0.32);
 }
+/* Hover fills of the amber pills and dismiss buttons. Without these the
+   light-mode cream comes back under light text on hover. */
+[data-theme='dark'] .hover\:bg-amber-100:hover {
+  background-color: rgba(245, 158, 11, 0.18);
+}
+[data-theme='dark'] .hover\:bg-amber-200:hover {
+  background-color: rgba(245, 158, 11, 0.22);
+}
 
 /* Status text colours. Light-mode palette uses the darker shades
    (-700/-800/-900) on pale fills; on dark we want lighter shades
@@ -560,15 +568,27 @@
    low-contrast lines this fix closes. Collapse each onto the same legible tint
    as its bare form; the alpha is harmless once the text is already light. */
 [data-theme='dark'] .text-amber-800,
+[data-theme='dark'] .text-amber-800\/90,
 [data-theme='dark'] .text-amber-800\/80 {
   color: #fbbf24;
 }
-[data-theme='dark'] .text-amber-700 {
+[data-theme='dark'] .text-amber-700,
+[data-theme='dark'] .text-amber-700\/80,
+[data-theme='dark'] .text-amber-700\/60,
+[data-theme='dark'] .text-amber-600\/70 {
   color: #fbbf24;
 }
 [data-theme='dark'] .text-amber-900,
-[data-theme='dark'] .text-amber-900\/90 {
+[data-theme='dark'] .text-amber-900\/90,
+[data-theme='dark'] .text-amber-900\/85,
+[data-theme='dark'] .text-amber-900\/80,
+[data-theme='dark'] .text-amber-900\/70 {
   color: #fcd34d;
+}
+/* Hover lifts one step brighter, as for rose above. */
+[data-theme='dark'] .hover\:text-amber-800:hover,
+[data-theme='dark'] .hover\:text-amber-950:hover {
+  color: #fde68a;
 }
 
 /* Borders. The Books library uses border-rose-200 / border-ink/15 as
