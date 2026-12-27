@@ -1,0 +1,116 @@
+/* #4948 (plan 312) — assign a My voice to a character from the voice's card. The
+   server decides and writes; this flow saves what is queued, asks, and mirrors
+   the written row into whatever book this tab still holds. It never saves a row. */
+
+import {
+  api,
+  type AssignLibraryVoiceConfirm,
+  type AssignLibraryVoiceRefusal,
+  type AssignLibraryVoiceResult,
+} from '../lib/api';
+import { engineForModelKey } from '../lib/tts-models';
+import type { Character, TtsEngine } from '../lib/types';
+import type { AppDispatch, RootState } from '.';
+import {
+  SAVE_FAILED_BEFORE_ASSIGN,
+  markRenderedChaptersStale,
+  refreshVoiceCards,
+  saveCastBeforeAssign,
+} from './assign-voice-shared';
+import { castActions } from './cast-slice';
+import { selectHoldsBook } from './open-book';
+import { fetchVoiceLibrary, type VoiceLibraryEntry } from './voice-library-slice';
+
+export type AssignLibraryVoiceOutcome =
+  | { kind: 'done'; warning?: string; books?: AssignLibraryVoiceResult['books'] }
+  | ({ kind: 'confirm'; message: string } & Pick<
+      AssignLibraryVoiceRefusal,
+      'needs' | 'engine' | 'seriesBooks'
+    >)
+  | { kind: 'failed'; message: string };
+
+export function assignLibraryVoiceFlow(args: {
+  entry: VoiceLibraryEntry;
+  bookId: string;
+  characterId: string;
+  confirm?: AssignLibraryVoiceConfirm;
+}): (dispatch: AppDispatch, getState: () => RootState) => Promise<AssignLibraryVoiceOutcome> {
+  const { entry, bookId, characterId, confirm = {} } = args;
+  return async (dispatch, getState) => {
+    const modelKey = getState().ui.ttsModelKey;
+    const engine = engineForModelKey(modelKey);
+    const heldAtPress = getState().loadedBook.loadedBookId;
+    if (heldAtPress && !(await dispatch(saveCastBeforeAssign(heldAtPress)))) {
+      return { kind: 'failed', message: SAVE_FAILED_BEFORE_ASSIGN };
+    }
+
+    let answer: AssignLibraryVoiceResult;
+    try {
+      answer = await api.assignLibraryVoice(entry.voiceUuid, {
+        bookId,
+        characterId,
+        modelKey,
+        confirm,
+      });
+    } catch (err) {
+      const refusal = err as Error & Partial<AssignLibraryVoiceRefusal>;
+      const { message, needs, engine: routed, seriesBooks } = refusal;
+      if (refusal.code !== 'confirm_needed') return { kind: 'failed', message };
+      return { kind: 'confirm', message, needs, engine: routed, seriesBooks };
+    }
+
+    await dispatch(fetchVoiceLibrary());
+    const done: AssignLibraryVoiceOutcome = {
+      kind: 'done',
+      ...(answer.warning ? { warning: answer.warning } : {}),
+      ...(answer.books ? { books: answer.books } : {}),
+    };
+
+    const row = answer.character as Character | undefined;
+    if (!row) return done;
+    if (selectHoldsBook(getState(), bookId)) {
+      await dispatch(mirrorAssignedRows(bookId, [row], engine));
+    } else {
+      await dispatch(mirrorHeldSeriesRows(answer, engine));
+    }
+    return done;
+  };
+}
+
+function mirrorAssignedRows(
+  bookId: string,
+  rows: Character[],
+  engine: TtsEngine,
+): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
+  return async (dispatch) => {
+    for (const row of rows) {
+      dispatch(castActions.mirrorCopiedVoice({ characterId: row.id, row }));
+      dispatch(markRenderedChaptersStale(row.id, row.name));
+    }
+    await dispatch(refreshVoiceCards(bookId, engine));
+  };
+}
+
+/* "All books" also wrote a book this tab holds that is not the picked one. The
+   answer does not name its rows, so read them: they carry the picked row's uuid. */
+function mirrorHeldSeriesRows(
+  answer: AssignLibraryVoiceResult,
+  engine: TtsEngine,
+): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
+  return async (dispatch, getState) => {
+    const held = getState().loadedBook.loadedBookId;
+    const uuid = answer.character?.voiceUuid;
+    if (!held || !uuid) return;
+    if (!answer.books?.some((b) => b.bookId === held && b.outcome === 'assigned')) return;
+    let rows: Character[];
+    try {
+      const read = await api.getBookState(held);
+      rows = read?.cast?.characters.filter((c) => c.voiceUuid === uuid) ?? [];
+    } catch (err) {
+      console.error('[voices] could not read the cast after assign', err);
+      return;
+    }
+    if (rows.length === 0 || !selectHoldsBook(getState(), held)) return;
+    await dispatch(mirrorAssignedRows(held, rows, engine));
+  };
+}

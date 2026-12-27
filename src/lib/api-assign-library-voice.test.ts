@@ -91,6 +91,25 @@ describe('api.assignLibraryVoice — wire contract', () => {
     ).rejects.not.toThrow(/Voice library assign failed \(409\): \{/);
   });
 
+  it('#4948: a 409 keeps its message and carries code, needs, engine and seriesBooks', async () => {
+    const body = {
+      error: 'Confirm first.',
+      code: 'confirm_needed',
+      needs: ['replace'],
+      engine: 'kokoro',
+      seriesBooks: [{ bookId: 'b2', title: 'Two', state: 'differs' }],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 409 })),
+    );
+    const { error, ...fields } = body;
+
+    await expect(
+      api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1', confirm: {} }),
+    ).rejects.toMatchObject({ message: error, ...fields });
+  });
+
   it('falls back to a generic message when a 409 body has no `error` field', async () => {
     vi.stubGlobal(
       'fetch',
