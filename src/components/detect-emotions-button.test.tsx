@@ -440,6 +440,56 @@ describe('fs-33 — DetectEmotionsButton', () => {
     });
   });
 
+  /* #6398 — the Manuscript passes the chapter it shows, which the stage may
+     not name. */
+  describe('#6398 — the chapterId prop', () => {
+    const withStageChapter = (currentChapterId: number) => {
+      const store = makeStore();
+      return configureStore({
+        reducer: {
+          manuscript: manuscriptSlice.reducer,
+          loadedBook: loadedBookSlice.reducer,
+          ui: uiSlice.reducer,
+          chapters: chaptersSlice.reducer,
+          prosody: prosodySlice.reducer,
+          scriptReview: scriptReviewSlice.reducer,
+        },
+        preloadedState: {
+          ...store.getState(),
+          ui: {
+            ...store.getState().ui,
+            stage: { kind: 'ready', bookId: 'b1', view: 'manuscript', currentChapterId } as never,
+          },
+        },
+      });
+    };
+
+    it('wins over the store', async () => {
+      detectEmotions.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
+      detectInstruct.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
+      render(
+        <Provider store={withStageChapter(3)}>
+          <DetectEmotionsButton chapterId={1} />
+        </Provider>,
+      );
+      const button = screen.getByTestId('detect-emotions-button');
+      expect(button).not.toBeDisabled();
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(detectEmotions).toHaveBeenCalledWith('b1', expect.objectContaining({ chapterId: 1 })),
+      );
+    });
+
+    it('left out, the store decides', () => {
+      render(
+        <Provider store={withStageChapter(3)}>
+          <DetectEmotionsButton />
+        </Provider>,
+      );
+      expect(screen.getByTestId('detect-emotions-button')).toBeDisabled();
+    });
+  });
+
   it('confirm dialog mentions that text will change (natural reactions)', () => {
     detectEmotions.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
     detectInstruct.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
