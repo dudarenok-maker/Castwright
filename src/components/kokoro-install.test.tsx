@@ -167,6 +167,16 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     expect(screen.getByRole('button', tryAgain)).toHaveClass('min-h-[44px]');
   });
 
+  it('says it could not use the graphics card for not-working, with no button (#6319)', () => {
+    render(<KokoroInstall status={ready} cpuReason="not-working" />);
+    expect(
+      screen.getByText(
+        'Kokoro runs on the CPU, which is slower, because it could not use the graphics card. The server log has the details.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', tryAgain)).not.toBeInTheDocument();
+  });
+
   it('says nothing about the CPU for a null reason', () => {
     render(<KokoroInstall status={ready} cpuReason={null} />);
     expect(screen.queryByText(/runs on the CPU/)).not.toBeInTheDocument();
@@ -194,6 +204,7 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     ['not-installed', 'swapped', false],
     ['not-installed', 'runtime-outdated', false],
     ['no-build', 'cpu-fallback', false],
+    ['not-working', 'cpu-fallback', false],
   ] as const)('after a %s job that ended %s, the failure sentence shows: %s', async (reason, outcome, shown) => {
     stubJob(outcome);
     const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);

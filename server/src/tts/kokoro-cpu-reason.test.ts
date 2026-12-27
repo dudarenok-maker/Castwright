@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readKokoroCpuReason } from './kokoro-cpu-reason.js';
+import { readKokoroCpuReason, readShownKokoroCpuReason } from './kokoro-cpu-reason.js';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
 
 const venvs: string[] = [];
@@ -122,5 +122,54 @@ describe('readKokoroCpuReason', () => {
     runtime({ owner: 'plain' }, 'cpu');
     vi.stubEnv('ACCELERATOR', 'nvidia');
     expect(readKokoroCpuReason('/repo')).toBe('not-installed');
+  });
+});
+
+describe("readShownKokoroCpuReason — 'not-working' (#6319)", () => {
+  const failed = { cudaVerified: false, jobRunning: false };
+
+  it("says 'not-working' when the GPU support is complete and CUDA did not verify", () => {
+    runtime({ owner: 'gpu' });
+    expect(readShownKokoroCpuReason('/repo', failed)).toBe('not-working');
+  });
+
+  it("keeps the reader's reason when it has one", () => {
+    runtime();
+    expect(readShownKokoroCpuReason('/repo', failed)).toBe('not-installed');
+  });
+
+  it.each([true, null, undefined])('is null when cudaVerified is %s', (cudaVerified) => {
+    runtime({ owner: 'gpu' });
+    expect(readShownKokoroCpuReason('/repo', { ...failed, cudaVerified })).toBeNull();
+  });
+
+  it('is null while a runtime job runs', () => {
+    runtime({ owner: 'gpu' });
+    expect(readShownKokoroCpuReason('/repo', { ...failed, jobRunning: true })).toBeNull();
+  });
+
+  it("is null when Kokoro's voice files are not installed", () => {
+    const dir = runtime({ owner: 'gpu' });
+    vi.stubEnv('KOKORO_MODEL_PATH', join(dir, 'no-such-kokoro.onnx'));
+    expect(readShownKokoroCpuReason('/repo', failed)).toBeNull();
+  });
+
+  it.each([{ packageInstalled: false }, { importOk: false }])(
+    'is null when the package is broken: %j',
+    (live) => {
+      runtime({ owner: 'gpu' });
+      expect(readShownKokoroCpuReason('/repo', { ...failed, live })).toBeNull();
+    },
+  );
+
+  it('is null when the person set Kokoro to the CPU', () => {
+    runtime({ owner: 'gpu' });
+    vi.stubEnv('KOKORO_DEVICE', 'cpu');
+    expect(readShownKokoroCpuReason('/repo', failed)).toBeNull();
+  });
+
+  it.each(['cpu', 'amd'])('is null for the %s profile', (profile) => {
+    runtime({ owner: 'gpu' }, profile);
+    expect(readShownKokoroCpuReason('/repo', failed)).toBeNull();
   });
 });
