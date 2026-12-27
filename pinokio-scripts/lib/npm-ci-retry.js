@@ -79,9 +79,11 @@ async function runNpmCi({
     // Pinokio's guide does not say a non-zero exit stops a script; this line does.
     if (startError) log(`Error: could not start npm: ${startError.message}`);
     else if (lock) {
+      // A Reset keeps server/.env, so its Install can leave a menu with no Install.
+      const orReset = retryAction === 'Install' ? ', or Reset if the menu shows Start instead' : '';
       log(
         `Error: npm ci still hit a file lock after ${attempts} attempts. Close Castwright and ` +
-          `anything else using its folder, then run ${retryAction} again.`,
+          `anything else using its folder, then run ${retryAction} again${orReset}.`,
       );
     } else log(`Error: npm ci failed with exit code ${code}.`);
     return code;

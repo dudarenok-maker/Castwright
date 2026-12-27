@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
 
 // pinokio.js sits at the repo root and MUST be genuine CommonJS: Pinokio's
 // own kernel loads app scripts via a plain synchronous `require(filepath)`
@@ -51,6 +52,49 @@ for (const [script, text] of [
     assert.deepEqual(
       items.map((i) => i.text),
       [text],
+    );
+  });
+}
+
+// Where a failed Install can leave the folder. reset.js keeps server/.env, so a Reset
+// that leaves node_modules behind reads as installed and the menu has no Install.
+for (const [state, present] of [
+  ['a failed fresh Install', []],
+  ['a Reset that removed node_modules', ['server/.env']],
+  ['a Reset that left node_modules', ['node_modules', 'server/.env']],
+]) {
+  test(`the Install lock line names a button the menu shows after ${state}`, async () => {
+    const { runNpmCi } = require('../../pinokio-scripts/lib/npm-ci-retry.js');
+    let line = '';
+    await runNpmCi({
+      retryAction: 'Install',
+      attempts: 1,
+      spawn: () => {
+        const child = new EventEmitter();
+        child.stderr = new EventEmitter();
+        setImmediate(() => {
+          child.stderr.emit('data', Buffer.from('npm error code EBUSY\n'));
+          child.emit('close', 1);
+        });
+        return child;
+      },
+      write: () => {},
+      log: (text) => {
+        line = text;
+      },
+    });
+    const named = ['Install', 'Reset'].filter((name) => new RegExp(`\\b${name}\\b`).test(line));
+
+    delete require.cache[require.resolve('../../pinokio.js')];
+    const config = require('../../pinokio.js');
+    const items = await config.menu(
+      {},
+      { exists: (path) => present.includes(path), running: () => false, local: () => null },
+    );
+    const buttons = items.map((i) => i.text);
+    assert.ok(
+      named.some((name) => buttons.includes(name)),
+      `"${line}" names ${named.join(', ')}; the menu shows ${buttons.join(', ')}`,
     );
   });
 }
