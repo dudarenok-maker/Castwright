@@ -69,8 +69,9 @@ function introducingClause(text: string): string {
       сказал Антон. — Как дела?").
     #6491 — a language with `colonAddresseeMarkers` (Chinese) names the speaker
     BEFORE the speech (`X道：“…”`). There a tag ending in a colon anchors the speech
-    after it, not the one before, unless that one ends in a comma and so goes on into
-    the tag. */
+    after it, not the one before. It reaches back only where that speech ends in a
+    comma and stands behind no colon of its own, and then with its first clause. In
+    Phase 2, a gap that ends in a colon stops an earlier tag, speech verb or not. */
 export function anchorSpansFromTags(
   spans: SpanEvidence[],
   line: string,
@@ -90,7 +91,7 @@ export function anchorSpansFromTags(
     if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
-      for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]们?`, 'gu'), '');
+      for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
     } else if (conv.addresseePrepositions) {
       name = findSubjectName(text, index)?.id ?? null;
     } else {
@@ -116,15 +117,27 @@ export function anchorSpansFromTags(
     return acc;
   }, []);
   const colonIdx = tagIdx.filter((i) => introduces(spans[i]));
-  for (const i of tagIdx) if (joined(i)) applyTag(spans[i], precedingSpeech(i));
+  const firstClause = (tag: SpanEvidence) =>
+    spanText(tag).split(CLAUSE_BREAK_RE).find((c) => c.trim()) ?? '';
+  for (const i of tagIdx) {
+    if (!joined(i)) continue;
+    if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
+    else if (!(i > 1 && endsInColon(spanText(spans[i - 2]))))
+      applyTag(spans[i], precedingSpeech(i), firstClause(spans[i]));
+  }
   for (const i of colonIdx)
     if (spans[i + 1]?.kind === 'speech') applyTag(spans[i], spans[i + 1], forward(spans[i]));
   for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
   /* A speech that stood in front of a colon tag is not an earlier tag's to take. */
   const beforeColonTag = new Set(colonIdx.map(precedingSpeech));
   for (const i of tagIdx) {
-    const nextTagIdx = tagIdx.find((j) => j > i) ?? spans.length;
-    const following = spans.slice(i + 1, nextTagIdx).filter((x) => x.kind === 'speech');
+    /* A narration gap is here only for Chinese: `introduces` is false elsewhere. */
+    const end = spans.findIndex(
+      (x, j) => j > i && (x.kind === 'tag' || (x.kind === 'narration' && introduces(x))),
+    );
+    const following = spans
+      .slice(i + 1, end < 0 ? spans.length : end)
+      .filter((x) => x.kind === 'speech');
     for (const sp of following)
       if (!beforeColonTag.has(sp)) applyTag(spans[i], sp, forward(spans[i]));
   }

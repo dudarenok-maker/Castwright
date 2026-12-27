@@ -1990,6 +1990,40 @@ describe('parser — a Chinese tag ending in a colon introduces the next speech 
     },
   );
 
+  it.each(['、', '和', '与', '與', '跟', '及'])(
+    'passes over a whole list of addressed people joined by %s',
+    (joiner) => {
+      expect(speakersIn(`他对王明${joiner}李华说道：“好。”`)).toEqual([undefined]);
+    },
+  );
+
+  it('takes the name that stands first, not the first of the roster', () => {
+    expect(speakersIn('李华、王明说道：“好。”')).toEqual(['li']);
+  });
+
+  it('takes the longer of two names that start at the same place', () => {
+    const longer = buildNameIndex(
+      [{ id: 'wang', name: '王明' }, { id: 'mingming', name: '王明明' }],
+      conventionsFor('zh')!,
+    );
+    expect(speakersIn('王明明说道：“好。”', longer)).toEqual(['mingming']);
+  });
+
+  it('reads the half-width comma as joining the speech to the tag', () => {
+    expect(speakersIn('“走吧,”王明说道:“好。”')).toEqual(['wang', 'wang']);
+  });
+
+  it('reads the clause in front of a mark that stands before the colon', () => {
+    expect(speakersIn('王明说道……：“好。”')).toEqual(['wang']);
+  });
+
+  it('records no pronoun from the speaker spoken to as 我', () => {
+    const [speech] = spansOf(parseChapterStructure('对我说道：“好。”', zhIdx)).filter(
+      (s) => s.kind === 'speech',
+    );
+    expect(speech).not.toHaveProperty('pendingPronoun');
+  });
+
   it('keeps a list of addressed people in one clause', () => {
     expect(speakersIn('王明对赵云、李华说道：“好。”')).toEqual(['wang']);
   });
